@@ -12,7 +12,6 @@ using SQLGlot. Input: plain SQL string. Output: governed SQL string.
 
 from __future__ import annotations
 
-import secrets
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -25,6 +24,7 @@ from provisa.compiler.rls import Rule, all_of, every_row, qualified_filter
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import extracts_paths, stored_path
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
+from provisa.core.domain_policy import KEY_MARK, reserved_name_message
 from provisa.security.masking import mask_expression
 
 if TYPE_CHECKING:
@@ -1035,11 +1035,6 @@ def _alias_for(table_node: exp.Table) -> str:
 #: so a later pass over the same statement does not govern what is inside it again.
 _GOVERNED = "provisa_governed"
 
-#: The prefix of the internal name a governed relation carries a column's real value under, for
-#: an approved join on it (REQ-603) or a write's key: random per process, as ``VIEW_MARK`` is, so
-#: no statement a role writes can name it.
-KEY_MARK = f"__key_{secrets.token_hex(8)}__"
-
 #: The meta key a governed relation's derived table carries its :class:`_Relation` under.
 _RELATION = "provisa_relation"
 
@@ -1081,6 +1076,14 @@ def _key_name(physical: str) -> str:
     from provisa.compiler.naming import apply_sql_name
 
     return f"{KEY_MARK}{apply_sql_name(physical)}"
+
+
+def _key_identifier(name: str) -> exp.Identifier:
+    """A reference to the carried key ``name``, marked as governance's own: what tells it from a
+    name a statement writes is the mark on the tree, never the name (:func:`_refuse_unserved`)."""
+    identifier = exp.Identifier(this=name, quoted=True)
+    identifier.meta[OWN_IDENTIFIER] = True
+    return identifier
 
 
 def _masked(gov_ctx: GovernanceContext, tid: int, physical: str) -> bool:
@@ -1468,7 +1471,7 @@ def _govern_relations(
         )
     for col, _tbl, physical in refs:
         # The approved join reads the real key the relation carries under its internal name.
-        col.set("this", exp.Identifier(this=_key_name(physical), quoted=True))
+        col.set("this", _key_identifier(_key_name(physical)))
         col.meta[_GOVERNED] = True
 
 
@@ -1582,12 +1585,16 @@ def _refuse_unserved(col: exp.Column, gov_ctx: GovernanceContext) -> None:  # RE
     nothing of which), in every clause of the reader's own SQL. Left to the engine: a name
     another FROM item of that scope may supply (a derived table, VALUES, a CTE, a function), a
     column the role is served that the relation does not expose (a parameter, REQ-1986), the key
-    governance itself carries (``KEY_MARK``), an ORDER BY key naming an output -- PostgreSQL
+    governance itself reads (:func:`_key_identifier`), an ORDER BY key naming an output -- PostgreSQL
     reads the output first -- and a GROUP BY key naming an output that is no hidden input column
     (it reads the input first)."""
     if isinstance(col.this, exp.Star) or col.name in SERVED_WITH_EVERY_TABLE:
         return
-    if col.name.startswith(KEY_MARK) or col.find_ancestor(exp.Lambda) is not None:
+    if col.name.startswith(KEY_MARK):
+        if OWN_IDENTIFIER in col.this.meta:
+            return
+        raise PermissionError(f"[V008] {reserved_name_message('SQL', col.name)}")
+    if col.find_ancestor(exp.Lambda) is not None:
         return
     qualifier = _folded(col.args.get("table"))
     first = col.find_ancestor(exp.Select)
@@ -2822,7 +2829,14 @@ def _keyed_write(
     assert rel is not None
     name = f"{KEY_MARK}k"
     outputs: list[exp.Expr] = [  # pyright: ignore[reportPrivateImportUsage]
-        exp.alias_(exp.column(rel.keys[k], table=rel.alias, quoted=True), f"k{i}", quoted=True)
+        exp.alias_(
+            exp.Column(
+                this=_key_identifier(rel.keys[k]),
+                table=exp.to_identifier(rel.alias, quoted=True),
+            ),
+            f"k{i}",
+            quoted=True,
+        )
         for i, k in enumerate(key)
     ]
     if isinstance(write, exp.Update):

@@ -33,11 +33,13 @@ not built yet reads the unscoped, inert policy.
 
 from __future__ import annotations
 
+import re
+import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 if TYPE_CHECKING:
     from sqlglot.expressions import Expr
@@ -269,6 +271,31 @@ OWN_RELATIONS = frozenset(
     RESERVED_PREFIX + name
     for name in ("source", "base", "log", "marker", "kept", "ranked", "version", "history", "v")
 )
+
+#: The prefix of the internal name a governed relation carries a column's value under, for an
+#: approved join on it (REQ-603) or a write's key. It begins with :data:`RESERVED_PREFIX`, so a
+#: name a person writes that begins with it is refused as any reserved one is (REQ-266).
+KEY_MARK = f"{RESERVED_PREFIX}key_{secrets.token_hex(4)}__"
+#: The same as any process of the deployment makes it.
+_KEY_MARKS = re.compile(rf"{RESERVED_PREFIX}key_[0-9a-f]{{8}}__")
+
+
+def without_key_marks(text: str) -> str:  # REQ-039
+    """``text`` with :data:`KEY_MARK` taken out of every name in it: ``"<mark>id"`` reads
+    ``"id"``. No text that leaves the server carries it: an error, a log, a span and an audit
+    row (``security.redaction``), an EXPLAIN, a statement shown, a request's statistics."""
+    return _KEY_MARKS.sub("", text)
+
+
+def value_without_key_marks(value: Any) -> Any:  # REQ-039
+    """:func:`without_key_marks` over every string inside ``value``, a dict's keys included."""
+    if isinstance(value, str):
+        return without_key_marks(value)
+    if isinstance(value, dict):
+        return {value_without_key_marks(k): value_without_key_marks(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(value_without_key_marks(v) for v in value)
+    return value
 
 
 def reserved_name(name: str) -> bool:  # REQ-266

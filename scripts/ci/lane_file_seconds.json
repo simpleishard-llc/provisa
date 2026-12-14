@@ -53,6 +53,7 @@
   "tests/integration/test_built_in_source_reseed.py": 115.4,
   "tests/integration/test_builtin_code_recorded_before_registration.py": 45.0,
   "tests/integration/test_cache_store.py": 1.5,
+  "tests/integration/test_carried_key_every_transport.py": 45.0,
   "tests/integration/test_cassandra_native_fetch.py": 96.7,
   "tests/integration/test_cassandra_pipeline_e2e.py": 0.0,
   "tests/integration/test_cassandra_source_e2e.py": 78.3,

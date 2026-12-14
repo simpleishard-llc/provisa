@@ -162,6 +162,7 @@ def _state(
     return RoleState(
         admin_db=None,
         contexts={"analyst": ctx},
+        view_context=ctx,
         rls_contexts={
             "analyst": RLSContext(rules={t: read_rule(r) for t, r in (rules or {}).items()})
         },
@@ -370,9 +371,11 @@ async def test_a_direct_read_of_the_bridge_is_filtered_by_the_rule_on_each_input
     the reader's rule on each is held through that input's relationship to the bridge."""
     governed = await _govern(monkeypatch, _READ_BRIDGE, _state(rules={2: "id = 1"}))
     flat = governed.replace('"', "")
-    assert (
-        "EXISTS(SELECT 1 FROM clips AS __rule_2 WHERE __rule_2.id = _provisa_source.clip_id" in flat
-    ), governed
+    held = (
+        "EXISTS(SELECT 1 FROM pg.sales.clips AS __rule_2 "
+        "WHERE __rule_2.id = _provisa_source.clip_id"
+    )
+    assert held in flat, governed
     assert "__rule_2.id = 1" in flat, governed
 
 

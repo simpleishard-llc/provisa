@@ -26,6 +26,7 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
+from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.mv.bitemporal import BitemporalSpec, as_of_view_map, parse_as_of, view_read
 from provisa.mv.models import MVDefinition, MVStatus
@@ -72,6 +73,7 @@ def _state() -> SimpleNamespace:
         mv_registry=registry,
         source_catalogs={},  # the default org: its views lowered under __derived__
         bitemporal_view_reads={"views.bt_view": (LOG_TABLE, SPEC)},
+        view_context=CompilationContext(),  # its definition is read by the names it is written in
         role_build_inputs={
             "withdrawn_tables": [],
         },  # no table is out of service
