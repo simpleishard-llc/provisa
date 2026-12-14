@@ -29,6 +29,7 @@ from typing import Any
 
 import httpx
 
+from provisa.audit.context import audit_identity_scope
 from provisa.auth.approval_hook import ApprovalRequest, ApprovalResponse
 from provisa.core.models import Webhook
 
@@ -82,6 +83,8 @@ def call_webhook(
         return _REAL_CLIENT(*a, transport=endpoint.transport(), **k)
 
     monkeypatch.setattr(action_exec.httpx, "AsyncClient", _client)
+    # The stand-in has no record database to write the call's audit row to.
+    monkeypatch.setattr("provisa.audit.pipeline.enqueue_audit", lambda *_a, **_k: None)
     state = SimpleNamespace(
         tracked_functions={},
         # As the loader registers it: the stored row, a plain dict.
@@ -97,4 +100,5 @@ def call_webhook(
         approval_hook=hook,
         model_stamp=1,
     )
-    return asyncio.run(action_exec.invoke_tracked_webhook(webhook.name, args, state, ROLE))
+    with audit_identity_scope("dana@x", "http"):
+        return asyncio.run(action_exec.invoke_tracked_webhook(webhook.name, args, state, ROLE))

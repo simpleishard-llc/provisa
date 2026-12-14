@@ -110,15 +110,6 @@ def _address(state: Any, *, remote: bool) -> tuple[str, int, str]:
     return host, port, "require"
 
 
-def _caller(correlation_id: str) -> str:
-    """Who the audit rows of the session name: the caller, or (a call no person made, such as a
-    scheduled build) the call itself."""
-    from provisa.audit.context import current_audit_identity
-
-    identity = current_audit_identity()
-    return identity.user_id if identity is not None else f"call:{correlation_id}"
-
-
 @asynccontextmanager
 async def readable(
     state: Any,
@@ -135,6 +126,7 @@ async def readable(
     the minted-token pgwire listener (see the module's docstring). Exactly one of ``remote`` and
     ``local`` is given."""
     from provisa.api.flight.call_listener import CallListener, ListenerUnavailable
+    from provisa.audit.context import asking_user
     from provisa.core.request_context import current_org, current_session_vars
     from provisa.entitlements.runtime import captured_entitlements
     from provisa.pgwire.minted import MintedCall, MintedTokenStore, read_statement, table_key
@@ -165,7 +157,9 @@ async def readable(
         role_id=role,
         members=acting_roles(state, role),
         qualifiers=tuple(state.meta_qualifiers.get(role, ())),
-        user_id=_caller(session.correlation_id),
+        # Who its reads are audited as and the approval hook is asked as (REQ-203): the caller,
+        # or the system reader whose work calls it.
+        user_id=asking_user(),
         org_id=current_org.get() or state.org_id,
         tables=tables,
         session_vars=dict(current_session_vars.get()),

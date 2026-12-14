@@ -37,10 +37,13 @@ import secrets
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 from provisa.otel_compat import get_tracer, stage
+
+if TYPE_CHECKING:
+    from provisa.audit.context import Reader
 
 log = logging.getLogger(__name__)
 
@@ -219,7 +222,9 @@ def answer(
         grant = _for_preflight(_grant(token), token, held)
     except ServiceRefused as refused:
         return refusal(service, refused)
-    with _call_scope(token, held):
+    from provisa.audit.context import reader_scope
+
+    with _call_scope(token, held), reader_scope(_call_reader(grant, token, held)):
         return answer_grant(
             grant, method, service, sub, body, grant.role or _call_role(token, held)
         )
@@ -286,6 +291,20 @@ def _call_role(token: str, headers: Mapping[str, str]) -> str | None:
 
     named = headers.get(CALL_HEADER, "")
     return call_role(token, int(named)) if named.isdigit() else None
+
+
+def _call_reader(grant: ServiceGrant, token: str, headers: Mapping[str, str]) -> "Reader | None":
+    """Who the reads made for the request a call serves are made for (REQ-203): its person, or the
+    system reader whose work it is. A check of a build's rows is its own, whoever the build is for;
+    None when the request names no call."""
+    from provisa.audit.context import SystemReader
+    from provisa.codesource.worker import call_preflight, call_reader
+
+    named = headers.get(CALL_HEADER, "")
+    call_id = int(named) if named.isdigit() else None
+    if grant.role is not None or (call_id is not None and call_preflight(token, call_id)):
+        return SystemReader.BUILD_CHECK
+    return None if call_id is None else call_reader(token, call_id)
 
 
 def _dispatch(
