@@ -19,8 +19,10 @@ import {
   fetchTableUniqueConstraints,
   type ColumnMetadata,
   type TableMetadata,
+  type TextProposal,
 } from "../../api/admin";
 import { useReadColumns } from "../../hooks/useAvailableColumnsMetadataLazy";
+import { useReadTextProposal } from "../../hooks/useReadTextProposal";
 import { useSuggestColumnAliases } from "../../hooks/useNameSuggestions";
 import { useRegisterTables, type TableRegistrationOutcome } from "../../hooks/useTableQueries";
 import { serverMessage } from "../../i18n/serverMessage";
@@ -34,7 +36,7 @@ import {
   type InputNeeded,
 } from "./registrationDefaults";
 import { registeredColumns } from "./registrationColumns";
-import { suppliedAsProse, withProse } from "./proseColumns";
+import { markedText, overFiles, type TextChange, type TextTable } from "./proseColumns";
 import type { Combined } from "./useCombineFiles";
 
 /** What discovery said of one listed table. */
@@ -71,8 +73,13 @@ export function blockedBy(
   return reading.needs ?? (needsCacheTtl ? { kind: "cacheTtl" } : null);
 }
 
-/** A listed table's column among every listed table's. */
-const proseId = (table: string, column: string) => JSON.stringify([table, column]);
+/** The samples asked of one schema's tables, each table's once and one after another: `last` ends
+ * when every read asked so far has. */
+interface Samples {
+  asked: Map<string, Promise<TextProposal | null>>;
+  last: Promise<unknown>;
+}
+const noSamples = (): Samples => ({ asked: new Map(), last: Promise.resolve() });
 
 /** The picker's state: what each table needs, which are ticked, and the one action. */
 export function useManyTables(choice: ManyTablesChoice) {
@@ -84,8 +91,12 @@ export function useManyTables(choice: ManyTablesChoice) {
   const [readings, setReadings] = useState<Record<string, Reading>>({});
   // What the person picked; null until they pick, while `pickReady` decides what starts picked.
   const [picked, setPicked] = useState<string[] | null>(null);
-  // REQ-1923 (amended 2026-12-12): the prose columns the person removed, as proseId names them.
-  const [notProse, setNotProse] = useState<string[]>([]);
+  // REQ-2282 (amended 2026-12-12): what the sample of each ticked table proposes for its text, and
+  // what the person changed of it, by table.
+  const readTextProposal = useReadTextProposal();
+  const [proposals, setProposals] = useState<Record<string, TextProposal>>({});
+  const [textChanges, setTextChanges] = useState<Record<string, TextChange>>({});
+  const samples = useRef<Samples>(noSamples());
   const [registering, setRegistering] = useState(false);
   // The table being opened to be registered on its own, while its defaults are gathered.
   const [opening, setOpening] = useState<string | null>(null);
@@ -102,7 +113,9 @@ export function useManyTables(choice: ManyTablesChoice) {
     const queue = listed.current.filter((tbl) => pickableKey.split("\n").includes(tbl.name));
     setReadings(Object.fromEntries(queue.map((tbl) => [tbl.name, { state: "reading" }])));
     setPicked(null);
-    setNotProse([]);
+    setProposals({});
+    setTextChanges({});
+    samples.current = noSamples();
     const readNext = async (): Promise<void> => {
       const tbl = queue.shift();
       if (!tbl || !live) return;
@@ -131,24 +144,64 @@ export function useManyTables(choice: ManyTablesChoice) {
     .map((tbl) => tbl.name)
     .filter((n) => ready(n) && (picked === null ? choice.pickReady === true : picked.includes(n)));
   const setTicked: (names: string[]) => void = setPicked;
-  // The columns of the ticked tables that register as prose, each named with its table.
-  const proseOptions = ticked.flatMap((table) => {
-    const reading = readings[table];
-    return reading?.state === "read"
-      ? reading.columns
-          .filter(suppliedAsProse)
-          .map((c) => ({ id: proseId(table, c.name), label: `${table}.${c.name}` }))
-      : [];
+  const tickedKey = ticked.join("\n");
+  // What a registration under way reads once the samples it waited for are in: the ticks and the
+  // changes as they stand then.
+  const latest = useRef({ ticked, textChanges });
+  useEffect(() => {
+    latest.current = { ticked, textChanges };
   });
-  const setProse = (kept: string[]) =>
-    setNotProse((was) => {
-      const shown = proseOptions.map((o) => o.id);
-      // A table not ticked now keeps what was removed from it.
-      return [
-        ...was.filter((id) => !shown.includes(id)),
-        ...shown.filter((id) => !kept.includes(id)),
-      ];
+  useEffect(() => {
+    const of = samples.current;
+    for (const name of tickedKey.split("\n").filter((n) => n && !of.asked.has(n))) {
+      const answer = of.last.then(async () => {
+        // A table unticked before its turn is not read; ticked again, it is asked again.
+        if (samples.current !== of || !latest.current.ticked.includes(name)) {
+          of.asked.delete(name);
+          return null;
+        }
+        const proposal = await readTextProposal(sourceId, schemaName, name);
+        if (samples.current === of) setProposals((prev) => ({ ...prev, [name]: proposal }));
+        return proposal;
+      });
+      of.last = answer;
+      of.asked.set(name, answer);
+    }
+  }, [tickedKey, readTextProposal, sourceId, schemaName]);
+
+  /** The sample of a table that is not ticked (it is registered on its own), after those asked. */
+  const sampleInTurn = (name: string): Promise<TextProposal> => {
+    const answer = samples.current.last.then(() => readTextProposal(sourceId, schemaName, name));
+    samples.current.last = answer;
+    return answer;
+  };
+
+  /** The natural language field's tables: each one ticked; or, the files `combined` into one
+   * table, the file whose columns it takes. */
+  const proseOf = (combined?: { reference: string | null }) => {
+    const names = combined ? ticked.filter((n) => n === combined.reference) : ticked;
+    const tables = names.flatMap((table): TextTable[] => {
+      const reading = readings[table];
+      if (reading?.state !== "read") return [];
+      const read = proposals[table] ?? null;
+      const proposal = read !== null && combined ? overFiles(read) : read;
+      const columns = markedText(reading.columns, proposal, textChanges[table] ?? {});
+      return [{ table, columns, proposal }];
     });
+    return {
+      tables,
+      reading: tables.some((x) => x.proposal === null),
+      onChange: (table: string, change: TextChange) =>
+        setTextChanges((was) => ({
+          ...was,
+          [table]: {
+            ...was[table],
+            ...change,
+            prose: { ...was[table]?.prose, ...change.prose },
+          },
+        })),
+    };
+  };
 
   /** One read table as a registration with the defaults it takes when registered alone; or,
    * `combined`, one table of its own name over the files of a glob, with this table's columns. */
@@ -165,13 +218,22 @@ export function useManyTables(choice: ManyTablesChoice) {
             needs: null,
           };
     const aliases = await suggestColumnAliases(read.columns.map((c) => c.name));
-    const columns = discoveredColumns(read.columns, aliases, choice.roleIds, choice.sourceType).map(
-      (c) => withProse(c, !notProse.includes(proseId(name, c.name))),
+    // REQ-2282: what the sample proposes, waited for when it is still being read. A table whose
+    // columns the person declares has none to sample.
+    const sampled =
+      read.needs?.kind === "declared" || read.needs?.kind === "noColumns"
+        ? null
+        : ((await samples.current.asked.get(name)) ?? (await sampleInTurn(name)));
+    const textProposal = sampled !== null && combined ? overFiles(sampled) : sampled;
+    const columns = markedText(
+      discoveredColumns(read.columns, aliases, choice.roleIds, choice.sourceType),
+      textProposal,
+      latest.current.textChanges[name] ?? {},
     );
     const tableName = combined?.name ?? name;
     const alias = await choice.suggestTableAlias(tableName, choice.domainId, sourceId);
     const uniqueConstraints = await fetchTableUniqueConstraints(sourceId, schemaName, name);
-    return registrationOf({
+    const registration = registrationOf({
       sourceId,
       domainId: choice.domainId,
       regionInput: choice.regionInput,
@@ -201,6 +263,7 @@ export function useManyTables(choice: ManyTablesChoice) {
           : {}),
       },
     });
+    return { ...registration, textProposal };
   };
 
   /** Each ticked table registered with its defaults, in one action, or the files of `combined`
@@ -293,11 +356,7 @@ export function useManyTables(choice: ManyTablesChoice) {
     readings,
     ticked,
     setTicked,
-    prose: {
-      options: proseOptions,
-      value: proseOptions.map((o) => o.id).filter((id) => !notProse.includes(id)),
-      onChange: setProse,
-    },
+    proseOf,
     registerAll,
     registering,
     needsCacheTtl,
