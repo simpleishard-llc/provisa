@@ -187,7 +187,10 @@ def cut(tree: exp.Expr, table: dict) -> Part:
     places = [
         place
         for tbl in tree.find_all(exp.Table)
-        if tbl.name == name and not names_a_cte_in_scope(tbl)
+        # Lowered for a driver, a reference names its schema and no catalog.
+        if tbl.name == name
+        and tbl.db in ("", table["schema_name"])
+        and not names_a_cte_in_scope(tbl)
         for place in [_place(tbl)]
         if place is not None
     ]

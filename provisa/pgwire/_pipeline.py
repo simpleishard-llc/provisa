@@ -564,7 +564,10 @@ async def _optimize_and_route(
     ``views_read`` are the registered views it reads through their expansion
     (``view_read.expanded_views``): a relationship whose source is one feeds the code table the
     statement joins (REQ-2099)."""
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from provisa.api.data.materialization import (
+        _materialize_api_to_engine_cache,
+        statement_reads,
+    )
     from provisa.api_source.engine_cache import rewrite_all_from_cache
     from provisa.cache.values_cte import with_values_ctes
     from provisa.compiler.stage2 import extract_sources, reduce_sources_for_routing
@@ -607,16 +610,23 @@ async def _optimize_and_route(
         read_args=read_args,
         role_id=gov_ctx.role_id,
     )
+    # The registered tables the names in those are keys of, read before the names are replaced.
+    _ids_of = (
+        {
+            r.key: r.row["id"]
+            for r in statement_reads(state, exec_tree, (*table_ids, *views_read))
+            if r.row is not None
+        }
+        if _values_ctes or _dropped
+        else {}
+    )
     _actually_dropped: set[str] = set()
     if _dropped:
-        from provisa.compiler.nf_extractor import (
-            drop_union_branches_for_table,
-            find_api_table_names,
-        )
+        from provisa.compiler.nf_extractor import drop_union_branches_for_table, reads_table
 
         for _dtn in _dropped:
             exec_tree = drop_union_branches_for_table(exec_tree, _dtn)
-            if _dtn in find_api_table_names(exec_tree):
+            if reads_table(exec_tree, _dtn):
                 # drop_union_branches_for_table only removes UNION branches — a no-op here
                 # means _dtn is referenced outside a union (e.g. a plain FROM, such as a
                 # required-path-param endpoint that can't be pre-materialized). It stays in
@@ -641,7 +651,9 @@ async def _optimize_and_route(
     if _view is not None:
         opt_labels.append(f"materialized view: {_view.mv.id} ({_view.match})")
     if optimized:
-        sources = reduce_sources_for_routing(governed_tree, gov_ctx, ctx, _inlined)
+        # A read named for itself (``read_args``) is one call of its table, not all of it.
+        _gone = {_ids_of[_tn] for _tn in _inlined if _tn in _ids_of}
+        sources = reduce_sources_for_routing(governed_tree, gov_ctx, ctx, _gone)
     else:
         sources = extract_sources(governed_tree, gov_ctx, ctx)
     # REQ-1491, REQ-1942: a source this environment holds unbound is reached through no
@@ -755,9 +767,7 @@ async def _read_live_parts(
     (``federation.live_only``), by the name the statement gives it: the cache rewrites of those
     landed, and the rows of those inlined (a TTL of 0, REQ-1986). Each part is cut from the
     governed statement's tree lowered to its physical names (REQ-913), never from its text."""
-    from provisa.api.data.materialization import mat_live_part
-    from provisa.compiler.naming import apply_sql_name
-    from provisa.compiler.nf_extractor import find_api_table_names
+    from provisa.api.data.materialization import mat_live_part, statement_reads
     from provisa.federation.live_only import cut, live_only_tables
 
     tables = live_only_tables(state, table_ids)
@@ -767,12 +777,11 @@ async def _read_live_parts(
 
     # The governed tree is read and never changed (_optimize_and_route): it is lowered as a copy.
     physical = lowered_to_physical(governed_tree.copy(), ctx)
-    named = {apply_sql_name(tn): tn for tn in find_api_table_names(exec_tree)}
+    reads = {r.row["id"]: r for r in statement_reads(state, exec_tree, table_ids) if r.row}
     rewrites: dict = {}
     inline: dict = {}
     for table in tables:
-        tn = named[apply_sql_name(table["table_name"])]
-        await mat_live_part(tn, cut(physical, table), state, rewrites, inline)
+        await mat_live_part(reads[table["id"]], cut(physical, table), state, rewrites, inline)
     return rewrites, inline
 
 
