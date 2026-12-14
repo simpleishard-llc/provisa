@@ -2319,6 +2319,10 @@ class _Governed:
     # The statement with the commands it names localized: they ran once, as it was prepared, and
     # are not run again when it is governed again. None: it names none.
     front: Any = None
+    # What reads the statement as its caller holds it (govern_statement's ``parsed``), of this use
+    # alone: never kept. A statement Provisa wrote says there which names are Provisa's (REQ-266);
+    # its text does not, and would be refused for them.
+    reading: Callable[[], Any] | None = None
 
 
 def _calls_a_registered_command(tree: Any, state: Any) -> bool:
@@ -2528,7 +2532,7 @@ async def _govern_on_surface(
     # REQ-2404: one statement's simultaneous first requests govern it once.
     governed = await planned(_slot, _build)
     if _own:
-        return dataclasses.replace(_own[0], session_vars=session_vars)
+        return dataclasses.replace(_own[0], session_vars=session_vars, reading=parsed)
     # REQ-2253: asked per call -- the domain filter's selection is not part of the key.
     refuse_outside(state, governed.table_ids)
     # REQ-1176: a fresh provenance stamp per use: a kept statement is every caller's, and the stamp
@@ -2537,6 +2541,7 @@ async def _govern_on_surface(
         await for_session(_slot, governed, _session_vars, _bind),
         stamp=_mint_stamp(),
         session_vars=session_vars,
+        reading=parsed,
     )
 
 
@@ -3057,7 +3062,7 @@ async def _narrowed_by_approval(
         product_statement=governed.product_statement,
         as_of=governed.as_of,
         relation_argument=governed.relation_argument,
-        parsed=None,
+        parsed=governed.reading,
         front=governed.front,
         narrow=lambda governance: narrowed(governance, rules),
     )
@@ -3065,7 +3070,7 @@ async def _narrowed_by_approval(
         values = given if given is not None else session_vars_for(role)
         again = await _bound_to_session(again, values, state)
     await _refuse_unheld(rules, again, governed.sql, governed.role_id, state)
-    return dataclasses.replace(again, session_vars=given)
+    return dataclasses.replace(again, session_vars=given, reading=governed.reading)
 
 
 async def _refuse_unheld(
