@@ -14,13 +14,19 @@ REQ-247), on a started multi-tenant server.
 The deployment's org flags nothing. Org ``acme`` is given a configuration of its own flagging a
 table and a source, and its environment ``branch`` one flagging another table. The policy, a
 webhook this test serves, denies whatever it is asked, so a covered read is refused and every other
-returns the source's rows."""
+returns the source's rows.
+
+The server runs on the test stack's Trino: the orgs of one deployment share its engine, which a
+native one is for a single org only (REQ-1266). An org's configuration is applied by the
+deployment's configured superuser, who acts in the org it names (REQ-1935): no one else holds the
+deployment's settings inside an organization (REQ-1327)."""
 
 # Requirements: REQ-203, REQ-204, REQ-247
 
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -31,11 +37,13 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
+import trino
 import yaml
 
+from tests import source_login
 from tests.integration import tenancy_e2e_support as tenancy
 
-pytestmark = [pytest.mark.integration]
+pytestmark = [pytest.mark.requires_trino, pytest.mark.integration]
 
 _ORG = "acme"
 _ENV = "branch"
@@ -43,6 +51,11 @@ _ROLE = "org_admin"
 #: table -> its source in acme.
 _TABLES = {"orders": "sales-pg", "notes": "sales-pg", "visits": "web-pg"}
 _ROWS = {1, 2}
+#: The configuration of the sales-pg the other Trino tests read.
+_SHARED_CONFIG = Path(__file__).parents[1] / "fixtures" / "two_org_trino_config.yaml"
+#: No store of its own, as the harness gives a native engine: Trino reads replicas from the control
+#: plane's database.
+_NO_STORE = {"PROVISA_MATERIALIZE_URL": ""}
 
 
 class _Policy:
@@ -78,9 +91,9 @@ class _Deployment:
     def __init__(self, boot, policy: _Policy) -> None:
         self.boot = boot
         self.policy = policy
-        operator = tenancy.operator_token(boot)
-        founder_id = tenancy.register(boot, operator, "founder", "founder@hq.test")
-        tenancy.register(boot, operator, "carol", "carol@acme.test")
+        self.operator = tenancy.operator_token(boot)
+        tenancy.register(boot, self.operator, "founder", "founder@hq.test")
+        tenancy.register(boot, self.operator, "carol", "carol@acme.test")
         self.founder = tenancy.sign_in(boot, "founder")
         tenancy.claim_platform_admin(boot, self.founder)
         self.carol = tenancy.sign_in(boot, "carol")
@@ -103,16 +116,6 @@ class _Deployment:
             assert time.monotonic() < deadline, record
             time.sleep(1)
         assert record["provisioning_state"] == "ready", record
-        # A configuration is applied by a platform administrator, in an org they belong to.
-        status, text = self.http(
-            "POST",
-            f"/admin/orgs/{_ORG}/admins/{founder_id}",
-            token=self.carol,
-            org=_ORG,
-            body={},
-            role=_ROLE,
-        )
-        assert status == 200, tenancy.said(boot, "grant org_admin", status, text)
 
     def http(
         self, method: str, path: str, *, token: str, org: str, body: Any, env=None, role=None
@@ -168,11 +171,10 @@ class _Deployment:
         status, text = self.http(
             "PUT",
             "/admin/config",
-            token=self.founder,
+            token=self.operator,
             org=_ORG,
             body=yaml.safe_dump(config).encode(),
             env=env,
-            role="platform_admin",
         )
         said = tenancy.said(self.boot, "apply the configuration", status, text)
         assert status == 200 and json.loads(text)["success"] is True, said
@@ -226,10 +228,46 @@ _READS = {"graphql": _graphql}
 _ENV_READS = ("graphql",)
 
 
+def _catalogs(conn) -> set[str]:
+    cur = conn.cursor()
+    cur.execute("SHOW CATALOGS")
+    return {row[0] for row in cur.fetchall()}
+
+
 @pytest.fixture(scope="module")
-def deployment():
+def coordinator():
+    """The test stack's Trino, whose catalogs are afterwards what they were before: a deployment
+    with a control plane of its own points the shared ones (its system catalogs, its ``sales-pg``)
+    at that database, which is gone when this module ends."""
+    from provisa.core.catalog import create_catalog
+    from provisa.core.models import Source
+    from provisa.core.trino_system_catalogs import register_catalog, system_catalog_specs
+
+    conn = trino.dbapi.connect(
+        host=os.environ.get("TRINO_HOST", "localhost"),
+        port=int(os.environ["TRINO_PORT"]),
+        user="test",
+    )
+    before = _catalogs(conn)
+    try:
+        yield
+    finally:
+        for added in _catalogs(conn) - before:
+            conn.cursor().execute(f'DROP CATALOG "{added}"').fetchall()
+        for spec in system_catalog_specs(sa.make_url(os.environ["TENANT_DATABASE_URL"])):
+            if spec.name in before:
+                register_catalog(conn, spec)
+        if "sales_pg" in before:
+            shared = yaml.safe_load(_SHARED_CONFIG.read_text())["sources"]
+            source = next(s for s in shared if s["id"] == "sales-pg")
+            create_catalog(conn, Source.model_validate(source), source_login.password())
+        conn.close()
+
+
+@pytest.fixture(scope="module")
+def deployment(coordinator):
     policy = _Policy()
-    boot = tenancy.boot_server()
+    boot = tenancy.boot_server(engine="trino", env=_NO_STORE)
     try:
         engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
         with engine.connect() as conn:
