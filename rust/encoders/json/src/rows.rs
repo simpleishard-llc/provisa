@@ -1,14 +1,14 @@
-//! REQ-2404: a nested list PostgreSQL returned as an array of its rows, written as the JSON
+//! REQ-2404: a nested list PostgreSQL returned as the text of its rows, written as the JSON
 //! PostgreSQL's own functions write of it, byte for byte.
 //!
-//! The statement (provisa.transpiler.nested_reads) selects the text of `array_agg(row)`, or of the
-//! row of a to-one: `{"(1,2.50,\"a b\")","(2,,x)"}`. A row that has reads nested in it is followed by
-//! each of them, `-` for none, and a list of such rows is them one after another in brackets:
-//! `[(1,2.50){"(a)","(b)"}(2,){}]`. Held in the row, a nested read would have its quotes doubled at
-//! every level, and so would its text. A row holds its values without their names: `RowsShape` says, once for the
-//! statement, each member's name and how its text is read. PostgreSQL's JSON of a value is, but for
-//! its quotes, the text of it, so a number's digits and a date are copied; a value of a type with
-//! no rule here comes as the JSON the statement had PostgreSQL write of it (`to_json`).
+//! The statement (provisa.transpiler.nested_reads) selects the text of each row one after another
+//! in brackets, or of the row of a to-one: `[(1,2.50,"a b")(2,,x)]`. A row that has reads nested in
+//! it is followed by each of them, `-` for none: `[(1,2.50)[(a)(b)](2,)[]]`. Held in the row, a
+//! nested read would have its quotes doubled at every level, and so would its text. A row holds its
+//! values without their names: `RowsShape` says, once for the statement, each member's name and how
+//! its text is read. PostgreSQL's JSON of a value is, but for its quotes, the text of it, so a
+//! number's digits and a date are copied; a value of a type with no rule here comes as the JSON the
+//! statement had PostgreSQL write of it (`to_json`).
 
 use std::sync::Arc;
 
@@ -134,49 +134,37 @@ fn refused(m: &str) -> Error {
 }
 
 fn corrupt() -> Error {
-    refused("a nested list's text is not an array of the rows its statement gave it")
+    refused("a nested list's text is not of the rows its statement gave it")
 }
 
-/// What ends a value that is not in quotes, and how a quote or a backslash in one that is was
-/// written.
-#[derive(Clone, Copy)]
-enum Within {
-    /// An array: `}`, and a backslash before each.
-    Array,
-    /// A row: `)`, and each twice.
-    Row,
-}
-
-/// The value of an array or a row that starts at `at`, and where it ends. One written with a quote
-/// or a backslash in it is put in `held`.
-fn next<'a>(text: &'a [u8], at: usize, within: Within, held: &'a mut Vec<u8>) -> Res<(Option<&'a [u8]>, usize)> {
-    let close = match within {
-        Within::Array => b'}',
-        Within::Row => b')',
-    };
+/// The value of a row that starts at `at`, and where it ends. One written with a quote or a backslash
+/// in it, each of them twice, is put in `held`.
+fn next<'a>(text: &'a [u8], at: usize, held: &'a mut Vec<u8>) -> Res<(Option<&'a [u8]>, usize)> {
     if text.get(at) != Some(&b'"') {
-        let len = text[at..].iter().position(|c| *c == b',' || *c == close).ok_or_else(corrupt)?;
+        let len = text[at..].iter().position(|c| matches!(c, b',' | b')')).ok_or_else(corrupt)?;
         return Ok(((len > 0).then_some(&text[at..at + len]), at + len));
     }
     let start = at + 1;
     let mut from = start;
-    let mut escaped = false;
+    let mut doubled = false;
     loop {
-        let k = from + text[from..].iter().position(|c| *c == b'"' || *c == b'\\').ok_or_else(corrupt)?;
-        // A quote or a backslash of the value comes after another: of a row's, after its like.
-        let of_value = text[k] == b'\\' || (matches!(within, Within::Row) && text.get(k + 1) == Some(&b'"'));
-        if !escaped && of_value {
-            held.clear();
-            escaped = true;
+        let k = from + text[from..].iter().position(|c| matches!(c, b'"' | b'\\')).ok_or_else(corrupt)?;
+        let of_value = text.get(k + 1) == Some(&text[k]);
+        if !of_value && text[k] == b'\\' {
+            return Err(corrupt());
         }
-        if escaped {
+        if !doubled && of_value {
+            held.clear();
+            doubled = true;
+        }
+        if doubled {
             held.extend_from_slice(&text[from..k]);
         }
         if !of_value {
-            let whole: &[u8] = if escaped { held } else { &text[start..k] };
+            let whole: &[u8] = if doubled { held } else { &text[start..k] };
             return Ok((Some(whole), k + 1));
         }
-        held.push(*text.get(k + 1).ok_or_else(corrupt)?);
+        held.push(text[k]);
         from = k + 2;
     }
 }
@@ -210,38 +198,21 @@ impl Shape {
         if self.one {
             return self.row(text, at, spare, out);
         }
-        if text[at..].starts_with(b"{}") {
-            out.extend_from_slice(b"[]");
-            return Ok(at + 2);
+        if text.get(at) != Some(&b'[') {
+            return Err(corrupt());
         }
+        at += 1;
         let apart: &[u8] = if self.spaced { b", " } else { b", \n " };
         out.push(b'[');
-        if self.nests {
-            if text.get(at) != Some(&b'[') {
-                return Err(corrupt());
-            }
-            at = self.row(text, at + 1, spare, out)?;
-            while text.get(at) == Some(&b'(') {
+        let mut first = true;
+        while text.get(at) == Some(&b'(') {
+            if !first {
                 out.extend_from_slice(apart);
-                at = self.row(text, at, spare, out)?;
             }
-        } else {
-            let mut held = spare.pop().unwrap_or_default();
-            let mut open = b'{';
-            while text.get(at) == Some(&open) {
-                if open == b',' {
-                    out.extend_from_slice(apart);
-                }
-                let (row, end) = next(text, at + 1, Within::Array, &mut held)?;
-                let row = row.ok_or_else(corrupt)?;
-                if self.row(row, 0, spare, out)? != row.len() {
-                    return Err(corrupt());
-                }
-                (open, at) = (b',', end);
-            }
-            spare.push(held);
+            first = false;
+            at = self.row(text, at, spare, out)?;
         }
-        if text.get(at) != Some(if self.nests { &b']' } else { &b'}' }) {
+        if text.get(at) != Some(&b']') {
             return Err(corrupt());
         }
         out.push(b']');
@@ -267,7 +238,7 @@ impl Shape {
                     if text.get(at) != Some(&open) {
                         return Err(corrupt());
                     }
-                    let (value, end) = next(text, at + 1, Within::Row, &mut held)?;
+                    let (value, end) = next(text, at + 1, &mut held)?;
                     match value {
                         Some(value) => member.write(value, out)?,
                         None => out.extend_from_slice(b"null"),
@@ -390,18 +361,18 @@ mod tests {
     #[test]
     fn a_text_is_itself_however_it_was_quoted() {
         let of = shape(false, vec![Member::Text, Member::Text]);
-        assert_eq!(said(&of, r#"{"(a,)","(\"\",\"b c\")"}"#).unwrap(), "[{\"0\":\"a\",\"1\":null}, \n {\"0\":\"\",\"1\":\"b c\"}]");
-        // a"b\c in a row in an array: each doubled, then each escaped.
-        assert_eq!(said(&of, r#"{"(\"a\"\"b\\\\c\",NULL)"}"#).unwrap(), r#"[{"0":"a\"b\\c","1":"NULL"}]"#);
-        assert_eq!(said(&of, "{}").unwrap(), "[]");
+        assert_eq!(said(&of, r#"[(a,)("","b c")]"#).unwrap(), "[{\"0\":\"a\",\"1\":null}, \n {\"0\":\"\",\"1\":\"b c\"}]");
+        // a"b\c in a row: each doubled.
+        assert_eq!(said(&of, r#"[("a""b\\c",NULL)]"#).unwrap(), r#"[{"0":"a\"b\\c","1":"NULL"}]"#);
+        assert_eq!(said(&of, "[]").unwrap(), "[]");
     }
 
     #[test]
     fn a_list_in_a_row_in_a_list() {
         let of = shape(false, vec![Member::Rows(shape(false, vec![Member::Text])), Member::Number]);
-        let text = r#"[(1){"(a)","(\"b c\")"}(NaN){}]"#;
+        let text = r#"[(1)[(a)("b c")](NaN)[]]"#;
         assert_eq!(said(&of, text).unwrap(), "[{\"0\":[{\"0\":\"a\"}, \n {\"0\":\"b c\"}],\"1\":1}, \n {\"0\":[],\"1\":\"NaN\"}]");
-        for text in ["[]", "[(1){}", "[(1)]", "[(1){}x]", "[(1){}]]", "[(1,2){}]", "[(1", "[(1)-", "[(1){\"(a)\"]"] {
+        for text in ["", "[(1)[]", "[(1)]", "[(1)[]x]", "[(1)[]]]", "[(1,2)[]]", "[(1", "[(1)-", "[(1)[(a)]", "[(1){}]"] {
             assert!(said(&of, text).is_none(), "{text}");
         }
     }
@@ -412,7 +383,7 @@ mod tests {
         let of = shape(true, vec![Member::Text, Member::Rows(named), Member::Rows(shape(true, vec![Member::Rows(shape(false, vec![Member::Bool]))]))]);
         // A quote and a bracket in the row's own value end neither.
         assert_eq!(
-            said(&of, r#"("a"")("" b")(c)(){"(t)"}"#).unwrap(),
+            said(&of, r#"("a"")("" b")(c)()[(t)]"#).unwrap(),
             r#"{"0":"a\")(\" b","1":{"0":"c"},"2":{"0":[{"0":true}]}}"#
         );
         assert_eq!(said(&of, "()--").unwrap(), r#"{"0":null,"1":null,"2":null}"#);
@@ -436,7 +407,7 @@ mod tests {
     #[test]
     fn what_the_statement_did_not_give_is_refused() {
         let of = shape(false, vec![Member::Number, Member::Bool]);
-        for text in ["", "{", "{}x", "{\"(1,t)\"", "{\"(1,t\"}", "{\"(1,t)\"}}", "{\"(1)\"}", "{\"(1,t,2)\"}", "{\"(x,t)\"}", "{\"(1,x)\"}", "{(1,t)}", "{\"(1,t)\\"] {
+        for text in ["", "[", "[]x", "{}", "[(1,t)", "[(1,t]", "[(1,t)]]", "[(1)]", "[(1,t,2)]", "[(x,t)]", "[(1,x)]", "[1,t]", "[(1,t),(1,t)]", "[(1,\"t\\\")]", "[(1,\"t)]"] {
             assert!(said(&of, text).is_none(), "{text}");
         }
     }

@@ -19,7 +19,8 @@ grew can tell whether the cap was in force.
 Each is opened, too, without DuckDB 2.0's ``remote_pushdown`` optimizer (:data:`PLANNED`; new in 2.0,
 1.5.5 had none): once a PostgreSQL catalog is attached it plans a statement over a large constant
 list for minutes -- Cypher's ``UNWIND range(1000000, 2000000)`` took 73 s to plan where it answers
-in 0.2 s without it (REQ-1142). Nor with its ``common_subplan``, which answers wrong rows (#418).
+in 0.2 s without it (REQ-1142). Nor with its ``common_subplan`` (#418) or
+``statistics_propagation`` (a LIMIT or EXISTS over an outer join), which answer wrong rows.
 Nor does one read files ahead (``read_ahead_depth``, also new in 2.0), which ends the process."""
 
 from __future__ import annotations
@@ -51,12 +52,16 @@ DuckDBConfig = dict[str, str | bool | int | float | list[str]]
 #: How every database this process opens plans: without 2.0's remote_pushdown, as DuckDB 1.5.5 did,
 #: and without common_subplan, which answers wrong rows: DuckDB 2.0.0 reads two arms of a UNION ALL
 #: that join one table twice by different columns as one subplan and swaps the columns (#418).
+#: And without statistics_propagation, which drops a LIMIT over an outer join whose filled-in side it
+#: found empty, so an EXISTS there answers false and a NOT EXISTS true (2.0.0 and 2.0.1; 1.5.6 and
+#: 2.1's development builds answer right, duckdb/duckdb#28649). It comes back once the DuckDB pinned
+#: here has that fix.
 #: And without its file read-ahead: a recursive query (a Cypher variable-length path) that cannot open
 #: one of the files it listed then ends the whole process with a segmentation fault, or never returns,
 #: instead of failing that query (DuckDB 2.0.0 and 2.0.1, #423). The setting is the database's, not a
 #: statement's, so it is off for every query.
 PLANNED: DuckDBConfig = {
-    "disabled_optimizers": "remote_pushdown,common_subplan",
+    "disabled_optimizers": "remote_pushdown,common_subplan,statistics_propagation",
     "read_ahead_depth": 0,
 }
 
