@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: c4d5563b-6166-419b-8633-25b437b6525e
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -238,7 +239,8 @@ async def test_a_hit_on_what_a_flight_miss_on_trino_kept_is_the_protocols_own_mi
     )
     streamed, hit, flight_hit = await _kept(_Arrow(miss))
     assert await _answers(hit) == await _answers(miss)
-    assert streamed.equals(table) and flight_hit.equals(table)
+    for sent in (streamed, flight_hit):  # by repr: an array of the corpus holds a NaN
+        assert sent.schema == table.schema and repr(sent.to_pylist()) == repr(table.to_pylist())
 
 
 async def test_a_column_flight_reads_as_its_registered_type_is_kept_as_the_engine_read_it():
