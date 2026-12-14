@@ -49,7 +49,8 @@ def server(request):
     orders["columns"] += [
         {"name": "amount", "data_type": "numeric(12,2)", "visible_to": _READERS},
         {"name": "parts", "data_type": "numeric(6,2)[]", "visible_to": _READERS},
-        {"name": "grid", "data_type": "numeric(6,2)[][]", "visible_to": _READERS},
+        # Two-dimensional values: PostgreSQL's array type names no number of dimensions.
+        {"name": "grid", "data_type": "numeric(6,2)[]", "visible_to": _READERS},
     ]
     boot = WorkerBoot(
         1,
