@@ -193,6 +193,101 @@ def test_snowflake_engine_statement_without_values_is_run_as_its_text() -> None:
     assert runtime_args(statement) == ("""SELECT "a" FROM "t" WHERE "d" LIKE 'x%'""", None)
 
 
+#: Two values, one used twice and written before the other, beside strings holding markers.
+_TWO_VALUES = (
+    "SELECT a FROM t WHERE a = $2 AND b > $1 AND c <> '$2' AND d LIKE 'x%' AND e <> '?' AND f = $2"
+)
+
+
+@pytest.mark.parametrize(
+    ("url", "marks", "like"),
+    [
+        ("postgresql+psycopg2://h/d", ("%s", "%s", "%s"), "x%%"),
+        ("redshift+psycopg2://h/d", ("%s", "%s", "%s"), "x%%"),
+        ("mysql+pymysql://h/d", ("%s", "%s", "%s"), "x%%"),
+        ("singlestoredb://h/d", ("%s", "%s", "%s"), "x%%"),
+        ("mssql+pyodbc://h/d", ("?", "?", "?"), "x%"),
+        ("oracle+oracledb://h/d", (":1", ":2", ":3"), "x%"),
+    ],
+)
+def test_a_url_engine_binds_as_its_driver_does(
+    monkeypatch: pytest.MonkeyPatch, url: str, marks: tuple[str, ...], like: str
+) -> None:
+    """The driver the engine's URL names reads its own markers, in the order they are written, and
+    none of the dialect's own (``$1``, ``@1``)."""
+    from provisa.federation.engine import build_engine
+
+    monkeypatch.setenv("PROVISA_ENGINE_URL", url)
+    backend = build_engine("sqlalchemy").backend
+    text, params = runtime_args(backend.bound_physical(_tree(_TWO_VALUES), [7, "x"]))
+    first, second, third = marks
+    assert text.replace('"', "").replace("`", "") == (
+        f"SELECT a FROM t WHERE a = {first} AND b > {second} AND c <> '$2' "
+        f"AND d LIKE '{like}' AND e <> '?' AND f = {third}"
+    )
+    assert params == ["x", 7, "x"]
+
+
+@pytest.mark.parametrize("dialect", ["saphana", "db2"])
+def test_hana_and_db2_bind_their_values_in_order(dialect: str) -> None:
+    """hdbcli and ibm_db declare ``qmark``, each in an extra of its own, so the form is written
+    here without its driver. Both dialects refuse a value used twice or out of order by name."""
+    from provisa.transpiler.transpile import Lowered
+
+    tree = _tree("SELECT a FROM t WHERE a = $1 AND b > $2 AND d <> 'x%'")
+    text, params = runtime_args(Lowered(tree, dialect).bound(bind_style.QMARK, ["x", 7]))
+    assert text.replace('"', "") == "SELECT a FROM t WHERE a = ? AND b > ? AND d <> 'x%'"
+    assert params == ["x", 7]
+
+
+def test_a_url_engine_statement_without_values_is_run_as_its_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from provisa.federation.engine import build_engine
+
+    monkeypatch.setenv("PROVISA_ENGINE_URL", "postgresql+psycopg2://h/d")
+    backend = build_engine("sqlalchemy").backend
+    statement = backend.bound_physical(_tree("SELECT a FROM t WHERE d LIKE 'x%'"), [])
+    assert runtime_args(statement) == ("SELECT a FROM t WHERE d LIKE 'x%'", None)
+
+
+@pytest.mark.parametrize("kind", ["fabric", "synapse"])
+def test_a_tsql_warehouse_engine_sends_its_values(kind: str) -> None:
+    """pyodbc takes ``?`` by occurrence; the runtime hands it the values beside the text."""
+    from provisa.federation.engine import build_engine
+    from provisa.federation.mssql_warehouse_runtime import MssqlWarehouseRuntime
+
+    sent: list[tuple[Any, ...]] = []
+
+    class _OdbcCursor:
+        description = (("a",),)
+
+        def execute(self, *args: Any) -> None:
+            sent.append(args)
+
+        def fetchmany(self, _size: int) -> list[tuple[Any, ...]]:
+            return []
+
+        def cancel(self) -> None: ...
+
+        def close(self) -> None: ...
+
+    runtime = object.__new__(MssqlWarehouseRuntime)
+    runtime._conn = SimpleNamespace(cursor=_OdbcCursor)
+    backend = build_engine(kind).backend
+    for values in ([7, "x"], []):
+        sql = _TWO_VALUES if values else "SELECT a FROM t WHERE d LIKE 'x%'"
+        runtime.run_arrow_stream(*runtime_args(backend.bound_physical(_tree(sql), values)))
+    assert sent == [
+        (
+            "SELECT a FROM t WHERE a = ? AND b > ? AND c <> '$2' AND d LIKE 'x%' "
+            "AND e <> '?' AND f = ?",
+            ["x", 7, "x"],
+        ),
+        ("SELECT a FROM t WHERE d LIKE 'x%'",),
+    ]
+
+
 def test_bigquery_engine_binds_by_the_names_its_client_takes() -> None:
     """BigQuery's named query parameters are ``@pN``, the values by name. A ``$2``, a ``%`` or an
     ``@p1`` inside a string is the string's, and a ``%`` is written as it is."""

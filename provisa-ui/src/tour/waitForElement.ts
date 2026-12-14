@@ -63,6 +63,42 @@ export function waitForElement(
 }
 
 /**
+ * Resolve once nothing matching `selector` is in the DOM. Called before a statement is handed to an
+ * explorer already on screen (REQ-2010): what the step before left there (its rows, its refusal)
+ * matches the next step's too, and goes only when the page takes the hand-off, however many frames
+ * that needs. Rejects after `timeoutMs`, or when `signal` aborts, as {@link waitForElement} does.
+ */
+export function waitUntilGone(
+  selector: string,
+  timeoutMs = ANCHOR_WAIT_MS,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (!document.querySelector(selector)) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const stop = () => {
+      observer.disconnect();
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const observer = new MutationObserver(() => {
+      if (document.querySelector(selector)) return;
+      stop();
+      resolve();
+    });
+    const timer = setTimeout(() => {
+      stop();
+      reject(new Error(`Tour: still on the page after ${timeoutMs}ms: ${selector}`));
+    }, timeoutMs);
+    const onAbort = () => {
+      stop();
+      reject(new Error(`Tour: wait for ${selector} to go abandoned`));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+  });
+}
+
+/**
  * REQ-2052: watch for what a page shows when a step's object does not exist (a table never
  * profiled). Once it appears, `said` is told its text and `abort` stops the step's waits, so the
  * step is stuck at once, naming why, instead of waiting out an anchor nothing will draw.

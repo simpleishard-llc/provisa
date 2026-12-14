@@ -88,6 +88,12 @@ export function numericSize(dataType: string): NumericSize | null {
   return { precision: Number(sized[1]), scale: sized[2] === undefined ? 0 : Number(sized[2]) };
 }
 
+/** Whether a column still has the size measured from its data, which a person may declare as it
+ *  stands (REQ-826): another type or size given in the form is declared by giving it. */
+export function isMeasured(c: { dataType: string | null; measuredType?: string | null }): boolean {
+  return Boolean(c.measuredType) && c.dataType === c.measuredType;
+}
+
 /** Whether a column type is a numeric that declares no precision and scale: refused in a key
  *  (REQ-826). Money is a sized decimal. */
 export function isUnsizedNumeric(

@@ -15,8 +15,8 @@ orjson's ``dumps`` is not used: PYSEC-2026-4406 (a heap overflow closing nested 
 output) has no fixed release, and a row value may be a nested array. The body is byte for byte
 what ``orjson.dumps(content, default=..., option=OPT_NON_STR_KEYS | OPT_SERIALIZE_NUMPY)`` wrote:
 compact separators, UTF-8 text, orjson's float spelling (``1e-7``, ``0.00001``, ``1e+16``; a
-non-finite float is ``null``), orjson's datetime, date, time, UUID, enum, dataclass and numpy
-forms, non-string keys written as strings, and orjson's nesting limit.
+non-finite float is ``null``), orjson's UUID, enum, dataclass and numpy forms, non-string keys
+written as strings, and orjson's nesting limit.
 
 A data route returns this response directly, built from its rows. FastAPI otherwise runs
 ``jsonable_encoder`` over a returned dict before any response class sees it: a full Python walk of
@@ -30,9 +30,13 @@ or the string of them where exact decimals are on (REQ-2171, JSON FORM SETTINGS)
 is written with all its digits, and a number inside JSON text is written as that text. What JSON
 cannot carry -- nesting past 255 levels, a lone surrogate -- is refused by name
 (``JsonResponseRefused``), never a 500.
+
+A date, time or timestamp is PostgreSQL's own JSON of it in a UTC session, as the encoders write
+it (REQ-1908, amended 2026-12-12): no trailing zeros in a fraction, a timestamptz in UTC, a BC
+date or one past year 9999 ``0044-03-15 BC`` or ``10000-01-01``, a timetz with its offset.
 """
 
-# Requirements: REQ-1867
+# Requirements: REQ-1867, REQ-1908
 
 from __future__ import annotations
 
@@ -49,9 +53,10 @@ from uuid import UUID
 from dateutil.relativedelta import relativedelta
 from fastapi.responses import JSONResponse
 
-from provisa.core.ir_types import infinity_of, iso8601_duration
+from provisa.core.ir_types import CalendarText, infinity_of, iso8601_duration, json_instant
 from provisa.core.json_refusal import JsonResponseRefused
 from provisa.core.numeric_type import DecimalText, decimal_text
+from provisa.executor.serialize import temporal_text
 
 #: orjson's nesting limit, kept so a body refused before is refused now: a dict, or a list with
 #: anything in it, is refused at this depth less one (an empty list is never checked).
@@ -105,31 +110,15 @@ def _numpy_float(value: Any) -> str:  # noqa: ANN401 — a numpy floating scalar
     return sign + whole + "." + (digits[power + 1 :] or "0")
 
 
-def _offset(value: datetime) -> str:
-    offset = value.utcoffset()
-    if offset is None:
-        return ""
-    seconds = int(offset.total_seconds())
-    sign = "-" if seconds < 0 else "+"
-    hours, rest = divmod(abs(seconds), 3600)
-    return f"{sign}{hours:02d}:{rest // 60:02d}"
-
-
 def _datetime(value: datetime) -> str:
-    """A datetime as orjson writes it: ISO 8601, microseconds when there are any, the offset as
-    hours and minutes."""
-    return '"' + value.replace(tzinfo=None).isoformat() + _offset(value) + '"'
-
-
-def _time(value: time) -> str:
-    if value.tzinfo is not None:
-        # orjson refuses a time of day with a zone, and so does this encoder (a 500, as before).
-        raise TypeError("datetime.time must not have tzinfo set")
-    return '"' + value.isoformat() + '"'
+    """A finite timestamp as PostgreSQL's JSON writes it, a timestamptz in UTC (REQ-1908)."""
+    return temporal_text(value) if value.tzinfo is None else json_instant(value)
 
 
 def _key(key: Any) -> str:  # noqa: ANN401 — a dict key
     """A non-string dict key as orjson's OPT_NON_STR_KEYS writes it."""
+    if isinstance(key, CalendarText):
+        return key.iso_text
     if isinstance(key, str):
         return str.__str__(key)
     if key is True or key is False:
@@ -142,9 +131,9 @@ def _key(key: Any) -> str:  # noqa: ANN401 — a dict key
     if kind is float:
         return _float(key)
     if kind is datetime:
-        return _datetime(key)[1:-1]
+        return _datetime(key)
     if kind is date or kind is time:
-        return key.isoformat()
+        return temporal_text(key)
     if kind is UUID:
         return str(key)
     if isinstance(key, Enum):
@@ -180,6 +169,8 @@ def _encode_unknown(value: Any) -> Any:  # noqa: ANN401 — whatever the encoder
         # PostgreSQL's infinite date or timestamp (ir_types.infinite_date), as pgwire writes it:
         # jsonable_encoder writes the finite edge date the IR holds it as.
         return "infinity" if sign > 0 else "-infinity"
+    if isinstance(value, datetime):
+        return _datetime(value)
     try:
         return jsonable_encoder(value)
     except ValueError as exc:  # jsonable_encoder's own, which names no type
@@ -299,11 +290,12 @@ class _Writer:
         if kind is Fragment:
             self.fragment(value.text)
         elif kind is datetime:
-            self.chunks.append(_datetime(value))
-        elif kind is date:
-            self.chunks.append('"' + value.isoformat() + '"')
-        elif kind is time:
-            self.chunks.append(_time(value))
+            self.chunks.append('"' + _datetime(value) + '"')
+        elif kind is date or kind is time:
+            self.chunks.append('"' + temporal_text(value) + '"')
+        elif kind is CalendarText:
+            # A BC date or one past year 9999, which is text to every writer but JSON (REQ-1908).
+            self.chunks.append('"' + value.iso_text + '"')
         elif kind is UUID:
             self.chunks.append('"' + str(value) + '"')
         elif kind is DecimalText or isinstance(value, Decimal):
@@ -369,7 +361,7 @@ class _Writer:
         elif isinstance(value, np.datetime64):
             if np.isnat(value):
                 raise TypeError("unsupported numpy.datetime64 unit: NaT")
-            self.chunks.append(_datetime(value.astype("datetime64[us]").item()))
+            self.chunks.append('"' + _datetime(value.astype("datetime64[us]").item()) + '"')
         else:
             return False
         return True

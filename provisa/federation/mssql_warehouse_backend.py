@@ -21,9 +21,14 @@ from typing import Any
 from provisa.federation.engine import UnreachableSource
 from provisa.federation.mssql_warehouse_runtime import driver_error
 from provisa.federation.native_backend import NativeEngineBackend
+from provisa.transpiler.bind_style import QMARK
 
 
 class _MssqlWarehouseBackend(NativeEngineBackend):
+    #: REQ-913: pyodbc's ``?`` by occurrence, as the direct driver's (``MssqlWarehouseDriver``).
+    #: T-SQL's own ``@1`` is a variable the statement would have to declare.
+    bind_style = QMARK
+
     # The driver error ORed into the base "this table is not queryable" set, as PgBackend/
     # DuckDBBackend do (native_backend._attach_errors). Without it one registered source whose
     # attach fails on the warehouse (e.g. a config source registered under schema `public`, which

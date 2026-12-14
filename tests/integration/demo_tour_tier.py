@@ -24,6 +24,7 @@ provisa-ui/e2e/demo-tour-walk.spec.ts.
 from __future__ import annotations
 
 import json
+import os
 import signal
 import subprocess
 import sys
@@ -42,6 +43,9 @@ from tests.integration.test_sandbox_visitor_walk import (
 def serve(demo: str) -> None:
     if not serves_on_regions_tier(_NAMED / demo):
         raise SystemExit(f"{demo} names no regions: it is not served by the regions tier")
+    # The demos site's tier names its public address (PROVISA_PUBLIC_URL, scripts/deploy-cloud.sh), as
+    # every subject's IRI starts with it: unset, the vocabulary a table's panel reads is refused.
+    os.environ["PROVISA_PUBLIC_URL"] = "https://demos.provisa.example"
     with tempfile.TemporaryDirectory(prefix=f"tour-{demo}-") as tmp:
         work = Path(tmp)
         bundle = _bundle(demo, work / "built")
