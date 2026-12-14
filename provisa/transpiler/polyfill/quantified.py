@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 6b860bc7-d760-4369-9f8a-94777d0141a9
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -24,6 +25,14 @@ from provisa.transpiler.polyfill.notation import Form, Refusal, Rewrite
 
 FAMILY = "quantified comparisons"
 
+#: What a comparison counted over its list is refused with where it holds an aggregate or a window
+#: function: in the subquery either would be of the list's elements, not of the query's rows.
+AGGREGATED = Refusal(
+    "0A000",
+    "a comparison with ANY or ALL has no form on BigQuery where it holds an aggregate or a window "
+    "function",
+)
+
 _WRITTEN: dict[str, Form] = {"bigquery": Rewrite(quantified, keeps_old=True)}
 
 
@@ -31,7 +40,7 @@ def _not_had(*texts: str) -> tuple[Limitation, ...]:
     return tuple(map(Limitation, texts))
 
 
-def _refused(dialect: str, title: str) -> tuple[Limitation, ...]:
+def _refused(title: str) -> tuple[Limitation, ...]:
     return tuple(
         Limitation(
             f"Refused by name with {quantifier.upper()}: no form there is held exact.",
@@ -41,7 +50,7 @@ def _refused(dialect: str, title: str) -> tuple[Limitation, ...]:
     )
 
 
-_REFUSED = {"db2": _refused("db2", "Db2"), "saphana": _refused("saphana", "SAP HANA")}
+_REFUSED = {"db2": _refused("Db2"), "saphana": _refused("SAP HANA")}
 
 _NONE_OF_ROWS = (
     "{engine} has no comparison with ANY or ALL of a query's rows: the statement fails with the "
@@ -55,10 +64,26 @@ _NO_LISTS = (
     "{engine} has no comparison with ANY or ALL of a list: the statement fails with the engine's "
     "own error."
 )
+#: Of the comparisons made in a subquery over the list: every one but = ANY, <> ALL and one with
+#: elements the statement writes.
 _AGGREGATED = Limitation(
-    "A comparison other than = ANY and <> ALL whose left side holds an aggregate or a window "
-    "function fails with BigQuery's own error: it is made in a subquery, which takes neither from "
-    "the query around it."
+    "A comparison other than = ANY and <> ALL that holds an aggregate or a window function is "
+    "refused by name, unless the statement writes the elements: it is made in a subquery, where "
+    "either would be of the list's elements.",
+    AGGREGATED,
+)
+_VOLATILE = Limitation(
+    "A left side that answers anew each time it is asked (random()) is asked once for each "
+    "element, where PostgreSQL asks it once."
+)
+_JOINED = Limitation(
+    "In the ON of a join the statement fails with BigQuery's own error: it takes no subquery that "
+    "reads a table there. In the WHERE of an inner join it is the same comparison."
+)
+_UNTYPED = Limitation(
+    "A list bound with no cast, compared otherwise than = ANY and <> ALL, beside a parameter bound "
+    "to a null or to a list of none: the statement is refused, since BigQuery reads the type of "
+    "the one from a statement it cannot read for the other. Cast the list, $1::bigint[]."
 )
 _NAN = Limitation(
     "A NaN is compared as BigQuery's own operators compare it: equal to nothing and neither above "
@@ -74,7 +99,7 @@ OF_ROWS = Feature(
     read=Side(
         rules=(Rule(None, _WRITTEN),),
         limitations={
-            "bigquery": (_AGGREGATED, _NAN),
+            "bigquery": (_AGGREGATED, _JOINED, _VOLATILE, _NAN),
             "clickhouse": _not_had(
                 "= ANY and <> ANY of a query fail with ClickHouse's syntax error.",
                 "The ordered comparisons (>, >=, <, <=) pass over a NULL among the rows, where "
@@ -112,7 +137,7 @@ OF_A_LIST = Feature(
     read=Side(
         rules=(Rule(None, _WRITTEN),),
         limitations={
-            "bigquery": (_AGGREGATED, _NAN),
+            "bigquery": (_AGGREGATED, _UNTYPED, _VOLATILE, _NAN),
             "duckdb": _not_had(
                 "A NULL list is read as an empty one: ANY of it is false and ALL true, where "
                 "PostgreSQL's are NULL. ALL of a natively array column is NULL of a NULL array."

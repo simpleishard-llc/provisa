@@ -35,7 +35,8 @@ from provisa.executor.trino_flight import render_param
 from provisa.federation.clickhouse_runtime import _parameter_type
 from provisa.transpiler import bind_style
 from provisa.transpiler.bind_style import BindStyle, BoundStatement
-from provisa.transpiler.transpile import transpile, transpile_bound
+from provisa.transpiler.function_macros import FunctionRefused
+from provisa.transpiler.transpile import lowered_statement, transpile, transpile_bound
 from tests.bound_statements import authored
 
 #: A WITH clause the generator writes after the body it heads, a ``$N`` used twice and out of
@@ -193,19 +194,77 @@ def test_the_statement_is_written_for_each_drivers_bind_style(
         ("a <> ALL($1)", "(NOT a IN UNNEST(@p1))"),
         ("a <> ALL($1) IS NULL", "(NOT a IN UNNEST(@p1)) IS NULL"),
         ("a = ANY($1::text[])", "(a IN UNNEST(CAST(@p1 AS ARRAY<STRING>)))"),
-        ("a <> ALL(ARRAY['x', 'y'])", "(NOT a IN UNNEST(['x', 'y']))"),
+        ("a <> ALL(ARRAY['x', 'y'])", "(NOT a IN ('x', 'y'))"),
+        ("a = ANY(ARRAY[]::text[])", "FALSE"),
+        (
+            "a > ALL(ARRAY['1', NULL]::int[])",
+            "(a > CAST('1' AS INT64) AND a > CAST(NULL AS INT64))",
+        ),
+        ("a < SOME(VALUES (1), (2))", "(a < 1 OR a < 2)"),
+        ("a = ANY('{x,\"y,z\",NULL}')", "(a IN ('x', 'y,z', NULL))"),
+        ("a = ANY('{1,2}'::int[])", "(a IN (CAST('1' AS INT64), CAST('2' AS INT64)))"),
+        ("a::int = ANY('{1}')", "(CAST(a AS INT64) IN (CAST('1' AS INT64)))"),
+        ("MAX(a) > ANY(ARRAY[1, 2])", "(MAX(a) > 1 OR MAX(a) > 2)"),
+        ("a = ANY(NULL::text[])", "CAST(NULL AS BOOL)"),
         ("$1 = ANY(tags)", "CASE WHEN NOT tags IS NULL THEN @p1 IN UNNEST(tags) END"),
-        # A set of rows is no list, and neither is any other comparison a membership.
-        ("a = ANY(SELECT b FROM u)", "a = ANY (SELECT b FROM u)"),
-        ("a > ANY($1)", "a > ANY(@p1)"),
+        ("a = ANY(SELECT b FROM u)", "(a IN (SELECT b FROM u))"),
+        ("a <> ALL(SELECT b FROM u)", "(NOT a IN (SELECT b FROM u))"),
+        ("a = ANY(ARRAY(SELECT b FROM u))", "(a IN (SELECT b FROM u))"),
+        (
+            "a > ANY($1)",
+            "(SELECT CASE WHEN LOGICAL_OR(_held) THEN TRUE WHEN COUNT(_held) = COUNT(*) THEN FALSE "
+            "END FROM (SELECT a > _element AS _held FROM UNNEST(@p1) AS _element))",
+        ),
+        (
+            "a = ALL(SELECT b FROM u)",
+            "(SELECT CASE WHEN NOT LOGICAL_AND(_held) THEN FALSE WHEN COUNT(_held) = COUNT(*) THEN "
+            "TRUE END FROM (SELECT a = _element AS _held FROM UNNEST(ARRAY(SELECT b FROM u)) AS "
+            "_element))",
+        ),
     ],
 )
-def test_bigquery_reads_a_list_as_the_membership_it_has(said: str, written: str) -> None:
-    """REQ-913: BigQuery has no ``= ANY(list)`` or ``<> ALL(list)``, only ``IN UNNEST``, which
-    reads a null list as an empty one: where the list is computed, a null one answers null, as
-    PostgreSQL does."""
+def test_bigquery_reads_a_quantified_comparison_in_a_form_it_has(said: str, written: str) -> None:
+    """REQ-913, REQ-2236: BigQuery compares with no ANY or ALL, so each is written as a membership
+    or as the comparisons with its elements; a computed list that is null, which ``UNNEST`` reads
+    as an empty one, answers null, as PostgreSQL does."""
     bound = _bound("bigquery", bind_style.BIGQUERY, [["x"]], f"SELECT 1 FROM t WHERE {said}")
     assert bound.text == f"SELECT 1 FROM t WHERE {written}"
+
+
+@pytest.mark.parametrize(
+    ("value", "any_of", "all_of"),
+    [
+        (None, "CAST(NULL AS BOOL)", "CAST(NULL AS BOOL)"),
+        ([], "FALSE", "TRUE"),
+        ([None], "CAST(NULL AS BOOL)", "CAST(NULL AS BOOL)"),
+    ],
+)
+@pytest.mark.parametrize("listed", ["$1", "$1::int[]"])
+@pytest.mark.parametrize("kept", [False, True])
+def test_bigquery_is_told_the_answer_of_a_list_bound_to_no_value(
+    value: object, any_of: str, all_of: str, listed: str, kept: bool
+) -> None:
+    """REQ-913: a list bound to a null, to none or to nulls names no type BigQuery could compare
+    by; the statement says PostgreSQL's answer of it, and one kept reads its next list."""
+    sql = f"SELECT a = ANY({listed}), NOT a > ALL({listed}) FROM t WHERE b = $2"
+    if kept:
+        lowered = lowered_statement(_tree(sql), "bigquery", generated=False)
+        before = lowered.bound(bind_style.BIGQUERY, [[1], 2]).text
+        bound = lowered.bound(bind_style.BIGQUERY, [value, 2])
+        assert lowered.bound(bind_style.BIGQUERY, [[1], 2]).text == before
+        assert "UNNEST" in before
+    else:
+        bound = _bound("bigquery", bind_style.BIGQUERY, [value, 2], sql)
+    assert bound.text == f"SELECT {any_of}, NOT {all_of} FROM t WHERE b = @p2"
+    assert bound.parameters == {"p1": value, "p2": 2}
+
+
+@pytest.mark.parametrize("said", ["MAX(a) > ANY($1)", "ROW_NUMBER() OVER () = ALL($1)"])
+def test_bigquery_refuses_by_name_an_aggregate_compared_with_a_list(said: str) -> None:
+    """REQ-2236: in the subquery that counts the comparisons it would be of the list's elements."""
+    with pytest.raises(FunctionRefused, match="ANY or ALL has no form on BigQuery") as refused:
+        _bound("bigquery", bind_style.BIGQUERY, [[1]], f"SELECT {said} FROM t")
+    assert refused.value.sqlstate == "0A000"
 
 
 def test_positional_values_follow_the_written_text() -> None:

@@ -234,8 +234,13 @@ async def test_bigquery_types_a_null_and_an_empty_list_by_the_statement(runtime)
     assert ids("id NOT IN UNNEST(@p1) AND id < @p2", {"p1": [], "p2": 3}) == [1, 2]
     with pytest.raises(BadRequest, match="parameter p1"):
         runtime.run_arrow("SELECT x FROM UNNEST(@p1) AS x", {"p1": []})
+    # A null list is sent as one, which UNNEST reads as an empty one.
+    assert ids("region IN UNNEST(@p1)", {"p1": None}) == []
+    assert ids("CAST(@p1 AS ARRAY<STRING>) IS NULL", {"p1": None}) == [1, 2, 3]
+    assert ids("CAST(@p1 AS ARRAY<STRING>) IS NULL", {"p1": []}) == []
+    assert ids("id IN UNNEST(@p1)", {"p1": [None, 3]}) == [3]
     with pytest.raises(BadRequest, match="parameter p1"):
-        ids("region IN UNNEST(@p1)", {"p1": None})
+        ids("region = @p1", {"p1": []})
 
 
 #: A bound list, what it holds, and PostgreSQL's answer over ``_listed``'s rows (1 west, 2 a null,
@@ -379,9 +384,22 @@ _QUANTIFIED = [
     ),
     pytest.param(_over("$1"), [[1, 3]], id="a bound list"),
     pytest.param(_over("$1"), [[3, None]], id="a bound list holding a null"),
+    pytest.param(_over("$1"), [[None, 3]], id="a bound list whose first is null"),
+    pytest.param(_over("$1"), [[None]], id="a bound list of a null"),
     pytest.param(_over("$1"), [[]], id="a bound empty list"),
+    pytest.param(_over("$1::bigint[]"), [[]], id="a bound empty list cast"),
     pytest.param(_over("$1"), [None], id="a bound null list"),
     pytest.param(_over("$1::text[]", "region"), [None], id="a bound null list cast"),
+    pytest.param(
+        ["$1::text[] IS NULL OR region = ANY($1::text[])", "region > ANY($1) OR region = $2"],
+        [None, None],
+        id="a null list asked after",
+    ),
+    pytest.param(
+        ["n > ANY($1::bigint[]) AND region = $2", "n < ALL(ARRAY(SELECT n FROM {p} WHERE k = 1))"],
+        [[1, 3], None],
+        id="a bound list cast beside a null",
+    ),
     pytest.param(_over("$1::text[]", "region"), [["west", "north"]], id="a bound list cast"),
     pytest.param(_over("'{west,north}'", "region"), [], id="text of a list"),
     pytest.param(_over("'{west,north}'::text[]", "region"), [], id="text of a list cast"),
@@ -390,6 +408,11 @@ _QUANTIFIED = [
     pytest.param(_over('\'{"a,b","NULL"}\'', "region"), [], id="text of a quoted list"),
     pytest.param(_over("'{}'", "region"), [], id="text of an empty list"),
     pytest.param(_over("'{}'::text[]", "region"), [], id="text of an empty list cast"),
+    pytest.param(
+        _over("$1", "(SELECT max(u.n) FROM {p} AS u WHERE u.k = t.id)"),
+        [[0, 1]],
+        id="a bound list beside a row's own query",
+    ),
     pytest.param(_over("'{1,3}'::bigint[]"), [], id="text of numbers cast"),
     pytest.param(_over("'{1,3}'", "n::bigint"), [], id="text of numbers beside a cast"),
     pytest.param(_over("'{2026-01-01,2026-01-03}'", "placed"), [], id="text of dates"),
@@ -413,7 +436,11 @@ async def _in_postgresql(statements: list[str], values: list) -> list[list[tuple
     conn = await _pgw_connect(asyncpg, _pgw_params())
     try:
         for table, (columns, rows) in _COMPARED.items():
-            said = ", ".join(f"{name} {kind}" for name, kind in columns)
+            # BigQuery orders text by its bytes.
+            said = ", ".join(
+                f'{name} {kind} COLLATE "C"' if kind == "text" else f"{name} {kind}"
+                for name, kind in columns
+            )
             await conn.execute(f"CREATE TEMP TABLE quantified_{table} ({said})")
             await conn.copy_records_to_table(f"quantified_{table}", records=rows)
         return [
@@ -502,6 +529,20 @@ async def test_bigquery_answers_a_quantified_comparison_as_postgresql_does(
             statements.append(f"SELECT id FROM {{t}} AS t WHERE {predicate} ORDER BY id")
             statements.append(f"SELECT id FROM {{t}} AS t WHERE NOT ({predicate}) ORDER BY id")
     await _answers_alike(compared, reader, statements, values)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reader", ["engine", "source"])
+async def test_bigquery_compares_an_aggregate_with_a_list_as_postgresql_does(compared, reader):
+    """REQ-913: an aggregate is compared with the elements of a written list, and is a member of a
+    bound one, as PostgreSQL says."""
+    statements = [
+        "SELECT k, max(n) > ANY(ARRAY[2, 3]) AS a, max(n) <= ALL(ARRAY[2, NULL]::bigint[]) AS b, "
+        "max(n) = ANY($1) AS c FROM {p} AS p GROUP BY k ORDER BY k",
+        "SELECT k FROM {p} AS p GROUP BY k HAVING max(n) >= ALL(ARRAY[1, 3]) ORDER BY k",
+    ]
+    await _answers_alike(compared, reader, statements[:1], [[1, 5]])
+    await _answers_alike(compared, reader, statements[1:], [])
 
 
 @pytest.mark.asyncio
