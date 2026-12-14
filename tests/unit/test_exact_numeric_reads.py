@@ -60,7 +60,11 @@ def test_the_columns_of_another_governed_relation_are_not_read_of_the_wide_one()
         '(SELECT "_provisa_source"."name" AS "name", "_provisa_source"."id" AS "id" '
         'FROM "src"."public"."u" AS "_provisa_source") AS "y"'
     )
-    assert '\'SELECT CAST("amount" AS DECIMAL(38, 6)) AS "amount" FROM' in out
+    # The column and the flag of a value its cast changed: nothing of the other relation's.
+    assert (
+        '\'SELECT CAST("amount" AS DECIMAL(38, 6)) AS "amount", '
+        '"amount" <> CAST("amount" AS DECIMAL(38, 6)) AS "provisa_rounds_1" FROM "remote"."t"\''
+    ) in out
 
 
 def test_the_flag_of_a_changed_value_never_takes_a_registered_columns_name():
