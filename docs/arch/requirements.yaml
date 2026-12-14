@@ -39039,7 +39039,7 @@
   target: 2026-Q3
   scenario: 'Given redirect is on and no object store is configured
 
-    When a GraphQL query returns more rows than the threshold
+    When a REST read returns more rows than the threshold
 
     Then the result is written to a file in the org''s results folder and the response names
     /data/redirect-file/<name>, which serves the file to the user who asked for it
@@ -40176,7 +40176,7 @@
 
     Then the result materializes inline and returns body directly
 
-    Given a GraphQL query result with 50K rows
+    Given a REST query result with 50K rows
 
     When _execute_plan executes with threshold=10K rows
 
