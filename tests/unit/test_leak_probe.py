@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import tracemalloc
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -224,6 +225,40 @@ def test_an_object_held_where_the_collector_does_not_see_is_told():
         go.set()
         thread.join()
     assert any(t.startswith("unseen x1") and t.endswith("Surface") for t in told), told
+
+
+def test_a_widely_held_object_is_traced_in_the_time_one_pass_takes():
+    """Each level of the walk asked the collector about every object found at the last one, and it
+    compares each reference of the heap with each of them, so a level of thousands took
+    minutes of a long test process (run 49303137468: killed at 300 s)."""
+
+    class Runtime:
+        pass
+
+    kept = Runtime()
+    near = [[kept] for _ in range(4000)]
+    far = [[holder] for holder in near]
+    heap = [[i, [i]] for i in range(300_000)]
+    asked: list[int] = []
+    referrers = leak_probe.gc.get_referrers
+
+    class Collector:
+        get_objects = staticmethod(leak_probe.gc.get_objects)
+        get_referents = staticmethod(leak_probe.gc.get_referents)
+
+        @staticmethod
+        def get_referrers(*objects):
+            asked.append(len(objects))
+            return referrers(*objects)
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(leak_probe, "gc", Collector)
+        walked, held_by, _ = leak_probe._walk(kept, 3, (near, far))
+    found = {id(holder) for holder in walked}
+    assert all(id(holder) in found for holder in near + far)
+    place = next(i for i, holder in enumerate(walked) if holder is far[0])
+    assert walked[held_by[place]] is near[0] and walked[held_by[held_by[place]]] is kept
+    assert heap and max(asked) < 1000, asked
 
 
 def test_runtimes_answers_the_ones_kept_after_they_are_served_no_more(monkeypatch):
