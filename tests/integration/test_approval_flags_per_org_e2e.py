@@ -175,6 +175,8 @@ class _Deployment:
             }
             for table, source in _TABLES.items()
         ]
+        # pgwire admits no one without it; each person here acts as a role they hold.
+        config["auth"]["default_role"] = "analyst"
         config["auth"]["approval_hook"] = {
             "type": "webhook",
             "url": self.policy.url,
