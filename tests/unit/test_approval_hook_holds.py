@@ -389,6 +389,153 @@ async def test_a_view_read_through_its_definition_holds_it(viewed, path, kind, s
     assert (await _PATHS[path](p, sql)).count("'east'") == reads
 
 
+@pytest.fixture
+def commanded(two, monkeypatch):
+    """``sales.v``, a stored view over a code command given a table as an argument alone;
+    ``sales.w``, a view over ``v``; ``sales.u``, a plain view of ``sales.orders``."""
+
+    async def _serving(*_a):
+        """No source here has a server of its own to wait for."""
+
+    monkeypatch.setattr(two.mod, "_await_source_servers", _serving)
+
+    def of(given: str):
+        from provisa.mv.models import MVDefinition, MVStatus
+
+        state = two.state
+        context = state.contexts["analyst"]
+        for table_id, name in ((3, "v"), (4, "w"), (5, "u")):
+            view = copy.deepcopy(state.tables[0])
+            view.update(id=table_id, table_name=name)
+            view["columns"] = [view["columns"][0]]
+            state.tables.append(view)
+            context.tables[name] = dataclasses.replace(
+                context.tables["orders"],
+                table_id=table_id,
+                field_name=name,
+                type_name=name.upper(),
+                table_name=name,
+            )
+        body = f"SELECT r.id FROM rank_orders('{given}') AS r"
+        mv = MVDefinition(
+            id=view_build_id("sales", "v"),
+            source_tables=[],
+            target_catalog="store",
+            target_schema="store",
+            target_table="mv_v",
+            target_catalog_qualified=False,
+            view_schema="sales",
+            view_table="v",
+            sql=body,
+            semantic_sql=body,
+            status=MVStatus.FRESH,
+            last_refresh_at=time.time(),
+        )
+        mv.built = mv.definition
+        state.mv_registry = SimpleNamespace(
+            get=lambda i: mv if i == mv.id else None,
+            get_fresh=lambda *_a, **_k: [],
+            all=lambda: [],
+        )
+        state.tracked_functions = {
+            "rank_orders": {
+                "name": "rank_orders",
+                "impl_kind": "code_command",
+                "kind": "query",
+                "arguments": [{"name": "orders", "arg_kind": "table_ref"}],
+                "output_columns": [{"name": "id", "type": "integer"}],
+            }
+        }
+        state.stored_view_reads = {"sales.v"}
+        state.view_sql_map = {
+            "sales.v": f"SELECT * FROM {mv.stored_table()}",
+            "sales.w": "SELECT id FROM sales.v",
+            "sales.u": "SELECT id FROM sales.orders",
+        }
+        state.role_build_inputs = {"withdrawn_tables": [], "rls_rules": [], "tables": state.tables}
+        state.view_context = context
+        state.org_id = "root"
+        return two
+
+    return of
+
+
+_COMMANDED_READS = {
+    "the view": ("SELECT id FROM sales.v", "sales.orders", ["1", "3"]),
+    "a view over it": ("SELECT id FROM sales.w", "sales.orders", ["1", "3", "4"]),
+    "the view, its command given a view": ("SELECT id FROM sales.v", "sales.u", ["1", "3", "5"]),
+}
+
+
+@pytest.mark.asyncio
+@_every_path
+@pytest.mark.parametrize("case", list(_COMMANDED_READS))
+async def test_a_table_given_to_a_views_command_is_asked_for(commanded, path, case):
+    sql, given, tables = _COMMANDED_READS[case]
+    p = commanded(given)
+    hook = _install(p.state, _Hook(approved=False))
+    with pytest.raises(p.mod.ApprovalDenied, match="said so"):
+        await _PATHS[path](p, sql)
+    assert [asked.tables for asked in hook.asked] == [tables]
+
+
+_BESIDE = ["", " UNION ALL SELECT id FROM sales.orders"]
+
+
+@pytest.mark.asyncio
+@_every_path
+@pytest.mark.parametrize("beside", _BESIDE)
+@pytest.mark.parametrize("case", list(_COMMANDED_READS))
+async def test_a_filter_on_a_table_given_to_a_views_command_refuses(commanded, path, case, beside):
+    """The filter is a row rule on the table, which no value in the stored rows answers."""
+    sql, given, _tables = _COMMANDED_READS[case]
+    p = commanded(given)
+    _install(p.state, _Hook(additional_filter=_EAST))
+    with pytest.raises(PermissionError, match="cannot filter view 'v'"):
+        await _PATHS[path](p, sql + beside)
+
+
+@pytest.mark.asyncio
+@_every_path
+@pytest.mark.parametrize("beside", _BESIDE)
+@pytest.mark.parametrize("case", ["the view", "a view over it"])
+async def test_a_filter_refuses_though_the_table_is_related_to_the_view(
+    commanded, path, case, beside
+):
+    sql, given, _tables = _COMMANDED_READS[case]
+    p = commanded(given)
+    p.state.relationships = [
+        {
+            "source_table_id": 3,
+            "source_column": "id",
+            "target_table_id": 1,
+            "target_column": "id",
+        }
+    ]
+    _install(p.state, _Hook(additional_filter=_EAST))
+    with pytest.raises(p.mod.ApprovalDenied, match="stored rows"):
+        await _PATHS[path](p, sql + beside)
+
+
+def _behind(definition: str, **state) -> set[int]:
+    from provisa.mv.view_read import tables_behind
+
+    gov = _gov()
+    gov.table_map = {"sales.orders": 1, "sales.payments": 2, "sales.v": 3, "sales.o": 4}
+    views = {"sales.v": definition, "sales.o": "SELECT id FROM sales.payments"}
+    tree = statement_tree("SELECT id FROM sales.v")
+    return tables_behind(tree, views, SimpleNamespace(**state), gov)
+
+
+def test_a_name_a_view_gives_a_cte_is_no_view_behind_it():
+    assert _behind("WITH o AS (SELECT id FROM sales.orders) SELECT id FROM o") == {1, 3}
+
+
+def test_a_view_a_domain_owns_is_behind_a_view_as_a_table():
+    assert _behind("SELECT id FROM sales.o") == {2, 3, 4}
+    assert _behind("SELECT id FROM sales.o", owned_view_reads={"sales.o"}) == {3, 4}
+
+
 # --- what the hook is told ------------------------------------------------------------------------
 
 

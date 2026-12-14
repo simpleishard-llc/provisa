@@ -479,19 +479,21 @@ def tables_behind(
 ) -> set[int]:  # REQ-203
     """Every registered table the rows of the views ``tree`` reads come from, and those views' own
     tables, whether a view is answered from its stored rows, another region's copy or its inputs:
-    what a policy that covers a table covers through a view of it. An owned view is a table of its
-    domain, whose inputs are the system's (REQ-2282)."""
-    from provisa.compiler.naming import table_id_of  # noqa: PLC0415
+    what a policy that covers a table covers through a view of it. A table a view's code command
+    is given is one of them, as it is for the reader's rules (``transform_view_rules.tables_read``,
+    REQ-2249). An owned view is a table of its domain, whose inputs are the system's (REQ-2282)."""
+    from provisa.compiler.view_expand import read_views  # noqa: PLC0415
+    from provisa.mv.transform_view_rules import tables_read  # noqa: PLC0415
+    from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
     definitions = _definitions(view_sql_map, state)
     names = view_names(view_sql_map, gov.table_map)
+    owned, commands = _owned_reads(state), view_commands(state)
     behind: set[int] = set()
-    for view, definition in _views_read_here(tree, definitions, _owned_reads(state), names).items():
+    for view in read_views(tree, definitions, names=names) - owned:
         if (own := gov.table_map.get(view)) is not None:
             behind.add(own)
-        # An input unregistered is no table a policy covers.
-        inputs = (table_id_of(table, gov.table_map) for table in _input_tables(definition))
-        behind.update(table_id for table_id in inputs if table_id is not None)
+        behind |= tables_read(definitions[view], gov.table_map, definitions, commands, owned)
     return behind
 
 
