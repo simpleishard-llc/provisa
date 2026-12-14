@@ -171,6 +171,7 @@
       "parameter_not_written": "De relatie {{relationship}} koppelt op de parameter {{parameter}}, die een statement aan een waarde bindt en nooit schrijft. Een schrijfactie maakt {{relationship}} niet aan.",
       "table_is_withdrawn": "{{table}} is teruggetrokken: buiten productie tot hij wordt teruggezet",
       "view_awaits_rule_rebuild": "De view {{view}} wordt opnieuw opgebouwd vanwege een wijziging in de rijregels op de invoer. Deze rol kan hem lezen zodra die build is gepubliceerd.",
+      "view_being_rebuilt": "De view {{view}} wordt opnieuw opgebouwd: deze, of een view die hij leest, is opnieuw gedefinieerd sinds de rijen zijn gebouwd. Hij kan worden gelezen zodra die build klaar is.",
       "parameter_required": "Tabel '{{table}}' vereist de parameter(s) {{parameters}}: geef elk een waarde (een WHERE-voorwaarde op de kolom in SQL, een argument in GraphQL).",
       "parameter_wrong_type": "De parameter {{parameter}} neemt een waarde van type {{type}}; '{{value}}' is dat niet.",
       "statement_failed": "De instructie is mislukt binnen de server ({{kind}}): {{error}}"

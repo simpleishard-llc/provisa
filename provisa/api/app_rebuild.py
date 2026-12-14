@@ -396,6 +396,7 @@ async def _register_user_views_in_state(
                         # Its rows were built for this view as it was defined before: they answer
                         # it only once it is built again, whatever its inputs' version says.
                         _existing.last_input_token = None
+                        _existing.settled = None
                         if _existing.status == MVStatus.FRESH:
                             _existing.status = MVStatus.STALE
                     _existing.semantic_sql = _semantic_sql  # REQ-1921/1922
@@ -574,6 +575,10 @@ def _restate_definitions(state: Any) -> None:
     through = defined_through(builds, state)
     for mv in builds:
         before, mv.through = mv.through, through[mv.view]
+        if before is not None and before != mv.through:
+            # Another process may build it as it is defined now before it is defined as it was
+            # again: what its rows are of is asked anew (view_rebuild.settle).
+            mv.settled = None
         # Read after it is set: a refresh that ends meanwhile marks its rows by the definition it
         # started with (MVRegistry.mark_refreshed), so one of the two sees the change.
         if mv.status != MVStatus.FRESH:
@@ -581,7 +586,7 @@ def _restate_definitions(state: Any) -> None:
         if mv.built is None and before is None:
             # REQ-2006: rows carried in with the view, fresh as of its registration: they are of
             # the definition this first model gives it.
-            mv.built = mv.definition
+            mv.built = mv.settled = mv.definition
         if mv.built != mv.definition:
             mv.last_input_token = None
             mv.status = MVStatus.STALE

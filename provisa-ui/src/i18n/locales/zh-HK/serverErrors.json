@@ -171,6 +171,7 @@
       "parameter_not_written": "關係 {{relationship}} 透過參數 {{parameter}} 連接,語句將該參數綁定到一個值,從不寫入它。寫入操作不會建立 {{relationship}}。",
       "table_is_withdrawn": "{{table}} 已撤下：在恢復之前不在生產中",
       "view_awaits_rule_rebuild": "由於其輸入的行規則有變更，檢視 {{view}} 正在重新建置。該建置發佈後，此角色即可讀取。",
+      "view_being_rebuilt": "檢視 {{view}} 正在重新建置：自其資料列建置以來，該檢視或其讀取的檢視已被重新定義。重新建置完成後即可讀取。",
       "parameter_required": "表 '{{table}}' 需要參數 {{parameters}}：為每個參數提供一個值（在 SQL 中是對其欄的 WHERE 條件，在 GraphQL 中是一個引數）。",
       "parameter_wrong_type": "參數 {{parameter}} 接受 {{type}} 類型的值；'{{value}}' 不是該類型。",
       "statement_failed": "語句在伺服器內失敗（{{kind}}）：{{error}}"
