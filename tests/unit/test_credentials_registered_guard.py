@@ -33,6 +33,9 @@ NOTES = {
     "note_live_credential",
     "note_token_answer",
     "note_secret_value",
+    "note_typed_value",
+    "note_secrets",
+    "note_platform_address",
     "note_credential_parts",
     "note_entered",
     "_noted",  # provisa.core.control_plane_pg's, for the embedded server's logins

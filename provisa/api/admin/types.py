@@ -1394,8 +1394,10 @@ class SourceInput:  # REQ-012
     approval_hook: bool | None = strawberry.UNSET
     cdc: SourceCdcConfigInput | None = None  # REQ-824: source-level CDC transport
 
-    def __post_init__(self) -> None:
-        """REQ-2087: a secret typed into the form is matched by central redaction from here on."""
+    def note_secrets(self) -> None:
+        """REQ-2087: every secret typed into the form is matched by central redaction from here
+        on. Called by the mutation that takes the form, once its caller is known to hold the right
+        it needs: the form of one who is refused leaves nothing behind."""
         from provisa.core.secrets import note_entered
 
         note_entered({"password": self.password})
@@ -1403,6 +1405,8 @@ class SourceInput:  # REQ-012
             fields = _json_object(block)
             if fields is not None:
                 note_entered(fields)
+        if self.cdc is not None:
+            note_entered(vars(self.cdc))
 
 
 @strawberry.input

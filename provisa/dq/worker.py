@@ -109,7 +109,7 @@ def main(argv: list[str]) -> int:
         payload = json.load(f)
     from provisa.core.secrets import note_entered
 
-    note_entered(payload["connection"])
+    note_entered(payload["connection"], stored=True)
     checker = payload["checker"]
     # Built fresh per call (not module-level) so a monkeypatched run_soda/run_gx is picked up —
     # SodaChecker/GreatExpectationsChecker look the module-level function up by name at call time.

@@ -3753,6 +3753,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         from provisa.api.admin.capabilities import require_capability
 
         require_capability(info, "source_registration")
+        input.note_secrets()
         from provisa.core.models import Source as SourceModel, SourceType as SourceTypeEnum
         from provisa.core.repositories import source as _source_repo
         from provisa.api.admin._connector_values import settle_on_create
@@ -4245,6 +4246,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         from provisa.api.admin.capabilities import require_capability
 
         require_capability(info, "source_registration")
+        input.note_secrets()
         from provisa.core.models import Source as SourceModel, SourceType as SourceTypeEnum
         from provisa.core.repositories import source as source_repo
 

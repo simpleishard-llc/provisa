@@ -24,6 +24,7 @@ from pydantic import BaseModel
 
 from provisa.federation import connector_mssql, connector_mysql, connector_postgres
 from provisa.api.admin.capabilities import require_capability_request
+from provisa.core.secrets import note_entered
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin/source-meta", tags=["admin", "source-meta"])
@@ -53,6 +54,7 @@ async def get_db_description(request: Request, body: DbDescriptionRequest) -> di
     (verified live 2026-09-16: SourcesPage.tsx's own caller already treats a non-OK response as
     "skip the autofill", so the 422 bought nothing but console noise no caller acted on)."""
     require_capability_request(request, "source_registration")
+    note_entered({"password": body.password})  # REQ-2087
     description = ""
 
     try:

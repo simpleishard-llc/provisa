@@ -45,6 +45,7 @@ from provisa.core import env_data, model_change
 from provisa.core.env_classes import COPIED, TEST_FAKE, TEST_SYNTHETIC, UNBOUND
 from provisa.core.env_store import set_data
 from provisa.core.environments import PROD, org_schema
+from provisa.core.secrets import note_entered
 from provisa.api.engine_error_names import client_value
 
 router = APIRouter(prefix="/admin/orgs/{org_id}/environments", tags=["admin"])
@@ -344,6 +345,7 @@ async def set_source_binding(
             )
         # The environment's own credential, as entered; the parent's row is untouched.
         connection["password_ref"] = body.password or ""
+        note_entered({"password": body.password})  # REQ-2087
         # REQ-1557: this route writes the environment's model as a whole, which the write seam
         # does not hold to a person; what was entered here is a member's all the same.
         from provisa.core.env_reference_guard import refuse_entered

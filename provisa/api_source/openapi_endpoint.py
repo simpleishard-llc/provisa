@@ -317,7 +317,7 @@ async def stored_openapi_auth(conn: Connection, source_id: str) -> dict | None: 
     if row is None or row.auth is None:
         return None
     auth = json.loads(encryption_service().decrypt(bytes(row.auth)).decode("utf-8"))
-    note_entered(auth)  # REQ-2087
+    note_entered(auth, stored=True)  # REQ-2087
     return auth
 
 

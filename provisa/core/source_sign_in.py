@@ -253,9 +253,7 @@ async def start(
     authorization_endpoint = _address(kind.authorization_endpoint, _addressing(settings))
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     for made in (state, verifier):
-        note_live_credential(
-            "sign_in", made, holder=_digest(made), expires_in=float(STATE_LIFETIME)
-        )
+        note_live_credential("sign_in", made, expires_in=float(STATE_LIFETIME), one_time=True)
     async with admin_db.acquire() as conn:
         await conn.execute_core(
             insert(source_sign_ins).values(
@@ -360,7 +358,7 @@ async def _client_secret(admin_db: "Database", kind: SignInKind, pending: dict) 
 
 
 async def _exchange(admin_db: "Database", kind: SignInKind, pending: dict, code: str) -> dict:
-    note_live_credential("sign_in", code, holder=_digest(code), expires_in=float(STATE_LIFETIME))
+    note_live_credential("sign_in", code, expires_in=float(STATE_LIFETIME), one_time=True)
     client_secret = await _client_secret(admin_db, kind, pending)
     form = {
         "grant_type": "authorization_code",

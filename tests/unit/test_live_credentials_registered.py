@@ -338,7 +338,7 @@ def test_a_source_forms_secrets_are_matched_before_they_are_stored():
         password="stand-in-typed-password",
         mapping_json=json.dumps({"client_secret": "stand-in-typed-secret", "schema": "sales"}),
         federation_hints_json=json.dumps({"private_key_passphrase": "stand-in-passphrase"}),
-    )
+    ).note_secrets()
     _hidden("stand-in-typed-password", "stand-in-typed-secret", "stand-in-passphrase")
     assert "sales" in redaction.redact("schema sales on warehouse.example.test", "acme")
 
@@ -346,7 +346,7 @@ def test_a_source_forms_secrets_are_matched_before_they_are_stored():
 def test_a_source_forms_reference_is_not_itself_a_secret():
     from provisa.api.admin.types import SourceInput
 
-    SourceInput(id="orders", type="postgresql", password="${secret:orders_password}")
+    SourceInput(id="orders", type="postgresql", password="${secret:orders_password}").note_secrets()
     said = "source orders names ${secret:orders_password}"
     assert redaction.redact(said, "acme") == said
 
@@ -451,19 +451,21 @@ def test_a_lapsed_token_leaves(monkeypatch):
     assert not _is_matched("stand-in-token-old") and _is_matched("stand-in-token-new")
 
 
-def test_the_list_is_bounded(monkeypatch):
+def test_what_nothing_holds_is_bounded_and_a_holders_token_is_not(monkeypatch):
     monkeypatch.setattr(redaction, "LIVE_LIMIT", 5)
     monkeypatch.setattr(redaction, "NOTED_LIMIT", 5)
     for n in range(12):
         note_live_credential("token", f"stand-in-live-{n:02}", holder=str(n))
+        note_live_credential("sign_in", f"stand-in-once-{n:02}", one_time=True)
         redaction.note_secret_value("credential", f"stand-in-noted-{n:02}")
-    for kind in ("live", "noted"):
+        redaction.note_typed_value("credential", f"stand-in-typed-{n:02}")
+    for kind, first in (("live", 0), ("once", 7), ("noted", 7), ("typed", 7)):
         held = [n for n in range(12) if _is_matched(f"stand-in-{kind}-{n:02}")]
-        assert held == list(range(7, 12))
+        assert held == list(range(first, 12)), kind
 
 
 def test_a_rule_that_resolves_a_secret_as_it_loads_returns():
-    """Resolving notes the value, under the lock the rule list is loaded under."""
+    """Resolving notes the value, while the rule list is being loaded."""
 
     def resolve(reference: str) -> str:
         redaction.note_secret_value("pw", "stand-in-vault-value")

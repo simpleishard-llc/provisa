@@ -343,6 +343,7 @@ class HoldsSecrets(BaseModel):
                 if isinstance(value, SecretStr)
             },
             all_secret=True,
+            stored=True,
         )
         return self
 

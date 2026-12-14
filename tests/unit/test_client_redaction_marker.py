@@ -359,6 +359,7 @@ RECORDS = {
     ("core/org_membership.py", "record_admin_action"),
     ("codesource/service_ops.py", "_keys_redacted"),
     ("codesource/service_ops.py", "audit"),
+    ("observability/uncaught_redaction.py", "_write"),  # the process's stderr, as a log line
 }
 _NAMED_FORM = {"redact", "redact_value"}
 _REDACTION = "provisa.security.redaction"

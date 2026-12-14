@@ -486,7 +486,7 @@ def _fetch_oauth2_token(oauth: ApiAuthOAuth2ClientCredentials) -> str:  # REQ-32
         hold_token,
     )
     from provisa.core.secrets import resolve_secrets
-    from provisa.security.redaction import note_token_answer
+    from provisa.security.redaction import note_token_answer, stated_life
 
     client_id = resolve_secrets(oauth.client_id)
     client_secret = resolve_secrets(oauth.client_secret, credential=True)
@@ -515,7 +515,7 @@ def _fetch_oauth2_token(oauth: ApiAuthOAuth2ClientCredentials) -> str:  # REQ-32
     token = body["access_token"]
     # An issuer that states no life gives nothing to hold the token by: it is used for this call
     # and asked for again at the next (as ``oauth_grants.hold_token``).
-    hold_token(key, token, float(body["expires_in"]) if "expires_in" in body else None)
+    hold_token(key, token, stated_life(body))
     return token
 
 

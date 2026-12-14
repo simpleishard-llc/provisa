@@ -332,16 +332,9 @@ def _redactor_forgets_what_a_test_resolved():
     when it ends, so the value one test resolved is not redacted from another's text."""
     from provisa.security import redaction
 
-    before = {org: values.copy() for org, values in redaction._noted.items()}
-    live = redaction._live.copy()
+    before = redaction._state
     yield
-    if redaction._noted != before or redaction._live != live:
-        with redaction._lock:
-            redaction._noted.clear()
-            redaction._noted.update(before)
-            redaction._live.clear()
-            redaction._live.update(live)
-            redaction._rebuild()
+    redaction._state = before
 
 
 @pytest.fixture(autouse=True)

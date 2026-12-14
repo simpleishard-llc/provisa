@@ -99,7 +99,7 @@ async def load_api_sources(  # REQ-119, REQ-314, REQ-316, REQ-322
             json.loads(_enc.decrypt(bytes(r["auth"])).decode("utf-8")) if r["auth"] else None
         )
         if auth_data is not None:
-            note_entered(auth_data)  # REQ-2087
+            note_entered(auth_data, stored=True)  # REQ-2087
         if r["type"] == "sparql":
             # REQ-2138: a sparql source's service identity is the credential its Source row
             # declares (its mapping's kind over its username and password reference), read from

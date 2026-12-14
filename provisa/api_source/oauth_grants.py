@@ -48,7 +48,7 @@ from provisa.api_source.caller import ApiCallError
 from provisa.core.auth_models import ApiAuthGoogleServiceAccount, ApiAuthOAuth2RefreshToken
 from provisa.core.request_context import require_current_org
 from provisa.core.secrets import resolve_secrets
-from provisa.security.redaction import note_live_credential, note_token_answer
+from provisa.security.redaction import note_live_credential, note_token_answer, stated_life
 
 _TIMEOUT = 10.0
 _EXPIRY_MARGIN = 30.0  # a token this close to lapsing is not sent
@@ -135,7 +135,7 @@ def exchange_refresh_token(auth: ApiAuthOAuth2RefreshToken) -> RefreshGrant:
     answered = body.get("refresh_token")
     return RefreshGrant(
         access_token=body["access_token"],
-        expires_in=float(body["expires_in"]) if "expires_in" in body else None,
+        expires_in=stated_life(body),
         replacement=answered if answered and answered != refresh_token else None,
     )
 
@@ -267,6 +267,6 @@ def _signed_grant(key_text: str, subject: str | None, scopes: list[str]) -> str:
     hold_token(
         key_of_hold,
         body["access_token"],
-        float(body["expires_in"]) if "expires_in" in body else None,
+        stated_life(body),
     )
     return body["access_token"]

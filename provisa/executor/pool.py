@@ -21,10 +21,12 @@ from typing import TYPE_CHECKING
 
 from provisa.core import model_epochs
 from provisa.core.connection_loop import CrossLoopLock
+from provisa.core.secrets import note_entered
 from provisa.core.source_type_descriptor import dialects
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.registry import create_driver
 from provisa.executor.result import QueryResult
+from provisa.security import redaction
 from provisa.transpiler.bind_style import BindStyle, BoundStatement
 
 if TYPE_CHECKING:
@@ -95,7 +97,13 @@ class SourcePool:  # REQ-052, REQ-053
                 from provisa.security.sandbox_egress import pin_host
 
                 host = pin_host(host, connect_port, source_type)  # at the address checked
-            await driver.connect(host, connect_port, database, user, password, min_size, max_size)
+            # REQ-2087: what the pool signs in with stays matched by central redaction until the
+            # pool closes, as does a token its driver obtains to connect.
+            with redaction.held_for(self._opened_with(source_id)):
+                note_entered({"password": password, **(extra or {})}, stored=True)
+                await driver.connect(
+                    host, connect_port, database, user, password, min_size, max_size
+                )
             from provisa.vector.capability import detect_vector_capability
 
             if driver.dialect is not None:
@@ -109,6 +117,16 @@ class SourcePool:  # REQ-052, REQ-053
             self._drivers[source_id] = driver
             model_epochs.moved()  # REQ-2404
             self._dialects[source_id] = dialect
+
+    def _opened_with(self, source_id: str) -> tuple[str, int, str]:
+        """What central redaction knows the credentials ``source_id``'s driver holds by."""
+        return ("pool", id(self), source_id)
+
+    async def _close(self, source_id: str, driver: DirectDriver) -> None:
+        try:
+            await driver.close()
+        finally:
+            redaction.release(self._opened_with(source_id))
 
     async def add_driver(self, source_id: str, driver: DirectDriver, dialect: str) -> None:
         """Hold ``driver``, already connected, as ``source_id``'s — for a source whose driver is
@@ -201,12 +219,12 @@ class SourcePool:  # REQ-052, REQ-053
         model_epochs.moved()  # REQ-2404
         self._vector.pop(source_id, None)
         if driver is not None:
-            await driver.close()
+            await self._close(source_id, driver)
 
     async def close_all(self) -> None:
         """Close all drivers."""
-        for driver in self._drivers.values():
-            await driver.close()
+        for source_id, driver in self._drivers.items():
+            await self._close(source_id, driver)
         self._drivers.clear()
         model_epochs.moved()  # REQ-2404
 
@@ -215,7 +233,7 @@ class SourcePool:  # REQ-052, REQ-053
         driver = self._drivers.pop(source_id, None)
         model_epochs.moved()  # REQ-2404
         if driver:
-            await driver.close()
+            await self._close(source_id, driver)
 
     @property
     def source_ids(self) -> list[str]:  # REQ-550

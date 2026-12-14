@@ -2527,10 +2527,9 @@ def _duckdb_connect_args() -> dict[str, Any]:
 def _noted_login(url: str) -> None:
     """Have central redaction match the password of ``url``, a database this server keeps its own
     state in, in every org's text (REQ-2087): a driver's error may name it."""
-    from provisa.security.redaction import credential_parts, note_live_credential
+    from provisa.security.redaction import note_platform_address
 
-    for part in credential_parts(url):
-        note_live_credential("database_login", part, holder=part, platform=True)
+    note_platform_address("database_login", url)
 
 
 def sync_engine_from_url(url: str, *, pool_pre_ping: bool = True) -> Engine:

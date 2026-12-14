@@ -32,7 +32,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -46,6 +46,7 @@ from provisa.federation.runtime_support import EngineClosed
 from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import stage as _stage
 from provisa.core.url_redaction import shown_address  # REQ-1575
+from provisa.security import redaction
 
 _tracer = _get_tracer(__name__)
 
@@ -315,10 +316,21 @@ class NativeEngineBackend(EngineBackend):
             self._failed.clear()
             self._starting.clear()
             self._walks.clear()
+            attached = [*self._connections]
             self._connections.clear()
             self._apart.clear()
-        if runtime is not None:
-            runtime.close()
+        try:
+            if runtime is not None:
+                runtime.close()
+        finally:
+            redaction.release(self._opened_with())
+            for catalog, source_id in attached:
+                redaction.release(self._opened_with(catalog, source_id))
+
+    def _opened_with(self, *attach: str) -> tuple[Hashable, ...]:
+        """What central redaction knows the credentials of this engine's runtime by, or those of
+        the attach of a source (catalog, source id): matched until it closes (REQ-2087)."""
+        return ("engine", id(self), *attach)
 
     def drop_source(self, state: Any, source_id: str, catalog_name: str | None = None) -> None:
         """A deleted source's attaches go with it: one left to a server that has gone fails every
@@ -332,6 +344,7 @@ class NativeEngineBackend(EngineBackend):
             self._forget(lambda key: key[1] == source_id, "its attach was dropped")
             for held in [k for k in self._connections if k[1] == source_id]:
                 del self._connections[held]
+                redaction.release(self._opened_with(*held))
 
     def release_source(self, state: Any, source_id: str, catalog_name: str) -> None:
         """REQ-1914: the source's connection has changed: its attach under ``catalog_name``, made
@@ -363,6 +376,7 @@ class NativeEngineBackend(EngineBackend):
                     SimpleNamespace(**{**vars(source), "schema_name": schema, "table_name": table})
                 )
         del self._connections[catalog, source_id]
+        redaction.release(self._opened_with(catalog, source_id))
 
     def _forget(self, match: Callable[[tuple[str, str, str, str]], bool], why: str) -> None:
         """Forget every table of ``match``, keeping ``why`` for each that was attached. The walk
@@ -442,7 +456,8 @@ class NativeEngineBackend(EngineBackend):
                 if self._closed:
                     raise EngineClosed(self.engine.name, "no runtime is built after its shutdown")
                 if self._runtime is None:
-                    self._runtime = self._new_runtime()
+                    with redaction.held_for(self._opened_with()):
+                        self._runtime = self._new_runtime()
                 runtime = self._runtime
         return runtime
 
@@ -886,24 +901,25 @@ class NativeEngineBackend(EngineBackend):
                 if not code_serves_as_table(state, src.type.value, src.id, table_name):
                     self._failed.pop(key, None)  # not prepared at an earlier walk, or it was
                     return
-            merged = SimpleNamespace(
-                id=getattr(src, "id", None),
-                type=getattr(src, "type", SimpleNamespace(value="")),
-                # REQ-1266/1529: the source's catalog name, the one the compiler emits; the
-                # engine names what it keeps for the source after it (org and environment).
-                catalog=state.source_catalogs[src.id],
-                **_resolved(src),
-                # REQ-788: the source's file_glob table specs drive the file adapter's merged
-                # glob tables (pgwire_replica._files_operand). Dropping them here builds the
-                # endpoint without the merged table, so the glob table is never queryable.
-                file_glob_tables=glob_tables.get(src.id, []),
-                # REQ-1909: read directly by DuckDBPostgresConnector.details; every source this
-                # walk holds carries it (a config Source, or the runtime row's shim above).
-                max_live_concurrency=src.max_live_concurrency,
-                schema_name=schema_name,
-                table_name=table_name,
-                column_fields=fields,
-            )
+            with redaction.held_for(self._opened_with(*source_key)):
+                merged = SimpleNamespace(
+                    id=getattr(src, "id", None),
+                    type=getattr(src, "type", SimpleNamespace(value="")),
+                    # REQ-1266/1529: the source's catalog name, the one the compiler emits; the
+                    # engine names what it keeps for the source after it (org and environment).
+                    catalog=state.source_catalogs[src.id],
+                    **_resolved(src),
+                    # REQ-788: the source's file_glob table specs drive the file adapter's merged
+                    # glob tables (pgwire_replica._files_operand). Dropping them here builds the
+                    # endpoint without the merged table, so the glob table is never queryable.
+                    file_glob_tables=glob_tables.get(src.id, []),
+                    # REQ-1909: read directly by DuckDBPostgresConnector.details; every source this
+                    # walk holds carries it (a config Source, or the runtime row's shim above).
+                    max_live_concurrency=src.max_live_concurrency,
+                    schema_name=schema_name,
+                    table_name=table_name,
+                    column_fields=fields,
+                )
             if source_key not in self._connections:
                 self._connections[source_key] = _Attached(
                     written=connection_of(registered),
@@ -913,7 +929,8 @@ class NativeEngineBackend(EngineBackend):
                     source=merged,
                 )
             try:
-                self._runtime.attach_source(merged)
+                with redaction.held_for(self._opened_with(*source_key)):
+                    self._runtime.attach_source(merged)
                 self._attached.add(key)
                 self._attached_fields[key] = fields
                 self._detached.discard(key)

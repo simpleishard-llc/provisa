@@ -268,17 +268,22 @@ def _resolve_field(name: object, written: str) -> str:
     return resolved
 
 
-def note_entered(fields: Mapping[str, Any], *, all_secret: bool = False) -> None:  # REQ-2087
-    """Hand central redaction each secret typed into a form's ``fields`` (:func:`holds_secret`)
-    as the form is read, before it is checked or stored. A reference holds none: what it names is
-    matched from where it resolves. ``all_secret``: every field is one, whatever its name."""
-    from provisa.security.redaction import note_secret_value
+def note_entered(  # REQ-2087
+    fields: Mapping[str, Any], *, all_secret: bool = False, stored: bool = False
+) -> None:
+    """Hand central redaction each secret typed into a form's ``fields`` (:func:`holds_secret`),
+    once the caller is known to hold the right the form needs and before anything is done with
+    them. A reference holds none: what it names is matched from where it resolves. ``all_secret``:
+    every field is one, whatever its name. ``stored``: they are read back from where a form's were
+    kept, and are in use."""
+    from provisa.security.redaction import note_secret_value, note_typed_value
 
+    note = note_secret_value if stored else note_typed_value
     for name, value in fields.items():
         if not isinstance(value, str) or _SECRET_PATTERN.search(value):
             continue
         if all_secret or holds_secret(name):
-            note_secret_value("credential", value)
+            note("credential", value)
 
 
 def expand_scope(value: str) -> str:  # REQ-1622
