@@ -8,7 +8,7 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A PostgreSQL source answers a nested list as an array of its rows, and the compiled encoder
+"""A PostgreSQL source answers a nested list as the text of its rows, and the compiled encoder
 writes its JSON (REQ-2404, amended 2026-12-14): the same bytes PostgreSQL's own JSON of it is.
 
 Every read here is run in both forms by the source's own driver, and the cells are compared as
@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from dataclasses import replace
 from typing import Any
 
 import psycopg
@@ -30,15 +31,15 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.api.data.endpoint_helpers import _format_response
-from provisa.core.source_indexes import TableValues
 from provisa.executor import json_encoders as je
 from provisa.executor.drivers.postgresql import PgRows, PostgreSQLDriver
+from provisa.transpiler.native_json import strip_native_json
 from provisa.transpiler.nested_reads import mark_indexes, mark_values, row_shapes
 from provisa.transpiler.transpile import Lowered, lowered_statement
 from tests import city_rows
 from tests.embedded_pg import PASSWORD, ROLE
 from tests.nested_forms import QUERIES, ROOTS, city
-from tests.nested_values import ARRAYS, COLUMNS, PLACES, model, statement
+from tests.nested_values import ARRAYS, COLUMNS, PLACES, model, nested_values, statement
 from tests.unit.test_nested_read_beside_aggregate import _governed
 from tests.unit.test_nested_values_read_as_top_level import _PG_ROWS, _PG_TABLE
 
@@ -86,6 +87,13 @@ _OTHER_ROWS = [
     'empty', '(0,0)', '', '"', '', '', '', 0, 0, 'null', 'null', '{}'""",
     ", ".join(["NULL"] * len(_OTHERS)),
 ]
+#: What the read of ``tolls`` reads: the table's column, marked as the array it is; the array a
+#: governed relation projects; the JSON of it, its digits in quotes, which a replica holds.
+_TOLLS = {
+    "table": None,
+    "governed relation": '"tolls"',
+    "replica": 'to_jsonb(CAST("tolls" AS TEXT[]))',
+}
 _ZONES = ["UTC", "America/St_Johns"]
 
 
@@ -242,12 +250,41 @@ def _same(source: _Source, tree, params=(), *, indexed: bool, columns=None) -> l
 @pytest.mark.parametrize("exact", [False, True], ids=["numbers", "exact decimals"])
 @pytest.mark.parametrize("place", [p for p in PLACES if "node" not in p])
 def test_every_type_at_every_place(types, place, exact, indexed):
-    # PostgreSQL refuses the form an array of exact decimals nested is stated in, in JSON too.
-    columns = [*COLUMNS, *(() if exact else ARRAYS)]
+    columns = [*COLUMNS, *ARRAYS]
     query, _ = PLACES[place]
     root, sql = statement(model(columns, exact), query.format(fields=f"id {' '.join(columns)}"))
     rows = _same(types, sql, indexed=indexed, columns=root.columns)
     assert len(rows) == len(_PG_ROWS) + len(_TEXTS)
+
+
+@pytest.mark.parametrize("rows", [True, False], ids=["rows", "json"])
+@pytest.mark.parametrize("held", _TOLLS)
+@pytest.mark.parametrize("place", PLACES)
+def test_an_array_of_exact_decimals_is_its_digits_wherever_it_is_read(types, place, held, rows):
+    def run(_root, sql: str):
+        if _TOLLS[held] is not None:
+            tree = sqlglot.parse_one(sql, read="postgres")
+            strip_native_json(tree, lambda _column: True)
+            sql = tree.sql("postgres")
+            assert '"public"."vals" AS' in sql
+            columns = ", ".join(f'"{c}"' for c in ("id", "parent_id"))
+            sql = sql.replace(
+                '"public"."vals" AS',
+                f'(SELECT {columns}, {_TOLLS[held]} AS "tolls" FROM "public"."vals") AS',
+            )
+        batches = types.streamed(types.stated(sql, rows=rows))
+        cells = [
+            b.pg_result.get_value(r, c) or b""
+            for b in batches
+            for r in range(b.pg_result.ntuples)
+            for c in range(b.pg_result.nfields)
+        ]
+        # Spaced as at the top level; a row doubles the quotes of its values.
+        assert any(b'["1.10",null,"-2.00"]' in c.replace(b'""', b'"') for c in cells), cells
+        return je.result_batches(_Result(batches))
+
+    read = nested_values("tolls", run, place, exact_decimals=True)
+    assert read[1] == ["1.10", None, "-2.00"] and read[2] is None
 
 
 def _others(names: dict[str, str]) -> str:
@@ -382,11 +419,69 @@ def test_a_to_one_whose_key_is_unique_is_joined_as_it_is(zones):
     held = zones.values
     try:
         # The same index, not known to name one row: the first of those it finds.
-        zones.values = {**held, table: TableValues(held[table].kinds)}
+        zones.values = {**held, table: replace(held[table], unique=())}
         sent = zones.stated(tree, rows=True)
         assert "LATERAL" in sent.text() and row_shapes(sent.tree)
     finally:
         zones.values = held
+
+
+#: A to-one's key and the column of its parent that names it, each of a type, with two keys that a
+#: parent's value equals where it does not compare exactly; and whether it does.
+_KEYS = {
+    "bigint by double": ("bigint", "float8", ("9007199254740992", "9007199254740993"), False),
+    "numeric by double": ("numeric", "float8", ("0.1", "0.10000000000000001"), False),
+    "timestamp by timestamptz": (
+        "timestamp",
+        "timestamptz",
+        ("2024-03-10 03:30:00", "2024-03-10 02:30:00"),
+        False,
+    ),
+    "varchar by char": ("varchar", "char(3)", ("a", "a  "), False),
+    "double by double": ("float8", "float8", ("9007199254740992", "1"), True),
+    "bigint by integer": ("bigint", "integer", ("1", "2"), True),
+    "integer by numeric": ("integer", "numeric", ("1", "2"), True),
+    "numeric by bigint": ("numeric", "bigint", ("9007199254740992", "9007199254740993"), True),
+    "text by varchar": ("text", "varchar(3)", ("a", "a  "), True),
+    "uuid by uuid": ("uuid", "uuid", (str(uuid.UUID(int=1)), str(uuid.UUID(int=2))), True),
+}
+_TO_ONE = """
+  SELECT "t0"."id", "t1_read"."_value" AS "one" FROM "{s}"."parents" AS "t0" LEFT JOIN (
+    SELECT "_key0", "_value" FROM (
+      SELECT "t1"."id" AS "_key0", JSON_OBJECT('note': "t1"."note") AS "_value",
+        ROW_NUMBER() OVER (PARTITION BY "t1"."id") AS "_row" FROM "{s}"."ones" AS "t1"
+    ) AS "_rows" WHERE "_row" = 1) AS "t1_read" ON "t1_read"."_key0" = "t0"."one_id"
+"""
+
+
+@pytest.fixture(scope="module")
+def keyed(embedded_postgres):
+    def fill(con) -> None:
+        for i, (key, names, (first, second), _) in enumerate(_KEYS.values()):
+            con.execute(f"CREATE SCHEMA k{i}")
+            con.execute(f"CREATE TABLE k{i}.ones (id {key} PRIMARY KEY, note text)")
+            con.execute(f"INSERT INTO k{i}.ones VALUES ('{first}', 'n'), ('{second}', 'n')")
+            con.execute(f"CREATE TABLE k{i}.parents (id int PRIMARY KEY, one_id {names})")
+            con.execute(f"INSERT INTO k{i}.parents VALUES (1, '{first}'), (2, NULL)")
+
+    # A zone whose clocks go forward at 02:00 that day.
+    yield from _made(embedded_postgres, fill, "America/St_Johns")
+
+
+@pytest.mark.parametrize("pair", _KEYS)
+def test_a_to_one_never_answers_its_parent_twice(keyed, pair):
+    """Two keys that differ equal one value of another type, compared as that type."""
+    sql = _TO_ONE.format(s=f"k{[*_KEYS].index(pair)}")
+    assert sorted(_same(keyed, sql, indexed=True)) == [(1, '{"note":"n"}'), (2, None)]
+    assert ("LATERAL" not in keyed.stated(sql, rows=True).text()) == _KEYS[pair][-1]
+
+
+def test_a_list_is_gathered_as_text_and_never_as_an_array(zones):
+    """Of 100,000 rows PostgreSQL holds 182 MB as an array, and 45 MB as their text."""
+    _, tree = _governed("{ zones { id trips { id stops { place } } signs { colour } } }", "open")
+    for indexed in (True, False):
+        sent = zones.stated(tree, rows=True, indexed=indexed).text()
+        assert sent.count("STRING_AGG") == 3 and "ARRAY_AGG" not in sent and "JSON" not in sent
 
 
 def test_a_table_nothing_is_told_of_keeps_the_json_and_so_does_an_engine(zones):
@@ -423,7 +518,10 @@ def test_a_column_changed_at_the_source_is_refused_and_never_written_as_json(typ
     table = ("public", "vals")
     sql = statement(model(["txt"]), "{ vals { children { txt } } }")[1]
     try:
-        types.values = {**held, table: TableValues({**held[table].kinds, "txt": "number"})}
+        types.values = {
+            **held,
+            table: replace(held[table], kinds={**held[table].kinds, "txt": "number"}),
+        }
         with pytest.raises(ValueError, match="no number"):
             types.read(types.stated(sql, rows=True))
     finally:
