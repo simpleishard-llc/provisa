@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
 
+from provisa.core import request_deadline
 from provisa.vector import text_embedding as companions
 from provisa.vector import text_runs
 from provisa.vector.similarity import lower
@@ -237,15 +238,16 @@ async def _do_asked(state: Any) -> None:
     asked, lock = _ASKED.setdefault(key, {}), _DOING.setdefault(key, threading.Lock())
     failure: Exception | None = None
     # Looked at again after each release: what was asked while the lock was held is seen here.
-    while asked and lock.acquire(blocking=False):
-        try:
-            table_id, full = asked.popitem()
-            await refresh_all(state, table_id=table_id, full=full)
-        except Exception as exc:
-            log.exception("natural_language embeddings: a refresh failed")
-            failure = failure or exc
-        finally:
-            lock.release()
+    while asked:
+        with request_deadline.holding(lambda: lock.acquire(blocking=False), lock.release) as mine:
+            if not mine:
+                break
+            try:
+                table_id, full = asked.popitem()
+                await refresh_all(state, table_id=table_id, full=full)
+            except Exception as exc:
+                log.exception("natural_language embeddings: a refresh failed")
+                failure = failure or exc
     if failure is not None:
         raise failure
 
