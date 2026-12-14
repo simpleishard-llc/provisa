@@ -143,6 +143,14 @@ def _names_of(tables: Sequence[dict]) -> tuple[dict[str, str], dict[tuple[str, .
     return by_id, statements
 
 
+def forget_tables(tables: Sequence[dict]) -> None:
+    """Drop the names held of ``tables``, a model's that is served no more, and the list itself: a
+    deleted org's stayed until sixteen later models had been named (REQ-2149). A row of it written
+    after this names them again."""
+    with _named_lock:
+        _named.pop(id(tables), None)
+
+
 def qualified_table_names(table_ids: Sequence[int | str], tables: Sequence[dict]) -> list[str]:
     """Each of ``table_ids`` by its qualified name (``source.schema.table``), in the same order,
     from ``tables`` -- the model's registered tables as they were when the statement ran. An id

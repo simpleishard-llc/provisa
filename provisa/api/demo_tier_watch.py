@@ -58,6 +58,17 @@ def machine_memory(proc: Path = Path("/proc")) -> dict[str, int]:
     return read
 
 
+def peak_resident(pid: int, proc: Path = Path("/proc")) -> int | None:
+    """The most memory process ``pid`` has had resident, in MiB; None once it has exited (the
+    kernel gives a process that has ended no memory lines)."""
+    try:
+        lines = (proc / str(pid) / "status").read_text().splitlines()
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    peak = next((line for line in lines if line.startswith("VmHWM:")), None)
+    return None if peak is None else int(peak.split()[1]) // 1024
+
+
 class TierWatch:
     """Watches the tier ``process`` at ``base`` on a thread of its own, from entry to exit."""
 
@@ -70,6 +81,7 @@ class TierWatch:
         ask_every: float = _ASK_EVERY_S,
         answer_within: float = _ANSWER_WITHIN_S,
         memory: Callable[[], dict[str, int]] = machine_memory,
+        peak: Callable[[int], int | None] = peak_resident,
         say: Callable[[str], None] = lambda line: print(line, flush=True),
     ) -> None:
         self._base = base
@@ -78,10 +90,13 @@ class TierWatch:
         self._ask_every = ask_every
         self._answer_within = answer_within
         self._memory = memory
+        self._peak_of = peak
         self._say = say
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="demo-tier-watch", daemon=True)
         self._least: dict[str, int] = {}
+        self._peak: int | None = None
+        self._longest = 0.0
 
     def __enter__(self) -> TierWatch:
         self._say(f"memory as the demos open: {self._memory()}")
@@ -92,6 +107,11 @@ class TierWatch:
         self._stop.set()
         self._thread.join()
         self._say(f"memory when the demos ended: {self._memory()}; least available: {self._least}")
+        # Said of every run, green ones too: whether the tier grows with the demos opened.
+        self._say(
+            f"the tier's peak resident memory: {self._peak} MiB; "
+            f"its longest wait for an answer: {self._longest:.1f}s"
+        )
 
     def _record(self, line: str) -> None:
         """Say ``line``, of a freeze, and keep it in the freeze's own file."""
@@ -119,6 +139,10 @@ class TierWatch:
             memory = self._memory()
             if not self._least or memory["MemAvailable"] < self._least["MemAvailable"]:
                 self._least = memory
+            peak = self._peak_of(self._process.pid)
+            if peak is not None:
+                self._peak = peak
+            self._longest = max(self._longest, now - (silent_since or woke))
             if answered:
                 if silent_since is not None:
                     self._say(f"the tier answers again after {now - silent_since:.0f}s: {memory}")
