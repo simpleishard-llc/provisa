@@ -86,6 +86,14 @@ _DOING: dict[tuple[str, str], threading.Lock] = {}
 FULL_CHECK_AGAIN_S = 60.0
 
 
+@dataclass(frozen=True)
+class _StoreTable:
+    """A store table by the names it is looked up by."""
+
+    schema_name: str
+    table_name: str
+
+
 class MaterializationStore:
     """The org's materialization store, as the entity hubs and link tables are written to it
     (``provisa.api._entity_tables.entity_store``): each statement a tree (REQ-913).
@@ -109,6 +117,10 @@ class MaterializationStore:
         if self._pgvector:
             statement = lower(statement, "postgres", pgvector=True)
         return await self._inner.read(statement)
+
+    async def exists(self, schema_name: str, table_name: str) -> bool:
+        """Whether the store holds the table, from its own catalog."""
+        return await self._inner.exists(_StoreTable(schema_name, table_name))
 
     @property
     def takes_arrow(self) -> bool:
