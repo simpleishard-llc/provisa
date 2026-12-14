@@ -159,8 +159,9 @@ def _make_app_state_with_orders():
     state.source_dialects = {"test-pg": "postgres"}
     from provisa.executor.result import QueryResult
     from provisa.transpiler.bind_style import PYFORMAT
+    from tests.bound_statements import handed
 
-    _pool = MagicMock()
+    _pool = handed(MagicMock())
     _pool.has = MagicMock(return_value=True)
     _pool.execute = AsyncMock(
         return_value=QueryResult(
