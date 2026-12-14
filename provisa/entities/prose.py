@@ -113,6 +113,8 @@ class SampledColumn:
     primary_key: bool = False
     #: Where a document source's nested field is read from (REQ-1982); None for a top-level one.
     path: str | None = None
+    #: The length its source's catalog states beside the type, which then does not carry it.
+    length: int | None = None
 
 
 @dataclass(frozen=True)
@@ -154,7 +156,10 @@ class Proposal:
 
 def length_declared(column: SampledColumn) -> int | None:
     """The length ``column``'s type declares; None for an unbounded one. A PostgreSQL
-    ``varchar(n)`` registers as text and keeps its own type beside it (REQ-1961)."""
+    ``varchar(n)`` registers as text and keeps its own type beside it (REQ-1961); MySQL, SQL Server
+    and Oracle list a type's name alone."""
+    if column.length is not None:
+        return column.length
     own = declared_length(column.native_type) if column.native_type else None
     return own if own is not None else declared_length(column.data_type)
 
