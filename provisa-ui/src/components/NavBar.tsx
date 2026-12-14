@@ -200,11 +200,13 @@ export function NavBar() {
     // term's domains from it.
     location.pathname === "/context/ontology" ||
     // REQ-2259, REQ-2281 (amended 2026-12-04): Context Health, the Glossary, Entities and Documents
-    // have no domain filter of their own; they take this one.
+    // have no domain filter of their own; they take this one. REQ-2282 (amended 2026-12-14): so does
+    // Search.
     location.pathname === "/context/health" ||
     location.pathname === "/context/glossary" ||
     location.pathname === "/context/entities" ||
     location.pathname === "/context/documents" ||
+    location.pathname === "/context/search" ||
     // REQ-1319 (amended 2026-12-04): a metric is shown when any of its derived domains is selected.
     location.pathname === "/metrics" ||
     location.pathname === "/context/metrics" ||
