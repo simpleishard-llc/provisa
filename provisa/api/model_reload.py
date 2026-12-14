@@ -32,6 +32,7 @@ import dataclasses
 
 import json
 import logging
+import time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -79,6 +80,15 @@ _CONNECTION_COLUMNS = (
     "pgbouncer_port",
 )
 
+# Of those, what sizes a pool and changes nothing a read of the source reaches.
+_POOL_SIZE = ("pool_min", "pool_max")
+_REACH = tuple(i for i, c in enumerate(_CONNECTION_COLUMNS) if c not in _POOL_SIZE)
+
+# How long a changed source with no pool yet waits for its next try, and how long one try takes
+# at most: it holds the runtime's rebuild lock.
+_RECONNECT_AFTER_S = 30.0
+_RECONNECT_WITHIN_S = 10.0
+
 # The per-source maps a worker holds, dropped for a source whose row is gone.
 _SOURCE_MAPS = (
     "source_types",
@@ -93,6 +103,14 @@ _SOURCE_MAPS = (
 
 def _connection(row: dict) -> tuple:
     return tuple(json.dumps(row[c], sort_keys=True, default=str) for c in _CONNECTION_COLUMNS)
+
+
+def connections_of(rows: dict[str, dict]) -> dict[str, tuple]:
+    """What a runtime records of the ``sources`` rows its per-source state was built from
+    (``OrgRuntime.source_rows``)."""
+    from provisa.core.models import BUILT_IN_SOURCE_IDS
+
+    return {sid: _connection(row) for sid, row in rows.items() if sid not in BUILT_IN_SOURCE_IDS}
 
 
 async def registered_source_rows(conn: Any) -> dict[str, dict]:
@@ -122,7 +140,9 @@ async def reconcile_sources(rows: dict[str, dict]) -> None:
     A failure here does not stop the schema build it runs in (REQ-1914): the build is what puts a
     hidden column, a row filter or a mask in force on this worker, and that must not wait on a
     source's credentials or reachability. The failure is logged with its traceback, the recorded
-    rows are left as they were, and the next build tries the same sources again.
+    rows are left as they were, and the next build tries the same sources again. An environment's
+    source whose connection changed is refused by name until it has its pool
+    (``OrgRuntime.unreached_sources``), tried again by :func:`reconnect_moved`.
 
     What the model in force may no longer read of a source comes first, before any pool is taken
     down: with no pool a read goes to the engine the org's environments share. Not read, it fails
@@ -142,7 +162,6 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
     from provisa.api.app import state
     from provisa.api.app_loaders import forget_source_enums
     from provisa.core.env_classes import BINDING_COLUMN, OWN, SYNTHETIC, UNBOUND
-    from provisa.core.models import BUILT_IN_SOURCE_IDS
     from provisa.core.repositories.source import source_from_row
 
     rt = state._active_runtime()
@@ -152,7 +171,7 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
             frozenset(sid for sid, row in rows.items() if row[BINDING_COLUMN] == UNBOUND),
             {sid: rt.env for sid, row in rows.items() if row[BINDING_COLUMN] == OWN},
         )
-    seen = {sid: _connection(row) for sid, row in rows.items() if sid not in BUILT_IN_SOURCE_IDS}
+    seen = connections_of(rows)
     known = rt.source_rows
     if known is None:
         # This runtime's first schema build: its per-source state was built by the boot or the
@@ -166,6 +185,11 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
     # registered by another worker -- is attached by this worker's engine below, as the worker
     # that registers a source attaches it in the mutation.
     unattached = [sid for sid in added if sid not in rt.source_catalogs]
+    if rt.env != PROD:
+        # Before its pool goes: with none a read goes to the engine's attach of the source.
+        connected = {sid for sid in seen if rows[sid][BINDING_COLUMN] not in (UNBOUND, SYNTHETIC)}
+        moved = {sid for sid in changed if any(known[sid][i] != seen[sid][i] for i in _REACH)}
+        _put_unreached(rt, frozenset((rt.unreached_sources | moved) & connected))
     for sid in (*changed, *removed):
         await state.source_pools.remove(sid)
     for sid in removed:
@@ -200,6 +224,7 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
             if rows[sid][BINDING_COLUMN] not in (UNBOUND, SYNTHETIC)
         ]
         await _connect_sources(state, models, [m for m in models if m.id in unattached])
+        _reached(state, rt, models)
         log.info("source state rebuilt: added=%s changed=%s", added, changed)
     if removed:
         log.info("source state dropped: %s", removed)
@@ -232,6 +257,56 @@ async def _connect_sources(state: Any, models: list[Any], attach: list[Any]) -> 
     if failed:
         log.error("sources not attached on this worker's engine: %s", failed)
     return failed
+
+
+def _put_unreached(rt: "OrgRuntime", sources: frozenset[str]) -> None:
+    if sources != rt.unreached_sources:
+        rt.unreached_sources = sources
+
+
+def _reached(state: Any, rt: "OrgRuntime", models: list[Any]) -> None:
+    """Refuse no more those of ``models``, just connected, that have their pool or take none."""
+    if not rt.unreached_sources:
+        return
+    from provisa.api.app_loaders import takes_pool
+
+    here = {m.id for m in models if state.source_pools.has(m.id) or not takes_pool(m)}
+    _put_unreached(rt, rt.unreached_sources - here)
+    if rt.unreached_sources:
+        rt.unreached_retry_at = time.monotonic() + _RECONNECT_AFTER_S
+        log.warning("sources refused until they connect: %s", sorted(rt.unreached_sources))
+
+
+async def reconnect_moved(rt: "OrgRuntime") -> None:
+    """Try again to connect each source of ``rt`` refused for having no pool on its changed
+    connection. Called with ``rt``'s org and environment bound. Under the rebuild lock: a build
+    replaces the same pools, from rows it has just read."""
+    from provisa.api.app import _rebuild_lock, state
+    from provisa.core.repositories.source import source_from_row
+
+    async with _rebuild_lock():
+        if not _held(rt):
+            return  # replaced while this waited: the runtime in its place made its own pools
+        for sid in sorted(rt.unreached_sources):
+            try:
+                async with asyncio.timeout(_RECONNECT_WITHIN_S):
+                    model = source_from_row(rt.runtime_sources[sid])
+                    await state.source_pools.remove(sid)
+                    await _connect_sources(state, [model], [])
+            except Exception:  # allow-ble: it stays refused by name, and is tried again
+                log.exception("source %s could not be connected", sid)
+                rt.unreached_retry_at = time.monotonic() + _RECONNECT_AFTER_S
+            else:
+                _reached(state, rt, [model])
+
+
+async def _start_reconnect(rt: "OrgRuntime") -> object:
+    """Start :func:`reconnect_moved` detached: a server that does not answer holds no reload."""
+    from provisa.core.connection_loop import spawn_background
+
+    rt.unreached_retry_at = time.monotonic() + _RECONNECT_AFTER_S
+    spawn_background(_bound(rt, lambda: reconnect_moved(rt)), name="reconnect-moved-sources")
+    return None
 
 
 class KeptSourceNotConnected(RuntimeError):
@@ -388,10 +463,11 @@ async def _republish_replica_routes(rt: "OrgRuntime") -> None:
     """Publish ``rt``'s replica routes beside the model in force: what was promoted or demoted
     since, and what the stored model takes off its source (``OrgRuntime.take_routes``)."""
     assert rt.model_db is not None, "an org's tables are its model"
+    # Around the rows: they hold every change up to the first stamp, and none past the second.
+    since = (await config_stamp.read(rt.model_db))[config_stamp.BUILD]
     stamp, routes = await _read_routes(rt)
-    # After the rows: they hold no change past this stamp that a build at it has not read.
     read_at = (await config_stamp.read(rt.model_db))[config_stamp.BUILD]
-    rt.take_routes(stamp, routes, read_at)
+    rt.take_routes(stamp, routes, read_at, since=since)
 
 
 async def _take_off_source(rt: "OrgRuntime") -> None:
@@ -580,6 +656,17 @@ def targets() -> list[Target]:
                 reload=lambda rt=rt: _bound(rt, lambda: source_indexes.read_copies(state)),
             )
         )
+        if rt.unreached_sources and time.monotonic() >= rt.unreached_retry_at:
+            out.append(
+                Target(
+                    name=f"org {key}: sources with no connection yet",
+                    db=rt.model_db,
+                    kind=config_stamp.MODEL,
+                    loaded=lambda: -1,  # no stamp says a server answers again: tried when due
+                    watched=lambda rt=rt: _held(rt),
+                    reload=lambda rt=rt: _start_reconnect(rt),
+                )
+            )
     return out
 
 

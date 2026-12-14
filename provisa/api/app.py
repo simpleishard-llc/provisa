@@ -3496,7 +3496,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     sandbox's PROD runtime is always built first, so ``prod_rt`` is never None here.
     """
     from provisa.core.env_classes import BINDING_COLUMN, OWN, TEST_FAKE, UNBOUND
-    from provisa.api.model_reload import registered_source_rows
+    from provisa.api.model_reload import connections_of, registered_source_rows
 
     _rt = state._active_runtime()
 
@@ -3649,6 +3649,9 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     )
     _rt.source_binding_env = env_source_binding_env
     _rt.runtime_sources = env_runtime_sources
+    # REQ-1914: what its first rebuild compares the rows with. Not recorded, that rebuild took the
+    # rows it read for those the pools were made of, and a change was read from the old database.
+    _rt.source_rows = connections_of(_source_rows)
     # REQ-1914: the env's own stamps, read above before its model.
     _rt.model_stamp = _stamps[_config_stamp.MODEL]
     _rt.build_stamp = _stamps[_config_stamp.BUILD]
