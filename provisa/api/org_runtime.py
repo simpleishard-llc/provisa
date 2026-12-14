@@ -47,7 +47,7 @@ from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart, set_
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.entitlements.lists import HeldEntitlements, HeldList, IdpLists
 from provisa.entitlements.mask import MaskCache
-from provisa.core import model_epochs
+from provisa.core import model_epochs, request_deadline
 from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.environments import PROD
 from provisa.executor.pool import SourcePool
@@ -814,8 +814,11 @@ class OrgRegistry:
 
     def deploy_approval_hook(self, hook: Any, config: Any) -> None:
         """Put the deployment's approval hook in force: on every runtime served, one whose
-        replacement is being built included, and on each one registered from here on."""
-        with self.approval_hook_lock:
+        replacement is being built included, and on each one registered from here on. The deadline
+        of a request that does this does not land part of the way (REQ-1905)."""
+        shield = request_deadline.shielded()
+        with self.approval_hook_lock, shield.lock:
+            shield.settle()
             self._approval_hook = (hook, config)
             # A copy: a runtime is dropped without the lock. One registered takes the hook itself.
             for runtime in list(self._runtimes.values()):
