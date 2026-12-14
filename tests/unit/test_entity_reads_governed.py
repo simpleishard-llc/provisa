@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 5b1ed8a6-a99e-4af3-acf5-43710a39d56b
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """REQ-203, REQ-2281: an entity's tables hold copies of other tables' values, so a read of them is
 asked for as a read of those; and a person shown the values Provisa keeps beside them is shown what
 their own role reads of the columns they were copied from."""

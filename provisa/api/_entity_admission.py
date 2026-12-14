@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 4ef97b20-7bc8-4058-8aa0-2af98e8712d4
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """REQ-2281, REQ-203: what a person is shown of the entity values Provisa keeps in tables it
 serves to nobody -- vetoed pairs, oversized blocks, names' weights, column aliases -- and of the
 names an alias review reads for them. They are copies of registered tables' values, read from the
