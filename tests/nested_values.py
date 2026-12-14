@@ -59,6 +59,14 @@ PLACES: dict[str, tuple[str, Callable[[Any], list[dict]]]] = {
         "{{ vals {{ children {{ {fields} }} }} }}",
         lambda a: [c for r in a for c in r["children"]],
     ),
+    "ordered list": (
+        "{{ vals {{ children(order_by: [{{id: desc}}]) {{ {fields} }} }} }}",
+        lambda a: [c for r in a for c in r["children"]],
+    ),
+    "one of each in a list": (
+        "{{ vals {{ children(distinct_on: [id], order_by: [{{id: asc}}]) {{ {fields} }} }} }}",
+        lambda a: [c for r in a for c in r["children"]],
+    ),
     "list in a list": (
         "{{ vals {{ children {{ children {{ {fields} }} }} }} }}",
         lambda a: [c for r in a for m in r["children"] for c in m["children"]],
@@ -137,11 +145,24 @@ def statement(built: tuple[Any, Any], query: str) -> tuple[Any, str]:
     return root, rewrite_semantic_to_physical(root.sql, ctx)
 
 
+def _no_number(constant: str) -> Any:  # noqa: ANN401 -- never returns
+    raise ValueError(f"the answer holds {constant}, a number JSON cannot carry")
+
+
 def answer(root: Any, batches: Any) -> Any:
-    """The field's JSON, as the encoder writes it of an engine's result."""
-    if "Aggregate" in root.root_field:
-        return json.loads(je.graphql_aggregate(batches, root.columns, "aggregate"))
-    return json.loads(je.graphql_field(batches, root.columns).body)
+    """The field's JSON, as the encoder writes it of an engine's result. The engine's JSON written
+    as its bytes (REQ-2404) holds the values the encoder's own reading of it does."""
+
+    def written(written_by: str | None) -> Any:
+        if "Aggregate" in root.root_field:
+            body = je.graphql_aggregate(batches, root.columns, "aggregate", written_by)
+        else:
+            body = je.graphql_field(batches, root.columns, written_by=written_by).body
+        return json.loads(body, parse_constant=_no_number)
+
+    as_written, read = written("postgres"), written(None)
+    assert as_written == read
+    return as_written
 
 
 def differences(

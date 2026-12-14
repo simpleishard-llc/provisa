@@ -162,6 +162,9 @@ def _make_app_state(schema=None):
     # request's GraphQL would never be compiled (REQ-1877, REQ-2404).
     state.compiled_query_cache = CompiledQueryCache()
     state.tables = []
+    # The org's store of kept plans (REQ-1877): the router compiles through it, and a mock store
+    # answers every lookup with a mock in a plan's place.
+    state.compiled_query_cache = CompiledQueryCache()
     # Domain-scoped path map (REQ-799..804): gql field name → {domain_id, table_name}
     state.table_path_maps = {
         "admin": {

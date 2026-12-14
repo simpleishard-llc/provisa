@@ -228,7 +228,9 @@ class _Pipeline:
 
         sql, exec_params = entry_parts(statement)
         self.sql.append(sql)
-        return SimpleNamespace(sql=sql, params=list(exec_params or []))
+        return SimpleNamespace(
+            sql=sql, params=list(exec_params or []), dialect="postgres", cache_hit=None
+        )
 
     async def execute(self, plan, state):
         width = len(self.rows[0])

@@ -20,6 +20,11 @@ pub enum Mode {
     Number,
     /// `col.json`, with `col.json_text`.
     Json(Arc<HashSet<Vec<u8>>>),
+    /// `col.built` (REQ-2404): JSON the engine built from the statement Provisa compiled. Its text is
+    /// written as its bytes, with no parse, no tree and no second write; `checked`, it is first
+    /// looked through for what only a stored value brings (`json::suspect`). A value the driver
+    /// already read is written as `Json`'s is.
+    Built { paths: Arc<HashSet<Vec<u8>>>, checked: bool },
 }
 
 /// `_convert_value(p)`.
@@ -140,6 +145,6 @@ pub fn column_value<'a>(p: P<'a>, mode: &Mode, field: &str) -> Res<P<'a>> {
         Mode::Convert => Ok(convert(p)),
         Mode::Integer => integer(p, field),
         Mode::Number => number(p, field),
-        Mode::Json(paths) => json_value(p, field, paths),
+        Mode::Json(paths) | Mode::Built { paths, .. } => json_value(p, field, paths),
     }
 }

@@ -26,7 +26,7 @@ import tempfile
 import threading
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import duckdb
 import pytest
@@ -168,6 +168,7 @@ async def _land(counts: dict, batch: list) -> tuple[list, list, list]:
     with (
         patch("provisa.subscriptions.cdc_landing.consume_cdc_into_store", _consume),
         patch("provisa.events.ripple.ripple", _ripple),
+        patch("provisa.vector.text_runtime.rows_changed", AsyncMock()),
         patch("provisa.subscriptions.landed.landed", lambda *key: told.append(key)),
         patch(
             "provisa.scheduler.table_triggers.table_changed",
