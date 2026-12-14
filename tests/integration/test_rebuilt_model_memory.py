@@ -101,7 +101,13 @@ def server(tmp_path_factory):
         engine="duckdb",
         config=str(config),
         control_plane="own",
-        env={"PROVISA_DATA_DIR": str(work / "data"), "PROVISA_LEAK_PROBE": "1"},
+        env={
+            "PROVISA_DATA_DIR": str(work / "data"),
+            "PROVISA_LEAK_PROBE": "1",
+            # The tables declare no foreign key, and looking for one reads every table of the
+            # source once for each of them: 90,000 reads, which outlast the start's limit.
+            "PROVISA_AUTO_TRACK_FK": "false",
+        },
     )
     srv.start()
     try:
@@ -176,26 +182,30 @@ def _settled(server) -> dict:
         time.sleep(2)
 
 
-def test_thirty_rebuilds_leave_no_old_model_and_no_growth(server):
+def test_thirty_rebuilds_leave_no_old_model_and_no_growth(server, capsys):
+    def say(*lines: str) -> None:
+        with capsys.disabled():  # a passing run states its figures too
+            print(*lines, sep="\n    ", flush=True)
+
     process = psutil.Process(server._proc.pid)
     _change(server, 0)
     _read(server, 0)
     first = _settled(server)
-    print(f"before: {process.memory_info().rss // 2**20} MiB, {first['objects']} objects")
+    say(f"before: {process.memory_info().rss // 2**20} MiB, {first['objects']} objects")
     for change in range(1, _REBUILDS + 1):
         began = time.monotonic()
         _change(server, change)
         rebuilt = time.monotonic() - began
         took = sorted(_read(server, change))
         held = _probe(server)
-        print(
+        say(
             f"rebuild {change}: {process.memory_info().rss // 2**20} MiB, "
             f"{held['objects']} objects, {held['old_models']} old models, "
             f"a collection {held['collection_s']:.2f}s, the save {rebuilt:.2f}s, "
             f"a new statement {took[len(took) // 2]:.3f}s, the slowest {took[-1]:.3f}s"
         )
     last = _settled(server)
-    print(f"after: {process.memory_info().rss // 2**20} MiB, {last['objects']} objects")
-    print("the oldest model is held by:", *last["oldest_model_held_by"], sep="\n    ")
+    say(f"after: {process.memory_info().rss // 2**20} MiB, {last['objects']} objects")
+    say("the oldest model is held by:", *last["oldest_model_held_by"])
     assert last["old_models"] == 0, last["oldest_model_held_by"]
     assert last["objects"] < first["objects"] * 1.10, (first["objects"], last["objects"])
