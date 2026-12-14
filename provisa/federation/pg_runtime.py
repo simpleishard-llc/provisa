@@ -116,6 +116,7 @@ _WIPE = (
 
 
 # psycopg2 reads dates in ISO form only, and sets it as it connects; RESET ALL undoes that.
+# REQ-913: writer, constant session statements; SQLGlot writes no UNLISTEN or DISCARD.
 _WIPE_PSYCOPG2 = f"{_WIPE}; SET DateStyle TO 'ISO'"
 
 
