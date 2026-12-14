@@ -874,7 +874,7 @@
     "config": {
       "reload_interval": {
         "label": "Settings reload interval",
-        "help": "How often each worker checks whether the model or a setting has changed, and reloads it if so. A change made in one worker reaches the others within this time."
+        "help": "How often each worker checks whether the model or a setting has changed, and reloads it if so. A change made in one worker reaches the others within this time. A role's definition and row filters are part of the model. A changed role grant, membership, account or token holds within 5 seconds, whatever this is set to."
       }
     },
     "hot_tables": {

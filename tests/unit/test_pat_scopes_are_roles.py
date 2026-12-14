@@ -41,6 +41,8 @@ from provisa.core.database import Database, create_engine_from_url
 from provisa.core.schema_admin import orgs, personal_access_tokens
 from provisa.security import role_probe
 
+pytestmark = pytest.mark.usefixtures("no_access_stamps")
+
 _OWNER = "ada"
 _ORG = "default"
 _SOURCES = ("claims", "provisa")

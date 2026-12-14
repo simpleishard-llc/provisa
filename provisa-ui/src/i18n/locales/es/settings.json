@@ -874,7 +874,7 @@
     "config": {
       "reload_interval": {
         "label": "Intervalo de recarga de la configuración",
-        "help": "Con qué frecuencia cada worker comprueba si el modelo o un ajuste ha cambiado y, en ese caso, lo recarga. Un cambio hecho en un worker llega a los demás dentro de este tiempo."
+        "help": "Con qué frecuencia cada worker comprueba si el modelo o un ajuste ha cambiado y, en ese caso, lo recarga. Un cambio hecho en un worker llega a los demás dentro de este tiempo. La definición de un rol y sus filtros de filas forman parte del modelo. Un cambio en una asignación de rol, una pertenencia, una cuenta o un token se aplica en un máximo de 5 segundos, sea cual sea este valor."
       }
     },
     "hot_tables": {

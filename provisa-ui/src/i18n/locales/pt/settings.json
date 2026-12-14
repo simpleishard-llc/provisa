@@ -874,7 +874,7 @@
     "config": {
       "reload_interval": {
         "label": "Intervalo de recarga das configurações",
-        "help": "Com que frequência cada worker verifica se o modelo ou uma configuração mudou e, se sim, o recarrega. Uma alteração feita em um worker chega aos demais dentro desse tempo."
+        "help": "Com que frequência cada worker verifica se o modelo ou uma configuração mudou e, se sim, o recarrega. Uma alteração feita em um worker chega aos demais dentro desse tempo. A definição de uma função e os seus filtros de linha fazem parte do modelo. Uma alteração numa atribuição de função, associação, conta ou token vale em até 5 segundos, seja qual for este valor."
       }
     },
     "hot_tables": {

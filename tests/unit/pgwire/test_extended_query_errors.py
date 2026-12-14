@@ -69,7 +69,10 @@ def _codes(written: list[bytes]) -> list[bytes]:
 def test_a_syntax_error_is_refused_at_parse():
     handler, written = _handler()
     ctx = _Ctx(
-        session=SimpleNamespace(org_id=None, parsed={}), has_error=False, stmts={}, portals={}
+        session=SimpleNamespace(org_id=None, parsed={}, standing=None),
+        has_error=False,
+        stmts={},
+        portals={},
     )
     handler.handle_parse(ctx, _parse_payload("SELECTT BOGUS SYNTAX"))
     blob = b"".join(written)
@@ -80,7 +83,10 @@ def test_a_syntax_error_is_refused_at_parse():
 def test_messages_after_an_error_are_discarded_until_sync():
     handler, written = _handler()
     ctx = _Ctx(
-        session=SimpleNamespace(org_id=None, parsed={}), has_error=True, stmts={}, portals={}
+        session=SimpleNamespace(org_id=None, parsed={}, standing=None),
+        has_error=True,
+        stmts={},
+        portals={},
     )
     handler.handle_parse(ctx, _parse_payload("SELECT 1"))
     handler.handle_bind(ctx, _bind_payload(0))
@@ -90,7 +96,10 @@ def test_messages_after_an_error_are_discarded_until_sync():
 def test_a_valid_statement_parses():
     handler, written = _handler()
     ctx = _Ctx(
-        session=SimpleNamespace(org_id=None, parsed={}), has_error=False, stmts={}, portals={}
+        session=SimpleNamespace(org_id=None, parsed={}, standing=None),
+        has_error=False,
+        stmts={},
+        portals={},
     )
     handler.handle_parse(ctx, _parse_payload("SELECT $1::int AS val"))
     assert _codes(written) == [b"1"]
@@ -100,7 +109,7 @@ def test_a_valid_statement_parses():
 def test_a_bind_with_the_wrong_parameter_count_is_refused():
     handler, written = _handler()
     ctx = _Ctx(
-        session=SimpleNamespace(org_id=None, parsed={}),
+        session=SimpleNamespace(org_id=None, parsed={}, standing=None),
         has_error=False,
         stmts={"": ("SELECT $1::int AS val", [])},
         portals={},
@@ -114,7 +123,7 @@ def test_a_bind_with_the_wrong_parameter_count_is_refused():
 def test_a_bind_with_the_right_parameter_count_binds():
     handler, written = _handler()
     ctx = _Ctx(
-        session=SimpleNamespace(org_id=None, parsed={}),
+        session=SimpleNamespace(org_id=None, parsed={}, standing=None),
         has_error=False,
         stmts={"": ("SELECT $1::int AS val, '$2'", [])},
         portals={},
@@ -201,7 +210,9 @@ def test_a_failed_query_in_a_transaction_reports_it_failed_until_rollback():
     """pgspec TestSimpleQuery/TransactionStatus, TestSimpleQuery_TransactionStatusByte: after a
     failed statement in a transaction ReadyForQuery reports 'E', and 'I' once it is rolled back."""
     handler, written = _query_handler()
-    ctx = BVContext(_TxSession(org_id=None, transaction_open=False, parsed={}), None, {})
+    ctx = BVContext(
+        _TxSession(org_id=None, transaction_open=False, parsed={}, standing=None), None, {}
+    )
     assert _status_after(handler, written, ctx, "BEGIN") == b"T"
     assert _status_after(handler, written, ctx, "SELECT bogus") == b"E"
     assert _status_after(handler, written, ctx, "ROLLBACK") == b"I"
@@ -211,7 +222,9 @@ def test_a_failed_query_in_a_transaction_reports_it_failed_until_rollback():
 def test_a_failed_transaction_still_answers_the_next_extended_cycle():
     """The failed transaction is not the cycle's error: the next extended cycle is answered."""
     handler, written = _query_handler()
-    ctx = BVContext(_TxSession(org_id=None, transaction_open=False, parsed={}), None, {})
+    ctx = BVContext(
+        _TxSession(org_id=None, transaction_open=False, parsed={}, standing=None), None, {}
+    )
     _status_after(handler, written, ctx, "BEGIN")
     assert _status_after(handler, written, ctx, "SELECT bogus") == b"E"
     assert not ctx.has_error
@@ -222,5 +235,7 @@ def test_a_failed_transaction_still_answers_the_next_extended_cycle():
 
 def test_an_error_outside_a_transaction_reports_idle():
     handler, written = _query_handler()
-    ctx = BVContext(_TxSession(org_id=None, transaction_open=False, parsed={}), None, {})
+    ctx = BVContext(
+        _TxSession(org_id=None, transaction_open=False, parsed={}, standing=None), None, {}
+    )
     assert _status_after(handler, written, ctx, "SELECT bogus") == b"I"

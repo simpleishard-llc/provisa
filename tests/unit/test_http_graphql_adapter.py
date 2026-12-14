@@ -942,7 +942,8 @@ _AUTH = {
 
 @pytest.fixture(scope="module")
 def secured(postgres):
-    with _launched(postgres, "provisa_kept_reads_secured", auth=_AUTH) as boot:
+    env = {"PROVISA_CONFIG_RELOAD_INTERVAL": "600"}
+    with _launched(postgres, "provisa_kept_reads_secured", auth=_AUTH, env=env) as boot:
         yield boot
 
 
@@ -1021,14 +1022,47 @@ def test_each_caller_reads_as_the_role_they_hold(secured):
     ],
     ids=["grant", "account"],
 )
-def test_the_request_after_a_revocation_is_refused(secured, gone):
-    """A kept read is the caller's only while the access stamps stand (REQ-2404)."""
+@pytest.mark.parametrize("watcher_reads", [True, False], ids=["", "the watcher stalled"])
+def test_a_revocation_holds_within_five_seconds(secured, gone, watcher_reads):
+    """A kept read is the caller's only while the access stamps stand (REQ-2404). With the watcher
+    stalled they lapse, and the adapter reads them itself."""
     query, *_ = READS["rows"]
-    name = f"revoked-{gone.split()[0].lower()}"
+    name = f"revoked-{gone.split()[0].lower()}-{watcher_reads}"
     who = _signed_in(secured, name, "analyst")
+    _watcher(secured, reads=watcher_reads)
+    try:
+        _kept(secured, query, **who)
+        _write(secured, gone.format(name))
+        saved = time.monotonic()
+        while True:
+            began = time.monotonic()
+            if _ask(secured, query, **who).status in (401, 403):
+                break
+            assert began - saved < 5
+        assert _ask(secured, query, **who).status in (401, 403)
+    finally:
+        _watcher(secured, reads=True)
+
+
+def _watcher(boot: WorkerBoot, *, reads: bool) -> None:
+    with _connect(boot) as sock:
+        sent = json.dumps({"reads": reads}).encode()
+        assert _send(sock, "PUT", "/test/watcher", sent, {}).status == 200
+
+
+def test_a_signed_in_callers_kept_reads_go_on_with_the_watcher_stalled(secured):
+    """Past the 5 seconds the adapter reads the stamps itself, and goes on answering."""
+    query, *_ = READS["rows"]
+    who = _signed_in(secured, "stalled", "analyst")
     _kept(secured, query, **who)
-    _write(secured, gone.format(name))
-    assert _ask(secured, query, **who).status in (401, 403)
+    _watcher(secured, reads=False)
+    try:
+        time.sleep(6)
+        served = _state(secured)["served"]
+        assert _ask(secured, query, **who).status == 200
+        assert _state(secured)["served"] == served + 1
+    finally:
+        _watcher(secured, reads=True)
 
 
 # -- a deployment that sends traces and metrics ---------------------------------------------------

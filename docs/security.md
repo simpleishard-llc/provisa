@@ -561,6 +561,19 @@ Role mapping: identity claims → Provisa role via configurable rules. The `assi
 
 A superuser configured in `provisa.yaml` (username plus a password from an env secret) always receives the admin role and all capabilities regardless of the configured provider, a bootstrap path for initial setup.
 
+### When a change takes hold
+
+Taking away a role grant, a membership, an account or a personal access token holds for every new request within 5 seconds of the save. So does a change that gives access. It is the same on every surface, worker and instance, and no setting changes it.
+
+- **Requests already running** finish under the rights they began with.
+- **Open pgwire and Bolt connections** are checked before each statement. A connection whose roles changed goes on with the ones its user now holds, and drops its prepared statements and cursors. A connection whose account, token, membership or named role is gone is closed with "not permitted".
+- **A worker that cannot reach the control plane** for 5 seconds refuses requests until it can. An open connection is told to try again and stays open.
+- **A grant or token with an expiry** ends at that instant.
+
+A role's own definition and its row filters are part of the model. A change to them applies when each worker loads the model, within the [settings reload interval](environments.md#changing-the-model-of-a-running-server).
+
+Accounts at an external identity provider are that provider's. Disabling one there stops the next sign-in. A pgwire or Bolt connection already open goes on until it disconnects, and a session token until it expires. To stop either sooner, remove the user's membership or grants in Provisa.
+
 ### Surfaces and credentials
 
 Every surface signs callers in through the same provider, so a credential that works on one works on all of them, wherever the protocol has a place to carry it.

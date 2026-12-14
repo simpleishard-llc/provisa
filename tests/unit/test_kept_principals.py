@@ -18,18 +18,15 @@ ones that must never be kept, because something the access stamps do not say may
 from __future__ import annotations
 
 import datetime
-from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import psycopg
 import pytest
 from starlette.requests import Request
 
-from provisa.auth import kept_principals
+from provisa.auth import access_watch, kept_principals
 from provisa.auth.kept_principals import Begun, KeptPrincipals
 from provisa.auth.models import NO_END, AuthIdentity, RoleAssignment
-from provisa.executor.drivers.postgresql import PostgreSQLDriver
 
 pytestmark = pytest.mark.asyncio
 
@@ -130,25 +127,34 @@ async def test_a_person_with_entitlements_of_their_own_is_not_kept(keeper, monke
     ids=["no credential", "a password", "an environment"],
 )
 async def test_a_request_the_compiled_path_never_serves_reads_no_stamp(keeper, headers):
-    """``_driver`` is not there to be read from."""
+    """``_watch`` is not there to be read from."""
     begun = await keeper.begin(_request(**headers), org=ORG, home_org="root", multitenancy=True)
     assert begun is None
 
 
-class _NoControlPlane(PostgreSQLDriver):
-    """The driver when no session can be had, or the one it lent is lost."""
+class _Unconfirmed:
+    """The watch of a worker whose control plane is out of reach, the bound past."""
 
-    @contextmanager
-    def borrow_session(self):
-        raise psycopg.OperationalError("the server closed the connection")
-        yield
+    def planes(self, _home, _org):
+        return None
+
+    def reading(self, _planes):
+        raise access_watch.Unconfirmed
 
 
 async def test_a_principal_whose_stamps_cannot_be_read_is_left_to_python(keeper):
-    keeper.store.find = lambda _key: SimpleNamespace(org_id=ORG)
+    keeper.store.find = lambda _key: SimpleNamespace(org_id=ORG, planes=None)
     keeper._state.org_registry[ORG] = SimpleNamespace(model_stamp=7)
-    keeper._driver = _NoControlPlane()
+    keeper._watch = _Unconfirmed()
     assert keeper.find("t", org=ORG, roles=None, env=None) is None
+
+
+async def test_nothing_is_kept_under_stamps_that_cannot_be_read(keeper):
+    keeper._state.org_registry.update({ORG: SimpleNamespace(), "root": SimpleNamespace()})
+    keeper._state.auth_reconfig_generation = 1
+    keeper._watch = _Unconfirmed()
+    request = _request(authorization="Bearer t")
+    assert await keeper.begin(request, org=ORG, home_org="root", multitenancy=True) is None
 
 
 async def test_nothing_is_kept_until_a_store_is_opened():

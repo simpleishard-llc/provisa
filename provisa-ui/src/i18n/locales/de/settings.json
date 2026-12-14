@@ -874,7 +874,7 @@
     "config": {
       "reload_interval": {
         "label": "Neuladeintervall für Einstellungen",
-        "help": "Wie oft jeder Worker prüft, ob sich das Modell oder eine Einstellung geändert hat, und sie dann neu lädt. Eine in einem Worker vorgenommene Änderung erreicht die anderen innerhalb dieser Zeit."
+        "help": "Wie oft jeder Worker prüft, ob sich das Modell oder eine Einstellung geändert hat, und sie dann neu lädt. Eine in einem Worker vorgenommene Änderung erreicht die anderen innerhalb dieser Zeit. Die Definition einer Rolle und ihre Zeilenfilter gehören zum Modell. Eine geänderte Rollenzuweisung, Mitgliedschaft, ein geändertes Konto oder Token gilt innerhalb von 5 Sekunden, unabhängig von dieser Einstellung."
       }
     },
     "hot_tables": {

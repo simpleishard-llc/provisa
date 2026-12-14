@@ -2,6 +2,7 @@
  "core": {
   "tests/integration/test_abac_hook_endpoint.py": 0.0,
   "tests/integration/test_access_review_api.py": 12.0,
+  "tests/integration/test_access_within_five_seconds_e2e.py": 150.0,
   "tests/integration/test_action_governance.py": 0.0,
   "tests/integration/test_adbc.py": 39.1,
   "tests/integration/test_admin_api.py": 0.0,
@@ -354,7 +355,7 @@
   "tests/integration/test_kafka_publish.py": 0.0,
   "tests/integration/test_kafka_sasl_ssl.py": 36.2,
   "tests/integration/test_kafka_source.py": 0.0,
-  "tests/integration/test_kept_principals_e2e.py": 75.0,
+  "tests/integration/test_kept_principals_e2e.py": 190.0,
   "tests/integration/test_keycloak_entitlement_claims.py": 1.0,
   "tests/integration/test_keycloak_idp_roles.py": 1.6,
   "tests/integration/test_keycloak_pending_entitlements.py": 1.3,

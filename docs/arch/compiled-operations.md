@@ -75,11 +75,22 @@ The unsecured role header is parsed to a `RoleHeader`. Which roles it may name, 
 - `AccessStamp.serving`, the authentication configuration's generation and the model stamp the org's runtime was loaded at. The process knows both without a read;
 - `valid_until`, the earliest of the token's end, the end of the keys it was checked with and the first grant to expire.
 
-**A revocation holds from the next request.** `Principals::find` gives a `Candidate`, which says nothing about the caller until its stamps are read. `Planes` holds the one statement that reads all three and the database's clock, through the PostgreSQL execute and without the GIL: `Planes::read` blocks, and `Planes::exchange` is for a caller that waits for the socket itself. `Principals::settle` then gives the `Principal`, or drops everything that rested on a stamp that moved. A read that fails is no verdict, and the request goes to Python.
+**A revocation holds within 5 seconds of its save** `[code]` (REQ-2404). Each worker has a watcher (`auth/access_watch.py`) that reads the `access` stamps its requests rest on once a second, on a thread and connections of its own. `token::Watch` keeps each reading with the moment its read began. `Principals::find` gives a `Candidate`, which says nothing about the caller. `Principals::settle` compares it with the reading in memory, then gives the `Principal` or drops everything that rested on a stamp that moved. No request asks the control plane for this.
+
+The 5 seconds rest on the reading's age alone:
+
+- A reading serves requests for less than 5 seconds from the instant its read began. A write it did not see was saved after that instant. Age is taken by whichever of the machine's two clocks says more, so a suspended machine's readings are old when it wakes.
+- A watcher that stalls, dies or loses its connection lets the readings lapse. The request then reads the stamps itself: `Planes::exchange` in the adapter, without the GIL, and `AccessWatch.reading` in Python.
+- A request that cannot read them has no verdict. The adapter hands it to Python, whose own reads fail with the control plane. A pgwire or Bolt statement is refused, and its connection stays open.
+- The interval is fixed. `config.reload_interval` says how soon a changed model is loaded and has no part in this.
+
+There is no notification. One would shorten the second between two reads, and the bound would still have to hold with the notification lost.
+
+**pgwire and Bolt** sign in once and stay connected, so each connection keeps a `Standing` (`auth/standing.py`): the stamps as they were before its credential was checked, and the moment its first grant or token ends. Before each statement it is compared in memory. When a stamp moved, the connection resolves its sign-in again: it goes on with the roles it now holds, or it ends when its account, token, membership or role is gone. The other protocols authenticate each request in full and keep nothing.
 
 Three rules keep the Python half (`auth/kept_principals.py`) as strict:
 
-- The stamps are read before the credential is resolved, so a write made meanwhile ends the result.
+- The stamps a principal is kept under were read before its credential was resolved, so a write made meanwhile ends the result.
 - When a stamp has moved, the org's model is brought current before the request is resolved, so a redefined role takes effect on that request too.
 - A principal is kept only when the stamps and an instant say everything that can end it. Python resolves every request of the others: a password, a directory (ldap), an environment other than production, a derived role, entitlements of the person's own, a sandbox, and the break-glass and superuser accounts.
 
@@ -145,7 +156,7 @@ A request with no GIL does not wait: a miss goes to Python, and Python waits.
 | `engine` | the federation engine replaced |
 | `valid_until` | a load window opening or closing, a freshness bound |
 
-A change made on another worker arrives when the config watcher reloads, within `config.reload_interval` (2 seconds by default) `[code]`. That is today's rule and stays.
+A change made on another worker arrives when the config watcher reloads, within `config.reload_interval` (2 seconds by default) `[code]`. That is today's rule and stays. A role's own definition and row filters are part of the model and arrive this way; who holds the role does not (section 2).
 
 `keep` refuses a plan whose epochs are not those in force, so a model change during a first compile keeps nothing. A request that found its plan before a `publish` finishes on it, as a request already past its lookup does now.
 
@@ -446,4 +457,4 @@ Two pairs share files. Token and audit both touch `api/admin/engine_auth.py`. Bi
 
 None is open.
 
-1. **How soon must a revoked grant, account or token stop working on the compiled path?** Decided 2026-12-12 (REQ-2404): on the next request. The `access` stamps are read on every authenticated request, as section 2 says. One read costs 0.23 ms elapsed and 0.08 ms of processor time, with the lookup and its Python wrapper, against PostgreSQL on the same machine (CI run 49017118722, mean of 2,000). `tests/integration/test_kept_principals_e2e.py` makes each kind of write from another process and reads the next request, and repeats each with the triggers off.
+1. **How soon must a revoked grant, account or token stop working on the compiled path?** Decided 2026-12-14 (REQ-2404, REQ-1263, REQ-2266): within 5 seconds of the save, for every new request on every protocol, with no database read per request. Section 2 says how. It replaces the decision of 2026-12-12, the next request, whose read on every authenticated request cost 0.23 ms elapsed and 0.08 ms of processor time (CI run 49017118722, mean of 2,000). `tests/integration/test_access_within_five_seconds_e2e.py` revokes a grant, an account and a token while every protocol is under load, with the watcher stalled, and takes the control plane away. `tests/integration/test_kept_principals_e2e.py` makes each kind of write from another process, and repeats each with the triggers off.

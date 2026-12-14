@@ -50,7 +50,8 @@ def test_simple_query_of_a_comment_is_the_empty_query_response() -> None:
     handler.wfile = io.BytesIO()
     handler._open_request = lambda: None
     handler.send_ready_for_query = lambda ctx: handler.wfile.write(b"Z")
-    handler.handle_query(SimpleNamespace(), b"-- ping\x00")
+    ctx = SimpleNamespace(session=SimpleNamespace(standing=None), has_error=False)
+    handler.handle_query(ctx, b"-- ping\x00")
     assert handler.wfile.getvalue() == EMPTY + b"Z"
 
 
@@ -58,6 +59,12 @@ def test_execute_of_a_comment_is_the_empty_query_response() -> None:
     handler = object.__new__(ProvisaHandler)
     handler.wfile = io.BytesIO()
     handler._open_request = lambda: None
-    ctx = SimpleNamespace(portals={"": ("s", (), ())}, stmts={"s": ("-- ping", ())})
+    ctx = SimpleNamespace(
+        portals={"": ("s", (), ())},
+        stmts={"s": ("-- ping", ())},
+        session=SimpleNamespace(standing=None),
+        has_error=False,
+        result_cache={},
+    )
     handler.handle_execute(ctx, b"\x00" + struct.pack("!i", 0))
     assert handler.wfile.getvalue() == EMPTY

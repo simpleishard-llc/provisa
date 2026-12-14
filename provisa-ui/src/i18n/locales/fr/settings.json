@@ -874,7 +874,7 @@
     "config": {
       "reload_interval": {
         "label": "Intervalle de rechargement des paramètres",
-        "help": "La fréquence à laquelle chaque worker vérifie si le modèle ou un paramètre a changé, et le recharge le cas échéant. Une modification faite dans un worker atteint les autres dans ce délai."
+        "help": "La fréquence à laquelle chaque worker vérifie si le modèle ou un paramètre a changé, et le recharge le cas échéant. Une modification faite dans un worker atteint les autres dans ce délai. La définition d'un rôle et ses filtres de lignes font partie du modèle. Une modification d'attribution de rôle, d'appartenance, de compte ou de jeton s'applique en 5 secondes au plus, quelle que soit cette valeur."
       }
     },
     "hot_tables": {

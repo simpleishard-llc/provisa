@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: d537ab96-ee12-492c-8eb7-d6a4f7c8639d
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -36,7 +37,6 @@ from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 import sqlalchemy.exc as sa_exc
-from psycopg.errors import UndefinedTable
 
 from provisa._encoders.token import BOUND_S, Moment, Planes, Reading, Watch
 from provisa.core import config_stamp, database
@@ -53,6 +53,9 @@ log = logging.getLogger(__name__)
 #: not send a request to the control plane.
 EVERY_S = 1.0
 assert EVERY_S * 4 <= BOUND_S
+
+#: The SQLSTATE of a read of a schema that is gone.
+_UNDEFINED_TABLE = "42P01"
 
 
 class Unconfirmed(Exception):
@@ -171,7 +174,7 @@ class AccessWatch:
             try:
                 rows = conn.execute(_stamps_of(schemas)).all()
             except sa_exc.ProgrammingError as exc:
-                if not isinstance(exc.orig, UndefinedTable):
+                if getattr(exc.orig, "sqlstate", None) != _UNDEFINED_TABLE:
                     raise
                 conn.rollback()
                 there = _standing(conn, schemas)

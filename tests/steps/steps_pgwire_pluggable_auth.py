@@ -97,6 +97,9 @@ def _authenticate(shared_data, control_plane, *, user: str = "alice") -> None:
         org_id="default",  # the one org a single-org deployment binds (REQ-1266)
         # The simple provider keeps its users' ids on the platform plane.
         admin_db=platform_db(control_plane),
+        # REQ-2404: the planes whose access stamps the sign-in is kept under.
+        platform_model_db=control_plane.org(),
+        auth_reconfig_generation=0,
     )
     handler, ctx = _handler(shared_data), cast(Any, _Ctx(user))
     shared_data["ctx"] = ctx

@@ -874,7 +874,7 @@
     "config": {
       "reload_interval": {
         "label": "Intervallo di ricaricamento delle impostazioni",
-        "help": "Ogni quanto ciascun worker verifica se il modello o un'impostazione sono cambiati e, in tal caso, li ricarica. Una modifica fatta in un worker raggiunge gli altri entro questo tempo."
+        "help": "Ogni quanto ciascun worker verifica se il modello o un'impostazione sono cambiati e, in tal caso, li ricarica. Una modifica fatta in un worker raggiunge gli altri entro questo tempo. La definizione di un ruolo e i suoi filtri di riga fanno parte del modello. Una modifica a un'assegnazione di ruolo, a un'appartenenza, a un account o a un token vale entro 5 secondi, qualunque sia questo valore."
       }
     },
     "hot_tables": {
