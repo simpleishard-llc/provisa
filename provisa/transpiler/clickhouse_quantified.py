@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 
 from collections.abc import Callable, Sequence
+from datetime import date, datetime
 
 import sqlglot.expressions as exp
 
@@ -260,28 +261,43 @@ def _told(form: exp.Expr, value: object, every: bool) -> exp.Expr | None:  # obj
     return _of_a_value(form) if isinstance(form, exp.EQ) else None
 
 
+def _moments(value: object) -> str | None:  # object-ok: any bound value
+    """The array type of a bound list of dates or of timestamps; None of any other value."""
+    if not isinstance(value, (list, tuple)):
+        return None
+    kinds = {type(element) for element in value if element is not None}
+    if kinds == {date}:
+        return "Array(Nullable(Date32))"
+    return "Array(Nullable(DateTime64(6)))" if kinds == {datetime} else None
+
+
 def without_values(
     values: Sequence[object],  # object-ok: the statement's bound values, of any bindable type
 ) -> Callable[[exp.Expr], exp.Expr] | None:
-    """A tree wrapper (``bind_style``) that writes each comparison with ANY or ALL of a bound list
-    that holds no value as what PostgreSQL answers of it, a has() over one that holds a null as of
-    a value that is not, and a null cast to a list, which ClickHouse has none of, as the null it
-    is; None where ``values`` hold no such list."""
+    """A tree wrapper (``bind_style``) that writes what ``values`` say of the lists compared with
+    ANY or ALL; None where they say nothing.
+
+    The comparison with one that holds no value is what PostgreSQL answers of it, and a has() over
+    one that holds a null is of a value that is not. A null cast to a list, which ClickHouse has
+    none of, is the null it is. A list of dates is cast to one: a driver that writes its values
+    into the statement writes each as text, which has() compares with no date."""
     told = with_lists_told(values, _holds_a_null, _told)
-    null = {n for n, value in enumerate(values, start=1) if value is None}
-    if told is None or not null:
-        return told
+    null = {str(n) for n, value in enumerate(values, start=1) if value is None}
+    typed = {str(n): kind for n, value in enumerate(values, start=1) if (kind := _moments(value))}
+    if told is None and not typed:
+        return None
 
     def wrap(tree: exp.Expr) -> exp.Expr:
-        tree = told(tree)
-        for cast in list(tree.find_all(exp.Cast)):
-            of = uncast(cast)
-            if (
-                cast.to.is_type(exp.DataType.Type.ARRAY)
-                and isinstance(of, exp.Parameter)
-                and int(of.name) in null
-            ):
+        tree = tree if told is None else told(tree)
+        for parameter in list(tree.find_all(exp.Parameter)):
+            number = parameter.name
+            cast = parameter.parent
+            is_cast = isinstance(cast, exp.Cast)
+            if number in null and is_cast and cast.to.is_type(exp.DataType.Type.ARRAY):
                 cast.replace(exp.null())
+            elif number in typed and not is_cast:
+                to = exp.DataType.build(typed[number], dialect="clickhouse")
+                parameter.replace(exp.Cast(this=parameter.copy(), to=to))
         return tree
 
     return wrap

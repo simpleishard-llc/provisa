@@ -21,6 +21,7 @@ NATIVE STATEMENTS): a ``$1`` inside a string literal or a comment is text, never
 from __future__ import annotations
 
 from types import SimpleNamespace
+from datetime import date
 from typing import Any
 
 import oracledb  # pyright: ignore[reportMissingImports]
@@ -330,6 +331,11 @@ def test_an_engines_own_quantified_comparison_stands_where_it_answers_alike(
         ),
         ("clickhouse", [[]], "FALSE FROM t WHERE FALSE"),
         ("clickhouse", [["x", None]], "(NOT (b IS NULL) AND has(@1, b))"),
+        (
+            "clickhouse",
+            [[date(2026, 1, 1)]],
+            "has(CAST(@1 AS Array(Nullable(Date32))), b)",
+        ),
     ],
 )
 def test_a_kept_statement_is_told_of_the_nulls_of_the_list_bound_to_it(

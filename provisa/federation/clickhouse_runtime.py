@@ -172,17 +172,20 @@ def _list_text(values: Sequence[Any]) -> _SentAsWritten:
 
 def _native_values(params: dict | None) -> dict | None:
     """``params`` as clickhouse-driver takes them: it puts a value it has no form for within
-    quotes and escapes nothing in it."""
+    quotes and escapes nothing in it, and writes a null as the text NULL, which the server reads
+    as that text."""
     from clickhouse_driver.util.escape import escape_chars_map
 
     if not params:
         return None
-    return {
-        name: _SentAsWritten("".join(escape_chars_map.get(c, c) for c in str(value)))
-        if isinstance(value, _SentAsWritten)
-        else value
-        for name, value in params.items()
-    }
+
+    def sent(value: Any) -> Any:
+        text = "\\N" if value is None else str(value)
+        if value is None or isinstance(value, _SentAsWritten):
+            return _SentAsWritten("".join(escape_chars_map.get(c, c) for c in text))
+        return value
+
+    return {name: sent(value) for name, value in params.items()}
 
 
 def _server_text(params: dict | None) -> dict[str, str] | None:
