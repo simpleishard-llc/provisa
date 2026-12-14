@@ -31,7 +31,7 @@ import copy
 import dataclasses
 import itertools
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -79,7 +79,7 @@ from provisa.gql.path_expr import PathExprMixin
 from provisa.gql.terms import TermsMixin
 from provisa.gql.path_functions import PathFunctionsMixin
 from provisa.gql.path_walk import SessionWalkMixin
-from provisa.gql.select_builder import SelectBuilderMixin
+from provisa.gql.select_builder import ELEMENTS_BUILT, SelectBuilderMixin
 from provisa.gql.correlated_call import CorrelatedCallMixin
 from provisa.gql.group_by import GroupByMixin, _has_aggregate
 from provisa.gql.translator_helpers import (
@@ -666,7 +666,7 @@ def _from_carried(clause: MatchClause, carried: set[str]) -> MatchClause:
 _ISO_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?")
 
 
-def _refuse_combined_readings(items: list[ReturnItem], picks: bool) -> None:
+def _refuse_combined_readings(items: Sequence[ReturnItem | OrderItem], picks: bool) -> None:
     """The statement after a hop several relationships serve is read once per relationship
     (_every_reading), so a WITH or RETURN that aggregates, or a WITH that ``picks`` rows
     (DISTINCT, SKIP, LIMIT), would do so within each relationship's rows and not over them all: a
@@ -715,6 +715,20 @@ def _timestamp_literal(node: exp.Expression) -> exp.Expression:  # pyright: igno
 #: A segment's WHEREs: the MATCHes' (filtering the rows) and each OPTIONAL MATCH's own, with the
 #: variables it introduces (_steps_where).
 _StageWheres = tuple["WhereClause | None", list[tuple[set[str], "WhereClause | None"]]]
+
+
+#: A column each reading of a statement adds to its select list for an ORDER BY's key
+#: (_order_across_readings), by the key's place.
+_KEY_PREFIX = "__key"
+
+
+def _projected_name(item: "exp.Expr") -> exp.Identifier:
+    """The name of a select list's ``item``, as the select writes it. A node's star (``n.*``) is
+    the node, named by its variable (graph_rewriter)."""
+    if isinstance(item, exp.Alias):
+        return item.args["alias"]
+    assert isinstance(item, exp.Column), "a RETURN item is named or a column"
+    return exp.to_identifier(item.table) if isinstance(item.this, exp.Star) else item.this
 
 
 #: The one row a statement that opens with an OPTIONAL MATCH starts from (_optional_start).
@@ -889,6 +903,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._shortestpath_is_all: bool = False
         # REQ-2135: the variables a triple binds → the column holding each one's RDF term
         self._term_vars: dict[str, exp.Expression] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        # The columns the statement answers, where its readings carry ORDER BY keys beside them
+        # (_order_across_readings).
+        self._answered: list[exp.Identifier] | None = None
         # REQ-2135: one check per path bounded by the depth limit, true when it was cut there
         self._cut_checks: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         # Counter for unique UNNEST alias names across the translation
@@ -1258,7 +1275,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
     def _read_parts(self, parts: CypherAST) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """REQ-2135: the rows of ``parts`` as this statement's FROM, each of its columns a variable
         of the statement."""
-        sql, params, _ = cypher_to_sql(parts, self._lm, self._params)
+        sql, params, graph_vars = cypher_to_sql(parts, self._lm, self._params)
         for p in params:
             if p not in self._param_seen:
                 self._param_order.append(p)
@@ -1267,6 +1284,13 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         for item in parts.return_clause.items:
             assert item.alias is not None
             self._term_vars[item.alias] = exp.column(item.alias, table="_parts")
+        if self._ast.construct is not None and CUT_COLUMN in graph_vars:
+            # A CONSTRUCT's solutions carry whether a path of theirs was cut at the depth limit.
+            self._cut_checks.append(
+                exp.EQ(
+                    this=exp.column(CUT_COLUMN, table="_parts"), expression=exp.Literal.number(1)
+                )
+            )
         return cast(exp.Expression, exp.alias_(exp.Subquery(this=sql), alias="_parts", table=True))  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 
     def _build_final_from(
@@ -1385,6 +1409,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
     ) -> "exp.Select | exp.Union":
         """REQ-2135: a CONSTRUCT's triples, one select per template triple, put together with
         UNION ALL: the graph is a set, and its writer keeps each triple once."""
+        if self._ast.parts is not None and len(selects) > 1:
+            return self._construct_of_solutions(from_clause, selects)
         result: exp.Select | exp.Union | None = None
         for select_exprs in selects:
             query: exp.Select | exp.Union = self._build_main_query(
@@ -1400,6 +1426,48 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             )
         assert result is not None
         return result
+
+    @staticmethod
+    def _construct_of_solutions(
+        from_clause: "exp.Expression | None",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        selects: list[list["exp.Expr"]],
+    ) -> "exp.Select":
+        """A CONSTRUCT's triples over the solutions its ORDER BY, LIMIT and OFFSET choose
+        (``from_clause``, _read_parts): each solution beside each template triple's number. The
+        solutions are read once: read again per triple, an engine may choose others where the
+        ORDER BY leaves a tie or there is none."""
+        assert from_clause is not None
+        number = exp.column("n", table="_triple")
+        numbers: exp.Select | exp.Union = exp.select(exp.alias_(exp.Literal.number(0), "n"))
+        for n in range(1, len(selects)):
+            numbers = exp.Union(
+                this=numbers,
+                expression=exp.select(exp.alias_(exp.Literal.number(n), "n")),
+                distinct=False,
+            )
+        columns = [
+            exp.alias_(
+                exp.Case(
+                    ifs=[
+                        exp.If(
+                            this=exp.EQ(this=number.copy(), expression=exp.Literal.number(n)),
+                            true=of_triple.this,
+                        )
+                        for n, of_triple in enumerate(column)
+                    ]
+                ),
+                alias=column[0].alias,
+            )
+            for column in zip(*selects, strict=True)
+        ]
+        return (
+            exp.select(*columns)
+            .from_(from_clause)
+            .join(
+                exp.alias_(exp.Subquery(this=numbers), alias="_triple", table=True),
+                join_type="CROSS",
+            )
+        )
 
     def _cut_column(self) -> "exp.Expr":
         """REQ-2135: 1 when any path bounded by the depth limit was cut there, else 0."""
@@ -1446,6 +1514,38 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             result = _cut_across_union(result)
         return result
 
+    def _order_across_readings(self, select_exprs: list["exp.Expr"]) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """The ORDER BY of a statement read once per relationship (_every_reading), over the
+        readings' rows put together, where no pattern's variable is in scope: a key is a returned
+        column, or a column of its own each reading adds to its select list (``select_exprs``),
+        which the statement's outer SELECT reads and does not answer."""
+        assert self._ast.return_clause is not None
+        returned = self._ast.return_clause.items
+        answered = [_projected_name(e) for e in select_exprs]
+        columns: dict[str, exp.Identifier] = {}
+        for r, name in zip(returned, answered):  # the cut column follows the items'
+            if r.alias:
+                columns[r.alias] = name
+            elif isinstance(r.expression, Variable):
+                columns[r.expression.name] = name
+        out: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        for n, item in enumerate(self._ast.order_by):
+            desc = item.direction == "DESC"
+            if isinstance(item.expression, Variable) and item.expression.name in columns:
+                held = item.expression.name
+                key: exp.Expression = exp.Column(this=columns[held].copy())  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+                if held in self._json_value_vars:
+                    key = exp.Anonymous(this="json_order_key", expressions=[key])
+            else:
+                built = self._build_order_by([item], returned, inline=True)
+                # A key null for every row of one reading is a value in another's.
+                value = built[0].this if built else exp.null()
+                select_exprs.append(exp.alias_(value, f"{_KEY_PREFIX}{n}"))
+                key = exp.column(f"{_KEY_PREFIX}{n}", table="_union")
+                self._answered = answered
+            out.append(exp.Ordered(this=key, desc=desc, nulls_first=desc))
+        return out
+
     def _apply_order_limit(
         self,
         result: "exp.Select | exp.Union",
@@ -1455,7 +1555,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         has_ordering = order_exprs or self._ast.limit is not None or self._ast.skip is not None
         needs_outer = bool(self._ast.union_parts) or bool(self._choice_sizes)
         if needs_outer and has_ordering:
-            outer = exp.select(exp.Star()).from_(
+            outer = exp.select(*self._answered_columns()).from_(
                 exp.alias_(exp.Subquery(this=result), alias="_union", table=True)
             )
             if order_exprs:
@@ -1472,6 +1572,19 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         if self._ast.skip is not None:
             result = result.offset(self._row_count(self._ast.skip, "SKIP"))
         return result
+
+    def _answered_columns(self) -> list["exp.Expr"]:
+        """What the statement answers of its readings' rows: every column, less the ORDER BY's
+        own (_order_across_readings)."""
+        if self._answered is None:
+            return [exp.Star()]
+        columns = []
+        for name in self._answered:
+            column = exp.column(name.copy(), table="_union")
+            # A node is its JSON already, built in each reading (graph_rewriter).
+            column.meta[ELEMENTS_BUILT] = True
+            columns.append(column)
+        return columns
 
     def _read_once(self) -> "tuple[exp.Select | exp.Union, list[exp.Expression]]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The statement with each hop read by the one relationship ``_choice`` names: its rows,
@@ -1518,10 +1631,13 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 select_exprs.append(cut.copy())
         where_expr, joins = self._apply_where_and_fold(stage_where, joins)
 
-        order_exprs = self._build_order_by(
-            self._ast.order_by,
-            self._ast.return_clause.items if self._ast.return_clause is not None else [],
-        )
+        if self._choice_sizes and self._ast.order_by:
+            order_exprs = self._order_across_readings(selects[0])
+        else:
+            order_exprs = self._build_order_by(
+                self._ast.order_by,
+                self._ast.return_clause.items if self._ast.return_clause is not None else [],
+            )
 
         if self._ast.construct is not None:
             if not all(is_all for _, is_all in self._ast.union_parts):
@@ -1568,7 +1684,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             return result, order_exprs
         returned = self._ast.return_clause
         if returned is not None:
-            _refuse_combined_readings(returned.items, False)
+            _refuse_combined_readings([*returned.items, *self._ast.order_by], False)
         distinct = returned is not None and returned.distinct
         choices = itertools.product(*(range(n) for n in self._choice_sizes))
         next(choices)  # the first of each, just read
@@ -1612,6 +1728,21 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         refuse_unserved_ends(self._ast, self._lm)
         refuse_unregistered_relationship_types(self._ast, self._lm)
         result, order_exprs = self._every_reading()
+        read = result
+
+        if self._ast.union_parts and self._answered is not None:
+            # The first part's ORDER BY reads columns of its own readings, which no other part
+            # has: its rows are ordered, and counted, before the parts are put together.
+            result = exp.select(exp.Star()).from_(
+                exp.alias_(
+                    exp.Subquery(this=self._apply_order_limit(result, order_exprs)),
+                    alias="_ub_first",
+                    table=True,
+                )
+            )
+            order_exprs = []
+            self._ast.limit = None
+            self._ast.skip = None
 
         # If this is the first branch of a UNION ALL and has a per-branch LIMIT/SKIP,
         # apply it to just this branch before folding the union. Without this the limit
@@ -1643,12 +1774,13 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
 
         result = self._apply_order_limit(result, order_exprs)
         result = self._reconcile_params_with_placeholders(result)
-        self._mark_json_maps(result)
+        self._mark_json_maps(read)
         return result, self._param_order, self._graph_vars
 
     def _mark_json_maps(self, result: "exp.Select | exp.Union") -> None:
         """REQ-345: name each returned column that holds map literals, so the answer decodes their
-        JSON-encoded values. A UNION's columns are its first branch's."""
+        JSON-encoded values. ``result`` is the statement's rows before its ORDER BY, SKIP and
+        LIMIT, which may read them as a subquery; a UNION's columns are its first branch's."""
         select: exp.Expression = result
         while isinstance(select, exp.Union):
             select = select.this
@@ -1661,7 +1793,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         }
         for projection in select.expressions:
             name = projection.alias_or_name
-            if not name or name.lower() in self._graph_vars:
+            if not name or name.lower() in self._graph_vars or name.startswith(_KEY_PREFIX):
                 continue
             held = projection.this if isinstance(projection, exp.Alias) else projection
             if name.lower() in element_lists:
@@ -2188,10 +2320,12 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         return self._lower_expr(expr)
 
     def _build_order_by(
-        self, order_by: list[OrderItem], returned: list[ReturnItem]
+        self, order_by: list[OrderItem], returned: list[ReturnItem], inline: bool = False
     ) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """``order_by`` as SQL. ``alias.key`` of a map literal the clause names ``alias`` orders by
-        that key's own value: the map's SQL column holds it JSON-encoded."""
+        that key's own value: the map's SQL column holds it JSON-encoded. ``inline``: every name
+        the clause gives is read as its value, where the key is no ORDER BY's but a column beside
+        them, which sees no name of its own select list."""
         maps = {
             r.alias: dict(r.expression.entries)
             for r in returned
@@ -2213,24 +2347,27 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             r.alias: r.expression
             for r in returned
             if r.alias
-            and r.alias in self._var_table
+            and (inline or r.alias in self._var_table)
             and not (isinstance(r.expression, Variable) and r.expression.name == r.alias)
         }
         exprs: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         for item in order_by:
-            target = _inlined(item.expression, shadowing)
+            target = item.expression
             if (
                 isinstance(target, Property)
                 and isinstance(target.obj, Variable)
                 and target.name in maps.get(target.obj.name, {})
             ):
                 target = maps[target.obj.name][target.name]
-            elif (
-                isinstance(target, Property)
-                and isinstance(target.obj, Variable)
-                and target.obj.name in renamed
-            ):
-                target = dataclasses.replace(target, obj=renamed[target.obj.name])
+            else:
+                target = _inlined(target, shadowing)
+                if (
+                    not inline
+                    and isinstance(target, Property)
+                    and isinstance(target.obj, Variable)
+                    and target.obj.name in renamed
+                ):
+                    target = dataclasses.replace(target, obj=renamed[target.obj.name])
             inner = self._parse_expr(target)
             if isinstance(inner, exp.Null):
                 # A key null for every row (a property the label has not) orders nothing, and an
