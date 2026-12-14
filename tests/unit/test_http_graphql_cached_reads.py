@@ -823,7 +823,8 @@ def test_what_says_only_how_the_rows_are_read_says_nothing_of_a_cached_answer(na
     plan = _plan(**{name: ("hot-table inline: hubs",)})
     with pytest.raises(http_graphql._Pythons):
         http_graphql._check_answer(plan, cached=False)
-    if name in {"pk_bounds", "live_caps", "session_hints", "scratch", "optimizations"}:
+    of_the_run = {"pk_bounds", "live_caps", "session_hints", "scratch", "stored_views"}
+    if name in of_the_run | {"optimizations"}:
         http_graphql._check_answer(plan, cached=True)
     else:
         with pytest.raises(http_graphql._Pythons):
