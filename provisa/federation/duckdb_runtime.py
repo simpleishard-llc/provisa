@@ -2130,8 +2130,8 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             # nothing instead of raising.
             cur = self._open_cursor(live_http=live_http, sql=duck_sql)
             try:
-                cur.execute(LOSSLESS_ARROW)
                 with request_deadline.cancel_on_deadline(cur.interrupt):
+                    cur.execute(LOSSLESS_ARROW)
                     with named_write_conflict():
                         rel = cur.sql(duck_sql, params=params)
                     table = rel.to_arrow_table()

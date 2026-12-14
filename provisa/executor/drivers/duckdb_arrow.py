@@ -463,8 +463,11 @@ def _client_array(column: pa.Array) -> pa.Array:
     if isinstance(t, pa.BaseExtensionType):
         return _client_values(column.storage, t, want)
     if pa.types.is_union(t):  # DuckDB's is sparse: each member is as long as the column
+        # Codes starting at their own first value: from_sparse takes a slice's offset for the
+        # union's, and looks past the end of its members.
+        codes = pa.array(_union_codes(column).to_numpy(), pa.int8())
         return pa.UnionArray.from_sparse(
-            _union_codes(column),
+            codes,
             [_client_array(column.field(i)) for i in range(t.num_fields)],
             field_names=[f.name for f in t],
             type_codes=t.type_codes,

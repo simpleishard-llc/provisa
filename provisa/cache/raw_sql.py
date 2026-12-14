@@ -146,6 +146,10 @@ class CacheEntry:
     rows_reader: tuple[str, dict[str, Any]] | None = None
 
 
+def _name_of(function: Any) -> str | None:  # noqa: ANN401 — a reader, or a test's own
+    return _READER_OF.get((function.__module__, function.__qualname__))
+
+
 def _reader_named(to_rows: _Rows) -> tuple[str, dict[str, Any]]:
     """What an entry keeps of ``to_rows``, an Arrow result's reader: its name (``_READERS``) and
     the arguments it was bound with."""
@@ -153,7 +157,7 @@ def _reader_named(to_rows: _Rows) -> tuple[str, dict[str, Any]]:
     function: Any = to_rows
     if isinstance(function, functools.partial):
         bound, function = dict(function.keywords), function.func
-    name = _READER_OF.get((function.__module__, function.__qualname__))
+    name = _name_of(function)
     if name is None:
         raise ValueError(
             f"the response cache has no name for the reader {function.__module__}."
@@ -175,11 +179,11 @@ def _reader(kept: tuple[str, dict[str, Any]]) -> _Rows:
 
 
 def streamed_form(
-    schema: pa.Schema, batches: Iterator[Any], reader: str
+    schema: pa.Schema, batches: Iterator[Any], reader: str | None
 ) -> tuple[pa.Schema, Iterator[Any]]:
     """``batches``, which the reader named ``reader`` builds rows from, in the form that engine's
     Arrow clients are streamed (``_STREAMED_AS``): as they are, for every engine but those."""
-    if reader not in _STREAMED_AS:
+    if reader is None or reader not in _STREAMED_AS:
         return schema, batches
     export: _Export = _named(_STREAMED_AS[reader])
     exported, convert = export(schema)
@@ -188,9 +192,12 @@ def streamed_form(
 
 def arrow_client_stream(stream: ArrowResult | ArrowStreamResult) -> tuple[pa.Schema, Iterator[Any]]:
     """An Arrow result's batches as an Arrow client (Flight SQL) is streamed them, the form a hit
-    on its entry is (:func:`entry_as_arrow`)."""
+    on its entry is (:func:`entry_as_arrow`). A reader the cache has no name for is of no engine
+    streamed in another form than its own (``_STREAMED_AS`` names those), and nothing is kept here."""
+    to_rows = stream._to_rows
+    reader = _name_of(to_rows.func if isinstance(to_rows, functools.partial) else to_rows)
     schema = stream.schema if isinstance(stream, ArrowStreamResult) else stream.table.schema
-    return streamed_form(schema, stream.arrow_batches(), _reader_named(stream._to_rows)[0])
+    return streamed_form(schema, stream.arrow_batches(), reader)
 
 
 def _encode(schema: pa.Schema, batches: Iterable[pa.RecordBatch], meta: dict[bytes, Any]) -> bytes:

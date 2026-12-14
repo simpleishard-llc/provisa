@@ -515,10 +515,20 @@ fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>, t
                 UnionMode::Sparse => i,
             };
             let member = a.child(code);
-            value_at(member, at, Ext::of(f), nested_tz(member)?.as_ref(), true)?
+            value_at(member, at, Ext::of(f), nested_tz(member)?.as_ref(), true).map(infinity_as_text)?
         }
         other => return Err(EncErr::Type(format!("no row value for Arrow type {other}"))),
     })
+}
+
+/// A union is a column of text, where an infinite date or timestamp is PostgreSQL's text of it.
+fn infinity_as_text(v: PyVal) -> PyVal {
+    match v {
+        PyVal::Date { inf, .. } | PyVal::DateTime(DateTime { inf, .. }) if inf != 0 => {
+            PyVal::Str(if inf > 0 { "infinity" } else { "-infinity" }.into())
+        }
+        _ => v,
+    }
 }
 
 fn nested_tz(arr: &ArrayRef) -> R<Option<(TzSpec, TzRepr)>> {
@@ -951,10 +961,6 @@ pub fn py_str(v: &PyVal, out: &mut String) {
     match v {
         PyVal::Str(s) => out.push_str(s),
         PyVal::Dec(d) => dec_str(d, out),
-        // an infinite date or timestamp in a column of text is PostgreSQL's text of it
-        PyVal::Date { inf, .. } | PyVal::DateTime(DateTime { inf, .. }) if *inf != 0 => {
-            out.push_str(if *inf > 0 { "infinity" } else { "-infinity" })
-        }
         PyVal::Date { days, .. } => push_date(out, *days),
         PyVal::DateTime(d) => datetime_iso(d, ' ', out),
         PyVal::Time(us) => push_clock(out, *us, None),
