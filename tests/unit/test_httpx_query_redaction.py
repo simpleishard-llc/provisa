@@ -114,6 +114,26 @@ def test_request_logs_url_without_login(
     assert sent[0].headers["Authorization"].startswith("Basic ")
 
 
+@pytest.mark.parametrize(
+    ("target", "shown"),
+    [
+        (f"it's/p?page={FAKE_KEY}", "it's/p"),
+        (f"p?api_key=ab'{FAKE_KEY}", "p"),
+        (f"p?filter='a'&page={FAKE_KEY}", "p"),
+        (f"it's/p?q='a'&api_key={FAKE_KEY}", "it's/p"),
+    ],
+    ids=["quote-in-path", "quote-in-value", "quoted-value", "quotes-in-both"],
+)
+def test_request_logs_url_with_a_quote_without_query(
+    httpx_records: pytest.LogCaptureFixture, target: str, shown: str
+) -> None:
+    with httpx.Client(transport=httpx.MockTransport(_ok)) as client:
+        client.get(f"https://user:{FAKE_KEY}@api.example.test/{target}")
+    assert _request_lines(httpx_records) == [
+        f'HTTP Request: GET https://api.example.test/{shown} "HTTP/1.1 200 OK"'
+    ]
+
+
 async def test_async_request_logs_url_without_login(
     httpx_records: pytest.LogCaptureFixture,
 ) -> None:
