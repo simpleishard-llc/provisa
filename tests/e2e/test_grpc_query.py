@@ -27,6 +27,7 @@ from tests.sql_text import compiled_query
 from provisa.executor.result import QueryResult
 from provisa.grpc.server import ProvisaServicer
 from tests.role_state import RoleState
+from tests.helpers import stand_in_plan
 
 pytestmark = [pytest.mark.requires_trino, pytest.mark.e2e, pytest.mark.asyncio]
 
@@ -107,7 +108,7 @@ def _routed_plan() -> MagicMock:
     read before routing, REQ-1897) and NOT delivered to the results store (``_Plan.materialize``
     is None unless the call forced a redirect). A bare MagicMock's attribute is another mock,
     which the servicer reads as a cache hit, or as a delivery whose handle it then looks for."""
-    return MagicMock(cache_hit=None, materialize=None)
+    return stand_in_plan(cache_hit=None, materialize=None)
 
 
 def _pipeline_patches(result, *, govern=None):

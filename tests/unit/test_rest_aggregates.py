@@ -13,8 +13,6 @@
 from __future__ import annotations
 
 
-from types import SimpleNamespace
-
 import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
@@ -36,6 +34,7 @@ from provisa.compiler.parser import GraphQLValidationError, parse_query
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.executor.result import QueryResult
 from tests.role_state import RoleState
+from tests.helpers import stand_in_plan
 
 
 def _col(name: str, data_type: str = "varchar(100)", nullable: bool = False) -> ColumnMetadata:
@@ -537,7 +536,7 @@ def _make_app(state) -> FastAPI:
 
 def _patch_pipeline(monkeypatch, rows, redirect=None):
     async def fake_govern(*args, **kwargs):
-        return SimpleNamespace(dialect="postgres", product=None, cache_hit=None)
+        return stand_in_plan(dialect="postgres", cache_hit=None)
 
     async def fake_execute(plan, state):
         # A column for each of a row's values, as an engine answers: the encoder reads the result

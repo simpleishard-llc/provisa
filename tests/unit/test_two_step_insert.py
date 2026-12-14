@@ -31,6 +31,7 @@ from provisa.executor.result import QueryResult
 from provisa.pgwire import _pipeline
 from provisa.mv.time_travel import Travel
 from provisa.vector.embed_fn import Folded, RowEmbed
+from tests.helpers import stand_in_plan
 
 _UPSERT = (
     'INSERT INTO "kb"."docs" ("id", "title") SELECT "t"."ticket_id", "t"."subject" '
@@ -112,7 +113,7 @@ async def test_the_rows_read_are_written_in_batches_keeping_the_on_conflict(monk
 
     async def route(governed, *, params=None, **_kw):
         writes.append((governed.governed_semantic, params))
-        return SimpleNamespace(statement=governed.governed_semantic)
+        return stand_in_plan(sql=governed.governed_semantic)
 
     monkeypatch.setattr(_pipeline, "route_governed", route)
     monkeypatch.setattr(
@@ -120,11 +121,11 @@ async def test_the_rows_read_are_written_in_batches_keeping_the_on_conflict(monk
         "_run_plan_terminal",
         AsyncMock(
             side_effect=lambda w, _s: QueryResult(
-                rows=[], column_names=[], rowcount=2 if "$3" in w.statement else 1
+                rows=[], column_names=[], rowcount=2 if "$3" in w.sql else 1
             )
         ),
     )
-    plan = SimpleNamespace(two_step=two)
+    plan = stand_in_plan(two_step=two)
     result = await _pipeline._run_two_step(plan, object())  # type: ignore[arg-type]
     assert result.rowcount == 3
     first, second = writes
@@ -148,7 +149,7 @@ async def test_no_rows_read_is_no_write(monkeypatch):
     )
     routed = AsyncMock()
     monkeypatch.setattr(_pipeline, "route_governed", routed)
-    result = await _pipeline._run_two_step(SimpleNamespace(two_step=two), object())  # type: ignore[arg-type]
+    result = await _pipeline._run_two_step(stand_in_plan(two_step=two), object())  # type: ignore[arg-type]
     assert result.rowcount == 0
     routed.assert_not_awaited()
 
@@ -165,7 +166,7 @@ async def test_the_plan_reads_its_select_and_carries_the_statements_one_record(m
     governed = _governed(embed=embed)
     two = _pipeline._two_step_write(governed, 1, None)
     assert two is not None
-    read_plan = SimpleNamespace(sources=frozenset({"pg"}), audit="read-audit", embedded=None)
+    read_plan = stand_in_plan(sources=frozenset({"pg"}), audit="read-audit", embedded=None)
     captured: dict = {}
 
     async def route(gov, *, params=None, as_of=None):

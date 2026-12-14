@@ -25,7 +25,6 @@ import asyncio
 import os
 import time
 from collections.abc import Callable
-from types import SimpleNamespace
 from typing import Any
 
 import psycopg
@@ -37,6 +36,7 @@ from provisa.executor.pool import SourcePool
 from provisa.federation.typed_transpile import direct_engine_kind
 from provisa.transpiler.transpile import lowered_statement
 from tests.nested_values import differences
+from tests.helpers import stand_in_plan
 
 pytestmark = [pytest.mark.integration]
 
@@ -192,7 +192,7 @@ def _on_source(source_type: str, *, port: int, database: str, user: str, passwor
     try:
         assert pool.dialect_for("src") == "postgres"
         product = direct_engine_kind("postgres", source_type)
-        plan = SimpleNamespace(dialect="postgres", product=product, cache_hit=None)
+        plan = stand_in_plan(dialect="postgres", product=product, cache_hit=None)
         by = je.written_by(plan)
         assert by is not None
         said = []

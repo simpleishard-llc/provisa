@@ -31,6 +31,7 @@ from provisa.core.statement_declaration import (
     declared,
     positional,
 )
+from tests.helpers import stand_in_plan
 
 _INSERT = (
     "INSERT INTO kb.docs (id, title) SELECT ticket_id, subject FROM support.tickets "
@@ -129,7 +130,7 @@ def pipeline(monkeypatch):
 
     async def govern(sql, role_id, *, params=None):
         calls.update(sql=sql, role_id=role_id, params=params)
-        return SimpleNamespace(plan=True, embedded=calls.get("embedded"))
+        return stand_in_plan(embedded=calls.get("embedded"))
 
     result = {"value": QueryResult(rows=[], column_names=[], rowcount=3)}
 
