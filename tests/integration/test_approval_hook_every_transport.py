@@ -63,6 +63,19 @@ _PUSHED = {
 }
 
 
+# Read by the policy's filter, and not itself covered: orders 1 and 3 are paid above 5.
+_PAYMENTS = {
+    "source_id": "sales-pg",
+    "domain_id": "sales",
+    "schema": "public",
+    "table": "payments",
+    "columns": [
+        {"name": "order_id", "data_type": "integer", "visible_to": [_ROLE]},
+        {"name": "amount", "data_type": "integer", "visible_to": [_ROLE]},
+    ],
+}
+
+
 class _Policy:
     """What the webhook answers, and what it was asked."""
 
@@ -125,7 +138,7 @@ def _booted(served_policy, workers: int) -> WorkerBoot:
         pg_host=_PG_HOST,
         pg_port=_PG_PORT,
         extra_config={
-            "tables": [orders, _PUSHED],
+            "tables": [orders, _PAYMENTS, _PUSHED],
             "auth": {
                 "provider": "none",
                 "approval_hook": {
@@ -164,6 +177,11 @@ def _booted(served_policy, workers: int) -> WorkerBoot:
     boot._extra_config["sources"] = [*sources, {"id": "pushed", "type": "ingest"}]
     try:
         boot.create_database()
+        engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
+        with engine.connect() as conn:
+            conn.execute(sa.text("CREATE TABLE public.payments (order_id integer, amount integer)"))
+            conn.execute(sa.text("INSERT INTO public.payments VALUES (1, 10), (2, 1), (3, 10)"))
+        engine.dispose()
         boot.start()
         boot.wait_all_ready(timeout=300)
     except BaseException:
@@ -388,31 +406,35 @@ def test_a_read_is_narrowed_by_the_filter_the_policy_adds(server, policy, transp
     assert read(server, _ROLE) == _IDS
 
 
-_NAMED_BARE = "id IN (SELECT id FROM orders WHERE region = 'east')"
-_OWN_ORDERS = "AS (SELECT 2 AS id, 'east' AS region UNION ALL SELECT 4, 'east')"
+_NAMED_BARE = "id IN (SELECT order_id FROM payments WHERE amount > 5)"
+_PAID = {1, 3}
 
 
 @pytest.mark.parametrize("transport", list(_TRANSPORTS))
 def test_a_table_the_filters_subquery_names_is_the_registered_one(server, policy, transport):
     policy.narrow(_NAMED_BARE)
-    assert _TRANSPORTS[transport](server, _ROLE) == _EAST
+    assert _TRANSPORTS[transport](server, _ROLE) == _PAID
 
 
 def test_a_callers_cte_is_not_the_table_the_filter_names(server, policy):
     policy.narrow(_NAMED_BARE)
-    read = f"WITH orders {_OWN_ORDERS} SELECT id FROM sales.orders"
-    assert _sql(server, _ROLE, read) == _EAST
+    read = (
+        "WITH payments AS (SELECT 2 AS order_id, 100 AS amount UNION ALL SELECT 4, 100) "
+        "SELECT id FROM sales.orders"
+    )
+    assert _sql(server, _ROLE, read) == _PAID
     with _pgwire(server, _ROLE) as conn:
-        assert {r[0] for r in conn.execute(read).fetchall()} == _EAST
+        assert {r[0] for r in conn.execute(read).fetchall()} == _PAID
 
 
 def test_a_callers_temporary_table_is_not_the_table_the_filter_names(server, policy):
     with _pgwire(server, _ROLE) as conn:
-        conn.execute("CREATE TEMP TABLE orders (id INTEGER, region TEXT)")
-        conn.execute("INSERT INTO orders (id, region) VALUES (2, 'east'), (4, 'east')")
-        assert {r[0] for r in conn.execute("SELECT id FROM orders").fetchall()} == {2, 4}
+        conn.execute("CREATE TEMP TABLE payments (order_id INTEGER, amount INTEGER)")
+        conn.execute("INSERT INTO payments (order_id, amount) VALUES (2, 100), (4, 100)")
+        own = conn.execute("SELECT order_id FROM payments").fetchall()
+        assert {r[0] for r in own} == {2, 4}
         policy.narrow(_NAMED_BARE)
-        assert {r[0] for r in conn.execute("SELECT id FROM sales.orders").fetchall()} == _EAST
+        assert {r[0] for r in conn.execute("SELECT id FROM sales.orders").fetchall()} == _PAID
 
 
 _FILTERED = {
