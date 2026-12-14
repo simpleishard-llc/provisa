@@ -120,3 +120,56 @@ def test_one_command_does_the_whole_nested_run(tmp_path: Path) -> None:
     assert 'step "nested-$part"' in tables and 'step "nested-$part"' in detail
     for step in ("nested bench", "nested-slower", "nested-scaling", "nested-report"):
         assert f"step {step} " in detail
+
+
+def test_one_vm_does_both_halves_when_both_are_asked_for(tmp_path: Path) -> None:
+    """``--stages 'nested nested-detail'`` is one VM: its job takes the slower cases apart from the
+    tables it has just made, leaves out one whose step failed, and plays no earlier run's cases."""
+    stand_in, out = tmp_path / "spot", tmp_path / "out"
+    stand_in.write_text(f'#!/bin/bash\necho "$@" >> {tmp_path}/calls\n')
+    stand_in.chmod(0o755)
+    asked = ["--ref", "abc", "--stages", "nested nested-detail", "--parts", "lean statements"]
+    env = os.environ | {"SPOT_BENCH": str(stand_in), "OUT": str(out)}
+    subprocess.run(["bash", str(BENCH / "timing.sh"), *asked], check=True, env=env)
+    assert len((tmp_path / "calls").read_text().splitlines()) == 1
+    home = tmp_path / "home"
+    home.mkdir()
+    # The steps run nothing but write what a part of the bench writes; the statements' step fails.
+    (home / "step.sh").write_text(
+        "OUT=~/out; mkdir -p $OUT; finish() { :; }\n"
+        'step() { local rc=0; echo "$*" >> ~/steps\n'
+        "  case $1 in nested-lean|nested-statements) mkdir -p $OUT/$1; echo {} > $OUT/$1/$1.json;; esac\n"
+        "  [ $1 != nested-statements ] || rc=1\n"
+        '  echo "$1 rc=$rc end 1" >> $OUT/rc; }\n'
+    )
+    job = ["bash", str(out / "timing-job.sh")]
+    subprocess.run(job, check=True, env=os.environ | {"HOME": str(home), "REF": "abc"})
+    steps = (home / "steps").read_text().splitlines()
+    names = [s.split()[0] for s in steps]
+    assert names == [
+        *("setup", "profilers", "smoke-nested", "smoke-nested-scaling"),
+        *("nested-lean", "nested-statements", "profilers", "nested-statements"),
+        *("nested", "nested-slower", "nested-scaling", "nested-report"),
+    ]
+    assert "--parts restricted statements paths" in steps[2]
+    assert [p.name for p in (home / "out" / "nested").iterdir()] == ["nested-lean.json"]
+    assert not any("--earlier" in s or "carried" in s for s in steps)
+
+
+def test_before_and_after_has_the_servers_cpu(tmp_path: Path) -> None:
+    before = tmp_path / "before"
+    before.mkdir()
+    _written(
+        before,
+        _step("provisa", "two_lists_1000", 449.0, (365.0, 412.0)),
+        _step("hasura", "two_lists_1000", 10.0, (1.5, 9.0)),
+    )
+    _written(
+        tmp_path,
+        _step("provisa", "two_lists_1000", 9.0, (0.25, 8.0)),
+        _step("hasura", "two_lists_1000", 10.0, (1.5, 9.0)),
+    )
+    said = nr.report(tmp_path, before=before)
+    table = said.split("## Before and after")[1].split("\n## ")[0]
+    assert "Before server CPU ms" in table and "Now server CPU ms" in table
+    assert "| 449 | 2 | 365 | 9.00 | 111 | 0.25 | 10.00 | 100 | 1.50 |" in table
