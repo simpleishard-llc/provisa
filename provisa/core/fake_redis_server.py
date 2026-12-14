@@ -21,12 +21,16 @@ serves one on loopback until it is stopped."""
 
 from __future__ import annotations
 
+import io
+import selectors
+import socket
 import subprocess
 import sys
 
 import fakeredis
 from fakeredis._commands import command
 from fakeredis._fakesocket import FakeSocket
+from fakeredis._tcp_server import TCPFakeRequestHandler
 
 #: A Redis with no limit set, which is what fakeredis is: it counts no memory and refuses no write.
 _INFO_MEMORY = b"# Memory\r\nused_memory:0\r\nmaxmemory:0\r\n"
@@ -38,11 +42,43 @@ def _info(_socket: FakeSocket, *_sections: bytes) -> bytes:
     return _INFO_MEMORY
 
 
+class _WholeReplies(io.BufferedIOBase):
+    """Writes each reply whole to a client's socket, which fakeredis makes non-blocking: one larger
+    than the socket takes at once waits until the client has read some of it. Written with
+    ``sendall``, as fakeredis does, such a reply failed part sent and the client was cut off."""
+
+    def __init__(self, client: socket.socket) -> None:
+        self._client = client
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, data) -> int:
+        left = memoryview(data).cast("B")
+        whole = len(left)
+        while left:
+            try:
+                left = left[self._client.send(left) :]
+            except BlockingIOError:
+                with selectors.DefaultSelector() as room:
+                    room.register(self._client, selectors.EVENT_WRITE)
+                    room.select()
+        return whole
+
+
+class _Handler(TCPFakeRequestHandler):
+    def setup(self) -> None:
+        super().setup()
+        self.writer.writer = _WholeReplies(self.connection)
+
+
 def served(port: int) -> fakeredis.TcpFakeServer:
     """A fakeredis server on loopback ``port``, not serving yet, that a Provisa node can use as
-    its Redis: it answers INFO too."""
+    its Redis: it answers INFO too, and a reply of any size."""
     setattr(FakeSocket, _info.__name__, _info)
-    return fakeredis.TcpFakeServer(("127.0.0.1", port), server_type="redis")
+    server = fakeredis.TcpFakeServer(("127.0.0.1", port), server_type="redis")
+    server.RequestHandlerClass = _Handler
+    return server
 
 
 class FakeRedisServer:
