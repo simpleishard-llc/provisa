@@ -444,3 +444,40 @@ def test_backoff_past_the_total_wait_is_refused_without_waiting(slept):
     with pytest.raises(rate_limit.RateLimited, match="http://repo/a.tar.gz: HTTP 429"):
         waiter.wait(429, None)
     assert slept == []
+
+
+def test_a_404_from_maven_central_for_a_pinned_bundle_is_waited_out(tmp_path, slept, monkeypatch):
+    """Central answered 404 for a published file and served it minutes later (run 49200873062)."""
+    limiter = _limited(refusals=1, retry_after=None, status=404)
+    try:
+        monkeypatch.setattr(maven_bundles, "CENTRAL", limiter.url.rpartition("/")[0])
+        out = tmp_path / "a.tar.gz"
+        maven_bundles._download(limiter.url, out, _PAYLOAD_SHA)
+        assert out.read_bytes() == b"payload"
+        assert len(slept) == 1 and limiter.hits == 2
+    finally:
+        limiter.close()
+
+
+def test_a_404_from_maven_central_that_never_clears_names_the_address(tmp_path, slept, monkeypatch):
+    limiter = _limited(refusals=100, retry_after=None, status=404)
+    try:
+        monkeypatch.setattr(maven_bundles, "CENTRAL", limiter.url.rpartition("/")[0])
+        with pytest.raises(BundleUnavailable) as err:
+            maven_bundles._download(limiter.url, tmp_path / "a.tar.gz", _PAYLOAD_SHA)
+        text = str(err.value)
+        assert f"{limiter.url}: HTTP 404" in text and "rate-limiting" not in text
+        assert len(slept) == limiter.hits - 1 == 6
+    finally:
+        limiter.close()
+
+
+def test_a_404_from_another_repository_is_its_answer(tmp_path, slept):
+    """A mirror that does not hold the artifact says so at once."""
+    limiter = _limited(refusals=1, retry_after=None, status=404)
+    try:
+        with pytest.raises(BundleUnavailable, match="HTTP 404"):
+            maven_bundles._download(limiter.url, tmp_path / "a.tar.gz", _PAYLOAD_SHA)
+        assert slept == []
+    finally:
+        limiter.close()

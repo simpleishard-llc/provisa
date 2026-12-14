@@ -29,7 +29,6 @@ import asyncio
 import os
 import subprocess
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -43,19 +42,14 @@ from provisa.executor import source_operation as ops
 from provisa.executor.drivers.spark_connect import SparkConnectDriver, SparkStatementFailed
 from provisa.executor.pool import SourcePool
 from provisa.transpiler.bind_style import BoundStatement
+from tests import maven_jars
 
 pytestmark = [pytest.mark.integration]
 
 _SRC = "lake"
 _DB = "provisa_itest"
 
-#: Iceberg's newest runtime, with the SHA-256 Maven Central publishes for it, and the Spark it is
-#: built for.
-_ICEBERG = demo_spark.Jar(
-    "org/apache/iceberg/iceberg-spark-runtime-4.1_2.13/1.12.0/"
-    "iceberg-spark-runtime-4.1_2.13-1.12.0.jar",
-    "3123c3798af642dd537230923548e013ef41cc28b6626e5225808cf5670a0f82",
-)
+#: The Spark that Iceberg's runtime (tests/maven_jars.py ICEBERG_RUNTIME) is built for.
 _ICEBERG_SPARK_IMAGE = "apache/spark:4.1.4"
 _CONNECT_PORT = 15002
 _SERVER_START_S = 240
@@ -87,7 +81,9 @@ def _await_server(address: str, container: str) -> None:
 @pytest.fixture(scope="module")
 def delta_cluster(tmp_path_factory):
     """The demo's cluster under a directory of this run; its Spark Connect address."""
-    running = demo_spark.start(tmp_path_factory.mktemp("delta-cluster"))
+    root = tmp_path_factory.mktemp("delta-cluster")
+    demo_spark.install_jars(root, stream=maven_jars.stream)
+    running = demo_spark.start(root)
     try:
         yield running.address
     finally:
@@ -99,10 +95,7 @@ def iceberg_cluster(tmp_path_factory):
     """A single-node Spark Connect server whose catalog is Iceberg's; its Spark Connect address."""
     from provisa.core.port_lease import lease_ports
 
-    jars: Path = tmp_path_factory.mktemp("iceberg-jars")
-    jar = demo_spark.download(jars / _ICEBERG.name, url=_ICEBERG.url, sha256=_ICEBERG.sha256)
-    jar.chmod(0o644)  # read by the container's own user
-    jars.chmod(0o755)
+    jar = maven_jars.jar(maven_jars.ICEBERG_RUNTIME)
     (port,) = lease_ports(1)
     name = f"provisa-itest-spark-commands-{os.getpid()}"
     settings = (
