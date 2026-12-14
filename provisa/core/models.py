@@ -17,7 +17,7 @@
 import re
 from datetime import date, datetime
 from enum import Enum
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 from pydantic import (
     AliasChoices,
@@ -324,6 +324,27 @@ def source_object_name(value: str, what: str) -> str:
                 "source's schema, table and column names hold none"
             )
     return value
+
+
+class HoldsSecrets(BaseModel):
+    """A model with ``SecretStr`` fields. Each one's value is matched by central redaction from
+    when the model is built (REQ-2087): ``SecretStr`` keeps it out of the model's own text, not out
+    of an error that quotes what it was sent."""
+
+    @model_validator(mode="after")
+    def _matched_by_redaction(self) -> Self:
+        from provisa.core.secrets import note_entered
+
+        held = {name: getattr(self, name) for name in type(self).model_fields}
+        note_entered(
+            {
+                name: value.get_secret_value()
+                for name, value in held.items()
+                if isinstance(value, SecretStr)
+            },
+            all_secret=True,
+        )
+        return self
 
 
 class SourceCdcConfig(BaseModel):  # REQ-824
@@ -3581,7 +3602,7 @@ class AuthConfig(
     login_throttle: LoginThrottleConfig = Field(default_factory=LoginThrottleConfig)  # REQ-1393
 
 
-class SmtpMailConfig(BaseModel):  # REQ-1310, REQ-1576
+class SmtpMailConfig(HoldsSecrets):  # REQ-1310, REQ-1576
     """A mail server spoken to over SMTP -- a corporate relay, a self-managed server, or the
     loopback server the delivery test starts.
 
@@ -3597,19 +3618,19 @@ class SmtpMailConfig(BaseModel):  # REQ-1310, REQ-1576
     use_ssl: bool = False
 
 
-class ResendMailConfig(BaseModel):  # REQ-1330, REQ-1576
+class ResendMailConfig(HoldsSecrets):  # REQ-1330, REQ-1576
     """Resend. ``api_url`` is overridden only by the delivery test, which captures on loopback."""
 
     api_key: SecretStr = SecretStr("")
     api_url: str = "https://api.resend.com/emails"
 
 
-class SendgridMailConfig(BaseModel):  # REQ-1576
+class SendgridMailConfig(HoldsSecrets):  # REQ-1576
     api_key: SecretStr = SecretStr("")
     api_url: str = "https://api.sendgrid.com/v3/mail/send"
 
 
-class MailgunMailConfig(BaseModel):  # REQ-1576
+class MailgunMailConfig(HoldsSecrets):  # REQ-1576
     """Mailgun. ``domain`` is the sending domain the account is provisioned for, and ``api_url``
     is the regional base -- the EU region is a different host, not a different account."""
 
@@ -3618,7 +3639,7 @@ class MailgunMailConfig(BaseModel):  # REQ-1576
     api_url: str = "https://api.mailgun.net/v3"
 
 
-class PostmarkMailConfig(BaseModel):  # REQ-1576
+class PostmarkMailConfig(HoldsSecrets):  # REQ-1576
     """Postmark. The token is per SERVER, not per account, so it names which stream mail is sent
     on as well as authenticating."""
 
@@ -3627,7 +3648,7 @@ class PostmarkMailConfig(BaseModel):  # REQ-1576
     message_stream: str = "outbound"
 
 
-class SesMailConfig(BaseModel):  # REQ-1576
+class SesMailConfig(HoldsSecrets):  # REQ-1576
     """Amazon SES v2, through boto3. Empty credentials mean the ambient AWS chain -- an instance
     role or a profile -- which is how SES is normally reached from inside AWS."""
 
@@ -3636,7 +3657,7 @@ class SesMailConfig(BaseModel):  # REQ-1576
     secret_access_key: SecretStr = SecretStr("")
 
 
-class Microsoft365MailConfig(BaseModel):  # REQ-1576
+class Microsoft365MailConfig(HoldsSecrets):  # REQ-1576
     """Microsoft 365 through Graph ``sendMail``, for a tenant whose mail already leaves through
     Exchange Online. ``sender`` is the mailbox the message is sent AS -- Graph sends on behalf of
     a named user or shared mailbox, so there is no such thing as a tenant-wide from address."""
@@ -3724,7 +3745,7 @@ _CATALOG_CONNECTION_FIELDS = (
 )
 
 
-class MetadataExportTarget(BaseModel):  # REQ-1068, REQ-2118, REQ-2122, REQ-2247
+class MetadataExportTarget(HoldsSecrets):  # REQ-1068, REQ-2118, REQ-2122, REQ-2247
     """What an export provider is built from: one data catalog's connection with its export
     settings (REQ-2247). Never stored: :meth:`CatalogConnection.export_target` builds it from the
     stored entry.
@@ -3843,7 +3864,7 @@ class SyncDirectionOff(ValueError):  # REQ-2247
     hand."""
 
 
-class CatalogConnection(BaseModel):  # REQ-2122, REQ-2247
+class CatalogConnection(HoldsSecrets):  # REQ-2122, REQ-2247
     """One entry of the Syncing page: an outside system kept in sync with Provisa.
 
     type: ``data_catalog`` (a catalog reached through its provider's adapter), ``ontology`` or

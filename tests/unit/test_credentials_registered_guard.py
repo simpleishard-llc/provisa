@@ -229,6 +229,21 @@ def test_every_credential_is_registered_where_it_is_obtained():
     )
 
 
+def test_a_model_with_secret_fields_registers_them():
+    missed = [
+        f"{path.relative_to(ROOT).as_posix()}::{node.name}"
+        for path in sorted((ROOT / "provisa").rglob("*.py"))
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.ClassDef)
+        and "HoldsSecrets" not in {_dotted(base).rpartition(".")[2] for base in node.bases}
+        and any(
+            isinstance(item, ast.AnnAssign) and "SecretStr" in ast.unparse(item.annotation)
+            for item in node.body
+        )
+    ]
+    assert not missed, f"SecretStr fields on a model that is no HoldsSecrets: {missed}"
+
+
 def test_no_exemption_outlives_its_function():
     assert sorted(set(EXEMPT) - set(_product())) == []
 

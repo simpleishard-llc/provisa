@@ -351,6 +351,30 @@ def test_a_source_forms_reference_is_not_itself_a_secret():
     assert redaction.redact(said, "acme") == said
 
 
+def test_a_settings_models_secrets_are_matched_from_when_it_is_built():
+    from provisa.core.models import MetadataExportTarget, SmtpMailConfig
+
+    SmtpMailConfig(password="stand-in-smtp-password")  # type: ignore[arg-type]
+    fields = MetadataExportTarget.model_fields
+    assert "google_service_account_json" in fields
+    MetadataExportTarget.model_validate(
+        {
+            **{name: "catalog" for name, field in fields.items() if field.is_required()},
+            "endpoint": "https://catalog.example.test",
+            "token": "stand-in-catalog-token",
+        }
+    )
+    _hidden("stand-in-smtp-password", "stand-in-catalog-token")
+
+
+def test_a_supplied_organization_key_is_matched_though_it_is_refused():
+    from provisa.core.org_encryption import OrgKeyError, decode_key
+
+    with pytest.raises(OrgKeyError):
+        decode_key("c3RhbmQtaW4tb3JnLWtleQ==")
+    _hidden("c3RhbmQtaW4tb3JnLWtleQ==")
+
+
 def test_the_password_inside_an_address_is_matched_and_its_host_is_not():
     from provisa.core.secrets import resolve_secrets
 
