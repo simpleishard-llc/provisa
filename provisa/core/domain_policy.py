@@ -303,6 +303,17 @@ def refuse_reserved_name(what: str, *names: str | None) -> None:  # REQ-266
             raise ReservedPrefixName(what, name)
 
 
+def refuse_reserved_names_in(view_sql: str) -> None:  # REQ-266
+    """Refuse a view whose SQL gives or reads one of Provisa's own names (:class:`ReservedPrefixName`),
+    as a statement that does is refused: its SQL becomes part of every statement that reads it."""
+    from sqlglot.dialects.postgres import Postgres
+    from sqlglot.tokens import TokenType
+
+    for token in Postgres().tokenize(view_sql):
+        if token.token_type in (TokenType.VAR, TokenType.IDENTIFIER) and reserved_name(token.text):
+            raise ReservedPrefixName("SQL", token.text)
+
+
 class ReservedTableName(ValueError):  # REQ-1929
     """A table is named ``commands``, the name JSON:API keeps for a domain's commands."""
 

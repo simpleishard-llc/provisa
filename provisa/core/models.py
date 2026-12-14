@@ -2593,6 +2593,10 @@ class Table(
                 f"table {self.table_name!r}: view_sql and view_metrics are mutually "
                 "exclusive — a view has exactly one definition form"
             )
+        if self.view_sql is not None:  # REQ-266
+            from provisa.core.domain_policy import refuse_reserved_names_in
+
+            refuse_reserved_names_in(self.view_sql)
         if self.golden_record is not None and not (self.view_sql and self.materialize):
             raise ValueError(
                 f"table {self.table_name!r}: golden_record states a materialized view made from an "

@@ -26,6 +26,7 @@ read the same way: it is only ever read here, after stage 2 governed what is ins
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -37,6 +38,11 @@ import sqlglot.expressions as exp
 SOURCE_NAME = "_provisa_source"
 #: What every name governance gives a relation of its own begins with (``env_changes.BASE_ROW``).
 _OWN_NAMES = "_provisa_"
+#: The mark on an identifier governance itself wrote into a statement before the statement is
+#: validated (``stage2.govern_fragment``), so the validator refuses such a name only where a
+#: person wrote it (REQ-266). Keyed by this process's secret: a parse takes node metadata from a
+#: client's comment, under the names the comment gives.
+OWN_IDENTIFIER = f"provisa_own_{secrets.token_hex(16)}"
 
 #: What a governed relation's SELECT may not carry: each changes which rows or values it holds.
 _NOT_A_RELATION = (

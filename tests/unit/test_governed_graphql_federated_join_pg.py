@@ -220,6 +220,6 @@ def test_a_masked_key_still_groups_and_joins_a_list_read():
     assert real, governed
     assert f"OVER (PARTITION BY {real[1]})" in governed, governed
     assert 'GROUP BY "_key0") AS "t1_read" ON "t1_read"."_key0" = "t0"."order_id"' in governed
-    assert f'"t1"."order_id" AS {real[1].removeprefix('"t1".')}' in governed, governed
+    assert f'"_provisa_source"."order_id" AS {real[1].removeprefix('"t1".')}' in governed, governed
     # What the role reads of order_id in each event is what its mask leaves it (null here).
     assert 'NULL AS "order_id"' in governed, governed

@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import is_write_target, names_a_cte_in_scope, physical_tables
-from provisa.compiler.governed_relation import SOURCE_NAME, keep_each_read
+from provisa.compiler.governed_relation import OWN_IDENTIFIER, SOURCE_NAME, keep_each_read
 from provisa.compiler.rls import Rule, all_of, every_row, qualified_filter
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import extracts_paths, stored_path
@@ -3001,11 +3001,14 @@ def govern_fragment(tree: exp.Expr, gov_ctx: GovernanceContext) -> exp.Expr:  # 
     statement it becomes part of is governed again, every table of that body under the reader's
     rules. Left marked, everything inside the view's governed relation -- the body put in
     included -- would read as governance's own and be passed over, its tables read with no
-    row rule."""
+    row rule. Its identifiers alone are marked as governance's (:data:`OWN_IDENTIFIER`): the
+    statement is validated with them in it, and what is put into it keeps none."""
     governed = _govern_selects(tree, gov_ctx)
     for node in governed.walk():
         node.meta.pop(_GOVERNED, None)
         node.meta.pop(_RELATION, None)
+        if isinstance(node, exp.Identifier):
+            node.meta[OWN_IDENTIFIER] = True
     return governed
 
 

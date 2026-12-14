@@ -28,6 +28,8 @@ from provisa.api import stats_commands
 from provisa.api.admin.schema_helpers import table_domain_refusal
 from provisa.api.data import mutations
 from provisa.compiler import temp_tables
+from provisa.compiler.rls import RLSContext, as_rule
+from provisa.compiler.sql_gen import TableMeta
 from provisa.compiler.sql_validator import GovernanceRefused
 from provisa.core import domain_policy
 from provisa.core.models import Column, DatasetColumn, Table
@@ -272,3 +274,84 @@ async def test_a_clients_ingest_or_graph_lands_no_table_under_a_reserved_name(ta
             session, "t", [("add", "_provisa_source", "integer")], [], MagicMock()
         )
     assert not session.tables
+
+
+def _with_view(monkeypatch, body: str, rule: str | None):
+    """The state with a view, ``s.cheap``, that has a row rule of its own."""
+    state = source._served(None, None)
+    analyst = state.contexts["analyst"]
+    analyst.tables["cheap"] = TableMeta(
+        table_id=3,
+        field_name="cheap",
+        type_name="Cheap",
+        source_id="pg",
+        catalog_name="pg",
+        schema_name="s",
+        table_name="cheap",
+        domain_id="s",
+    )
+    state.tables.append(
+        {
+            "id": 3,
+            "source_id": "pg",
+            "schema_name": "s",
+            "table_name": "cheap",
+            "domain_id": "s",
+            "columns": [
+                {"column_name": c, "data_type": "integer", "visible_to": ["analyst"]}
+                for c in ("id", "fare")
+            ],
+        }
+    )
+    state.view_sql_map = {"pg.s.cheap": body}
+    state.role_build_inputs = {"withdrawn_tables": []}
+    if rule is not None:
+        state.rls_contexts["analyst"] = RLSContext(rules={3: as_rule(rule)})
+    monkeypatch.setattr(source.app_mod, "state", state, raising=False)
+
+
+@pytest.mark.asyncio
+async def test_a_view_under_its_own_row_rule_is_read(monkeypatch):
+    """Its rules stand in the statement, under governance's names, before it is validated."""
+    _with_view(monkeypatch, "SELECT id, fare FROM pg.s.trips", "fare < 15")
+    governed = await source._pipeline.govern_statement("SELECT c.id FROM s.cheap c", "analyst")
+    physical = source.lowered_to_physical(governed.tree.copy(), governed.ctx)
+    db = duckdb.connect()
+    db.execute("ATTACH ':memory:' AS pg")
+    db.execute("USE pg")
+    db.execute(source._DUCKDB)
+    assert db.execute(transpile.transpile(physical, "duckdb", generated=False)).fetchall() == [(1,)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", [None, "fare < 15"])
+async def test_a_view_whose_own_sql_gives_a_reserved_name_is_refused(monkeypatch, rule):
+    _with_view(
+        monkeypatch,
+        "SELECT _provisa_source.id, _provisa_source.fare FROM pg.s.trips _provisa_source",
+        rule,
+    )
+    with pytest.raises(GovernanceRefused) as refused:
+        await source._pipeline.govern_statement("SELECT c.id FROM s.cheap c", "analyst")
+    assert any(v.code == "V008" for v in refused.value.violations)
+
+
+def test_a_view_is_not_registered_whose_sql_gives_a_reserved_name():
+    view = {**_fields(), "source_id": "__provisa__", "materialize": True}
+    for sql in (
+        "SELECT _provisa_source.id FROM s.trips _provisa_source",
+        'SELECT t.id FROM s.trips AS t(a, "_PROVISA_SOURCE")',
+    ):
+        with pytest.raises(ValidationError, match="is reserved"):
+            Table(**view, view_sql=sql)
+    Table(**view, view_sql="SELECT t.id FROM s.trips t WHERE t.name = '_provisa_source'")
+
+
+@pytest.mark.asyncio
+async def test_a_comment_does_not_make_a_name_provisas_own(monkeypatch):
+    """A parse takes node metadata from a comment."""
+    monkeypatch.setattr(source.app_mod, "state", source._served(None, None), raising=False)
+    with pytest.raises(GovernanceRefused):
+        await source._pipeline.govern_statement(
+            "SELECT t.id AS _provisa_x /* sqlglot.meta provisa_own */ FROM s.trips t", "analyst"
+        )

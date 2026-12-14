@@ -58,6 +58,7 @@ from provisa.compiler import temp_tables
 from provisa.compiler.cte_utils import cte_in_scope, names_a_cte_in_scope
 from provisa.transpiler import dialects, sqlglot_ext
 from provisa.transpiler.node_names import pg_call_name
+from provisa.compiler.governed_relation import OWN_IDENTIFIER
 from provisa.compiler.params import IMPLIED_VALUE
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.sql_rewrite import context_derived
@@ -355,8 +356,13 @@ def _check_reserved_names(tree: exp.Expr) -> list[ValidationViolation]:  # REQ-2
     """V008 for each name the statement writes that begins with Provisa's own prefix, wherever it
     stands -- a relation, its alias or its column list, a column, a CTE, an output. Governance and
     the stages after it write such names into the statement and find their own relations by them;
-    a role's in their place would be taken for governance's."""
-    names = dict.fromkeys(i.name for i in tree.find_all(exp.Identifier) if reserved_name(i.name))
+    a role's in their place would be taken for governance's. A view's own rules are in the
+    statement already, under names governance marked as its own; the view's SQL is judged."""
+    names = dict.fromkeys(
+        i.name
+        for i in tree.find_all(exp.Identifier)
+        if reserved_name(i.name) and OWN_IDENTIFIER not in i.meta
+    )
     return [ValidationViolation("V008", reserved_name_message("SQL", name)) for name in names]
 
 
