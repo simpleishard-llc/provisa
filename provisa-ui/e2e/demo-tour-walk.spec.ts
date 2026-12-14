@@ -1,0 +1,189 @@
+// Copyright (c) 2026 Kenneth Stott
+// Canary: 95cd2a55-8bc2-4472-bcfb-869b0020cd8e
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+// REQ-2010: the retail demo's whole tour, walked as a visitor walks it: Next on every card, in a
+// sandbox of the demo on a two-region tier of this spec's own (tests/integration/demo_tour_tier.py).
+// A step that stalls, shows an error or answers no rows fails by its key. The browser loads this
+// lane's UI, its requests sent to that tier.
+
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Page, Response } from "playwright/test";
+import { test, expect, UI_URL } from "./coverage";
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const DEMO = "retail";
+
+interface Visit {
+  url: string;
+  token: string;
+  org_id: string;
+}
+
+const COPY = (
+  JSON.parse(
+    fs.readFileSync(path.join(REPO, "provisa-ui/src/i18n/locales/en/tour.json"), "utf8"),
+  ) as { tour: { steps: Record<string, { title: string }> } }
+).tour.steps;
+
+/** The tour's steps in order: each one's key, and whether it runs a statement. */
+const STEPS = fs
+  .readFileSync(path.join(REPO, "demo/named", DEMO, "tour.yaml"), "utf8")
+  .split(/^- key: /m)
+  .slice(1)
+  .map((step) => ({
+    key: step.slice(0, step.indexOf("\n")).trim(),
+    sql: /^ {2}sql:/m.test(step),
+    graphql: /^ {2}example:/m.test(step),
+  }));
+
+let tier: ChildProcess | null = null;
+let visit: Visit;
+
+test.beforeAll(async () => {
+  // The bundle's build (its stores, its seed, its template) and the tier's start.
+  test.setTimeout(45 * 60_000);
+  tier = spawn(
+    path.join(REPO, ".venv/bin/python"),
+    ["-m", "tests.integration.demo_tour_tier", DEMO],
+    { cwd: REPO, stdio: ["ignore", "pipe", "inherit"] },
+  );
+  const started = tier;
+  visit = await new Promise<Visit>((resolve, reject) => {
+    let said = "";
+    started.stdout!.on("data", (d: Buffer) => {
+      said += d.toString();
+      const line = said.match(/^SANDBOX (.+)$/m);
+      if (line) resolve(JSON.parse(line[1]) as Visit);
+    });
+    started.on("exit", (code) =>
+      reject(new Error(`the demo's tier exited (${code}):\n${said.slice(-6000)}`)),
+    );
+  });
+});
+
+test.afterAll(async () => {
+  test.setTimeout(5 * 60_000);
+  const started = tier;
+  if (started === null || started.exitCode !== null) return;
+  const gone = new Promise((resolve) => started.on("exit", resolve));
+  started.kill("SIGTERM");
+  await gone;
+});
+
+/** Send every request the page makes of the API to the tier; the UI's own files stay the lane's. */
+async function servedByTheTier(page: Page): Promise<void> {
+  await page.route(
+    (url) => url.origin === UI_URL && !/^\/(@|src\/|node_modules\/)/.test(url.pathname),
+    (route) => {
+      const request = route.request();
+      if (!["fetch", "xhr", "eventsource"].includes(request.resourceType())) {
+        return route.fallback();
+      }
+      return route.fallback({ url: request.url().replace(UI_URL, visit.url) });
+    },
+  );
+}
+
+/** The card of step `at`, waited for; a step that stops instead fails with what it says. */
+async function cardOf(page: Page, at: number): Promise<void> {
+  const { key } = STEPS[at];
+  const counter = `(${at + 1}/${STEPS.length})`;
+  const card = page.locator(".driver-popover");
+  const stuck = page.locator(".tour-status-overlay .tour-status-btn.primary");
+  const last = at === STEPS.length - 1;
+  const shown = last
+    ? card.getByTestId("tour-where-next-own")
+    : card.locator(".driver-popover-next-btn", { hasText: counter });
+  await expect(shown.or(stuck), `${key}: neither its card nor a reason came`).toBeVisible({
+    timeout: 90_000,
+  });
+  if (await stuck.isVisible()) {
+    const said = await page.locator(".tour-status-message").innerText();
+    throw new Error(`${key} (${at + 1}/${STEPS.length}) stopped at ${page.url()}: ${said}`);
+  }
+  await expect(card.locator(".driver-popover-title"), key).toHaveText(COPY[key].title);
+}
+
+/** Whatever the page shows as an error: a red alert, a refused statement, a page read that failed. */
+async function errorsShown(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        '[role="alert"][style*="red"], [data-testid="sql-results-error"], [data-page-read-error]',
+      ),
+    ]
+      .filter((shown) => shown.offsetParent !== null)
+      .map((shown) => shown.innerText),
+  );
+}
+
+test("the retail tour runs through, Next on every card", async ({ page }) => {
+  test.setTimeout(25 * 60_000);
+  await servedByTheTier(page);
+
+  // The answer to the last query the GraphQL explorer sent.
+  let answered: Promise<{ errors?: unknown; data?: Record<string, unknown> }> | null = null;
+  page.on("response", (response: Response) => {
+    const sent = response.request();
+    if (!sent.url().endsWith("/data/graphql") || !sent.postData()?.includes("GroupCustomers")) {
+      return;
+    }
+    answered = response.json();
+  });
+
+  const fragment = new URLSearchParams({
+    provisa_sandbox: visit.token,
+    provisa_sandbox_org: visit.org_id,
+  });
+  await page.goto(`${UI_URL}/?tour=1#${fragment.toString()}`);
+
+  const header = page.getByTestId("role-selector-trigger");
+  for (const [at, step] of STEPS.entries()) {
+    await test.step(`${at + 1}/${STEPS.length} ${step.key}`, async () => {
+      await cardOf(page, at);
+      expect(await errorsShown(page), `${step.key} shows an error`).toEqual([]);
+      if (step.sql) {
+        const rows = page.locator(
+          '.sql-results-table tbody tr:not([data-testid="results-grid-empty"])',
+        );
+        expect(await rows.count(), `${step.key} answers no rows`).toBeGreaterThan(0);
+      }
+      if (step.graphql) {
+        expect(answered, `${step.key} shows its card before its query answered`).not.toBeNull();
+        const answer = (await answered)!;
+        expect(answer.errors, step.key).toBeUndefined();
+        const rows = Object.values(answer.data!)[0] as unknown[];
+        expect(rows.length, `${step.key} answers no rows`).toBeGreaterThan(0);
+      }
+      // The role a step picked is what the steps after it run as.
+      const before = STEPS[at - 1]?.key;
+      if (before === "retailAsAnalyst") await expect(header).toContainText("group_analyst");
+      if (before === "retailEveryRole") await expect(header).not.toContainText("group_analyst");
+      if (before === "retailAsEuReviewer") {
+        await expect(page.getByTestId("sql-role")).toHaveValue("reviewer + region__eu");
+      }
+      if (before === "retailAsAdmin") {
+        await expect(page.getByTestId("sql-role")).toHaveValue("All");
+      }
+      if (at < STEPS.length - 1) await page.locator(".driver-popover-next-btn").click();
+    });
+  }
+
+  // The tour over, the lists are the visitor's own again: the region they are connected to, whose
+  // selection hides the EU's source.
+  await page.getByTestId("tour-where-next-own").click();
+  await expect(page.locator(".driver-popover")).toHaveCount(0);
+  await page.goto(`${UI_URL}/sources`);
+  await expect(page.getByTestId("sources-row-us-shop")).toBeVisible();
+  await expect(page.getByTestId("sources-row-eu-shop")).toHaveCount(0);
+});

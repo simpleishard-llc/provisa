@@ -450,6 +450,18 @@ demo_sandboxes = Table(
     CheckConstraint("kind IN ('visitor','named')", name="demo_sandboxes_kind_check"),
 )
 
+# REQ-2006: the demo each visitor's sandbox that has ended was of. Deleting a sandbox deletes its org
+# and everything that names it; this one row is what its address is answered from afterwards, so a
+# visitor who comes back to it is offered the demo again and not a sign-in. No foreign key: the org is
+# gone. Kept for good, as the address may be opened at any time; a sandbox's id is never minted twice.
+ended_sandboxes = Table(
+    "ended_sandboxes",
+    metadata,
+    Column("org_id", Text, primary_key=True),
+    Column("demo", Text, nullable=False),
+    Column("ended_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+
 # REQ-2006: when each sandbox tier on the sandbox VM was last in use, by the region it serves (the
 # ordinary tier's is the default region). The VM is one for every tier on it and each tier stops it
 # when idle, but a tier's use is in its own process (an open under way, a template built ahead, the
@@ -1132,6 +1144,7 @@ REGISTRY_TABLES = [
     personal_access_tokens,
     minted_call_tokens,
     demo_sandboxes,
+    ended_sandboxes,
     sandbox_tier_use,
     demo_template_readiness,
     scram_credentials,
