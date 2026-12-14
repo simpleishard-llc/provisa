@@ -41,6 +41,7 @@ def _runtime(org_id: str, tenant_db) -> SimpleNamespace:
         live_engine=None,
         federation_engine=None,
         isolated_engine=False,
+        let_go=lambda: None,
         json_form_change=change_in_force(),
     )
 

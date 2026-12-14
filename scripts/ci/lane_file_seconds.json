@@ -73,6 +73,7 @@
   "tests/integration/test_client_access_integration.py": 3.7,
   "tests/integration/test_client_auth_login.py": 0.0,
   "tests/integration/test_cloudops_source_e2e.py": 0.0,
+  "tests/integration/test_closed_sandboxes_memory.py": 480.0,
   "tests/integration/test_cloudpolicy_demo.py": 0.0,
   "tests/integration/test_cockroachdb_source_e2e.py": 23.8,
   "tests/integration/test_code_columns_e2e.py": 137.8,

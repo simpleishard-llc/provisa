@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any
 
+from provisa.core import identity_caches
 from provisa.core.read_refusal import ReadRefused
 from provisa.core.view_builds import view_build_id
 from provisa.federation.scheduled_refresh import (
@@ -84,7 +85,7 @@ def _window(row: dict, state: Any) -> OffPeakWindow | None:
 #: id(tables list) -> (that list, its rows that declare a view window). A model change replaces
 #: the list (``AppState.tables`` is assigned, never edited in place), so the list's identity is the
 #: version the index answers for; the list is held so its id is never reused while indexed.
-_WINDOWED: dict[int, tuple[list, tuple[dict, ...]]] = {}
+_WINDOWED: dict[int, tuple[list, tuple[dict, ...]]] = identity_caches.registered({})
 _WINDOWED_MAX = 64
 
 

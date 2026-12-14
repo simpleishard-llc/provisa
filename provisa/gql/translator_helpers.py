@@ -323,6 +323,12 @@ def via_column(alias: str, column: str) -> "exp.Expression":  # pyright: ignore[
     )
 
 
+def is_bound(alias: str, column: str) -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Whether an outer join found a row under ``alias``: its ``column``, null in no row of the
+    table, is not null."""
+    return exp.not_(exp.Is(this=via_column(alias, column), expression=exp.null()))
+
+
 def _and_all(conds: list[exp.Expression]) -> exp.Expression:  # REQ-1586
     """AND a non-empty list of conditions together, left to right."""
     head, *rest = conds
@@ -583,6 +589,12 @@ def _split_and(expr: "exp.Expression") -> "list[exp.Expression]":  # pyright: ig
     return [expr]
 
 
+def _both(first: "exp.Expression", second: "exp.Expression") -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Both conditions, one that is an OR (a hop matched either way, either_way_joins) as one."""
+    first, second = (exp.paren(c) if isinstance(c, exp.Or) else c for c in (first, second))
+    return exp.And(this=first, expression=second)
+
+
 def _fold_where_into_optional_joins(
     where_expr: "exp.Expression",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     step_vars: "set[str]",
@@ -642,7 +654,7 @@ def _fold_where_into_optional_joins(
                 ):
                     new_on = cond
                 else:
-                    new_on = exp.And(this=new_on, expression=cond)
+                    new_on = _both(new_on, cond)
             modified.append({**join, "on": new_on})
         else:
             modified.append(join)
@@ -670,8 +682,10 @@ def _optional_step_matches_whole(joins: "list[dict]", step_vars: "set[str]") -> 
             rest = rest.where(after["on"].copy())
         on = out[k]["on"]
         whole = exp.Exists(this=rest)
-        bare = on is None or (isinstance(on, exp.Boolean) and on.this is True)
-        out[k] = {**out[k], "on": whole if bare else exp.And(this=on, expression=whole)}
+        if on is None or (isinstance(on, exp.Boolean) and on.this is True):
+            out[k] = {**out[k], "on": whole}
+        else:
+            out[k] = {**out[k], "on": _both(on, whole)}
     return out
 
 
@@ -698,7 +712,7 @@ def _one_join_per_junction_row(joins: "list[dict]", constrained: "set[str]") -> 
                 .where(join["on"].copy())
             )
             junction = out[-1]
-            out[-1] = {**junction, "on": exp.And(this=junction["on"], expression=far)}
+            out[-1] = {**junction, "on": _both(junction["on"], far)}
         out.append(join)
     return out
 

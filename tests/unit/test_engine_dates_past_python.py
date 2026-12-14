@@ -94,12 +94,10 @@ async def test_sql_over_http_writes_an_engines_date_past_the_calendar(engine):
 
 @pytest.mark.asyncio
 async def test_a_cached_answer_writes_the_dates_its_miss_wrote(engine):
-    dated = [{c: row[c] for c in ("d", "ts", "tz")} for row in _WRITTEN]
     for said in ("MISS", "HIT", "HIT"):
         answer = await _sql(cached=True)
         assert answer.headers["X-Provisa-Cache"] == said
-        rows = json.loads(answer.body)["data"]["sql"]
-        assert [{c: row[c] for c in ("d", "ts", "tz")} for row in rows] == dated
+        assert json.loads(answer.body)["data"]["sql"] == _WRITTEN
 
 
 @pytest.mark.asyncio
