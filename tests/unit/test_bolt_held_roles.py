@@ -272,7 +272,6 @@ def ran(monkeypatch) -> list[tuple[str, str]]:
     monkeypatch.setattr("provisa.api.org_resolve.resolve_session_org", _resolve)
     monkeypatch.setattr("provisa.api.app.ensure_serving_runtime", _nothing)
     monkeypatch.setattr("provisa.security.role_probe.suspended", _nothing)
-    monkeypatch.setattr("provisa.security.role_probe.record", _nothing)
     monkeypatch.setattr("provisa.executor.redirect.delivery_from_request", lambda **_k: None)
     monkeypatch.setattr(bolt_session, "_execute_cypher", _executed)
     monkeypatch.setattr(BoltSession, "_graph_session", _graph_session)
