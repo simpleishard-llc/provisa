@@ -30,25 +30,71 @@ from provisa.executor.result import QueryResult
 
 
 def _untyped(value: Any) -> bool:
-    """Whether ``value`` does not say its own BigQuery type: a null, or a list of none (empty, or
-    one whose first item, the one the client reads the type from, is a null)."""
-    return value is None or (isinstance(value, (list, tuple)) and (not value or value[0] is None))
+    """Whether ``value`` does not say its own BigQuery type: a null, or a list that holds no value
+    (empty, or of nulls)."""
+    return value is None or (
+        isinstance(value, (list, tuple)) and all(element is None for element in value)
+    )
+
+
+def _null_list(name: str, array_type: Any) -> Any:
+    """The query parameter of an array that is null, which the client has no form of: it sends an
+    empty one."""
+    from google.cloud import bigquery
+
+    class NullList(bigquery.ArrayQueryParameter):
+        def to_api_repr(self) -> dict:
+            return {**super().to_api_repr(), "parameterValue": {}}
+
+    return NullList(name, array_type, [])
 
 
 def _typed_parameter(name: str, value: Any, declared: Any) -> Any:
     """The query parameter of an untyped ``value``, with the type BigQuery gave ``name`` in the
-    statement (``declared``, None when it gave none). One it gave no type, or the type of a list
-    for a null or of a single value for a list, is refused by name."""
+    statement (``declared``, None when it gave none). One it gave no type, or a list where the
+    statement takes a single value, is refused by name."""
     from google.api_core.exceptions import BadRequest
     from google.cloud import bigquery
 
-    said = "a null" if value is None else "a list that names no type"
+    if isinstance(declared, bigquery.ArrayQueryParameter):
+        if value is None:
+            return _null_list(name, declared.array_type)
+        return bigquery.ArrayQueryParameter(name, declared.array_type, list(value))
     if value is None and isinstance(declared, bigquery.ScalarQueryParameter):
         return bigquery.ScalarQueryParameter(name, declared.type_, None)
-    if value is not None and isinstance(declared, bigquery.ArrayQueryParameter):
-        return bigquery.ArrayQueryParameter(name, declared.array_type, list(value))
+    said = "a null" if value is None else "a list that names no type"
     taken = "gives it no type" if declared is None else "takes another kind of value there"
     raise BadRequest(f"parameter {name} is {said}, and the statement {taken}")
+
+
+def _held_by(sql: str) -> set[str]:
+    """The names of the query parameters ``sql`` holds: all but those of a comparison written as
+    its answer (``bigquery_lists.without_values``)."""
+    from sqlglot.dialects.bigquery import BigQuery
+    from sqlglot.tokens import TokenType
+
+    tokens = BigQuery().tokenize(sql)
+    return {
+        name.text
+        for mark, name in zip(tokens, tokens[1:])
+        if mark.token_type is TokenType.PARAMETER
+    }
+
+
+def _typed_by_value(params: dict[str, Any]) -> dict[str, Any]:
+    """The query parameters, by name, of values that say their type, a list by the first of its elements
+    that is not null (the client reads it from the first of all, and refuses a null there)."""
+    from google.cloud import bigquery
+    from google.cloud.bigquery.dbapi._helpers import to_query_parameters
+
+    lists = {name: value for name, value in params.items() if isinstance(value, (list, tuple))}
+    single = {name: value for name, value in params.items() if name not in lists}
+    sent: dict[str, Any] = dict(zip(single, to_query_parameters(single, {}), strict=True))
+    for name, value in lists.items():
+        (said,) = to_query_parameters({name: [e for e in value if e is not None]}, {})
+        assert isinstance(said, bigquery.ArrayQueryParameter)  # what the client makes of a list
+        sent[name] = bigquery.ArrayQueryParameter(name, said.array_type, list(value))
+    return sent
 
 
 def _statement_types(client: Any, sql: str, names: list[str]) -> dict[str, Any]:
@@ -80,18 +126,21 @@ def query_job(client: Any, sql: str, params: dict[str, Any] | None) -> Any:
     from google.api_core.exceptions import BadRequest
     from google.cloud import bigquery
     from google.cloud.bigquery.dbapi import ProgrammingError
-    from google.cloud.bigquery.dbapi._helpers import to_query_parameters
 
     untyped = {name: value for name, value in params.items() if _untyped(value)}
     typed = {name: value for name, value in params.items() if name not in untyped}
     try:
-        sent = to_query_parameters(typed, {})
+        sent = _typed_by_value(typed)
     except ProgrammingError as exc:
         raise BadRequest(str(exc)) from exc
     if untyped:
+        held = _held_by(sql)
+        untyped = {name: value for name, value in untyped.items() if name in held}
+    if untyped:
         types = _statement_types(client, sql, list(untyped))
-        sent += [_typed_parameter(n, v, types.get(n)) for n, v in untyped.items()]
-    return client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=sent))
+        sent |= {n: _typed_parameter(n, v, types.get(n)) for n, v in untyped.items()}
+    ordered = [sent[name] for name in params if name in sent]
+    return client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=ordered))
 
 
 def _named_values(statement: BoundStatement) -> dict[str, Any] | None:

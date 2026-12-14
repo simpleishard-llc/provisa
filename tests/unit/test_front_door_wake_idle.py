@@ -30,6 +30,7 @@ import sys
 import time
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -106,7 +107,9 @@ def proxy(tmp_path, monkeypatch):
 
 
 def _clock(monkeypatch, module, now):
-    monkeypatch.setattr(module.time, "monotonic", lambda: now)
+    own = {**vars(module.time), "monotonic": lambda: now}
+    # The module's own clock, not the process's: every other thread keeps the real one.
+    monkeypatch.setattr(module, "time", SimpleNamespace(**own))
 
 
 # --- wake (REQ-1334) --------------------------------------------------------------------------
@@ -737,7 +740,8 @@ def test_readiness_is_re_probed_once_the_cache_expires(local_backend, tmp_path, 
     port, _ = _tls_backend(tmp_path, lambda _r: _http(answers.pop(0) if answers else "200 OK"))
     local_backend.PORTS[port] = {"wake_style": "html"}
     now = [1000.0]
-    monkeypatch.setattr(local_backend.time, "monotonic", lambda: now[0])
+    own = {**vars(time), "monotonic": lambda: now[0]}
+    monkeypatch.setattr(local_backend, "time", SimpleNamespace(**own))
 
     assert local_backend._backend_ready(port) is False
     now[0] += local_backend.HEALTH_CACHE_TTL + 1

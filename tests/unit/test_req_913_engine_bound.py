@@ -456,7 +456,9 @@ class _TypingBigQuery:
 
         del sql
         dry = bool(job_config.dry_run)
-        self.sent.append((dry, [p.to_api_repr() for p in job_config.query_parameters]))
+        # The request as it leaves: read back as objects, a null array is an empty one. A dry run
+        # sent no parameter has no such key.
+        self.sent.append((dry, job_config.to_api_repr()["query"].get("queryParameters", [])))
         if not dry:
             return _BigQueryJob()
         if self.refusal is not None:
@@ -511,21 +513,55 @@ def test_bigquery_sends_a_null_and_an_empty_list_with_the_statements_own_type() 
     ]
 
 
+def test_bigquery_sends_a_null_for_a_list_as_a_null_list() -> None:
+    """A null where the statement takes a list is sent as a null array of the statement's own
+    type, which answers as PostgreSQL's null array does; the client's own form is an empty one."""
+    bigquery = pytest.importorskip("google.cloud.bigquery")
+    client = _TypingBigQuery([bigquery.ArrayQueryParameter("p1", "STRING", [])])
+    _bigquery_runtime(client).run_arrow("SELECT ARRAY_LENGTH(@p1)", {"p1": None})
+    null_list = {
+        "name": "p1",
+        "parameterType": {"type": "ARRAY", "arrayType": {"type": "STRING"}},
+        "parameterValue": {},
+    }
+    assert client.sent == [(True, []), (False, [null_list])]
+
+
 @pytest.mark.parametrize("value", [None, []], ids=["null", "empty list"])
-@pytest.mark.parametrize("answer", ["no type", "the other kind", "refused"])
+def test_bigquery_is_not_sent_a_value_the_statement_does_not_hold(value: object) -> None:
+    """The list of a comparison written as its answer (``bigquery_lists.without_values``) has no
+    parameter left in the statement: it is not sent, and no type is asked for it. Its name in a
+    text is no parameter."""
+    pytest.importorskip("google.cloud.bigquery")
+    client = _TypingBigQuery([])
+    _bigquery_runtime(client).run_arrow("SELECT FALSE, '@p1', @p2", {"p1": value, "p2": "x"})
+    two = {
+        "name": "p2",
+        "parameterType": {"type": "STRING"},
+        "parameterValue": {"value": "x"},
+    }
+    assert client.sent == [(False, [two])]
+
+
+@pytest.mark.parametrize(
+    ("answer", "value"),
+    [
+        pytest.param("no type", None, id="no type-null"),
+        pytest.param("no type", [], id="no type-empty list"),
+        pytest.param("the other kind", [], id="the other kind-empty list"),
+        pytest.param("refused", None, id="refused-null"),
+        pytest.param("refused", [], id="refused-empty list"),
+    ],
+)
 def test_bigquery_refuses_by_name_a_value_the_statement_gives_no_type(
     value: object, answer: str
 ) -> None:
-    """A null or an empty list whose type the statement does not say is refused, the parameter
-    named, as a statement the engine refuses; the statement is never run."""
+    """A null or an empty list whose type the statement does not say, or an empty list where it
+    takes a single value, is refused, the parameter named, as a statement the engine refuses; the statement is never run."""
     bigquery = pytest.importorskip("google.cloud.bigquery")
     from provisa.federation.engine import build_bigquery_engine
 
-    other = (
-        bigquery.ArrayQueryParameter("p2", "STRING", [])
-        if value is None
-        else bigquery.ScalarQueryParameter("p2", "STRING", None)
-    )
+    other = bigquery.ScalarQueryParameter("p2", "STRING", None)
     client = _TypingBigQuery(
         [other] if answer == "the other kind" else [],
         refusal="UNNEST of an untyped parameter" if answer == "refused" else None,

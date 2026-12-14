@@ -253,6 +253,10 @@ class _Aws:
     def __init__(self) -> None:
         self.ec2 = _Ec2()
         self.workgroups: set[str] = set()
+        self.namespaces: set[str] = set()
+        self.tags: dict[str, list[dict[str, str]]] = {}
+        self.statuses: list[str] = []  # what a workgroup answers before it is AVAILABLE
+        self.keeps: set[str] = set()  # the kinds whose delete is answered and changes nothing
 
     def client(self, service):
         return self.ec2 if service == "ec2" else self
@@ -262,31 +266,46 @@ class _Aws:
 
     list_namespaces = list_workgroups
 
-    def create_namespace(self, **_):
-        pass
+    def create_namespace(self, namespaceName, tags=(), **_):  # noqa: N803 - boto3's parameter name
+        self.namespaces.add(namespaceName)
+        self.tags[namespaceName] = list(tags)
 
-    def create_workgroup(self, workgroupName, **_):  # noqa: N803 - boto3's parameter name
+    def create_workgroup(self, workgroupName, tags=(), **_):  # noqa: N803
         self.workgroups.add(workgroupName)
+        self.tags[workgroupName] = list(tags)
 
     def get_workgroup(self, workgroupName):  # noqa: N803
         if workgroupName not in self.workgroups:
             raise ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "GetWorkgroup")
+        answer = self._workgroup()
+        self.statuses = self.statuses[1:]
+        return answer
+
+    def _workgroup(self):
         return {
             "workgroup": {
-                "status": "AVAILABLE",
+                "status": self.statuses[0] if self.statuses else "AVAILABLE",
                 "endpoint": {"address": "wg.example", "port": _PORT},
                 "securityGroupIds": ["sg-1"],
             }
         }
 
     def delete_workgroup(self, workgroupName):  # noqa: N803
-        self.workgroups.discard(workgroupName)
+        if self.statuses:
+            raise ClientError({"Error": {"Code": "ConflictException"}}, "DeleteWorkgroup")
+        if "workgroup" not in self.keeps:
+            self.workgroups.discard(workgroupName)
 
     def delete_namespace(self, namespaceName):  # noqa: N803
-        pass
+        if self.workgroups:
+            raise ClientError({"Error": {"Code": "ConflictException"}}, "DeleteNamespace")
+        if "namespace" not in self.keeps:
+            self.namespaces.discard(namespaceName)
 
     def get_namespace(self, namespaceName):  # noqa: N803
-        raise ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "GetNamespace")
+        if namespaceName not in self.namespaces:
+            raise ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "GetNamespace")
+        return {}
 
 
 @pytest.fixture
@@ -360,3 +379,155 @@ def test_a_rule_that_cannot_be_removed_still_deletes_the_scripts_cluster(aws, sc
         script._down()
     assert aws.workgroups == set()
     assert script._STATE_FILE.exists()
+
+
+def _fail(message="never reachable"):
+    def fail(*_, **__):
+        raise RuntimeError(message)
+
+    return fail
+
+
+def _nothing_left(aws, script) -> None:
+    assert aws.workgroups == set()
+    assert aws.namespaces == set()
+    assert aws.ec2.sources == {"9.9.9.9/32"}
+    assert not script._STATE_FILE.exists()
+
+
+def test_the_scripts_cluster_carries_its_runs_tags(aws, script, monkeypatch):
+    monkeypatch.setattr(cloud_run_tag, "run_id", lambda: "gh-77")
+    script._up()
+    (workgroup,), (namespace,) = aws.workgroups, aws.namespaces
+    for name in (workgroup, namespace):
+        tags = {tag["key"]: tag["value"] for tag in aws.tags[name]}
+        assert tags[cloud_run_tag.RUN_KEY] == "gh-77"
+        assert tags[cloud_run_tag.CREATED_KEY].isdigit()
+
+
+@pytest.mark.parametrize(
+    "step",
+    ["create_workgroup", "_wait_available", "_egress_ip", "open_rule", "_wait_tcp_ready", "_seed"],
+)
+def test_an_up_that_fails_leaves_no_cluster(aws, script, monkeypatch, clock, step):
+    monkeypatch.setattr(aws if step == "create_workgroup" else script, step, _fail())
+    with pytest.raises(RuntimeError, match="never reachable"):
+        script._up()
+    _nothing_left(aws, script)
+
+
+def test_an_up_interrupted_leaves_no_cluster(aws, script, monkeypatch, clock):
+    def interrupted(*_):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(script, "_wait_tcp_ready", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        script._up()
+    _nothing_left(aws, script)
+
+
+def test_an_up_that_fails_while_its_workgroup_is_being_made_still_deletes_it(
+    aws, script, monkeypatch, clock
+):
+    """AWS refuses to delete a workgroup it is still creating."""
+    aws.statuses = ["CREATING"] * 3
+    monkeypatch.setattr(script, "_wait_available", _fail())
+    with pytest.raises(RuntimeError, match="never reachable"):
+        script._up()
+    _nothing_left(aws, script)
+
+
+@pytest.mark.parametrize("kind", ["workgroup", "namespace"])
+def test_a_cluster_still_there_after_a_failed_up_fails_by_name_and_down_deletes_it(
+    aws, script, monkeypatch, clock, kind
+):
+    aws.keeps = {kind}
+    monkeypatch.setattr(script, "_wait_tcp_ready", _fail())
+    with pytest.raises(RuntimeError, match=rf"{kind} provisa-e2e-\S+ still present"):
+        script._up()
+    aws.keeps = set()
+    script._down()
+    _nothing_left(aws, script)
+
+
+@pytest.mark.parametrize("step", ["create_namespace", "create_workgroup", "_wait_tcp_ready"])
+def test_down_deletes_what_a_killed_up_had_made(aws, script, monkeypatch, clock, step):
+    """A killed process runs no cleanup: the state file is all that names its cluster. The kill
+    lands after ``step``, so what the step makes is made."""
+    _kill_up_at(aws, script, monkeypatch, step)
+    script._down()
+    _nothing_left(aws, script)
+
+
+def test_an_up_after_a_killed_one_deletes_its_cluster_and_makes_its_own(
+    aws, script, monkeypatch, clock, capsys
+):
+    _kill_up_at(aws, script, monkeypatch, "_wait_tcp_ready")
+    left = {"provisa-e2e-wg-killed"}
+    state = json.loads(script._STATE_FILE.read_text())
+    # The second run starts in the same second here: the first one's cluster under another name.
+    aws.workgroups, aws.namespaces = set(left), {"provisa-e2e-killed"}
+    state |= {"workgroup": "provisa-e2e-wg-killed", "namespace": "provisa-e2e-killed"}
+    script._STATE_FILE.write_text(json.dumps(state))
+    script._up()
+    made = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert made["host"] == "wg.example"
+    assert aws.workgroups == {made["workgroup"]} != left
+    assert aws.namespaces == {made["namespace"]}
+
+
+def test_an_up_again_reuses_the_standing_cluster(aws, script, capsys):
+    script._up()
+    first = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    script._up()
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1]) == first
+    assert aws.workgroups == {first["workgroup"]}
+
+
+def test_an_up_that_cannot_read_the_standing_cluster_keeps_its_state(
+    aws, script, monkeypatch, clock
+):
+    script._up()
+    kept = script._STATE_FILE.read_text()
+    denied = ClientError({"Error": {"Code": "AccessDeniedException"}}, "GetWorkgroup")
+
+    def refuse(**_):
+        raise denied
+
+    monkeypatch.setattr(aws, "get_workgroup", refuse)
+    with pytest.raises(ClientError, match="AccessDenied"):
+        script._up()
+    assert script._STATE_FILE.read_text() == kept
+
+
+def test_an_up_after_the_workgroup_alone_went_deletes_its_namespace(aws, script, clock):
+    script._up()
+    aws.workgroups.clear()
+    aws.namespaces = {"provisa-e2e-old"}
+    state = json.loads(script._STATE_FILE.read_text())
+    script._STATE_FILE.write_text(json.dumps(state | {"namespace": "provisa-e2e-old"}))
+    script._up()
+    assert "provisa-e2e-old" not in aws.namespaces
+
+
+def _kill_up_at(aws, script, monkeypatch, step) -> None:
+    """``up``, its process killed as ``step`` returns: the state file and AWS are as they were."""
+
+    class Killed(BaseException):
+        pass
+
+    owner = script if step.startswith("_") else aws
+    run = getattr(owner, step)
+
+    def killed(*args, **kwargs):
+        run(*args, **kwargs)
+        saved = script._STATE_FILE.read_text()
+        made = (set(aws.workgroups), set(aws.namespaces), dict(aws.ec2.rules))
+        raise Killed(saved, made)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, step, killed)
+        with pytest.raises(Killed) as kill:
+            script._up()
+    saved, (aws.workgroups, aws.namespaces, aws.ec2.rules) = kill.value.args
+    script._STATE_FILE.write_text(saved)
