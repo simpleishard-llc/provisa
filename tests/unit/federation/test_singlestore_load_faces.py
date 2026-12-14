@@ -134,13 +134,14 @@ def test_engine_runtime_enables_local_infile_on_a_singlestore_store(monkeypatch)
 
     seen: dict[str, dict] = {}
 
-    class _Engine:
-        def raw_connection(self):
-            return object()
+    real_create_engine = sqlalchemy.create_engine
 
     def _create_engine(url, **kwargs):
         seen[str(url).split(":", 1)[0]] = kwargs
-        return _Engine()
+        # The engine of the URL itself, its dialect and driver with it; only connecting is replaced.
+        engine = real_create_engine(url, **kwargs)
+        monkeypatch.setattr(engine, "raw_connection", lambda: object())
+        return engine
 
     monkeypatch.setattr(sqlalchemy, "create_engine", _create_engine)
     SqlAlchemyFederationRuntime(url="singlestoredb://u:p@h:3306/db")

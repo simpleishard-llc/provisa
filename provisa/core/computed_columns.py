@@ -23,6 +23,8 @@ import sqlglot
 import sqlglot.expressions as exp
 from sqlglot.errors import ParseError
 
+from provisa.core.domain_policy import refuse_reserved_names_of
+
 _SCALAR = "a computed column is a scalar expression over the row's own columns"
 
 
@@ -36,6 +38,7 @@ def parsed(table_name: str, name: str, expression: str) -> exp.Expr:
         ) from exc
     if tree is None:
         raise ValueError(f"table {table_name!r}: computed column {name!r} has no expression")
+    refuse_reserved_names_of(tree, "Computed column")  # REQ-266
     return tree
 
 
