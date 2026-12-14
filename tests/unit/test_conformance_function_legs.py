@@ -468,6 +468,26 @@ def test_the_workflow_starts_a_leg_server_before_the_instance():
     assert names.index("Start the engine's server") < names.index("Start the Provisa instance")
 
 
+def test_the_engines_with_no_row_test_elsewhere_run_statements_with_values():
+    """REQ-913: the dialects no integration lane installs; the step runs once the engine answers
+    and, dispatched alone, with no function measured and nothing merged."""
+    named = {leg["engine"] for leg in DOC["legs"] if leg.get("statement-values")}
+    assert named == {"cockroachdb", "opengauss", "exasol", "db2", "saphana"}
+    only = legs.plan("free", DOC, statement_values_only=True)
+    assert set(only["engines"].split(",")) == named and only["refused"] == {}
+    jobs = _workflow()["jobs"]
+    assert "--statement-values-only" in jobs["plan"]["steps"][-1]["run"]
+    steps = jobs["probe"]["steps"]
+    names = [s.get("name") for s in steps]
+    values = steps[names.index("Run statements with values")]
+    assert values["if"] == "matrix.statement-values"
+    assert 'statement_values.py --engine "$PROVISA_ENGINE"' in values["run"]
+    assert names.index("Start the engine's server") < names.index("Run statements with values")
+    measured = [s for s in steps if s.get("id") in ("seed", "start", "measure")]
+    assert [s["if"] for s in measured] == ["${{ !inputs.statement_values_only }}"] * 3
+    assert "!inputs.statement_values_only" in jobs["merge"]["if"]
+
+
 def test_the_workflow_gives_the_warehouse_step_exactly_the_legs_secrets():
     steps = _workflow()["jobs"]["probe"]["steps"]
     names = [s.get("name") for s in steps]
