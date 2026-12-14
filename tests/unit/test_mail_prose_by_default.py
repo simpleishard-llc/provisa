@@ -151,7 +151,12 @@ async def org(request, monkeypatch, control_plane, tmp_path):
         )
         await conn.execute_core(insert(domains).values(id="support"))
         await conn.execute_core(
-            insert(roles).values(id="agent", capabilities=[], domain_access=["support"])
+            insert(roles).values(
+                id="agent",
+                description="Reads the mail.",
+                capabilities=[],
+                domain_access=["support"],
+            )
         )
 
     async def _pool():
@@ -321,11 +326,10 @@ async def test_only_the_columns_registered_are_tagged(org):
     assert await _prose(org.db) == {("subject", PROSE): SOURCE}
 
 
-async def test_a_configuration_tags_them_once_and_a_reapply_never_returns_a_removed_one(org):
-    from provisa.core.config_loader import apply_config, parse_config_dict
-
-    config = {
-        "sources": [{"id": "mail", "type": org.type, "mapping": _MAPPING[org.type]}],
+def _config(source_type: str) -> dict:
+    """A configuration of the mail source and its messages table, which states no key."""
+    return {
+        "sources": [{"id": "mail", "type": source_type, "mapping": _MAPPING[source_type]}],
         "domains": [{"id": "support"}],
         "roles": [
             {
@@ -350,15 +354,85 @@ async def test_a_configuration_tags_them_once_and_a_reapply_never_returns_a_remo
         ],
     }
 
-    async def apply() -> None:
-        async with org.db.acquire() as conn:
-            await apply_config(parse_config_dict(config), conn)
 
-    await apply()
+async def _apply(db, config: dict) -> None:
+    from provisa.core.config_loader import apply_config, parse_config_dict
+
+    async with db.acquire() as conn:
+        await apply_config(parse_config_dict(config), conn)
+
+
+async def test_a_configuration_tags_them_once_and_a_reapply_never_returns_a_removed_one(org):
+    config = _config(org.type)
+    await _apply(org.db, config)
     assert await _prose(org.db) == TAGGED
     await _untag(org.db, "subject")
-    await apply()
+    await _apply(org.db, config)
     assert await _prose(org.db) == {("body_text", PROSE): SOURCE}
+
+
+async def test_a_configuration_that_states_no_key_registers_the_canonical_one(org):
+    await _apply(org.db, _config(org.type))
+    async with org.db.acquire() as conn:
+        row = await table_repo.get_by_name(conn, "mail", "default", "messages")
+    assert row is not None
+    keys = [c["column_name"] for c in row["columns"] if c["is_primary_key"]]
+    assert sorted(keys) == ["account", "id", "provider"]
+
+
+async def _exported(db) -> dict:
+    """What the store's configuration export states of the model."""
+    from provisa.core.store_config import store_model, with_store_model
+
+    async with db.acquire() as conn:
+        return with_store_model({}, await store_model(conn))
+
+
+def _stated_removed(exported: dict) -> dict[str, list[str]]:
+    [table] = exported["tables"]
+    return {
+        c["name"]: c["removed_source_tags"] for c in table["columns"] if "removed_source_tags" in c
+    }
+
+
+@pytest.mark.parametrize("removed", ["before saving", "after registration"])
+async def test_an_export_states_a_removed_tag_and_an_import_into_a_new_org_leaves_it_off(
+    org, removed, embedded_postgres, control_plane_template
+):
+    from tests.pg_control_plane import clone
+
+    if removed == "before saving":
+        assert (await _register(kept={"subject": []})).success
+    else:
+        assert (await _register()).success
+        assert _stated_removed(await _exported(org.db)) == {}
+        await _untag(org.db, "subject")
+    exported = await _exported(org.db)
+    assert _stated_removed(exported) == {"subject": [PROSE]}
+
+    exported["sources"] = _config(org.type)["sources"]  # the fixture's row states no mailbox
+    plane = clone(embedded_postgres, control_plane_template)
+    try:
+        await _apply(plane.org(), exported)
+        assert await _prose(plane.org()) == {("body_text", PROSE): SOURCE}
+        # The new org's own export says it again.
+        assert _stated_removed(await _exported(plane.org())) == {"subject": [PROSE]}
+    finally:
+        plane.close()
+
+
+async def test_a_removed_tag_a_person_put_back_is_not_stated_as_removed(org):
+    assert (await _register()).success
+    await _untag(org.db, "subject")
+    async with org.db.acquire() as conn:
+        table_id = await tag_repo.resolve_table_id(conn, "mail", "default", "messages")
+        await tag_repo.assign(
+            conn,
+            TagAssignment(
+                tag_id=PROSE, object_type="column", table_id=table_id, column_name="subject"
+            ),
+        )
+    assert _stated_removed(await _exported(org.db)) == {}
 
 
 _MAPPING = {
@@ -466,3 +540,56 @@ async def test_a_message_is_found_by_meaning_by_a_role_that_reads_it_and_not_by_
     assert [r["score"] for r in found] == [0.7, 0.6957]
     assert not set(QUESTION.split()) & set(" ".join(LATE).lower().split())
     assert await text_runtime.search_text_command(arguments, appmod.state, "visitor") == []
+
+
+class _Bound:
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+
+async def test_a_table_a_configuration_loads_is_searched_before_its_first_refresh(org, monkeypatch):
+    """An admin's import (``app_loaders.apply_configuration``) of a configuration that states no
+    key: the column's embedding tables stand at once, so a search answers, and the first refresh
+    embeds them with no further step."""
+    from provisa.api import app_loaders, startup_seed
+    from provisa.core import config_loader, secrets_store
+    from provisa.core.config_loader import parse_config_dict
+    from provisa.vector import text_runtime
+
+    _land(org.engine, await ROWS[org.type](monkeypatch))
+    monkeypatch.setattr(appmod.state, "source_catalogs", {}, raising=False)
+    monkeypatch.setattr(appmod, "_rebuild_schemas", _nothing)
+    monkeypatch.setattr(config_loader, "register_sources", lambda *a, **k: None)
+    monkeypatch.setattr(secrets_store, "bound_to_request_org", _Bound)
+    monkeypatch.setattr(app_loaders, "_populate_source_catalog_names", lambda config: None)
+    monkeypatch.setattr(app_loaders, "_build_source_pools_and_enums", _nothing)
+    monkeypatch.setattr(startup_seed, "_resolve_pk_from_sources", _nothing)
+    monkeypatch.setattr(startup_seed, "_track_config_foreign_keys", _nothing)
+    monkeypatch.setattr("provisa.api.admin.glossary_router.embed_terms", _nothing)
+    await app_loaders.apply_configuration(parse_config_dict(_config(org.type)), applied_by="ada")
+
+    assert await _companions() == ["body_text", "subject"]
+    assert org.started == [None]  # every table's refresh, in the background
+    async with org.db.acquire() as conn:
+        table_id = await tag_repo.resolve_table_id(conn, "mail", "default", "messages")
+    assert table_id is not None
+    _governed(monkeypatch, org, table_id)
+    _embedding(monkeypatch)
+    by_word = {"question": "parcel", "k": 2, "domains": "", "tables": ""}
+    monkeypatch.setitem(MEANING, "parcel", QUESTION_VECTOR)
+    found = await text_runtime.search_text_command(by_word, appmod.state, "agent")
+    assert [(r["column"], r["snippet"]) for r in found if r["not_searched"] is None] == [
+        ("subject", LATE[0])
+    ]
+
+    counts = await text_runtime.refresh_all(appmod.state)
+    assert (counts["columns"], counts["keyless"], counts["embedded"]) == (2, 0, 4)
+    arguments = {"question": QUESTION, "k": 2, "domains": "", "tables": ""}
+    found = await text_runtime.search_text_command(arguments, appmod.state, "agent")
+    assert {(r["column"], r["snippet"]) for r in found} == {
+        ("body_text", LATE[1]),
+        ("subject", LATE[0]),
+    }
