@@ -24,6 +24,7 @@ from typing import Any
 import pytest
 
 from provisa.api import rebuild_trace
+from provisa.audit.context import audit_identity_scope
 from provisa.core import model_epochs
 from provisa.core.request_context import (
     reset_current_env,
@@ -166,7 +167,7 @@ async def _refused(state, place: tuple[str, str | None]) -> set[str]:
     from tests.sql_text import entry_statement
 
     refused = set()
-    with _bound(place):
+    with _bound(place), audit_identity_scope("dana@x", "http"):
         for table in _TABLES:
             try:
                 await _pipeline._govern_and_route_compiled(

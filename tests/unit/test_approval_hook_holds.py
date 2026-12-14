@@ -28,6 +28,7 @@ from sqlglot import exp
 from provisa.audit.context import audit_identity_scope
 from provisa.auth.approval_hook import ApprovalHookConfig, ApprovalResponse
 from provisa.compiler.directives import NO_CACHE_HINT
+from provisa.core.view_builds import view_build_id
 from tests.unit.asked_as import _a_person_asks  # noqa: F401
 from tests.sql_text import apply_governance, entry_statement, statement_tree
 from tests.unit.test_cache_before_route import _CACHED, _OPT_IN, _PLAIN, pipe  # noqa: F401
@@ -334,7 +335,7 @@ def viewed(two, monkeypatch):
             stored_table=lambda: stored,
         )
         state.mv_registry = SimpleNamespace(
-            get=lambda i: mv if i == "view-v" and kind != "plain" else None,
+            get=lambda i: mv if i == view_build_id("sales", "v") and kind != "plain" else None,
             get_fresh=lambda *_a, **_k: [],
             all=lambda: [],
         )
