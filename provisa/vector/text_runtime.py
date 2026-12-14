@@ -39,7 +39,9 @@ from __future__ import annotations
 import functools
 import logging
 import threading
-from collections.abc import Sequence
+import time
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
@@ -695,6 +697,7 @@ async def searchable(  # REQ-2282
                     column_sql=_quoted(column),
                     key_sql=tuple(_quoted(s) for s in key_sql if s is not None),
                     state="faked" if state_of == "faked" else "plain",
+                    source=None if target.sections else target.source_id,
                     link=_link_ref(ctx, metas, target.domain_id),
                 ),
             )
@@ -713,6 +716,81 @@ def caller_read(state: Any, role: str) -> Any:
     return read
 
 
+@dataclass(frozen=True)
+class _Search:
+    """One question as ``role`` asks it: the columns it is searched in, those not searched with
+    why, the hits asked for and the vector model set, None for none."""
+
+    state: Any
+    role: str
+    question: str
+    k: int
+    columns: list["SearchColumn"]
+    skipped: list["NotSearched"]
+    model: Any
+
+    async def inputs(self, seconds: float) -> dict[str, Any]:
+        """What ``text_search`` searches with, the question embedded within ``seconds``. With no
+        vector model set the question has no vector, and every column is searched by keyword
+        alone (REQ-2282, A SEARCH PAGE)."""
+        import asyncio
+
+        from provisa.vector.providers import get_provider
+        from provisa.vector.text_search import SearchFailed
+
+        if self.model is None:
+            # ``faked`` is search()'s keyword-only reading of a column: no vector of it is read,
+            # and its hits say they were ranked by keyword.
+            columns = [replace(c, state="faked") for c in self.columns]
+            model_id, vector = "", []
+        else:
+            columns, model_id = self.columns, self.model.id
+            provider = get_provider(self.model.provider)
+            try:
+                async with asyncio.timeout(seconds):
+                    (vector,) = await provider.embed([self.question], self.model)
+            except TimeoutError as exc:
+                raise SearchFailed(
+                    "the embedding service did not answer within the search's time limit"
+                ) from exc
+        return {
+            "question": self.question,
+            "columns": columns,
+            "k": self.k,
+            "store": companion_store(self.state),
+            "model_id": model_id,
+            "question_vector": vector,
+            "read": caller_read(self.state, self.role),
+        }
+
+
+async def _asked(
+    state: Any,
+    role: str,
+    question: str,
+    *,
+    domains: frozenset[str] | None,
+    tables: frozenset[str] | None,
+    k: int,
+) -> _Search:
+    from provisa.api.mcp.tools import enabled_embedding_model
+
+    if not question or not question.strip():
+        raise ValueError("search_text needs a question")
+    if k <= 0:
+        raise ValueError("k must be a positive integer")
+    columns, skipped = await searchable(state, role, domains=domains, tables=tables)
+    return _Search(
+        state,
+        role,
+        question.strip(),
+        k,
+        [c.column for c in columns],
+        skipped,
+        await enabled_embedding_model(state),
+    )
+
+
 async def search_as(  # REQ-2282
     state: Any,
     role: str,
@@ -724,37 +802,17 @@ async def search_as(  # REQ-2282
 ) -> dict:
     """``question`` searched over every ``natural_language`` column ``role`` reads (only those
     of ``domains`` and ``tables`` when given, :func:`searchable`), by meaning and by keyword; the
-    ``k`` best hits and the columns not searched (:func:`provisa.vector.text_search.search`).
-    With no vector model set the question has no vector, and every column is searched by keyword
-    alone (REQ-2282, A SEARCH PAGE)."""
-    from provisa.api.mcp.tools import enabled_embedding_model
-    from provisa.vector.providers import get_provider
-    from provisa.vector.text_search import search
+    ``k`` best hits and the columns not searched (:func:`provisa.vector.text_search.search`),
+    within the operator's time limit (``text_search.answer_seconds``), the question's embedding
+    included."""
+    from provisa.vector.text_search import answer_seconds, search
 
-    if not question or not question.strip():
-        raise ValueError("search_text needs a question")
-    if k <= 0:
-        raise ValueError("k must be a positive integer")
-    columns, skipped = await searchable(state, role, domains=domains, tables=tables)
-    model = await enabled_embedding_model(state)
-    if model is None:
-        # ``faked`` is search()'s keyword-only reading of a column: no vector of it is read, and
-        # its hits say they were ranked by keyword.
-        read_columns = [replace(c.column, state="faked") for c in columns]
-        model_id, question_vector = "", []
-    else:
-        read_columns = [c.column for c in columns]
-        (question_vector,) = await get_provider(model.provider).embed([question.strip()], model)
-        model_id = model.id
+    asked = await _asked(state, role, question, domains=domains, tables=tables, k=k)
+    seconds = answer_seconds()
+    began = time.monotonic()
+    inputs = await asked.inputs(seconds)
     return await search(
-        question.strip(),
-        read_columns,
-        skipped,
-        k,
-        store=companion_store(state),
-        model_id=model_id,
-        question_vector=question_vector,
-        read=caller_read(state, role),
+        **inputs, not_searched=asked.skipped, seconds=seconds - (time.monotonic() - began)
     )
 
 
@@ -883,3 +941,71 @@ async def search_text_command(args: dict, state: Any, role_id: str) -> list[dict
         k=int(args["k"]),
     )
     return as_rows(found)
+
+
+#: The command a text search is, whichever way it answers.
+SEARCH_TEXT = "provisa.search_text"
+
+
+async def search_text_stream(  # REQ-2282
+    state: Any, role_id: str, given: dict
+) -> AsyncGenerator[dict, None]:
+    """The call ``provisa.search_text(given...)`` answered source by source: the same command, with
+    the same admission, record and rows (:data:`ROW_COLUMNS`) as a SQL call of it, and the same
+    hits. A message as it is known:
+
+    * ``start``: the ``sources`` searched (a source's id; None: the reference library) and the
+      ``rows`` of the columns not searched;
+    * ``source``, once for each, in the order they finish: the ``source``, its ``rows`` (its best
+      hits, then its columns not searched) and the sources ``remaining``;
+    * ``done``, the last.
+
+    It runs until every source has finished or its request's time is nearly up, and then names what
+    had not; closing it stops the statements still running. Refused before the first message where
+    the call would be."""
+    from provisa.api.data.action_exec import admitted_call, answered_rows
+    from provisa.core import request_deadline
+    from provisa.vector.text_search import ANSWER_SHARE, stream
+
+    command, args = await admitted_call(SEARCH_TEXT, given, state, role_id)
+
+    async def rows(found: dict) -> list[dict]:
+        return await answered_rows(as_rows({"hits": [], **found}), command, role_id, state)
+
+    asked = await _asked(
+        state,
+        role_id,
+        str(args["question"]),
+        domains=names_list(args["domains"]),
+        tables=names_list(args["tables"]),
+        k=int(args["k"]),
+    )
+    remaining = list(dict.fromkeys(c.source for c in asked.columns))
+    yield {
+        "type": "start",
+        "sources": list(remaining),
+        "rows": await rows({"not_searched": [n.as_dict() for n in asked.skipped]}),
+    }
+
+    def seconds() -> float:
+        left = request_deadline.remaining()
+        assert left is not None  # the route is a transport of its own: its request has a timeout
+        return left * (1 - ANSWER_SHARE)
+
+    if remaining:
+        inputs = await asked.inputs(seconds())
+        async with aclosing(stream(**inputs, seconds=seconds())) as sources:
+            async for found in sources:
+                remaining.remove(found.source)
+                yield {
+                    "type": "source",
+                    "source": found.source,
+                    "rows": await rows(
+                        {
+                            "hits": found.hits,
+                            "not_searched": [n.as_dict() for n in found.not_searched],
+                        }
+                    ),
+                    "remaining": list(remaining),
+                }
+    yield {"type": "done"}

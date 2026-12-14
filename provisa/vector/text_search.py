@@ -28,9 +28,16 @@ every row was tried. A vector index ranks first and filters after, so its answer
 rows than were asked for: only the first ranking may be read from one, and nothing is concluded
 from how many rows it gave. The later ones are exact.
 
-The columns are searched at once, up to COLUMNS_AT_ONCE of them. A column the caller reads masked is not ranked by meaning (its vectors are of the real
-text); a faked one is searched by keyword over the fake values it reads; one read masked takes no
-condition, so it is listed as not searched, as is a table with no key to read rows back by.
+The columns are searched at once, by source (:mod:`provisa.vector.by_source`): each source's hits
+are ready as soon as it has finished (:func:`stream`), and :func:`search` is their one ranked answer
+within the operator's time limit. A column whose database fails or has not answered in time is listed
+as not searched with the reason in fixed words, its error in the server's log; the search fails only
+when no column was searched. A column whose read is refused under the caller's rights is left out of
+the answer and never named.
+
+A column the caller reads masked is not ranked by meaning (its vectors are of the real text); a
+faked one is searched by keyword over the fake values it reads; one read masked takes no condition,
+so it is listed as not searched, as is a table with no key to read rows back by.
 
 The entity mentions of a hit are the rows of its domain's link table recorded for that text, read
 as the caller: a caller who cannot read the link table sees none.
@@ -41,15 +48,20 @@ as the caller: a caller who cannot read the link table sees none.
 from __future__ import annotations
 
 import asyncio
+import functools
 import heapq
+import logging
 import math
 import re
-from collections.abc import Awaitable, Callable, Coroutine, Iterable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Iterable, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from sqlglot import exp
 
+from provisa.compiler.complexity import ComplexityLimitExceeded
+from provisa.core import request_deadline
 from provisa.entities.sql_tree import (
     and_all,
     cast,
@@ -62,16 +74,20 @@ from provisa.entities.sql_tree import (
     paren,
     select,
 )
+from provisa.vector.by_source import Piece, SourceAnswer, as_sources_finish
 from provisa.vector.similarity import distance_to
 from provisa.vector.text_embedding import Companion, Store, key_values, row_key
+
+log = logging.getLogger(__name__)
 
 #: How a hit's score weighs meaning and keyword where both are searched.
 MEANING_WEIGHT = 0.7
 KEYWORD_WEIGHT = 0.3
 #: Candidates per column, each way, for every hit asked for.
 CANDIDATES_PER_HIT = 5
-#: Columns searched at a time.
-COLUMNS_AT_ONCE = 8
+#: The share of its request's remaining time a search leaves for what follows it: ranking,
+#: governing and sending what was found.
+ANSWER_SHARE = 0.1
 #: Row keys one read as the caller, or one ranking of the rows a caller reads, names.
 KEYS_PER_READ = 1_000
 #: The pages of KEYS_PER_READ rows a caller may read and still have exactly its own rows ranked.
@@ -85,6 +101,11 @@ NO_DISTANCE = 2
 SNIPPET_CHARS = 240
 #: The shortest word a keyword search looks for.
 MIN_WORD = 3
+
+#: Why a column whose read did not answer is listed as not searched. Fixed words: a database's own
+#: message may name what the caller does not read, and goes to the server's log.
+FAILED = "its database answered with an error"
+TOO_SLOW = "its database did not answer within the search's time limit"
 
 #: Runs a statement as the caller through the governed pipeline, which reads it where a client's
 #: statement enters (REQ-913: the client statement); the statements built here are trees, written
@@ -112,7 +133,8 @@ class LinkRef:
 class SearchColumn:
     """One ``natural_language`` column the caller reads: its companion, the names it is shown by
     (domain, table, column), the caller's table, column and key columns as nodes (REQ-913), how
-    the caller reads the text, and the domain's link table where the caller reads it."""
+    the caller reads the text, its table's source (None for a library sections table: the library
+    is one source), and the domain's link table where the caller reads it."""
 
     companion: Companion
     domain: str
@@ -122,6 +144,7 @@ class SearchColumn:
     column_sql: exp.Column
     key_sql: tuple[exp.Column, ...]
     state: ReadState
+    source: str | None
     link: LinkRef | None = None
 
 
@@ -139,6 +162,19 @@ class NotSearched:
             "column": self.column,
             "reason": self.reason,
         }
+
+
+@dataclass(frozen=True)
+class SourceFound:
+    """What one source answered: its best hits in order, and its columns not searched."""
+
+    source: str | None
+    hits: list[dict]
+    not_searched: list[NotSearched]
+
+
+class SearchFailed(RuntimeError):
+    """No column was searched: every database failed or was too slow."""
 
 
 @dataclass(frozen=True)
@@ -443,7 +479,6 @@ async def _column_hits(
                 "snippet": snippet(text, terms),
                 "score": round(score, 4),
                 "ranked_by": ["meaning", "keyword"] if by_meaning else ["keyword"],
-                "_score": score,
                 "_text": text,
                 "_col": col,
             }
@@ -492,6 +527,104 @@ async def _attach_mentions(hits: list[dict], read: ReadAsCaller) -> None:
             )
 
 
+def _rank(hit: dict) -> tuple:
+    """A hit's place in an answer, best first: by the score it is shown with, so whoever merges
+    the sources' hits by what they read ranks them as :func:`search` does."""
+    return (-hit["score"], hit["domain"], hit["table"], hit["column"], hit["row_key"])
+
+
+async def _column_best(
+    col: SearchColumn, question: _Question, store: Store, read: ReadAsCaller
+) -> list[dict]:
+    """The best hits of ``col``, with their mentions: none further down can be in an answer."""
+    hits = sorted(await _column_hits(col, question, store, read), key=_rank)[: question.k]
+    await _attach_mentions(hits, read)
+    for hit in hits:
+        del hit["_text"], hit["_col"]
+    return hits
+
+
+def _refused(failure: BaseException) -> bool:
+    """Whether a read was refused under the caller's rights: the column is then never named. A
+    statement too complex to run is a limit's refusal, not a right's."""
+    return isinstance(failure, PermissionError) and not isinstance(failure, ComplexityLimitExceeded)
+
+
+def _found(answer: SourceAnswer, columns: Sequence[SearchColumn], k: int) -> SourceFound:
+    """One source's answer: the best hits of its columns searched, and why each other was not."""
+    hits = sorted((h for found in answer.answered.values() for h in found), key=_rank)[:k]
+    reasons = dict.fromkeys(answer.unfinished, TOO_SLOW)
+    for at, failure in answer.failed.items():
+        col = columns[at]
+        if _refused(failure):
+            log.warning("text search: the caller's read of %s is refused: %s", col.table, failure)
+            continue
+        reasons[at] = TOO_SLOW if isinstance(failure, TimeoutError) else FAILED
+        log.warning(
+            "text search: %s.%s.%s of source %s was not searched",
+            col.domain,
+            col.table,
+            col.column,
+            col.source,
+            exc_info=failure,
+        )
+    return SourceFound(
+        answer.source,
+        hits,
+        [
+            NotSearched(columns[at].domain, columns[at].table, columns[at].column, reasons[at])
+            for at in sorted(reasons)
+        ],
+    )
+
+
+async def stream(  # REQ-2282
+    question: str,
+    columns: Sequence[SearchColumn],
+    k: int,
+    *,
+    store: Store,
+    model_id: str,
+    question_vector: Sequence[float],
+    read: ReadAsCaller,
+    seconds: float,
+) -> AsyncGenerator[SourceFound]:
+    """The ``k`` best hits for ``question`` of each source of ``columns``, as soon as that source
+    has finished; after ``seconds`` the sources not finished, with what they had found and their
+    other columns not searched. ``read`` runs a statement as the caller through the governed
+    pipeline, on any thread. Closing the generator stops the statements still running. Raises
+    :class:`SearchFailed` after the last source when no column was searched."""
+    asked = _Question(words(question), question_vector, model_id, k, k * CANDIDATES_PER_HIT)
+    pieces = [
+        Piece(col.source, functools.partial(_column_best, col, asked, store, read))
+        for col in columns
+    ]
+    searched = False
+    failure: BaseException | None = None
+    reasons: set[str] = set()
+    async with aclosing(as_sources_finish(pieces, seconds)) as answers:
+        async for answer in answers:
+            found = _found(answer, columns, k)
+            searched = searched or bool(answer.answered)
+            reasons.update(n.reason for n in found.not_searched)
+            failure = failure or next(iter(answer.failed.values()), None)
+            yield found
+    if reasons and not searched:
+        raise SearchFailed(
+            f"no database answered the search: {'; '.join(sorted(reasons))}"
+        ) from failure
+
+
+def answer_seconds() -> float:
+    """How long a search with one final answer may take: the operator's limit
+    (``search.text_time_limit``), or less where its request has less time left."""
+    from provisa.core import settings_registry
+
+    limit = float(settings_registry.value("search.text_time_limit"))
+    left = request_deadline.remaining()
+    return limit if left is None else min(limit, left * (1 - ANSWER_SHARE))
+
+
 async def search(  # REQ-2282
     question: str,
     columns: Sequence[SearchColumn],
@@ -502,20 +635,36 @@ async def search(  # REQ-2282
     model_id: str,
     question_vector: Sequence[float],
     read: ReadAsCaller,
+    seconds: float | None = None,
 ) -> dict:
     """The ``k`` best hits for ``question`` over ``columns``, with the columns not searched and
-    why. ``read`` runs a statement as the caller through the governed pipeline."""
-    asked = _Question(words(question), question_vector, model_id, k, k * CANDIDATES_PER_HIT)
-    at_once = asyncio.Semaphore(COLUMNS_AT_ONCE)
-
-    async def searched(col: SearchColumn) -> list[dict]:
-        async with at_once:
-            return await _column_hits(col, asked, store, read)
-
-    hits = [h for found in await _together(searched(col) for col in columns) for h in found]
-    hits.sort(key=lambda h: (-h["_score"], h["domain"], h["table"], h["column"], h["row_key"]))
-    top = hits[:k]
-    await _attach_mentions(top, read)
-    for h in top:
-        del h["_score"], h["_text"], h["_col"]
-    return {"hits": top, "not_searched": [n.as_dict() for n in not_searched]}
+    why: ``not_searched`` and those of :func:`stream`, which had ``seconds`` (None: the whole of
+    :func:`answer_seconds`) to finish."""
+    hits: list[dict] = []
+    skipped: list[NotSearched] = []
+    async with aclosing(
+        stream(
+            question,
+            columns,
+            k,
+            store=store,
+            model_id=model_id,
+            question_vector=question_vector,
+            read=read,
+            seconds=answer_seconds() if seconds is None else seconds,
+        )
+    ) as sources:
+        async for found in sources:
+            hits.extend(found.hits)
+            skipped.extend(found.not_searched)
+    return {
+        "hits": sorted(hits, key=_rank)[:k],
+        # The sources finish in any order; those they did not search are listed in one.
+        "not_searched": [
+            n.as_dict()
+            for n in [
+                *not_searched,
+                *sorted(skipped, key=lambda n: (n.domain, n.table, n.column)),
+            ]
+        ],
+    }

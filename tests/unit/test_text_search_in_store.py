@@ -66,10 +66,10 @@ class DuckStore:
         return exp.Table(db=exp.to_identifier(schema_name, quoted=True))
 
     async def run(self, statement: exp.Expr) -> None:
-        self.db.execute(transpile(statement, "duckdb", generated=False))
+        self.db.cursor().execute(transpile(statement, "duckdb", generated=False))
 
     async def read(self, statement: exp.Expr) -> list[tuple]:
-        rows = self.db.execute(transpile(statement, "duckdb", generated=False)).fetchall()
+        rows = self.db.cursor().execute(transpile(statement, "duckdb", generated=False)).fetchall()
         self.answered.append(rows)
         return rows
 
@@ -96,6 +96,7 @@ def _column(name: str = "notes", keys: tuple[str, ...] = ("id",)) -> SearchColum
         column_sql=exp.column("body", quoted=True),
         key_sql=tuple(exp.column(k, quoted=True) for k in keys),
         state="plain",
+        source="s",
     )
 
 
@@ -114,7 +115,7 @@ class Caller:
 
     async def read(self, sql: str) -> list[tuple]:
         self.sent.append(sql)
-        rows = self.db.execute(transpile(sql, "duckdb", generated=False)).fetchall()
+        rows = self.db.cursor().execute(transpile(sql, "duckdb", generated=False)).fetchall()
         return rows if self.row_limit is None else rows[: self.row_limit]
 
 
