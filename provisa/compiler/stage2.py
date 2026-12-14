@@ -3189,7 +3189,7 @@ def reduce_sources_for_routing(  # REQ-863, REQ-913
     tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     gov_ctx: GovernanceContext,
     ctx: CompilationContext,
-    inlined_table_names: set[str],
+    inlined_table_ids: set[int],
 ) -> set[str]:
     """Routing source set AFTER the post-governance optimization stage (REQ-863).
 
@@ -3199,30 +3199,15 @@ def reduce_sources_for_routing(  # REQ-863, REQ-913
     live source and routes DIRECT instead of federated.
 
     A source is dropped only when every one of its tables referenced by the query was inlined or
-    pruned; a source with any remaining live table stays. ``inlined_table_names`` are physical
-    optimizer-side names; the query may carry the same tables under semantic names, so identity is
-    reconciled through ``table_id`` (table_map keys both name forms to the same id). ``tree`` is
-    the governed statement, read, never changed.
+    pruned; a source with any remaining live table stays. ``inlined_table_ids`` are the registered
+    tables inlined, by id: two tables of the query may have one name, and the query carries a table
+    under its semantic name where the optimizer has its physical one. ``tree`` is the governed
+    statement, read, never changed.
     """
-    inlined_tids: set[int] = set()
-    unresolved: set[str] = set()
-    for nm in inlined_table_names:
-        tid = gov_ctx.table_map.get(nm) or gov_ctx.table_map.get(nm.split(".")[-1])
-        if tid is not None:
-            inlined_tids.add(tid)
-        else:
-            unresolved.add(nm.split(".")[-1])
-    # The optimizer names a table by its physical name; table_map keys semantic names only, so a
-    # table registered under a display alias (get_inventory shown as inventory) is matched by
-    # its physical name here.
-    for meta in ctx.tables.values():
-        if meta.table_name in unresolved or meta.original_table_name in unresolved:
-            inlined_tids.add(meta.table_id)
-
     live: set[str] = set()
     for tbl in physical_tables(tree):
         tid = _table_id_for_node(tbl, gov_ctx)
-        if tid is None or tid in inlined_tids:
+        if tid is None or tid in inlined_table_ids:
             continue
         for meta in ctx.tables.values():
             if meta.table_id == tid:

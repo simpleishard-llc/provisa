@@ -1286,7 +1286,7 @@ class TestMaterializeApiToEngineCache:
             column_names=["id"],
         )
         hot_mgr = SimpleNamespace(
-            entries_for=lambda table_ids: {"pets": entry} if PETS in table_ids else {},
+            entries_for=lambda table_ids: {PETS: entry} if PETS in table_ids else {},
             auto_threshold=500,
         )
         state = SimpleNamespace(

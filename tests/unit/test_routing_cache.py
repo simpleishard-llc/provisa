@@ -57,7 +57,7 @@ class _FakeHotManager:
         from provisa.cache.hot_tables import HotTableEntry
 
         return {
-            "orders": HotTableEntry(
+            table_id: HotTableEntry(
                 table_id=table_id,
                 table_name="orders",
                 catalog="cat",

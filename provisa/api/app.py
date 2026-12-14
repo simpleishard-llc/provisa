@@ -2196,6 +2196,7 @@ async def _load_and_build(
             state.tables,
             state.api_endpoints,
             state.api_sources,
+            state.source_catalogs,
         )
         if hot_mgr is not None:
             state.hot_manager = hot_mgr
