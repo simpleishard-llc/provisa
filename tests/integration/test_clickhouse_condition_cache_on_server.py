@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 3ed89fb3-65f6-44a4-96fd-34022fa08ac5
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -34,14 +35,15 @@ pytestmark = [pytest.mark.integration]
 
 _HOST = os.environ.get("CLICKHOUSE_HOST", "localhost")
 _USER = os.environ.get("CLICKHOUSE_USER", "default")
+_FUNCTIONS = ("gcd", "lcm")
 
 
-def _asked(value: int, style: BindStyle = TYPED_PARAMETERS) -> BoundStatement:
-    """array_replace's arrayMap in a filter: with 0 it keeps no row of ``quantified_t``, with 100
-    the two whose n is their id. The filters differ in the lambda's body alone."""
+def _asked(function: str, style: BindStyle = TYPED_PARAMETERS) -> BoundStatement:
+    """A filter with ``function``, gcd or lcm, of a computed value, which is written with a lambda
+    that holds it. The two differ in the lambda's body alone; of ``quantified_t`` gcd keeps no row
+    and lcm two."""
     return bound(
-        "SELECT id FROM quantified_t "
-        f"WHERE (array_replace(ARRAY[id], n, {value}))[1] > 50 ORDER BY id",
+        f"SELECT id FROM quantified_t WHERE {function}(n + id, id) > 5 ORDER BY id",
         style=style,
         dialect="clickhouse",
     )
@@ -70,11 +72,11 @@ def _engine_answers(service: str) -> dict[str, list[list[tuple]]]:
     at = f"{quote(_USER, safe='')}:{quote(_password(), safe='')}@{_HOST}"
     for scheme, port in ports.items():
         with closing(ClickHouseFederationRuntime.from_url(f"{scheme}://{at}:{port}")) as runtime:
-            answers[scheme] = [runtime.run_sync(_asked(value)).rows for value in (0, 100)]
+            answers[scheme] = [runtime.run_sync(_asked(function)).rows for function in _FUNCTIONS]
     return answers
 
 
-_RIGHT = [[], [(1,), (3,)]]
+_RIGHT = [[], [(3,), (4,)]]
 
 
 @pytest.mark.requires_clickhouse_26
@@ -98,8 +100,8 @@ async def test_a_source_tells_one_lambda_from_another():
     await driver.connect(_HOST, port, "default", _USER, _password())
     try:
         answers = [
-            list((await driver.execute(_asked(value, ClickHouseDriver.bind_style))).rows)
-            for value in (0, 100)
+            list((await driver.execute(_asked(function, ClickHouseDriver.bind_style))).rows)
+            for function in _FUNCTIONS
         ]
     finally:
         await driver.close()
@@ -112,10 +114,10 @@ def test_duckdb_reads_a_view_whose_filter_has_a_lambda():
     from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 
     port = int(os.environ["CLICKHOUSE_PORT"])
-    views = {value: f"replaced_by_{value}" for value in (0, 100)}
+    views = {function: f"of_{function}" for function in _FUNCTIONS}
     made = [
-        f"CREATE VIEW {view} AS {_asked(value).args(TYPED_PARAMETERS)[0]}"
-        for value, view in views.items()
+        f"CREATE VIEW {view} AS {_asked(function).args(TYPED_PARAMETERS)[0]}"
+        for function, view in views.items()
     ]
     _seed(port, *made)
     answers = []
