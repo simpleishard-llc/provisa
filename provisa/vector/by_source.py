@@ -131,8 +131,10 @@ class Room:
             return None
 
     def _admit(self) -> None:
-        while (start := self._next()) is not None:
-            start()
+        shield = request_deadline.shielded()
+        with shield.lock:
+            while (start := self._next()) is not None:
+                start()
 
 
 #: The one room of this server process.

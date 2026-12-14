@@ -20,7 +20,7 @@ another: what its rules hide, and what was deleted, is in the first and not in t
 
 from __future__ import annotations
 
-import asyncio
+import threading
 import json
 import math
 from types import SimpleNamespace
@@ -250,19 +250,20 @@ async def test_a_zero_vector_is_the_farthest():
 
 
 async def test_the_columns_are_searched_at_once():
-    """Neither column's read answers before the other's has begun."""
+    """Neither column's read answers before the other's has begun, though each blocks its thread
+    as a driver's read does."""
     store = await _notes(10)
     await _hold(store, _companion("memos"), {str(i): _vector(i) for i in range(10)})
     notes, memos = Caller(range(10)), Caller(range(10), name="memos")
     begun: set[str] = set()
-    both = asyncio.Event()
+    both = threading.Event()
 
     async def read(sql: str) -> list[tuple]:
         table = "memos" if '"memos"' in sql else "notes"
         begun.add(table)
         if len(begun) == 2:
             both.set()
-        await asyncio.wait_for(both.wait(), timeout=10)
+        assert both.wait(10)
         return await (memos if table == "memos" else notes).read(sql)
 
     hits = await _search(store, read, [_column(), _column("memos")], k=4)
@@ -274,12 +275,37 @@ async def test_the_columns_are_searched_at_once():
     ]
 
 
-async def test_one_columns_failure_is_the_searchs():
-    async def read(sql: str) -> list[tuple]:
-        raise PermissionError("not yours")
+async def test_one_columns_failure_names_it_and_every_columns_is_the_searchs():
+    """REQ-2282 (SEARCH STREAMS BY DATABASE): a source that fails never fails the search."""
+    store = await _notes(10)
+    await _hold(store, _companion("memos"), {str(i): _vector(i) for i in range(10)})
+    notes = Caller(range(10))
 
-    with pytest.raises(PermissionError, match="not yours"):
-        await _search(await _notes(10), read, [_column(), _column()])
+    async def read(sql: str) -> list[tuple]:
+        if '"memos"' in sql:
+            raise RuntimeError("the database's own words")
+        return await notes.read(sql)
+
+    async def searched(columns: list[SearchColumn]) -> dict:
+        return await search(
+            QUESTION,
+            columns,
+            [],
+            3,
+            store=store,
+            model_id="m",
+            question_vector=TOWARDS,
+            read=read,
+        )
+
+    found = await searched([_column(), _column("memos")])
+    assert _keys(found["hits"]) == ["0", "1", "2"]
+    assert found["not_searched"] == [
+        {"domain": "sales", "table": "memos", "column": "body", "reason": text_search.FAILED}
+    ]
+    with pytest.raises(text_search.SearchFailed) as failed:
+        await searched([_column("memos")])
+    assert "own words" not in str(failed.value)
 
 
 # -- each store's form -------------------------------------------------------------------------

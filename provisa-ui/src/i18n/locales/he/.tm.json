@@ -9056,6 +9056,8 @@
   "he/settings.json::settings.sources.download_roots.label": "Directories source files may be downloaded from",
   "he/settings.json::settings.sources.max_upload_bytes.help": "The largest file a SQLite, DuckDB, CSV or Parquet source may be given by upload from the source form; a larger one is refused, naming this limit. A larger file is better read where it is, from an object store.",
   "he/settings.json::settings.sources.max_upload_bytes.label": "Largest uploaded file",
+  "he/settings.json::settings.search.text_time_limit.help": "How long a text search over SQL or MCP may take to give its one ranked answer. A database that has not answered by then is named as not searched. The Search page shows each database's results as it finishes and does not use this limit.",
+  "he/settings.json::settings.search.text_time_limit.label": "Text search time limit",
   "he/settings.json::settings.sparql.query_timeout.help": "How long one SPARQL query may run before it is given up: a preview, a Wikidata class lookup, and each replica load of a SPARQL table. A public endpoint may stop a query sooner by its own limit (Wikidata's is 60 seconds).",
   "he/settings.json::settings.sparql.query_timeout.label": "SPARQL query timeout",
   "he/settings.json::settings.subscriptions.max_sinks_per_principal.help": "How many Kafka sinks one person may have running at once. A request to start another is refused until one of theirs stops.",
