@@ -6,7 +6,7 @@
 
 // REQ-2259: the Context group's Metrics, Tags and Classification pages are read-only views of the
 // components that edit them; editing stays in Data and Admin. Each is reached from the group's
-// subnav, shows its content, and offers no control that writes.
+// list, shows its content, and offers no control that writes.
 
 import { test, expect } from "./coverage";
 
@@ -21,7 +21,7 @@ test("Context Tags lists each tag with where it is applied and what depends on i
 
   await page.goto("/");
   await page.getByTestId("nav-group-context").click();
-  await page.locator(".subnav").getByRole("link", { name: "Tags", exact: true }).click();
+  await page.locator(".section-nav").getByRole("link", { name: "Tags", exact: true }).click();
   await expect(page).toHaveURL(/\/context\/tags$/);
   // REQ-2277: the scope is a tab, named in the URL.
   await page.getByTestId("tags-scope-column").click();

@@ -881,7 +881,7 @@ export function TourProvider({ children }: { children: ReactNode }) {
           }
         }
         // Gate on the destination page's own content, not just `step.element` — that selector
-        // is sometimes a persistent-shell anchor (navbar/subnav) that exists before the page has
+        // is sometimes a persistent-shell anchor (navbar/section list) that exists before the page has
         // finished loading its data, which would otherwise show the popover over a page still
         // stuck on its own "Loading…" state.
         if (step.readySelector) {
@@ -1141,7 +1141,7 @@ export function TourProvider({ children }: { children: ReactNode }) {
   //
   // The tour hops between surfaces faster than a step's own destination can pay its first-visit
   // route-chunk fetch/parse, so a step can end up highlighting a persistent-shell element (navbar/
-  // subnav) while the destination page is still compiling underneath — the popover shows over a
+  // section list) while the destination page is still compiling underneath — the popover shows over a
   // page stuck on its own "Loading…" state. Awaiting every page chunk before the first step removes
   // that source of the race; the in-flight guard (`driverRef.current` set immediately) still blocks
   // a double-start from a second click during the wait.

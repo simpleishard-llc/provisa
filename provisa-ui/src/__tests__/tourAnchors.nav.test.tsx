@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 // Tour anchors (test-utils/tourAnchor): the steps that point at the navigation, which the app's
-// shell paints on every page (NavBar), found there on the page each step runs on for a viewer
+// shell paints on every page (NavBar, SectionNav), found there on the page each step runs on for a viewer
 // holding the step's right.
 
 import { describe, it, expect, vi } from "vitest";
@@ -55,14 +55,12 @@ vi.mock("../tour/useTour", () => ({
     available: true,
   }),
 }));
-vi.mock("../context/subnavExtraSlot", () => ({
-  useSubnavExtraSlot: () => ({ setNode: vi.fn() }),
-}));
 vi.mock("../components/OrgSwitcher", () => ({ OrgSwitcher: () => null }));
 vi.mock("../components/EnvSwitcher", () => ({ EnvSwitcher: () => null }));
 vi.mock("../components/RoleSelector", () => ({ RoleSelector: () => null }));
 
 import { NavBar } from "../components/NavBar";
+import { SectionNav } from "../components/SectionNav";
 
 describe("tour steps that point at the navigation", () => {
   for (const key of [
@@ -87,7 +85,13 @@ describe("tour steps that point at the navigation", () => {
   ]) {
     it(`finds ${key}'s anchor on its route`, async () => {
       const step = tourStep(key);
-      render(<NavBar />, { initialEntries: [stepRoute(key)] });
+      render(
+        <>
+          <NavBar />
+          <SectionNav />
+        </>,
+        { initialEntries: [stepRoute(key)] },
+      );
       expect(document.querySelector(step.element)).toBeInTheDocument();
     });
   }

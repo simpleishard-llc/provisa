@@ -20,7 +20,6 @@ const auth = vi.hoisted(() => ({
   actingRoles: "steward",
   capabilities: ["query_development", "table_registration"] as string[],
 }));
-const slot = vi.hoisted(() => ({ node: null as HTMLElement | null }));
 
 vi.mock("../../context/AuthContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../context/AuthContext")>()),
@@ -28,9 +27,6 @@ vi.mock("../../context/AuthContext", async (importOriginal) => ({
 }));
 vi.mock("../../context/DomainFilterContext", () => ({
   useDomainFilter: () => ({ domains: ["sales"], checkedDomains: new Set<string>() }),
-}));
-vi.mock("../../context/subnavExtraSlot", () => ({
-  useSubnavExtraSlot: () => ({ node: slot.node }),
 }));
 vi.mock("../../hooks/useAdminQueries", () => ({
   useTables: (opts?: unknown) => {
@@ -68,8 +64,6 @@ describe("Explore's schema ERD and Show withdrawn", () => {
   beforeEach(() => {
     asked.tables = [];
     asked.relationships = [];
-    slot.node = document.createElement("div");
-    document.body.appendChild(slot.node);
     vi.stubGlobal(
       "fetch",
       vi.fn(() => new Promise(() => {})),
@@ -79,7 +73,6 @@ describe("Explore's schema ERD and Show withdrawn", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
-    slot.node?.remove();
   });
 
   it("offers it to a holder of table registration, off, and on reads the withdrawn", () => {

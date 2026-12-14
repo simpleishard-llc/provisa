@@ -93,7 +93,7 @@ const SUGGESTION_KEYS = ["name", "page", "sources", "inflation", "profile", "fak
  *
  * Docked, not an overlay (REQ-1803): rendered as a flex sibling of `<main>` inside `.app-body`,
  * so opening it SHRINKS the main content's flex-basis rather than covering it — the same layout
- * relationship `.admin-rail` already has with `<main>`. `App.tsx` places `<ChatPanel />` after
+ * relationship `.section-nav` already has with `<main>`. `App.tsx` places `<ChatPanel />` after
  * `<main>` in that row; this component owns only its own width and contents, not the row layout.
  *
  * Kept deliberately minimal: no persisted history, no input recall, no Claude Desktop panel —
