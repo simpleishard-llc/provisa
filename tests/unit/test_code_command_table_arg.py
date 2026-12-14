@@ -198,7 +198,7 @@ def _registered(monkeypatch, tag: str, answer) -> tuple[_Worker, dict]:
         command=SimpleNamespace(table_reads="pgwire"),
     )
 
-    versions = object()
+    versions = SimpleNamespace(refuse_moved=lambda _sources: None)
 
     async def _prepare(_state, _source_id, _function, of):
         assert of is versions  # REQ-1914: the calling model's
