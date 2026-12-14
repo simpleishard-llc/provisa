@@ -7924,6 +7924,7 @@
   "nl/serverErrors.json::serverErrors.data.signal_not_declared": "No table of source '{{source}}' is on the signal change signal, so a signal refreshes nothing.",
   "nl/serverErrors.json::serverErrors.data.signal_source_not_found": "Source '{{source}}' not found.",
   "nl/serverErrors.json::serverErrors.data.signal_table_not_found": "Source '{{source}}' has no registered table '{{table}}'.",
+  "nl/serverErrors.json::serverErrors.data.source_being_rebuilt": "Source '{{source}}' has changed and the model is being rebuilt with it: try again in a moment",
   "nl/serverErrors.json::serverErrors.data.source_starting": "The source {{source}} is still starting. Try again in a moment.",
   "nl/serverErrors.json::serverErrors.data.source_unavailable": "The source {{source}} could not answer. Try again shortly.",
   "nl/serverErrors.json::serverErrors.data.source_unbound": "Source '{{source}}' has no connection in environment '{{env}}': bind it, or re-copy it from the parent",

@@ -23,6 +23,12 @@ impl PyStyle {
         style(name).map(Self)
     }
 
+    /// The name of every style the binder has.
+    #[staticmethod]
+    fn names() -> Vec<&'static str> {
+        Style::ALL.iter().map(|(_, n)| *n).collect()
+    }
+
     #[getter]
     fn name(&self) -> &'static str {
         Style::ALL

@@ -28,6 +28,7 @@ from httpx import ASGITransport, AsyncClient
 
 from provisa.api.rest import nl_router
 from provisa.nl import executor
+from tests.helpers import stand_in_plan
 
 pytestmark = pytest.mark.asyncio
 
@@ -240,7 +241,7 @@ async def test_a_money_column_is_a_number_in_an_nl_cypher_answer(monkeypatch):  
     result = QueryResult(
         rows=[(1, Decimal("12.34"), Decimal("5.60"))], column_names=["id", "price", "total"]
     )
-    _stub_cypher(monkeypatch, SimpleNamespace(result_shape=_shape), result)
+    _stub_cypher(monkeypatch, stand_in_plan(result_shape=_shape), result)
     out = await executor.execute(
         "MATCH (o:Order) RETURN o.id AS id, o.price AS price, o.total AS total",
         "cypher",
@@ -260,7 +261,7 @@ async def test_a_money_column_the_engine_types_money_is_a_number_in_nl_cypher(mo
     from provisa.api.json_response import dumps
 
     result = QueryResult(rows=[(Decimal("12.34"),)], column_names=["price"], column_types=["money"])
-    _stub_cypher(monkeypatch, SimpleNamespace(result_shape=None), result)
+    _stub_cypher(monkeypatch, stand_in_plan(result_shape=None), result)
     out = await executor.execute(
         "MATCH (o:Order) RETURN o.price AS price",
         "cypher",
@@ -288,7 +289,7 @@ async def test_a_money_property_of_a_returned_node_is_a_number_in_nl_cypher(monk
         "properties": {"price": Decimal("12.34"), "total": Decimal("5.60"), "name": "a"},
     }
     result = QueryResult(rows=[(node,)], column_names=["o"])
-    _stub_cypher(monkeypatch, SimpleNamespace(result_shape=None), result)
+    _stub_cypher(monkeypatch, stand_in_plan(result_shape=None), result)
     nm = SimpleNamespace(
         label="Order",
         table_id=7,
@@ -336,7 +337,7 @@ async def test_a_money_attribute_of_a_returned_relationship_is_a_number_in_nl_cy
         "junctionTable": "placements",
     }
     result = QueryResult(rows=[(edge,)], column_names=["r"])
-    _stub_cypher(monkeypatch, SimpleNamespace(result_shape=None), result)
+    _stub_cypher(monkeypatch, stand_in_plan(result_shape=None), result)
     rm = SimpleNamespace(
         via=SimpleNamespace(table_name="placements", number_attributes=frozenset({"fee"}))
     )

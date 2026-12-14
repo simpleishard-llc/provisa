@@ -23,6 +23,7 @@ import pytest
 
 from tests.unit.test_cache_before_route import pipe  # noqa: F401  (the shared pipeline fixture)
 from tests.unit.test_cypher_cache_before_route import graph  # noqa: F401
+from tests.helpers import stand_in_plan
 
 
 @pytest.fixture
@@ -160,7 +161,7 @@ async def test_what_the_engine_refuses_is_said_as_the_engines(monkeypatch):
             classify_error=lambda exc: "query", refusal_of=lambda exc: None
         )
     )
-    plan = SimpleNamespace(physical_sql="SELECT 1", exec_sql=None)
+    plan = stand_in_plan(physical_sql="SELECT 1", exec_sql=None)
     response = await cypher_router._run_plan(plan, state)
     body = json.loads(bytes(response.body))
     assert response.status_code == 400
