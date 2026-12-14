@@ -32,6 +32,7 @@ from provisa.pgwire.pg_passthrough import PassthroughError
 class _SqlAlchemyBackend:
     """NativeEngineBackend's passthrough entry points, over one SQLAlchemy runtime."""
 
+    attaches_shared = NativeEngineBackend.attaches_shared
     refresh_live_relations = NativeEngineBackend.refresh_live_relations
     borrow_raw_pg_connection = NativeEngineBackend.borrow_raw_pg_connection
     _passthrough_runtime = NativeEngineBackend._passthrough_runtime

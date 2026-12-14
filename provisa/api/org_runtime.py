@@ -68,7 +68,7 @@ if TYPE_CHECKING:
     from provisa.kafka.window import KafkaTableConfig
     from provisa.compiler.names_table import NamesTable
     from provisa.compiler.sql_gen import CompilationContext
-    from provisa.core.database import Database
+    from provisa.core.database import Connection, Database
 
 log = logging.getLogger(__name__)
 
@@ -904,7 +904,12 @@ async def count_source_moves(state: Any, db: "Database", *known: str) -> None:
     force comes after. ``known``: the sources it removed, or is about to connect before they are
     stored."""
     async with db.acquire() as conn:
-        versions = await source_version.read_on(conn, known)
+        await count_source_moves_on(conn, state, *known)
+
+
+async def count_source_moves_on(conn: "Connection", state: Any, *known: str) -> None:
+    """:func:`count_source_moves` on ``conn``, for a caller that stored the change there."""
+    versions = await source_version.read_on(conn, known)
     state._active_runtime().raise_source_versions(versions)
 
 

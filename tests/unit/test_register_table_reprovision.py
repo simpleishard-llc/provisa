@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -70,6 +71,7 @@ async def test_the_source_is_provisioned_with_its_password_resolved_in_the_org_v
         ),
         source_catalogs={"src": "src_catalog"},
     )
+    monkeypatch.setattr("provisa.api.org_runtime.count_source_moves", AsyncMock())
     await reprovision_source_after_registration(object(), state, "src")
     assert registered == [("src", "s3cret", "src_catalog")]
 

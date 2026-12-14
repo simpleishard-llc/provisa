@@ -14,6 +14,7 @@ engine; a files or Splunk source, which has such a server too, is not written.""
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 import sqlglot
@@ -168,7 +169,9 @@ def _no_real_connection(monkeypatch):
 
 
 def _state(source_type: str = "salesforce") -> SimpleNamespace:
-    return SimpleNamespace(source_types={"sf-sales": source_type}, source_pools=_Pools())
+    return SimpleNamespace(
+        source_types={"sf-sales": source_type}, source_pools=_Pools(), model_db=None
+    )
 
 
 @pytest.fixture
@@ -179,6 +182,7 @@ def registered(monkeypatch):
         return _salesforce() if source_id == "sf-sales" else None
 
     monkeypatch.setattr(schema_query, "_source_for_introspection", _source)
+    monkeypatch.setattr("provisa.api.org_runtime.count_source_moves", AsyncMock())
 
 
 @_aio

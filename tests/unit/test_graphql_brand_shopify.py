@@ -20,6 +20,7 @@ import io
 import json
 from contextlib import asynccontextmanager, contextmanager
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -289,6 +290,7 @@ def plane(monkeypatch):
     state = SimpleNamespace(
         model_db=SimpleNamespace(acquire=acquire), graphql_remote_sources={}, multitenancy=False
     )
+    monkeypatch.setattr("provisa.api.admin.graphql_remote_router.count_source_moves", AsyncMock())
     monkeypatch.setattr(app, "state", state)
     monkeypatch.setattr(app, "_rebuild_schemas", no_rebuild)
     monkeypatch.setattr(source_repo, "owned_if_reconnected", as_given)

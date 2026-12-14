@@ -38,6 +38,8 @@ from tests.unit.pgwire.test_pg_passthrough import (
 class _Backend:
     """An engine backend double: lends whatever ``borrow`` returns, recording who asked."""
 
+    attaches_shared = True  # as PgBackend
+
     def __init__(self, borrow) -> None:
         self._borrow = borrow
         self.asked: list[object] = []

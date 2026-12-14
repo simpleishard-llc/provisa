@@ -26,6 +26,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -2047,6 +2048,7 @@ async def test_registering_a_table_marks_its_source_in_use(monkeypatch):
             register_source=lambda model, password, catalog_name: registered.append(model.id)
         ),
     )
+    monkeypatch.setattr("provisa.api.org_runtime.count_source_moves", AsyncMock())
     await ops.reprovision_source_after_registration(None, state, "test-askamerica")
     assert used == ["test-askamerica"] and registered == ["test-askamerica"]
 

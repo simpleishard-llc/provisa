@@ -18,6 +18,7 @@ import json
 import pytest
 
 from provisa.api.admin import _servicenow_companion as companion
+from provisa.api.org_runtime import OrgRuntime
 from provisa.core.models import Source, SourceType
 from provisa.core.repositories import source as source_repo
 from provisa.openapi.servicenow import MAPPING_KEY
@@ -33,6 +34,8 @@ def model_db(control_plane, monkeypatch):
 
     monkeypatch.setattr(companion, "_forget_spec", lambda cid: None)
     monkeypatch.setattr(state, "source_types", {})
+    runtime = OrgRuntime(org_id="default")
+    monkeypatch.setattr(state, "_active_runtime", lambda: runtime)
     # A deployment of one organization: what the API layer says at import (provisa.api.app),
     # which this module does not import. Saving a source asks it (sandbox_egress.pinned_source).
     monkeypatch.setattr(secrets_providers, "_many_organisations", lambda: False)

@@ -254,6 +254,7 @@ class _Backend:
     """A DuckDB-dialect backend whose every terminal says it was reached."""
 
     dialect = "duckdb"
+    attaches_shared = True
 
     def __init__(self) -> None:
         self.ran: list[str] = []

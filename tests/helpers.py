@@ -117,6 +117,10 @@ class RendersTrees:
 
         return written(tree, self.dialect)
 
+    async def refuse_stored_moves(self, authorization) -> None:
+        """``EngineRuntime.refuse_stored_moves``: the stand-in shares its attaches with no worker."""
+        del authorization
+
     def authored(self, sql: str):
         """``EngineRuntime.authored``: the system author's statement in the engine's own SQL,
         read once as its tree."""
@@ -300,6 +304,7 @@ def engine_plan(sql: str, **fields: Any) -> _Plan:
         "route": Route.ENGINE,
         "physical_sql": sql,
         "physical_tree": sqlglot.parse_one(sql, read="postgres"),
+        "stamp": "a stand-in's stamp",
     }
     return stand_in_plan(**{**plan, **fields})
 

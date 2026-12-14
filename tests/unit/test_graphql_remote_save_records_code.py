@@ -34,6 +34,7 @@ from provisa.api.admin.graphql_remote_router import (
     register_graphql_remote_source,
 )
 from provisa.api.errors import ApiError
+from provisa.api.org_runtime import OrgRuntime
 from provisa.core.schema_org import sources
 
 URL = "http://remote.test:4000/graphql"
@@ -53,7 +54,9 @@ def org(control_plane, monkeypatch):
         return {"types": []}
 
     db = control_plane.org()
+    runtime = OrgRuntime(org_id="default")
     state = SimpleNamespace(
+        _active_runtime=lambda: runtime,
         model_db=db,
         admin_db=control_plane.platform,
         active_org_id="default",

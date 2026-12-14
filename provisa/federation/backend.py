@@ -129,7 +129,7 @@ class EngineBackend:
     #: REQ-1914: whether what the engine attaches is one for every worker (a coordinator's catalog,
     #: a server's foreign tables), so that the worker that changes a source moves it for them all.
     #: A governed statement is then refused a source whose stored connection has changed since its
-    #: model was read (``GovernedPlanAuth.refuse_stored``). Not so for an engine inside each worker.
+    #: model was read (``execution_auth.refuse_stored_moves``). Not so for one inside each worker.
     attaches_shared = True
 
     def __init__(self, engine: FederationEngine) -> None:
