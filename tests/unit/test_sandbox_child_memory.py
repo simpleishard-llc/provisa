@@ -10,7 +10,7 @@
 
 """REQ-2006 (amended 2026-11-30): a process per demo template and per visitor sandbox, ~40 on the
 sandbox VM, so what each one holds is the VM's budget (tests/integration/sandbox_rss.py): a
-supervised child builds no role surface its one org's requests do not ask for, and no API process
+demo template or sandbox builds no role surface its org's requests do not ask for, and no API process
 imports a client library at startup that only one rarely used call needs."""
 
 # Requirements: REQ-2006
@@ -28,9 +28,9 @@ from provisa.api import app as app_module
 from provisa.api import app_loaders, rebuild_trace
 
 
-def _warm_up_step() -> Any:
+def _warm_up_step(org_id: str) -> Any:
     steps = app_module._after_answer_steps(  # pyright: ignore[reportPrivateUsage]
-        runtime=cast("Any", SimpleNamespace(role_build_inputs=None)),
+        runtime=cast("Any", SimpleNamespace(org_id=org_id, role_build_inputs=None)),
         env="prod",
         announce=False,
         checked={},
@@ -54,14 +54,21 @@ def warmed(monkeypatch) -> list[object]:
 async def test_a_supervised_childs_build_warms_no_role(monkeypatch, warmed):
     monkeypatch.setenv("PROVISA_SANDBOX_TIER", "true")
     monkeypatch.setenv("PROVISA_SANDBOX_ORG", "sbxtplweblogs")
-    await _warm_up_step()()
+    await _warm_up_step("sbxtplweblogs")()
     assert warmed == []
 
 
-async def test_a_process_serving_every_org_of_its_tier_warms_every_role(monkeypatch, warmed):
+async def test_a_process_serving_every_org_of_its_tier_warms_its_own_orgs_roles_only(
+    monkeypatch, warmed
+):
+    """One process of every demo's template and sandbox held every role's surface of each: the demo
+    image's check grew past its machine's memory (Docker Image run 49225080847)."""
     monkeypatch.setenv("PROVISA_SANDBOX_TIER", "true")
     monkeypatch.delenv("PROVISA_SANDBOX_ORG", raising=False)
-    await _warm_up_step()()
+    for org_id in ("sbxtplweblogs", "sbx0123456789ab"):
+        await _warm_up_step(org_id)()
+    assert warmed == []
+    await _warm_up_step("demoimage")()
     assert len(warmed) == 1
 
 
