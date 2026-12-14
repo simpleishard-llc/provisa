@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import datetime as dt
 import decimal
+import json
+from zoneinfo import ZoneInfo
 
 import pyarrow as pa
 import pytest
@@ -34,7 +36,7 @@ from provisa.cache.raw_sql import (
     entry_as_result,
 )
 from provisa.core.ir_arrow import _same
-from provisa.core.ir_types import infinite_date, infinite_timestamp
+from provisa.core.ir_types import calendar_text, infinite_date, infinite_timestamp
 
 UTC = dt.timezone.utc
 EAST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -92,6 +94,73 @@ def _assert_same(back: list, values: list) -> None:
 )
 def test_rows_entry_round_trips_every_type(values, declared):
     _assert_same(_round_trip(values, declared), values)
+
+
+_NEW_YORK = ZoneInfo("America/New_York")
+
+
+@pytest.mark.parametrize(
+    "values,declared",
+    [
+        ([calendar_text("0044-03-15 BC"), dt.date(2026, 1, 1), infinite_date(-1), None], "date"),
+        (
+            [
+                calendar_text("0044-03-15 01:02:03.5 BC"),
+                dt.datetime(2026, 1, 1, 1, 2, 3, 500000),
+                infinite_timestamp(1, aware=False),
+            ],
+            "timestamp",
+        ),
+        (
+            [
+                calendar_text("10000-01-01 07:00:00-05"),
+                dt.datetime(2026, 1, 1, 12, tzinfo=EAST),
+                infinite_timestamp(-1, aware=True),
+            ],
+            "timestamptz",
+        ),
+        # In one region, an hour a change of clocks repeats included.
+        (
+            [
+                calendar_text("0044-03-15 07:03:58-04:56:02 BC"),
+                dt.datetime(2026, 11, 1, 1, 30, tzinfo=_NEW_YORK),
+                dt.datetime(2026, 11, 1, 1, 30, fold=1, tzinfo=_NEW_YORK),
+            ],
+            "timestamptz",
+        ),
+        ([dt.time(1, 2, 3, 500000, tzinfo=EAST), dt.time(1, tzinfo=UTC), "24:00:00+00"], "timetz"),
+        ([[calendar_text("0044-03-15 BC"), dt.date(2026, 1, 1), None], None, []], "date[]"),
+        ([[infinite_date(1), dt.date(2026, 1, 1)]], "date[]"),
+    ],
+)
+def test_a_temporal_column_held_as_text_reads_back_as_it_was(values, declared):
+    """A date past Python's calendar is the text PostgreSQL writes of it, which Arrow holds with
+    its column's others as text: a hit's rows are the miss's, each written in its own JSON form
+    (REQ-1908), an infinity an infinity."""
+    back = _round_trip(values, declared)
+    _assert_same(back, values)
+    from provisa.api.json_response import dumps
+
+    assert dumps(back) == dumps(values)
+
+
+def test_text_that_reads_as_a_date_stays_text():
+    values = ["0044-03-15 BC", "infinity", "24:00:00"]
+    back = _round_trip(values, "text")
+    assert back == values and {type(v) for v in back} == {str}
+
+
+def test_a_cached_rest_answer_writes_a_date_past_the_calendar_as_its_miss_did():
+    from provisa.executor import json_encoders as je
+    from provisa.executor.result import QueryResult
+    from tests.unit.json_encoder.cases import C
+
+    rows = [(calendar_text("0044-03-15 07:00:00-05 BC"),), (dt.datetime(2026, 1, 1, tzinfo=UTC),)]
+    miss = QueryResult(rows=rows, column_names=["v"], column_types=["timestamptz"])
+    hit = entry_as_result(decode_entry(encode_rows_entry(rows, ["v"], ["timestamptz"])))
+    written = [json.loads(je.rest(je.result_batches(r), [C("v")])[0])["data"] for r in (miss, hit)]
+    assert written[0] == written[1]
+    assert written[0][0] == {"v": "0044-03-15T12:00:00+00:00 BC"}
 
 
 def test_date_and_datetime_do_not_collide():
