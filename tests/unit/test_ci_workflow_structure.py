@@ -2630,6 +2630,93 @@ def test_main_keeps_the_trino_plugins_every_branch_restores():
     assert steps["Upload the run's Trino plugins"]["if"] == "inputs.phase == 'prime'"
 
 
+_MAVEN_JARS = "./.github/actions/maven-jars"
+
+
+def _maven_jar_steps(job: dict) -> list[dict]:
+    return [s["with"] for s in job.get("steps") or [] if s.get("uses") == _MAVEN_JARS]
+
+
+def test_the_warehouse_lane_takes_the_govdata_jar_from_the_cache():
+    """Run 49200873062: the lane fetched the 480 MB jar from Maven Central in every run and lost one
+    to a 404. It restores the entry named by the jar's sum, checks the jar on a hit and on a miss,
+    and main keeps that entry, found by the same path."""
+    lanes = yaml.safe_load((REPO / ".github/workflows/integration-suite-lanes.yml").read_text())
+    [govdata] = _maven_jar_steps(lanes["jobs"]["warehouse"])
+    assert govdata["phase"] == "keep" and govdata["script"] == "scripts/ci/fetch_govdata_jar.py"
+    for where, step in _steps():
+        assert "fetch_govdata_jar" not in str(step.get("run")), where
+    steps = yaml.safe_load((REPO / ".github/actions/maven-jars/action.yml").read_text())["runs"][
+        "steps"
+    ]
+    names = [s["name"] for s in steps]
+    restore = steps[names.index("Restore the Maven jars")]
+    check = steps[names.index("Fetch what is missing and check every jar")]
+    save = steps[names.index("Cache the Maven jars")]
+    assert check["if"] == "inputs.phase == 'keep'"  # whether or not the entry was there
+    assert save["if"] == "steps.own.outputs.save == 'true'"
+    assert save["with"] == {k: restore["with"][k] for k in ("path", "key")}
+    assert names.index(restore["name"]) < names.index(check["name"]) < names.index(save["name"])
+
+
+def test_main_keeps_the_maven_jars_every_branch_restores():
+    """Each entry a lane restores is one main holds, by the same script and path, staged when a pin
+    changes and restored every hour."""
+    doc = yaml.safe_load((REPO / ".github/workflows/pgwire-bundle-cache.yml").read_text())
+    kept = [w for job in doc["jobs"].values() for w in _maven_jar_steps(job)]
+    assert {w["phase"] for w in kept} == {"keep"}
+    held = {(w["script"], w["path"]) for w in kept}
+    restored = {
+        (w["script"], w["path"])
+        for name in ("lane.yml", "integration-suite-lanes.yml")
+        for job in yaml.safe_load((REPO / ".github/workflows" / name).read_text())["jobs"].values()
+        for w in _maven_jar_steps(job)
+    }
+    assert restored == held and len(held) == 2
+    assert {
+        ".github/actions/maven-jars/**",
+        "provisa/core/demo_spark.py",
+        "provisa/sparql/reasoner_bundle.py",
+        *(script for script, _ in held),
+    } <= set(doc[True]["push"]["paths"])
+    suite = yaml.safe_load((REPO / ".github/workflows/integration-suite-lanes.yml").read_text())
+    assert suite["jobs"]["suite"]["with"]["maven-jars"] is True
+
+
+@pytest.mark.parametrize(
+    "ref, mains, saved",
+    [
+        ("main", "", "true"),
+        ("fix/x", "ours", "false"),
+        ("fix/x", "another", "true"),
+        ("fix/x", "", "true"),
+    ],
+    ids=["main", "branch-with-mains-script", "branch-with-its-own", "a-script-main-lacks"],
+)
+def test_a_branch_saves_the_maven_jars_only_when_its_pin_script_differs_from_mains(
+    tmp_path, ref, mains, saved
+):
+    """The cache store holds 10 GB and was at 9.9: a branch with main's pins saves no copy."""
+    script = "scripts/ci/fetch_govdata_jar.py"
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "git").write_text(f'#!/bin/sh\n[ "$*" = "rev-parse HEAD:{script}" ] && echo ours\n')
+    (tools / "gh").write_text(
+        '#!/bin/sh\ncase "$*" in *"repos/o/r/contents/scripts/ci?ref=main"*) '
+        f"echo {mains} ;; "
+        "*) exit 1 ;; esac\n"
+    )
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    env = {
+        "PATH": f"{tools}:{os.environ['PATH']}",
+        "GITHUB_REF": f"refs/heads/{ref}",
+        "GITHUB_REPOSITORY": "o/r",
+        "SCRIPT": script,
+    }
+    assert _action_step_outputs(tmp_path, "maven-jars", "own", script, "", env) == {"save": saved}
+
+
 _ZAYCHIK_ACTION = "./.github/actions/zaychik-image"
 
 
