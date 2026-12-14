@@ -2857,6 +2857,10 @@ def _lowered(
             # REQ-2404: each relationship field read per row of its parent.
             tree = per_parent_row(tree, rows_as_objects=engine_kind is not None)
         tree = json_objects_built(tree)
+    elif target_dialect == "postgres" and generated and engine_kind is not None:
+        # REQ-2404: an engine of another product (openGauss, CockroachDB, YugabyteDB, Greenplum)
+        # does not parse PostgreSQL 16's JSON_OBJECT('k': v); each has json_build_object.
+        tree = json_objects_built(tree)
     return tree, identify
 
 

@@ -24,6 +24,8 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from collections.abc import Callable
+from typing import Any
 
 import psycopg
 import psycopg2
@@ -151,10 +153,23 @@ def _seed(run, values: dict[str, list[str]] = _VALUES) -> tuple[list[str], list[
     return held, refused
 
 
+def _once_up(connect: Callable[[], Any]) -> Any:  # noqa: ANN401 -- a driver's connection
+    """A connection, retried while the database initialises after its container starts: Greenplum
+    and openGauss answer their health check, then restart."""
+    deadline = time.monotonic() + 300
+    while True:
+        try:
+            return connect()
+        except (psycopg.OperationalError, psycopg2.OperationalError):
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(3)
+
+
 def _on_source(source_type: str, *, port: int, database: str, user: str, password: str):
     """What the source would not hold, and each value that reads otherwise nested."""
     at = {"host": "localhost", "port": port, "user": user, "password": password}
-    with psycopg.connect(dbname=database, autocommit=True, **at) as admin:
+    with _once_up(lambda: psycopg.connect(dbname=database, autocommit=True, **at)) as admin:
         held, refused = _seed(lambda statement: admin.execute(pgsql.SQL(statement)))
     loop = asyncio.new_event_loop()
     pool = SourcePool()
@@ -257,26 +272,18 @@ def test_on_greenplum():
 
 
 def _opengauss():
-    # Retried while the database initialises after the container starts.
-    deadline = time.monotonic() + 300
-    while True:
-        try:
-            return psycopg2.connect(
-                host="localhost",
-                port=int(os.environ["OPENGAUSS_PORT"]),
-                dbname="postgres",
-                user="gaussdb",
-                password="Provisa_2026!",
-            )
-        except psycopg2.OperationalError:
-            if time.monotonic() > deadline:
-                raise
-            time.sleep(3)
+    return psycopg2.connect(
+        host="localhost",
+        port=int(os.environ["OPENGAUSS_PORT"]),
+        dbname="postgres",
+        user="gaussdb",
+        password="Provisa_2026!",
+    )
 
 
 @pytest.mark.requires_opengauss
 def test_on_opengauss():
-    conn = _opengauss()
+    conn = _once_up(_opengauss)
     # Its text, as a result's JSON column is read: psycopg2 would parse it.
     psycopg2.extras.register_default_jsonb(conn, loads=lambda text: text)
     try:
