@@ -42,6 +42,7 @@ import pytest
 
 from provisa.api import app, demo_sandbox, demo_synthetic, demo_templates, redaction_load
 from provisa.api.demo_templates import PublishedDemo
+from provisa.api.json_forms import change_in_force
 from provisa.api.org_runtime import OrgRegistry, runtime_key
 from provisa.core import domain_policy, env_create, env_repo
 from provisa.core.env_classes import INHERIT, REFUSED, TEST_SYNTHETIC
@@ -258,11 +259,25 @@ def _install(monkeypatch, tmp_path: Path, plane: _Plane) -> OrgRegistry:
         finally:
             reset_current_org(token)
             plane.count("building", -1)
-        return SimpleNamespace(org_id=org_id, env=env, model_cloned=model_cloned, model_db=plane.db)
+        return SimpleNamespace(
+            org_id=org_id,
+            env=env,
+            model_cloned=model_cloned,
+            model_db=plane.db,
+            json_form_change=change_in_force(),
+        )
 
     registry = OrgRegistry()
     # The sandbox's prod runtime, built by the open before its environments (demo_sandbox._build).
-    registry.set(ORG, cast(Any, SimpleNamespace(org_id=ORG, env="prod", model_db=plane.db)))
+    registry.set(
+        ORG,
+        cast(
+            Any,
+            SimpleNamespace(
+                org_id=ORG, env="prod", model_db=plane.db, json_form_change=change_in_force()
+            ),
+        ),
+    )
     monkeypatch.setattr(app.state, "org_registry", registry)
     monkeypatch.setattr(app.state, "admin_db", plane.db)
     monkeypatch.setattr("provisa.api.admin.orgs_router._admin_pool", lambda: plane.db)

@@ -11,11 +11,14 @@
 # n2-standard-32 too). One VM lives four hours at most, so each of these is a run of its own, and
 # "nested" is two, one after the other: its tables, then, over them, the breakdown of every slower
 # case and the scaling table ("nested-detail", which TABLES=DIR starts alone over fetched tables).
+# --stages 'nested nested-detail' is both on one VM, with --parts the tables it needs ('lean
+# statements' fits the four hours; all of them do not): without the cases of an earlier run.
+# "nested-scaling" is its table of 1 to 8 CPUs alone.
 #
 #   demo/named/perf/bench/timing.sh --ref SHA [--machine n2-standard-16] [--mem-limit 16g]
 #                                   [--months '2024-01'] [--product P ...]
 #                                   [--stages 'lean observed' | features | roles | pgjson | scaling | nested |
-#                                             nested-detail]
+#                                             nested-detail | nested-scaling]
 #                                   [--product-ref SHA] [--parts 'restricted audited']
 #
 # --product-ref times the product of another commit (provisa/, rust/ and what they depend on) with
@@ -41,7 +44,7 @@ while [ $# -gt 0 ]; do case $1 in
   --months) MONTHS=$2; shift 2;; --product) PRODUCTS="$PRODUCTS --product $2"; shift 2;;
   *) echo "bad arg $1"; exit 2;; esac; done
 [ -n "$REF" ] || { echo "--ref SHA is required (a pushed commit)"; exit 2; }
-for stage in $STAGES; do case $stage in lean|observed|features|roles|pgjson|scaling|nested|nested-detail) ;; *) echo "bad stage $stage"; exit 2;; esac; done
+for stage in $STAGES; do case $stage in lean|observed|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling) ;; *) echo "bad stage $stage"; exit 2;; esac; done
 [ -n "$STAGES" ] || { echo "--stages names no stage"; exit 2; }
 DATE=$(date +%Y%m%d)
 OUT=${OUT:-$HOME/provisa-agent-logs/bench-timing-$DATE-$(date +%H%M%S)}

@@ -336,7 +336,9 @@ def _apply_action_filters(  # REQ-360
             if all(test(held.get(col), cmp) for col, test, cmp in tests)
         ]
 
-    order_by = args.get("order_by")
+    from provisa.compiler.sql_where import _as_list
+
+    order_by = _as_list(args.get("order_by"))
     if order_by:
         import re
 

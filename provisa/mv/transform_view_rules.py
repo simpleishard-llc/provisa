@@ -40,12 +40,13 @@ read. So:
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
 
 from provisa.compiler.sql_types import key_list
-from provisa.compiler.view_expand import parsed_view, view_of, view_table
+from provisa.compiler.view_expand import parsed_view, view_of
 from provisa.core.read_refusal import ReadRefused
 
 if TYPE_CHECKING:
@@ -252,6 +253,16 @@ class _Lineage:
             out.update(self._item(item, scope, local))
         return out
 
+    def _of_view(self, view: str) -> dict[str, Lineage]:
+        """The lineage of each output of ``view``, read by the definition: what its own body
+        computes it from, and the column of the view's registered table it is, whose mask and
+        visibility for the reader hold on it as an input's do."""
+        outputs = self.of_query(parsed_view(self.views[view]), {})
+        table_id = self.table_map.get(view)
+        if table_id is None:
+            return outputs
+        return {name: lineage | {(table_id, name)} for name, lineage in outputs.items()}
+
     def _scope(self, select: exp.Select, ctes: Mapping[str, dict[str, Lineage]]) -> _Scope:
         from provisa.compiler.naming import table_id_of  # noqa: PLC0415
 
@@ -264,7 +275,7 @@ class _Lineage:
                 elif not relation.db and relation.name in ctes:
                     scope.derived[alias] = ctes[relation.name]
                 elif (view := view_of(relation, self.views, self.view_names)) is not None:
-                    scope.derived[alias] = self.of_query(parsed_view(self.views[view]), {})
+                    scope.derived[alias] = self._of_view(view)
                 elif (table_id := table_id_of(relation, self.table_map)) is not None:
                     scope.tables[alias] = table_id
             elif isinstance(relation, exp.Subquery):
@@ -280,7 +291,7 @@ class _Lineage:
         inputs: set[tuple[int, str]] = set()
         for table in command_table_arguments(call, command):
             if (view := view_of(table, self.views, self.view_names)) is not None:
-                for lineage in self.of_query(parsed_view(self.views[view]), {}).values():
+                for lineage in self._of_view(view).values():
                     inputs |= lineage
             elif (table_id := table_id_of(table, self.table_map)) is not None:
                 inputs |= {(table_id, column) for column in self.columns_of(table_id)}
@@ -372,7 +383,8 @@ def tables_read(
     commands: Mapping[str, dict],
 ) -> set[int]:
     """Every registered table ``definition`` reads, anywhere in it, through the other ``views``
-    it reads and as the tables a code command it calls is given (REQ-2249)."""
+    it reads (each view's own table among them: its rules hold on its rows) and as the tables a
+    code command it calls is given (REQ-2249)."""
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
     from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
 
@@ -392,9 +404,53 @@ def tables_read(
                 if view not in seen:
                     seen.add(view)
                     pending.append(views[view])
+                    if (own := table_map.get(view)) is not None:
+                        found.add(own)
             elif (table_id := table_id_of(table, table_map)) is not None:
                 found.add(table_id)
     return found
+
+
+def stored_beside(
+    definition: str,
+    table_id: int,
+    column: str,
+    gov: "GovernanceContext",
+    views: Mapping[str, str],
+    commands: Mapping[str, dict],
+) -> str | None:
+    """The output of ``definition`` that holds, in each stored row, ``column`` of the very row of
+    table ``table_id`` the rest of the stored row was made from; None when none is known to. It is
+    the column as it is, read from that table where the definition reads the table once, each of
+    its rows being one row of it (:func:`rule_inputs`): an output of the column's name is not it
+    when it is computed, or is another relation's, or another row's (a second read of the table, a
+    window)."""
+    from provisa.compiler.naming import table_id_of  # noqa: PLC0415
+    from provisa.compiler.stage2 import registered_name  # noqa: PLC0415
+
+    rows_of = [a for a, tid in rule_inputs(definition, gov.table_map) if tid == table_id]
+    select = parsed_view(definition)
+    if len(rows_of) != 1 or any(select.find_all(exp.Window)):
+        return None
+    relations = _relations(select) if isinstance(select, exp.Select) else []
+    for table in select.find_all(exp.Table):
+        own = any(table is r for r in relations) and table_id_of(table, gov.table_map) == table_id
+        read = exp.select("*").from_(table.copy()).sql(dialect="postgres")
+        if not own and table_id in tables_read(read, gov.table_map, views, commands):
+            return None
+    if len(relations) == 1 and isinstance(select.expressions[0], exp.Star):
+        return column if len(select.expressions) == 1 else None
+    found: list[str] = []
+    for item in select.expressions:
+        held = item.unalias()
+        if (
+            isinstance(held, exp.Column)
+            and (held.table == rows_of[0] or (not held.table and len(relations) == 1))
+            and registered_name(gov, table_id, held.name) == column
+        ):
+            found.append(item.alias_or_name)
+    said = [item.alias_or_name for item in select.expressions]
+    return next((name for name in found if said.count(name) == 1), None)
 
 
 # --- the read -------------------------------------------------------------------------------------
@@ -526,8 +582,9 @@ def reader_rows(
     """The reader's read of stored view ``view``'s rows, through ``reference`` (the view's
     reference in the governed statement, which optimization answers from its stored table): the
     view's own columns, its row rules applied over the kept input columns and each output computed
-    from a column masked for it masked with that column's mask. A reader whose rules narrow none
-    of the view's inputs reads the stored rows as they are. The kept input columns are Provisa's
+    from a column masked for it masked with that column's mask, one computed from a column another
+    view hides from it refused, as one a base table hides is by the V-rules. A reader whose rules
+    narrow none of the view's inputs reads the stored rows as they are. The kept input columns are Provisa's
     own, offered to no reader: every read names the view's columns, so a star over the view
     never reaches them, whatever the reader may see (the build that kept them is governed as the
     administrator).
@@ -601,13 +658,32 @@ def reader_rows(
         # An output that is a given table's relationship key derives from that key column only.
         if (table_id, input_column) in lineage.get(view_column, frozenset()):
             lineage[view_column] = frozenset({(table_id, input_column)})
+    read_views = {gov.table_map[v] for v in views if v in gov.table_map}
+
+    def hidden(table_id: int, column: str) -> bool:
+        """Whether a view the definition reads hides ``column`` from the reader. A base table's
+        hidden column is refused by the V-rules, which read the definition down to its tables."""
+        visible = gov.visible_columns.get(table_id)
+        return table_id in read_views and visible is not None and column not in visible
+
     items: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     for physical, dtype in gov.all_columns.get(view_table_id, []):
         name = apply_sql_name(physical)
         value: exp.Expr = exp.column(name, table=held, quoted=True)  # pyright: ignore[reportPrivateImportUsage]
         derived_from = lineage.get(name, lineage.get(physical, frozenset()))
-        for table_id, column in sorted(derived_from):
-            entry = gov.masking_rules.get((table_id, registered_name(gov, table_id, column)))
+        for table_id, read_as in sorted(derived_from):
+            column = registered_name(gov, table_id, read_as)
+            if hidden(table_id, column):
+                raise PermissionError(f"[V003] Column {column!r} is not visible to this role")
+            members = gov.member_reads.get(table_id)
+            if members is not None and column in members.columns:
+                if members.resolved(column) is None:
+                    raise PermissionError(
+                        f"[V003] Column {name!r} of view {view!r} is computed from a column the "
+                        "members of this role read differently, row by row, which its stored rows "
+                        "cannot tell apart"
+                    )
+            entry = gov.masking_rules.get((table_id, column))
             if entry is None:
                 continue
             rule = entry[0]
@@ -616,8 +692,22 @@ def reader_rows(
                     f"[V003] Column {name!r} of view {view!r} is computed from a column this "
                     "role reads faked, which its stored rows cannot fake"
                 )
+            if rule.mask_type == MaskType.by_source:
+                # REQ-2281: the mask is chosen by the row's source, a column beside the masked one.
+                assert rule.source_column is not None
+                beside = stored_beside(
+                    definition, table_id, rule.source_column, gov, views, commands
+                )
+                if beside is None:
+                    raise PermissionError(
+                        f"[V003] Column {name!r} of view {view!r} is computed from a column this "
+                        f"role reads masked by column {rule.source_column!r} beside it, which the "
+                        "view's stored rows do not hold"
+                    )
+                rule = replace(rule, source_column=beside)
+            # Each mask over the last: an output computed from several masked columns is
+            # masked as every one of them is.
             value = mask_expression(rule, value, dtype)
-            break
         items.append(exp.alias_(value, name, quoted=True))
     from provisa.compiler.rls import all_of  # noqa: PLC0415
 
@@ -660,6 +750,7 @@ async def views_to_rebuild(state: Any) -> list["MVDefinition"]:
     is built with the rules in force by its first build."""
     from provisa.compiler.stage2 import context_table_map  # noqa: PLC0415
     from provisa.federation.replica_converge import builds_here  # noqa: PLC0415
+    from provisa.mv.view_read import build_of  # noqa: PLC0415
 
     stored_reads = getattr(state, "stored_view_reads", None) or set()
     if not stored_reads:
@@ -668,7 +759,7 @@ async def views_to_rebuild(state: Any) -> list["MVDefinition"]:
     rules_of = roles_rules(state)
     found: list["MVDefinition"] = []
     for view in sorted(stored_reads):
-        mv = state.mv_registry.get(f"view-{view_table(view)}")
+        mv = build_of(view, state)
         if mv is None or mv.semantic_sql is None:
             raise RuntimeError(f"stored view {view!r} has no definition registered")
         if not mv.enabled or not builds_here(mv.region):

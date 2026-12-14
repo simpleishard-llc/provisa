@@ -59,6 +59,7 @@ from sqlglot.errors import SqlglotError
 from provisa.compiler.cte_utils import names_a_cte_in_scope
 from provisa.compiler.sql_types import key_list
 from provisa.core.schema_org import metadata
+from provisa.core.view_builds import built_view, view_build_id
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection, Database
@@ -565,7 +566,7 @@ async def _attributes(conn: "Connection", ref: ObjectRef) -> dict[str, Any]:
     if kind.name:
         attributes["name"] = row[1]
     if ref.kind == "table":
-        attributes["view_mv_id"] = f"view-{row[1]}"
+        attributes["view_mv_id"] = view_build_id(row[2], row[1])
         attributes["schema_table"] = f"{row[2]}.{row[1]}"
     return attributes
 
@@ -695,14 +696,15 @@ async def _is_retired(conn: "Connection", ref: ObjectRef) -> bool:
     kind = KINDS.get(ref.kind)
     if kind is None:
         return False
-    if ref.kind == "materialized_view" and str(ref.id).startswith("view-"):
-        # A view's storage row (``view-<table name>``, _attributes) is a part of its table and
+    view = built_view(str(ref.id)) if ref.kind == "materialized_view" else None
+    if view is not None:
+        # A view's storage row (``view_builds.view_build_id``, _attributes) is a part of its table and
         # keeps no retirement of its own: it is retired with that table.
         tables = metadata.tables["registered_tables"]
         retired = (
             await conn.execute_core(
                 select(tables.c.retired).where(
-                    tables.c.table_name == str(ref.id).removeprefix("view-"),
+                    tables.c.schema_name + "." + tables.c.table_name == view,
                     tables.c.view_sql.is_not(None),
                 )
             )

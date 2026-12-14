@@ -59,13 +59,13 @@ def _copy(stack: _Stack, region: str, view: str) -> list[tuple[int, str]] | None
         found = conn.execute(
             "SELECT table_schema FROM information_schema.tables "
             "WHERE table_schema LIKE '%%_mv_cache' AND table_name = %s",
-            (f"mv_{view}",),
+            (f"mv_views__{view}",),
         ).fetchone()
         if found is None:
             return None
         rows = conn.execute(
             sql.SQL('SELECT "id", "region" FROM {}.{} ORDER BY "id"').format(
-                sql.Identifier(found[0]), sql.Identifier(f"mv_{view}")
+                sql.Identifier(found[0]), sql.Identifier(f"mv_views__{view}")
             )
         )
         return [(int(r[0]), r[1]) for r in rows]
@@ -203,7 +203,9 @@ def _relevant(srv) -> str:
 def _refresh(srv, view: str) -> dict:
     response = httpx.post(
         f"{srv.base_url}/admin/graphql",
-        json={"query": f'mutation {{ refreshMv(mvId: "view-{view}") {{ success message }} }}'},
+        json={
+            "query": f'mutation {{ refreshMv(mvId: "view-views.{view}") {{ success message }} }}'
+        },
         headers={"X-Provisa-Role": _ROLE},
         timeout=120,
     )

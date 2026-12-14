@@ -51,8 +51,9 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     # statement's settings tell its catalog views. None where no row filter applies.
     meta_scope: str | None = None
     # REQ-1959: tables outside the role's domains that it is served anyway, because they publish
-    # a column to it. A direct read of one is not a domain violation (V001); the columns it may
-    # read there are the published ones (visible_columns).
+    # a column to it, or are a Class one of whose tables it is served (REQ-2163). A direct read of
+    # one is not a domain violation (V001); the columns it may read there are the ones served to it
+    # (visible_columns).
     public_tables: frozenset[int] = frozenset()
     # "schema.table" or "table" → table_id
     table_map: dict[str, int] = field(default_factory=dict)
@@ -592,15 +593,20 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             gov.table_ceilings[table_id] = int(tbl_max)
 
     # REQ-2163: a Class table's column is served where one of the columns it is bound to is, so its
-    # visibility is read off its tables' (provisa.compiler.ontology_classes).
+    # visibility is read off its tables' (provisa.compiler.ontology_classes). Those rights are all a
+    # read of it asks: to a role not holding the ontology domain, a Class it is served is read as a
+    # table published to it is, on every surface.
     from provisa.compiler.ontology_classes import served_class_columns
 
+    _reads_ontology = reaches_domain(role["domain_access"], ONTOLOGY_DOMAIN_ID)
     for tbl in tables:
         if "class_bindings" in tbl:
             served = served_class_columns(tbl, gov.visible_columns.__getitem__)
             gov.visible_columns[tbl["id"]] = (
                 None if len(served) == len(tbl["columns"]) else frozenset(served)
             )
+            if served and not _reads_ontology:
+                _public.add(tbl["id"])
     gov.public_tables = frozenset(_public)
 
     # table_map from compilation context — semantic refs only
@@ -3209,7 +3215,7 @@ def reduce_sources_for_routing(  # REQ-863, REQ-913
     tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     gov_ctx: GovernanceContext,
     ctx: CompilationContext,
-    inlined_table_names: set[str],
+    inlined_table_ids: set[int],
 ) -> set[str]:
     """Routing source set AFTER the post-governance optimization stage (REQ-863).
 
@@ -3219,30 +3225,15 @@ def reduce_sources_for_routing(  # REQ-863, REQ-913
     live source and routes DIRECT instead of federated.
 
     A source is dropped only when every one of its tables referenced by the query was inlined or
-    pruned; a source with any remaining live table stays. ``inlined_table_names`` are physical
-    optimizer-side names; the query may carry the same tables under semantic names, so identity is
-    reconciled through ``table_id`` (table_map keys both name forms to the same id). ``tree`` is
-    the governed statement, read, never changed.
+    pruned; a source with any remaining live table stays. ``inlined_table_ids`` are the registered
+    tables inlined, by id: two tables of the query may have one name, and the query carries a table
+    under its semantic name where the optimizer has its physical one. ``tree`` is the governed
+    statement, read, never changed.
     """
-    inlined_tids: set[int] = set()
-    unresolved: set[str] = set()
-    for nm in inlined_table_names:
-        tid = gov_ctx.table_map.get(nm) or gov_ctx.table_map.get(nm.split(".")[-1])
-        if tid is not None:
-            inlined_tids.add(tid)
-        else:
-            unresolved.add(nm.split(".")[-1])
-    # The optimizer names a table by its physical name; table_map keys semantic names only, so a
-    # table registered under a display alias (get_inventory shown as inventory) is matched by
-    # its physical name here.
-    for meta in ctx.tables.values():
-        if meta.table_name in unresolved or meta.original_table_name in unresolved:
-            inlined_tids.add(meta.table_id)
-
     live: set[str] = set()
     for tbl in physical_tables(tree):
         tid = _table_id_for_node(tbl, gov_ctx)
-        if tid is None or tid in inlined_tids:
+        if tid is None or tid in inlined_table_ids:
             continue
         for meta in ctx.tables.values():
             if meta.table_id == tid:

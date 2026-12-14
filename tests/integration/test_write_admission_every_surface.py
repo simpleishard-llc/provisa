@@ -534,7 +534,7 @@ def test_a_copy_out_over_pgwire_is_a_governed_read(server, source):
 
 # --- after a write --------------------------------------------------------------------------------
 
-_VIEW = "view-view_orders_by_region"  # a view's MV is named for its table
+_VIEW = "view-views.view_orders_by_region"  # a view's MV is named for its table
 
 
 # Each case reads its own statement (its own limit), so its cache entry is its own: the source

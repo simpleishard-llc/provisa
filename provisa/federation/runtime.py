@@ -170,6 +170,8 @@ class EngineRuntime:  # REQ-825, REQ-840
 
         require_fake_engine(pg, self.engine.name, self._backend.computes_fakes)  # REQ-1494
         statement = self._addressed(pg)
+        if generated and self._backend.dialect == "postgres":
+            statement = self._indexes_told(statement)
         from provisa.transpiler.typed_columns import TYPED_DIALECTS
 
         if self._backend.dialect in TYPED_DIALECTS:
@@ -185,6 +187,17 @@ class EngineRuntime:  # REQ-825, REQ-840
         else:
             physical = self._backend.lower_physical(statement, generated=generated)
         return self._backend.exact_reads(self._state, physical)
+
+    def _indexes_told(self, pg: str | exp.Expr) -> str | exp.Expr:
+        """``pg`` with each of Provisa's own copies it reads told its indexes, as its nested reads
+        are stated by (REQ-2404). Any other table may be a foreign one, and is told none."""
+        from provisa.core import source_indexes
+        from provisa.transpiler.nested_reads import mark_indexes
+
+        copies = source_indexes.of_copies(self._state)
+        if not copies:
+            return pg
+        return mark_indexes(self._backend.statement(pg) if isinstance(pg, str) else pg, copies)
 
     def _addressed(self, pg: str | exp.Expr) -> str | exp.Expr:
         """``pg`` with each of the session's temporary tables at its address in the engine's store

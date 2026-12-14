@@ -30,18 +30,20 @@ read takes a lock.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Generic, TypeVar, overload
 
 from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart
+from provisa.core import config_stamp
 from provisa.federation.replica_address import ReplicaRoutes
 
 if TYPE_CHECKING:
     from provisa.api.org_runtime import OrgRuntime
     from provisa.compiler.names_table import NamesTable
     from provisa.compiler.sql_gen import CompilationContext
+    from provisa.core.database import Connection
     from provisa.entitlements.lists import HeldEntitlements, HeldList, IdpLists
 
 
@@ -49,7 +51,8 @@ if TYPE_CHECKING:
 _SERIALS = itertools.count(1)
 
 #: The parts a save on this worker also sets on the model in force, at once, as it writes what they
-#: hold: one put there after a build read them stands over what it read (``OrgRuntime.save_part``).
+#: hold (:func:`save_parts`): one put there after a build read them stands over what it read
+#: (``OrgRuntime.save_read``).
 SAVED_AT_ONCE = frozenset(
     {
         "user_attributes",
@@ -153,7 +156,7 @@ class GovernedModel:
     # tables and sources of this model it is asked for (app_loaders._setup_approval_hook).
     approval_hook: Any = None
     approval_hook_config: Any = None
-    table_approval_hooks: dict[int, bool] = field(default_factory=dict)
+    table_approval_hooks: dict[str, bool] = field(default_factory=dict)
     source_approval_hooks: dict[str, bool] = field(default_factory=dict)
     # REQ-1912: the tables served from a replica on the bound engine, by the name a lowered
     # statement gives them. A table's reads leave its synthetic copy for its source (REQ-1939) with
@@ -168,6 +171,9 @@ class GovernedModel:
     # REQ-1914: the ``build`` stamp this model was read at, taken before its rows were. None until
     # the first build, and for a model copied from another environment's.
     read_at: int | None = None
+    # Each of SAVED_AT_ONCE by name -> the ``build`` stamp its rows are at least as new as: a save
+    # that read its rows at an older one is not put over them (``OrgRuntime.save_read``).
+    saved_at: dict[str, int] = field(default_factory=dict)
     # REQ-1491, REQ-1942: the ids of this environment's sources that have no connection (binding
     # ``unbound``). A statement naming one is refused before it is routed: the engine is shared by
     # the org's environments and still holds the attach prod made of the same source, so "no pool"
@@ -220,6 +226,7 @@ class GovernedModel:
             roles=dict(self.roles),
             meta_roles=dict(self.meta_roles),
             meta_qualifiers=dict(self.meta_qualifiers),
+            saved_at=dict(self.saved_at),
             class_bodies={},  # filled by requests, each on its own model's tables
         )
 
@@ -231,13 +238,61 @@ def model_in_force(state: Any) -> Any:
     return state._active_runtime().model if hasattr(type(state), "_active_runtime") else state
 
 
-def save_idp_lists(state: Any, person: str, lists: "IdpLists | None") -> None:
-    """Put in force the lists ``person``'s identity provider sends (None: none any more), and no
-    one else's. A state that routes nothing (one made for one org) holds them itself."""
-    if hasattr(type(state), "_active_runtime"):
-        state._active_runtime().save_idp_lists(person, lists)
-    else:
-        state.idp_entitlements = with_person(state.idp_entitlements, person, lists)
+async def save_parts(
+    conn: "Connection", state: Any, **reads: "Callable[[Connection], Awaitable[Any]]"
+) -> None:
+    """Put in force, at once, the parts of SAVED_AT_ONCE a save on this worker wrote the rows of:
+    each read again whole on ``conn`` by its reader, once the write is committed. A save that
+    stalls after reading, while another one or a build reads newer rows, reads its own again: what
+    the newer one took from a person is not given back. A state that routes nothing (one made for
+    one org) holds the parts itself."""
+    if not hasattr(type(state), "_active_runtime"):
+        for part, read in reads.items():
+            setattr(state, part, await read(conn))
+        return
+    await _save(conn, reads, lambda *read: state._active_runtime().save_read(*read))
+
+
+async def save_parts_on(
+    conn: "Connection", runtime: "OrgRuntime", **reads: "Callable[[Connection], Awaitable[Any]]"
+) -> None:
+    """:func:`save_parts` on ``runtime``, for work that is not bound to its org."""
+    await _save(conn, reads, runtime.save_read)
+
+
+async def save_idp_lists(conn: "Connection", state: Any, person: str) -> None:
+    """Put in force the lists ``person``'s identity provider sends, as the store holds them now,
+    and no one else's: :func:`save_parts` for one person."""
+    from provisa.entitlements import store
+
+    async def _lists(on: "Connection") -> "IdpLists | None":
+        return (await store.load_idp(on, person)).get(person)
+
+    if not hasattr(type(state), "_active_runtime"):
+        state.idp_entitlements = with_person(state.idp_entitlements, person, await _lists(conn))
+        return
+    await _save(
+        conn,
+        {person: _lists},
+        lambda read, read_at, after: state._active_runtime().save_idp_lists(
+            person, read[person], read_at, after
+        ),
+    )
+
+
+async def _save(
+    conn: "Connection",
+    reads: "dict[str, Callable[[Connection], Awaitable[Any]]]",
+    put: Callable[[dict[str, Any], int, int | None], int | None],
+) -> None:
+    """Read and ``put`` until nothing newer stands in the way. The stamp is read before the rows,
+    so they are at least as new as it."""
+    newer: int | None = None
+    while True:
+        read_at = (await config_stamp.read_on(conn))[config_stamp.BUILD]
+        newer = put({name: await read(conn) for name, read in reads.items()}, read_at, newer)
+        if newer is None:
+            return
 
 
 def with_person(
@@ -272,8 +327,9 @@ _T = TypeVar("_T")
 class ModelPart(Generic[_T]):
     """One part of a runtime's governed model, read and written on the runtime under its name: of
     the model in force, or, for the work building one, of the model it builds
-    (``OrgRuntime.model``). A part of SAVED_AT_ONCE set by any other work is a save: it goes to the
-    model in force, whichever that work reads."""
+    (``OrgRuntime.model``). A part of SAVED_AT_ONCE set by any other work goes to the model in
+    force, whichever that work reads, and whatever it held: for a runtime being made, which no
+    request reads yet. A save of one goes through :func:`save_parts`."""
 
     def __set_name__(self, owner: type, name: str) -> None:
         self._name = name

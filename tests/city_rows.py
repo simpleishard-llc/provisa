@@ -11,10 +11,11 @@
 """A city's zones, trips, signs, drivers and stops, with rows equal in every column but their id
 and rows equal in every column: the tables the tests of REQ-2405 read. None has a primary key."""
 
-# Requirements: REQ-2405
+# Requirements: REQ-2405, REQ-2404
 
 from __future__ import annotations
 
+import sqlglot
 import sqlglot.expressions as exp
 from graphql import GraphQLSchema
 
@@ -22,6 +23,7 @@ from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_types import CompilationContext
+from provisa.transpiler.nested_reads import Indexes, mark_indexes
 from provisa.transpiler.transpile import transpile, transpile_to_duckdb
 
 TABLES = {
@@ -60,6 +62,8 @@ def schema_and_context() -> tuple[GraphQLSchema, CompilationContext]:
                 "domain_id": "city",
                 "schema_name": "public",
                 "table_name": name,
+                "enable_aggregates": True,
+                "enable_group_by": True,
                 "columns": [{"column_name": c, "visible_to": ["admin"]} for c in cols],
                 "write_ops": [],
                 "write_returns_rows": False,
@@ -94,9 +98,22 @@ def schema_and_context() -> tuple[GraphQLSchema, CompilationContext]:
     return generate_schema(si), build_context(si)
 
 
-def on_postgres(tree: exp.Expr) -> str:
-    """A compiled statement as a PostgreSQL source is sent it."""
-    return transpile(tree.sql("postgres"), "postgres", generated=True, json_build_object=True)
+#: An index on the key of each relationship, by the table it is of.
+INDEXED = {
+    ("city", table): tuple({(r[3],) for r in RELATIONSHIPS if r[2] == table}) for table in TABLES
+}
+
+
+def on_postgres(tree: exp.Expr, indexes: Indexes = INDEXED, product: str | None = None) -> str:
+    """A compiled statement as a PostgreSQL source (or ``product``) is sent it, whose tables have
+    ``indexes``: each nested read is stated by them (REQ-2404)."""
+    told = mark_indexes(sqlglot.parse_one(tree.sql("postgres"), read="postgres"), indexes)
+    return transpile(told, "postgres", generated=True, json_build_object=True, engine_kind=product)
+
+
+def unindexed(tree: exp.Expr) -> str:
+    """As :func:`on_postgres`, of tables with no index."""
+    return on_postgres(tree, {})
 
 
 def on_duckdb(tree: exp.Expr) -> str:

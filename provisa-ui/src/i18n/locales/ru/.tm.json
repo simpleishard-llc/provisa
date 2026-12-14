@@ -9129,6 +9129,7 @@
   "ru/sourceDetailPanel.json::sourceDetailPanel.deleteTitleShort": "Delete",
   "ru/sourceDetailPanel.json::sourceDetailPanel.editTitle": "Edit",
   "ru/sourceDetailPanel.json::sourceDetailPanel.field.effectiveTtl": "Effective TTL",
+  "ru/sourceDetailPanel.json::sourceDetailPanel.indexesUnread": "Its indexes could not be read, so nested lists are read as if its tables had none: {{reason}}",
   "ru/sourceDetailPanel.json::sourceDetailPanel.navigateTitle": "View registered tables",
   "ru/sourceDetailPanel.json::sourceDetailPanel.profilerFailed": "{{table}}: {{error}}",
   "ru/sourceDetailPanel.json::sourceDetailPanel.profilerNoMembers": "No table has joined this profiler.",

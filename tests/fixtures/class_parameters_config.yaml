@@ -1,6 +1,7 @@
 # REQ-1986: a Class is read without its parameterized tables. The Class order is grounded in orders
 # and in order_by_id, whose read needs an order id; the Class refund in refund_by_id alone. The role
-# clerk is granted order_by_id and one column of orders; the role by_id_only, order_by_id alone.
+# clerk is granted order_by_id and one column of orders, as the role teller is, which does not read the
+# glossary; the role by_id_only, order_by_id alone.
 federation_engine: duckdb
 auth:
   provider: none
@@ -39,6 +40,10 @@ roles:
     description: Reads one column of the orders, an order by its id, and the glossary.
     capabilities: [query_development, full_results, glossary_read]
     domain_access: [shop]
+  - id: teller
+    description: Reads one column of the orders and an order by its id, and not the glossary.
+    capabilities: [query_development, full_results]
+    domain_access: [shop]
   - id: by_id_only
     description: Reads an order by its id, and no other table.
     capabilities: [query_development, full_results]
@@ -50,7 +55,7 @@ tables:
     domain_id: shop
     class_term: order
     columns:
-      - {name: id, data_type: integer, is_primary_key: true, visible_to: [org_admin, clerk]}
+      - {name: id, data_type: integer, is_primary_key: true, visible_to: [org_admin, clerk, teller]}
       - {name: status, data_type: varchar, visible_to: [org_admin]}
   - source_id: shop-pg
     table: order_by_id
@@ -58,11 +63,11 @@ tables:
     domain_id: shop
     class_term: order
     columns:
-      - {name: id, data_type: integer, is_primary_key: true, visible_to: [org_admin, clerk, by_id_only]}
-      - {name: status, data_type: varchar, visible_to: [org_admin, clerk, by_id_only]}
+      - {name: id, data_type: integer, is_primary_key: true, visible_to: [org_admin, clerk, teller, by_id_only]}
+      - {name: status, data_type: varchar, visible_to: [org_admin, clerk, teller, by_id_only]}
       - name: _nf_order_id
         data_type: integer
-        visible_to: [org_admin, clerk, by_id_only]
+        visible_to: [org_admin, clerk, teller, by_id_only]
         native_filter_type: query_arg
         native_filter_required: true
   - source_id: shop-pg
