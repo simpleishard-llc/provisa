@@ -27,7 +27,13 @@ from collections.abc import Mapping
 from typing import Any
 
 from provisa.pgcatalog_core.statements import CATALOG_NAMES, CATALOG_SCHEMAS, reads_catalog
-from provisa.pgwire.catalog_route import RESOLVED_REGS, CatalogRequest, address, next_txid
+from provisa.pgwire.catalog_route import (
+    RESOLVED_REGS,
+    CatalogRequest,
+    address,
+    govern_addressed,
+    next_txid,
+)
 from provisa.pgwire.cast_types import record_text
 from provisa.pgwire.client_statement import ClientStatement, kept_per_text
 from provisa.pgwire.catalog_data import (
@@ -953,7 +959,8 @@ def _read_meta(
 ):
     """The statement as a read of the meta domain, governed as any read is (REQ-2190): ``run``
     takes the coroutine onto the connection's loop."""
-    from provisa.pgwire._pipeline import _execute_plan, govern_catalog_plan
+    from provisa.pgwire._pipeline import _execute_plan
+    from provisa.pgwire.own_statement import refuse_reserved_names
 
     sql = statement.text.strip().rstrip(";")
     request = _catalog_request(statement, role_id, state, session)
@@ -967,7 +974,9 @@ def _read_meta(
         request = dataclasses.replace(request, session=told)
 
     async def read():
-        plan = await govern_catalog_plan(addressed, role_id, request)
+        # REQ-266: judged on what the client wrote; the forms written into it hold Provisa's names.
+        await refuse_reserved_names(statement.required(), sql, role_id, state)
+        plan = await govern_addressed(addressed, role_id, request)
         return await _execute_plan(plan)
 
     try:
@@ -976,7 +985,12 @@ def _read_meta(
         answered = postgres_error(exc) or from_engine(exc)
         if answered is not None:
             raise answered from exc
-        log.error("[CATALOG] sql=%r addressed=%r: %s", sql[:200], addressed[:200], exc)
+        log.error(
+            "[CATALOG] sql=%r addressed=%r: %s",
+            sql[:200],
+            addressed.sql(dialect="postgres")[:200],
+            exc,
+        )
         raise
 
 

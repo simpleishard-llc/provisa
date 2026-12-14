@@ -456,7 +456,8 @@ async def _join_keys(join, ctx, role_id: str) -> list:
     row rules choose the rows and its masks the values the source is asked for."""
     from provisa.compiler.governed_relation import relations
     from provisa.core.request_context import current_session_vars
-    from provisa.pgwire._pipeline import _execute_plan, _govern_and_route
+    from provisa.pgwire._pipeline import _execute_plan
+    from provisa.pgwire.own_statement import govern_own_statement
 
     # The binder's tree (REQ-913), copied: ``join`` keys the values handed back, so its own tree
     # is never rewritten.
@@ -473,9 +474,8 @@ async def _join_keys(join, ctx, role_id: str) -> list:
                 f"{table.name!r}, read for a parameter's values, is not in the role's model"
             )
         relation.relation.replace(_semantic_table(metas[0], relation.alias))
-    plan = await _govern_and_route(
-        tree.sql(dialect="postgres"), role_id, session_vars=current_session_vars.get()
-    )
+    # A view's own rules stay in it, under governance's names: Provisa's own (REQ-266).
+    plan = await govern_own_statement(tree, role_id, session_vars=current_session_vars.get())
     result = await _execute_plan(plan)
     return [row[0] for row in result.rows]
 

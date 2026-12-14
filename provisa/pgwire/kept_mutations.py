@@ -46,6 +46,11 @@ class KeptMutation:
     params: list | None
 
 
+#: A read that says what a write gives: its statement (None: nothing to read), the kept op, the
+#: columns it gives.
+_Read = tuple[exp.Expr | None, str, list[str]]
+
+
 def _named(name: str) -> exp.Identifier:
     return exp.to_identifier(name, quoted=True)
 
@@ -66,13 +71,13 @@ def _filtered(select: exp.Select, where: exp.Expr | None) -> exp.Select:
     return select
 
 
-def _reads(tree: Any, columns: list[str], key: list[str]) -> tuple[str, str, list[str]]:
+def _reads(tree: Any, columns: list[str], key: list[str]) -> _Read:
     """The read that says what ``tree`` writes: (its statement, the kept op, the columns it
     gives)."""
     from provisa.core.env_changes import DELETE, TRUNCATE, UPSERT
 
     if isinstance(tree, exp.TruncateTable):
-        return "", TRUNCATE, []  # one marker: nothing to read
+        return None, TRUNCATE, []  # one marker: nothing to read
     if isinstance(tree, exp.Insert):
         target = tree.this
         listed = [c.name for c in target.expressions] if isinstance(target, exp.Schema) else columns
@@ -84,36 +89,32 @@ def _reads(tree: Any, columns: list[str], key: list[str]) -> tuple[str, str, lis
             )
         alias = exp.TableAlias(this=exp.to_identifier("__v"), columns=[_named(c) for c in listed])
         rows = exp.Subquery(this=tree.expression.copy(), alias=alias)
-        return _sql(exp.select("*").from_(rows)), UPSERT, listed
+        return exp.select("*").from_(rows), UPSERT, listed
     if isinstance(tree, exp.Update):
         sets = {e.this.name: e.expression for e in tree.expressions}
         unknown = sorted(set(sets) - set(columns))
         if unknown:
             raise PermissionError(f"UPDATE sets no column of the table: {', '.join(unknown)}")
         select = exp.Select(expressions=_given(columns, sets)).from_(tree.this.copy())
-        return _sql(_filtered(select, tree.args.get("where"))), UPSERT, columns
+        return _filtered(select, tree.args.get("where")), UPSERT, columns
     if isinstance(tree, exp.Delete):
         select = exp.Select(expressions=[exp.column(_named(k)) for k in key])
         select = select.from_(tree.this.copy())
-        return _sql(_filtered(select, tree.args.get("where"))), DELETE, key
+        return _filtered(select, tree.args.get("where")), DELETE, key
     raise PermissionError(
         f"{type(tree).__name__.upper()} is not kept in an environment's change log; use INSERT, "
         "UPDATE, DELETE, MERGE or TRUNCATE"
     )
 
 
-def _sql(node: Any) -> str:
-    return node.sql(dialect="postgres")
-
-
-def _merge_steps(tree: Any, columns: list[str], key: list[str]) -> list[tuple[str, str, list[str]]]:
+def _merge_steps(tree: Any, columns: list[str], key: list[str]) -> list[_Read]:
     """The reads that say what a MERGE writes, one per WHEN clause, in clause order: (statement,
     kept op, columns it gives)."""
     from provisa.core.env_changes import DELETE, UPSERT
 
     target, source, on = tree.this, tree.args["using"], tree.args["on"]
     alias = target.alias_or_name
-    steps: list[tuple[str, str, list[str]]] = []
+    steps: list[_Read] = []
     earlier: dict[bool, list[exp.Expr]] = {True: [], False: []}  # a row takes the first
     for when in tree.args["whens"].expressions:
         if when.args.get("source"):
@@ -140,10 +141,10 @@ def _merge_steps(tree: Any, columns: list[str], key: list[str]) -> list[tuple[st
                         f"MERGE sets no column of the table: {', '.join(unknown)}"
                     )
                 joined.set("expressions", _given(columns, sets, alias))
-                steps.append((_sql(joined), UPSERT, columns))
+                steps.append((joined, UPSERT, columns))
             else:  # DELETE
                 joined.set("expressions", [exp.column(_named(k), table=_named(alias)) for k in key])
-                steps.append((_sql(joined), DELETE, key))
+                steps.append((joined, DELETE, key))
             continue
         if not isinstance(then, exp.Insert):
             raise PermissionError("MERGE ... WHEN NOT MATCHED takes an INSERT")
@@ -162,7 +163,7 @@ def _merge_steps(tree: Any, columns: list[str], key: list[str]) -> list[tuple[st
         unmatched = exp.Not(this=exp.Exists(this=matching))
         select = exp.Select(expressions=values).from_(source.copy())
         conjuncts = guard.flatten(unnest=False) if isinstance(guard, exp.And) else [guard]
-        steps.append((_sql(select.where(exp.and_(unmatched, *conjuncts))), UPSERT, listed))
+        steps.append((select.where(exp.and_(unmatched, *conjuncts)), UPSERT, listed))
     return steps
 
 
@@ -174,7 +175,8 @@ async def keep(mutation: KeptMutation, state: Any) -> Any:
     from provisa.core.ir_types import to_ir
     from provisa.core.request_context import active_env, require_current_org
     from provisa.executor.result import QueryResult
-    from provisa.pgwire._pipeline import _execute_plan, _govern_and_route
+    from provisa.pgwire._pipeline import _execute_plan
+    from provisa.pgwire.own_statement import govern_own_statement
 
     table = next(t for t in state.tables if t["id"] == mutation.table_id)
     columns = [c["column_name"] for c in table["columns"]]
@@ -194,8 +196,9 @@ async def keep(mutation: KeptMutation, state: Any) -> Any:
     found: list[tuple[str, list[dict[str, Any]]]] = []
     for read, op, given in steps:
         rows: list[dict[str, Any]] = []
-        if read:
-            plan = await _govern_and_route(read, mutation.role_id, params=mutation.params)
+        if read is not None:
+            # A view's own rules stand in it under governance's names: Provisa's own (REQ-266).
+            plan = await govern_own_statement(read, mutation.role_id, params=mutation.params)
             result = await _execute_plan(plan, state)
             rows = [dict(zip(given, r, strict=True)) for r in result.rows]
         found.append((op, rows))

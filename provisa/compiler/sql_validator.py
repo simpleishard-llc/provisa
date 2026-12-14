@@ -58,12 +58,12 @@ from provisa.compiler import temp_tables
 from provisa.compiler.cte_utils import cte_in_scope, names_a_cte_in_scope
 from provisa.transpiler import dialects, sqlglot_ext
 from provisa.transpiler.node_names import pg_call_name
-from provisa.compiler.governed_relation import OWN_IDENTIFIER
+from provisa.compiler.governed_relation import reserved_names_written
 from provisa.compiler.params import IMPLIED_VALUE
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.sql_rewrite import context_derived
 from provisa.compiler.sql_types import key_list
-from provisa.core.domain_policy import reserved_name, reserved_name_message
+from provisa.core.domain_policy import reserved_name_message
 from provisa.core.source_type_descriptor import types_with
 from provisa.compiler.stage2 import (
     GovernanceContext,
@@ -332,7 +332,7 @@ def _validate_sql(
         readings.append(normalize_identifiers(written.copy(), dialect="postgres"))
 
     seen: set[tuple[str, str, tuple[int, int] | None]] = set()
-    violations: list[ValidationViolation] = _check_reserved_names(written)
+    violations: list[ValidationViolation] = reserved_name_violations(written)
     for tree in readings:
         for v in _violations(
             tree,
@@ -352,18 +352,16 @@ def _validate_sql(
     return violations
 
 
-def _check_reserved_names(tree: exp.Expr) -> list[ValidationViolation]:  # REQ-266
+def reserved_name_violations(tree: exp.Expr) -> list[ValidationViolation]:  # REQ-266
     """V008 for each name the statement writes that begins with Provisa's own prefix, wherever it
     stands -- a relation, its alias or its column list, a column, a CTE, an output. Governance and
     the stages after it write such names into the statement and find their own relations by them;
     a role's in their place would be taken for governance's. A view's own rules are in the
     statement already, under names governance marked as its own; the view's SQL is judged."""
-    names = dict.fromkeys(
-        i.name
-        for i in tree.find_all(exp.Identifier)
-        if reserved_name(i.name) and OWN_IDENTIFIER not in i.meta
-    )
-    return [ValidationViolation("V008", reserved_name_message("SQL", name)) for name in names]
+    return [
+        ValidationViolation("V008", reserved_name_message("SQL", name))
+        for name in reserved_names_written(tree)
+    ]
 
 
 _POSTGRES = Postgres()

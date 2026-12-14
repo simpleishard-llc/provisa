@@ -1,0 +1,92 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 85b2fdd0-ebcf-43b0-9297-1d39e61ccf0f
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A statement Provisa writes from one it has already judged, sent through the one pipeline (REQ-266).
+
+A name beginning with ``_provisa_`` is refused in a statement a role sends (V008). Provisa sends the
+pipeline statements of its own that hold such names, each written from a statement already judged:
+
+- a client's catalog statement, addressed to the meta domain (``catalog_route.address``), whose
+  forms of PostgreSQL's functions read relations of their own;
+- the read of a parameter's values (``api.data.materialization``) and the reads of a kept mutation
+  (``kept_mutations``), cut out of a governed statement: a view's own rules stand in it under
+  governance's names.
+
+Such a statement is handed on as its tree, each reserved name in it marked as Provisa's
+(:func:`own_tree`), and is never judged again as a client's text would be. Every other rule holds
+on it as on any statement."""
+
+# Requirements: REQ-266, REQ-913, REQ-2190
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+import sqlglot.expressions as exp
+
+from provisa.compiler.governed_relation import mark_own_names
+
+if TYPE_CHECKING:
+    from provisa.pgwire._pipeline import _Plan
+
+
+def own_tree(tree: exp.Expr) -> exp.Expr:
+    """``tree``, a statement Provisa wrote, as a new statement: a copy held as a parse of its text
+    holds it, with nothing of what an earlier governance left on its nodes -- a relation it marked
+    governed would be passed over, its table read with no row rule -- and each reserved name marked
+    as Provisa's own."""
+    from provisa.compiler.sql_validator import built_as_read
+
+    own = tree.copy()
+    for node in own.walk():
+        node.meta.clear()
+    own = built_as_read(own)
+    mark_own_names(own)
+    return own
+
+
+async def govern_own_statement(
+    tree: exp.Expr,
+    role_id: str,
+    *,
+    params: list | None = None,
+    session_vars: dict[str, str] | None = None,
+) -> "_Plan":
+    """Govern and route ``tree``, a statement Provisa wrote from one it has judged, as ``role_id``.
+    ``tree`` is read, never changed. Its plan is kept apart from that of a client's statement of
+    the same words, which is judged by its own names."""
+    from provisa.pgwire import _pipeline
+    from provisa.pgwire.governed_plan import OWN_STATEMENT
+
+    given: dict[str, Any] = {}
+    if params is not None:
+        given["params"] = params
+    if session_vars is not None:
+        given["session_vars"] = session_vars
+    token = OWN_STATEMENT.set(True)
+    try:
+        return await _pipeline._govern_and_route(
+            tree.sql(dialect="postgres"), role_id, parsed=lambda: own_tree(tree), **given
+        )
+    finally:
+        OWN_STATEMENT.reset(token)
+
+
+async def refuse_reserved_names(tree: exp.Expr, text: str, role_id: str, state: Any) -> None:
+    """Refuse a client's statement (``tree``, read from ``text``) that uses one of Provisa's own
+    names, before Provisa writes a statement of its own from it: V008, recorded as a denial, as
+    the pipeline refuses it."""
+    from provisa.audit.pipeline import write_denial
+    from provisa.compiler.sql_validator import GovernanceRefused, reserved_name_violations
+
+    violations = reserved_name_violations(tree)
+    if violations:
+        await write_denial(text, role_id, None, None, state)
+        raise GovernanceRefused(violations)

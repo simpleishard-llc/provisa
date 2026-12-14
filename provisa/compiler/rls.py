@@ -32,11 +32,19 @@ from provisa.core.pg_data_type import pg_data_type
 Rule = exp.Expr  # pyright: ignore[reportPrivateImportUsage]  # sqlglot omits __all__
 
 
-def read_rule(text: str) -> Rule:  # REQ-913
+def read_rule(text: str) -> Rule:  # REQ-913, REQ-266
     """A row rule as written -- by an administrator, a stored row, a config file -- read once,
-    where it enters the pipeline; from there on it is carried as this expression."""
+    where it enters the pipeline; from there on it is carried as this expression. A write grant's
+    rows and check, and a tag's filter, are read the same way. One that uses a name Provisa keeps
+    for itself is refused (``ReservedPrefixName``)."""
+    from provisa.core.domain_policy import refuse_reserved_names_of
+
     # REQ-913: admin-rule -- the one text step a row rule takes, reading what its author wrote.
-    return sqlglot.parse_one(text, read="postgres")
+    rule = sqlglot.parse_one(text, read="postgres")
+    # REQ-266: refused at save and at config load; judged again where it is applied, since its own
+    # column would be read as that of a relation it gave governance's name.
+    refuse_reserved_names_of(rule, "Row rule")
+    return rule
 
 
 def as_rule(rule: str | Rule) -> Rule:

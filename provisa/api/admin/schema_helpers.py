@@ -720,7 +720,7 @@ def table_domain_refusal(
         domain_policy.table_domain_id(domain_id, table_name)
         domain_policy.require_table_name(table_name, alias)
         for column in columns:
-            domain_policy.refuse_reserved_name("Column", column.name, column.alias)
+            domain_policy.refuse_reserved_column(column.name, column.alias)
     except (
         domain_policy.TableDomainRequired,
         domain_policy.ReservedTableName,

@@ -124,6 +124,7 @@ import sqlglot
 from sqlglot import expressions as exp
 
 from provisa.compiler.definitions import refuse_definition
+from provisa.compiler.governed_relation import reserved_names_written
 
 # Bounded so a pathological caller issuing endless distinct one-off SQL shapes cannot grow this
 # without limit — an ordinary LRU-by-insertion-order eviction (not a strict LRU-by-access) is
@@ -372,7 +373,10 @@ async def prepare_front_end(
 
     if expand_operation_functions(parsed_input, raw_sql, role_id, state):
         raw_sql = parsed_input.sql(dialect="postgres")
-    shape_digest = _shape_digest_from_tree(parsed_input)
+    # REQ-266: a template holds its names as marked: one kept for a statement Provisa wrote never
+    # answers a client's same words.
+    written = reserved_names_written(parsed_input)
+    shape_digest = "\x00".join([_shape_digest_from_tree(parsed_input), *written])
     key = _cache_key(shape_digest, role_id, generation)
 
     with _lock:

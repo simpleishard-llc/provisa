@@ -32,6 +32,8 @@ from dataclasses import dataclass, field
 
 import sqlglot.expressions as exp
 
+from provisa.core.domain_policy import reserved_name
+
 #: The name a governed relation reads its table by, at every level of its chain (REQ-039). It is
 #: governance's own, never the statement's: engines differ in whether a qualifier is first the
 #: relation's name or a column of it, so the name is one no column of a table goes by.
@@ -39,10 +41,31 @@ SOURCE_NAME = "_provisa_source"
 #: What every name governance gives a relation of its own begins with (``env_changes.BASE_ROW``).
 _OWN_NAMES = "_provisa_"
 #: The mark on an identifier governance itself wrote into a statement before the statement is
-#: validated (``stage2.govern_fragment``), so the validator refuses such a name only where a
+#: validated (``stage2.govern_fragment``, ``pgwire.own_statement``), so the validator refuses such a name only where a
 #: person wrote it (REQ-266). Keyed by this process's secret: a parse takes node metadata from a
 #: client's comment, under the names the comment gives.
 OWN_IDENTIFIER = f"provisa_own_{secrets.token_hex(16)}"
+
+
+def mark_own_names(tree: exp.Expr) -> None:
+    """Mark each reserved name in ``tree``, a statement Provisa wrote, as its own, in place."""
+    for identifier in tree.find_all(exp.Identifier):
+        if reserved_name(identifier.name):
+            identifier.meta[OWN_IDENTIFIER] = True
+
+
+def reserved_names_written(tree: exp.Expr) -> list[str]:
+    """Each reserved name in ``tree`` that is not marked as Provisa's own, in the order read: what
+    a statement is refused for (V008). An outcome kept under a statement's text or shape is keyed
+    by these too, since neither says which names are marked."""
+    return list(
+        dict.fromkeys(
+            i.name
+            for i in tree.find_all(exp.Identifier)
+            if reserved_name(i.name) and OWN_IDENTIFIER not in i.meta
+        )
+    )
+
 
 #: What a governed relation's SELECT may not carry: each changes which rows or values it holds.
 _NOT_A_RELATION = (

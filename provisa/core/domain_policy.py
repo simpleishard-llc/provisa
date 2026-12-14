@@ -37,7 +37,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
+
+if TYPE_CHECKING:
+    from sqlglot.expressions import Expr
 
 #: Provisa's own domains, which hold its catalog, operations and ontology rather than a model's
 #: data (provisa-ui/src/lib/internalDomains.ts names the same). REQ-2141 (amended 2026-12-08):
@@ -258,20 +261,31 @@ RESERVED_TABLE_NAME = "commands"
 #: governed relation reads its table by, its change log's, the versions of a bitemporal table's.
 RESERVED_PREFIX = "_provisa_"
 
+#: The names governance and the stages after it read a relation of their own by, over a table's
+#: columns: a column of that name could be taken for the relation (ClickHouse reads a qualifier as
+#: a column first), so no source column is registered under one, aliased or not.
+#: ``test_reserved_names`` holds it to the names the code writes.
+OWN_RELATIONS = frozenset(
+    RESERVED_PREFIX + name
+    for name in ("source", "base", "log", "marker", "kept", "ranked", "version", "history", "v")
+)
+
 
 def reserved_name(name: str) -> bool:  # REQ-266
     """Whether ``name`` begins with :data:`RESERVED_PREFIX` to any engine: in any letter case,
     and in any spelling an engine compares equal -- MySQL and SQL Server tell no accent or width
-    apart in an identifier, and an upper-case fold takes ``\u0131`` and ``\u017f`` for I and S."""
+    apart in an identifier and pass over a control character, MySQL reads ``\u00df`` as s, and an
+    upper-case fold takes ``\u0131`` and ``\u017f`` for I and S."""
     import unicodedata
 
-    if name.isascii():
+    if name.isascii() and name.isprintable():
         return name.lower().startswith(RESERVED_PREFIX)
     plain = "".join(
         char
         for char in unicodedata.normalize("NFKD", name)
         if unicodedata.category(char) not in ("Mn", "Cf", "Cc")
     )
+    plain = plain.replace("\u00df", "s").replace("\u1e9e", "s")
     return plain.upper().lower().startswith(RESERVED_PREFIX)
 
 
@@ -284,13 +298,28 @@ def reserved_name_message(what: str, name: str) -> str:
 
 
 class ReservedPrefixName(ValueError):  # REQ-266
-    """A table, a column or a temporary table is given a name Provisa keeps for itself."""
+    """A table, a column or a temporary table is given a name Provisa keeps for itself, or an
+    administrator's predicate uses one."""
 
     code = "schema.name_reserved_prefix"
 
-    def __init__(self, what: str, name: str) -> None:
-        super().__init__(reserved_name_message(what, name))
+    def __init__(self, what: str, name: str, instead: str = "") -> None:
+        super().__init__(reserved_name_message(what, name) + instead)
         self.table = name
+
+
+class ReservedSourceColumn(ReservedPrefixName):  # REQ-266
+    """A source's column is registered under its own name, which begins with Provisa's prefix."""
+
+    code = "schema.source_column_reserved_prefix"
+
+    def __init__(self, name: str) -> None:
+        super().__init__(
+            "Column",
+            name,
+            " To register a source column of that name, give it another one: set its alias "
+            "(`alias` in a configuration, the column's alias in the admin UI).",
+        )
 
 
 def refuse_reserved_name(what: str, *names: str | None) -> None:  # REQ-266
@@ -303,15 +332,50 @@ def refuse_reserved_name(what: str, *names: str | None) -> None:  # REQ-266
             raise ReservedPrefixName(what, name)
 
 
-def refuse_reserved_names_in(view_sql: str) -> None:  # REQ-266
-    """Refuse a view whose SQL gives or reads one of Provisa's own names (:class:`ReservedPrefixName`),
-    as a statement that does is refused: its SQL becomes part of every statement that reads it."""
+def refuse_reserved_column(name: str, alias: str | None) -> None:  # REQ-266
+    """Refuse a registered column whose name in SQL is one of Provisa's own. A source names its
+    columns as it likes (Provisa's own Neo4j export writes ``_provisa_id``), so one whose name in
+    the source begins with the prefix is registered under an alias that does not
+    (:class:`ReservedSourceColumn` says so) -- except under a name governance itself reads a
+    relation by (:data:`OWN_RELATIONS`), which an engine could take for that relation."""
+    refuse_reserved_name("Column", alias)
+    # ``_provisa_source_0``: one of several relations a statement reads (mv.view_reinject).
+    if name.casefold().rstrip("0123456789").rstrip("_") in OWN_RELATIONS:
+        raise ReservedPrefixName("Column", name)
+    if alias:
+        return
+    try:
+        refuse_reserved_name("Column", name)
+    except ReservedPrefixName:
+        raise ReservedSourceColumn(name) from None
+
+
+def refuse_reserved_names_in(sql: str, what: str = "SQL") -> None:  # REQ-266
+    """Refuse an administrator's SQL -- a view's, a row rule's, a write grant's, any predicate's or
+    expression's -- that gives or reads one of Provisa's own names (:class:`ReservedPrefixName`),
+    as a statement that does is refused: it becomes part of every statement it applies to.
+    ``what`` says whose SQL it is. SQL that cannot be read is refused as such (a ValueError)."""
     from sqlglot.dialects.postgres import Postgres
+    from sqlglot.errors import TokenError
     from sqlglot.tokens import TokenType
 
-    for token in Postgres().tokenize(view_sql):
+    try:
+        tokens = Postgres().tokenize(sql)
+    except TokenError as exc:
+        raise ValueError(f"{what} does not parse: {exc}") from exc
+    for token in tokens:
         if token.token_type in (TokenType.VAR, TokenType.IDENTIFIER) and reserved_name(token.text):
-            raise ReservedPrefixName("SQL", token.text)
+            raise ReservedPrefixName(what, token.text)
+
+
+def refuse_reserved_names_of(tree: "Expr", what: str) -> None:  # REQ-266, REQ-913
+    """:func:`refuse_reserved_names_in` of an administrator's SQL already read as ``tree``: the
+    check where it is applied."""
+    from sqlglot.expressions import Identifier
+
+    for identifier in tree.find_all(Identifier):
+        if reserved_name(identifier.name):
+            raise ReservedPrefixName(what, identifier.name)
 
 
 class ReservedTableName(ValueError):  # REQ-1929

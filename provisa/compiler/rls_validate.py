@@ -39,6 +39,7 @@ from sqlglot.errors import SqlglotError
 
 from provisa.compiler.cte_utils import names_a_cte_in_scope
 from provisa.compiler.naming import apply_sql_name, domain_to_sql_name
+from provisa.core.domain_policy import ReservedPrefixName, refuse_reserved_names_of
 
 
 @dataclass(frozen=True)
@@ -180,6 +181,10 @@ def validate_rls_predicate(  # REQ-1676
         return f"RLS predicate does not parse: {e}"
     if parsed is None:
         return "RLS predicate is empty"
+    try:
+        refuse_reserved_names_of(parsed, "Row rule")  # REQ-266
+    except ReservedPrefixName as refused:
+        return str(refused)
     tree = cast("exp.Expression", parsed)  # sqlglot stub types parse_one as Expr
     if isinstance(tree, (exp.Select, exp.Union, exp.Command, exp.Insert, exp.Update, exp.Delete)):
         return f"RLS predicate must be a boolean expression, not a {type(tree).__name__.upper()}"
