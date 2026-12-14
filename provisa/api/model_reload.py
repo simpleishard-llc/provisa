@@ -36,7 +36,13 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 from provisa.api import rebuild_trace
-from provisa.core import config_stamp, deployment_settings, domain_policy, model_change
+from provisa.core import (
+    config_stamp,
+    deployment_settings,
+    domain_policy,
+    model_change,
+    source_indexes,
+)
 from provisa.core.config_watch import NOT_RELOADED, Target
 from provisa.core.environments import PROD
 from provisa.core.request_context import (
@@ -562,6 +568,16 @@ def targets() -> list[Target]:
                 loaded=lambda rt=rt: rt.replica_stamp,
                 watched=lambda rt=rt: _held(rt),
                 reload=lambda rt=rt: reload_replicas(rt),
+            )
+        )
+        out.append(
+            Target(
+                name=f"org {key}: indexes",
+                db=rt.tenant_db,
+                kind=config_stamp.INDEXES,
+                loaded=lambda rt=rt: rt.index_stamp,
+                watched=lambda rt=rt: _held(rt),
+                reload=lambda rt=rt: _bound(rt, lambda: source_indexes.read_copies(state)),
             )
         )
     return out

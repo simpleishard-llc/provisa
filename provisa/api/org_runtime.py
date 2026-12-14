@@ -53,6 +53,7 @@ from provisa.core import model_epochs, request_deadline
 from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.env_classes import BINDING_COLUMN, SYNTHETIC
 from provisa.core.environments import PROD
+from provisa.core.source_indexes import SourceIndexes
 from provisa.executor.pool import SourcePool
 from provisa.federation.registered_tables_cache import RegisteredTablesCache
 from provisa.federation.replica_address import ReplicaRoutes, off_source
@@ -95,7 +96,7 @@ def runtime_key(org_id: str, env: str | None = None) -> str:
 
 #: What a request or a listing fills in from the model, which changes no plan.
 _DECIDES_NO_PLAN = frozenset(
-    {"grpc_descriptor", "json_form_change", "mcp_catalog_index", "source_rows"}
+    {"grpc_descriptor", "index_stamp", "json_form_change", "mcp_catalog_index", "source_rows"}
 )
 
 
@@ -352,6 +353,10 @@ class OrgRuntime:
     # REQ-2320: each natively nested column whose type at its source is no longer the one it was
     # registered with, as last found (api/column_drift.py). The build marks them.
     column_drift: "Drifts" = field(default_factory=dict)
+    # REQ-2404: which columns of the tables are indexed, as last read (core/source_indexes.py), and
+    # the ``indexes`` stamp the copies' part was read at.
+    source_indexes: SourceIndexes = field(default_factory=SourceIndexes)
+    index_stamp: int | None = None
 
     # What a request is governed by: one object of one build, replaced by one assignment
     # (:meth:`publish_model`). Each part is read and written under its own name below.

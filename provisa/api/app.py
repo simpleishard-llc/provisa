@@ -35,7 +35,8 @@ from starlette.requests import HTTPConnection
 from provisa.api.engine_error_names import client_text
 from provisa.federation.colocation import colocation_key
 from provisa.federation.registry_view import read_registry
-from provisa.core import model_change, model_epochs, registry_generation
+from provisa.core import model_change, model_epochs, registry_generation, source_indexes
+from provisa.core.source_indexes import SourceIndexes
 from provisa.core.config_location import config_path_str
 from provisa.core.connection_loop import (
     CrossLoopLock,
@@ -781,6 +782,11 @@ class AppState:
     @pg_enum_types.setter
     def pg_enum_types(self, value: dict) -> None:
         self._active_runtime().pg_enum_types = value
+
+    @property
+    def source_indexes(self) -> SourceIndexes:
+        """REQ-2404: what is known of the indexes of this org's tables."""
+        return self._active_runtime().source_indexes
 
     @property
     def pg_source_enums(self) -> dict:
@@ -4574,6 +4580,7 @@ async def _rebuild_schemas_impl(
         start_replica_convergence()
     # REQ-2320: on every worker, each of which refuses the reads of a column that has drifted.
     column_drift.start(state)
+    source_indexes.start(state)  # REQ-2404
 
     # REQ-1914: the compiled model is published and a request reads it. What this build derives
     # that no request is governed by is its after-answer pass, which supersedes the pass of
