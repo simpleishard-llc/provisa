@@ -48,13 +48,16 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import contextvars
 import logging
 import os
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 
 from provisa.core.connection_loop import CrossLoopLock
+from provisa.core.read_refusal import ReadRefused
 from provisa.federation import k8s_provisioner as k8s
 
 log = logging.getLogger(__name__)
@@ -146,6 +149,8 @@ _start_generations: dict[str, int] = {"": 0}
 # The one lock under which a restarted coordinator's catalogs are reissued, so N concurrent queries
 # that see the restart reissue them once.
 _RESTART_LOCK = "coordinator-restart"
+# The one under which a shard's shared terminal is restored (restore_replaced_terminal).
+_TERMINAL_LOCK = "shared-terminal"
 
 
 async def coordinator_generation(state: Any, *, fresh: bool = False) -> int:  # REQ-2073
@@ -220,6 +225,126 @@ async def ensure_shard_awake(shard: str, *, lane: str = "shared", size: Any = No
         return True
 
 
+class EngineNotServing(ReadRefused):  # REQ-1448, REQ-1619
+    """A query needs an engine that is still starting, or that the cluster has no machine for."""
+
+    code = "query.engine_starting"
+
+    def __init__(self, engine: str) -> None:
+        super().__init__(
+            f"The query engine {engine} is still starting and this query needs it. "
+            "Try again shortly."
+        )
+        self.params = {"engine": engine}
+
+
+async def shard_serves(shard: str) -> bool:  # REQ-1619
+    """Whether ``shard`` is serving now, WITHOUT starting it or waiting for it.
+
+    What an org's runtime build asks (``app._build_org_runtime``): a shard that is not serving is
+    minutes away, or never comes (no capacity), and a sign-in, an administration page or the start
+    itself does not wait for it. The boot's own wake answers "no" for as long as it and the restore
+    of the shared terminal behind it are under way. Answers from the recheck window as
+    :func:`ensure_shard_awake` does."""
+    if _stop_tasks.get(shard) is not None:
+        return False
+    seen = _ready_seen.get(shard)
+    if _boot_converge is not None and shard == boot_shard():
+        if not _boot_converge.done():
+            return False
+        if _boot_restore is not None and not _boot_restore.done():
+            return False
+        if _boot_restore is None and seen is None:
+            # The boot's wake failed and the boot is still running: it stays deferred throughout.
+            return False
+    recheck = _int_env("PROVISA_ENGINE_READY_RECHECK_SECONDS", 60)
+    if seen is None or time.monotonic() - seen >= recheck:
+        if (await k8s.shard_status(shard))["state"] != "ready":
+            return False
+        _ready_seen[shard] = time.monotonic()
+    note_activity(shard)
+    return True
+
+
+# REQ-1619: the steps of the start that need the engine, kept while the boot's wake is under way and
+# run once the shared terminal is restored (restore_shared_terminal). Each carries the context it
+# was kept in (its org binding), as detached work does.
+_deferred_steps: list[tuple[str, contextvars.Context, Callable[[], Awaitable[None]]]] = []
+_deferred_guard = threading.Lock()
+_terminal_restored = False
+
+
+def defer_to_engine(name: str, step: Callable[[], Awaitable[None]]) -> bool:  # REQ-1619
+    """Keep ``step`` until this process's shared terminal is first restored, and run it then, on a
+    background worker. False, and nothing kept, when the engine is not being waited for: it is
+    always on, or its terminal is up; the caller then runs the step itself.
+
+    A step is never dropped: a wake that fails leaves it kept, and whichever wake brings the engine
+    up (the first query's, a sign-in's) runs it."""
+    if not k8s.provisioning_available():
+        return False
+    with _deferred_guard:
+        if _terminal_restored:
+            return False
+        _deferred_steps.append((name, contextvars.copy_context(), step))
+    log.warning("%s waits for the engine: it runs once the engine serves", name)
+    return True
+
+
+def _run_deferred_steps() -> None:
+    global _terminal_restored
+    with _deferred_guard:
+        _terminal_restored = True
+        steps = list(_deferred_steps)
+        _deferred_steps.clear()
+    if not steps:
+        return
+    from provisa.core.connection_loop import spawn_background
+
+    async def _run(step: Callable[[], Awaitable[None]]) -> None:
+        await step()
+
+    for name, context, step in steps:
+        log.warning("%s: the engine serves, running it now", name)
+        context.run(lambda step=step, name=name: spawn_background(_run(step), name=name))
+
+
+def finish_deferred_build(state: Any, org_id: str, env: str) -> None:  # REQ-1619
+    """An org environment's runtime was built while its engine was not serving, so none of its
+    catalogs are issued: wake the engine behind it and reissue them, exactly as a query would."""
+    from provisa.api.org_runtime import runtime_key
+
+    key = runtime_key(org_id, env)
+
+    async def _run() -> None:
+        from provisa.core.request_context import (
+            reset_current_env,
+            reset_current_org,
+            set_current_env,
+            set_current_org,
+        )
+        from provisa.otel_compat import detached_trace_context
+
+        token, env_token = set_current_org(org_id), set_current_env(env)
+        try:
+            if state.org_registry.get(key) is None:
+                # Dropped meanwhile: the runtime built in its place finishes itself.
+                return
+            with detached_trace_context():
+                await ensure_engine_awake(state)
+        finally:
+            reset_current_env(env_token)
+            reset_current_org(token)
+
+    name = f"engine catalogs of {key}"
+    # An isolated org's engine is a shard of its own, which the boot's wake does not bring up.
+    if not state.org_registry.get(key).isolated_engine and defer_to_engine(name, _run):
+        return
+    from provisa.core.connection_loop import spawn_background
+
+    spawn_background(_run(), name=name)
+
+
 async def attach_if_serving(state: Any) -> bool:
     """The background path's engine check: is a live coordinator attached, WITHOUT starting one?
 
@@ -247,8 +372,7 @@ async def attach_if_serving(state: Any) -> bool:
             "the default org has no built runtime, so the engine a background job dispatches to "
             "cannot be resolved"
         )
-    if default.engine_generation != generation(shard):
-        await restore_shared_terminal(state, shard, generation(shard))
+    await restore_replaced_terminal(state)
     return True
 
 
@@ -334,9 +458,11 @@ def start_boot_wake() -> None:
     allocated, and :func:`finish_boot_wake` restores the shared terminal once this completes. A
     second build in the same boot (the identity provider's auto-configuration rebuilds) joins the
     converge still under way rather than starting another."""
-    global _boot_converge
+    global _boot_converge, _terminal_restored
     if _boot_converge is not None and not _boot_converge.done():
         return
+    with _deferred_guard:
+        _terminal_restored = False
     from provisa.core.connection_loop import spawn_background
 
     _boot_converge = spawn_background(converge_boot_shard(), name="engine-boot-converge")
@@ -404,6 +530,32 @@ async def converge_shard(shard: str, *, lane: str = "shared", size: Any = None) 
             await k8s.ensure_shared_shard(shard)
         _ready_seen[shard] = time.monotonic()
         note_activity(shard)
+
+
+async def restore_replaced_terminal(state: Any) -> None:
+    """Restore the shared terminal when the coordinator it was built on is not the one serving the
+    control plane's shard: once, for however many orgs' queries and builds find that at once (two
+    restores side by side drop each other's system catalogs)."""
+    from provisa.core.request_context import (
+        PROD,
+        reset_current_env,
+        reset_current_org,
+        set_current_env,
+        set_current_org,
+    )
+
+    shard = boot_shard()
+    async with _lock_for(_TERMINAL_LOCK):
+        if state.org_registry.get(state.org_id).engine_generation == generation(shard):
+            return
+        # The terminal and the catalogs it holds are the deployment org's, whichever org's query
+        # or build found the coordinator replaced.
+        token, env_token = set_current_org(state.org_id), set_current_env(PROD)
+        try:
+            await restore_shared_terminal(state, shard, generation(shard))
+        finally:
+            reset_current_env(env_token)
+            reset_current_org(token)
 
 
 async def restore_shared_terminal(state: Any, shard: str, stamp: int) -> None:
@@ -476,6 +628,7 @@ async def restore_shared_terminal(state: Any, shard: str, stamp: int) -> None:
         log.info("reconciled %d landed table(s) after shard %s restarted", len(landed), shard)
 
     default.engine_generation = stamp
+    _run_deferred_steps()
 
 
 async def _reissue_kafka_catalogs(state: Any, raw: dict) -> None:  # REQ-2073
@@ -583,24 +736,39 @@ async def _wake_isolated(state: Any, org_id: str, env: str, runtime: Any) -> Non
     The runtime rebuilt is the ENVIRONMENT's, because the catalogs are the environment's: see
     :func:`_rebuild_env_runtime`.
     """
-    from provisa.api.org_runtime import runtime_key
-
     # REQ-1459: the shard answering the org now -- its Pro HA standby after a failover.
     shard = k8s.serving_isolated_shard(org_id)
     await ensure_shard_awake(shard, lane="isolated", size=await isolated_wake_size(state, org_id))
     if runtime.engine_generation == generation(shard):
         return
+    await _reissue_runtime(state, org_id, env, shard, generation(shard))
 
+
+def _reissue_lock(key: str) -> str:
+    """The name of the lock an org environment's runtime is rebuilt under by a wake."""
+    return f"reissue:{key}"
+
+
+async def _reissue_runtime(state: Any, org_id: str, env: str, shard: str, current: int) -> None:
+    """Rebuild the org environment's runtime, which is what reissues its catalogs on ``shard``'s
+    new coordinator, generation ``current``: once, for however many callers found it stamped with
+    an older one. Each read the runtime before it waited for the engine, so it is read again here."""
     from provisa.api.app import ensure_org_runtime
+    from provisa.api.org_runtime import runtime_key
 
-    state.org_registry.invalidate(runtime_key(org_id, env))
-    log.info(
-        "rebuilding org %s environment %s runtime: dedicated engine shard %s restarted",
-        org_id,
-        env,
-        shard,
-    )
-    await ensure_org_runtime(org_id, env)
+    key = runtime_key(org_id, env)
+    async with _lock_for(_reissue_lock(key)):
+        runtime = state.org_registry.get(key)
+        if runtime is not None and runtime.engine_generation == current:
+            return
+        state.org_registry.invalidate(key)
+        log.info(
+            "rebuilding org %s environment %s runtime: engine shard %s restarted",
+            org_id,
+            env,
+            shard,
+        )
+        await ensure_org_runtime(org_id, env)
 
 
 def active_shard(state: Any) -> str | None:
@@ -866,13 +1034,7 @@ async def _rebuild_env_runtime(state: Any, org_id: str, env: str, shard: str, cu
     if runtime.engine_generation == current:
         return
 
-    from provisa.api.app import ensure_org_runtime
-
-    state.org_registry.invalidate(key)
-    log.info(
-        "rebuilding org %s environment %s runtime: engine shard %s restarted", org_id, env, shard
-    )
-    await ensure_org_runtime(org_id, env)
+    await _reissue_runtime(state, org_id, env, shard, current)
 
 
 async def ensure_engine_awake(state: Any) -> None:
@@ -885,11 +1047,50 @@ async def ensure_engine_awake(state: Any) -> None:
 
     While the boot's background wake is under way (:func:`finish_boot_wake`) this waits for it
     first: one wake and one restore of the shared terminal, never a second beside it.
+
+    A query whose time runs out before the engine serves, or whose wake the cluster could not
+    complete, is refused by name (:class:`EngineNotServing`), not reported as a slow statement.
     """
-    pending = _boot_restore
-    if pending is not None and not pending.done():
-        await asyncio.wrap_future(pending)
-    await _ensure_engine_awake(state)
+    if not k8s.provisioning_available():
+        await _ensure_engine_awake(state)
+        return
+    from provisa.core import request_deadline
+    from provisa.core.request_context import require_current_org
+
+    require_current_org()  # unbound work is refused as that, before anything is waited for
+    left = request_deadline.remaining()
+    # Ends just before the request's own deadline, which would say only that it timed out.
+    shard = boot_shard()
+    wait = asyncio.timeout(None if left is None else left - min(1.0, left * 0.1))
+    try:
+        async with wait:
+            pending = _boot_restore
+            if pending is not None and not pending.done():
+                # Shielded: a query that stops waiting does not end the wake others wait on.
+                await asyncio.shield(asyncio.wrap_future(pending))
+            await _runtime_settled(state)
+            shard = active_shard(state) or shard
+            await _ensure_engine_awake(state)
+    except TimeoutError as exc:
+        if not wait.expired():
+            raise
+        raise EngineNotServing(shard) from exc
+    except k8s.K8sProvisioningError as exc:
+        log.exception("a query needs an engine the cluster did not bring up")
+        raise EngineNotServing(shard) from exc
+
+
+async def _runtime_settled(state: Any) -> None:
+    """Wait out a rebuild of the bound org environment's runtime that is under way: a wake reissues
+    its catalogs by dropping it and building it again (:func:`_reissue_runtime`), and a query bound
+    before that, or held by the wake itself, resumes while there is none."""
+    from provisa.api.org_runtime import runtime_key
+    from provisa.core.request_context import active_env, require_current_org
+
+    key = runtime_key(require_current_org(), active_env())
+    if state.org_registry.get(key) is None:
+        async with _lock_for(_reissue_lock(key)):
+            pass
 
 
 async def _ensure_engine_awake(state: Any) -> None:
@@ -919,8 +1120,7 @@ async def _ensure_engine_awake(state: Any) -> None:
                 "the default org has no built runtime, so the engine this query dispatches to "
                 "cannot be resolved"
             )
-        if default.engine_generation != generation(shard):
-            await restore_shared_terminal(state, shard, generation(shard))
+        await restore_replaced_terminal(state)
         await _rebuild_env_runtime(state, state.org_id, env, shard, generation(shard))
         return
 
@@ -951,22 +1151,14 @@ async def _ensure_engine_awake(state: Any) -> None:
     # The coordinator that held this org's catalogs is gone. Rebuilding under the registry's own
     # per-org lock is what reissues them; a query released before that runs against an engine that
     # is perfectly healthy and has never heard of the org's sources.
-    from provisa.api.app import ensure_org_runtime
-
+    #
     # This org has no engine of its own, so it dispatches through the shared terminal — which is
     # still connected to the pod that just went away. Restoring it first is what makes the CREATE
     # CATALOG statements below reach the new coordinator instead of timing out at the old address.
     # The shared terminal is bound to the control plane's OWN shard (configured_engine_endpoint),
     # which is the shard a pooled org is placed on, so that is the generation to compare.
-    boot = boot_shard()
-    if state.org_registry.get(state.org_id).engine_generation != generation(boot):
-        await restore_shared_terminal(state, boot, generation(boot))
-
-    state.org_registry.invalidate(runtime_key(org_id, env))
-    log.info(
-        "rebuilding org %s environment %s runtime: engine shard %s restarted", org_id, env, shard
-    )
-    await ensure_org_runtime(org_id, env)
+    await restore_replaced_terminal(state)
+    await _reissue_runtime(state, org_id, env, shard, generation(shard))
 
 
 async def reissue_after_coordinator_restart(state: Any) -> None:  # REQ-2073
