@@ -261,7 +261,9 @@ class TestRoleBasedFieldFiltering:
             # The servicer selects the schema/context by the metadata role and passes that
             # role through governance (the IR path replaces the old parse_query(schema) call).
             mock_lower.assert_called_once()
-            assert mock_lower.call_args[0][0] is state.contexts["viewer"]
+            # A sized numeric is a string field: its exact digits (REQ-1961).
+            exact = state.contexts["viewer"].with_exact_decimals.return_value
+            assert mock_lower.call_args[0][0] is exact
             mock_compile.assert_called_once()
             assert mock_compile.call_args[0][1] == "viewer"
             govern.assert_awaited_once()
