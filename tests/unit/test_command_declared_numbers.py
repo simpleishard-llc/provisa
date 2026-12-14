@@ -30,6 +30,7 @@ from provisa.core.json_refusal import JsonValueRefused
 from provisa.executor.declared_rows import engine_rows
 from provisa.executor.function_dispatch import dispatch_function
 from provisa.executor.result import QueryResult
+from tests.helpers import stand_in_plan
 
 _NAN, _INF = float("nan"), float("inf")
 
@@ -190,7 +191,7 @@ async def test_a_relation_arguments_declared_numbers_are_checked_as_read(monkeyp
 
     async def govern(_sql, _role, *, relation_argument):
         assert relation_argument
-        return SimpleNamespace(limit_outcome=None)
+        return stand_in_plan(limit_outcome=None)
 
     async def execute(_plan, _state):
         return result

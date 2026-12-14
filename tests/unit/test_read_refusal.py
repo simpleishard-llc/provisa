@@ -32,6 +32,7 @@ import provisa
 from provisa.core.read_refusal import ReadRefused
 from provisa.core.region_stores import HomeRegionUnavailable
 from provisa.federation.replica_state import ReplicaBuildFailed
+from tests.helpers import stand_in_plan
 
 _TABLE = "dq-checker.quality.pets_scan"
 _REASON = "checker 'great_expectations' exited 2: it is not installed"
@@ -88,7 +89,7 @@ async def test_the_cypher_route_lets_the_refusal_through_to_its_handler(monkeypa
 
     monkeypatch.setattr("provisa.pgwire._pipeline._execute_plan", _execute)
     monkeypatch.setattr("provisa.pgwire._pipeline.require_governed_plan", lambda plan: None)
-    plan = types.SimpleNamespace(physical_sql="SELECT 1", exec_sql="SELECT 1")
+    plan = stand_in_plan(physical_sql="SELECT 1", exec_sql="SELECT 1")
     with pytest.raises(ReplicaBuildFailed, match="pets_scan"):
         await cypher_router._run_plan(plan, types.SimpleNamespace())
 
