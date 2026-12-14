@@ -53,16 +53,18 @@ def instance(tmp_path_factory) -> Iterator[Instance]:
 
     path = tmp_path_factory.mktemp("demo_context_pages") / "config.yaml"
     shipped = REPO / "config" / "provisa-install.yaml"
-    roles = yaml.safe_load(shipped.read_text())["roles"]
-    [analyst] = [r for r in roles if r["id"] == _ANALYST]
+    config = yaml.safe_load(shipped.read_text())
+    [analyst] = [r for r in config["roles"] if r["id"] == _ANALYST]
     store_only = {
         "id": _STORE_ONLY,
         "description": "Reads the pet store's domain alone.",
         "capabilities": [*analyst["capabilities"], "catalog_read"],
         "domain_access": ["pet-store"],
-        "parents": ["developer"],  # the standard role that brings catalog_read
+        # The demo's role brings its column grants; developer brings catalog_read.
+        "parents": [_ANALYST, "developer"],
     }
-    path.write_text(yaml.safe_dump({"includes": [str(shipped)], "roles": [store_only]}))
+    config["roles"].append(store_only)
+    path.write_text(yaml.safe_dump(config, sort_keys=False))
     mp = MonkeyPatch()
     mp.setattr(smoke, "CONFIG", str(path))
     try:
