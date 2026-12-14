@@ -687,8 +687,8 @@ def test_the_servicenow_lane_runs_only_when_a_dispatch_asks_for_it_with_its_secr
 
 
 def test_the_servicenow_lane_reads_the_pinned_release_bundle():
-    """REQ-1954: the e2e reads through the pinned release's pgwire-servicenow, staged by the lane
-    as every other connector's bundle is (REQ-294: the app never fetches one); the lane builds no
+    """REQ-1954: the e2e reads through the pinned release's pgwire-servicenow, restored by
+    the lane as every other connector's bundle is (REQ-294: the app never fetches one); the lane builds no
     server of its own and takes no calcite ref, so a dispatch needs nothing beyond the instance's
     credentials."""
     steps = _job_steps("servicenow")
@@ -697,9 +697,8 @@ def test_the_servicenow_lane_reads_the_pinned_release_bundle():
     ]
     assert not [s for s in steps if "build-bundle.sh" in s.get("run", "")]
     job = _lanes_workflow()["jobs"]["servicenow"]
-    assert job["env"]["PROVISA_RUNTIME_DEPS_CACHE"] == "${{ github.workspace }}/.runtime-deps"
     assert "PROVISA_PGWIRE_BUNDLE_SERVICENOW" not in str(job)
-    assert [s for s in steps if "stage_pgwire_bundles --only servicenow" in s.get("run", "")]
+    assert [s for s in steps if s.get("uses") == "./.github/actions/pgwire-bundles"]
     assert "CALCITE_REF" not in _credentials_step("servicenow")["run"]
     import yaml
 
@@ -893,12 +892,12 @@ def test_the_salesforce_lane_keeps_its_describe_caches_between_runs_by_org():
     assert names.index("Run lane") < names.index(save["name"])
     assert restore["with"]["path"] == save["with"]["path"]
     for kept in ("salesforce-itest-state", "itest-trino-salesforce-describe"):
-        assert f".runtime-deps/{kept}" in save["with"]["path"]
+        # Where the tests keep them: default_cache_root, which the lane leaves at its default.
+        assert f"~/.cache/provisa/runtime_deps/{kept}" in save["with"]["path"]
     assert restore["with"]["key"] == save["with"]["key"]
     assert "steps.org.outputs.digest" in save["with"]["key"]
     assert restore["with"]["restore-keys"].endswith("${{ steps.org.outputs.digest }}-")
-    env = _lanes_workflow()["jobs"]["salesforce"]["env"]
-    assert env["PROVISA_RUNTIME_DEPS_CACHE"] == "${{ github.workspace }}/.runtime-deps"
+    assert "PROVISA_RUNTIME_DEPS_CACHE" not in _lanes_workflow()["jobs"]["salesforce"]["env"]
 
 
 _CLOUDOPS_SECRETS = [

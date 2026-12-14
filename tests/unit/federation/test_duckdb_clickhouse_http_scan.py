@@ -50,6 +50,7 @@ _REL = ClickHouseRelation(
         ("region", "String"),
         ("payload", "String"),
     ),
+    settings=(("use_query_condition_cache", "0"),),
 )
 _RELS = {_KEY: _REL}
 _PHYS = '"bench_clickhouse"."default"."order_events"'
@@ -79,6 +80,13 @@ def test_projection_carries_only_the_used_columns():
     assert ch.startswith('SELECT "order_id", "event_type", "amount" FROM "default"."order_events"')
     assert '"payload"' not in ch and '"region"' not in ch
     assert ch.endswith("FORMAT Parquet")
+
+
+def test_every_read_carries_the_servers_settings():
+    (read,) = _reads(
+        rewrite(f"SELECT e.order_id FROM {_PHYS} AS e", None, _RELS, deadline_s=None) or ""
+    )
+    assert read["use_query_condition_cache"] == "0"
 
 
 def test_star_projects_every_column():
@@ -180,6 +188,7 @@ def test_type_conversions_and_casts():
             ("ts", "DateTime('UTC')"),
             ("ip", "IPv4"),
         ),
+        (),
     )
     out = rewrite('SELECT * FROM "c"."db"."t" AS x', None, {("c", "db", "t"): rel}, deadline_s=None)
     assert out is not None
@@ -195,7 +204,7 @@ def test_type_conversions_and_casts():
 
 
 def test_unmapped_type_raises():
-    rel = ClickHouseRelation("http://h:8123", "db", "t", (("m", "Map(String, UUID)"),))
+    rel = ClickHouseRelation("http://h:8123", "db", "t", (("m", "Map(String, UUID)"),), ())
     with pytest.raises(ClickHouseScanError, match="Map/Tuple"):
         rewrite('SELECT m FROM "c"."db"."t"', None, {("c", "db", "t"): rel}, deadline_s=None)
 
@@ -289,7 +298,9 @@ def _runtime_with_relation(base_url: str):
     rt._con.execute("INSTALL httpfs")
     rt._con.execute("LOAD httpfs")
     rt._httpfs_loaded = True
-    rt._ch_relations[_KEY] = ClickHouseRelation(base_url, "default", "order_events", _REL.columns)
+    rt._ch_relations[_KEY] = ClickHouseRelation(
+        base_url, "default", "order_events", _REL.columns, ()
+    )
     return rt
 
 
