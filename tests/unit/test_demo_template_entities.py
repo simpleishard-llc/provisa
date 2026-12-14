@@ -1,0 +1,122 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: ec9503d4-226f-4c46-8a7b-e62498f097e3
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A demo template builds the entities its demo declares before it is ready, and every sandbox of it
+is given them (REQ-2006, REQ-2281). They were built by the entities' interval alone, 300 s after a
+runtime started, so a new sandbox of the realcustomers demo refused its tour's entity step as
+reading no registered table."""
+
+# Requirements: REQ-2006, REQ-2281
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import duckdb
+import pytest
+
+from provisa.api import _entity_tables, demo_replicas, demo_sandbox, demo_templates
+from provisa.core import org_files
+from provisa.core.request_context import require_current_org
+from provisa.entities.runner import EntityRefreshFailed, ScanStatus
+
+pytestmark = pytest.mark.unit
+
+_TEMPLATE, _SANDBOX = "sbxtplshop", "sbx1234"
+
+
+def _config(*entities: str):
+    terms = [SimpleNamespace(name=name, entity=object()) for name in entities]
+    plain = SimpleNamespace(name="invoice", entity=None)
+    return SimpleNamespace(sources=[], tables=[], glossary_terms=[plain, *terms])
+
+
+@pytest.fixture
+def books(monkeypatch) -> dict:
+    monkeypatch.setattr(_entity_tables, "_BOOKS", held := {})
+    return held
+
+
+def _refresh(monkeypatch, refresh) -> None:
+    monkeypatch.setattr(_entity_tables, "refresh_all", refresh)
+
+
+async def test_a_templates_entities_are_built_bound_to_it(monkeypatch, books):
+    bound: list[str] = []
+
+    async def refresh() -> None:
+        bound.append(require_current_org())
+        for name in ("customer", "document"):
+            _entity_tables.scan_book().statuses[name] = ScanStatus("built")
+
+    _refresh(monkeypatch, refresh)
+    assert await demo_templates.build_entities(_config("Customer", "document"), _TEMPLATE) == []
+    assert bound == [_TEMPLATE]
+
+
+async def test_a_demo_that_declares_no_entity_builds_none(monkeypatch, books):
+    async def refresh() -> None:
+        raise AssertionError("nothing to build")
+
+    _refresh(monkeypatch, refresh)
+    assert await demo_templates.build_entities(_config(), _TEMPLATE) == []
+
+
+async def test_an_entity_that_cannot_be_built_is_named_with_why(monkeypatch, books):
+    async def refresh() -> None:
+        raise EntityRefreshFailed("customer", "no such table: customers")
+
+    _refresh(monkeypatch, refresh)
+    assert await demo_templates.build_entities(_config("customer"), _TEMPLATE) == [
+        "refresh of entity 'customer' failed: no such table: customers"
+    ]
+
+
+async def test_an_entity_the_refresh_left_unbuilt_is_named(monkeypatch, books):
+    async def refresh() -> None:
+        _entity_tables.scan_book().statuses["customer"] = ScanStatus("built")
+
+    _refresh(monkeypatch, refresh)
+    config = _config("customer", "document")
+    assert await demo_templates.build_entities(config, _TEMPLATE) == ["document: never"]
+
+
+def _store(org_id: str) -> Path:
+    org_files.folder(org_id).mkdir(parents=True)
+    return Path(demo_replicas._store_path(org_id))
+
+
+async def test_a_sandbox_of_a_demo_with_no_replica_is_given_its_templates_entities(
+    monkeypatch, tmp_path
+):
+    """The realcustomers demo reads every source live, so its template's store was not copied."""
+    monkeypatch.setenv("PROVISA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("provisa.api.demo_region_seed.regional", lambda: False)
+    schema = demo_replicas._replicas_schema(_TEMPLATE)
+    hub, other = "__derived____entities__customer", "ops__main__unrecorded"
+    with duckdb.connect(str(_store(_TEMPLATE))) as con:
+        con.execute(f'CREATE SCHEMA "{schema}"')
+        con.execute(f'CREATE TABLE "{schema}"."{hub}" AS SELECT \'Acme\' AS display_name')
+        con.execute(f'CREATE TABLE "{schema}"."{other}" AS SELECT 1 AS id')
+    _store(_SANDBOX)
+    await demo_sandbox.carry_landed_data(_TEMPLATE, _SANDBOX, _config("customer"), "shop")
+    given = demo_replicas._replicas_schema(_SANDBOX)
+    assert demo_replicas._held_rows(_SANDBOX, [hub, other], given) == {hub: 1}
+
+
+async def test_a_template_holding_none_of_its_entities_opens_no_sandbox(monkeypatch, tmp_path):
+    monkeypatch.setenv("PROVISA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("provisa.api.demo_region_seed.regional", lambda: False)
+    with duckdb.connect(str(_store(_TEMPLATE))):
+        pass
+    _store(_SANDBOX)
+    with pytest.raises(RuntimeError, match="sbxtplshop holds none of its demo's entities"):
+        await demo_sandbox.carry_landed_data(_TEMPLATE, _SANDBOX, _config("customer"), "shop")
