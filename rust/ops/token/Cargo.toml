@@ -20,6 +20,4 @@ python = ["dep:pyo3"]
 # HMAC-SHA256 and RSASSA-PKCS1-v1_5 verification, both without a Python object.
 ring = "0.17"
 base64 = "0.22"
-# The access stamps are read by the PostgreSQL execute.
-ops_pgexec = { path = "../pgexec" }
 pyo3 = { version = "0.25", optional = true }

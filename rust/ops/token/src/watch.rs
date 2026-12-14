@@ -69,7 +69,7 @@ impl Watch {
     }
 
     /// The stamps of `planes` for a request at `now`; None when one of them was not read in time,
-    /// and the request is to read them itself. Being asked is what keeps a schema watched.
+    /// and Python is to read them. Being asked is what keeps a schema watched.
     pub fn current(&self, planes: &Planes, now: Moment) -> Option<Reading> {
         let mut schemas = self.schemas();
         let mut read = |schema: &Arc<str>| {
@@ -117,14 +117,6 @@ impl Watch {
         }
     }
 
-    /// `reading`, a request's own read of `planes`.
-    pub fn read(&self, planes: &Planes, reading: Reading, began: Moment) {
-        let Grants { platform, home, org } = reading.grants;
-        for (schema, stamp) in planes.schemas().iter().zip([platform, home, org]) {
-            self.saw(schema, stamp, reading.at, began);
-        }
-    }
-
     /// The schemas to read now: those a request rested on lately. The others are let go.
     pub fn watched(&self, now: Moment) -> Vec<Arc<str>> {
         let mut schemas = self.schemas();
@@ -149,7 +141,7 @@ mod tests {
     };
 
     fn planes(org: &str) -> Planes {
-        Planes::new("public", "org_root", org).unwrap()
+        Planes::new("public", "org_root", org)
     }
 
     fn after(start: Moment, millis: u64) -> Moment {
@@ -164,14 +156,9 @@ mod tests {
     fn read(start: Moment) -> Watch {
         let watch = Watch::default();
         assert_eq!(watch.current(&planes("org_acme"), start), None);
-        watch.read(
-            &planes("org_acme"),
-            Reading {
-                grants: GRANTS,
-                at: 100,
-            },
-            start,
-        );
+        for (schema, stamp) in [("public", 5), ("org_root", 6), ("org_acme", 7)] {
+            watch.saw(schema, stamp, 100, start);
+        }
         watch
     }
 

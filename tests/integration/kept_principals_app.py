@@ -74,9 +74,9 @@ async def app(scope, receive, send):
 
         async def started(message):
             if message["type"] == "lifespan.startup.complete":
-                await kept_principals.open_store(state)
+                kept_principals.open_store(state)
             elif message["type"] == "lifespan.shutdown.complete":
-                await kept_principals.close_store()
+                kept_principals.close_store()
             await send(message)
 
         return await provisa(scope, receive, started)

@@ -166,5 +166,5 @@ async def test_planes_in_two_databases_open_no_store(control_plane):
     state = SimpleNamespace(
         admin_db=control_plane.platform, platform_model_db=SimpleNamespace(engine=other)
     )
-    assert await kept_principals.open_store(state) is None
+    assert kept_principals.open_store(state) is None
     assert kept_principals.opened() is None

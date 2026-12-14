@@ -57,15 +57,11 @@ if TYPE_CHECKING:
     from starlette.requests import Request
 
     from provisa.api.org_runtime import OrgRuntime
-    from provisa.executor.drivers.postgresql import PostgreSQLDriver
 
 log = logging.getLogger(__name__)
 
 #: The most principals one worker keeps; the one found longest ago gives up its place.
 MAX_KEPT = 10_000
-#: Connections to the control plane for the adapter's own reads, made only while the watcher's have
-#: lapsed: each is held for one read of four values.
-_CONNECTIONS = 4
 
 _BEARER = "bearer "
 
@@ -90,23 +86,14 @@ def _bearer(request: Request) -> str | None:
 
 
 class KeptPrincipals:
-    """One worker's kept principals, its readings of their stamps, and the connections the adapter
-    reads them on when the readings have lapsed."""
+    """One worker's kept principals and its readings of their stamps."""
 
-    def __init__(
-        self, state: Any, driver: PostgreSQLDriver, watch: access_watch.AccessWatch
-    ) -> None:
+    def __init__(self, state: Any, watch: access_watch.AccessWatch) -> None:
         self._state = state
-        self._driver = driver
         self._watch = watch
         self.store = Principals(MAX_KEPT)
         # Per org, the runtime last seen to hold the roles of an access stamp, and that stamp.
         self._current: dict[str, tuple[weakref.ref[OrgRuntime], int]] = {}
-
-    @property
-    def lender(self) -> Any:  # a pgexec.Lender
-        """Who lends the connections the stamps are read on, to the compiled adapter."""
-        return self._driver.lender
 
     @property
     def stamps(self) -> Watch:
@@ -291,27 +278,19 @@ def opened() -> KeptPrincipals | None:
     return _open
 
 
-async def open_store(state: Any) -> KeptPrincipals | None:
+def open_store(state: Any) -> KeptPrincipals | None:
     """Open this worker's store once its control planes are bound. None, and nothing is ever kept,
     where the platform and tenant planes are different databases: one read cannot see both."""
     global _open
-    from provisa.core.database import pg_uses_pgbouncer, psycopg_args
-    from provisa.executor.drivers.postgresql import PostgreSQLDriver
-
     watch = access_watch.of(state)
     if not watch.one_database:
         log.info("principals are not kept: the platform and tenant planes are two databases")
         return None
-    platform = state.admin_db.engine
-    driver = PostgreSQLDriver(use_pgbouncer=pg_uses_pgbouncer(platform))
-    await driver.connect(**psycopg_args(platform), min_pool=1, max_pool=_CONNECTIONS)
-    _open = KeptPrincipals(state, driver, watch)
+    _open = KeptPrincipals(state, watch)
     return _open
 
 
-async def close_store() -> None:
-    """Close this worker's store and its connections."""
+def close_store() -> None:
+    """Close this worker's store."""
     global _open
-    kept, _open = _open, None
-    if kept is not None:
-        await kept._driver.close()
+    _open = None

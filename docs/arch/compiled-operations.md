@@ -80,7 +80,7 @@ The unsecured role header is parsed to a `RoleHeader`. Which roles it may name, 
 The 5 seconds rest on the reading's age alone:
 
 - A reading serves requests for less than 5 seconds from the instant its read began. A write it did not see was saved after that instant. Age is taken by whichever of the machine's two clocks says more, so a suspended machine's readings are old when it wakes.
-- A watcher that stalls, dies or loses its connection lets the readings lapse. The request then reads the stamps itself: `Planes::exchange` in the adapter, without the GIL, and `AccessWatch.reading` in Python.
+- A watcher that stalls, dies or loses its connection lets the readings lapse. The next request then reads the stamps itself (`AccessWatch.reading`), in Python: the adapter hands it over, and serves again from that reading. So a stalled watcher costs one request in 5 seconds its place in the adapter.
 - A request that cannot read them has no verdict. The adapter hands it to Python, whose own reads fail with the control plane. A pgwire or Bolt statement is refused, and its connection stays open.
 - The interval is fixed. `config.reload_interval` says how soon a changed model is loaded and has no part in this.
 

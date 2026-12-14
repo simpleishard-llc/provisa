@@ -220,10 +220,8 @@ pub struct PyPlanes(pub Arc<Planes>);
 impl PyPlanes {
     #[new]
     #[pyo3(signature = (*, platform, home, org))]
-    fn new(platform: &str, home: &str, org: &str) -> PyResult<Self> {
-        let planes = Planes::new(platform, home, org);
-        let planes = planes.ok_or_else(|| PyValueError::new_err("a schema name with a NUL"))?;
-        Ok(Self(Arc::new(planes)))
+    fn new(platform: &str, home: &str, org: &str) -> Self {
+        Self(Arc::new(Planes::new(platform, home, org)))
     }
 
     #[getter]

@@ -302,8 +302,6 @@ pub struct Secured {
     pub principals: Arc<Principals>,
     /// The access stamps as this worker's watcher last read them.
     pub watch: Arc<Watch>,
-    /// The control plane's own, for a request that reads the stamps because the watcher has not.
-    pub connections: Arc<dyn Connections>,
     /// The authentication configuration's generation.
     pub rules: u64,
 }

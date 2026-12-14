@@ -874,7 +874,7 @@
     "config": {
       "reload_interval": {
         "label": "Herlaadinterval van instellingen",
-        "help": "Hoe vaak elke worker controleert of het model of een instelling is gewijzigd, en die zo nodig herlaadt. Een wijziging in één worker bereikt de andere binnen deze tijd."
+        "help": "Hoe vaak elke worker controleert of het model of een instelling is gewijzigd, en die zo nodig herlaadt. Een wijziging in één worker bereikt de andere binnen deze tijd. De definitie van een rol en de rijfilters ervan horen bij het model. Een gewijzigde roltoewijzing, een gewijzigd lidmaatschap, account of token geldt binnen 5 seconden, ongeacht deze instelling."
       }
     },
     "hot_tables": {

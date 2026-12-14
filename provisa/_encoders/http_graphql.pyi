@@ -110,7 +110,7 @@ class Org:
 class Front:
     """Everything a request is served with, published whole. ``orgs``: each org served here, with
     the model stamp its runtime was loaded at. ``secured``: the kept principals, the access stamps
-    this worker reads, the control plane's connections and the authentication settings' generation; None when every caller is
+    this worker reads and the authentication settings' generation; None when every caller is
     ``anonymous`` in ``home``. ``batch_rows``: the rows Python reads of a statement before it
     answers; nothing of an answer is sent before they are read. ``headers`` are an answer's after its Date, as they are sent, and
     ``origin_headers`` those for a page of another origin, before and after
@@ -122,7 +122,7 @@ class Front:
         orgs: list[tuple[Org, int]],
         *,
         home: str,
-        secured: tuple[Principals, Watch, Lender[Any], int] | None,
+        secured: tuple[Principals, Watch, int] | None,
         anonymous: str,
         timeout_s: float,
         batch_rows: int,

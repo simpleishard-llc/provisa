@@ -1,20 +1,17 @@
-// The kept principals: what each credential was resolved to, and the one read that says whether it
-// still holds.
+// The kept principals: what each credential was resolved to, and what says whether it still
+// holds.
 //
 // Python resolves a credential in full (provisa/auth/middleware.py) and keeps the result here with
 // the access stamps read before it began, so a write made while it resolved ends the result. A
-// request finds it by its `Key`, has the stamps from the worker's `Watch` (or reads them, with
-// `Planes`, when the watch has none read in time), and has it only if none moved. Nothing hands out
+// request finds it by its `Key`, has the stamps from the worker's `Watch`, and has it only if
+// none moved. When the watch has none read in time, the request is Python's, which reads them. Nothing hands out
 // a principal without them: `Principals::find` gives a `Candidate`, and only `Principals::settle`
 // turns one into a `Principal`.
 
 use std::collections::HashMap;
-use std::ffi::{CStr, CString};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use ops_pgexec::libpq::{libpq, Libpq};
-use ops_pgexec::{Exchange, RawResult, Session, Statement, Stop, Values};
 use ring::digest::{Context, SHA256};
 
 use crate::{AccessStamp, Grants, Principal, Serving, UnixSeconds};
@@ -57,82 +54,19 @@ pub struct Reading {
 #[derive(Debug)]
 pub struct Planes {
     schemas: [Arc<str>; 3],
-    statement: Statement,
 }
 
 impl Planes {
-    /// None for a schema name PostgreSQL cannot hold.
-    pub fn new(platform: &str, home: &str, org: &str) -> Option<Self> {
-        let stamp = |schema: &str| {
-            let quoted = schema.replace('"', "\"\"");
-            format!("(SELECT stamp FROM \"{quoted}\".config_stamp WHERE kind = 'access')")
-        };
-        let text = format!(
-            "SELECT {}, {}, {}, floor(extract(epoch FROM now()))::bigint",
-            stamp(platform),
-            stamp(home),
-            stamp(org)
-        );
-        let statement = Statement {
-            text: CString::new(text).ok()?.into(),
-            types: Arc::new([]),
-            zone: None,
-        };
-        let schemas = [platform.into(), home.into(), org.into()];
-        Some(Self { schemas, statement })
+    pub fn new(platform: &str, home: &str, org: &str) -> Self {
+        Self {
+            schemas: [platform.into(), home.into(), org.into()],
+        }
     }
 
     /// The platform plane's, the deployment's own org's and the org's.
     pub fn schemas(&self) -> &[Arc<str>; 3] {
         &self.schemas
     }
-
-    /// The read on `session`, for a caller that waits for the socket itself. None when the
-    /// connection is running another statement.
-    pub fn exchange(&self, session: Arc<Session>, stop: Stop) -> Option<Exchange> {
-        session
-            .begin()
-            .then(|| Exchange::new(session, stop, &self.statement, Values::default()))
-    }
-
-    /// What an exchange's result says; None when a plane has no `access` row.
-    pub fn reading(raw: &RawResult) -> Option<Reading> {
-        let pq = libpq().ok()?;
-        // SAFETY: the result is alive and its columns are read within its bounds.
-        let [platform, home, org, at] = unsafe { row(pq, raw) }?;
-        let stamp = |cell: i64| u64::try_from(cell).ok();
-        Some(Reading {
-            grants: Grants {
-                platform: stamp(platform)?,
-                home: stamp(home)?,
-                org: stamp(org)?,
-            },
-            at,
-        })
-    }
-}
-
-/// The one row of four whole numbers, none of them NULL.
-///
-/// # Safety
-/// `pq` is the libpq that made `raw`.
-unsafe fn row(pq: &Libpq, raw: &RawResult) -> Option<[i64; 4]> {
-    let result = raw.as_ptr();
-    if (pq.ntuples)(result) != 1 || (pq.nfields)(result) != 4 {
-        return None;
-    }
-    let mut cells = [0; 4];
-    for (column, cell) in (0..).zip(&mut cells) {
-        if (pq.getisnull)(result, 0, column) != 0 {
-            return None;
-        }
-        *cell = CStr::from_ptr((pq.getvalue)(result, 0, column))
-            .to_str()
-            .ok()?
-            .parse()
-            .ok()?;
-    }
-    Some(cells)
 }
 
 #[derive(Debug)]
@@ -297,7 +231,7 @@ mod tests {
     }
 
     fn planes() -> Arc<Planes> {
-        Arc::new(Planes::new("public", "org_root", "org_acme").unwrap())
+        Arc::new(Planes::new("public", "org_root", "org_acme"))
     }
 
     fn principal(org: &str, grants: Grants, valid_until: Option<UnixSeconds>) -> Principal {
@@ -410,13 +344,5 @@ mod tests {
         }
         assert_eq!(parts("t", Some("a"), None, None), all[2]);
         assert_eq!(format!("{:?}", all[0]), "Key(<hidden>)");
-    }
-
-    #[test]
-    fn a_schema_is_named_by_a_quoted_identifier() {
-        let planes = Planes::new("public", "org_root", "org_a\"b").unwrap();
-        let text = planes.statement.text.to_str().unwrap();
-        assert!(text.contains("\"org_a\"\"b\".config_stamp"), "{text}");
-        assert!(Planes::new("a\0b", "", "").is_none());
     }
 }

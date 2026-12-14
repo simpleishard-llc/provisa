@@ -410,6 +410,21 @@ def _kept(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
     raise AssertionError(f"no read was kept: {_state(boot)}, {answer}")
 
 
+def _stays_kept(boot: WorkerBoot, *asked: Any, **how: Any) -> None:
+    """Ask until the adapter has answered without a break for longer than the server takes to see a
+    write: a first sign-in's own (the person's profile) ends what was kept before it."""
+    since, deadline = None, time.monotonic() + 30
+    while since is None or time.monotonic() - since < 2:
+        served = _state(boot)["served"]
+        _ask(boot, *asked, **how)
+        if _state(boot)["served"] == served:
+            since = None
+        elif since is None:
+            since = time.monotonic()
+        assert time.monotonic() < deadline, _state(boot)
+        time.sleep(0.05)
+
+
 @pytest.mark.parametrize("logged", [True, False], ids=["audited", "not audited"])
 @pytest.mark.parametrize("name", READS)
 @pytest.mark.parametrize("role", ["analyst", "masked"])
@@ -867,7 +882,7 @@ def test_a_kept_read_is_answered_while_python_holds_the_gil(deployment, request,
     server = request.getfixturevalue(deployment)
     who = _signed_in(server, "patient", "analyst") if deployment == "secured" else {}
     query, variables = _TRIPS
-    _kept(server, query, variables, **who)
+    _stays_kept(server, query, variables, **who)
     held_s, began = 4.0, tmp_path / "began"
     ended: list[float] = []
 
@@ -901,7 +916,7 @@ def test_the_processors_time_a_kept_read_takes(deployment, request, logged, caps
     who = _signed_in(server, f"busy-{logged}", "analyst") if deployment == "secured" else {}
     query, variables = _TRIPS
     _query_log(server, logged)
-    _kept(server, query, variables, **who)
+    _stays_kept(server, query, variables, **who)
     body = json.dumps({"query": query, "variables": variables}).encode()
     worker = psutil.Process(server.worker_pids()[0])
     count = 4000
@@ -984,7 +999,7 @@ def test_a_signed_in_callers_kept_read_is_answered_and_recorded_as_python_does(s
     who = _signed_in(secured, f"reader-{logged}", "analyst")
     pythons = _ask(secured, query, **who, **_PYTHONS)
     assert pythons.status == 200, pythons
-    _kept(secured, query, **who)
+    _stays_kept(secured, query, **who)
     records = Records(secured)
     served = _state(secured)["served"]
     assert _ask(secured, query, **who) == pythons
@@ -1025,7 +1040,7 @@ def test_each_caller_reads_as_the_role_they_hold(secured):
 @pytest.mark.parametrize("watcher_reads", [True, False], ids=["", "the watcher stalled"])
 def test_a_revocation_holds_within_five_seconds(secured, gone, watcher_reads):
     """A kept read is the caller's only while the access stamps stand (REQ-2404). With the watcher
-    stalled they lapse, and the adapter reads them itself."""
+    stalled they lapse, and Python reads them."""
     query, *_ = READS["rows"]
     name = f"revoked-{gone.split()[0].lower()}-{watcher_reads}"
     who = _signed_in(secured, name, "analyst")
@@ -1051,14 +1066,17 @@ def _watcher(boot: WorkerBoot, *, reads: bool) -> None:
 
 
 def test_a_signed_in_callers_kept_reads_go_on_with_the_watcher_stalled(secured):
-    """Past the 5 seconds the adapter reads the stamps itself, and goes on answering."""
+    """Past the 5 seconds Python answers one request and reads the stamps for it, and the adapter
+    answers the next from that reading."""
     query, *_ = READS["rows"]
     who = _signed_in(secured, "stalled", "analyst")
-    _kept(secured, query, **who)
+    _stays_kept(secured, query, **who)
     _watcher(secured, reads=False)
     try:
         time.sleep(6)
         served = _state(secured)["served"]
+        assert _ask(secured, query, **who).status == 200
+        assert _state(secured)["served"] == served
         assert _ask(secured, query, **who).status == 200
         assert _state(secured)["served"] == served + 1
     finally:
