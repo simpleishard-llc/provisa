@@ -227,7 +227,9 @@ class AppState:
     schema_version: int = (
         0  # bumped on every _rebuild_schemas; used by clients for cache invalidation
     )
-    _boot_id: str = ""  # random UUID set at startup; read through schema_boot_id
+    # random UUID set at startup, through schema_boot_id: names this start of the process alone
+    # (GET /data/schema-version, REQ-537); what is kept of a request is keyed by schema_boot_id
+    boot_id: str = ""
     # The DEPLOYMENT's default response TTL (cache.default_ttl in the config file). An org may
     # narrow it; the routed `response_cache_default_ttl` property below resolves the org's value
     # over this one. Assigned by _load_and_build, never read directly by the query path.
@@ -732,11 +734,11 @@ class AppState:
 
     @schema_boot_id.setter
     def schema_boot_id(self, value: str) -> None:
-        self._boot_id = value
+        self.boot_id = value
 
     def model_id(self, runtime: OrgRuntime) -> str:
         """``schema_boot_id`` of ``runtime``, the bound org's, already resolved."""
-        return f"{self._boot_id}.{runtime.model.serial}"
+        return f"{self.boot_id}.{runtime.model.serial}"
 
     @property
     def approval_hook(self) -> Any | None:
