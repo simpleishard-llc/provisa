@@ -1957,6 +1957,16 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         finally:
             self._close_cursor(cur)
 
+    def sample(self, source: Any, read: Callable[[exp.Table], exp.Select]) -> list[tuple]:
+        """REQ-2282: the rows ``read`` takes of the source's table, attached for the read."""
+        self.attach_source(source)
+        self._phys_name(source)  # the catalog and schema the physical table is named in
+        cur = self._open_cursor(live_http=False)
+        try:
+            return cur.execute(_duck_sql(read(self._phys_table(source)))).fetchall()
+        finally:
+            self._close_cursor(cur)
+
     # -- execution -------------------------------------------------------------
 
     async def run(self, statement: BoundStatement) -> QueryResult:

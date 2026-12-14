@@ -1656,11 +1656,12 @@ async def complete_jira_form(model: Any) -> None:
             column.description = READ_ONLY_NOTE
 
 
-async def _native_columns_jira(
+async def jira_form_columns(
     source_id: str, schema_name: str, table_name: str
-) -> list[tuple[str, str]]:
-    """One Jira form's columns (REQ-2069): its fixed columns, then a column per field Jira
-    reports for its project and issue type, read only when the steward selects the form."""
+) -> list[tuple[str, str, str | None, bool]]:
+    """One Jira form's columns (REQ-2069), each ``(column, data_type, field_id, read_only)``: its
+    fixed columns, then a column per field Jira reports for its project and issue type, read only
+    when the steward selects the form."""
     from provisa.federation.jira import form_columns
     from provisa.federation.pgwire_replica import jira_fields
 
@@ -1669,7 +1670,15 @@ async def _native_columns_jira(
     async with _adapter_bound():
         project_key, issue_type = await jira_form(source, schema, table_name)
         fields = await jira_fields(source, schema, project_key, issue_type)
-    return [(name, data_type) for name, data_type, _field, _read_only in form_columns(fields)]
+    return form_columns(fields)
+
+
+async def _native_columns_jira(
+    source_id: str, schema_name: str, table_name: str
+) -> list[tuple[str, str]]:
+    """One Jira form's columns by name and type (:func:`jira_form_columns`)."""
+    listed = await jira_form_columns(source_id, schema_name, table_name)
+    return [(name, data_type) for name, data_type, _field, _read_only in listed]
 
 
 async def _native_columns_servicenow(

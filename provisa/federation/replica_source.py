@@ -222,9 +222,16 @@ class CursorSource:
 
     async def batches(self, batch_rows: int) -> AsyncIterator[pa.RecordBatch]:
         schema = arrow_schema(self._columns)
-        async for rows in self._row_batches(batch_rows):
-            for start in range(0, len(rows), batch_rows):
-                yield rows_to_batch(rows[start : start + batch_rows], self._columns, schema)
+        read = self._row_batches(batch_rows)
+        try:
+            async for rows in read:
+                for start in range(0, len(rows), batch_rows):
+                    yield rows_to_batch(rows[start : start + batch_rows], self._columns, schema)
+        finally:
+            # A read stopped early (REQ-2282's sample) closes the adapter's client and cursor now.
+            close = getattr(read, "aclose", None)
+            if close is not None:
+                await close()
 
 
 async def _stepped(make: Callable[[], Iterator[Any]]) -> AsyncGenerator[Any, None]:

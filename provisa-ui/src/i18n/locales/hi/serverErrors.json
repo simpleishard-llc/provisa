@@ -599,7 +599,9 @@
       "column_request_approved": "{{domain}} में {{roles}} को पढ़ने की अनुमति दी गई",
       "relationship_same_entity_unpaired": "संबंध '{{relationship}}' को एक ही इकाई के रूप में चिह्नित नहीं किया जा सकता: कॉलम क्रम से जोड़े जाते हैं, और {{source}} के {{source_columns}} तथा {{target}} के {{target_columns}} में कॉलमों की संख्या समान नहीं है",
       "declared_size_missing": "कॉलम '{{column}}': इसका आकार घोषित करने के लिए परिशुद्धता और स्केल वाला संख्यात्मक प्रकार चाहिए",
-      "source_setting_null": "{{setting}} null नहीं हो सकता: स्रोत का मान बनाए रखने के लिए इसे छोड़ दें"
+      "source_setting_null": "{{setting}} null नहीं हो सकता: स्रोत का मान बनाए रखने के लिए इसे छोड़ दें",
+      "registration_tag": "कॉलम {{column}}: पंजीकरण किसी कॉलम पर केवल natural_language और nl_timestamp लगाता है। तालिका पंजीकृत करें, फिर उस पर '{{tag}}' लगाएँ।",
+      "tags_at_registration": "कॉलम {{column}}: टैग तालिका के पंजीकरण के समय लगाए जाते हैं। पंजीकृत तालिका पर टैग को सीधे लगाएँ या हटाएँ।"
     },
     "secrets": {
       "env_reference_object_locked": "यह ऑब्जेक्ट ऑपरेटर का है: यह सर्वर के अपने एनवायरनमेंट को पढ़ता है और इसे यहाँ बदला नहीं जा सकता। इसके बजाय अपना ऑब्जेक्ट जोड़ें।",
