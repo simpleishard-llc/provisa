@@ -17,6 +17,7 @@ from typing import Any
 from provisa.core.canonical_mail import key_columns
 from provisa.core.models import SourceType
 from provisa.discovery.declared_keys import DeclaredKeys, declared_keys
+from provisa.federation.servicenow import RECORD_KEY
 
 #: The source types whose mail tables are the canonical ones.
 MAIL_SOURCES = frozenset({SourceType.google_workspace.value, SourceType.microsoft_365.value})
@@ -35,6 +36,10 @@ async def registration_keys(model: Any) -> DeclaredKeys | None:
         # REQ-1923: a canonical mail table's key is canonical, as its columns are. However the
         # table is registered its rows are told apart by it, which search by meaning needs.
         return DeclaredKeys(primary_key=key_columns(model.table_name))
+    if source_type == SourceType.servicenow.value:
+        # REQ-1954, REQ-2282: every record of the instance has its own, and a table whose rows
+        # are not told apart is not searched by meaning.
+        return DeclaredKeys(primary_key=(RECORD_KEY,))
     return await declared_keys(
         state.source_pools, source_type, model.source_id, model.schema_name, model.table_name
     )

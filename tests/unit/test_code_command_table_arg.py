@@ -37,6 +37,7 @@ from provisa.executor.function_dispatch import dispatch_function
 from provisa.executor.source_operation import refuse_writes_in_definition
 from provisa.lineage.graph import build_column_graph
 from tests.served_names import served_names
+from tests.unit.asked_as import _a_person_asks  # noqa: F401
 
 ALL_RULES = [NODE_RULES, PYTHON_RULES, GO_RULES]
 ORDER = {"kind": "ref", "name": "Order"}
