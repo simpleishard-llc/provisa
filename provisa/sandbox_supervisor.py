@@ -1270,8 +1270,8 @@ def _order_ended(task: asyncio.Task) -> None:
 def deployment_app() -> Starlette:
     """The sandbox machine's supervisor, from its environment: ``uvicorn
     provisa.sandbox_supervisor:deployment_app --factory``."""
-    from provisa.core import settings_registry
-    from provisa.core.config_loader import load_control_plane
+    from provisa.core import process_region, settings_registry
+    from provisa.core.config_loader import load_control_plane, read_config_with_includes
     from provisa.core.config_location import config_path_str
 
     supervisor = Supervisor(
@@ -1293,7 +1293,14 @@ def deployment_app() -> Starlette:
         # REQ-2006 (amended 2026-12-08): the deployment boot, once for the tier, before any
         # child starts; no child does it.
         await supervisor.boot_tier(boot_command())
-        plane = load_control_plane(config_path_str())
+        # The launch its children run in (``_spawn``): the id of a sandbox whose process is
+        # started ahead of its open is minted here, and names the node's region (REQ-2068).
+        # With no config file the launch declares nothing, as a child's reads it (api/app.py).
+        config = Path(config_path_str())
+        process_region.bind_from_environment(
+            read_config_with_includes(config) if config.exists() else {}
+        )
+        plane = load_control_plane(config)
         await bind_stored_settings(plane.resolved_platform_url(), plane.resolved_org_id())
         at_once = int(settings_registry.value("sandbox.template_builds_at_once"))
         order = template_order(supervisor, at_once)
