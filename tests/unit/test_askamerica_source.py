@@ -45,7 +45,7 @@ from provisa.federation.engine import (
 from provisa.federation.replica_address import ReplicaRoutes
 from provisa.federation.strategy import Strategy, engine_attaches, federate
 from provisa.runtime_deps import pgwire_bundles as rd
-from tests.helpers import ready_org_folder
+from tests.helpers import ready_org_folder, stand_in_plan
 
 _ANSWER = {
     "access_key_id": "AK",
@@ -1718,9 +1718,9 @@ async def test_the_pipeline_waits_only_for_a_served_source_of_a_statement_the_en
     attached: list[str] = []
     state = _pipeline_state(attached)
     sources = {"test-askamerica", "lake", "pg"}
-    await _pipeline._await_source_servers(SimpleNamespace(route=Route.DIRECT), sources, state)
+    await _pipeline._await_source_servers(stand_in_plan(route=Route.DIRECT), sources, state)
     assert asked == [] and attached == []
-    await _pipeline._await_source_servers(SimpleNamespace(route=Route.ENGINE), sources, state)
+    await _pipeline._await_source_servers(stand_in_plan(route=Route.ENGINE), sources, state)
     # The engine attaches first (which starts a server not yet started), then the statement waits.
     assert attached == ["walked"]
     assert asked == [("lake", "files"), ("test-askamerica", "govdata")]
@@ -1736,7 +1736,7 @@ async def test_a_source_read_from_its_landed_replicas_alone_is_not_waited_for(mo
     monkeypatch.setattr(pr, "await_serving", lambda sid, stype, _t: asked.append((sid, stype)))
     state = _pipeline_state([], kept_sources=frozenset({"lake"}))
     await _pipeline._await_source_servers(
-        SimpleNamespace(route=Route.ENGINE), {"test-askamerica", "lake"}, state
+        stand_in_plan(route=Route.ENGINE), {"test-askamerica", "lake"}, state
     )
     assert asked == [("test-askamerica", "govdata")]
 
@@ -1760,7 +1760,7 @@ async def test_a_source_the_engine_reads_with_a_connector_of_its_own_is_not_wait
         engine = state.federation_engine.engine
         engine.connectors = {"splunk": splunk}
         engine.connector_for = lambda _type: splunk
-        await _pipeline._await_source_servers(SimpleNamespace(route=Route.ENGINE), {"logs"}, state)
+        await _pipeline._await_source_servers(stand_in_plan(route=Route.ENGINE), {"logs"}, state)
         assert asked == expected
 
 
@@ -1780,9 +1780,7 @@ async def test_the_engine_attaches_again_once_the_statement_has_waited_for_its_s
         events.append(("attach_started", sorted(source_ids)))
 
     state.federation_engine.engine.backend.attach_started = _attach_started
-    await _pipeline._await_source_servers(
-        SimpleNamespace(route=Route.ENGINE), {"lake", "pg"}, state
-    )
+    await _pipeline._await_source_servers(stand_in_plan(route=Route.ENGINE), {"lake", "pg"}, state)
     assert events == ["walked", ("served", "lake"), ("attach_started", ["lake"])]
 
 
@@ -1801,9 +1799,7 @@ async def test_a_statement_on_a_source_still_starting_past_the_wait_is_refused_n
     state = _pipeline_state([])
     state.source_types[source_id] = stype
     with pytest.raises(pr.SourceStillStartingError, match=f"STARTING: '{source_id}'"):
-        await _pipeline._await_source_servers(
-            SimpleNamespace(route=Route.ENGINE), {source_id}, state
-        )
+        await _pipeline._await_source_servers(stand_in_plan(route=Route.ENGINE), {source_id}, state)
 
 
 def test_a_server_that_comes_up_within_the_wait_is_read(monkeypatch):

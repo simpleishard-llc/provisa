@@ -28,6 +28,8 @@ import pytest
 
 from provisa.executor.result import QueryResult
 from provisa.gql.translator_types import GraphVarKind
+from provisa.pgwire._pipeline import _Plan
+from tests.helpers import stand_in_plan
 
 # A node as an engine hands it back decoded (a map, not JSON text): its money a Decimal.
 _NODE = {
@@ -52,14 +54,14 @@ def _label_map() -> SimpleNamespace:
     )
 
 
-def _plan(shape: list[tuple[str, str]] | None) -> SimpleNamespace:
+def _plan(shape: list[tuple[str, str]] | None) -> _Plan:
     async def _shape() -> list[tuple[str, str]] | None:
         return shape
 
-    return SimpleNamespace(result_shape=None if shape is None else _shape)
+    return stand_in_plan(result_shape=None if shape is None else _shape)
 
 
-async def _http_rows(result: QueryResult, plan: SimpleNamespace, graph_vars: dict) -> list:
+async def _http_rows(result: QueryResult, plan: _Plan, graph_vars: dict) -> list:
     """The rows Cypher over HTTP writes for ``result``, as the client parses them."""
     from provisa.api.json_response import dumps
     from provisa.api.rest.cypher_router import PlannedRead, _answered_rows
