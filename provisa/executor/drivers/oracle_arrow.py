@@ -60,6 +60,8 @@ _ARROW_READABLE = frozenset(
         oracledb.DB_TYPE_INTERVAL_DS,
         oracledb.DB_TYPE_INTERVAL_YM,
         oracledb.DB_TYPE_LONG,
+        # How an NCLOB is described once its statement has been fetched as Arrow.
+        oracledb.DB_TYPE_LONG_NVARCHAR,
         oracledb.DB_TYPE_LONG_RAW,
         oracledb.DB_TYPE_NCHAR,
         oracledb.DB_TYPE_NCLOB,

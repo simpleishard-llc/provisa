@@ -202,6 +202,16 @@ async def test_a_streamed_lob_is_not_read_from_the_statement_cached_by_its_descr
     assert await stream.fetch(2) == [("a long text",)]
 
 
+async def test_an_nclob_is_read_when_its_statement_was_fetched_before():
+    # python-oracledb describes it as the long text it was then fetched as.
+    conn = _Conn(
+        [_Col("NOTE", oracledb.DB_TYPE_LONG_NVARCHAR)],
+        [pa.table({"NOTE": pa.array(["texte"], pa.large_string())})],
+    )
+    driver, _ = _driver(conn)
+    assert (await driver.execute(_oracle("SELECT note FROM t"))).rows == [("texte",)]
+
+
 async def test_a_local_time_zone_column_is_read_as_its_utc_instant():
     conn = _Conn(
         [_Col("AT", oracledb.DB_TYPE_TIMESTAMP_LTZ)],
