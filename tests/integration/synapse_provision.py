@@ -364,6 +364,21 @@ def _create_database(server: str) -> None:
             rt.close()
 
 
+def _gone(exc: Exception) -> bool:
+    """Whether az answered that what it was asked about does not exist."""
+    return "NotFound" in str(exc) or "Not Found" in str(exc)
+
+
+def _az_delete(*args: str) -> None:
+    """A delete of what may be gone already (an earlier teardown got that far): the caller reads
+    back whether it is. Any other refusal is raised."""
+    try:
+        _az(*args)
+    except RuntimeError as exc:
+        if not _gone(exc):
+            raise
+
+
 def _wait_gone(workspace: str, group: str) -> None:
     """Block until the workspace no longer exists (its delete is long-running), bounded."""
     deadline = time.monotonic() + _AZ_TIMEOUT_S
@@ -382,7 +397,7 @@ def _wait_gone(workspace: str, group: str) -> None:
                 timeout=120,
             )
         except RuntimeError as exc:
-            if "NotFound" in str(exc) or "Not Found" in str(exc) or "ResourceNotFound" in str(exc):
+            if _gone(exc):
                 return
             raise
         time.sleep(15)
@@ -404,11 +419,13 @@ def _teardown(lane: dict[str, str]) -> None:
         # --no-wait, then poll the workspace itself: az's own wait reads the operation's status at
         # subscription scope, which the CI principal (rights on the group only) may not, so the
         # delete went through while the step reported a failure.
-        _az("synapse", "workspace", "delete", "-n", workspace, "-g", group, "--yes", "--no-wait")
+        _az_delete(
+            "synapse", "workspace", "delete", "-n", workspace, "-g", group, "--yes", "--no-wait"
+        )
         _wait_gone(workspace, group)
 
     def delete_storage() -> None:
-        _az("storage", "account", "delete", "-n", storage, "-g", group, "--yes")
+        _az_delete("storage", "account", "delete", "-n", storage, "-g", group, "--yes")
         _storage_gone(storage, group)
 
     steps = [(f"delete workspace {workspace}", delete_workspace)]
@@ -417,7 +434,9 @@ def _teardown(lane: dict[str, str]) -> None:
         steps.append(
             (
                 f"delete role assignments on {storage}",
-                lambda: _az("role", "assignment", "delete", "--scope", lane["storage_scope"]),
+                lambda: _az_delete(
+                    "role", "assignment", "delete", "--scope", lane["storage_scope"]
+                ),
             )
         )
     steps.append((f"delete storage account {storage}", delete_storage))
@@ -430,7 +449,7 @@ def _storage_gone(storage: str, group: str) -> None:
     try:
         _az("storage", "account", "show", "-n", storage, "-g", group, "-o", "none", timeout=120)
     except RuntimeError as exc:
-        if "NotFound" in str(exc) or "Not Found" in str(exc) or "ResourceNotFound" in str(exc):
+        if _gone(exc):
             return
         raise
     raise RuntimeError(f"storage account {storage} still exists after its delete")

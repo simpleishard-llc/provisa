@@ -184,6 +184,9 @@ class Landing:
     overflow: _Overflow | None = None
     # The rows the answer's roots wrote, kept with it: a hit's audit row counts them (REQ-074).
     rows: int = 0
+    # The replicas each root's rows were read from, in order, kept with it: a hit's audit row
+    # names them (``cache.store.CachedResult.replicas``).
+    replicas: list[list[dict[str, str]]] = field(default_factory=list)
     sent: bool = False
 
     @property
@@ -436,6 +439,7 @@ class PartsStore:
             keep.ttl,
             tenant_id=self._tenant,
             table_ids=set(keep.table_ids),
+            replicas=landing.replicas,
         )
         if not entered:
             # Parts no entry names would never be read, nor invalidated.

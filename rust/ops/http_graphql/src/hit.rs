@@ -72,8 +72,8 @@ impl Adapter {
             lent.give_back();
             return Err(Short::Python);
         };
-        let (outer, kept_at) = (json::outer(entry).ok_or(Short::Python)?, json::kept_at(meta).ok_or(Short::Python)?);
-        if outer.roots != cached.names.len() {
+        let (outer, kept) = (json::outer(entry).ok_or(Short::Python)?, json::kept(meta).ok_or(Short::Python)?);
+        if outer.roots != cached.names.len() || kept.replicas.len() != outer.roots {
             return Err(Short::Python);
         }
         let lists: Vec<(&str, u64)> = outer
@@ -93,11 +93,12 @@ impl Adapter {
             }
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-        let age = (now - kept_at) as u64; // whole seconds; 0 for one kept by a clock ahead of this one
+        let age = (now - kept.at) as u64; // whole seconds; 0 for one kept by a clock ahead of this one
         sending.cache_age = Some(age);
 
-        let fields = cached.recorders.iter().map(|recorder| {
-            (recorder, Pending { cache_age: Some(age), ..pending(&caller, started, 200, None) })
+        let fields = cached.recorders.iter().zip(&kept.replicas).map(|(recorder, replicas)| {
+            let cache_replicas = Some((*replicas).into());
+            (recorder, Pending { cache_age: Some(age), cache_replicas, ..pending(&caller, started, 200, None) })
         });
         let reads = vec![started.elapsed(); cached.names.len()];
         let request = (&served.recorder, pending(&caller, started, 200, Some(outer.rows)));
