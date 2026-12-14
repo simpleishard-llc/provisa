@@ -96,7 +96,14 @@ def runtime_key(org_id: str, env: str | None = None) -> str:
 
 #: What a request or a listing fills in from the model, which changes no plan.
 _DECIDES_NO_PLAN = frozenset(
-    {"grpc_descriptor", "index_stamp", "json_form_change", "mcp_catalog_index", "source_rows"}
+    {
+        "grpc_descriptor",
+        "index_stamp",
+        "json_form_change",
+        "mcp_catalog_index",
+        "source_rows",
+        "unreached_retry_at",
+    }
 )
 
 
@@ -287,6 +294,12 @@ class OrgRuntime:
     # built. Its pool and its attach follow the rows before the model read with them is in force,
     # so a read is refused a source this counts past its own model (:class:`SourcesRead`).
     source_moves_now: dict[str, int] = field(default_factory=dict)
+    # The sources of an environment whose connection has changed and which have no pool on it yet.
+    # With no pool a read is routed to the engine, whose attach of the source may be the one made
+    # for its connection before, or prod's: it is refused until the pool is there
+    # (``model_reload.reconnect_moved``, not before ``unreached_retry_at``, a monotonic time).
+    unreached_sources: frozenset[str] = frozenset()
+    unreached_retry_at: float = 0.0
 
     # REQ-2228: each dbt model, by the (warehouse source, schema, relation) it is built at.
     dbt_model_tables: dict[tuple[str, str, str], tuple[str, str]] = field(default_factory=dict)
@@ -657,9 +670,8 @@ class OrgRuntime:
                 model.idp_entitlements = with_person(model.idp_entitlements, person, lists)
             self._as_new_as(model, self.served_model)
             in_force = self.served_model.replica_routes
-            if build.routes_beside is not None:
-                read_at, routes = build.routes_beside
-                if model.read_at is None or read_at > model.read_at:
+            for read_at, routes in build.routes_beside:
+                if read_at is None or model.read_at is None or read_at > model.read_at:
                     model.replica_routes = off_source(model.replica_routes, routes)
             if model.replica_routes != in_force:
                 # Past every number the routes in force have had, theirs being counted apart.
@@ -712,22 +724,26 @@ class OrgRuntime:
         model in force, from now (``replica_address.off_source``)."""
         with self._saving:
             self._serve_routes(off_source(self.served_model.replica_routes, lost))
+            for build in self._unpublished:
+                build.routes_beside.append((None, lost))
         model_epochs.moved()
 
-    def take_routes(self, stamp: int, routes: ReplicaRoutes, read_at: int) -> None:
+    def take_routes(self, stamp: int, routes: ReplicaRoutes, read_at: int, *, since: int) -> None:
         """Put ``routes``, read of the stored model at the ``replica`` stamp ``stamp``, in the model
         in force: what was promoted or demoted, and what the stored model takes off its source. A
         table the model in force has off its source stays off it: it returns there with the masks of
-        the same change, which a build puts in force. ``read_at``: the ``build`` stamp taken after
-        ``routes`` were read; a model put in force meanwhile that was read past it holds newer."""
+        the same change, which a build puts in force. ``since`` and ``read_at``: the ``build`` stamps
+        taken before and after ``routes`` were read. They hold every change up to the first and none
+        past the second: a model in force that was read past the first may hold newer, and they are
+        left to the next check."""
         with self._saving:
             served = self.served_model
-            if served.read_at is not None and read_at < served.read_at:
+            if served.read_at is not None and since < served.read_at:
                 return
             self._serve_routes(off_source(routes, served.replica_routes))
             served.replica_stamp = stamp
             for build in self._unpublished:
-                build.routes_beside = (read_at, routes)
+                build.routes_beside.append((read_at, routes))
         model_epochs.moved()
 
     def _serve_routes(self, routes: ReplicaRoutes) -> None:
@@ -803,9 +819,11 @@ class _Bound:
     saved_people: dict[str, IdpLists | None] = field(default_factory=dict)
     # Of a build: the parts of SAVED_AT_ONCE it has read.
     rights_read: set[str] = field(default_factory=set)
-    # Of a build: the routes last put on the model in force beside it, and the ``build`` stamp
-    # they were read at (:meth:`OrgRuntime.take_routes`).
-    routes_beside: tuple[int, ReplicaRoutes] | None = None
+    # Of a build: the routes put on the model in force beside it, each with the ``build`` stamp
+    # they were read at (:meth:`OrgRuntime.take_routes`), None for what the build itself took off
+    # (:meth:`OrgRuntime.take_off_source`). Every one of them: a table taken off its source and
+    # given it back since returns with masks this build may not have read.
+    routes_beside: list[tuple[int | None, ReplicaRoutes]] = field(default_factory=list)
 
 
 _models: ContextVar[_Bound | None] = ContextVar("governed_model_bound", default=None)
@@ -849,15 +867,17 @@ class SourcesRead:
 
     @property
     def moved(self) -> bool:
-        return self.runtime.source_moves_now is not self.moves
+        runtime = self.runtime
+        return runtime.source_moves_now is not self.moves or bool(runtime.unreached_sources)
 
     def refuse_moved(self, sources: Iterable[str]) -> None:
-        """Refuse the read when the connection of one of ``sources`` has changed since."""
+        """Refuse the read when the connection of one of ``sources`` has changed since, or has
+        changed and is not made yet."""
         if not self.moved:
             return
-        now = self.runtime.source_moves_now
+        now, unreached = self.runtime.source_moves_now, self.runtime.unreached_sources
         for source in sorted(sources):
-            if now.get(source, 0) != self.moves.get(source, 0):
+            if source in unreached or now.get(source, 0) != self.moves.get(source, 0):
                 raise SourceBeingRebuilt(source)
 
 
