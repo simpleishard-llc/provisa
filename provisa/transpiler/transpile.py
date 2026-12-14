@@ -2821,7 +2821,8 @@ def _lowered(
         tree = distinct_result_names(tree)
         # REQ-2236: a NULL column typed, for the server's Arrow output has no type for Nothing.
         tree = typed_null_columns(tree, given, given_said)
-    if target_dialect == "exasol":
+    if target_dialect == "exasol" and engine_kind is None:
+        # A source read directly (REQ-1731). An engine's own tables are landed in quoted lower case.
         tree = _exasol_stored_case(tree)
     if target_dialect == "tsql":
         tree = _map_tsql_reserved_schemas(tree)
@@ -2864,6 +2865,11 @@ def _lowered(
         target_dialect == "postgres" and generated and engine_kind in BUILDS_WITH_CALLS
     ):  # REQ-2404
         tree = json_objects_built(tree)
+    if target_dialect == "exasol" and engine_kind is not None:
+        # REQ-1730: last, so every name is written as the engine's tables are made (build_table).
+        # Here and not in identifies(), which a source's statement, read by stored case, reads too.
+        for name in tree.find_all(exp.Identifier):
+            name.set("quoted", True)
     return tree, identify
 
 

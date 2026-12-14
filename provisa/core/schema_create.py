@@ -54,8 +54,6 @@ def create_schema_on_cursor(cur: Any, schema: str) -> None:
             f"create_schema_on_cursor({schema!r}) needs an autocommit connection: the create "
             "must commit before the lock that serializes it is released"
         )
-    from sqlalchemy.schema import CreateSchema
-
     cur.execute("SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = %s", (schema,))
     if cur.fetchone() is not None:
         return
@@ -71,7 +69,17 @@ def create_schema_on_cursor(cur: Any, schema: str) -> None:
             works_on=database.Connection(session, database.Capabilities.for_dialect("postgresql")),
         ),
     ):
-        session.execute(CreateSchema(schema, if_not_exists=True))
+        session.execute(_create(schema))
+
+
+def _create(schema: str) -> Any:
+    """The create, its name quoted as ``materialize_exec.build_table`` quotes it on a table: an
+    engine folding an unquoted name to upper case (Exasol, SAP HANA) otherwise makes another
+    schema than the one its tables name."""
+    from sqlalchemy.schema import CreateSchema
+    from sqlalchemy.sql.elements import quoted_name
+
+    return CreateSchema(quoted_name(schema, quote=True), if_not_exists=True)
 
 
 async def create_schema(conn: Any, schema: str) -> None:
@@ -80,22 +88,18 @@ async def create_schema(conn: Any, schema: str) -> None:
     transaction, whose commit then releases it). Only PostgreSQL takes the lock: its
     ``IF NOT EXISTS`` is the one that loses to a concurrent creator. A backend without schemas
     (SQLite) creates nothing."""
-    from sqlalchemy.schema import CreateSchema
-
     if not conn.capabilities.schemas:
         return
     async with conn.transaction():
         if conn.capabilities.dialect == "postgresql":
             await conn.advisory_xact_lock(schema_create_lock_key(schema))
-        await conn.execute_core(CreateSchema(schema, if_not_exists=True))
+        await conn.execute_core(_create(schema))
 
 
 def create_schema_sync(sa_conn: Any, schema: str) -> None:
     """Create ``schema`` through ``sa_conn``, a SQLAlchemy ``Connection`` inside a transaction
     (``engine.begin()``), holding the schema's transaction advisory lock on PostgreSQL until that
     transaction commits."""
-    from sqlalchemy.schema import CreateSchema
-
     if sa_conn.dialect.name == "postgresql":
         database.take_pg_transaction_lock(
             sa_conn,
@@ -103,4 +107,4 @@ def create_schema_sync(sa_conn: Any, schema: str) -> None:
             database.CONTROL_PLANE_LOCK_WAIT_S,
             database.CONTROL_PLANE_LOCK_HOLD_S,
         )
-    sa_conn.execute(CreateSchema(schema, if_not_exists=True))
+    sa_conn.execute(_create(schema))

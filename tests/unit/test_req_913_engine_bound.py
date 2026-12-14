@@ -289,6 +289,25 @@ def test_hana_and_db2_bind_a_value_used_twice_and_out_of_order(dialect: str) -> 
     assert params == ["x", 7, "x"]
 
 
+@pytest.mark.parametrize(
+    ("dialect", "paged", "bound"),
+    [
+        ("saphana", "LIMIT ? OFFSET ?", ["x", 3, 2]),
+        ("db2", "OFFSET ? ROWS FETCH FIRST ? ROWS ONLY", ["x", 2, 3]),
+    ],
+)
+def test_hana_and_db2_bind_a_paging_clauses_values(
+    dialect: str, paged: str, bound: list[object]
+) -> None:
+    """Db2 writes the offset before the count, so each marker takes the value its parameter names."""
+    from provisa.transpiler.transpile import Lowered
+
+    tree = _tree("SELECT a FROM t WHERE a = $3 ORDER BY a LIMIT $1 OFFSET $2")
+    text, params = runtime_args(Lowered(tree, dialect).bound(bind_style.QMARK, [3, 2, "x"]))
+    assert text.endswith(paged)
+    assert params == bound
+
+
 def test_hanas_null_safe_comparison_binds_its_value_at_each_marker() -> None:
     """The form names each operand more than once, so its parameter is bound more than once."""
     from provisa.transpiler.transpile import Lowered

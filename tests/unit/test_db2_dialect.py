@@ -248,7 +248,6 @@ def test_writes() -> None:
         ('SELECT "a" FROM "t" WHERE "a" ~ \'x\'', "regexp_like"),
         ('SELECT DISTINCT ON ("a") "a" FROM "t"', "distinct on"),
         ('SELECT EXTRACT(DOW FROM "d") FROM "t"', "extract of dow"),
-        ('SELECT "a" FROM "t" LIMIT $1', "LIMIT or OFFSET"),
     ],
 )
 def test_refused_by_name(sql: str, named: str) -> None:

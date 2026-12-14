@@ -328,16 +328,14 @@ def check(expression: exp.Expr) -> None:
 
 
 def _check_parameters(expression: exp.Expr) -> None:
-    """Refuse a parameter with no number, and one in a paging clause. A numbered one may be used
-    twice or out of order: each marker takes the value its parameter names, by its place in the
-    written text (``bind_style``, REQ-913)."""
+    """Refuse a parameter with no number. A numbered one may be used twice, out of order or in a
+    paging clause: each marker takes the value its parameter names, by its place in the written
+    text (``bind_style``, REQ-913)."""
     for node in expression.walk():
         if isinstance(node, exp.Placeholder):
             if node.this is not None:
                 raise refused("a named parameter")
         elif isinstance(node, exp.Parameter):
-            if node.find_ancestor(exp.Limit, exp.Offset, exp.Fetch) is not None:
-                raise refused("a parameter in LIMIT or OFFSET")
             value = node.this
             if not (isinstance(value, exp.Literal) and value.this.isdigit()):
                 raise refused("a named parameter")

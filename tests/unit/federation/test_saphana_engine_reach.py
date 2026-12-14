@@ -75,6 +75,7 @@ def test_a_schema_is_made_by_the_name_its_tables_are_made_in(monkeypatch) -> Non
     import sqlalchemy
     from sqlalchemy.engine.default import DefaultDialect
 
+    from provisa.core.schema_create import create_schema_sync
     from provisa.federation.materialize_exec import build_table
     from provisa.federation.sqlalchemy_runtime import _ensure_schema, _ensure_table
 
@@ -106,3 +107,42 @@ def test_a_schema_is_made_by_the_name_its_tables_are_made_in(monkeypatch) -> Non
     assert asked == ["provisa_values", "provisa_values"]
     assert ran[0] == 'CREATE SCHEMA "provisa_values"'
     assert 'TABLE "provisa_values"."items"' in ran[1]
+    create_schema_sync(conn, "provisa_values")
+    assert ran[2] == 'CREATE SCHEMA IF NOT EXISTS "provisa_values"'
+
+
+def _hana_table(pk: tuple[str, ...] = ()):
+    from provisa.federation.materialize_exec import build_table
+
+    columns = [("id", "integer"), ("name", "text"), ("doc", "json")]
+    return build_table("replicas", "items", columns, pk, dialect_name="hana")
+
+
+def test_text_is_landed_as_the_nvarchar_hana_compares() -> None:
+    """HANA compares no NCLOB, which its SQLAlchemy dialect makes a text column (run 49211294796:
+    "inconsistent datatype: lob type comparison")."""
+    from sqlalchemy.schema import CreateTable
+
+    ddl = str(CreateTable(_hana_table()).compile())
+    assert '"name" NVARCHAR(5000)' in ddl
+    assert '"name" NVARCHAR(255)' in str(CreateTable(_hana_table(("name",))).compile())
+
+
+@pytest.mark.parametrize(("char", "fits"), [("x", 5000), ("\U0001f989", 2500)])
+def test_a_longer_text_is_refused_by_its_columns_name(char: str, fits: int) -> None:
+    """HANA counts a character outside the Basic Multilingual Plane as two."""
+    import sqlalchemy
+
+    from provisa.federation.materialize_exec import TextNotHeld
+
+    table = _hana_table()
+    # Any driver binds a row through the column's type: the one here is SQLite's.
+    engine = sqlalchemy.create_engine("sqlite://")
+    with engine.connect() as conn:
+        conn.exec_driver_sql("ATTACH ':memory:' AS replicas")
+        table.create(conn)
+        conn.execute(table.insert(), [{"id": 1, "name": char * fits}, {"id": 2, "name": None}])
+        with pytest.raises(TextNotHeld, match="column 'name' .* at most 5000 characters"):
+            conn.execute(table.insert(), [{"id": 3, "name": char * fits + char}])
+        rows = conn.execute(table.select().order_by(table.c.id)).all()
+    assert [row.name for row in rows] == [char * fits, None]

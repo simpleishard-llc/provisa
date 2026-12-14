@@ -40,7 +40,7 @@ the engine's page (docs/conformance/polyfill/). Among the refusals, each with it
   float), to ``char`` (blank padding), ``time``, ``timestamptz``, ``bytea``, ``uuid``, JSON and arrays.
 - ``extract`` of ``second`` (its fraction), ``IS TRUE``/``IS FALSE``, ``INTERSECT ALL``/
   ``EXCEPT ALL``, a ``RANGE`` frame with an offset, ``FETCH ... WITH TIES``, ``OFFSET`` with no
-  ``LIMIT``, ``UPDATE ... FROM``, ``DELETE ... USING``, and a parameter in ``LIMIT``/``OFFSET``.
+  ``LIMIT``, ``UPDATE ... FROM`` and ``DELETE ... USING``.
 - regular expressions: HANA's LIKE_REGEXPR is PCRE's syntax, not PostgreSQL's.
 
 Forms that differ in spelling only: a SELECT with no FROM reads ``DUMMY``; ``a % b`` is ``MOD(a,
@@ -382,16 +382,14 @@ def check(expression: exp.Expr) -> None:
 
 
 def _check_parameters(expression: exp.Expr) -> None:
-    """Refuse a parameter with no number, and one in a paging clause. A numbered one may be used
-    twice or out of order: each marker takes the value its parameter names, by its place in the
-    written text (``bind_style``, REQ-913)."""
+    """Refuse a parameter with no number. A numbered one may be used twice, out of order or in a
+    paging clause: each marker takes the value its parameter names, by its place in the written
+    text (``bind_style``, REQ-913)."""
     for node in expression.walk():
         if isinstance(node, exp.Placeholder):
             if node.this is not None:
                 raise refused("a named parameter")
         elif isinstance(node, exp.Parameter):
-            if node.find_ancestor(exp.Limit, exp.Offset, exp.Fetch) is not None:
-                raise refused("a parameter in LIMIT or OFFSET")
             value = node.this
             if not (isinstance(value, exp.Literal) and value.this.isdigit()):
                 raise refused("a named parameter")

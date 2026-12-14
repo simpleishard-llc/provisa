@@ -11,7 +11,8 @@
 """Statements with values, written by a URL engine's backend and run by that engine's own runtime and
 driver (REQ-913). Rows are landed by the runtime and read back by two values, one of them used twice
 and written before the other, beside strings holding each driver's own markers; a literal percent
-sign is read with values and without.
+sign is read with values and without. Db2 and SAP HANA page by values too, and SAP HANA lands a
+text as long as its column holds and refuses a longer one.
 
 Shared by the integration tests of the URL engines (test_url_engine_statement_values.py), the
 Redshift lane's (test_redshift_engine_statement_values.py) and the Conformance (functions) legs
@@ -50,6 +51,11 @@ STATEMENTS: Statements = {
         ["$2 ? %s :1 %(p1)s @1"],
         [4],
     ),
+    "unquoted-names": (
+        f"SELECT i.id FROM {SCHEMA}.{TABLE} AS i WHERE i.name = $1 ORDER BY id",
+        ["owl"],
+        [1, 2],
+    ),
     "no-values": (f'SELECT "id" {_FROM} WHERE "name" LIKE \'%w%\' ORDER BY "id"', [], [1, 2, 3]),
 }
 #: The statements of one engine kind: HANA's null-safe comparison names its operand more than once,
@@ -61,7 +67,26 @@ _NULL_SAFE: Statements = {
         [2],
     ),
 }
-_OF_KIND: dict[str, Statements] = {"saphana": _NULL_SAFE, "db2": _NULL_SAFE}
+#: Db2 writes the offset before the count.
+_PAGED: Statements = {
+    "paged": (
+        f'SELECT "id" {_FROM} WHERE "id" > $3 ORDER BY "id" LIMIT $1 OFFSET $2',
+        [2, 1, 1],
+        [3, 4],
+    ),
+    "paged-by-one-value": (
+        f'SELECT "id" {_FROM} ORDER BY "id" LIMIT $1 OFFSET $1',
+        [2],
+        [3, 4],
+    ),
+}
+_OF_KIND: dict[str, Statements] = {
+    "saphana": {**_NULL_SAFE, **_PAGED},
+    "db2": {**_NULL_SAFE, **_PAGED},
+}
+#: The longest texts a SAP HANA store's column holds: a character outside the Basic Multilingual
+#: Plane counts as two. One character more is refused by the column's name, and nothing is landed.
+LONGEST = {"x": 5000, "\U0001f989": 2500}
 TERMINALS = ("run", "run_sync")
 
 
@@ -83,6 +108,32 @@ async def land(runtime: Any) -> None:
     )
 
 
+async def longest_texts(runtime: Any) -> dict[tuple[str, str], Any]:
+    """What a SAP HANA store answers to a text of its column's length, and of one more."""
+    got: dict[tuple[str, str], Any] = {}
+    for char, fits in LONGEST.items():
+        for over in (0, 1):
+            name = f"{fits + over} of U+{ord(char):X}"
+            rows = [{"id": 1, "name": char * (fits + over)}]
+            try:
+                await runtime.land_table(
+                    schema=SCHEMA, table="longest", columns=COLUMNS, rows=rows, shape="replace"
+                )
+                read = await runtime.run(f'SELECT "name" FROM "{SCHEMA}"."longest"')
+                got[name, "land"] = [tuple(r) == (rows[0]["name"],) for r in read.rows]
+            except Exception as exc:  # noqa: BLE001 -- compared by the caller, never dropped
+                got[name, "land"] = type(exc).__name__ + (" name" if "'name'" in str(exc) else "")
+    return got
+
+
+def _longest_expected() -> dict[tuple[str, str], Any]:
+    return {
+        (f"{fits + over} of U+{ord(char):X}", "land"): "TextNotHeld name" if over else [True]
+        for char, fits in LONGEST.items()
+        for over in (0, 1)
+    }
+
+
 async def answers(kind: str) -> dict[tuple[str, str], Any]:
     """The ids each statement reads through each terminal of ``kind``'s runtime, at the engine
     $PROVISA_ENGINE_URL names. A failure is kept beside the others: one run says what every
@@ -102,14 +153,17 @@ async def answers(kind: str) -> dict[tuple[str, str], Any]:
                     got[name, terminal] = [int(r[0]) for r in result.rows]
                 except Exception as exc:  # noqa: BLE001 -- compared by the caller, never dropped
                     got[name, terminal] = f"{type(exc).__name__}: {str(exc)[:300]}"
+        if kind == "saphana":
+            got.update(await longest_texts(runtime))
     finally:
         runtime.close()
     return got
 
 
 def expected(kind: str, terminals: tuple[str, ...] = TERMINALS) -> dict[tuple[str, str], Any]:
-    return {
+    answered: dict[tuple[str, str], Any] = {
         (name, terminal): ids
         for name, (_sql, _values, ids) in statements(kind).items()
         for terminal in terminals
     }
+    return {**answered, **_longest_expected()} if kind == "saphana" else answered

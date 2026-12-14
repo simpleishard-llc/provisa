@@ -373,7 +373,6 @@ def test_division_of_operands_not_known_to_be_integers_is_refused(sql: str) -> N
         ('DELETE FROM "t" USING "u" WHERE "t"."b" = "u"."b"', "delete using"),
         ('WITH RECURSIVE "r" AS (SELECT 1) SELECT * FROM "r"', "with recursive"),
         ('INSERT INTO "t" ("a") VALUES (1) ON CONFLICT DO NOTHING', "onconflict"),
-        ('SELECT "a" FROM "t" LIMIT $1', "LIMIT or OFFSET"),
     ],
 )
 def test_refused_by_name(sql: str, named: str) -> None:

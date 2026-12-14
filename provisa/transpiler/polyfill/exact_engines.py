@@ -332,15 +332,6 @@ _REFUSED: tuple[Feature, ...] = (
         "a named parameter",
         _both("Its driver's parameters are positional markers (?) only."),
     ),
-    _refused(
-        "a parameter in LIMIT or OFFSET",
-        "LIMIT $1, OFFSET $1.",
-        "a parameter in LIMIT or OFFSET",
-        _both(
-            "Its paging clause is written with literal counts only: a marker there has not been "
-            "run on it."
-        ),
-    ),
 )
 
 _LIMITED: tuple[Feature, ...] = (
@@ -353,8 +344,10 @@ _LIMITED: tuple[Feature, ...] = (
                 "longest: a longer value raises.",
             ),
             HANA: (
-                "text and an unbounded varchar are NVARCHAR(5000), HANA's longest: a longer value "
-                "raises.",
+                "text and an unbounded varchar are NVARCHAR(5000), HANA's longest, in a cast and in "
+                "a replica's column: HANA compares no longer text (NCLOB). A longer value is never "
+                "cut: a cast of one raises, and landing one is refused by its column's name. A "
+                "character outside the Basic Multilingual Plane counts as two.",
             ),
         },
     ),

@@ -573,6 +573,15 @@ def test_an_exasol_source_is_addressed_as_exasol_stores_it(pg_sql, exasol_sql):
     assert transpile(pg_sql, "exasol", generated=False) == exasol_sql
 
 
+@pytest.mark.parametrize("engine_kind", ["exasol", "sqlalchemy"])
+def test_an_exasol_engine_is_addressed_as_its_tables_are_landed(engine_kind):
+    """REQ-1730: the engine's own tables are made in quoted lower case, so its statement names them
+    so, whether the client quoted a name or not."""
+    landed = 'SELECT "id" FROM "replicas"."items" AS "i" WHERE "i"."name" = \'owl\' ORDER BY "id"'
+    for sql in (landed, landed.replace('"', "")):
+        assert transpile(sql, "exasol", generated=False, engine_kind=engine_kind) == landed
+
+
 def test_every_identifier_can_be_quoted_for_a_source_without_its_own_dialect():
     """REQ-1671: SAP HANA has no SQLGlot dialect, so its statements are written as PostgreSQL, and
     it folds an unquoted name to upper case: ``id`` never met the governed relation's ``"id"``."""
