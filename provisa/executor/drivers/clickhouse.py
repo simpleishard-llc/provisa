@@ -45,7 +45,9 @@ from provisa.core import request_deadline
 from provisa.core.sync_pool import BlockingPool
 from provisa.transpiler.bind_style import CLICKHOUSE_CONNECT, BindStyle, BoundStatement
 from provisa.executor.drivers.arrow_result import arrow_table_rows, source_arrow_result
+from provisa.executor.drivers import clickhouse_condition_cache
 from provisa.executor.drivers.base import DirectDriver
+from provisa.executor.drivers.clickhouse_condition_cache import ClickHouseConditionCacheForced
 from provisa.executor.drivers.clickhouse_arrow import (
     ARROW_SETTINGS,
     CHType,
@@ -228,7 +230,8 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
             )
             try:
                 require_arrow_server(client)
-            except ClickHouseServerTooOld:
+                clickhouse_condition_cache.turn_off(client)
+            except (ClickHouseServerTooOld, ClickHouseConditionCacheForced):
                 client.close()
                 raise
             return client

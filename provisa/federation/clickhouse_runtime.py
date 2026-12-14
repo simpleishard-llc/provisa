@@ -60,6 +60,7 @@ from provisa.federation.clickhouse_store import drop_table_ddl, system_rows
 from provisa.federation.sql_nodes import insert_select, select_all
 from provisa.federation.sql_nodes import table as table_node
 from provisa.federation.land_guard import LandGuard
+from provisa.executor.drivers import clickhouse_condition_cache
 from provisa.executor.drivers.clickhouse import result_names
 from provisa.executor.result import QueryResult, ResultStream
 
@@ -299,6 +300,7 @@ class _ServerBackend:
             "autogenerate_session_id": False,
         }
         self._client = clickhouse_connect.get_client(**self._conn_args)
+        clickhouse_condition_cache.turn_off(self._client)
 
     def _kill(self, query_id: str) -> None:
         # Request-deadline cancel (REQ-1882): the query's own HTTP connection is busy, so the KILL
@@ -430,7 +432,12 @@ class _NativeBackend:
         self._conn_args = {"host": host, "port": port, "user": username, "password": password}
         # server_side_params: the driver sends {pN:Type} values to the server as typed query
         # parameters instead of formatting them into the SQL text itself.
-        self._client = Client(**self._conn_args, settings={"server_side_params": True})
+        # The condition cache's setting goes with every statement. The driver does not mark it
+        # important, and a server that has no such setting (before 25.3) passes over one so sent.
+        self._client = Client(
+            **self._conn_args,
+            settings={"server_side_params": True, clickhouse_condition_cache.SETTING: 0},
+        )
         _engine_text_connections(self._client)
 
     def _kill(self, query_id: str) -> None:
@@ -537,8 +544,16 @@ class _EmbeddedBackend:
         # chdb reads results in a named format; ArrowStream round-trips through pyarrow losslessly.
         self._session = session.Session(path) if path else session.Session()
         # Read before a statement is parsed, so a setting of the session, not of the statement.
-        size = exp.SetItem(this=exp.column("max_query_size").eq(exp.Literal.number(MAX_QUERY_SIZE)))
-        self._session.query(exp.Set(expressions=[size]).sql("clickhouse"))
+        self._set("max_query_size", str(MAX_QUERY_SIZE))
+        # A chdb older than the setting refuses its name. This process owns the engine, so nothing
+        # keeps it from being changed.
+        known = clickhouse_condition_cache.held("value").sql("clickhouse")
+        if self._session.query(known, "TabSeparated").bytes():
+            self._set(clickhouse_condition_cache.SETTING, "0")
+
+    def _set(self, name: str, value: str) -> None:
+        item = exp.SetItem(this=exp.column(name).eq(exp.Literal.number(value)))
+        self._session.query(exp.Set(expressions=[item]).sql("clickhouse"))
 
     # chdb binds {pN:Type} values as the server's typed query parameters (Session.query params).
     # It passes each value's text to the server as given, and the server reads parameter text in
