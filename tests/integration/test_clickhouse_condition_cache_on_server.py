@@ -72,7 +72,11 @@ def _engine_answers(service: str) -> dict[str, list[list[tuple]]]:
     at = f"{quote(_USER, safe='')}:{quote(_password(), safe='')}@{_HOST}"
     for scheme, port in ports.items():
         with closing(ClickHouseFederationRuntime.from_url(f"{scheme}://{at}:{port}")) as runtime:
-            answers[scheme] = [runtime.run_sync(_asked(function)).rows for function in _FUNCTIONS]
+            answers[scheme] = [
+                # The rows read, which native TCP has and run_sync's Arrow read is not.
+                runtime._backend.query(*runtime._driven(_asked(function)))[0]
+                for function in _FUNCTIONS
+            ]
     return answers
 
 
