@@ -19,7 +19,7 @@ Everything that asks whether a source type is code asks :data:`CODE_SOURCE_TYPES
 This module imports nothing of any language's, so any layer may ask it.
 """
 
-# Requirements: REQ-1984, REQ-1993, REQ-2200, REQ-2227, REQ-2225
+# Requirements: REQ-1984, REQ-1993, REQ-2200, REQ-2227, REQ-2225, REQ-1914
 from __future__ import annotations
 
 import importlib
@@ -95,6 +95,11 @@ CODE_SOURCE_TYPES: frozenset[str] = frozenset(LANGUAGES) | {"odata"}
 #: REQ-2267 (amended 2026-11-24): the code kind of a built-in code source, whose code is
 #: Provisa's own, written by its save into a server-owned directory (provisa/codesource/builtin.py).
 BUILTIN_KIND = "builtin"
+
+#: What a source's ``mapping`` records of its pinned code.
+CONTENT_HASH = "content_hash"
+#: What the ``mapping`` of a built-in source records of the code Provisa wrote for it.
+BUILTIN_RECORDED = ("code", "secrets", CONTENT_HASH)
 
 #: REQ-2267: the source types saved as built-in code sources, each its module: its ``ENTRY``,
 #: ``write_code`` and ``declared_secrets``. Their code runs as Python code does.

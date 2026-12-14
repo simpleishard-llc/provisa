@@ -43,15 +43,16 @@ from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, ClassVar
 
 from provisa.api import json_forms
-from provisa.api.errors import SourceBeingRebuilt
+from provisa.api.errors import SourceBeingRebuilt, SourcesUnconfirmed
 from provisa.api.governed_model import SAVED_AT_ONCE, GovernedModel, ModelPart, with_person
 from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart, set_part
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.entitlements.lists import HeldEntitlements, HeldList, IdpLists
 from provisa.entitlements.mask import MaskCache
-from provisa.core import model_epochs, request_deadline, source_version
+from provisa.core import model_epochs, request_deadline, source_version, source_watch
 from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.environments import PROD
+from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.source_indexes import SourceIndexes
 from provisa.executor.pool import SourcePool
 from provisa.federation.registered_tables_cache import RegisteredTablesCache
@@ -68,7 +69,7 @@ if TYPE_CHECKING:
     from provisa.kafka.window import KafkaTableConfig
     from provisa.compiler.names_table import NamesTable
     from provisa.compiler.sql_gen import CompilationContext
-    from provisa.core.database import Connection, Database
+    from provisa.core.database import Database
 
 log = logging.getLogger(__name__)
 
@@ -294,6 +295,9 @@ class OrgRuntime:
     # the change is in force: a read is refused a source newer here than its own model
     # (:class:`SourcesRead`).
     source_versions_now: dict[str, int] = field(default_factory=dict)
+    # How this worker learns of a change another one stored, and whether what it knows still
+    # counts (``core.source_watch``). None until the first build: no source has been read.
+    sources_watch: "source_watch.SourceWatch | None" = None
     # The sources of an environment whose connection has changed and which have no pool on it yet.
     # With no pool a read is routed to the engine, whose attach of the source may be the one made
     # for its connection before, or prod's: it is refused until the pool is there
@@ -420,6 +424,7 @@ class OrgRuntime:
     read_at = ModelPart[int | None]()
     saved_at = ModelPart[dict[str, int]]()
     sources_at = ModelPart[int]()
+    stored_inputs = ModelPart[frozenset[str]]()
     api_sources = ModelPart[dict[str, Any]]()
     api_endpoints = ModelPart[dict[tuple[str, str], Any]]()
     user_attributes = ModelPart[dict[str, dict[str, str]]]()
@@ -711,6 +716,16 @@ class OrgRuntime:
         self.raise_source_versions(versions)
         self.runtime_sources = rows
 
+    def watch_sources(self, db: "Database") -> "source_watch.SourceWatch":
+        """Have this worker told, from now, of every change of a source stored in ``db``, the
+        control plane this runtime's model is read from: before it is first read."""
+        found = source_watch.watch(self, db)
+        if self.sources_watch is not found:
+            if self.sources_watch is not None:
+                self.sources_watch.retire(self)
+            self.sources_watch = found
+        return found
+
     def raise_source_versions(self, versions: Mapping[str, int]) -> None:
         """Every source newer in ``versions`` is refused, from now, to each read governed by a
         model read before it changed: its pool and its attach follow it before the masks of the
@@ -837,10 +852,12 @@ class SourcesRead:
     the read is planned; asked again as its statement is sent, which may be after a wait.
 
     ``read_at``: the ``model`` stamp taken before that model's rows were. Its rules hold for a
-    source whose connection last changed at or before it (``core.source_version``)."""
+    source whose connection last changed at or before it (``core.source_version``).
+    ``stored_inputs``: the sources the rows of that model's stored views come from."""
 
     runtime: OrgRuntime
     read_at: int
+    stored_inputs: frozenset[str] = frozenset()
 
     @property
     def moved(self) -> bool:
@@ -849,32 +866,29 @@ class SourcesRead:
 
     def refuse_moved(self, sources: Iterable[str]) -> None:
         """Refuse the read when the connection of one of ``sources`` has changed since, or has
-        changed and is not made yet, as this worker's pools and attaches follow it."""
+        changed and is not made yet, as this worker's pools and attaches follow it. A stored view
+        is its inputs: another worker may have built it from where one of them is now."""
         unreached = self.runtime.unreached_sources
-        self._refuse_newer(self.runtime.source_versions_now, sources, unreached)
-
-    async def refuse_stored(self, sources: Iterable[str]) -> None:
-        """:meth:`refuse_moved` by the changes the control plane holds, for a statement sent where
-        another worker may have moved the attach already."""
-        self._refuse_newer(await source_version.read_named(self._store(), sources), sources)
-
-    def refuse_stored_sync(self, sources: Iterable[str]) -> None:
-        """:meth:`refuse_stored` for a terminal that runs on a worker thread."""
-        self._refuse_newer(source_version.read_named_sync(self._store(), sources), sources)
-
-    def _store(self) -> Any:
-        assert self.runtime.model_db is not None, "a model is read from its org's control plane"
-        return self.runtime.model_db
-
-    def _refuse_newer(
-        self,
-        versions: Mapping[str, int],
-        sources: Iterable[str],
-        unreached: frozenset[str] = frozenset(),
-    ) -> None:
-        for source in sorted(sources):
-            if source in unreached or versions.get(source, 0) > self.read_at:
+        now = self.runtime.source_versions_now
+        read = set(sources)
+        if DERIVED_SOURCE_ID in read:
+            read |= self.stored_inputs
+        for source in sorted(read):
+            if source in unreached or now.get(source, 0) > self.read_at:
                 raise SourceBeingRebuilt(source)
+
+    def refuse_shared(self, sources: Iterable[str]) -> None:
+        """:meth:`refuse_moved` for what the workers share (an engine's attaches, the replicas and
+        the stored views), which another worker moves once this one has said it knows, or has
+        stopped counting on what it knows (``core.source_watch``). Read from memory alone."""
+        watch = self.runtime.sources_watch
+        if watch is not None and not watch.in_force():
+            raise SourcesUnconfirmed()
+        self.refuse_moved(sources)
+
+
+def _read_by(runtime: OrgRuntime, model: GovernedModel) -> SourcesRead:
+    return SourcesRead(runtime, model.sources_at, model.stored_inputs)
 
 
 def sources_read() -> SourcesRead | None:
@@ -882,35 +896,42 @@ def sources_read() -> SourcesRead | None:
     bound = _models.get()
     if bound is None or not bound.open:
         return None
-    return SourcesRead(bound.runtime, bound.model.sources_at)
+    return _read_by(bound.runtime, bound.model)
 
 
-def refuse_moved(state: Any, sources: Iterable[str]) -> None:
-    """Refuse this work a source whose connection has changed since its model was read: the one it
-    is bound to, else the one in force. A state that routes nothing (one made for one org) is not
-    rebuilt beside its requests."""
+def sources_of(state: Any) -> SourcesRead | None:
+    """:func:`sources_read`, or for work bound to no model the sources of the one in force: what a
+    build whose rows take the place of others the workers share asks again just before they do.
+    None for a state that routes nothing (one made for one org): it is not rebuilt beside its
+    requests."""
     read = sources_read()
     if read is None and hasattr(type(state), "_active_runtime"):
         runtime = state._active_runtime()
-        read = SourcesRead(runtime, runtime.model.sources_at)
+        read = _read_by(runtime, runtime.model)
+    return read
+
+
+def refuse_moved(state: Any, sources: Iterable[str]) -> None:
+    """Refuse this work a source whose connection has changed since its model was read
+    (:func:`sources_of`)."""
+    read = sources_of(state)
     if read is not None:
         read.refuse_moved(sources)
 
 
 async def count_source_moves(state: Any, db: "Database", *known: str) -> None:
-    """Take up every stored change of a source's connection on this worker (REQ-1914): called by
-    the work that stored one in ``db``, the org's control plane, before it moves a pool, an attach,
-    a server or a remote's address to it. The rebuild that puts the model read with the change in
+    """Take up every stored change of a source's connection on this worker, and wait until each
+    other worker has or has stopped answering (REQ-1914): called by the work that stored one in
+    ``db``, the org's control plane, once it is committed and before it moves a pool, an attach, a
+    server or a remote's address to it. The rebuild that puts the model read with the change in
     force comes after. ``known``: the sources it removed, or is about to connect before they are
     stored."""
     async with db.acquire() as conn:
-        await count_source_moves_on(conn, state, *known)
-
-
-async def count_source_moves_on(conn: "Connection", state: Any, *known: str) -> None:
-    """:func:`count_source_moves` on ``conn``, for a caller that stored the change there."""
-    versions = await source_version.read_on(conn, known)
-    state._active_runtime().raise_source_versions(versions)
+        versions = await source_version.read_on(conn, known)
+    runtime = state._active_runtime()
+    watch = runtime.watch_sources(db)
+    watch.raise_versions(versions)
+    await watch.until_known(max(versions.values(), default=0))
 
 
 @contextmanager
@@ -1242,6 +1263,8 @@ def _retire(
     background work that closes it here, or refuses it, and closes what is left there itself."""
     from provisa.core.connection_loop import BackgroundShuttingDown, spawn_background
 
+    if runtime.sources_watch is not None:
+        runtime.sources_watch.retire(runtime)
     federation = runtime.federation_engine
     engine = None
     if federation is not None and all(rt.federation_engine is not federation for rt in served):

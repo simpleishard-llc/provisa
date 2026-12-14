@@ -5941,7 +5941,7 @@ class PlanRows:  # REQ-2399
     column_types: list[str] | None
     batches: AsyncIterator[list[tuple]]
     # DirectResultStream.libpq_columns, on the DIRECT route.
-    libpq_columns: list[tuple[int, int]] | None = None
+    libpq_columns: list[tuple[int, Any]] | None = None
 
 
 async def govern_graphql_stream(  # REQ-2399, REQ-1224
@@ -8056,11 +8056,12 @@ async def _route_compiled(
             # The physical statement as the plan reports it, written before the dialect's
             # transpile takes the tree.
             physical_sql = physical.sql(dialect="postgres")
-            from provisa.transpiler.nested_reads import mark_indexes
+            from provisa.transpiler.nested_reads import mark_indexes, mark_values
             from provisa.transpiler.transpile import lowered_statement
 
             # REQ-2404: each nested read is stated by the indexes its table has at the source.
             mark_indexes(physical, source_indexes.of_source(state, _direct_sid))
+            mark_values(physical, source_indexes.values_of(state, _direct_sid))
 
             # REQ-913: lowered once for the source's dialect and kept as its tree; the values are
             # bound at the terminal (_Plan.bound_statement).

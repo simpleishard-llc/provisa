@@ -188,11 +188,12 @@ def test_a_hasura_default_query_compiles_with_hasuras_semantics():
     compiled = _compiled(
         _built("hasura_graphql"),
         "{ order_lines(where: {_and: [{id: {_eq: 1}}, {total: {_gt: 5}}]}, "
-        "order_by: {total: desc}, distinct_on: [customer_name], limit: 5, offset: 2) "
+        "order_by: [{customer_name: asc}, {total: desc}], distinct_on: [customer_name], "
+        "limit: 5, offset: 2) "
         "{ id total } }",
     )
     assert '"id" = ' in compiled.sql and '"total" > ' in compiled.sql
-    assert 'ORDER BY "total" DESC' in compiled.sql
+    assert 'ORDER BY "customer_name" ASC, "total" DESC' in compiled.sql
     assert 'DISTINCT ON ("customer_name")' in compiled.sql
     assert "LIMIT $3 OFFSET $4" in compiled.sql
     assert compiled.params == [1, 5, 5, 2]
@@ -203,7 +204,8 @@ def test_a_graphql_default_query_compiles_with_hasuras_semantics():
     compiled = _compiled(
         _built("hasura_graphql_default"),
         "{ orderLines(where: {customerName: {_isNull: false}}, "
-        "orderBy: [{total: DESC_NULLS_LAST}], distinctOn: [customerName]) { id customerName } }",
+        "orderBy: [{customerName: ASC}, {total: DESC_NULLS_LAST}], distinctOn: [customerName]) "
+        "{ id customerName } }",
     )
     assert '"customer_name" IS NOT NULL' in compiled.sql
     assert '"total" DESC NULLS LAST' in compiled.sql

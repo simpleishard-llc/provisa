@@ -187,6 +187,9 @@ class GovernedModel:
     # source whose connection changed no later (``core.source_version``). 0 until the first build:
     # no table is registered yet.
     sources_at: int = 0
+    # REQ-1914: the sources the rows of its stored views (read from their stored tables, not by
+    # their SQL) come from, directly or through another view (app_rebuild.lower_view_sql).
+    stored_inputs: frozenset[str] = frozenset()
     # The organisation's API sources (source id -> ApiSource: its address and credential) and the
     # endpoints its API tables are served from ((source id, table name) -> ApiEndpoint): a read
     # calls the address its own model was read with. Source ids repeat across organisations, so

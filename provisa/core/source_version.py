@@ -24,16 +24,18 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, select, text
+from sqlalchemy import and_, select
 
 from provisa.core import config_stamp
 from provisa.core.env_classes import BINDING_COLUMN, SYNTHETIC
-from provisa.core.object_version import SOURCE, WHOLE
+from provisa.core.object_version import API_SOURCE, SOURCE, WHOLE
 from provisa.core.schema_org import config_stamp as stamps
 from provisa.core.schema_org import object_versions, sources
 
 if TYPE_CHECKING:
-    from provisa.core.database import Connection, Database
+    import sqlalchemy as sa
+
+    from provisa.core.database import Connection
 
 #: The columns of a ``sources`` row that say what a read of the source reaches, and as whom.
 READS_FROM = (
@@ -53,8 +55,17 @@ READS_FROM = (
     "pgbouncer_port",
 )
 
+#: The columns of an ``api_sources`` row that do: the address a source's API tables are read at.
+_API_READS_FROM = ("type", "base_url")
+
+_of_api = object_versions.alias("api_versions")
+
 _ROWS = select(
-    sources.c.id, sources.c[BINDING_COLUMN], object_versions.c.fields, sources.c.withdrawn
+    sources.c.id,
+    sources.c[BINDING_COLUMN],
+    object_versions.c.fields,
+    sources.c.withdrawn,
+    _of_api.c.fields.label("api_fields"),
 ).select_from(
     sources.outerjoin(
         object_versions,
@@ -63,21 +74,37 @@ _ROWS = select(
             object_versions.c.object_key == sources.c.id,
             object_versions.c.part == "",
         ),
+    ).outerjoin(
+        _of_api,
+        and_(
+            _of_api.c.kind == API_SOURCE,
+            _of_api.c.object_key == sources.c.id,
+            _of_api.c.part == "",
+        ),
     )
 )
+_STAMP = select(stamps.c.stamp).where(stamps.c.kind == config_stamp.MODEL)
 
 
-def _named(ids: Iterable[str]) -> Any:
-    return _ROWS.where(sources.c.id.in_(sorted(ids)))
+def _newest(fields: Mapping[str, Any] | None, of: Iterable[str]) -> int:
+    """One no write has touched since its schema holds versions is at 0."""
+    held = fields or {}
+    return max((int(held[f]) for f in (WHOLE, *of) if f in held), default=0)
 
 
-def _version(binding: str | None, fields: Mapping[str, Any] | None) -> int:
-    """A source bound to a synthetic store holds no connection, and its reads have left it
-    (``OrgRuntime.take_off_source``): each table is read from its copy or refused by name. One no
-    write has touched since its schema holds versions is at 0."""
-    if binding == SYNTHETIC or fields is None:
-        return 0
-    return max((int(fields[f]) for f in (WHOLE, *READS_FROM) if f in fields), default=0)
+def _versions(rows: Iterable[Any], stamp: int, known: Iterable[str]) -> dict[str, int]:
+    versions: dict[str, int] = dict.fromkeys(known, int(stamp))
+    for sid, binding, fields, withdrawn, api_fields in rows:
+        if withdrawn:
+            continue
+        # A source bound to a synthetic store holds no connection, and its reads have left it
+        # (``OrgRuntime.take_off_source``): each table is read from its copy or refused by name.
+        versions[sid] = (
+            0
+            if binding == SYNTHETIC
+            else max(_newest(fields, READS_FROM), _newest(api_fields, _API_READS_FROM))
+        )
+    return versions
 
 
 async def read_on(conn: "Connection", known: Iterable[str] = ()) -> dict[str, int]:
@@ -85,35 +112,10 @@ async def read_on(conn: "Connection", known: Iterable[str] = ()) -> dict[str, in
     in service (removed, withdrawn, or not there yet) is at the stamp as it is now: past every
     model that was read with it."""
     rows = (await conn.execute_core(_ROWS)).fetchall()
-    stamp = (
-        await conn.execute_core(select(stamps.c.stamp).where(stamps.c.kind == config_stamp.MODEL))
-    ).scalar_one()
-    versions: dict[str, int] = dict.fromkeys(known, int(stamp))
-    versions.update({row[0]: _version(row[1], row[2]) for row in rows if not row[3]})
-    return versions
+    return _versions(rows, (await conn.execute_core(_STAMP)).scalar_one(), known)
 
 
-async def read_named(db: "Database", ids: Iterable[str]) -> dict[str, int]:
-    """:func:`read_on` for the sources ``ids``, as they are stored now."""
-    async with db.acquire() as conn:
-        rows = (await conn.execute_core(_named(ids))).fetchall()
-    return {row[0]: _version(row[1], row[2]) for row in rows}
-
-
-def read_named_sync(db: "Database", ids: Iterable[str]) -> dict[str, int]:
-    """:func:`read_named` for a terminal that runs on a worker thread."""
-    from provisa.core.database import bounded_connection
-
-    with bounded_connection(db.engine) as conn:  # REQ-1900: through the pool gate
-        enter = db.capabilities.enter_org_sql(db.search_path) if db.search_path else None
-        if enter:
-            conn.execute(text(enter))
-        try:
-            rows = conn.execute(_named(ids)).fetchall()
-        finally:
-            if enter:
-                # The pooled connection must not carry this org's search_path to its next user
-                # (see Database.acquire).
-                conn.execute(text("RESET search_path"))
-            conn.commit()
-    return {row[0]: _version(row[1], row[2]) for row in rows}
+def read_sync(conn: "sa.Connection", known: Iterable[str] = ()) -> dict[str, int]:
+    """:func:`read_on` for a thread with no event loop."""
+    rows = conn.execute(_ROWS).fetchall()
+    return _versions(rows, conn.execute(_STAMP).scalar_one(), known)

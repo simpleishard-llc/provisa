@@ -32,8 +32,9 @@ from collections.abc import Callable, Coroutine, Sequence
 from typing import TYPE_CHECKING, Any
 
 from provisa.federation.execution_auth import (
-    refuse_stored_moves,
-    refuse_stored_moves_sync,
+    answer,
+    answer_stream,
+    refuse_moved,
     verify_execution_authorization,
     verify_governed_authorization,
 )
@@ -380,16 +381,6 @@ class EngineRuntime:  # REQ-825, REQ-840
         """The reference-engine connection backing the ENGINE terminal (the engine dbapi conn)."""
         return self._state.engine_conn
 
-    async def refuse_stored_moves(self, authorization: "ExecutionAuthorization | None") -> None:
-        """REQ-1914: before a governed statement goes to an engine whose attaches the workers
-        share, refuse it a source another worker may have moved already."""
-        if self._backend.attaches_shared:
-            await refuse_stored_moves(authorization)
-
-    def _refuse_stored_moves(self, authorization: "ExecutionAuthorization | None") -> None:
-        if self._backend.attaches_shared:
-            refuse_stored_moves_sync(authorization)
-
     async def execute_engine(
         self,
         statement: "exp.Expr | BoundStatement",
@@ -414,8 +405,8 @@ class EngineRuntime:  # REQ-825, REQ-840
         (``verify_execution_authorization``); a call that names none is refused (REQ-2302)."""
         bound = self._statement(statement)
         verify_execution_authorization(authorization, bound)
-        await self.refuse_stored_moves(authorization)
-        return await self._backend.execute(
+        refuse_moved(authorization)
+        result = await self._backend.execute(
             self._state,
             bound,
             session_hints=session_hints,
@@ -424,6 +415,7 @@ class EngineRuntime:  # REQ-825, REQ-840
             span_attrs=span_attrs,
             extra_table_attrs=extra_table_attrs,
         )
+        return answer(result, authorization)
 
     def execute_engine_sync(
         self,
@@ -442,8 +434,9 @@ class EngineRuntime:  # REQ-825, REQ-840
         ``authorization``: as :meth:`execute_engine`'s."""
         bound = self._statement(statement)
         verify_execution_authorization(authorization, bound)
-        self._refuse_stored_moves(authorization)
-        return self._backend.execute_sync(self._state, bound, session_hints=session_hints)
+        refuse_moved(authorization)
+        result = self._backend.execute_sync(self._state, bound, session_hints=session_hints)
+        return answer(result, authorization)
 
     def describe_engine_sync(self, statement: "exp.Expr | BoundStatement") -> ResultStream | None:
         """The result SHAPE of governed physical SQL — column names and declared types, zero rows —
@@ -613,12 +606,12 @@ class EngineRuntime:  # REQ-825, REQ-840
         from provisa.pgwire.pg_passthrough import open_passthrough
 
         verify_governed_authorization(authorization)
-        self._refuse_stored_moves(authorization)
+        refuse_moved(authorization)
 
         # REQ-1867: the passthrough runs the statement on a raw connection, past the runtime's own
         # per-statement preparation, so in-place reads it names are re-pointed here first.
         self._backend.refresh_live_relations(self._state, sql)
-        return self._pg_passthrough_stream(
+        result = self._pg_passthrough_stream(
             open_passthrough(
                 lambda: self._backend.borrow_raw_pg_connection(self._state),
                 sql,
@@ -627,6 +620,7 @@ class EngineRuntime:  # REQ-825, REQ-840
                 described_oids,
             )
         )
+        return answer(result, authorization)
 
     def _pg_passthrough_stream(self, pr: Any) -> ResultStream:
         """An opened passthrough's cursor as a lazily-drained :class:`ResultStream` of
@@ -1046,8 +1040,9 @@ class EngineRuntime:  # REQ-825, REQ-840
         (REQ-2302). ``physical``: the statement's physical tree (:meth:`physical_tree`),
         written around at execute time with ``values`` (``$1`` first) (REQ-913)."""
         verify_governed_authorization(authorization)
-        self._refuse_stored_moves(authorization)
-        return self._backend.ctas_redirect(self._state, physical, output_format, values)
+        refuse_moved(authorization)
+        result = self._backend.ctas_redirect(self._state, physical, output_format, values)
+        return answer(result, authorization)
 
     def writes_result_file(self, output_format: str) -> bool:
         """Whether this engine writes a result in ``output_format`` to a file on this host itself
@@ -1066,8 +1061,9 @@ class EngineRuntime:  # REQ-825, REQ-840
         (REQ-1195). ``statement``: written with its values (:meth:`bound`). ``authorization``:
         the governed plan's whose result it writes (REQ-2302)."""
         verify_governed_authorization(authorization)
-        self._refuse_stored_moves(authorization)
-        return self._backend.write_result_file(self._state, statement, output_format, path)
+        refuse_moved(authorization)
+        result = self._backend.write_result_file(self._state, statement, output_format, path)
+        return answer(result, authorization)
 
     # -- engine-specific transports (REQ-825): designed, capability-gated ENGINE terminals ----
 
@@ -1086,8 +1082,9 @@ class EngineRuntime:  # REQ-825, REQ-840
         self.require(EngineCapability.ARROW)
         bound = self._statement(statement)
         verify_execution_authorization(authorization, bound)
-        self._refuse_stored_moves(authorization)
-        return self._backend.execute_arrow(self._state, bound)
+        refuse_moved(authorization)
+        result = self._backend.execute_arrow(self._state, bound)
+        return answer(result, authorization)
 
     def execute_engine_stream(
         self,
@@ -1105,8 +1102,9 @@ class EngineRuntime:  # REQ-825, REQ-840
         self.require(EngineCapability.ARROW_STREAM)
         bound = self._statement(statement)
         verify_execution_authorization(authorization, bound)
-        self._refuse_stored_moves(authorization)
-        return self._backend.execute_stream(self._state, bound)
+        refuse_moved(authorization)
+        schema, batches = self._backend.execute_stream(self._state, bound)
+        return schema, answer_stream(batches, authorization)
 
     async def execute(
         self,

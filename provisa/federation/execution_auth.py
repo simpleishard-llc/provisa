@@ -41,6 +41,7 @@ from __future__ import annotations
 import secrets
 import threading
 from collections import deque
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Union
 
@@ -87,6 +88,8 @@ class GovernedPlanAuth:
     # None for a plan minted under no model.
     sources_read: "SourcesRead | None" = None
     sources: frozenset[str] = frozenset()
+    # Whether the statement is a write: once it has run, its outcome is told whatever moved.
+    writes: bool = False
 
 
 @dataclass(frozen=True)
@@ -167,7 +170,9 @@ def plan_authorization(plan: Any) -> GovernedPlanAuth:
             "ungoverned plan rejected: no pipeline stamp — every executed plan is produced by the "
             "one governed pipeline (_govern_and_route / _govern_and_route_compiled)"
         )
-    return GovernedPlanAuth(stamp, plan.sources_read, frozenset(plan.sources))
+    return GovernedPlanAuth(
+        stamp, plan.sources_read, frozenset(plan.sources), writes=plan.writes_tables
+    )
 
 
 #: The schemas an engine keeps its catalog in; a relation in one describes tables, and holds no
@@ -205,20 +210,36 @@ def _not_a_catalog_read(tree: exp.Expr | None) -> str | None:
     return None
 
 
-async def refuse_stored_moves(auth: ExecutionAuthorization | None) -> None:
-    """REQ-1914: refuse a governed statement a source whose connection, as the control plane holds
-    it, has changed since the plan's model was read. Asked last before the statement is sent to an
-    engine whose attaches the workers share (``EngineBackend.attaches_shared``): the worker that
-    changed the source stored it before it moved the attach, so no statement this lets through
-    was let through for what the attach was moved to. The system's own work has no model."""
+def refuse_moved(auth: ExecutionAuthorization | None) -> None:
+    """Refuse a governed statement, as it is sent, a source whose connection has changed since the
+    model it is governed by was read (REQ-1914), by what this worker holds in memory
+    (``SourcesRead.refuse_shared``). The system's own work has no model."""
     if isinstance(auth, GovernedPlanAuth) and auth.sources_read is not None and auth.sources:
-        await auth.sources_read.refuse_stored(auth.sources)
+        auth.sources_read.refuse_shared(auth.sources)
 
 
-def refuse_stored_moves_sync(auth: ExecutionAuthorization | None) -> None:
-    """:func:`refuse_stored_moves` for the terminals that run on a worker thread."""
-    if isinstance(auth, GovernedPlanAuth) and auth.sources_read is not None and auth.sources:
-        auth.sources_read.refuse_stored_sync(auth.sources)
+def answer[T](result: T, auth: ExecutionAuthorization | None) -> T:
+    """``result``, the engine's answer to a governed read, once :func:`refuse_moved` has been asked
+    again: the engine finds where a source is between the statement's sending and the head of its
+    answer. A result still to be drained is asked about as its first batch comes."""
+    if not isinstance(auth, GovernedPlanAuth) or auth.writes:
+        return result
+    from provisa.executor.result import StreamingQueryResult
+
+    if isinstance(result, StreamingQueryResult):
+        result.ask_at_head(lambda: refuse_moved(auth))
+    else:
+        refuse_moved(auth)
+    return result
+
+
+def answer_stream(batches: Iterator[Any], auth: ExecutionAuthorization | None) -> Iterator[Any]:
+    """:func:`answer` for a terminal that gives its batches bare."""
+    if not isinstance(auth, GovernedPlanAuth) or auth.writes:
+        return batches
+    from provisa.executor.result import AskedAtHead
+
+    return AskedAtHead(batches, lambda: refuse_moved(auth))
 
 
 def verify_governed_authorization(auth: ExecutionAuthorization | None) -> None:

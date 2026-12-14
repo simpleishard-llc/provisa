@@ -531,6 +531,34 @@ async def test_a_table_deleted_while_its_build_runs_is_not_swapped_in(wiring):
     assert "swap" not in backend.log and backend.log[-1] == "abort"
 
 
+@pytest.mark.parametrize("known", [False, True])
+async def test_a_source_moved_while_its_build_runs_is_not_swapped_in(wiring, monkeypatch, known):
+    """REQ-1914: the replica is every worker's, and the rows are of where the source was, or is
+    now under the rules of the model before. Nor from a worker that cannot tell (REQ-2404)."""
+    from provisa.api import org_runtime
+    from provisa.api.errors import SourceBeingRebuilt, SourcesUnconfirmed
+
+    rt = org_runtime.OrgRuntime(org_id="default")
+    rt.sources_watch = SimpleNamespace(in_force=lambda: True)
+    monkeypatch.setattr(
+        org_runtime, "sources_of", lambda _state: org_runtime.SourcesRead(rt, 5, frozenset())
+    )
+    backend = _Backend()
+    real_write = _Target.write
+
+    async def write_then_move(self, batch, rows):
+        await real_write(self, batch, rows)
+        if known:
+            rt.raise_source_versions({"s1": 6})
+        else:
+            rt.sources_watch = SimpleNamespace(in_force=lambda: False)
+
+    monkeypatch.setattr(_Target, "write", write_then_move)
+    with pytest.raises(SourceBeingRebuilt if known else SourcesUnconfirmed):
+        await replica_builds.build_replica(_state(backend), ("s1", "public", "events"), _noop)
+    assert "swap" not in backend.log and backend.log[-1] == "abort"
+
+
 class _Queue:
     def __init__(self):
         self.refreshes: list = []

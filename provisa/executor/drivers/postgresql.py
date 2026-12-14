@@ -44,9 +44,10 @@ import struct
 import threading
 import time
 import weakref
-from collections.abc import Generator, Iterator, Sequence
+from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from decimal import Decimal
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
 
 import psycopg
@@ -379,6 +380,43 @@ _TRAILING_LIMIT = re.compile(
 )
 
 
+#: The shape of each column whose cells are a nested list's rows, by the column's place (REQ-2404):
+#: ``provisa._encoders.json.RowsShape``, which writes their JSON.
+Shapes = Mapping[int, Any]
+_SHAPES = "row_shapes"
+
+
+def _shapes_of(statement: BoundStatement) -> Shapes:
+    """The columns of ``statement`` that answer rows (``transpiler.nested_reads.row_shapes``), each
+    as the encoder takes its shape: made once for a kept statement."""
+    from provisa.transpiler.kept_on_tree import kept_on
+    from provisa.transpiler.nested_reads import row_shapes
+
+    tree = statement.lowered
+    said = row_shapes(tree)
+    if tree is None or not said:
+        return {}
+    kept = kept_on(tree)
+    if _SHAPES not in kept:
+        from provisa._encoders.json import RowsShape  # pyright: ignore[reportMissingModuleSource]
+
+        kept[_SHAPES] = {i: RowsShape(shape) for i, shape in said.items()}
+    return kept[_SHAPES]
+
+
+def _with_json(rows: list[tuple], shapes: Shapes) -> list[tuple]:
+    """``rows`` with each cell of a column of ``shapes``, a nested list's rows, as its JSON."""
+    if not shapes:
+        return rows
+    return [
+        tuple(
+            shapes[i].json(cell) if i in shapes and cell is not None else cell
+            for i, cell in enumerate(row)
+        )
+        for row in rows
+    ]
+
+
 class _Held:
     """A connection of psycopg's pool while this driver lends it: the lender it goes back to,
     psycopg's object, the compiled session that runs statements on it (REQ-2404), and what the raw
@@ -460,6 +498,10 @@ class _Held:
         return [(res.fname(i) or b"").decode(encoding) for i in count], [
             res.ftype(i) for i in count
         ]
+
+    def rows_read(self, res: PGresult, shapes: Shapes) -> list[tuple]:
+        """:meth:`rows`, a column of ``shapes`` as its JSON."""
+        return _with_json(self.rows(res), shapes)
 
     def loader(self, res: PGresult) -> RowReader:
         """What reads the result's rows, with the loaders and the settings the connection has."""
@@ -671,7 +713,7 @@ class PgRows(Sequence[tuple]):  # REQ-2194
     (``json_encoders.result_batches``: the cells straight from libpq's buffer). Iterated, it gives
     the rows psycopg loads, with the loaders the connection had when the batch was fetched, once."""
 
-    __slots__ = ("pg_result", "zone", "kinds", "_loaders", "_rows")
+    __slots__ = ("pg_result", "zone", "kinds", "_loaders", "_rows", "_shapes")
 
     def __init__(
         self,
@@ -679,10 +721,12 @@ class PgRows(Sequence[tuple]):  # REQ-2194
         conn: psycopg.Connection[Any],
         zone: str | None,
         kinds: list[int],
+        shapes: Shapes = MappingProxyType({}),
     ) -> None:
         self.pg_result = pg_result
-        # Each column's kind for the reader (_raw_kinds).
-        self.kinds = kinds
+        # Each column's kind for the reader (_raw_kinds), a nested list's its shape.
+        self.kinds = [shapes.get(i, kind) for i, kind in enumerate(kinds)]
+        self._shapes = shapes
         # The session's TimeZone, the zone psycopg reads a timestamptz in; None when psycopg reads
         # it in UTC (a zone zoneinfo does not know).
         self.zone = zone
@@ -697,7 +741,8 @@ class PgRows(Sequence[tuple]):  # REQ-2194
 
     def rows(self) -> list[tuple]:
         if self._rows is None:
-            self._rows = self._loaders.load_rows(0, self.pg_result.ntuples, tuple)
+            rows = self._loaders.load_rows(0, self.pg_result.ntuples, tuple)
+            self._rows = _with_json(rows, self._shapes)
         return self._rows
 
     def __getitem__(self, index: Any) -> Any:  # noqa: ANN401 — a row, or a slice of rows
@@ -707,7 +752,9 @@ class PgRows(Sequence[tuple]):  # REQ-2194
         return iter(self.rows())
 
 
-def _raw_rows(conn: psycopg.Connection[Any], res: PGresult) -> PgRows | None:  # REQ-2194
+def _raw_rows(  # REQ-2194
+    conn: psycopg.Connection[Any], res: PGresult, shapes: Shapes = MappingProxyType({})
+) -> PgRows | None:
     """``res`` as a :class:`PgRows`, when the encoders read every one of its columns from libpq's
     buffer: a text result in UTF-8 whose columns all have a kind (_raw_kinds). None for any other
     result, which is read as psycopg's rows."""
@@ -720,7 +767,7 @@ def _raw_rows(conn: psycopg.Connection[Any], res: PGresult) -> PgRows | None:  #
     kinds = _raw_kinds(conn, [res.ftype(i) for i in columns])
     if kinds is None:
         return None
-    return PgRows(res, conn, _zone_read_in(conn), kinds)
+    return PgRows(res, conn, _zone_read_in(conn), kinds, shapes)
 
 
 def _zone_read_in(conn: psycopg.Connection[Any]) -> str | None:
@@ -749,6 +796,7 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
     def __init__(self, driver: PostgreSQLDriver, statement: BoundStatement) -> None:
         self._driver = driver
         self._statement = statement
+        self._shapes = _shapes_of(statement)
         self._held: _Held | None = None
         self._reading: pgexec.Reading | None = None
         self._stop: pgexec.Stop | None = None
@@ -834,7 +882,7 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
 
     def _describe(self, held: _Held, res: PGresult) -> None:
         self.column_names, oids = held.columns(res)
-        self.column_types = self._driver._type_names(held, oids)
+        self.column_types = self._driver._column_types(held, oids, self._shapes)
         if isinstance(self._first, PgRows):
             self.libpq_columns = list(zip(oids, self._first.kinds, strict=True))
 
@@ -847,12 +895,11 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
         if held is not None:
             self._driver._release(held, None)
 
-    @staticmethod
-    def _batch(held: _Held, res: PGresult) -> PgRows | list[tuple]:
+    def _batch(self, held: _Held, res: PGresult) -> PgRows | list[tuple]:
         """The batch ``res`` holds: libpq's result when the encoders read it whole (REQ-2194),
         else psycopg's rows."""
-        raw = _raw_rows(held.conn, res)
-        return raw if raw is not None else held.rows(res)
+        raw = _raw_rows(held.conn, res, self._shapes)
+        return raw if raw is not None else held.rows_read(res, self._shapes)
 
     # Async only for the DirectResultStream awaitable contract; fetches synchronously in-thread.
     async def fetch(self, size: int) -> list[tuple]:
@@ -1238,7 +1285,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     async def execute(self, statement: BoundStatement) -> QueryResult:
         exec_sql, args = _exec_args(statement)
         with self._borrow() as held, held.in_session_zone(exec_sql):
-            return self._result(held, held.run(exec_sql, args))
+            return self._result(held, held.run(exec_sql, args), _shapes_of(statement))
 
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
     async def execute_in_one_transaction(
@@ -1262,15 +1309,23 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
                 held.run(sql, params)
             return self._result(held, held.run(last_sql, last_params))
 
-    def _result(self, held: _Held, res: PGresult) -> QueryResult:
+    def _column_types(self, held: _Held, oids: list[int], shapes: Shapes) -> list[str]:
+        """``_type_names``, a nested list's rows being its JSON."""
+        return [
+            "json" if i in shapes else name for i, name in enumerate(self._type_names(held, oids))
+        ]
+
+    def _result(
+        self, held: _Held, res: PGresult, shapes: Shapes = MappingProxyType({})
+    ) -> QueryResult:
         names, oids = held.columns(res)
         # A statement with no result set (a data write without RETURNING) reports how many rows
         # it changed; the server's count is the only place that is known.
         affected = None if res.status == ExecStatus.TUPLES_OK else res.command_tuples
         return QueryResult(
-            rows=held.rows(res),
+            rows=held.rows_read(res, shapes),
             column_names=names,
-            column_types=self._type_names(held, oids),
+            column_types=self._column_types(held, oids, shapes),
             rowcount=affected,
         )
 
@@ -1320,6 +1375,13 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
 
         with self._borrow() as held:
             return await read_catalog(_RowFetcher(held))
+
+    # Async only as fetch_enums is; queries synchronously in-thread.
+    async def fetch_values(self) -> dict:  # REQ-2404
+        from provisa.core.source_indexes import read_values
+
+        with self._borrow() as held:
+            return await read_values(_RowFetcher(held))
 
     # Async only for the DirectDriver awaitable contract; closes synchronously in-thread.
     async def close(self) -> None:

@@ -82,9 +82,10 @@ async def sync_companion(conn: "Connection", source_id: str) -> None:
         conn, cid, {"type": "basic", "username": source.username, "password": source.password}
     )
     from provisa.api.app import state
-    from provisa.api.org_runtime import count_source_moves_on
+    from provisa.api.org_runtime import count_source_moves
 
-    await count_source_moves_on(conn, state)  # REQ-1914: before its document follows
+    assert state.model_db is not None, "the companion is saved in its org's model"
+    await count_source_moves(state, state.model_db)  # REQ-1914: before its document follows
     # Held by this process as every saved source is, so its operations are offered at once.
     state.source_types[cid] = SourceType.openapi.value
     _forget_spec(cid)
@@ -104,9 +105,10 @@ async def change_companion(conn: "Connection", source_id: str, **changes: Any) -
         conn, source_repo.source_from_row(existing).model_copy(update={"mapping": mapping})
     )
     from provisa.api.app import state
-    from provisa.api.org_runtime import count_source_moves_on
+    from provisa.api.org_runtime import count_source_moves
 
-    await count_source_moves_on(conn, state)  # REQ-1914: before its document follows
+    assert state.model_db is not None, "the companion is saved in its org's model"
+    await count_source_moves(state, state.model_db)  # REQ-1914: before its document follows
     _forget_spec(cid)
 
 

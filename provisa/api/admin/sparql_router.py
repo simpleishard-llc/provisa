@@ -60,6 +60,7 @@ async def register_sparql_source(body: SparqlSourceRequest, request: Request):  
     # provisa's attributes, so `model_db` was always missing and every call answered 503). Provisa's
     # app-state singleton is imported directly, as grpc_remote_router does since REQ-1742.
     from provisa.api.app import state
+    from provisa.api.org_runtime import count_source_moves
 
     cfg = SparqlSourceConfig(
         source_id=body.source_id,
@@ -70,6 +71,9 @@ async def register_sparql_source(body: SparqlSourceRequest, request: Request):  
     # REQ-1683: the source is a control-plane row, not a process-lifetime dict entry.
     async with _control_plane(state).acquire() as conn:
         await persist_api_source(conn, api_source)
+    # REQ-1914: a source registered again at another address is refused to the model in force
+    # before its reads go there, and until the model read with it is.
+    await count_source_moves(state, _control_plane(state))
     state.api_sources[api_source.id] = api_source
     log.info(
         "Registered SPARQL source %s at %s", body.source_id, redact_url_password(body.endpoint_url)

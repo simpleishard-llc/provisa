@@ -141,6 +141,8 @@ Errors: `ValueRefused` -> `JsonValueRefused`, `ResponseRefused` -> `JsonResponse
    any depth, not at the top level alone. A timestamptz is written in UTC whatever the zone of its
    column or session. OData keeps its ABNF's form: a value's own offset, and an astronomical year
    with a sign only before year 0 (`-0043-03-15`, `10000-01-01`).
+   A `repr()` of one in a named zone (OData's Edm.String of a container) names its offset: a row
+   result holds it as PostgreSQL's text, which names no zone (REQ-2195).
    `test_defects.py::test_a_duckdb_date_of_any_year_is_written_as_postgresqls_json`,
    `test_a_timestamptz_is_written_in_utc_whatever_its_zone`, `test_odata_writes_the_years_its_abnf_has`,
    the `any-year` cases of `cases.py`, `tests/unit/test_pg_driver_temporal_text.py`,

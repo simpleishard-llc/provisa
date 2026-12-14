@@ -53,13 +53,16 @@ async def check_node(
     dependents: list[str],
     probe_type: str | None = None,
     on_unchanged: Callable[[], Awaitable[None]] | None = None,
+    keeps_token: bool = True,
 ) -> int | None:
     """Run the injector action for one poll ``node``: probe for the current token, compare it to the
     persisted baseline, and if it differs (or is None → TTL degrade) post the change event (shape from
     ``probe_type``, else ``change_signal``) + fan it out to ``dependents``; then persist the new token.
     Returns the event id, or None when the token matched the baseline (the guard against no-op events
     rippling the DAG). ``on_unchanged`` is awaited when a real token matched: the probe verified
-    the node's copy current."""
+    the node's copy current. ``keeps_token`` False leaves the baseline as it is: the node's copy is
+    built apart from this event, and the build sets the baseline to what it read (REQ-855), so a
+    change whose build has not completed is still a change at the next probe."""
     token = await probe()
     prior = await queue.get_node_state(conn, node)
     prior_token = prior["probe_token"] if prior else None
@@ -81,7 +84,7 @@ async def check_node(
         conn, source_table=node, event_type=event_type, payload={"token": token}
     )
     await queue.fan_out(conn, event_id, dependents)
-    if token is not None:
+    if token is not None and keeps_token:
         await queue.set_node_state(conn, node, probe_token=token)
     return event_id
 

@@ -10,15 +10,15 @@
 
 """A changed source waits for the model read with the change, from the moment the change is stored.
 
-On the worker that stores it, before its own pool or attach follows; on every other worker, where
-the engine's attaches are shared, as a statement is sent: the control plane holds the version of
-each source's connection."""
+On the worker that stores it, before its own pool or attach follows; on every other worker from
+when it knows, which the one that stored it waits for (tests/unit/test_source_watch.py)."""
 
 # Requirements: REQ-1914, REQ-2307
 
 from __future__ import annotations
 
 import asyncio
+import threading
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -281,46 +281,195 @@ def _sends(state: Any, found: list[str], statement: str = ORDERS) -> Any:  # noq
 TERMINALS = ("execute", "sync", "stream", "arrow", "file", "ctas")
 
 
+async def _another_workers_save(state: Any) -> int:  # noqa: F811
+    """Another worker stores ``crm`` at another place; the stamp it is stored at."""
+    async with state.model_db.acquire() as conn:
+        await _pointed_at("h2")(conn)
+    return (await config_stamp.read(state.model_db))[config_stamp.MODEL]
+
+
 @PROD
-@pytest.mark.parametrize("shared", [True, False])
-async def test_another_workers_change_is_known_as_a_statement_is_sent_to_a_shared_engine(
+async def test_a_workers_reads_are_refused_from_when_it_knows_of_anothers_change(
     state,  # noqa: F811
     engine_sent,
     monkeypatch,
-    shared,
 ) -> None:
-    monkeypatch.setattr(
-        type(state.federation_engine.engine.backend), "attaches_shared", shared, raising=False
-    )
     monkeypatch.setattr(type(state.federation_engine), "require", lambda *_a: None)
     await _build(state, masked=False, then=_unchanged)
     orders, stock = _sends(state, engine_sent), _sends(state, engine_sent, STOCK)
     assert not any(send(t) for send in (orders, stock) for t in TERMINALS)
-    await _write(state, _pointed_at("h2"), None)
-    # This worker's own attaches stay where its rows were until it has read the change.
-    assert {t: orders(t) for t in TERMINALS} == dict.fromkeys(TERMINALS, shared)
+    stored = await _another_workers_save(state)
+    state._active_runtime().raise_source_versions({"crm": stored})
+    assert all(orders(t) for t in TERMINALS)
     assert not any(stock(t) for t in TERMINALS)
     await _watched(1)
     after = _sends(state, engine_sent)
     assert not any(after(t) for t in TERMINALS)
 
 
-def test_only_an_engine_inside_each_worker_keeps_attaches_of_its_own() -> None:
-    import importlib
-    import pkgutil
+@PROD
+async def test_an_answer_is_refused_when_its_source_moved_before_it_came(
+    state,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """Between a statement's sending and the head of its answer the engine finds its sources."""
+    from provisa.executor.result import QueryResult, StreamingQueryResult
 
-    import provisa.federation
-    from provisa.federation.backend import EngineBackend
+    monkeypatch.setattr(type(state.federation_engine), "require", lambda *_a: None)
+    await _build(state, masked=False, then=_unchanged)
+    rt = state._active_runtime()
+    backend = type(state.federation_engine.engine.backend)
+    moves = False
+    released: list[str] = []
 
-    for module in pkgutil.iter_modules(provisa.federation.__path__):
-        if module.name.endswith("_backend"):
-            importlib.import_module(f"provisa.federation.{module.name}")
+    def _answered() -> None:
+        if moves:
+            rt.raise_source_versions({"crm": rt.sources_at + 1})
 
-    def _all(kind: type) -> set[type]:
-        return {kind}.union(*(_all(k) for k in kind.__subclasses__()))
+    def _batches() -> Any:
+        _answered()
+        yield [(1,)]
+        # Past the head, the engine reads where it began.
+        rt.raise_source_versions({"crm": rt.sources_at + 1})
+        yield [(2,)]
 
-    own = {k.__name__ for k in _all(EngineBackend) if not getattr(k, "attaches_shared")}
-    assert own == {"DuckDBBackend"}
+    async def _execute(*_a: Any, **_k: Any) -> QueryResult:
+        _answered()
+        return QueryResult(rows=[(1,)], column_names=["c"])
+
+    def _now(*_a: Any, **_k: Any) -> Any:
+        _answered()
+        return {}
+
+    monkeypatch.setattr(backend, "execute", _execute)
+    for terminal in ("execute_arrow", "ctas_redirect", "write_result_file"):
+        monkeypatch.setattr(backend, terminal, _now)
+    monkeypatch.setattr(backend, "execute_stream", lambda *_a, **_k: ("schema", _batches()))
+    monkeypatch.setattr(
+        backend,
+        "execute_sync",
+        lambda *_a, **_k: StreamingQueryResult(
+            _batches(), ["c"], on_release=lambda: released.append("released")
+        ),
+    )
+
+    async def _reads() -> dict[str, bool]:
+        from provisa.federation.execution_auth import plan_authorization
+        from provisa.pgwire._pipeline import engine_statement
+
+        engine = state.federation_engine
+        plan = _planned(state, f"/* @provisa route=engine */ {ORDERS}")
+        auth, bound = plan_authorization(plan), engine_statement(plan, engine)
+
+        async def _awaited() -> None:
+            await engine.execute_engine(bound, authorization=auth)
+
+        def _written() -> None:
+            engine.write_result_file(bound, "parquet", "x", authorization=auth)
+
+        def _redirected() -> None:
+            engine.ctas_redirect(plan.physical_tree, "parquet", [], authorization=auth)
+
+        def _streamed() -> None:
+            _schema, batches = engine.execute_engine_stream(bound, authorization=auth)
+            assert list(batches) == [[(1,)], [(2,)]]
+
+        def _drained() -> None:
+            assert engine.execute_engine_sync(bound, authorization=auth).rows == [(1,), (2,)]
+
+        found = {}
+        for name, read in {
+            "arrow": lambda: engine.execute_engine_arrow(bound, authorization=auth),
+            "file": _written,
+            "ctas": _redirected,
+            "stream": _streamed,
+            "sync": _drained,
+        }.items():
+            rt.source_versions_now = {}
+            found[name] = _refuses(read)
+        rt.source_versions_now = {}
+        found["execute"] = _refuses(lambda: _on_a_thread(state, _awaited))
+        rt.source_versions_now = {}
+        return found
+
+    assert await _reads() == dict.fromkeys(TERMINALS, False)
+    moves = True
+    assert await _reads() == dict.fromkeys(TERMINALS, True)
+    assert released == ["released", "released"]
+
+
+@PROD
+@pytest.mark.source_watch
+async def test_a_read_asks_the_control_plane_nothing(state, engine_sent, monkeypatch) -> None:  # noqa: F811
+    """REQ-2404: whether a source has moved is what the worker holds in memory."""
+    from sqlalchemy import event
+
+    monkeypatch.setattr(type(state.federation_engine), "require", lambda *_a: None)
+    await _build(state, masked=False, then=_unchanged)
+    watch = state._active_runtime().sources_watch
+    assert watch is not None and watch.in_force()
+    sends = _sends(state, engine_sent)
+    assert not any(sends(t) for t in TERMINALS)
+    asked: list[str] = []
+
+    def _statement(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
+        if threading.current_thread().name != "source-watch":
+            asked.append(statement)
+
+    engines = {state.model_db.engine, state.tenant_db.engine, state.admin_db.engine}
+    for engine in engines:
+        event.listen(engine, "before_cursor_execute", _statement)
+    try:
+        again = _sends(state, engine_sent)
+        assert not any(again(t) for t in TERMINALS)
+        assert asked == []
+        async with state.model_db.acquire() as conn:
+            await conn.execute_core(select(sources.c.id))
+        assert asked  # what would have been counted
+    finally:
+        for engine in engines:
+            event.remove(engine, "before_cursor_execute", _statement)
+
+
+@PROD
+@pytest.mark.source_watch
+async def test_a_worker_that_cannot_ask_answers_nothing_from_what_the_workers_share(
+    state,  # noqa: F811
+    engine_sent,
+    monkeypatch,
+) -> None:
+    from provisa.api.errors import SourcesUnconfirmed
+
+    monkeypatch.setattr(type(state.federation_engine), "require", lambda *_a: None)
+    await _build(state, masked=False, then=_unchanged)
+    watch = state._active_runtime().sources_watch
+    assert watch is not None
+    plan = _planned(state, f"/* @provisa route=engine */ {ORDERS}")
+    from provisa.federation.execution_auth import plan_authorization
+    from provisa.pgwire._pipeline import engine_statement
+
+    engine = state.federation_engine
+    auth, bound = plan_authorization(plan), engine_statement(plan, engine)
+    engine.execute_engine_sync(bound, authorization=auth)
+    with monkeypatch.context() as lapsed:
+        lapsed.setattr(watch, "in_force", lambda: False)
+        with pytest.raises(SourcesUnconfirmed):
+            engine.execute_engine_sync(bound, authorization=auth)
+        # Its own pools move with its own model alone.
+        assert _asked(state, STOCK, []) is not None
+
+
+def test_a_stored_view_is_refused_for_a_change_of_what_its_rows_come_from() -> None:
+    from provisa.api.org_runtime import OrgRuntime, SourcesRead
+    from provisa.core.models import DERIVED_SOURCE_ID
+
+    rt = OrgRuntime(org_id="default")
+    read = SourcesRead(rt, 5, frozenset({"crm"}))
+    rt.raise_source_versions({"crm": 5, "erp": 6})
+    assert not _refuses(lambda: read.refuse_moved([DERIVED_SOURCE_ID]))
+    rt.raise_source_versions({"crm": 6})
+    assert _refuses(lambda: read.refuse_moved([DERIVED_SOURCE_ID]))
+    assert not _refuses(lambda: read.refuse_moved(["files"]))
 
 
 # -- the version the control plane keeps -----------------------------------------------------------
@@ -329,8 +478,7 @@ def test_only_an_engine_inside_each_worker_keeps_attaches_of_its_own() -> None:
 async def _versions(db: Any) -> dict[str, int]:
     async with db.acquire() as conn:
         read = await source_version.read_on(conn)
-    assert await source_version.read_named(db, read) == read
-    assert source_version.read_named_sync(db, read) == read
+        assert source_version.read_sync(conn.sa_connection) == read
     return read
 
 

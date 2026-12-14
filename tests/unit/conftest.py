@@ -215,6 +215,11 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     config.addinivalue_line(
         "markers",
+        "source_watch: watch the control plane for changed sources as a worker does "
+        "(provisa.core.source_watch), not as the only one of its control plane",
+    )
+    config.addinivalue_line(
+        "markers",
         "real_role_probe: record a role-probing event through security.role_probe.record itself, "
         "not the unit stand-in (REQ-2076)",
     )
@@ -341,10 +346,42 @@ def _a_worker_forgets_the_source_versions_of_a_tests_control_plane():
         app = sys.modules.get("provisa.api.app")
         return [] if app is None else list(app.state.org_registry._runtimes.values())
 
-    before = {id(rt): rt.source_versions_now for rt in _runtimes()}
+    before = {id(rt): (rt.source_versions_now, rt.sources_watch) for rt in _runtimes()}
     yield
     for rt in _runtimes():
-        rt.source_versions_now = before.get(id(rt), {})
+        rt.source_versions_now, rt.sources_watch = before.get(id(rt), ({}, None))
+
+
+@pytest.fixture(autouse=True)
+def _the_one_worker_of_its_control_plane(request):
+    """REQ-1914: a worker watches its control plane for the sources another one moves, on a thread
+    of its own (``core.source_watch``). A unit test's control plane has one worker, or is no
+    database: here every change is known as this worker makes it.
+    ``@pytest.mark.source_watch`` watches for real."""
+    if request.node.get_closest_marker("source_watch") is not None:
+        from provisa.core import source_watch
+
+        yield
+        source_watch.stop()
+        return
+
+    class _Alone:
+        def __init__(self, reader) -> None:
+            self.raise_versions = reader.raise_source_versions
+
+        def in_force(self) -> bool:
+            return True
+
+        def retire(self, _reader) -> None:
+            return None
+
+        async def until_known(self, _version) -> None:
+            return None
+
+    patcher = pytest.MonkeyPatch()
+    patcher.setattr("provisa.core.source_watch.watch", lambda reader, _db: _Alone(reader))
+    yield
+    patcher.undo()
 
 
 @pytest.fixture(autouse=True)

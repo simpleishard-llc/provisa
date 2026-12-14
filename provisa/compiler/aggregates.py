@@ -33,7 +33,6 @@ from provisa.compiler.sql_nodes import (
     key_value,
     param,
     select,
-    subquery,
     table_node,
 )
 from provisa.compiler.sql_nodes import col as _col
@@ -421,35 +420,6 @@ def _group_distinct_on(  # REQ-654, REQ-213
     return distinct
 
 
-def _distinct_groups(  # REQ-654, REQ-213
-    groups: exp.Select, distinct: list[exp.Expr], order: list[exp.Ordered]
-) -> exp.Select:
-    """``groups`` (a group-by's, unordered), one per value of ``distinct``: the first of each in
-    ``order``, and those in ``order`` too. The groups are numbered as a relationship's
-    distinct_on numbers its rows, in a form every engine reads, so the choice is made in the
-    order asked whichever answers."""
-    from provisa.compiler.sql_selection import READ_FIRST, READ_ROW, READ_ROWS, _distinct_numbers
-
-    values = groups.expressions
-    names = [f"_v{i}" for i in range(len(values))]
-    groups.set(
-        "expressions",
-        [
-            *(as_(value.unalias(), name) for value, name in zip(values, names, strict=True)),
-            *_distinct_numbers([], distinct, order),
-        ],
-    )
-    return select(
-        [
-            as_(_col(name), value.output_name or name)
-            for value, name in zip(values, names, strict=True)
-        ],
-        subquery(groups, READ_ROWS),
-        where=exp.EQ(this=_col(READ_FIRST), expression=exp.Literal.number(1)),
-        order=[exp.Ordered(this=_col(READ_ROW), desc=False, nulls_first=False)],
-    )
-
-
 def _filtered(aggregate: exp.Expr, condition: exp.Expr | None) -> exp.Expr:
     """``aggregate FILTER (WHERE condition)``, each its own copy of the condition; the aggregate
     as it is for none."""
@@ -672,6 +642,8 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
             order_by_val, by_cols, table.table_id, ctx.exposed_to_physical
         )
 
+    from provisa.compiler.sql_selection import distinct_order, numbered_distinct
+
     distinct = _group_distinct_on(
         args.get("distinct_on"), by_cols, table.table_id, ctx.exposed_to_physical
     )
@@ -689,7 +661,9 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
     if having is not None:
         tree.set("having", exp.Having(this=having))
     if distinct:
-        tree = _distinct_groups(tree, distinct, order)
+        # Its rows are its groups, told apart by what it groups by (REQ-654, REQ-213).
+        groups: list[exp.Expr] = [_col(c) for c in phys_by_cols]
+        tree = numbered_distinct(tree, distinct, distinct_order(distinct, order, groups))
     elif order:
         tree.set("order", exp.Order(expressions=order))
     # Over the groups kept, as a plain list's are over its rows.

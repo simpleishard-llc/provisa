@@ -148,7 +148,7 @@ impl<'py> Cells<'py> {
         }
         if let Ok(d) = v.downcast::<PyDate>() {
             return Ok(match infinity(v)? {
-                0 => P::Date(days(d.get_year(), d.get_month(), d.get_day())),
+                0 => P::Date(days(d.get_year() as i64, d.get_month(), d.get_day())),
                 s => P::InfDate(s),
             });
         }
@@ -254,7 +254,7 @@ impl<'py> Cells<'py> {
             }
             _ => d,
         };
-        let local_us = days(d.get_year(), d.get_month(), d.get_day()) * DAY_US
+        let local_us = days(d.get_year() as i64, d.get_month(), d.get_day()) * DAY_US
             + clock_us(d.get_hour(), d.get_minute(), d.get_second(), d.get_microsecond());
         let (offset, tz) = match d.get_tzinfo() {
             None => (None, Tz::Naive),
@@ -304,8 +304,8 @@ pub(crate) fn clock_us(h: u8, m: u8, s: u8, us: u32) -> i64 {
 }
 
 /// Days from 1970-01-01 of a proleptic Gregorian date.
-pub(crate) fn days(y: i32, m: u8, d: u8) -> i64 {
-    let (y, m, d) = (y as i64 - if m <= 2 { 1 } else { 0 }, m as i64, d as i64);
+pub(crate) fn days(y: i64, m: u8, d: u8) -> i64 {
+    let (y, m, d) = (y - if m <= 2 { 1 } else { 0 }, m as i64, d as i64);
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
     let mp = (m + 9) % 12;

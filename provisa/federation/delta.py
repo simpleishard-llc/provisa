@@ -32,7 +32,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Awaitable, Callable, Sequence
 
     from provisa.federation.strategy import Strategy
 
@@ -168,6 +168,8 @@ async def apply_sql_delta(
     address: Any,
     cursor: object | None,
     store_dsn: str,
+    *,
+    still_wanted: "Callable[[], Awaitable[None]] | None" = None,
 ) -> tuple[int, object | None]:
     """Read the delta from a SQL source and apply it to the replica by primary key (REQ-874).
 
@@ -182,7 +184,9 @@ async def apply_sql_delta(
     gone are removed. Only the rows the table's landing filter keeps are read and compared
     (REQ-2062), so a row edited out of it leaves too. Returns ``(rows_applied, advanced_cursor)``,
     the rows removed counted; nothing changed and nothing gone -> ``(0, cursor)`` with no write.
-    The cursor advances to the max watermark over the returned rows (``advance_cursor``)."""
+    The cursor advances to the max watermark over the returned rows (``advance_cursor``).
+    ``still_wanted`` is awaited once the rows are read: it raises when the replica is not to take
+    them (``data_replicator``)."""
     from provisa.core import landing_filter
     from provisa.events.source_loader import _quoted
     from provisa.federation.key_compare import SqlKeys, remove_gone
@@ -234,6 +238,8 @@ async def apply_sql_delta(
         return (await engine.execute_native(pools, source.id, read)).rows
 
     gone = 0
+    if still_wanted is not None:
+        await still_wanted()
     async with store_connection(store_dsn) as conn:
         if not delta_is_fresh(rows):
             await apply_cdc(conn, tbl, pk_columns, events)

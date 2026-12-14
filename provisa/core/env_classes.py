@@ -261,6 +261,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "config_stamp",
         # REQ-2307: the versions of its own objects, drawn from its own stamp by the same triggers.
         "object_versions",
+        # REQ-1914: the workers reading this environment's model.
+        "source_watchers",
         # The layout this environment's schema was given: its own DDL's, which no copy changes.
         "schema_layout",
         # REQ-1939: an environment's synthetic datasets belong to it alone -- they replace its

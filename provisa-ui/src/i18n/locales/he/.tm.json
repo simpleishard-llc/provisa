@@ -7928,6 +7928,7 @@
   "he/serverErrors.json::serverErrors.data.source_starting": "The source {{source}} is still starting. Try again in a moment.",
   "he/serverErrors.json::serverErrors.data.source_unavailable": "The source {{source}} could not answer. Try again shortly.",
   "he/serverErrors.json::serverErrors.data.source_unbound": "Source '{{source}}' has no connection in environment '{{env}}': bind it, or re-copy it from the parent",
+  "he/serverErrors.json::serverErrors.data.sources_unconfirmed": "The server cannot confirm with its control plane that its sources are as it knows them: try again in a moment",
   "he/serverErrors.json::serverErrors.data.sql_generation_failed": "Could not generate valid SQL after 3 attempts: {{error}}",
   "he/serverErrors.json::serverErrors.data.sql_parameters_do_not_fit": "The parameter values do not fit the statement: {{reason}}",
   "he/serverErrors.json::serverErrors.data.statement_failed": "The statement failed inside the server ({{kind}}): {{error}}",

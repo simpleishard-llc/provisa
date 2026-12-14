@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import csv
 import io
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from provisa.federation import singlestore_pipeline as sp
@@ -73,13 +74,15 @@ async def build_by_pipeline(
     target: Any,
     columns: list[str],
     region_filter: str | None = None,
+    still_wanted: Callable[[], Awaitable[None]],
 ) -> BuildOutcome:
     """Build the replica ``target`` addresses from ``origin`` through a one-shot pipeline.
 
     ``target`` is the store's replica target (``SqlAlchemyStoreTarget``), replacing rows in one
     transaction from an unkeyed build table, so the pipeline needs no duplicate-key policy.
     ``columns`` are the replica's column names. The caller binds the org's vault (``org_vault``)
-    so the source's secret references resolve."""
+    so the source's secret references resolve. ``still_wanted`` is awaited before the replica is
+    replaced: it raises when it is not to be."""
     from provisa.core.secrets import resolve_secrets_in_dict
     from provisa.federation.replica_target import ROWS_IN_TRANSACTION
 
@@ -134,6 +137,7 @@ async def build_by_pipeline(
         await target.run_on_build([finish[0], *prepare, sp.start_foreground(schema, pipeline)])
         rows = await target.build_row_count()
         await target.run_on_build(finish)
+        await still_wanted()
     except BaseException:
         try:
             await target.run_on_build(finish, tolerate=(sp.NO_SUCH_LINK,))

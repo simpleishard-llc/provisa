@@ -87,6 +87,11 @@ These are the intentional differences:
    Decimal's exponent form (`1E+400`).
 4. An int64 nanosecond duration of -2^63 is the duration it is; pandas reads that one value as its
    `NaT` sentinel, which the Python path sent as the text `NaT`.
+5. A date or timestamp Python's calendar cannot hold (a BC one, one past year 9999), which the
+   Python path refused, is in a string field the text PostgreSQL writes of it (`0044-03-15 BC`,
+   `10000-07-01 08:00:00-04`) and inside an array, struct or map the text PostgreSQL's JSON writes
+   (`10000-07-01T12:00:00+00:00`), the same from Arrow and from rows (REQ-1908, REQ-2171).
+   PostgreSQL's infinities are read at any depth. A Timestamp or number field still refuses one.
 
 Refused where the Python path sent something, each a Python repr or a rare input: a map key that
 is bytes, an interval or nested (`str()` of it is a repr); a JSON text with a lone surrogate

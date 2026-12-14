@@ -3509,6 +3509,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     from provisa.core import config_stamp as _config_stamp
 
     assert state.model_db is not None
+    state._active_runtime().watch_sources(state.model_db)  # REQ-1914: before its sources are read
     _stamps = await _config_stamp.read(state.model_db)
 
     # --- Read env-specific source data from this env's model DB ---
@@ -3571,6 +3572,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.bitemporal_view_reads = model.bitemporal_view_reads
     _rt.stored_view_reads = model.stored_view_reads
     _rt.owned_view_reads = model.owned_view_reads  # REQ-2282
+    _rt.stored_inputs = model.stored_inputs  # REQ-1914
     _rt.class_tables = model.class_tables
     _rt.refused_classes = model.refused_classes
     _rt.class_bodies = model.class_bodies
@@ -3857,6 +3859,8 @@ async def _rebuild_schemas_impl(
 
     _build.phase(rebuild_trace.STAMP_READ)
     _stamped_runtime = state._active_runtime()
+    # REQ-1914: before its sources are read, and so before its connections follow them.
+    _watch = _stamped_runtime.watch_sources(state.model_db)
     _stamps = await read_build_stamps(state.model_db)
     _build.stamps(
         loaded={
@@ -4132,10 +4136,10 @@ async def _rebuild_schemas_impl(
         # Publish the full DB source map so NativeEngineBackend._attach_registered can attach
         # dynamically registered sources that are not in state.config (YAML-loaded only). From here
         # to the swap, a source whose connection these rows change is refused to every request.
-        _stamped_runtime.take_source_rows(
-            _connection_rows,
-            await source_version.read_on(conn, _stamped_runtime.runtime_sources),
-        )
+        _source_versions = await source_version.read_on(conn, _stamped_runtime.runtime_sources)
+        _stamped_runtime.take_source_rows(_connection_rows, _source_versions)
+        # What the workers share moves below: not while one may still answer from it as it was.
+        await _watch.until_known(max(_source_versions.values(), default=0))
         # REQ-1914: this worker's per-source state follows the rows — a source another worker
         # registered, changed or deleted gets its pool, dialect and catalog name here.
         from provisa.api.model_reload import reconcile_sources
@@ -5215,6 +5219,10 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
         from provisa.core.boot_lock import unregister_worker
 
         await unregister_worker(state.admin_db, _launch)
+
+    from provisa.core import source_watch
+
+    await asyncio.to_thread(source_watch.stop)  # REQ-1914: no worker waits for this one
 
     _node_heartbeat.cancel()
     await _cluster_nodes.unregister(state.platform_state_db)  # REQ-1916: this node leaves the list

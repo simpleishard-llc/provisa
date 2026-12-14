@@ -117,10 +117,6 @@ class RendersTrees:
 
         return written(tree, self.dialect)
 
-    async def refuse_stored_moves(self, authorization) -> None:
-        """``EngineRuntime.refuse_stored_moves``: the stand-in shares its attaches with no worker."""
-        del authorization
-
     def authored(self, sql: str):
         """``EngineRuntime.authored``: the system author's statement in the engine's own SQL,
         read once as its tree."""

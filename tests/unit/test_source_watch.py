@@ -1,0 +1,269 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A worker learns beside its requests that a source has moved, and the worker that moves what
+they share waits until each other one has, or has stopped answering from it."""
+
+# Requirements: REQ-1914, REQ-2404
+
+from __future__ import annotations
+
+import asyncio
+import gc
+import logging
+import time
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import select, update
+
+from provisa.core import source_version, source_watch
+from provisa.core.repositories import source as source_repo
+from provisa.core.schema_org import source_watchers, sources
+from provisa.core.source_watch import SourceWatch
+
+pytestmark = pytest.mark.source_watch
+
+
+class _Model:
+    """A worker's runtime: the sources its model was read with, and the versions it knows."""
+
+    def __init__(self, *ids: str) -> None:
+        self.runtime_sources = {sid: {} for sid in ids}
+        self.known: dict[str, int] = {}
+
+    def raise_source_versions(self, versions: Any) -> None:
+        for sid, version in versions.items():
+            self.known[sid] = max(version, self.known.get(sid, 0))
+
+
+@pytest_asyncio.fixture
+async def db(control_plane) -> Any:
+    db = control_plane.org()
+    async with db.acquire() as conn:
+        for sid in ("crm", "erp"):
+            await source_repo.save_row(
+                conn,
+                {"id": sid, "type": "postgresql", "host": "h", "port": 1, "database": "d"},
+                update_columns=[],
+            )
+    return db
+
+
+async def _move(db: Any, host: str = "elsewhere") -> int:
+    """Store ``crm`` at ``host``; its version then."""
+    async with db.acquire() as conn:
+        await conn.execute_core(update(sources).where(sources.c.id == "crm").values(host=host))
+        return (await source_version.read_on(conn))["crm"]
+
+
+async def _recorded(db: Any) -> dict[str, int]:
+    async with db.acquire() as conn:
+        return dict((await conn.execute_core(select(source_watchers))).fetchall())
+
+
+def _worker(db: Any, name: str) -> tuple[SourceWatch, _Model]:
+    watch, model = SourceWatch(db, name), _Model("crm", "erp")
+    assert watch.add(model)
+    watch.check()
+    assert watch.in_force()
+    return watch, model
+
+
+async def test_a_move_waits_until_the_other_worker_knows(db) -> None:
+    mover, _ = _worker(db, "a")
+    other, model = _worker(db, "b")
+    before = dict(model.known)
+    moved = await _move(db)
+    waiting = asyncio.create_task(mover.until_known(moved))
+    await asyncio.sleep(0.4)
+    assert not waiting.done()
+    assert model.known == before
+    other.check()
+    assert model.known == {"crm": moved, "erp": before["erp"]}
+    await asyncio.wait_for(waiting, 2)
+    assert set(await _recorded(db)) == {"a", "b"}
+    # What is known already is waited for no more.
+    started = time.monotonic()
+    await mover.until_known(moved)
+    assert time.monotonic() - started < 1
+
+
+async def test_a_worker_says_it_knows_only_once_its_reads_are_refused(db, monkeypatch) -> None:
+    _, model = _worker(db, "b")
+    other = SourceWatch(db, "b")
+    other.add(model)
+    moved = await _move(db)
+    said: list[int] = []
+
+    def _raise(_versions: Any) -> None:
+        with source_watch._on(db) as conn:
+            said.append(conn.execute(select(source_watchers.c.confirmed)).scalar_one())
+
+    monkeypatch.setattr(model, "raise_source_versions", _raise)
+    other.check()
+    assert said[0] < moved
+    assert (await _recorded(db))["b"] >= moved
+
+
+async def test_a_worker_that_does_not_answer_is_waited_for_until_what_it_knows_ends(
+    db, monkeypatch, caplog
+) -> None:
+    monkeypatch.setattr(source_watch, "LEASE_S", 0.6)
+    mover, _ = _worker(db, "a")
+    other, model = _worker(db, "b")
+    moved = await _move(db)
+    with caplog.at_level(logging.WARNING, source_watch.__name__):
+        await mover.until_known(moved)
+    assert not other.in_force()
+    assert "1 worker(s)" in caplog.text
+    assert set(await _recorded(db)) == {"a"}
+    assert model.known["crm"] < moved
+    # It comes back knowing, or not at all.
+    other.check()
+    assert other.in_force() and model.known["crm"] == moved
+    assert (await _recorded(db))["b"] >= moved
+
+
+async def test_a_worker_removed_as_it_records_what_it_knows_does_not_count_on_it(
+    db, monkeypatch
+) -> None:
+    other, model = _worker(db, "b")
+    other._until = (0.0, 0.0)
+    moved = await _move(db)
+    mover = SourceWatch(db, "a")
+
+    def _removed(versions: Any) -> None:
+        _Model.raise_source_versions(model, versions)
+        SourceWatch(db, "b").leave()
+
+    with monkeypatch.context() as patched:
+        patched.setattr(model, "raise_source_versions", _removed)
+        other.check()
+    assert not other.in_force()
+    await mover.until_known(moved)
+    other.check()
+    assert other.in_force() and model.known["crm"] == moved
+
+
+async def test_a_worker_that_starts_as_a_source_moves_is_waited_for_or_reads_the_move(
+    db, monkeypatch
+) -> None:
+    """Its row is there before it reads the versions."""
+    rows: list[dict[str, int]] = []
+    reads = source_version.read_sync
+
+    def _read(conn: Any, known: Any) -> dict[str, int]:
+        with source_watch._on(db) as beside:
+            rows.append(dict(beside.execute(select(source_watchers)).fetchall()))
+        return reads(conn, known)
+
+    monkeypatch.setattr(source_version, "read_sync", _read)
+    _worker(db, "b")
+    assert rows == [{"b": -1}]
+
+
+async def test_a_worker_whose_control_plane_fails_stops_counting_and_comes_back(
+    db, monkeypatch, caplog
+) -> None:
+    monkeypatch.setattr(source_watch, "LEASE_S", 0.3)
+    watch, model = _worker(db, "b")
+
+    def _down(_conn: Any) -> bool:
+        raise ConnectionError("gone")
+
+    with caplog.at_level(logging.INFO, source_watch.__name__):
+        with monkeypatch.context() as down:
+            down.setattr(watch, "_take_up", _down)
+            assert watch.poll()
+            assert watch.in_force()  # for as long as what it read counts
+            await asyncio.sleep(0.4)
+            assert watch.poll()
+            assert not watch.in_force()
+        moved = await _move(db)
+        assert watch.poll()
+    assert watch.in_force() and model.known["crm"] == moved
+    assert [r.levelname for r in caplog.records] == ["ERROR", "INFO"]
+
+
+async def test_what_is_known_does_not_outlast_a_sleep_of_the_machine(db, monkeypatch) -> None:
+    watch, _ = _worker(db, "b")
+    now = time.time()
+    monkeypatch.setattr(source_watch.time, "time", lambda: now + source_watch.LEASE_S + 1)
+    assert not watch.in_force()
+
+
+async def test_a_source_removed_is_newer_than_every_model_that_read_it(db) -> None:
+    watch, model = _worker(db, "b")
+    last = model.known["crm"]
+    async with db.acquire() as conn:
+        await source_repo.discard(conn, "crm")
+    watch.check()
+    assert model.known["crm"] > last
+
+
+async def test_a_replaced_model_is_told_while_it_answers_and_holds_up_no_one_after(
+    db, monkeypatch
+) -> None:
+    monkeypatch.setattr(source_watch, "LEASE_S", 0.3)
+    watch, replaced = _worker(db, "b")
+    serving = _Model("crm", "erp")
+    assert watch.add(serving) and not watch.add(serving)
+    watch.retire(replaced)
+    moved = await _move(db)
+    assert watch.poll()
+    assert replaced.known["crm"] == serving.known["crm"] == moved
+    del replaced
+    gc.collect()
+    assert len(watch._in_use()) == 1
+    watch.retire(serving)
+    assert watch.poll()  # what it knows counts still: its row stays
+    assert set(await _recorded(db)) == {"b"}
+    await asyncio.sleep(0.4)
+    assert not watch.poll()
+    assert await _recorded(db) == {}
+
+
+async def test_the_worker_is_told_by_its_own_thread_and_leaves_when_it_stops(
+    db, monkeypatch
+) -> None:
+    monkeypatch.setattr(source_watch, "POLL_S", 0.05)
+    model = _Model("crm", "erp")
+    watch = source_watch.watch(model, db)
+    assert source_watch.watch(model, db) is watch
+    assert watch.in_force() and model.known["crm"] > 0
+    moved = await _move(db)
+    ends = time.monotonic() + 10
+    while model.known["crm"] < moved and time.monotonic() < ends:
+        await asyncio.sleep(0.05)
+    assert model.known["crm"] == moved
+    source_watch.stop()
+    assert await _recorded(db) == {}
+    assert not watch.in_force()
+    assert source_watch.watch(model, db).in_force()
+
+
+async def test_an_api_sources_address_is_a_place_of_its_source(db) -> None:
+    from provisa.core.schema_org import api_sources
+
+    async def _api(**values: Any) -> int:
+        async with db.acquire() as conn:
+            await conn.upsert(
+                api_sources,
+                {"id": "crm", "type": "neo4j", **values},
+                index_elements=["id"],
+                update_columns=list(values),
+            )
+            return (await source_version.read_on(conn))["crm"]
+
+    first = await _api(base_url="http://a")
+    assert await _api(base_url="http://a") == first
+    assert await _api(auth='{"type": "none"}') == first
+    assert await _api(base_url="http://b") > first

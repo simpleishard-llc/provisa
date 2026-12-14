@@ -1,0 +1,291 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""How each worker learns, beside its requests, that a source's connection has changed, and how the
+worker that moves what the workers share waits for them (REQ-1914, REQ-2404).
+
+The workers of an environment share its engine's attaches, its replicas and its stored views. A
+change of a source's connection is stored first. Each worker reads the ``model`` stamp every
+:data:`POLL_S` on a thread of its own; when it moved, it takes up the version of every source
+(:mod:`provisa.core.source_version`), from when its requests refuse what changed, and only then
+records in ``source_watchers`` the stamp it knows. The worker that stored the change moves nothing
+shared until each other worker's row is at it (:meth:`SourceWatch.until_known`).
+
+A worker that stops, or that the control plane does not hear from, holds a move up for
+:data:`LEASE_S` at most: what it knows counts for that long after it read the stamp and no longer
+(:meth:`SourceWatch.in_force`), so past it that worker answers nothing from what is shared. Its row
+is then removed, and it records itself again when it next reads.
+
+A request reads the control plane for none of this: it asks :meth:`SourceWatch.in_force` and the
+versions its worker holds in memory."""
+
+# Requirements: REQ-1914, REQ-2404
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+import time
+import uuid
+import weakref
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Any, Protocol
+
+from sqlalchemy import delete, insert, select, update
+
+from provisa.core import config_stamp, source_version
+from provisa.core.schema_org import config_stamp as stamps
+from provisa.core.schema_org import source_watchers
+
+if TYPE_CHECKING:
+    import sqlalchemy as sa
+
+    from provisa.core.database import Database
+
+log = logging.getLogger(__name__)
+
+#: How often a worker reads the stamp: what a change of a connection waits for, at most, when
+#: every worker answers.
+POLL_S = 1.0
+#: How long what a worker read of the control plane counts. A worker whose reads fail or stall
+#: for longer answers nothing from what the workers share, until one succeeds.
+LEASE_S = 10.0
+#: How often the worker that changed a source asks whether the others know.
+_ASK_S = 0.1
+
+#: This worker, for the life of the process.
+NODE_ID = uuid.uuid4().hex
+
+_MODEL_STAMP = select(stamps.c.stamp).where(stamps.c.kind == config_stamp.MODEL)
+
+
+class Reader(Protocol):
+    """What reads the sources of an environment under a model of it (``OrgRuntime``)."""
+
+    runtime_sources: dict[str, dict]
+
+    def raise_source_versions(self, versions: Mapping[str, int]) -> None: ...
+
+
+@contextmanager
+def _on(db: "Database") -> Iterator["sa.Connection"]:
+    """A connection to ``db``'s engine whose statements name the tables of its org schema, for a
+    thread with no event loop."""
+    from provisa.core.database import bounded_connection
+
+    with bounded_connection(db.engine) as conn:  # REQ-1900: through the pool gate
+        yield conn.execution_options(schema_translate_map={None: db.search_path})
+
+
+class SourceWatch:
+    """What one worker knows of the sources of one environment."""
+
+    def __init__(self, db: "Database", node_id: str = NODE_ID) -> None:
+        self._db = db
+        self._node_id = node_id
+        # Every runtime of the environment still in use: one replaced answers the requests it
+        # began. ``_serving``: those not retired, for which the environment is watched.
+        self._readers: list[weakref.ref[Any]] = []
+        self._serving: list[weakref.ref[Any]] = []
+        self._listed = threading.Lock()
+        self._checking = threading.Lock()
+        # The versions last read, and the stamp they are at least as new as.
+        self._versions: dict[str, int] = {}
+        self._read_at = -1
+        # Until when what was last read counts, by the clock that never goes back and by the one
+        # that goes on while the machine sleeps.
+        self._until = (0.0, 0.0)
+        self._failing = False
+
+    def in_force(self) -> bool:
+        """Whether what this worker knows of the sources still counts."""
+        steady, wall = self._until
+        return time.monotonic() < steady and time.time() < wall
+
+    def add(self, reader: Reader) -> bool:
+        """Keep ``reader`` told of every change from the next :meth:`check` on, and the
+        environment watched. Whether it was not yet."""
+        with self._listed:
+            if any(r() is reader for r in self._serving):
+                return False
+            self._readers.append(weakref.ref(reader))
+            self._serving.append(weakref.ref(reader))
+            return True
+
+    def retire(self, reader: Reader) -> None:
+        """``reader`` serves no new request. It is told of changes while it is in use."""
+        with self._listed:
+            self._serving = [r for r in self._serving if r() is not None and r() is not reader]
+
+    @property
+    def wanted(self) -> bool:
+        return any(r() is not None for r in list(self._serving))
+
+    def _in_use(self) -> list[Any]:
+        with self._listed:
+            self._readers = [r for r in self._readers if r() is not None]
+            return [reader for r in self._readers if (reader := r()) is not None]
+
+    def raise_versions(self, versions: Mapping[str, int]) -> None:
+        """Refuse each source newer in ``versions`` to every read of an older model here."""
+        for reader in self._in_use():
+            reader.raise_source_versions(versions)
+
+    def check(self) -> None:
+        """Take up what has changed, record it, and count it from before it was read."""
+        with self._checking:
+            steady, wall = time.monotonic(), time.time()
+            with _on(self._db) as conn:
+                if self._take_up(conn):
+                    self._until = (steady + LEASE_S, wall + LEASE_S)
+
+    def _take_up(self, conn: "sa.Connection") -> bool:
+        mine = source_watchers.c.node_id == self._node_id
+        stamp, recorded = conn.execute(
+            select(
+                _MODEL_STAMP.scalar_subquery(),
+                select(source_watchers.c.confirmed).where(mine).scalar_subquery(),
+            )
+        ).one()
+        conn.commit()
+        if recorded is None:
+            # Never here, or removed by a worker that waited for this one. Recorded before the
+            # versions are read: a change is either read now or waits for this row.
+            conn.execute(insert(source_watchers).values(node_id=self._node_id, confirmed=-1))
+            conn.commit()
+            stamp, recorded = conn.execute(_MODEL_STAMP).scalar_one(), -1
+            conn.commit()
+        if recorded != stamp or self._read_at != stamp:
+            known = {sid for reader in self._in_use() for sid in reader.runtime_sources}
+            self._versions, self._read_at = source_version.read_sync(conn, known), stamp
+            conn.commit()
+        # To every reader: one may have come since they were read.
+        self.raise_versions(self._versions)
+        if recorded == stamp:
+            return True
+        marked = conn.execute(update(source_watchers).where(mine).values(confirmed=stamp))
+        conn.commit()
+        return marked.rowcount == 1  # removed meanwhile: recorded again by the next check
+
+    def poll(self) -> bool:
+        """:meth:`check` from the watching thread; whether to go on watching. The worker's row
+        stays until what it knows no longer counts, when no one waits for it."""
+        try:
+            if self.wanted:
+                self.check()
+            elif not self.in_force():
+                self.leave()
+                return False
+        except Exception:  # allow-ble: the watching thread's boundary -- logged; what was known stops counting at its time, which refuses the reads, and the next poll tries again
+            if not self._failing:
+                log.exception("the sources of %s cannot be checked for changes", self.name)
+            self._failing = True
+            return self.wanted or self.in_force()
+        if self._failing:
+            log.info("the sources of %s are checked for changes again", self.name)
+        self._failing = False
+        return True
+
+    @property
+    def name(self) -> str:
+        return self._db.search_path or self._db.name
+
+    def leave(self) -> None:
+        """Count on nothing known from now, and hold up no one."""
+        with self._checking:
+            self._until = (0.0, 0.0)
+            with _on(self._db) as conn:
+                conn.execute(
+                    delete(source_watchers).where(source_watchers.c.node_id == self._node_id)
+                )
+                conn.commit()
+
+    async def until_known(self, version: int) -> None:
+        """Return once no other worker can answer from a source as it was before ``version``, a
+        stored one: each has refused it, or what it knew has stopped counting."""
+        unaware = (
+            source_watchers.c.node_id != self._node_id,
+            source_watchers.c.confirmed < version,
+        )
+        ends = time.monotonic() + LEASE_S
+        while True:
+            async with self._db.acquire() as conn:
+                waiting = (
+                    (await conn.execute_core(select(source_watchers.c.node_id).where(*unaware)))
+                    .scalars()
+                    .all()
+                )
+                if not waiting:
+                    return
+                if time.monotonic() >= ends:
+                    await conn.execute_core(delete(source_watchers).where(*unaware))
+                    log.warning(
+                        "%d worker(s) of %s did not take up a changed source within %ss: each "
+                        "refuses its sources until it has",
+                        len(waiting),
+                        self.name,
+                        LEASE_S,
+                    )
+                    return
+            await asyncio.sleep(_ASK_S)
+
+
+_watches: dict[tuple[int, str], SourceWatch] = {}
+_lock = threading.Lock()
+_thread: threading.Thread | None = None
+_stop = threading.Event()
+
+
+def watch(reader: Reader, db: "Database") -> SourceWatch:
+    """The watch of the environment ``db`` holds the model of, telling ``reader`` of every change
+    from now: called before ``reader`` reads its sources. Raises when the control plane cannot be
+    read."""
+    global _thread
+    key = (id(db.engine), db.search_path or db.name)
+    with _lock:
+        found = _watches.get(key)
+        if found is None:
+            found = _watches[key] = SourceWatch(db)
+        new = found.add(reader)
+        if _thread is None or not _thread.is_alive():
+            _stop.clear()
+            _thread = threading.Thread(target=_run, name="source-watch", daemon=True)
+            _thread.start()
+    if new:
+        found.check()
+    return found
+
+
+def _run() -> None:
+    while not _stop.wait(POLL_S):
+        for key, held in list(_watches.items()):
+            if held.poll():
+                continue
+            with _lock:
+                if not held.wanted:  # none came while it left
+                    _watches.pop(key, None)
+
+
+def stop() -> None:
+    """End this worker's watching as it stops: no other worker waits for it."""
+    global _thread
+    _stop.set()
+    if _thread is not None:
+        _thread.join(LEASE_S)
+        _thread = None
+    with _lock:
+        held = list(_watches.values())
+        _watches.clear()
+    for each in held:
+        try:
+            each.leave()
+        except Exception:  # allow-ble: a clean stop's boundary -- logged; a worker that changes a source waits LEASE_S for this one once, and removes its row
+            log.exception("this worker's record of the sources of %s stays", each.name)
