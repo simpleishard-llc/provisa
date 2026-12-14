@@ -36,6 +36,7 @@ from provisa.core.models import (
     FunctionArgument,
     STORED_MODEL,
     ProvisaConfig,
+    RLSRule,
     Source,
     GlossaryTermConfig,
     Table,
@@ -1715,6 +1716,87 @@ async def _upsert_column_rules(conn: "Connection", config: ProvisaConfig) -> Non
         await column_rule_repo.upsert(conn, rule)
 
 
+async def _row_rule_targets(  # REQ-1676, REQ-1384, REQ-1679
+    conn: "Connection", rule: RLSRule, registry: list[dict]
+) -> list[dict]:
+    """The registered rows (with ``columns``) the row rule ``rule`` is applied to: its table, every
+    table of its domain or carrying its tag, or its action's rows as its output contract declares
+    them."""
+    if rule.action_name:
+        from provisa.api.data.action_governance import contract_columns
+
+        action = await function_repo.get_function(
+            conn, rule.action_name
+        ) or await function_repo.get_webhook(conn, rule.action_name)
+        if action is None:
+            raise ValueError(
+                f"row rule of role {rule.role_id!r} names action {rule.action_name!r}, which is "
+                "not registered"
+            )
+        contract = contract_columns(action)
+        if contract is None:
+            raise ValueError(
+                f"row rule of role {rule.role_id!r} is on action {rule.action_name!r}, which "
+                "declares no output columns for it to read"
+            )
+        return [
+            {
+                "table_name": rule.action_name,
+                "domain_id": action["domain_id"],
+                "columns": [{"column_name": c["name"], "data_type": c["type"]} for c in contract],
+            }
+        ]
+    if rule.tag_id:
+        from provisa.security.row_filters import tagged_table_ids
+
+        carrying = tagged_table_ids(await tag_repo.list_assignments(conn)).get(rule.tag_id, set())
+        return [t for t in registry if t["id"] in carrying]
+    if rule.domain_id:
+        return [t for t in registry if t["domain_id"] == rule.domain_id]
+    assert rule.table_id is not None  # rls_repo.upsert has refused a rule with no target
+    named = await table_repo.find_by_table_name(conn, rule.table_id)
+    assert named is not None  # rls_repo.upsert has refused a table that is not registered
+    table = await table_repo.get(conn, named["id"])
+    assert table is not None
+    return [table]
+
+
+async def _check_row_predicates(  # REQ-1676, REQ-2074
+    conn: "Connection", config: ProvisaConfig
+) -> None:
+    """Hold each row rule and each write grant's rows and check that the config declares to what
+    the admin surface holds one to when it is saved (:func:`validate_rls_predicate`): every name in
+    it is one of the model's. Run once the tables, tags and commands are in place, in the apply's
+    transaction, so a refusal leaves nothing of the configuration behind."""
+    from provisa.compiler.rls_validate import validate_rls_predicate
+
+    granted = [t for t in config.tables if any(g.rows or g.check for g in t.write_grants)]
+    if not config.rls_rules and not granted:
+        return
+    registry = await table_repo.list_all(conn)
+    for rule in config.rls_rules:
+        targets = await _row_rule_targets(conn, rule, registry)
+        # An action's rule reads its action's rows alone, as it is saved.
+        readable = targets if rule.action_name else registry
+        problem = validate_rls_predicate(rule.filter, targets, readable)
+        if problem is not None:
+            on = rule.table_id or rule.domain_id or rule.action_name or rule.tag_id
+            raise ValueError(f"row rule of role {rule.role_id!r} on {on!r}: {problem}")
+    for tbl in granted:
+        held = await table_repo.get_by_name(conn, tbl.source_id, tbl.schema_name, tbl.table_name)
+        assert held is not None  # _upsert_tables has registered it
+        for grant in tbl.write_grants:
+            for stated in (grant.rows, grant.check):
+                if stated is None:
+                    continue
+                problem = validate_rls_predicate(stated, [held], registry)
+                if problem is not None:
+                    raise ValueError(
+                        f"{grant.operation} grant for {grant.role!r} on "
+                        f"{tbl.alias or tbl.table_name!r}: {problem}"
+                    )
+
+
 async def _load_after_tables(  # REQ-1919
     conn: "Connection", config: ProvisaConfig, *, refs_before: Any, defer_unregistered: bool
 ) -> None:
@@ -1776,6 +1858,9 @@ async def _load_after_tables(  # REQ-1919
     for wh in config.written.webhooks:  # as written: a credential in its URL stays a reference
         await function_repo.upsert_webhook(conn, wh)
         await cr_repo.ensure_executed(conn, "webhook", wh.name, "config")
+
+    # 9a. Row rules and write grants (REQ-1676), judged once all they may name is registered.
+    await _check_row_predicates(conn, config)
 
     # 9b. Scheduled triggers (REQ-1003): the file's are the loading org's -- at boot, the
     # deployment org's -- written to its model store, never scheduled from the file. Its own
