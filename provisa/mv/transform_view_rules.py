@@ -754,7 +754,9 @@ async def views_to_rebuild(state: Any) -> list["MVDefinition"]:
     is built with the rules in force by its first build."""
     from provisa.compiler.stage2 import context_table_map  # noqa: PLC0415
     from provisa.federation.replica_converge import builds_here  # noqa: PLC0415
+    from provisa.mv.view_inputs import model_definition  # noqa: PLC0415
     from provisa.mv.view_read import build_of  # noqa: PLC0415
+    from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
     stored_reads = getattr(state, "stored_view_reads", None) or set()
     if not stored_reads:
@@ -768,7 +770,10 @@ async def views_to_rebuild(state: Any) -> list["MVDefinition"]:
             raise RuntimeError(f"stored view {view!r} has no definition registered")
         if not mv.enabled or not builds_here(mv.region):
             continue
-        kept = kept_inputs(mv.semantic_sql, table_map, rules_of)
+        definition = model_definition(
+            view, mv.semantic_sql, state.view_context, view_commands(state)
+        )
+        kept = kept_inputs(definition, table_map, rules_of)
         needed = frozenset(rule_input(alias, column) for alias, _, column in kept)
         held = await stored_rule_inputs(mv, state)
         if held is not None and held != needed:
