@@ -77,6 +77,7 @@ _tracer = _get_tracer(__name__)
 # The decisions kept with a governed statement (governed_plan.DecisionSlot, REQ-2404).
 _LOWERING = plans.Key("decision", "", "lowering")
 _ENGINE_FORM = plans.Key("decision", "", "engine form")
+_CACHED_SOURCES = "cached_sources"
 _ROUTE = plans.Key("decision", "", "route")
 _UNANSWERED = plans.Key("decision", "", "unanswered")
 _MODEL_ROUTE = plans.Key("decision", "", "route by model")
@@ -225,6 +226,10 @@ class _Plan:
     # result format codes for a ``pg_datarows`` entry (None for a decoded one) and the store's
     # record. The terminal serves it; nothing was lowered, optimized or routed.
     cache_hit: tuple[list[int] | None, Any] | None = field(default=None, repr=False)
+    # REQ-1897, REQ-2399: on a Route.CACHE plan with no entry yet: a GraphQL root field governed
+    # and not routed, since the entry that may answer it is the whole request's. Routes it
+    # (:func:`route_held`) when that entry is not there.
+    route_when_missed: Callable[[], Awaitable[_Plan]] | None = field(default=None, repr=False)
     # The entry kinds the planner already looked for before routing and did not find (None for a
     # decoded entry, the format-code tuple for ``pg_datarows``): the terminal does not read the
     # store for them a second time.
@@ -1755,7 +1760,7 @@ async def extend_trace_scope_to_sources(  # REQ-1910
 async def _attach_live_caps(plan: _Plan, state: Any) -> _Plan:
     """Bind the capped sources this plan reads live (REQ-1909) — at the top of the pipeline, the
     one place every surface passes through, so no terminal can skip the cap."""
-    if plan.cache_hit is not None:
+    if plan.cache_hit is not None or plan.route_when_missed is not None:
         # REQ-1897: answered from the response cache before routing — no source is read, live or
         # otherwise, so there is no cap to bind and nothing is looked up.
         return plan
@@ -3998,7 +4003,7 @@ async def route_governed(
                 params=embedded_params or None,
                 table_ids=_table_ids,
                 cache_hint=_cache_hint,
-                sources=governed.memo.get("sources", frozenset()),
+                sources=_cached_sources(governed.memo, governed.tree, gov_ctx, ctx),
                 semantic_sql=_metric_semantic_sql,
                 travel=_travel,
                 result_shape=_result_shape,
@@ -4014,7 +4019,7 @@ async def route_governed(
                 hit=_hit,
                 audit=_audit,
                 span_attrs=_kept_span_attrs(governed.memo, governed.tree, role_id, sql, _audit),
-                sources=governed.memo.get("sources", frozenset()),
+                sources=_cached_sources(governed.memo, governed.tree, gov_ctx, ctx),
                 semantic_sql=_metric_semantic_sql,
                 travel=_travel,
                 result_shape=_result_shape,
@@ -4098,7 +4103,6 @@ async def route_governed(
     )
     # REQ-1910: the sources are known now — a window opened on one of them covers this request.
     await extend_trace_scope_to_sources(state, role_id, frozenset(_sources))
-    governed.memo["sources"] = frozenset(_sources)  # what a later cache hit reports it read
 
     exec_params = exec_params or None
 
@@ -5705,6 +5709,21 @@ async def _pre_keyed_plan(pending: Any, state: Any, role_id: str) -> _Plan | Non
     return None
 
 
+def _cached_sources(
+    memo: dict[str, Any], governed_tree: Any, gov_ctx: Any, ctx: Any
+) -> frozenset[str]:
+    """The sources a cached answer of the governed statement was read from, for its audit record
+    (REQ-074): those of the tables it reads, kept with it in ``memo``. Never what a route of it
+    found: a route drops the source of a table it reads inline, and none may have been taken
+    here, the entry being another worker's."""
+    from provisa.compiler.stage2 import extract_sources
+
+    sources = memo.get(_CACHED_SOURCES)
+    if sources is None:
+        sources = memo[_CACHED_SOURCES] = frozenset(extract_sources(governed_tree, gov_ctx, ctx))
+    return sources
+
+
 def _cached_plan(
     *,
     governed_sql: str,
@@ -5712,7 +5731,7 @@ def _cached_plan(
     role_id: str,
     table_ids: tuple[int, ...],
     cache_hint: CacheHint,
-    hit: tuple[list[int] | None, Any],
+    hit: tuple[list[int] | None, Any] | None,
     audit: PendingAudit | None,
     span_attrs: dict[str, str] | None,
     sources: frozenset[str],
@@ -5723,7 +5742,8 @@ def _cached_plan(
     """The plan of a request answered from the response cache before routing: it names no source
     and carries no executable statement — only what its terminal needs to serve, account and
     audit the entry (REQ-865: the cache is a route). It carries the statement's result shape,
-    which types the entry as the miss's read typed it (REQ-1961)."""
+    which types the entry as the miss's read typed it (REQ-1961). ``hit`` None: its entry is not
+    looked for yet (``_Plan.route_when_missed``)."""
     from provisa.transpiler.router import Route
 
     return _Plan(
@@ -6080,13 +6100,31 @@ async def govern_graphql_stream(  # REQ-2399, REQ-1224
     pipeline (:func:`_govern_and_route_compiled`, ``common`` its arguments). Its list streams
     from the cursor at any size: it is not a buffered read, so the REQ-1224 threshold never lands
     it -- only a redirect the request asks for (``deliver``) does. Its answer is kept by the
-    response cache as parts (``cache.parts``), so no raw-SQL entry is read for it before routing
-    and none is written after it."""
+    response cache as parts (``cache.parts``), of every root field of the request, so no raw-SQL
+    entry is read for it before routing and none is written after it: a field that opted in comes
+    back governed and not routed (``_Plan.route_when_missed``), and the caller looks for the
+    request's answer (REQ-1897) before it has :func:`route_held` route it."""
     plan = await _govern_and_route_compiled(
-        statement, role_id, buffered=False, serve_cached=False, sdl_joins=True, **common
+        statement,
+        role_id,
+        buffered=False,
+        serve_cached=False,
+        hold_for_cache=True,
+        sdl_joins=True,
+        **common,
     )
     plan.answer_parts = True
     return plan
+
+
+async def route_held(plan: _Plan, state: Any) -> _Plan:  # REQ-1897, REQ-2399
+    """The executable plan of a root field :func:`govern_graphql_stream` held for the response
+    cache, which does not answer the request; a plan that was not held is it already."""
+    if plan.route_when_missed is None:
+        return plan
+    routed = await plan.route_when_missed()
+    routed.answer_parts = True
+    return await _attach_live_caps(await _attach_tier_caps(routed, state), state)
 
 
 def graphql_part_keep(plan: _Plan, state: Any) -> Any:  # REQ-2399
@@ -6866,6 +6904,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     buffered: bool = False,
     cache_hint: CacheHint,
     serve_cached: bool = False,
+    hold_for_cache: bool = False,
     compiled: Any | None = None,
     as_of: str | None = None,
     steward_hint: str | None = None,
@@ -6902,7 +6941,8 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     states it: ``compiler.directives.cache_hint_for(language, request_text)``, gRPC's
     ``cache_hint_from_grpc_metadata``, or ``NO_CACHE_HINT`` for a surface with no hint syntax.
     ``serve_cached``: the caller's terminal serves a Route.CACHE plan — see
-    :func:`route_governed`."""
+    :func:`route_governed`. ``hold_for_cache``: the caller looks for the answer itself, and has
+    a plan that may have one routed when it does not (``_Plan.route_when_missed``)."""
     if state is None:
         from provisa.api.app import state  # type: ignore[assignment]
     from provisa.api.governed_model import governed_on
@@ -6981,6 +7021,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
                 buffered=buffered,
                 cache_hint=cache_hint,
                 serve_cached=serve_cached,
+                hold_for_cache=hold_for_cache,
                 as_of=as_of,
                 steward_hint=steward_hint,
                 session_props=session_props,
@@ -6989,9 +7030,33 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
                 sdl_joins=sdl_joins,
                 explain=explain,
             )
-            plan.refuse_moved()  # a kept route is decided without reading the sources again
+            if plan.route_when_missed is None:
+                plan.refuse_moved()  # a kept route is decided without reading the sources again
     plan.warnings = list(found)
+    if plan.route_when_missed is not None:
+        plan.route_when_missed = functools.partial(
+            _routed_when_missed, plan.route_when_missed, state, surface, role_id, plan.warnings
+        )
     return await _attach_live_caps(await _attach_tier_caps(plan, state), state)
+
+
+async def _routed_when_missed(
+    route: Callable[[], Awaitable[_Plan]],
+    state: Any,
+    surface: Any,
+    role_id: str,
+    governed: list[Any],
+) -> _Plan:
+    """A held statement routed by ``route``, in the work bound to the model it was governed on;
+    ``governed``: the warnings its governance found."""
+    from provisa.api.governed_model import governed_on
+    from provisa.core.statement_warnings import collecting
+
+    with collecting() as found, governed_on(state, surface, role_id):
+        plan = await route()
+        plan.refuse_moved()
+    plan.warnings = [*governed, *(w for w in found if w not in governed)]
+    return plan
 
 
 def _compiled_surface(state: Any, role_id: str) -> Any:
@@ -7048,6 +7113,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     buffered: bool = False,
     cache_hint: CacheHint,
     serve_cached: bool = False,
+    hold_for_cache: bool = False,
     as_of: str | None = None,
     steward_hint: str | None = None,
     session_props: dict[str, str] | None = None,
@@ -7195,39 +7261,91 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
         functools.partial(_kept_pk_bounds, _memo, _governed_tree, state, exec_params)
     )
     _cache_missed: tuple[tuple[int, ...] | None, ...] = ()
-    if serve_cached and deliver is None and _row_level.unbound is None:
+
+    async def _routed() -> _Plan:
+        from provisa.api.data.materialization import statement_scratch
+
+        with statement_scratch() as _scratch:
+            plan = await _route_compiled(
+                sql,
+                role_id,
+                state,
+                ctx=surface.context,
+                gov_ctx=gov_ctx,
+                governed_sql=governed_sql,
+                governed_tree=_governed_tree,
+                compiled_tree=_compiled_tree,
+                table_ids=_table_ids,
+                views_read=_views_read,
+                audit=_audit,
+                cache_hint=cache_hint,
+                exec_params=exec_params,
+                api_args=api_args,
+                deliver=deliver,
+                buffered=buffered,
+                memo=_memo,
+                cache_params=_cache_params,
+                cache_missed=_cache_missed,
+                row_level=_row_level,
+                travel=_travel,
+                as_of=as_of,
+                steward_hint=steward_hint,
+                session_props=session_props,
+                api_compiled=api_compiled,
+                extra_selections=extra_selections,
+                explain=explain,
+            )
+        plan.scratch = tuple(_scratch)
+        plan.reads_session = _reads_session
+        if explain is None:  # an EXPLAIN of the statement is no read of its rows and carries none
+            plan.row_limit = gov_ctx.row_limit  # REQ-1949
+            plan.list_limit = gov_ctx.list_limit  # REQ-005
+        return plan
+
+    # The caller looks for the answer itself, and has a miss routed (_Plan.route_when_missed).
+    _held = (
+        hold_for_cache
+        and deliver is None
+        and cache_hint.opt_in
+        and state.response_cache_store.stores_results
+        and _row_level.unbound is None
+    )
+    if _held or (serve_cached and deliver is None and _row_level.unbound is None):
         from provisa.pgwire import request_prekey
 
         _result_shape = _kept_result_shape(
             _memo, _governed_tree, gov_ctx.table_map, surface.context, state
         )
-        _hit, _cache_missed = await _cached_before_routing(
-            state,
-            sql=governed_sql,
-            params=_cache_params,
-            role_id=role_id,
-            cache_hint=cache_hint,
-            wire_formats=None,
-            travel=_travel,
-            pre_keyed=_pre_key_recorder(
-                request_prekey.take(),
-                audit_text=sql,
-                parsed=_compiled_tree,
-                gov_ctx=gov_ctx,
-                memo=_memo,
-                span_sql=governed_sql,
-                governed_sql=governed_sql,
-                params=exec_params,
-                table_ids=_table_ids,
+        _sources = _cached_sources(_memo, _governed_tree, gov_ctx, surface.context)
+        _hit = None
+        if not _held:
+            _hit, _cache_missed = await _cached_before_routing(
+                state,
+                sql=governed_sql,
+                params=_cache_params,
+                role_id=role_id,
                 cache_hint=cache_hint,
-                sources=_memo.get("sources", frozenset()),
-                semantic_sql=None,
+                wire_formats=None,
                 travel=_travel,
-                result_shape=_result_shape,
-            ),
-        )
-        if _hit is not None:
-            return _cached_plan(
+                pre_keyed=_pre_key_recorder(
+                    request_prekey.take(),
+                    audit_text=sql,
+                    parsed=_compiled_tree,
+                    gov_ctx=gov_ctx,
+                    memo=_memo,
+                    span_sql=governed_sql,
+                    governed_sql=governed_sql,
+                    params=exec_params,
+                    table_ids=_table_ids,
+                    cache_hint=cache_hint,
+                    sources=_sources,
+                    semantic_sql=None,
+                    travel=_travel,
+                    result_shape=_result_shape,
+                ),
+            )
+        if _held or _hit is not None:
+            _cached = _cached_plan(
                 governed_sql=governed_sql,
                 params=exec_params,
                 role_id=role_id,
@@ -7236,50 +7354,19 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                 hit=_hit,
                 audit=_audit,
                 span_attrs=_kept_span_attrs(_memo, governed_sql, role_id, sql, _audit),
-                sources=_memo.get("sources", frozenset()),
+                sources=_sources,
                 semantic_sql=None,
                 travel=_travel,
                 result_shape=_result_shape,
             )
+            if _held:
+                # REQ-1910: as on the route, a window opened on one of them covers the request.
+                await extend_trace_scope_to_sources(state, role_id, _sources)
+                _cached.reads_session = _reads_session
+                _cached.route_when_missed = _routed
+            return _cached
 
-    from provisa.api.data.materialization import statement_scratch
-
-    with statement_scratch() as _scratch:
-        plan = await _route_compiled(
-            sql,
-            role_id,
-            state,
-            ctx=surface.context,
-            gov_ctx=gov_ctx,
-            governed_sql=governed_sql,
-            governed_tree=_governed_tree,
-            compiled_tree=_compiled_tree,
-            table_ids=_table_ids,
-            views_read=_views_read,
-            audit=_audit,
-            cache_hint=cache_hint,
-            exec_params=exec_params,
-            api_args=api_args,
-            deliver=deliver,
-            buffered=buffered,
-            memo=_memo,
-            cache_params=_cache_params,
-            cache_missed=_cache_missed,
-            row_level=_row_level,
-            travel=_travel,
-            as_of=as_of,
-            steward_hint=steward_hint,
-            session_props=session_props,
-            api_compiled=api_compiled,
-            extra_selections=extra_selections,
-            explain=explain,
-        )
-    plan.scratch = tuple(_scratch)
-    plan.reads_session = _reads_session
-    if explain is None:  # an EXPLAIN of the statement is no read of its rows and carries none
-        plan.row_limit = gov_ctx.row_limit  # REQ-1949
-        plan.list_limit = gov_ctx.list_limit  # REQ-005
-    return plan
+    return await _routed()
 
 
 def _prepare_compiled_stage(compiled: Any, role_id: str, state: Any) -> Any:  # REQ-148
@@ -8062,7 +8149,6 @@ async def _route_compiled(
     _optimized = _optimized or _history_read
     # REQ-1910: the sources are known now — a window opened on one of them covers this request.
     await extend_trace_scope_to_sources(state, role_id, frozenset(sources))
-    memo["sources"] = frozenset(sources)  # what a later cache hit reports it read
 
     from provisa.compiler import temp_tables
 
