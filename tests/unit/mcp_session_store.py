@@ -12,7 +12,11 @@
 
 from __future__ import annotations
 
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from provisa.core.database import Database, create_engine_from_url
 from provisa.core.schema_admin import mcp_sessions
@@ -25,3 +29,14 @@ def session_db(directory: Path) -> Database:
     )
     mcp_sessions.create(engine, checkfirst=True)
     return Database(engine, name="platform-state", holds="platform_state")
+
+
+@contextmanager
+def keeping_sessions(state: Any) -> Iterator[None]:
+    """``state`` with a store of its own for as long as its server runs."""
+    with tempfile.TemporaryDirectory() as directory:
+        state.platform_state_db = session_db(Path(directory))
+        try:
+            yield
+        finally:
+            state.platform_state_db.engine.dispose()

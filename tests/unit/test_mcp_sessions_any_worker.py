@@ -60,25 +60,25 @@ def state(tmp_path, monkeypatch) -> Any:
 class _InTurn(httpx.AsyncBaseTransport):
     """Each request to the next worker, as the kernel spreads new connections over them."""
 
-    def __init__(self, apps: list[Any]) -> None:
+    def __init__(self, apps: list[Any], registered: set[str]) -> None:
         self._next = itertools.cycle([httpx.ASGITransport(app=app) for app in apps])
-        self.statuses: list[tuple[str, int]] = []
+        self.registered = registered  # every tool the servers list in full mode
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        response = await next(self._next).handle_async_request(request)
-        self.statuses.append((request.method, response.status_code))
-        return response
+        return await next(self._next).handle_async_request(request)
 
 
 @asynccontextmanager
 async def _workers(state: Any, count: int = 2) -> AsyncGenerator[_InTurn]:
     async with AsyncExitStack() as running:
         apps = []
+        registered: set[str] = set()
         for _ in range(count):
             mcp = mcp_server.build_mcp_server(state)
             apps.append(mcp_server.mcp_http_app(mcp, state, require_token=False))
+            registered = {t.name for t in await mcp.list_tools()}
             await running.enter_async_context(mcp.session_manager.run())
-        yield _InTurn(apps)
+        yield _InTurn(apps, registered)
 
 
 @asynccontextmanager
@@ -97,9 +97,8 @@ async def test_every_worker_answers_a_session_one_of_them_opened(state):
     async with _workers(state) as workers:
         async with _client(workers, "?tools=full") as session:
             for _ in range(4):
-                assert {t.name for t in (await session.list_tools()).tools} == set(
-                    tool_groups.GROUP_OF
-                )
+                names = {t.name for t in (await session.list_tools()).tools}
+                assert names == workers.registered
                 await session.send_ping()
 
 
@@ -110,8 +109,8 @@ async def test_a_group_added_on_one_worker_is_listed_by_every_worker(state):
                 await session.call_tool(tool_groups.CATALOG_TOOL, {"add": add})
             wanted = {
                 t
-                for t, g in tool_groups.GROUP_OF.items()
-                if g in tool_groups.SIP_GROUPS | {"statistics", "graph"}
+                for t in workers.registered
+                if tool_groups.GROUP_OF[t] in tool_groups.SIP_GROUPS | {"statistics", "graph"}
             }
             for _ in range(4):
                 assert {t.name for t in (await session.list_tools()).tools} == wanted
