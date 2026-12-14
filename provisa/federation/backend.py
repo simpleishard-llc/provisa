@@ -1215,9 +1215,10 @@ class EngineBackend:
             f"engine {self.engine.name!r} does not implement an Arrow stream transport"
         )
 
-    def execute_read(self, state: Any, statement: BoundStatement) -> ResultStream:
+    def execute_read(self, state: Any, statement: BoundStatement, *, kept: bool) -> ResultStream:
         """The statement's answer, streamed: the engine's own Arrow batches with what reads rows
-        from them, or rows, for an engine with no Arrow of its own."""
+        from them, or rows, for an engine with no Arrow of its own. ``kept``: the response cache
+        keeps it (``EngineRuntime.execute_engine_read``)."""
         raise NotImplementedError(
             f"engine {self.engine.name!r} does not implement an Arrow stream transport"
         )
@@ -2071,5 +2072,6 @@ class TrinoBackend(EngineBackend):
             context=self._flight_context(state, None, None),
         )
 
-    def execute_read(self, state: Any, statement: BoundStatement) -> ResultStream:
+    def execute_read(self, state: Any, statement: BoundStatement, *, kept: bool) -> ResultStream:
+        del kept  # every read of this engine is the one
         return self.execute_sync(state, statement)

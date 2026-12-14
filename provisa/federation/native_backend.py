@@ -1495,21 +1495,12 @@ class NativeEngineBackend(EngineBackend):
 
         return arrow_batches_from_rows(rt.run_sync(*call))
 
-    def execute_read(self, state: Any, statement: BoundStatement) -> ResultStream:
+    def execute_read(self, state: Any, statement: BoundStatement, *, kept: bool) -> ResultStream:
         call = self._runtime_call(statement)
         rt = self._reading(state, statement)
-        if hasattr(rt, "run_read"):  # it names what reads rows from its batches
-            return rt.run_read(*call)
-        if not hasattr(rt, "run_arrow_stream"):  # a ROWS-only runtime
-            return rt.run_sync(*call)
-        from provisa.executor.drivers.arrow_result import arrow_table_rows
-        from provisa.executor.result import ArrowStreamResult
-        from provisa.federation.runtime_support import arrow_type_name
-
-        # Its rows terminal reads the same batches (stream_rows_from_arrow).
-        schema, batches = rt.run_arrow_stream(*call)
-        types = [arrow_type_name(f.type) for f in schema]
-        return ArrowStreamResult(schema, batches, types, to_rows=arrow_table_rows)
+        if not kept and hasattr(rt, "run_arrow_read"):  # its Arrow is another driver's
+            return rt.run_arrow_read(*call)
+        return rt.run_sync(*call)
 
     # -- cache terminal (materialization store) --------------------------------
 
