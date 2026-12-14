@@ -91,6 +91,7 @@ async def plan(state: Any, table_id: int, tree: exp.Expr, params: list | None) -
     primary key."""
     from provisa.codesource.names import name_tables
     from provisa.codesource.table import export_of
+    from provisa.compiler.sql_rewrite import split_read
 
     table = _table(state, table_id)
     assert table is not None  # a registered table, as written_table_id resolved it
@@ -118,7 +119,7 @@ async def plan(state: Any, table_id: int, tree: exp.Expr, params: list | None) -
             write.columns = (
                 [c.name for c in schema.expressions] if isinstance(schema, exp.Schema) else []
             )
-            write.read = tree.expression.copy()
+            write.read = split_read(tree, tree.expression)  # REQ-039: led by its CTEs
         return write
     write.read, write.columns = key_select(tree, registered_key)
     return write

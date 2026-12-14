@@ -36,6 +36,8 @@ from typing import Any
 
 from sqlglot import exp
 
+from provisa.compiler.cte_utils import lead_with
+
 
 @dataclass(frozen=True)
 class KeptMutation:
@@ -193,6 +195,9 @@ async def keep(mutation: KeptMutation, state: Any) -> Any:
         if isinstance(tree, exp.Merge)
         else [_reads(tree, columns, key)]
     )
+    for read, _op, _given in steps:
+        if read is not None:
+            lead_with(read, tree.args.get("with_"))  # REQ-039: each reads the write's own CTEs
     # Every read before any write: the statement sees the table as it stood.
     found: list[tuple[str, list[dict[str, Any]]]] = []
     for read, op, given in steps:
