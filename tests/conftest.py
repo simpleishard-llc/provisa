@@ -412,6 +412,7 @@ _ITEST_PORT_ENV = [
     "CLICKHOUSE_26_PORT",
     "CLICKHOUSE_26_NATIVE_PORT",
     "CLICKHOUSE_24_PORT",
+    "CLICKHOUSE_24_NATIVE_PORT",
     "FIREBIRD_PORT",
     "EXASOL_PORT",
     # The engines only Conformance (functions) starts (docker-compose.test.yml): leased all the
