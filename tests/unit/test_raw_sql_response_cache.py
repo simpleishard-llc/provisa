@@ -321,7 +321,8 @@ async def test_flight_miss_then_pgwire_hit_is_exact(bound):
     tee = response_cache_tee(_plan(), state, run=None)
     assert tee is not None
     schema, batches = _arrow_batches()
-    assert [b.num_rows for b in tee.arrow(schema, batches)] == [2]
+    stream = tee.rows(ArrowStreamResult(schema, iter(batches), to_rows=arrow_table_rows))
+    assert [b.num_rows for b in stream.arrow_batches()] == [2]
     await tee.commit()
     assert tee.stored_entry is not None and tee.stored_entry.kind == KIND_ARROW
 

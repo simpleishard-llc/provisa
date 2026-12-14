@@ -52,7 +52,7 @@ from provisa.executor.drivers.arrow_result import arrow_table_rows
 from provisa.executor.drivers.duckdb_arrow import (
     LOSSLESS_ARROW,
     arrow_rows,
-    default_export,
+    client_export,
     engine_rows,
 )
 from provisa.executor.result import ArrowResult, ArrowStreamResult, QueryResult
@@ -211,10 +211,27 @@ _SHAPES = {
 }
 
 
-def _column(type_name: str, shape: str) -> str:
-    """Every value of the type in the shape, then NULL."""
-    values = [_SHAPES[shape].format(v=v) for v in _DUCKDB[type_name]]
+#: The types whose value DuckDB's default export loses (a TIMETZ's offset, a UHUGEINT past
+#: 2**127), and an expression that gives one as Flight SQL sends it: DuckDB's own text of a TIMETZ,
+#: and of a UHUGEINT the digits, which are what the test reads (``_digits``).
+_WRONG_IN_THE_DEFAULT_EXPORT = {"timetz": "({v})::VARCHAR", "uhugeint": "({v})::VARCHAR"}
+
+
+def _column(type_name: str, shape: str, as_: str = "{v}") -> str:
+    """Every value of the type (as ``as_`` writes one) in the shape, then NULL."""
+    values = [_SHAPES[shape].format(v=as_.format(v=v)) for v in _DUCKDB[type_name]]
     return " UNION ALL ".join(f"(SELECT {v} AS v)" for v in [*values, "NULL"])
+
+
+def _digits(value: Any) -> Any:
+    """``value`` with each Decimal, at any depth, as its digits."""
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _digits(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(_digits(v) for v in value)
+    return value
 
 
 def _duck(sql: str, *, lossless: bool = True) -> tuple[pa.Table, list[str]]:
@@ -265,15 +282,19 @@ async def test_a_hit_decodes_what_duckdb_carries_as_its_own_bytes(expr, value):
 @pytest.mark.parametrize("shape", list(_SHAPES))
 @pytest.mark.parametrize("type_name", list(_DUCKDB))
 async def test_flight_sql_is_streamed_the_engines_own_export_of_a_kept_read(type_name, shape):
-    """Flight SQL's miss streams DuckDB's default export; a hit on the answer another protocol
-    kept, which is the lossless one, streams the same."""
+    """Flight SQL's miss streams DuckDB's default export but for what that gets wrong (below); a hit
+    on the answer another protocol kept, which is the lossless one, streams the same."""
     sql = _column(type_name, shape)
     table, types = _duck(sql)
-    exported, _types = _duck(sql, lossless=False)
     _hit, flight = await _hit_of(ArrowResult(table, types, to_rows=engine_rows), streamed=True)
+    flight.validate(full=type_name != "hugeint")  # 2**127 has a digit more than its precision
+    if type_name in _WRONG_IN_THE_DEFAULT_EXPORT:
+        written = _duck(_column(type_name, shape, _WRONG_IN_THE_DEFAULT_EXPORT[type_name]))[0]
+        assert _digits(flight.to_pylist()) == written.to_pylist()
+        return
+    exported, _types = _duck(sql, lossless=False)
     assert flight.schema == exported.schema
     assert flight.equals(exported)
-    flight.validate()
 
 
 @pytest.mark.asyncio
@@ -284,16 +305,15 @@ async def test_flight_sqls_hit_on_a_source_read_directly_streams_the_batches_its
 
 
 @pytest.mark.parametrize("shape", list(_SHAPES))
-@pytest.mark.parametrize("type_name", ["timetz", "hugeint", "bit", "uuid", "json"])
-def test_the_default_export_of_a_slice_is_the_slice_of_the_default_export(type_name, shape):
+@pytest.mark.parametrize("type_name", ["timetz", "hugeint", "uhugeint", "bit", "uuid", "json"])
+def test_the_client_export_of_a_slice_is_the_slice_of_the_client_export(type_name, shape):
     sql = f"SELECT v FROM ({_column(type_name, shape)}), range(3)"
     whole = _duck(sql)[0].combine_chunks().to_batches()[0]
-    _schema, (exported,) = (lambda s, b: (s, list(b)))(*default_export(whole.schema, iter([whole])))
-    part = whole.slice(1, whole.num_rows - 2)
-    _schema, batches = default_export(part.schema, iter([part]))
-    (got,) = batches
+    _schema, convert = client_export(whole.schema)
+    assert convert is not None
+    got = convert(whole.slice(1, whole.num_rows - 2))
     got.validate()
-    assert got.equals(exported.slice(1, whole.num_rows - 2))
+    assert got.equals(convert(whole).slice(1, whole.num_rows - 2))
 
 
 def test_a_union_is_exported_as_duckdb_exports_it():
@@ -302,16 +322,21 @@ def test_a_union_is_exported_as_duckdb_exports_it():
         "UNION ALL SELECT 'x'::UNION(h HUGEINT, t VARCHAR)"
     )
     table, want = _duck(sql)[0], _duck(sql, lossless=False)[0]
-    schema, batches = default_export(table.schema, iter(table.to_batches()))
-    got = pa.Table.from_batches(list(batches), schema=schema)
-    assert got.schema == want.schema and got.to_pylist() == want.to_pylist()
+    schema, convert = client_export(table.schema)
+    assert convert is not None and schema == want.schema
+    (batch,) = table.combine_chunks().to_batches()
+    assert convert(batch).to_pylist() == want.to_pylist()
+    # A slice of a union: pyarrow reads its type codes from the array's start, so it is read by
+    # taking each value out of the slice's own copy.
+    tail = convert(batch.slice(1, 1)).take(pa.array([0]))
+    assert tail.to_pylist() == want.to_pylist()[1:]
 
 
 def test_a_read_holding_none_of_those_types_is_handed_back_untouched():
     table, _types = _duck("SELECT 1 AS a, 'x' AS b, [1.5::DOUBLE] AS c")
-    given, batches = table.schema, iter(table.to_batches())
-    schema, same = default_export(given, batches)
-    assert schema is given and same is batches
+    schema, convert = client_export(table.schema)
+    assert schema is table.schema or schema == table.schema
+    assert convert is None
 
 
 class _DuckDB(_Source):

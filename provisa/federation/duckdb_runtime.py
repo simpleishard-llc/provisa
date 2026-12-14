@@ -60,7 +60,12 @@ from provisa.federation.duckdb_quoting import (
     table_node,
 )
 from provisa.federation.file_locks import ReadersWriterGate, ReadHold
-from provisa.executor.drivers.duckdb_arrow import LOSSLESS_ARROW, answered_batches, engine_rows
+from provisa.executor.drivers.duckdb_arrow import (
+    LOSSLESS_ARROW,
+    answered_batches,
+    client_export,
+    engine_rows,
+)
 from provisa.executor.result import ArrowResult, ArrowStreamResult, QueryResult, ResultStream
 from provisa.federation import store_writer
 from provisa.federation.engine import build_duckdb_engine
@@ -2079,6 +2084,11 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                     on_close=_close,
                 )
 
+    def run_read(self, statement: BoundStatement) -> ResultStream:
+        """The statement's answer for a terminal that streams Arrow and keeps the answer (Flight
+        SQL's): the lossless batches, with what reads rows from them."""
+        return self.run_sync(statement)
+
     def describe_sync(self, statement: BoundStatement) -> ResultStream:
         """The statement's result shape without running it: DuckDB's ``DESCRIBE <query>`` binds and
         plans it and returns each column's name and declared type — the same names and type strings
@@ -2107,7 +2117,10 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
 
     def run_arrow(self, statement: BoundStatement):
         """Execute dialect-DuckDB SQL and return a ``pyarrow.Table`` — DuckDB produces Arrow natively
-        (``to_arrow_table``), so no Python rows are materialized for the Flight transport."""
+        (``to_arrow_table``), so no Python rows are materialized for the Flight transport. Its types
+        are an Arrow client's (``duckdb_arrow.client_export``)."""
+        import pyarrow as pa
+
         with self._catalog_gate.read():
             duck_sql, params, live_http = self._prepared(
                 statement, deadline_s=request_deadline.remaining()
@@ -2117,12 +2130,17 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             # nothing instead of raising.
             cur = self._open_cursor(live_http=live_http, sql=duck_sql)
             try:
+                cur.execute(LOSSLESS_ARROW)
                 with request_deadline.cancel_on_deadline(cur.interrupt):
                     with named_write_conflict():
                         rel = cur.sql(duck_sql, params=params)
-                    return rel.to_arrow_table()
+                    table = rel.to_arrow_table()
             finally:
                 self._close_cursor(cur)
+            schema, convert = client_export(table.schema)
+            if convert is None:
+                return table
+            return pa.Table.from_batches(map(convert, table.to_batches()), schema=schema)
 
     def run_arrow_stream(self, statement: BoundStatement):
         """Execute dialect-DuckDB SQL and return ``(schema, batch_generator)`` for lazy record-batch
@@ -2134,7 +2152,9 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         materializes — peak memory is bounded by one record batch, not the total result size. A
         private cursor (not the shared connection) keeps concurrent worker-thread streams from
         corrupting each other's fetch state; it is closed when the generator drains or the
-        consumer stops early."""
+        consumer stops early. The batches are in an Arrow client's types
+        (``duckdb_arrow.client_export``): DuckDB's own default export drops a TIMETZ's offset and
+        wraps a UHUGEINT."""
         # Held for the whole stream — same reason as run_sync: the batches are scanned on demand.
         with self._catalog_gate.read() as hold:
             duck_sql, params, live_http = self._prepared(
@@ -2142,11 +2162,12 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             )
             cur = self._open_cursor(live_http=live_http, sql=duck_sql)
             try:
+                cur.execute(LOSSLESS_ARROW)
                 with request_deadline.cancel_on_deadline(cur.interrupt):
                     with named_write_conflict():
                         rel = cur.sql(duck_sql, params=params)
                     reader = rel.to_arrow_reader(_ARROW_STREAM_BATCH_ROWS)
-                schema = reader.schema
+                schema, convert = client_export(reader.schema)
             except BaseException:
                 # No stream will own the cursor: it is closed here (REQ-1905).
                 self._close_cursor(cur)
@@ -2155,7 +2176,8 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
 
                 def _batches():
                     try:
-                        yield from stream.batches()
+                        for batch in stream.batches():
+                            yield batch if convert is None else convert(batch)
                     finally:
                         stream.end()
 
