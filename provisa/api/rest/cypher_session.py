@@ -17,7 +17,6 @@ it here."""
 
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -26,6 +25,7 @@ from fastapi.responses import JSONResponse, Response
 
 from provisa.api import graph_session
 from provisa.api.graph_session import GraphSession
+from provisa.api.json_response import loads
 
 router = APIRouter()
 
@@ -45,7 +45,7 @@ def answered(response: Response, held: GraphSession) -> Response:
     """The statement's answer, saying it wrote to the graph session when it did."""
     if not held.changed or not isinstance(response, JSONResponse):
         return response
-    content = json.loads(bytes(response.body))
+    content = loads(bytes(response.body))
     if not isinstance(content, dict):
         return response
     content["session_changed"] = True

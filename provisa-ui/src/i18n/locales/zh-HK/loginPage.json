@@ -31,6 +31,7 @@
     "registrationFailed": "註冊失敗",
     "firebaseSignInFailed": "Firebase 登入失敗",
     "inviteNoLongerValid": "該邀請連結已失效，因此未被使用。請重新登入，在沒有邀請的情況下繼續。",
+    "inviteAskForNew": "請向邀請您的人索取新的邀請。沒有邀請也可以登入。",
     "operatorSignIn": "營運人員登入",
     "operatorSignInTitle": "營運人員登入",
     "backToSignIn": "返回登入",

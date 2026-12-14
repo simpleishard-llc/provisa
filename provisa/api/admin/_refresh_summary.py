@@ -87,7 +87,7 @@ async def _summarize(
         domain_id=domain_id,
         table_name=table_name,
         schema_name=schema_name,
-        columns=[],  # policy resolution does not read columns
+        columns=[],  # what the columns decide is read from the registered table (hot_view)
         cache_ttl=cache_ttl,
         replicate=replicate,
         load_protected=load_protected,

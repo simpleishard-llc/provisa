@@ -627,6 +627,7 @@ class TestKafkaSinkOutput:
         value_arg = call_kwargs[1].get("value") or call_kwargs[0][1]
         assert json.loads(value_arg) == rows[0]
 
+    @pytest.mark.usefixtures("exact_decimals")
     async def test_a_row_with_times_and_decimals_is_published_as_json_carries_them(self):
         """A notices row's timestamptz (the provisioning demo) was refused by json.dumps, so
         nothing of the table was ever published."""

@@ -53,7 +53,9 @@ _COLUMNS = [
 
 @pytest.fixture(scope="module")
 def row_schema() -> dict[str, Any]:
+    # The decimals' schemas below are their strings': the setting is on (REQ-2171).
     si = SchemaInput(
+        exact_decimals=True,
         tables=[
             {
                 "id": 1,

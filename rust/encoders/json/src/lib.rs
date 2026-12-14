@@ -22,7 +22,7 @@ mod pyval;
 mod surfaces;
 mod text;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use arrow::array::RecordBatch;
@@ -32,7 +32,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyModule};
 
-use convert::Mode;
+use convert::{JsonPaths, Mode};
 use nest::Col;
 use pyval::{Error, Res, P};
 
@@ -51,9 +51,9 @@ fn py_err(e: Error) -> PyErr {
 }
 
 /// One column: `(field_name, nested_in, cardinality, is_agg, json, json_text, integer, number,
-/// row_id, built)`; `built` is None for a value that is parsed, else whether JSON the engine built is
-/// checked before its bytes are written (`Mode::Built`).
-type ColumnTuple = (String, Option<String>, Option<String>, bool, bool, Vec<String>, bool, bool, Option<RowIdName>, Option<bool>);
+/// row_id, exact_decimals, json_decimals, built)`; `built` is None for a value that is parsed, else
+/// whether JSON the engine built is checked before its bytes are written (`Mode::Built`).
+type ColumnTuple = (String, Option<String>, Option<String>, bool, bool, Vec<String>, bool, bool, Option<RowIdName>, bool, Vec<String>, Option<bool>);
 
 /// `ColumnRef.row_id`: `"number"` or `"row"`.
 struct RowIdName(nest::RowId);
@@ -71,14 +71,18 @@ impl<'py> FromPyObject<'py> for RowIdName {
 fn spec_of(columns: Vec<ColumnTuple>) -> Vec<Col> {
     columns
         .into_iter()
-        .map(|(field, nested_in, card, is_agg, json, json_text, integer, number, row_id, built)| Col {
+        .map(|(field, nested_in, card, is_agg, json, json_text, integer, number, row_id, exact, json_decimals, built)| Col {
             row_id: row_id.map(|r| r.0),
             field,
             nested_in,
             one_to_many: card.as_deref() == Some("one-to-many"),
             is_agg,
             mode: if json {
-                let paths = Arc::new(json_text.into_iter().map(String::into_bytes).collect::<HashSet<_>>());
+                let paths = Arc::new(JsonPaths {
+                    text: json_text.into_iter().map(String::into_bytes).collect(),
+                    decimals: json_decimals.into_iter().map(String::into_bytes).collect(),
+                    exact,
+                });
                 match built {
                     Some(checked) => Mode::Built { paths, checked },
                     None => Mode::Json(paths),
@@ -87,8 +91,10 @@ fn spec_of(columns: Vec<ColumnTuple>) -> Vec<Col> {
                 Mode::Integer
             } else if number {
                 Mode::Number
-            } else {
+            } else if exact {
                 Mode::Convert
+            } else {
+                Mode::Digits
             },
         })
         .collect()

@@ -194,13 +194,15 @@ def test_a_withdrawn_source_leaves_runtime_sources(worker):
     assert "b" not in worker.runtime.runtime_sources
 
 
-def test_a_source_dropped_takes_its_tables_out_with_its_type(worker):
+def test_a_source_dropped_takes_its_tables_out_with_its_type(worker, monkeypatch):
     """A source leaves the rows a build reads (withdrawn, deleted, REQ-1921) and its type leaves
     ``source_types`` here: its tables leave the published ``tables`` in the same step, so no
     reader between this reconcile and the build's publish meets a table whose source has no type
     (``is_native_read`` reads ``source_types[table["source_id"]]``)."""
     from provisa.api.data.materialization import is_native_read
 
+    # No synthetic store here: what one takes off a source is test_rebuild_beside_the_model.py's.
+    monkeypatch.setattr(model_reload, "_take_off_source", AsyncMock())
     _reconcile([_row("a"), _row("b")])
     worker.runtime.source_types.update(a="postgresql", b="postgresql")
     kept = {"id": 1, "source_id": "a", "schema_name": "public", "table_name": "orders"}

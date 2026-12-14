@@ -17,6 +17,7 @@ from __future__ import annotations
 import random
 import struct
 import uuid
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -38,6 +39,7 @@ def C(
     json=False,
     json_text=(),
     integer=False,
+    exact=False,
 ):
     return ColumnRef(
         None,
@@ -49,7 +51,17 @@ def C(
         json=json,
         json_text=frozenset(json_text),
         integer=integer,
+        exact_decimals=exact,
     )
+
+
+def both_forms(run, columns):
+    """``run`` of ``columns`` under each value of exact decimals (REQ-2171)."""
+    (off, on) = (
+        run([replace(c, exact_decimals=exact) for c in columns]) for exact in (False, True)
+    )
+    assert off == on
+    return on
 
 
 def joined_table(table, columns):

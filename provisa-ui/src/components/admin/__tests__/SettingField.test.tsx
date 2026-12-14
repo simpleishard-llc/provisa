@@ -446,6 +446,48 @@ describe("CatalogCard", () => {
     );
   });
 
+  // REQ-2171 (JSON FORM SETTINGS): the dialog states what turning a setting on costs, and what
+  // turning it off loses; a reset, whose value the deployment decides, states both.
+  describe("exact decimals in JSON", () => {
+    const exact = (on: boolean) =>
+      mk({
+        key: "responses.exact_decimals",
+        type: "bool",
+        guard: "confirm",
+        value: on,
+        stored: on,
+        default: false,
+      });
+    const key = "responses.exact_decimals";
+    const said = () =>
+      screen.getAllByTestId("setting-confirm-consequence").map((e) => e.textContent ?? "");
+
+    it.each([
+      [false, /sends every decimal as a string/],
+      [true, /rounds past about 15 digits/],
+    ])("turned from %s, the dialog states the consequence before it saves", async (on, text) => {
+      const onSave = vi.fn().mockResolvedValue(undefined);
+      wrap(<CatalogCard cardId="c" title="Responses" settings={[exact(on)]} onSave={onSave} />);
+      fireEvent.click(screen.getByTestId(id(key)));
+      fireEvent.click(screen.getByRole("button", { name: /save/i }));
+      const dialog = await screen.findByRole("dialog");
+      expect(said()).toHaveLength(1);
+      expect(said()[0]).toMatch(text);
+      expect(onSave).not.toHaveBeenCalled();
+      fireEvent.click(within(dialog).getByRole("button", { name: /confirm/i }));
+      await waitFor(() => expect(onSave).toHaveBeenCalledWith({ [key]: !on }, [key]));
+    });
+
+    it("reset, the dialog states both", async () => {
+      const onSave = vi.fn().mockResolvedValue(undefined);
+      wrap(<CatalogCard cardId="c" title="Responses" settings={[exact(true)]} onSave={onSave} />);
+      fireEvent.click(screen.getByTestId(`${id(key)}-reset`));
+      fireEvent.click(screen.getByRole("button", { name: /save/i }));
+      await screen.findByRole("dialog");
+      expect(said()).toHaveLength(2);
+    });
+  });
+
   it("shows a server reason on the field it names", async () => {
     const onSave = vi.fn().mockRejectedValue(
       Object.assign(new Error("x"), {
