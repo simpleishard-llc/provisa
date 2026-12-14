@@ -2869,6 +2869,10 @@ main {
   padding: 0.25rem 0.5rem;
   border-top: 1px solid var(--border);
 }
+/* Its controls are icon buttons, not the menu's items. */
+.section-nav__foot button {
+  padding: 0;
+}
 .section-nav__foot > :last-child {
   margin-inline-start: auto;
 }
