@@ -102,4 +102,29 @@ describe("NumericSizeInputs (REQ-1961)", () => {
     fireEvent.change(scale(), { target: { value: "" } });
     expect(onChange).toHaveBeenLastCalledWith("numeric");
   });
+
+  it("says a measured size is not declared, and declares it on its checkbox (REQ-826)", () => {
+    const onDeclare = vi.fn();
+    const sized = (declared: boolean) => (
+      <NumericSizeInputs
+        dataType="numeric(38,2)"
+        onChange={vi.fn()}
+        measured={{ declared, onDeclare }}
+      />
+    );
+    const { rerender } = render(sized(false));
+    expect(
+      screen.getByText("Measured from the data: a later value may have more decimals"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Declare this size" }));
+    expect(onDeclare).toHaveBeenLastCalledWith(true);
+    rerender(sized(true));
+    expect(screen.getByRole("checkbox", { name: "Declare this size" })).toBeChecked();
+    expect(screen.getByText("Exact: read with these digits")).toBeInTheDocument();
+  });
+
+  it("offers no declaration of a size that is declared", () => {
+    render(<NumericSizeInputs dataType="numeric(18,2)" onChange={vi.fn()} />);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
 });
