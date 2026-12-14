@@ -206,7 +206,7 @@ def _term_edge(edge: tuple[int, int, str], names: dict[int, str]) -> dict:
     }
 
 
-def _readable_ids(request: Request, model: "Model") -> set[str]:
+def readable_ids(request: Request, model: "Model") -> set[str]:
     """The relationships whose two tables the caller reads."""
     from provisa.api.admin.read_rights import reader_for_request
 
@@ -270,7 +270,7 @@ async def consistency(
         return [e for e in edges if term_viewed(e[0]) or term_viewed(e[1])]
 
     viewed = {str(r["id"]) for r in model.rels if relationship_in_view(selected, r, tables)}
-    readable = _readable_ids(request, model)
+    readable = readable_ids(request, model)
     specific = {
         p: kept
         for p, ids in rc.uncovered(model).items()

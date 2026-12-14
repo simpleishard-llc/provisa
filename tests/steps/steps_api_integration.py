@@ -1305,7 +1305,12 @@ def rest_same_governance_as_graphql(shared_data):
     def _governed(compiled: Any, role_id: str) -> str:
         return asyncio.run(
             _pipeline._govern_compiled(
-                compiled.entry_statement([]), role_id, state, {}, sdl_joins=True
+                compiled.entry_statement([]),
+                role_id,
+                state,
+                state.surfaces[role_id],
+                {},
+                sdl_joins=True,
             )
         ).governed_sql
 

@@ -69,7 +69,11 @@ async def _joins(conn: "Connection", mv: "MVDefinition", pk: list[str]) -> list[
         return []
     t = registered_tables.c
     ids = await conn.execute_core(
-        select(t.id).where(t.source_id == DERIVED_SOURCE_ID, t.table_name == mv.view_table)
+        select(t.id).where(
+            t.source_id == DERIVED_SOURCE_ID,
+            t.schema_name == mv.view_schema,
+            t.table_name == mv.view_table,
+        )
     )
     return await replica_indexes.joins_of(conn, [r[0] for r in ids.fetchall()], pk)
 

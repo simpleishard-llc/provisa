@@ -33,7 +33,7 @@ from provisa.reference_library import domain_tables
 from provisa.transpiler.transpile import transpile
 from provisa.vector import text_embedding
 from provisa.vector.text_runtime import MaterializationStore
-from tests.unit.text_refresh_double import refresh_rows
+from tests.unit.text_refresh_double import clean_up_rows, refresh_rows
 
 ENGINES = ("duckdb", "pg", "clickhouse")
 NOW = "2026-12-02 12:00:00"
@@ -42,6 +42,8 @@ EMBEDDING = '"cat"."sales"."notes__body_embedding"'
 MANIFEST = '"cat"."embeddings"."companions"'
 REFUSED = '"cat"."embeddings"."refused"'
 PROGRESS = '"cat"."embeddings"."progress"'
+CHANGED = '"cat"."embeddings"."changed"'
+FOLLOWING = '"cat"."embeddings"."following"'
 MATCH = "domain_id = 'sales' AND table_name = 'notes' AND column_name = 'body'"
 AT = "CAST('2026-12-02 12:00:00' AS TIMESTAMP)"
 VECTOR = "CAST(ARRAY[1.0, 2.5] AS REAL[])"
@@ -50,6 +52,20 @@ INTO_PROGRESS = (
     f"INSERT INTO {PROGRESS} "
     "(domain_id, table_name, column_name, texts, model, started_at, finished_at) VALUES "
 )
+
+
+FOLLOWED = (
+    "domain_id, table_name, column_name, edits, change_time, read_to, checked_at, cleaned_at, "
+    "cleaned, not_cleaned"
+)
+
+
+def _follows(cleaned_at: str, cleaned: int) -> str:
+    return (
+        f"INSERT INTO {FOLLOWING} ({FOLLOWED}) VALUES ('sales', 'notes', 'body', 'not_followed', "
+        f"CAST(NULL AS TEXT), CAST(NULL AS TEXT), {AT}, {cleaned_at}, {cleaned}, "
+        "CAST(NULL AS TEXT))"
+    )
 
 
 def _started(texts: int, model: str) -> list[str]:
@@ -87,6 +103,11 @@ COMPANION_TEXT = [
     "row_key TEXT, text_hash TEXT, model TEXT, reason TEXT)",
     f"CREATE TABLE IF NOT EXISTS {PROGRESS} (domain_id TEXT, table_name TEXT, column_name TEXT, "
     "texts BIGINT, model TEXT, started_at TIMESTAMP, finished_at TIMESTAMP)",
+    f"CREATE TABLE IF NOT EXISTS {CHANGED} "
+    "(domain_id TEXT, table_name TEXT, column_name TEXT, row_key TEXT, noted TEXT)",
+    f"CREATE TABLE IF NOT EXISTS {FOLLOWING} (domain_id TEXT, table_name TEXT, "
+    "column_name TEXT, edits TEXT, change_time TEXT, read_to TEXT, checked_at TIMESTAMP, "
+    "cleaned_at TIMESTAMP, cleaned BIGINT, not_cleaned TEXT)",
     f"CREATE TABLE IF NOT EXISTS {MANIFEST} "
     "(domain_id TEXT, table_id BIGINT, table_name TEXT, column_name TEXT)",
     'CREATE SCHEMA IF NOT EXISTS "cat"."sales"',
@@ -101,20 +122,29 @@ COMPANION_TEXT = [
     # The first refresh: two new rows.
     f"SELECT DISTINCT model FROM {EMBEDDING}",
     f"SELECT DISTINCT model FROM {REFUSED} WHERE {MATCH}",
+    f"SELECT {FOLLOWED} FROM {FOLLOWING}",
+    f"SELECT noted, row_key FROM {CHANGED} WHERE {MATCH}",
     f"DELETE FROM {PROGRESS} WHERE {MATCH}",
     *_started(2, "m"),
     *_hashes("'k1', 'gone'"),
     _made("m", "'old', 'h'"),
     f"{INTO_EMBEDDING}('k1', {VECTOR}, 'old', 'm', {AT}), ('gone', {VECTOR}, 'h', 'm', {AT})",
+    f"DELETE FROM {FOLLOWING} WHERE {MATCH}",
+    _follows("CAST(NULL AS TIMESTAMP)", 0),
     _ended(2, "m"),
-    # One over held rows: one changed, one new, one gone.
+    # A full check over held rows: one changed, one new.
     *_hashes("'k1', 'k''2'"),
     _made("m", "'h1', 'h2'"),
     f"DELETE FROM {EMBEDDING} WHERE row_key IN ('k1')",
     f"{INTO_EMBEDDING}('k1', {VECTOR}, 'h1', 'm', {AT}), ('k''2', {VECTOR}, 'h2', 'm', {AT})",
-    f"SELECT row_key FROM {EMBEDDING}",
-    f"SELECT row_key FROM {REFUSED} WHERE {MATCH}",
+    # The cleanup of the one gone.
+    f"SELECT COUNT(*) FROM {EMBEDDING}",
+    f"SELECT COUNT(*) FROM {REFUSED} WHERE {MATCH}",
+    f"SELECT row_key FROM {EMBEDDING} ORDER BY row_key LIMIT 50000",
+    f"SELECT row_key FROM {REFUSED} WHERE {MATCH} ORDER BY row_key LIMIT 50000",
     f"DELETE FROM {EMBEDDING} WHERE row_key IN ('gone')",
+    f"DELETE FROM {REFUSED} WHERE ({MATCH}) AND row_key IN ('gone')",
+    _follows(AT, 1),
     # One after a model change: every row rebuilt.
     f"DELETE FROM {EMBEDDING} WHERE model <> 'newer'",
     f"DELETE FROM {REFUSED} WHERE ({MATCH}) AND model <> 'newer'",
@@ -123,8 +153,19 @@ COMPANION_TEXT = [
     _made("newer", "'h1'"),
     f"{INTO_EMBEDDING}('k1', {VECTOR}, 'h1', 'newer', {AT})",
     _ended(1, "newer"),
+    # One over a row a change event named, and a new one found by its key.
+    f"DELETE FROM {CHANGED} WHERE ({MATCH}) AND row_key IN ('k1')",
+    f"INSERT INTO {CHANGED} (domain_id, table_name, column_name, row_key, noted) VALUES "
+    "('sales', 'notes', 'body', 'k1', 'b1')",
+    _started(2, "newer")[0],
+    *_hashes("'k''2'"),
+    _made("newer", "'h2'"),
+    f"{INTO_EMBEDDING}('k''2', {VECTOR}, 'h2', 'newer', {AT})",
+    f"DELETE FROM {CHANGED} WHERE ({MATCH}) AND noted IN ('b1')",
+    _ended(2, "newer"),
     f"DROP TABLE IF EXISTS {EMBEDDING}",
     f"DELETE FROM {REFUSED} WHERE {MATCH}",
+    f"DELETE FROM {CHANGED} WHERE {MATCH}",
 ]
 
 
@@ -182,7 +223,10 @@ async def _drive(store: Any) -> None:
         text_embedding.KeyedText("k'2", "x", "h2"),
     ]
     await refresh_rows(store, COMPANION, texts, "m", 2, _embed, now=NOW)
+    await clean_up_rows(store, COMPANION, texts, now=NOW)
     await refresh_rows(store, COMPANION, texts[:1], "newer", 2, _embed, now=NOW)
+    await text_embedding.note_changed(store, COMPANION, ["k1"], noted="b1")
+    await refresh_rows(store, COMPANION, texts, "newer", 2, _embed, now=NOW, full=False)
     await text_embedding.drop(store, COMPANION)
 
 

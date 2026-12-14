@@ -16,7 +16,11 @@ a CA bundle incl. the proxy CA in a TLS-intercepting dev environment.
 
 from __future__ import annotations
 
+import asyncio
+import datetime as dt
 import os
+import uuid
+from decimal import Decimal
 
 import pytest
 
@@ -31,8 +35,15 @@ _HAVE_CREDS = all(os.environ.get(v) for v in _ENV)
 pytestmark.append(pytest.mark.skipif(not _HAVE_CREDS, reason=f"not set: {unset(*_ENV)}"))
 
 from provisa.executor.pool import SourcePool  # noqa: E402
-from tests.bound_statements import authored  # noqa: E402
+from tests.bound_statements import authored, bound  # noqa: E402
 from tests.integration import databricks_uc  # noqa: E402
+from tests.integration.databricks_values import (  # noqa: E402
+    MARKER_STATEMENT,
+    MARKER_VALUE,
+    TYPED,
+    assert_markers_unchanged,
+    assert_same_value,
+)
 from tests.integration.databricks_warehouse import warehouse_running  # noqa: E402
 from tests.integration.live_teardown import run_every, run_name  # noqa: E402
 
@@ -119,6 +130,120 @@ async def test_databricks_named_source_reads_through_source_pool(seeded):
 
     await driver.close()
     assert driver.is_connected is False
+
+
+@pytest.fixture(scope="module")
+def direct():
+    """The source's direct driver, connected as the pool connects it."""
+    from provisa.executor.drivers.registry import create_driver
+
+    driver = create_driver("databricks")
+    driver.configure({"http_path": os.environ["DATABRICKS_HTTP_PATH"]})
+    host, token = os.environ["DATABRICKS_SERVER_HOSTNAME"], os.environ["DATABRICKS_TOKEN"]
+    asyncio.run(driver.connect(host, 443, "workspace", "token", token))
+    try:
+        yield driver
+    finally:
+        asyncio.run(driver.close())
+
+
+_DIRECT_TERMINALS = ["result", "stream"]
+
+
+def _direct_rows(driver, sql: str, values: list, terminal: str) -> list[dict]:
+    """``sql`` (PostgreSQL) written for the direct driver with ``values`` and run on it."""
+    statement = bound(sql, values, style=driver.bind_style, dialect="databricks")
+
+    async def _read() -> list[dict]:
+        if terminal == "result":
+            result = await driver.execute(statement)
+            return [dict(zip(result.column_names, row)) for row in result.rows]
+        stream = await driver.open_stream(statement)
+        rows: list[dict] = []
+        while batch := await stream.fetch(100):
+            rows += [dict(zip(stream.column_names, row)) for row in batch]
+        return rows
+
+    return asyncio.run(_read())
+
+
+@pytest.mark.parametrize("terminal", _DIRECT_TERMINALS)
+def test_databricks_direct_read_keeps_marker_text_inside_strings(direct, terminal):
+    """REQ-913: text that reads as a parameter comes back as written, inside a string of the
+    statement and inside a bound value alike."""
+    (row,) = _direct_rows(direct, MARKER_STATEMENT, [7, MARKER_VALUE], terminal)
+    assert_markers_unchanged(row)
+
+
+@pytest.mark.parametrize("terminal", _DIRECT_TERMINALS)
+@pytest.mark.parametrize("kind", list(TYPED))
+def test_databricks_direct_read_binds_a_value_of_each_kind(direct, kind, terminal):
+    """REQ-913: a null, a list (empty, of texts, of a thousand numbers), a date, a decimal and a
+    timestamp with a zone are read back as the value sent."""
+    (row,) = _direct_rows(direct, "SELECT $1 AS v", [TYPED[kind]], terminal)
+    assert_same_value(row["v"], TYPED[kind])
+
+
+def test_databricks_direct_read_binds_values_over_a_table(direct, seeded):
+    """REQ-913: two values, one value used in the filter, the select list and the grouping, and a
+    list, over a Delta table."""
+    table = seeded.replace("`", '"')
+    two = f"SELECT id, name FROM {table} WHERE name <> $2 AND id > $1"
+    repeated = (
+        f"SELECT name || $1 AS k, count(*) AS n FROM {table} WHERE name <> $1 AND id < 3 "
+        "GROUP BY name || $1"
+    )
+    listed = f"SELECT id FROM {table} WHERE id < $2 AND name = ANY($1)"
+    many = [f"it's {n}" for n in range(1000)]
+    for terminal in _DIRECT_TERMINALS:
+        assert _direct_rows(direct, two, [1, "c"], terminal) == [{"id": 2, "name": "b"}]
+        assert _direct_rows(direct, repeated, ["a"], terminal) == [{"k": "ba", "n": 1}]
+        assert _direct_rows(direct, listed, [["a", "c"], 3], terminal) == [{"id": 1}]
+        assert _direct_rows(direct, listed, [[*many, "b"], 3], terminal) == [{"id": 2}]
+        assert _direct_rows(direct, listed, [[], 3], terminal) == []
+
+
+#: Every kind of Python value a query can bind, beside :data:`TYPED`.
+_OTHER_KINDS = {
+    "text": "it's",
+    "empty text": "",
+    "true": True,
+    "whole number": -5,
+    "big whole number": 2**40,
+    "float": 2.5,
+    "small decimal": Decimal("0.05"),
+    "zoneless timestamp": dt.datetime(2026, 1, 2, 3, 4, 5, 600),
+    "list with a null": ["a", None],
+    "list of numbers": [1, 2**40],
+    "map": {"k": "it's"},
+    "bytes": b"\x00\xff",
+    "time": dt.time(3, 4, 5),
+    "uuid": uuid.UUID(int=7),
+}
+
+
+@pytest.mark.parametrize("kind", [*TYPED, *_OTHER_KINDS])
+def test_the_connector_takes_a_value_by_position_as_it_does_by_name(direct, kind):
+    """REQ-913: Databricks is bound by position; the connector and the warehouse do with a value
+    sent so exactly what they do with the same value sent by name."""
+    value = {**TYPED, **_OTHER_KINDS}[kind]
+
+    def _answer(conn, sql: str, parameters) -> object:
+        cur = conn.cursor()
+        try:
+            cur.execute(sql, parameters)
+            table = cur.fetchall_arrow()
+        except Exception as refusal:  # noqa: BLE001 -- the refusal is the answer compared
+            return type(refusal)
+        finally:
+            cur.close()
+        return str(table.schema.field(0).type), table.column(0).to_pylist()
+
+    with direct._pool.connection(is_broken=direct._is_broken) as conn:
+        by_position = _answer(conn, "SELECT ? AS v", [value])
+        by_name = _answer(conn, "SELECT :v AS v", {"v": value})
+    print(f"{kind}: by position {by_position}; by name {by_name}")
+    assert by_position == by_name
 
 
 if __name__ == "__main__":

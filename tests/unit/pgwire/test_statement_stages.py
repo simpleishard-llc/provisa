@@ -27,6 +27,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import sqlglot
 
+from provisa.api.role_surface import RoleSurface
 from provisa.executor.result import QueryResult as EngineResult
 from provisa.mv.time_travel import Travel
 from tests.unit.pgwire.result_rows import rows_of
@@ -54,6 +55,7 @@ def _governed(stamp: str, generation=("boot", 3)):
         settings_read=frozenset(),
         stages_columns=False,
         schema_generation=generation,
+        surface=RoleSurface(),
         stamp=stamp,
         travel=Travel(),
     )

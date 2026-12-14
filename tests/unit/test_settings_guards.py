@@ -27,6 +27,7 @@ import pytest
 from provisa.api.admin import settings_catalog_router as catalog
 from provisa.api.errors import ApiError
 from provisa.core import deployment_settings, settings_registry
+from tests.role_state import RoleState
 
 PLATFORM_ADMIN = {"platform_settings", "cross_org"}
 
@@ -48,9 +49,7 @@ def save(tmp_path, monkeypatch, control_plane):
     db = control_plane.platform
     monkeypatch.setattr(deployment_settings, "_held", None)
     monkeypatch.setattr(deployment_settings, "_db", db)
-    monkeypatch.setattr(
-        "provisa.api.app.state", types.SimpleNamespace(admin_db=db, roles={}), raising=False
-    )
+    monkeypatch.setattr("provisa.api.app.state", RoleState(admin_db=db, roles={}), raising=False)
     monkeypatch.setattr(capmod, "_resolved_capabilities", lambda identity, state: PLATFORM_ADMIN)
 
     async def _save(**values):

@@ -95,6 +95,11 @@ def test_work_on_a_timer_is_background_whatever_it_runs() -> None:
     assert np.verdict(np.SETTLING.step) is not None
 
 
+def test_the_tracer_py_spy_names_by_its_package_alone_is_background() -> None:
+    step = np.python_step("ProxyTracer.start_as_current_span (trace/__init__.py:440)")
+    assert step is not None and step.step == np.BACKGROUND
+
+
 def test_a_stored_breakdown_is_read_by_the_tables_of_today() -> None:
     known = np.python_step("f (provisa/auth/middleware.py:9)")
     assert known is not None

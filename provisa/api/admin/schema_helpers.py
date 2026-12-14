@@ -20,7 +20,7 @@ from __future__ import annotations
 
 
 import logging
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from provisa.llm.client import Completion, ProvisaLLMClient
 
 from provisa.api_source.openapi_endpoint import normalize_op_id
+from provisa.core.ir_types import measured_type
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.api.admin.types import (
     ComputedColumnType,
@@ -456,6 +457,7 @@ async def _fetch_table_with_columns(
             or apply_gql_name(r["column_name"], row.get("gql_naming_convention")),
             description=r.get("description"),
             data_type=r.get("data_type"),
+            measured_type=measured_type(r.get("data_type"), r.get("native_type")),  # REQ-826
             subtype=r.get("subtype"),  # REQ-2171
             native_filter_type=r.get("native_filter_type"),
             native_filter_required=native_filter_required(
@@ -708,17 +710,24 @@ async def _domain_table_conflict(  # REQ-432
 
 
 def table_domain_refusal(
-    domain_id: str | None, table_name: str, alias: str | None = None
+    domain_id: str | None, table_name: str, alias: str | None = None, columns: Iterable[Any] = ()
 ) -> "MutationResult | None":
     """REQ-1531/REQ-433: a table registration names its domain, refused by name when it does not
     (the table repository refuses it again at the write: every path). REQ-1929: a table named
-    ``commands`` is refused by name too."""
+    ``commands`` is refused by name too, and so is a table, or one of its ``columns``,
+    named as Provisa's own (REQ-266)."""
     from provisa.core import domain_policy
 
     try:
         domain_policy.table_domain_id(domain_id, table_name)
         domain_policy.require_table_name(table_name, alias)
-    except (domain_policy.TableDomainRequired, domain_policy.ReservedTableName) as refused:
+        for column in columns:
+            domain_policy.refuse_reserved_column(column.name, column.alias)
+    except (
+        domain_policy.TableDomainRequired,
+        domain_policy.ReservedTableName,
+        domain_policy.ReservedPrefixName,
+    ) as refused:
         return MutationResult(
             success=False, message=str(refused), code=refused.code, params={"table": refused.table}
         )

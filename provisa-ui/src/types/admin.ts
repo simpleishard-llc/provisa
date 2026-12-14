@@ -50,6 +50,7 @@ export interface Source {
   dialect: string | null;
   isSystem: boolean; // a source Provisa runs for itself: not offered by Register table
   withdrawn: boolean; // REQ-1921: out of production until put back
+  indexesUnread: string | null; // REQ-2404: why its tables' indexes could not be read; null = they were
   setupOutcomes: SourceSetupOutcomes; // REQ-2262: the setup stepper's record
   cacheEnabled: boolean;
   cacheTtl: number | null;
@@ -376,6 +377,10 @@ export interface TableColumn {
   computedGqlAlias: string;
   description: string | null;
   dataType: string | null;
+  /** REQ-826: dataType while its size was measured from the data and not declared; else null. */
+  measuredType?: string | null;
+  /** REQ-826: in a form, the measured size is declared as it stands when it is saved. */
+  declareSize?: boolean;
   /** REQ-2171: the subtype the column was registered as; dataType is its base. */
   subtype?: string | null;
   nativeFilterType: string | null;
@@ -417,6 +422,8 @@ export interface TableColumn {
   // the column and those of them the person removed; a registered column's are its assignments.
   suppliedTags?: string[];
   declinedTags?: string[];
+  // REQ-2282 (amended 2026-12-12): of a table not yet registered, the text tags stated for it.
+  tags?: string[];
 }
 
 // REQ-1360: metadata-only Kimball measure annotation for a table's implicit_measures.
@@ -678,6 +685,7 @@ export const LISTED_COLUMN_FIELDS = [
   "computedSqlAlias",
   "description",
   "dataType",
+  "subtype", // REQ-826: money is stored as a numeric and declares its size
   "nativeFilterType",
   "nativeFilterRequired",
   "requiredBySteward",

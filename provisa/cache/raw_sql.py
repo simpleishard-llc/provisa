@@ -21,7 +21,8 @@ zstd-compressed once the result is large, ``_COMPRESS_FROM``) of one of two expl
   Python rows); a miss whose terminal drained Python rows (a DIRECT stream, Flight's Cypher
   terminal) keeps them as the Arrow ``ir_arrow.row_batch`` holds them, which reads back the values
   it was given. The engine's declared ``column_types`` travel in the schema metadata. A hit is an
-  ``ArrowResult`` over the stored batches: pgwire and gRPC hand them to their Arrow encoders and
+  ``ArrowResult`` over the stored batches (a row result where the Arrow holds dates or times as
+  text): pgwire and gRPC hand them to their Arrow encoders and
   Flight SQL streams them, with no value converted;
 * ``pg_datarows`` — pgwire's Postgres passthrough (REQ-1863): the source's raw, wire-framed
   DataRow messages (one binary column) with the column names/types it advertised and the client's
@@ -49,13 +50,14 @@ from __future__ import annotations
 
 import functools
 import json
-from collections.abc import Callable, Coroutine, Iterable, Iterator
-from dataclasses import dataclass
+from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
 import pyarrow as pa
 
+from provisa.core.ir_arrow import HeldTemporal
 from provisa.executor.result import (
     ArrowResult,
     ArrowStreamResult,
@@ -82,7 +84,10 @@ _FORMATS = b"provisa.cache.wire_formats"
 # Rows-origin only: the columns that held a Decimal, which Flight reads as it reads a live row
 # stream's (runtime_support.arrow_array_for_rows) whatever form row_batch kept them in.
 _DECIMALS = b"provisa.cache.decimal_columns"
-_OURS = frozenset({_KIND, _ORIGIN, _TYPES, _NAMES, _FORMATS, _DECIMALS})
+# Rows-origin only: the columns of dates, times or timestamps ``row_batch`` kept as text (one of
+# them past Python's calendar, times at differing offsets), with what reads each back.
+_TEMPORALS = b"provisa.cache.temporal_columns"
+_OURS = frozenset({_KIND, _ORIGIN, _TYPES, _NAMES, _FORMATS, _DECIMALS, _TEMPORALS})
 
 _DATAROW = "datarow"
 _IPC_OPTIONS = pa.ipc.IpcWriteOptions(compression="zstd")
@@ -107,6 +112,7 @@ class CacheEntry:
     column_names: list[str] | None = None
     wire_formats: list[int] | None = None
     decimal_columns: frozenset[int] = frozenset()
+    temporal_columns: Mapping[int, HeldTemporal] = field(default_factory=dict)
 
 
 def _encode(schema: pa.Schema, batches: Iterable[pa.RecordBatch], meta: dict[bytes, Any]) -> bytes:
@@ -130,6 +136,7 @@ def encode_arrow_entry(
     *,
     origin: str = ORIGIN_ARROW,
     decimal_columns: Iterable[int] = (),
+    temporal_columns: Mapping[int, HeldTemporal] | None = None,
 ) -> bytes:
     """An ``arrow`` entry: ``batches`` as they are, in one Arrow IPC stream."""
     return _encode(
@@ -140,6 +147,7 @@ def encode_arrow_entry(
             _ORIGIN: origin,
             _TYPES: column_types,
             _DECIMALS: sorted(decimal_columns),
+            _TEMPORALS: [[i, h.kind, h.zone] for i, h in (temporal_columns or {}).items()],
         },
     )
 
@@ -149,14 +157,24 @@ def encode_rows_entry(
 ) -> bytes:
     """An ``arrow`` entry of a miss that drained Python rows: the rows as ``ir_arrow.row_batch``
     holds them (each column's values read back as they were given)."""
-    from provisa.core.ir_arrow import row_batch
+    from provisa.core.ir_arrow import held_temporal, row_batch
 
     batch = row_batch(rows, column_names, column_types)
     decimals = [
         i for i in range(len(column_names)) if any(isinstance(row[i], Decimal) for row in rows)
     ]
+    temporals = {
+        i: held
+        for i, column in enumerate(batch.columns)
+        if (held := held_temporal(column, [row[i] for row in rows])) is not None
+    }
     return encode_arrow_entry(
-        batch.schema, [batch], column_types, origin=ORIGIN_ROWS, decimal_columns=decimals
+        batch.schema,
+        [batch],
+        column_types,
+        origin=ORIGIN_ROWS,
+        decimal_columns=decimals,
+        temporal_columns=temporals,
     )
 
 
@@ -198,6 +216,7 @@ def decode_entry(data: bytes) -> CacheEntry:
         column_names=tag.get(_NAMES),
         wire_formats=tag.get(_FORMATS),
         decimal_columns=frozenset(tag.get(_DECIMALS, ())),
+        temporal_columns={i: HeldTemporal(kind, zone) for i, kind, zone in tag.get(_TEMPORALS, ())},
     )
 
 
@@ -234,15 +253,23 @@ def _decoded_only(kind: str) -> ValueError:
     return ValueError(f"raw-SQL response-cache entry has unknown kind {kind!r}")
 
 
-def entry_as_result(entry: CacheEntry) -> ArrowResult:
+def entry_as_result(entry: CacheEntry) -> QueryResult:
     """An ``arrow`` entry as the result a live execution returns: Arrow, its stored batches handed
-    to an Arrow encoder as they are (REQ-2194); rows are built only for a consumer of rows."""
+    to an Arrow encoder as they are (REQ-2194); rows are built only for a consumer of rows. An
+    entry holding dates or times as text is the row result its miss was: an encoder of its Arrow
+    would write the text, not the value's JSON form (REQ-1908)."""
     if entry.kind != KIND_ARROW:
         raise _decoded_only(entry.kind)
     from provisa.federation.runtime_support import arrow_type_name
 
     table = entry.table
     held_text = [i for i in entry.decimal_columns if pa.types.is_string(table.schema.field(i).type)]
+    if entry.temporal_columns:
+        return QueryResult(
+            rows=_table_rows(table, held_text, entry.temporal_columns),
+            column_names=list(table.column_names),
+            column_types=entry.column_types,
+        )
     return ArrowResult(
         table,
         entry.column_types
@@ -322,17 +349,24 @@ def _flight_column(
     return column
 
 
-def _table_rows(table: Any, decimal_text: Iterable[int] = ()) -> list[tuple]:
+def _table_rows(
+    table: Any,
+    decimal_text: Iterable[int] = (),
+    temporal_text: Mapping[int, HeldTemporal] | None = None,
+) -> list[tuple]:
     """An Arrow entry's rows, each column's values as a live Arrow read gives them
     (ir_arrow.column_values, as stream_rows_from_arrow reads them): an interval as the IR
     interval, an infinite date or timestamp as the IR infinity -- so a hit answers as the miss
     did. ``decimal_text`` names the columns of a rows entry whose Decimals ``row_batch`` kept as
-    numeric_out's text (mixed scales, NaN, the infinities): each is the Decimal it was."""
+    numeric_out's text (mixed scales, NaN, the infinities): each is the Decimal it was;
+    ``temporal_text`` those whose dates or times it kept as text, each the value it was."""
     from provisa.core.ir_arrow import column_values
 
     cols = [column_values(col) for col in table.columns]
     for i in decimal_text:
         cols[i] = [None if v is None else Decimal(v) for v in cols[i]]
+    for i, held in (temporal_text or {}).items():
+        cols[i] = [held.value(v) for v in cols[i]]
     return list(zip(*cols, strict=True)) if cols else []
 
 

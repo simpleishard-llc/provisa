@@ -865,10 +865,7 @@ s = socket.socket()
 s.bind(("127.0.0.1", 0))
 print(s.getsockname()[1])
 ')"
-    "$SCRIPT_DIR/.venv/bin/python" -c '
-import sys, fakeredis
-fakeredis.TcpFakeServer(("127.0.0.1", int(sys.argv[1])), server_type="redis").serve_forever()
-' "$_DEMO_REDIS_PORT" >>"$LOG_DIR/demo-redis.log" 2>&1 &
+    "$SCRIPT_DIR/.venv/bin/python" -m provisa.core.fake_redis_server "$_DEMO_REDIS_PORT" >>"$LOG_DIR/demo-redis.log" 2>&1 &
     DEMO_REDIS_PID=$!
     export PROVISA_SHARED_REDIS_URL="redis://127.0.0.1:$_DEMO_REDIS_PORT/0"
     # REQ-2068: each region keeps its replicas, views, build state and record in a captive

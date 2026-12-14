@@ -382,6 +382,18 @@ class CallSubquery:
 class OrderItem:
     expression: CypherExpr
     direction: str = "ASC"
+    #: Where a null sorts, when the statement's language puts it elsewhere than Cypher does.
+    nulls_first: bool | None = None
+
+    @property
+    def descending(self) -> bool:
+        return self.direction == "DESC"
+
+    @property
+    def null_leads(self) -> bool:
+        """Whether a null sorts before every value. Cypher orders null as the largest value: last
+        ascending, first descending."""
+        return self.descending if self.nulls_first is None else self.nulls_first
 
 
 @dataclass

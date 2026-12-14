@@ -319,7 +319,7 @@ def viewed(monkeypatch, bind_org):
     real = view_read.answered_views
 
     def stale(tree, view_map, st, **how):
-        st.mv_registry.get("view-order_totals").status = None
+        st.mv_registry.get("view-views.order_totals").status = None
         return real(tree, view_map, st, **how)
 
     monkeypatch.setattr(view_read, "answered_views", stale)

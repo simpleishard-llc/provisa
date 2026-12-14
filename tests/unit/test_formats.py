@@ -26,7 +26,10 @@ from provisa.executor.formats.arrow import rows_to_arrow_ipc, rows_to_arrow_tabl
 def _cols():
     return [
         ColumnRef(alias=None, column="id", field_name="id", nested_in=None),
-        ColumnRef(alias=None, column="amount", field_name="amount", nested_in=None),
+        # Exact decimals on (REQ-2171).
+        ColumnRef(
+            alias=None, column="amount", field_name="amount", nested_in=None, exact_decimals=True
+        ),
         ColumnRef(alias=None, column="name", field_name="name", nested_in=None),
     ]
 

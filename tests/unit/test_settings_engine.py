@@ -26,6 +26,7 @@ import yaml
 import provisa.api.app  # noqa: F401 - imported before any test narrows process state
 from provisa.api.errors import ApiError
 from provisa.core import deployment_settings, settings_registry
+from tests.role_state import RoleState
 
 ENGINE_KEYS = (
     "jvm_heap_gb",
@@ -52,7 +53,7 @@ def deployment(tmp_path, monkeypatch, control_plane):
     monkeypatch.setattr(deployment_settings, "_held", None)
     monkeypatch.setattr(deployment_settings, "_db", db)
     regenerated: list[str] = []
-    state = types.SimpleNamespace(
+    state = RoleState(
         admin_db=db,
         roles={},
         federation_engine=types.SimpleNamespace(write_config=regenerated.append),

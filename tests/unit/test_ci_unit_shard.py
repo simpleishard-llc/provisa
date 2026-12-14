@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import yaml
@@ -186,13 +188,19 @@ def test_the_unit_workflow_shards_checks_and_keeps_its_verdicts_name():
     assert jobs["unit"]["needs"] == ["shard", "check"] and jobs["unit"]["if"] == "always()"
 
 
-def test_the_shards_split_by_the_times_of_mains_last_green_run():
+def test_the_shards_split_by_the_times_of_the_newest_green_run():
     workflow = yaml.safe_load((WORKFLOWS / "unit-tests.yml").read_text())
     jobs = workflow["jobs"]
     assert workflow["permissions"] == {"contents": "read", "actions": "read"}
-    plan = jobs["plan"]["steps"][1]["run"]
-    assert "--workflow unit-tests.yml --branch main --status success --limit 1" in plan
-    assert "--pattern 'unit-junit-*'" in plan and "unit_shard.py timings unit-seconds.json" in plan
+    assert jobs["plan"]["steps"][1]["run"] == "scripts/ci/unit_seconds.sh unit-seconds.json"
+    # Every workflow that splits tests/unit takes the times the same way.
+    for name, job in (
+        ("nightly-main.yml", "coverage-map-plan"),
+        ("nixos.yml", "unit-plan"),
+        ("compiled-build.yml", "plan"),
+    ):
+        runs = [s.get("run") for s in _jobs(name)[job]["steps"]]
+        assert "scripts/ci/unit_seconds.sh unit-seconds.json" in runs, name
     assert jobs["shard"]["needs"] == "plan"
     steps = jobs["shard"]["steps"]
     names = [s.get("name") or s.get("uses") for s in steps]
@@ -202,6 +210,80 @@ def test_the_shards_split_by_the_times_of_mains_last_green_run():
     )
     # No times are kept in the repo for branches to edit.
     assert not (REPO / "scripts" / "ci" / "unit_file_seconds.json").exists()
+
+
+_GH = """#!/usr/bin/env bash
+# gh over a fixed list of runs, newest first: `run list` filters by --branch and --limit and answers
+# its -q query; `run download` writes the named run's junit.
+set -euo pipefail
+echo "$*" >> "$GH_CALLS"
+if [ "$1 $2" = "run download" ]; then
+  run=$3
+  while [ "$1" != --dir ]; do shift; done
+  mkdir -p "$2/unit-junit-1"
+  echo "<testsuite><testcase classname='tests.unit.test_ci_unit_shard' name='a' time='$run'/></testsuite>" \
+    > "$2/unit-junit-1/unit-junit.xml"
+  exit 0
+fi
+branch="" limit=20 query=.
+while [ $# -gt 0 ]; do
+  case "$1" in --branch) branch=$2 ;; --limit) limit=$2 ;; -q) query=$2 ;; esac
+  shift
+done
+jq --arg b "$branch" --argjson n "$limit" \
+  '[.[] | select($b == "" or .headBranch == $b)][:$n]' "$GH_RUNS" | jq -r "$query"
+"""
+
+
+def _unit_seconds(tmp_path: Path, runs: list[tuple[int, str, str]]):
+    """unit_seconds.sh over ``runs`` (id, event, branch), newest first, and the file it writes."""
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(_GH)
+    gh.chmod(0o755)
+    listed = [dict(zip(("databaseId", "event", "headBranch"), run)) for run in runs]
+    (tmp_path / "runs.json").write_text(json.dumps(listed))
+    out = tmp_path / "seconds.json"
+    env = {
+        **os.environ,
+        "PATH": f"{gh.parent}{os.pathsep}{os.environ['PATH']}",
+        "GITHUB_REPOSITORY": "o/r",
+        "GH_RUNS": str(tmp_path / "runs.json"),
+        "GH_CALLS": str(tmp_path / "calls.txt"),
+    }
+    done = subprocess.run(
+        [str(REPO / "scripts" / "ci" / "unit_seconds.sh"), str(out)],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    return done, out
+
+
+def test_the_times_are_the_newest_green_runs_and_not_mains_older_one(tmp_path):
+    """Pushes to main cancel one another: main's last green run was over six hours old, 36 test
+    files were not in it, and the shard dealt a 218-second one as a mean file took 21:52 (run
+    49197486083)."""
+    done, out = _unit_seconds(
+        tmp_path,
+        [
+            (50, "pull_request", "fork"),
+            (40, "workflow_dispatch", "release/v0.1.0-alpha.518"),
+            (30, "workflow_dispatch", "fix/landing"),
+            (20, "push", "main"),
+        ],
+    )
+    assert done.returncode == 0, done.stderr
+    assert "times from run 30" in done.stdout
+    assert json.loads(out.read_text()) == {"tests/unit/test_ci_unit_shard.py": 30.0}
+
+
+def test_no_green_run_to_take_the_times_from_fails_by_name(tmp_path):
+    done, out = _unit_seconds(tmp_path, [(40, "workflow_dispatch", "release/v0.1.0-alpha.518")])
+    assert done.returncode == 1
+    assert "::error::no successful Unit Tests run" in done.stdout
+    assert not out.exists()
 
 
 def test_a_shard_fails_on_its_budget_well_before_the_jobs_limit():

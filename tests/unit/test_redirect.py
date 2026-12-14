@@ -13,6 +13,8 @@
 import json
 from decimal import Decimal
 
+import pytest
+
 from provisa.compiler.sql_gen import ColumnRef
 from provisa.executor.redirect import RedirectConfig, _serialize_for_redirect, should_redirect
 from provisa.executor.result import QueryResult
@@ -80,6 +82,7 @@ class TestRedirectConfig:
         assert config.ttl == 3600
 
 
+@pytest.mark.usefixtures("exact_decimals")
 class TestRedirectNumericExact:
     """REQ-1961: a sized numeric leaves redirect JSON/NDJSON exactly, never as float.
 

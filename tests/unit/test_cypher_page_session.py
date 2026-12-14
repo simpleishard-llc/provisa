@@ -404,7 +404,14 @@ async def test_a_plan_kept_before_a_clear_is_not_served_to_the_session_after_it(
 
     async def read_plan():
         async with graph_session.session_for(state, "ada", ["analyst"], writes=False):
-            slot = PlanSlot(plans, "sql", "analyst", sql, temp_tables.slot_key())
+            slot = PlanSlot(
+                plans,
+                "sql",
+                "analyst",
+                sql,
+                temp_tables.slot_key(),
+                held=(plans.surfaces["analyst"],),
+            )
             assert temp_tables.slot_key(), "the session holds tables, so its plans are keyed"
             return slot.cached(), slot
 

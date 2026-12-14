@@ -23,12 +23,18 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import sqlglot
 import sqlglot.expressions as exp
 
+from provisa.core.canonical_mail import key_columns
+from provisa.federation import jira
+from provisa.federation.servicenow import RECORD_KEY
 from provisa.transpiler.catalog_read import catalog_read
+
+if TYPE_CHECKING:
+    from provisa.core.models import Table
 
 
 @dataclass(frozen=True)
@@ -62,6 +68,41 @@ class DeclaredKeys:
     def alternate_columns(self) -> frozenset[str]:
         """The columns that are a unique key on their own: each one identifies a row."""
         return frozenset(key.columns[0] for key in self.unique if len(key.columns) == 1)
+
+
+#: The source types whose mail tables are the canonical ones.
+MAIL_SOURCES = frozenset({"google_workspace", "microsoft_365"})
+
+#: The field every Salesforce object has and is keyed by, in lower case.
+SALESFORCE_ID = "id"
+
+
+def _salesforce_key(table: "Table") -> DeclaredKeys:
+    """A Salesforce object's key: its ``Id``, as its reader spells it (the pgwire server ``Id``,
+    Trino ``id``). None where ``table`` states a key, which stays the only one, or is registered
+    without its ``Id``."""
+    if any(c.is_primary_key for c in table.columns):
+        return DeclaredKeys()
+    return DeclaredKeys(
+        primary_key=tuple(c.name for c in table.columns if c.name.lower() == SALESFORCE_ID)
+    )
+
+
+def canonical_keys(source_type: str | None, table: "Table") -> DeclaredKeys | None:
+    """The keys of a table whose source type settles them: a canonical mail table's, as its columns
+    are (REQ-1923), the key column every Jira form has (REQ-2069), the record key every ServiceNow
+    table has (REQ-1954), and the ``Id`` every Salesforce object has (REQ-1946). None for a table
+    of any other source type. However the table is registered (admin, a configuration) its rows are
+    told apart by this key, which search by meaning (REQ-2282) needs."""
+    if source_type in MAIL_SOURCES:
+        return DeclaredKeys(primary_key=key_columns(table.table_name))
+    if source_type == "jira":
+        return DeclaredKeys(primary_key=jira.PRIMARY_KEY)
+    if source_type == "servicenow":
+        return DeclaredKeys(primary_key=(RECORD_KEY,))
+    if source_type == "salesforce":
+        return _salesforce_key(table)
+    return None
 
 
 Reader = Callable[[Any, str, str, str], Awaitable[DeclaredKeys]]

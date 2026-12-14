@@ -39,6 +39,7 @@ from provisa.compiler.rls import rule_text
 from provisa.core.models import queried_name
 
 from provisa.api.errors import ApiError
+from provisa.api.governed_model import model_in_force
 
 _JSON_TO_IR = {
     "integer": "integer",
@@ -151,8 +152,9 @@ def _governance_context(
     name = action["name"]
     tid = synthetic_table_id(name)
     rel = relation_name(name)
-    role = state.roles.get(role_id) or {}
-    chains = getattr(state, "role_chains", None) or {}
+    model = model_in_force(state)
+    role = model.roles.get(role_id) or {}
+    chains = getattr(model, "role_chains", None) or {}
     enforcement = ActionEnforcement(role_used=role_id)
 
     gov = GovernanceContext()
@@ -170,7 +172,7 @@ def _governance_context(
     # is folded down the role chains; the stricter result holds.
     from provisa.security.column_rules import govern_column
 
-    ruled = state.ruled_columns
+    ruled = model.ruled_columns
     domain_id = action["domain_id"]
     reaches = reaches_domain(role["domain_access"], domain_id)
     visible: set[str] = set()
@@ -192,7 +194,7 @@ def _governance_context(
     gov.visible_columns[tid] = frozenset(visible)
 
     # REQ-2059: each column through the first entry of its mask list the reader's chain holds.
-    reader = reader_chain(state, role_id)
+    reader = reader_chain(model, role_id)
     for c in cols:
         dtype = c.get("type") or "varchar"
         rule = resolve(masks[c["name"]], reader, dtype)
@@ -202,7 +204,7 @@ def _governance_context(
         gov.masking_rules[(tid, c["name"])] = (rule, dtype)
         enforcement.masking_applied.append(f"{c['name']} -> {rule.mask_type.value}")
 
-    rls = state.rls_contexts.get(role_id)
+    rls = model.rls_contexts.get(role_id)
     if rls is not None:
         expr = rls.action_rules.get(name)
         if expr is None and action.get("domain_id"):

@@ -423,9 +423,9 @@ fn as_datetime(p: &P) -> Res<Dt> {
     Ok(match p {
         P::Dt(dt) => *dt,
         P::InfDt(s, a) => text::inf_dt(*s, *a),
-        P::Date(d) => Dt { local_us: *d as i64 * 86_400_000_000, offset: None, tz: Tz::Naive },
+        P::Date(d) => Dt { local_us: *d as i128 * 86_400_000_000, offset: None, tz: Tz::Naive },
         P::InfDate(s) => {
-            let d = if *s > 0 { 2_932_896 } else { -719_162 };
+            let d: i128 = if *s > 0 { 2_932_896 } else { -719_162 };
             Dt { local_us: d * 86_400_000_000, offset: None, tz: Tz::Naive }
         }
         P::Str(s) => fromisoformat(s)?,
@@ -478,11 +478,11 @@ pub fn edm_value(p: &P, edm: Edm) -> Res<P<'static>> {
         Edm::Boolean => P::Bool(boolean(p)?),
         Edm::Date => {
             let days = match p {
-                P::Date(d) => *d as i64,
-                P::Dt(dt) => dt.local_us.div_euclid(86_400_000_000),
+                P::Date(d) => *d,
+                P::Dt(dt) => text::split_days(dt.local_us).0,
                 P::InfDate(s) | P::InfDt(s, _) => return Ok(P::owned_str(if *s > 0 { "infinity".into() } else { "-infinity".into() })),
                 // Engine text: a date, or a timestamp's date.
-                P::Str(s) => fromisoformat(s)?.local_us.div_euclid(86_400_000_000),
+                P::Str(s) => text::split_days(fromisoformat(s)?.local_us).0,
                 other => return type_error("is no Edm.Date", other),
             };
             let mut t = Vec::new();
@@ -541,7 +541,7 @@ pub fn edm_value(p: &P, edm: Edm) -> Res<P<'static>> {
         Edm::TimeOfDay => {
             let us = match p {
                 P::Time(us) => *us,
-                P::Dt(dt) => dt.local_us.rem_euclid(86_400_000_000),
+                P::Dt(dt) => text::split_days(dt.local_us).1,
                 // Engine text: a time of day.
                 P::Str(s) => match iso_time(s) {
                     Some((us, n)) if n == s.len() => us,
@@ -570,7 +570,7 @@ pub fn write_edm(out: &mut Vec<u8>, p: &P, edm: Edm, depth: usize) -> Res<()> {
         (P::Bool(b), Edm::Boolean) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
         (P::Date(d), Edm::Date) => {
             out.push(b'"');
-            text::date_iso(out, *d as i64);
+            text::date_iso(out, *d);
             out.push(b'"');
         }
         (P::Dt(dt), Edm::DateTimeOffset) if dt.offset.is_some() => {
@@ -594,11 +594,12 @@ pub fn write_edm(out: &mut Vec<u8>, p: &P, edm: Edm, depth: usize) -> Res<()> {
     Ok(())
 }
 
-/// `orjson.dumps(v, default=str)`: orjson's own types natively, `str()` of the rest; an int past
+/// The JSON text an Edm.String holds of a list or an object, its dates and times in OData's forms
+/// (`isoformat`, an astronomical year): `orjson.dumps(v, default=str)`: orjson's own types natively, `str()` of the rest; an int past
 /// 64 bits, a lone surrogate or nesting past orjson's limit raise.
 fn orjson_default_str(out: &mut Vec<u8>, p: &P, depth: usize) -> Res<()> {
     match p {
-        P::None | P::Bool(_) | P::Float(_) | P::Float4(_) | P::Date(_) | P::Time(_) | P::Uuid(_) => pywrite::write(out, p, depth)?,
+        P::None | P::Bool(_) | P::Float(_) | P::Float4(_) | P::Uuid(_) | P::InfDate(_) | P::InfDt(..) => pywrite::write(out, p, depth)?,
         P::Int(i) => {
             if *i < i64::MIN as i128 || *i > u64::MAX as i128 {
                 return err("JSONEncodeError: Integer exceeds 64-bit range");
@@ -606,7 +607,16 @@ fn orjson_default_str(out: &mut Vec<u8>, p: &P, depth: usize) -> Res<()> {
             pywrite::write(out, p, depth)?
         }
         P::BigInt(_) => return err("JSONEncodeError: Integer exceeds 64-bit range"),
-        P::Dt(_) => pywrite::write(out, p, depth)?,
+        P::Date(_) | P::Dt(_) | P::Time(_) => {
+            out.push(b'"');
+            match p {
+                P::Date(d) => text::date_iso(out, *d),
+                P::Dt(dt) => text::dt_iso(out, dt, b'T', false),
+                P::Time(us) => text::time_iso(out, *us, false),
+                _ => unreachable!(),
+            }
+            out.push(b'"');
+        }
         P::Str(s) => {
             if json::has_surrogate(s) {
                 return err("JSONEncodeError: str is not valid UTF-8: surrogates not allowed");
@@ -783,7 +793,7 @@ pub fn fromisoformat(s: &[u8]) -> Res<Dt> {
     let bad = || Error::Value(format!("Invalid isoformat string: {:?}", String::from_utf8_lossy(s)));
     let (days, dlen) = iso_date(s).ok_or_else(bad)?;
     if dlen == s.len() {
-        return Ok(Dt { local_us: days * 86_400_000_000, offset: None, tz: Tz::Naive });
+        return Ok(Dt { local_us: days as i128 * 86_400_000_000, offset: None, tz: Tz::Naive });
     }
     // any one character separates the date from the time
     let (_, sep) = text::wtf8_char(&s[dlen..]);
@@ -809,7 +819,7 @@ pub fn fromisoformat(s: &[u8]) -> Res<Dt> {
             Some(sign * (v / 1_000_000) as i32)
         }
     };
-    Ok(Dt { local_us: days * 86_400_000_000 + us, offset, tz: offset.map_or(Tz::Naive, Tz::Py) })
+    Ok(Dt { local_us: days as i128 * 86_400_000_000 + us as i128, offset, tz: offset.map_or(Tz::Naive, Tz::Py) })
 }
 
 // ---------------------------------------------------------------- entities

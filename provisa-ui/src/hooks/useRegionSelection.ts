@@ -12,9 +12,10 @@
 // per-viewer convenience, so every storage access is wrapped — a private window or blocked site data
 // must never break the admin, it just does not remember the selection.
 
-import { useCallback, useState } from "react";
-import { coerceSelection, type RegionSelection } from "./regionFilter";
+import { useCallback, useContext, useState } from "react";
+import { coerceSelection, REGION_ALL, type RegionSelection } from "./regionFilter";
 import { getStored, setStored } from "../lib/browserStorage";
+import { TourRunningContext } from "../tour/tourRunning";
 
 const KEY = "provisa.admin.regionFilter";
 
@@ -41,6 +42,9 @@ function writeStored(value: string): void {
  * the effective selection is coerced on every render: a stored region that still exists is kept, and
  * anything else (nothing stored yet, or a region since removed) falls back to the connected-region
  * default once that is known.
+ *
+ * REQ-2010: while a tour runs the lists show every region, since a step may show an item the
+ * viewer's selection hides. Nothing is stored for it, so their own choice is back when it ends.
  */
 export function useRegionSelection(
   regions: readonly string[],
@@ -48,7 +52,8 @@ export function useRegionSelection(
 ): [RegionSelection, (selection: RegionSelection) => void] {
   // The viewer's explicit/stored choice; null until they pick or a value is read from storage.
   const [chosen, setChosen] = useState<string | null>(() => readStored());
-  const selection = coerceSelection(chosen, regions, connected);
+  const touring = useContext(TourRunningContext);
+  const selection = touring ? REGION_ALL : coerceSelection(chosen, regions, connected);
   const setSelection = useCallback((picked: RegionSelection) => {
     setChosen(picked);
     writeStored(picked);

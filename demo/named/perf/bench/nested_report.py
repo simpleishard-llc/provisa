@@ -315,7 +315,8 @@ def before_rows(now: Mapping[str, Any], before: Mapping[str, Any]) -> Rows:
             continue
         row: list[Any] = [k.form, k.values_in, k.clients]
         for s in (was, p, h):
-            row += ["fails", ""] if "failed" in s else [s["p50_ms"], round(s["rps"])]
+            p50, _, rps, server, _ = figures(s)
+            row += [p50, rps, server]
         out.append(row)
     return out
 
@@ -357,7 +358,8 @@ def report(
         out += table(["Form", "Clients", *both_heads(FIGURES)], form_rows(part))
     if before is not None and (old := sl.part(before, "lean")) is not None:
         out += ["## Before and after", ""]
-        ends = [f"{who} {n}" for who in ("Before", "Now", "Hasura") for n in ("p50 ms", "req/s")]
+        shown = ("p50 ms", "req/s", "server CPU ms")
+        ends = [f"{who} {n}" for who in ("Before", "Now", "Hasura") for n in shown]
         out += table(["Form", "Values in", "Clients", *ends], before_rows(lean, old))
     out += ["## Draws whose answers differ in size, by the rows returned (one client)", ""]
     head = ["Form", "Rows", *both_heads(["n", "p50 ms", "p95 ms"])]

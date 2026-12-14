@@ -32,11 +32,18 @@ import dataclasses
 
 import json
 import logging
+import time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 from provisa.api import rebuild_trace
-from provisa.core import config_stamp, deployment_settings, domain_policy, model_change
+from provisa.core import (
+    config_stamp,
+    deployment_settings,
+    domain_policy,
+    model_change,
+    source_indexes,
+)
 from provisa.core.config_watch import NOT_RELOADED, Target
 from provisa.core.environments import PROD
 from provisa.core.request_context import (
@@ -50,6 +57,7 @@ from provisa.core.runtime_gone import RuntimeNotBuilt, left_to_the_next_runtime
 if TYPE_CHECKING:
     from provisa.api.org_runtime import OrgRuntime
     from provisa.core.models import ProvisaConfig
+    from provisa.federation.replica_address import ReplicaRoutes
 
 log = logging.getLogger(__name__)
 
@@ -58,11 +66,14 @@ _CONNECTION_COLUMNS = (
     "type",
     "host",
     "port",
+    "base_url",
     "database",
     "username",
     "password_ref",
     "path",
     "federation_hints",
+    "mapping",
+    "download_from",
     "binding",
     "synthetic",
     # REQ-1919: the pool's own settings, the store's to hold.
@@ -71,6 +82,19 @@ _CONNECTION_COLUMNS = (
     "use_pgbouncer",
     "pgbouncer_port",
 )
+
+# Of those, what sizes a pool and changes nothing a read of the source reaches.
+_POOL_SIZE = ("pool_min", "pool_max")
+_REACH = tuple(i for i, c in enumerate(_CONNECTION_COLUMNS) if c not in _POOL_SIZE)
+
+# And what says which database it is, whichever environment the row is of.
+_DATABASE = tuple(i for i in _REACH if _CONNECTION_COLUMNS[i] not in ("binding", "synthetic"))
+_BINDING = _CONNECTION_COLUMNS.index("binding")
+
+# How long a changed source with no pool yet waits for its next try, and how long one try takes
+# at most: it holds the runtime's rebuild lock.
+_RECONNECT_AFTER_S = 30.0
+_RECONNECT_WITHIN_S = 10.0
 
 # The per-source maps a worker holds, dropped for a source whose row is gone.
 _SOURCE_MAPS = (
@@ -86,6 +110,14 @@ _SOURCE_MAPS = (
 
 def _connection(row: dict) -> tuple:
     return tuple(json.dumps(row[c], sort_keys=True, default=str) for c in _CONNECTION_COLUMNS)
+
+
+def connections_of(rows: dict[str, dict]) -> dict[str, tuple]:
+    """What a runtime records of the ``sources`` rows its per-source state was built from
+    (``OrgRuntime.source_rows``)."""
+    from provisa.core.models import BUILT_IN_SOURCE_IDS
+
+    return {sid: _connection(row) for sid, row in rows.items() if sid not in BUILT_IN_SOURCE_IDS}
 
 
 async def registered_source_rows(conn: Any) -> dict[str, dict]:
@@ -115,8 +147,17 @@ async def reconcile_sources(rows: dict[str, dict]) -> None:
     A failure here does not stop the schema build it runs in (REQ-1914): the build is what puts a
     hidden column, a row filter or a mask in force on this worker, and that must not wait on a
     source's credentials or reachability. The failure is logged with its traceback, the recorded
-    rows are left as they were, and the next build tries the same sources again.
+    rows are left as they were, and the next build tries the same sources again. An environment's
+    source whose connection changed is refused by name until it has its pool
+    (``OrgRuntime.unreached_sources``), tried again by :func:`reconnect_moved`.
+
+    What the model in force may no longer read of a source comes first, before any pool is taken
+    down: with no pool a read goes to the engine the org's environments share. Not read, it fails
+    the build, as any other read of the model does.
     """
+    from provisa.api.app import state
+
+    await _take_off_source(state._active_runtime())
     try:
         await _reconcile_sources(rows)
     except Exception:  # allow-ble: governance reload must not depend on source connection state
@@ -127,18 +168,17 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
     from provisa.api.admin.schema_common import _drop_source_on_engine
     from provisa.api.app import state
     from provisa.api.app_loaders import forget_source_enums
-    from provisa.core.env_classes import BINDING_COLUMN, SYNTHETIC, UNBOUND
-    from provisa.core.models import BUILT_IN_SOURCE_IDS
+    from provisa.core.env_classes import BINDING_COLUMN, OWN, SYNTHETIC, UNBOUND
     from provisa.core.repositories.source import source_from_row
 
     rt = state._active_runtime()
     # REQ-1942: first, and whatever happens to the pools below -- what a read is refused by.
-    rt.unbound_sources = (
-        frozenset()
-        if rt.env == PROD
-        else frozenset(sid for sid, row in rows.items() if row[BINDING_COLUMN] == UNBOUND)
-    )
-    seen = {sid: _connection(row) for sid, row in rows.items() if sid not in BUILT_IN_SOURCE_IDS}
+    if rt.env != PROD:
+        rt.take_bindings(
+            frozenset(sid for sid, row in rows.items() if row[BINDING_COLUMN] == UNBOUND),
+            {sid: rt.env for sid, row in rows.items() if row[BINDING_COLUMN] == OWN},
+        )
+    seen = connections_of(rows)
     known = rt.source_rows
     if known is None:
         # This runtime's first schema build: its per-source state was built by the boot or the
@@ -152,8 +192,19 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
     # registered by another worker -- is attached by this worker's engine below, as the worker
     # that registers a source attaches it in the mutation.
     unattached = [sid for sid in added if sid not in rt.source_catalogs]
+    moved = {sid for sid in changed if any(known[sid][i] != seen[sid][i] for i in _REACH)}
+    if rt.env != PROD:
+        # Before its pool goes: with none a read goes to the engine's attach of the source.
+        connected = {sid for sid in seen if rows[sid][BINDING_COLUMN] not in (UNBOUND, SYNTHETIC)}
+        _put_unreached(rt, frozenset((rt.unreached_sources | moved) & connected))
     for sid in (*changed, *removed):
         await state.source_pools.remove(sid)
+    # REQ-1914: the engine's attach is of the connection before. Its reads are refused already
+    # (take_source_rows), and the model being built comes into force with it gone.
+    for sid in sorted(moved):
+        catalog = rt.source_catalogs.get(sid)
+        if catalog is not None:  # None: withdrawn from the engine, or never attached on it
+            await _release_on_engine(state, sid, catalog)
     for sid in removed:
         # The deleting worker detached the source from ITS engine; this worker's engine (an
         # in-process attach, a pgwire replica endpoint) is its own and is detached here, by the
@@ -171,8 +222,7 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
         # one by its source (materialization.is_native_read), and the build publishes its own
         # tables only at its end. Withdrawn or deleted (REQ-1921), the source's tables are served
         # by no role from here on.
-        gone = set(removed)
-        rt.tables = [t for t in rt.tables if t["source_id"] not in gone]
+        rt.withdraw_sources(set(removed))
     if added or changed:
         # REQ-1919: each source as the store holds it — an admin's edit governs, and the file's
         # declaration of the same id is never read.
@@ -187,10 +237,71 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
             if rows[sid][BINDING_COLUMN] not in (UNBOUND, SYNTHETIC)
         ]
         await _connect_sources(state, models, [m for m in models if m.id in unattached])
+        _reached(state, rt, models)
         log.info("source state rebuilt: added=%s changed=%s", added, changed)
     if removed:
         log.info("source state dropped: %s", removed)
     rt.source_rows = seen
+
+
+async def _release_on_engine(state: Any, source_id: str, catalog: str) -> None:
+    """Remove this worker's engine attach of a source whose connection changed. One that cannot be
+    removed now (a statement still reads through it) is refused by name until it is: its next read
+    removes it (``NativeEngineBackend._let_go``). Off the event loop: it waits for those reads."""
+    try:
+        await asyncio.to_thread(state.federation_engine.release_source, source_id, catalog)
+    except Exception:  # allow-ble: the engine driver's; the source stays refused, as said above
+        log.exception("the engine's attach of source %s was not removed", source_id)
+
+
+def other_databases(rt: "OrgRuntime", rows: dict[str, tuple]) -> set[str]:
+    """The sources of ``rows`` (``connections_of``) that name another database than ``rt``'s. An
+    unbound one names none (REQ-1942): no read of it reaches an engine."""
+    from provisa.core.env_classes import UNBOUND
+
+    held = rt.source_rows or {}
+    return {
+        sid
+        for sid, row in rows.items()
+        if sid in held
+        and row[_BINDING] != json.dumps(UNBOUND)
+        and any(row[i] != held[sid][i] for i in _DATABASE)
+    }
+
+
+def _apart_from_prod(rt: "OrgRuntime") -> set[str]:
+    """The sources ``rt``, a cloned environment's runtime, reads under prod's catalog name whose
+    database is no longer prod's: one of the two was moved since the environment was cloned. The
+    engine refuses them by name (``attach_connection.AttachedElsewhere``) until the environment's
+    model is built with catalog names of its own (``_install_cloned_env_schema``)."""
+    from provisa.api.app import state
+    from provisa.api.org_runtime import runtime_key
+    from provisa.compiler.naming import org_prefixed_catalog, source_to_catalog
+
+    if rt.env == PROD or rt.source_rows is None:
+        return set()
+    prod = state.org_registry.get(runtime_key(rt.org_id, PROD))
+    if prod is None:
+        return set()
+    return {
+        sid
+        for sid in other_databases(prod, rt.source_rows)
+        if rt.source_catalogs.get(sid) == prod.source_catalogs.get(sid)
+        # Not a catalog every environment reads its sources under (a warehouse engine's one
+        # database): built again, the environment would have the same name.
+        and prod.source_catalogs.get(sid)
+        == org_prefixed_catalog(rt.org_id, source_to_catalog(sid), default_org=state.org_id)
+    }
+
+
+async def _renew_clone(rt: "OrgRuntime") -> object:
+    """Drop ``rt``: its next request builds the environment's runtime anew."""
+    from provisa.api.app import state
+    from provisa.api.org_runtime import runtime_key
+
+    if _held(rt):
+        state.org_registry.invalidate(runtime_key(rt.org_id, rt.env))
+    return NOT_RELOADED
 
 
 async def _connect_sources(state: Any, models: list[Any], attach: list[Any]) -> list[str]:
@@ -219,6 +330,56 @@ async def _connect_sources(state: Any, models: list[Any], attach: list[Any]) -> 
     if failed:
         log.error("sources not attached on this worker's engine: %s", failed)
     return failed
+
+
+def _put_unreached(rt: "OrgRuntime", sources: frozenset[str]) -> None:
+    if sources != rt.unreached_sources:
+        rt.unreached_sources = sources
+
+
+def _reached(state: Any, rt: "OrgRuntime", models: list[Any]) -> None:
+    """Refuse no more those of ``models``, just connected, that have their pool or take none."""
+    if not rt.unreached_sources:
+        return
+    from provisa.api.app_loaders import takes_pool
+
+    here = {m.id for m in models if state.source_pools.has(m.id) or not takes_pool(m)}
+    _put_unreached(rt, rt.unreached_sources - here)
+    if rt.unreached_sources:
+        rt.unreached_retry_at = time.monotonic() + _RECONNECT_AFTER_S
+        log.warning("sources refused until they connect: %s", sorted(rt.unreached_sources))
+
+
+async def reconnect_moved(rt: "OrgRuntime") -> None:
+    """Try again to connect each source of ``rt`` refused for having no pool on its changed
+    connection. Called with ``rt``'s org and environment bound. Under the rebuild lock: a build
+    replaces the same pools, from rows it has just read."""
+    from provisa.api.app import _rebuild_lock, state
+    from provisa.core.repositories.source import source_from_row
+
+    async with _rebuild_lock():
+        if not _held(rt):
+            return  # replaced while this waited: the runtime in its place made its own pools
+        for sid in sorted(rt.unreached_sources):
+            try:
+                async with asyncio.timeout(_RECONNECT_WITHIN_S):
+                    model = source_from_row(rt.runtime_sources[sid])
+                    await state.source_pools.remove(sid)
+                    await _connect_sources(state, [model], [])
+            except Exception:  # allow-ble: it stays refused by name, and is tried again
+                log.exception("source %s could not be connected", sid)
+                rt.unreached_retry_at = time.monotonic() + _RECONNECT_AFTER_S
+            else:
+                _reached(state, rt, [model])
+
+
+async def _start_reconnect(rt: "OrgRuntime") -> object:
+    """Start :func:`reconnect_moved` detached: a server that does not answer holds no reload."""
+    from provisa.core.connection_loop import spawn_background
+
+    rt.unreached_retry_at = time.monotonic() + _RECONNECT_AFTER_S
+    spawn_background(_bound(rt, lambda: reconnect_moved(rt)), name="reconnect-moved-sources")
+    return None
 
 
 class KeptSourceNotConnected(RuntimeError):
@@ -345,23 +506,58 @@ async def prune_region_state(rt: "OrgRuntime") -> None:
 
 
 async def publish_replica_routes(rt: "OrgRuntime") -> None:
-    """Read which tables ``rt``'s engine serves from a replica and publish it on ``rt`` (REQ-1912,
-    REQ-826). Called with ``rt``'s org and environment bound — by the schema build, and by the
-    watcher when the ``replica`` stamp moved.
+    """Read which tables ``rt``'s engine serves from a replica into the model the calling schema
+    build makes (REQ-1912, REQ-826), in force when that model is. Called with ``rt``'s org and
+    environment bound.
 
     The stamp is read BEFORE the registry, so a promotion that lands during the read is picked up
     by the next check. The routes are replaced, and the generation the routing cache is keyed on
     advances, only when what they say changed: a stamp can move for a table this engine does not
     serve, or for a state this process already holds."""
+    _put_routes(rt, *await _read_routes(rt))
+
+
+async def _read_routes(rt: "OrgRuntime") -> "tuple[int, ReplicaRoutes]":
     from provisa.api.app import state
     from provisa.federation.replica_routing import replica_routes
 
     assert rt.tenant_db is not None, "an org's replica state lives in its tenant plane"
     stamp = (await config_stamp.read(rt.tenant_db))[config_stamp.REPLICA]
-    routes = await replica_routes(state)
+    return stamp, await replica_routes(state)
+
+
+def _put_routes(rt: "OrgRuntime", stamp: int, routes: "ReplicaRoutes") -> None:
     if routes != rt.replica_routes:
         rt.replica_routes = dataclasses.replace(routes, generation=rt.replica_routes.generation + 1)
     rt.replica_stamp = stamp
+
+
+async def _republish_replica_routes(rt: "OrgRuntime") -> None:
+    """Publish ``rt``'s replica routes beside the model in force: what was promoted or demoted
+    since, and what the stored model takes off its source (``OrgRuntime.take_routes``)."""
+    assert rt.model_db is not None, "an org's tables are its model"
+    # Around the rows: they hold every change up to the first stamp, and none past the second.
+    since = (await config_stamp.read(rt.model_db))[config_stamp.BUILD]
+    stamp, routes = await _read_routes(rt)
+    read_at = (await config_stamp.read(rt.model_db))[config_stamp.BUILD]
+    rt.take_routes(stamp, routes, read_at, since=since)
+
+
+async def _take_off_source(rt: "OrgRuntime") -> None:
+    """Put in force, in the model requests are governed by now, what the stored model takes off
+    its source: a table given a synthetic copy is read from it, one with none is refused
+    (REQ-1939, REQ-1942). Synthetic rows under the masks of the model before show nothing real.
+    The way back, from a copy to the source, waits for the model being built and its masks."""
+    from provisa.api.app import state
+    from provisa.federation.replica_routing import taken_off_source
+
+    served = rt.served_model
+    if not served.tables:
+        return  # this runtime's first build: nothing is read yet
+    assert rt.model_db is not None, "a runtime with tables was built from its model"
+    async with rt.model_db.acquire() as conn:
+        lost = await taken_off_source(state, conn, served.tables, served.replica_routes)
+    rt.take_off_source(lost)
 
 
 async def publish_routes_over_declared_rows(rt: "OrgRuntime") -> None:
@@ -398,12 +594,12 @@ async def publish_routes_over_declared_rows(rt: "OrgRuntime") -> None:
     await publish_replica_routes(rt)
 
 
-async def reload_replicas(rt: "OrgRuntime") -> None:
+async def reload_replicas(rt: "OrgRuntime") -> object:
     """Republish ``rt``'s replica routes after the ``replica`` stamp moved: a busy table was
     promoted or demoted, or a promoted table's first replica completed (REQ-826). Neither is a
     change to the model: nothing is rebuilt, and every other cache stays as it is."""
     if not _held(rt):
-        return
+        return NOT_RELOADED
 
     async def _publish() -> None:
         from provisa.api.app import state
@@ -412,7 +608,7 @@ async def reload_replicas(rt: "OrgRuntime") -> None:
         from provisa.federation.replica_converge import converge_logged
         from provisa.federation.replica_state_view import view_for
 
-        await publish_replica_routes(rt)
+        await _republish_replica_routes(rt)
         # This process's copies of replica records were taken before the change.
         view_for(state).forget(rt.org_id)
         # The replicator's set follows the promoted tables: a promoted table is built and kept,
@@ -422,6 +618,7 @@ async def reload_replicas(rt: "OrgRuntime") -> None:
             spawn_background(converge_logged(state), name="replica-converge")
 
     await _bound(rt, _publish)
+    return None
 
 
 async def load_org_settings(rt: "OrgRuntime") -> None:
@@ -522,6 +719,41 @@ def targets() -> list[Target]:
                 reload=lambda rt=rt: reload_replicas(rt),
             )
         )
+        out.append(
+            Target(
+                name=f"org {key}: indexes",
+                db=rt.tenant_db,
+                kind=config_stamp.INDEXES,
+                loaded=lambda rt=rt: rt.index_stamp,
+                watched=lambda rt=rt: _held(rt),
+                reload=lambda rt=rt: _bound(rt, lambda: source_indexes.read_copies(state)),
+            )
+        )
+        if _apart_from_prod(rt):
+            out.append(
+                Target(
+                    name=f"org {key}: sources no longer prod's",
+                    db=rt.model_db,
+                    kind=config_stamp.MODEL,
+                    loaded=lambda: -1,  # no stamp of its own plane moves when prod's source does
+                    watched=lambda rt=rt: _held(rt),
+                    reload=lambda rt=rt: _renew_clone(rt),
+                    saves=lambda rt=rt: model_change.saves_in_flight(
+                        model_change.ModelPlane(rt.org_id, rt.env)
+                    ),
+                )
+            )
+        if rt.unreached_sources and time.monotonic() >= rt.unreached_retry_at:
+            out.append(
+                Target(
+                    name=f"org {key}: sources with no connection yet",
+                    db=rt.model_db,
+                    kind=config_stamp.MODEL,
+                    loaded=lambda: -1,  # no stamp says a server answers again: tried when due
+                    watched=lambda rt=rt: _held(rt),
+                    reload=lambda rt=rt: _start_reconnect(rt),
+                )
+            )
     return out
 
 

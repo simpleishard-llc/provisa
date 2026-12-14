@@ -52,9 +52,9 @@ impl Quoting {
                 decimal(-x, out);
             }
             Value::Float(x) => float(*x, out),
-            Value::Number(digits) if is_number(digits) => out.push_str(digits),
+            Value::Number(digits) if is_integer(digits) => out.push_str(digits),
             Value::Text(text) => self.string(text, out),
-            Value::Number(_) | Value::Bytes(_) | Value::List(_) | Value::Json(_) => return false,
+            Value::Number(_) | Value::Decimal(_) | Value::Bytes(_) | Value::List(_) | Value::Json(_) => return false,
         }
         true
     }
@@ -83,15 +83,8 @@ pub(crate) fn clickhouse(n: usize, value: &Value, out: &mut String) -> bool {
         Value::Int(_) => "Int64",
         Value::Float(_) => "Float64",
         Value::Text(_) => "String",
-        Value::Number(digits) if is_number(digits) && !digits.contains(['e', 'E']) => {
-            let Some((_, fraction)) = digits.split_once('.') else {
-                push(out, format_args!("{{p{n}:Int64}}"));
-                return true;
-            };
-            push(out, format_args!("{{p{n}:Decimal(38, {})}}", fraction.len()));
-            return true;
-        }
-        Value::Number(_) | Value::Bytes(_) | Value::List(_) | Value::Json(_) => return false,
+        Value::Number(digits) if is_integer(digits) => "Int64",
+        Value::Number(_) | Value::Decimal(_) | Value::Bytes(_) | Value::List(_) | Value::Json(_) => return false,
     };
     push(out, format_args!("{{p{n}:{kind}}}"));
     true
@@ -111,13 +104,7 @@ pub(crate) fn trino(value: &Value, out: &mut String) -> bool {
             float(*x, out);
             out.push('\'');
         }
-        Value::Number(digits) if is_number(digits) && !digits.contains(['e', 'E']) => {
-            if digits.contains('.') {
-                push(out, format_args!("DECIMAL '{digits}'"));
-            } else {
-                out.push_str(digits);
-            }
-        }
+        Value::Number(digits) if is_integer(digits) => out.push_str(digits),
         Value::Text(text) => {
             out.push('\'');
             for (at, part) in text.split('\'').enumerate() {
@@ -144,7 +131,7 @@ pub(crate) fn trino(value: &Value, out: &mut String) -> bool {
             }
             out.push(']');
         }
-        Value::Number(_) | Value::Json(_) => return false,
+        Value::Number(_) | Value::Decimal(_) | Value::Json(_) => return false,
     }
     true
 }
@@ -176,6 +163,11 @@ pub(crate) fn is_number(digits: &str) -> bool {
         return !exponent.is_empty() && run(exponent) == exponent.len();
     }
     rest.is_empty()
+}
+
+/// Whether `digits` is a whole number, written with no point and no exponent.
+pub(crate) fn is_integer(digits: &str) -> bool {
+    is_number(digits) && !digits.contains(['.', 'e', 'E'])
 }
 
 fn push(out: &mut String, written: impl std::fmt::Display) {
@@ -331,6 +323,12 @@ mod tests {
     fn a_number_is_a_number_or_is_not_written() {
         for digits in ["0", "-12", "1.50", "18446744073709551616", "1e400", "-1.5E-9"] {
             assert!(is_number(digits), "{digits}");
+            assert_eq!(is_integer(digits), !digits.contains(['.', 'e', 'E']), "{digits}");
+            // How a style writes a decimal is Python's to say.
+            let value = Value::Decimal(digits.into());
+            assert_eq!(written(|o| quoting().literal(&value, o)), None);
+            assert_eq!(written(|o| clickhouse(1, &value, o)), None);
+            assert_eq!(written(|o| trino(&value, o)), None);
         }
         for text in ["", "-", "1.", ".5", "1e", "1 OR 1=1", "NaN", "0x10", "1--", "+1", "1e+"] {
             assert!(!is_number(text), "{text}");

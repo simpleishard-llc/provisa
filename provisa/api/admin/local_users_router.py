@@ -608,9 +608,10 @@ async def _reload_attributes(conn) -> None:
     """Make this worker resolve requests against what was just written. The write also advances
     the org's config stamp (``config_stamp.TENANT_TABLES``), which reloads every other worker."""
     from provisa.api.app import state
+    from provisa.api.governed_model import save_parts
     from provisa.core.repositories import user_attribute as attr_repo
 
-    state.user_attributes = await attr_repo.org_by_user(conn)
+    await save_parts(conn, state, user_attributes=attr_repo.org_by_user)
 
 
 @router.get("/{user_id}/attributes")

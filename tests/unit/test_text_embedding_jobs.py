@@ -37,13 +37,13 @@ from provisa.entities.text.scope import ScanTarget
 from provisa.vector import providers, text_embedding, text_runs, text_runtime
 from provisa.vector.registry import VectorModel
 from provisa.vector.text_embedding import Companion, KeyedText
-from provisa.vector.text_refresh import Texts
 from tests.unit.gate_identity import grant, serve_every_column
-from tests.unit.test_text_embedding_declared import DuckStore
+from tests.unit.text_refresh_double import DuckStore, Listed
 
 NOTES = ScanTarget(7, "src", "s", "sales_notes", "sales", "body")
 REVIEWS = ScanTarget(9, "src", "s", "reviews", "hr", "comment")
 BODY, COMMENT = (7, "body"), (9, "comment")
+NOTES_BODY = Companion(7, "sales", "sales_notes", "body")
 MODEL = VectorModel(
     id="m",
     provider="openai",
@@ -52,6 +52,22 @@ MODEL = VectorModel(
     batch_texts=1,
     concurrent_requests=1,
 )
+
+
+class Noted(Listed):
+    """A table whose change events name its rows; ``on_read`` is awaited at each page of it."""
+
+    edits = text_embedding.BY_EVENTS
+
+    def __init__(self, rows, on_read) -> None:
+        super().__init__(rows, page=1)
+        self.on_read = on_read
+
+    async def pages(self):
+        async for page in super().pages():
+            if self.on_read is not None:
+                await self.on_read()
+            yield page
 
 
 class Org:
@@ -63,6 +79,7 @@ class Org:
         self.keyed = {7, 9}
         self.asked: list[str] = []
         self.on_ask = None
+        self.on_read = None
         self.model: VectorModel | None = MODEL
         self.state = SimpleNamespace(tenant_db=tenant_db, model_db=tenant_db, org_registry={})
 
@@ -72,19 +89,18 @@ class Org:
             await self.on_ask(texts)
         return [[float(len(t)), 1.0] for t in texts]
 
-    def texts(self, target) -> Texts:
+    def texts(self, target) -> Noted:
         rows = [
             KeyedText(k, t, hashlib.sha256(t.encode()).hexdigest())
             for k, t in sorted(self.rows[(target.table_id, target.column_name)].items())
         ]
+        return Noted(rows, self.on_read)
 
-        async def count():
-            return len(rows)
-
-        async def pages():
-            yield rows
-
-        return Texts(count=count, pages=pages)
+    async def change(self, rows: dict[str, str]) -> None:
+        """BODY's rows are now ``rows``, and the table's change events name those that differ."""
+        was, self.rows[BODY] = self.rows[BODY], rows
+        keys = sorted(k for k in was.keys() | rows.keys() if was.get(k) != rows.get(k))
+        await text_embedding.note_changed(self.store, NOTES_BODY, keys, noted="events")
 
     async def refresh(self, **kw):
         return await text_runtime.refresh_all(self.state, **kw)
@@ -103,8 +119,8 @@ def org(monkeypatch, control_plane):
     async def declared_keys(_conn, ids):
         return {i: ["id"] for i in ids if i in held.keyed}
 
-    async def table_reads(_conn, ids):
-        return {i: None for i in ids if i in held.keyed}
+    async def reads(_state, _conn, targets):
+        return {t.table_id: None for t in targets if t.table_id in held.keyed}
 
     async def model(_state, *, purpose):
         if held.model is None:
@@ -113,7 +129,7 @@ def org(monkeypatch, control_plane):
 
     monkeypatch.setattr(scope, "load_targets", load_targets)
     monkeypatch.setattr(text_runtime, "declared_keys", declared_keys)
-    monkeypatch.setattr(text_runtime, "table_reads", table_reads)
+    monkeypatch.setattr(text_runtime, "_reads", reads)
     monkeypatch.setattr(text_runtime, "companion_store", lambda _state: held.store)
     monkeypatch.setattr(text_runtime, "column_texts", lambda _state, t, _read: held.texts(t))
     monkeypatch.setattr("provisa.api.mcp.tools.resolve_embedding_model", model)
@@ -134,7 +150,7 @@ class TestRecord:
         assert first.progress is not None
         assert (first.progress.texts, first.progress.embedded, first.progress.model) == (2, 2, "m")
 
-        org.rows[BODY] = {"2": "superb", "3": "new", "4": "newer"}
+        await org.change({"2": "superb", "3": "new", "4": "newer"})
         await org.refresh()
         second = (await org.status())[BODY].run
         assert (second.added, second.changed, second.removed) == (2, 1, 1)
@@ -264,6 +280,149 @@ class TestPause:
             await org.refresh(only=frozenset({BODY}))
         held = (await org.status())[BODY]
         assert held.state == text_runs.FAILED and "given up" in held.run.error
+
+    async def test_a_refresh_that_embeds_nothing_keeps_its_column(self, org, monkeypatch):
+        """The lock is taken anew between reads too: a full check of an unchanged table asks the
+        model for nothing, however long its texts take to read."""
+        org.rows[BODY] = {str(n): f"text {n}" for n in range(6)}
+        await org.refresh()
+        monkeypatch.setattr(text_runs, "HOLD_S", 2.0)
+        org.asked.clear()
+        free = []
+
+        async def slow():
+            await asyncio.sleep(0.6)
+            async with text_runs.held(org.state, BODY) as other:
+                free.append(bool(other))
+
+        org.on_read = slow
+        await org.refresh(only=frozenset({BODY}), full=True)
+        assert free == [False] * 6 and org.asked == []
+        held = (await org.status())[BODY]
+        assert (held.state, held.run.error) == (text_runs.FINISHED, None)
+
+    async def test_pausing_stops_a_refresh_that_embeds_nothing(self, org):
+        org.rows[BODY] = {str(n): f"text {n}" for n in range(6)}
+        await org.refresh()
+        read = []
+
+        async def pause():
+            read.append(1)
+            await text_runs.set_paused(org.state, BODY, True)
+
+        org.on_read = pause
+        await org.refresh(only=frozenset({BODY}), full=True)
+        assert len(read) == 1
+        assert (await org.status())[BODY].state == text_runs.PAUSED
+
+    async def test_a_full_check_of_a_held_column_is_asked_for_again(self, org, monkeypatch):
+        await org.refresh()
+        org.rows[BODY]["1"] = "quietly edited"  # no event names it: only a full check sees it
+        again = []
+
+        def spawn_after(delay, coro, *, name):
+            assert delay == text_runtime.FULL_CHECK_AGAIN_S
+            again.append((name, coro))
+
+        monkeypatch.setattr("provisa.core.connection_loop.spawn_after", spawn_after)
+        async with text_runs.held(org.state, BODY):
+            await org.refresh(table_id=7, full=True)
+            await org.refresh(table_id=7)  # the next scheduled one reads what is new: not again
+        ((name, check),) = again
+        assert name == "text-embeddings:check_7.body" and "quietly edited" not in org.asked
+        assert (await check)["embedded"] == 1
+        assert org.asked[-1] == "quietly edited" and len(again) == 1
+
+    async def test_a_full_check_of_a_paused_column_is_not_asked_for_again(self, org, monkeypatch):
+        await org.refresh()
+
+        def spawn_after(*_args, **_kw):
+            raise AssertionError("a paused column waits until it is resumed")
+
+        monkeypatch.setattr("provisa.core.connection_loop.spawn_after", spawn_after)
+        org.on_read = lambda: text_runs.set_paused(org.state, BODY, True)
+        await org.refresh(table_id=7, full=True)
+
+
+class TestCleanup:
+    """The cleanup of deleted rows holds the same lock as the refresh, within the same bound."""
+
+    async def test_a_column_being_refreshed_is_left_to_the_next_look(self, org):
+        await org.refresh()
+        del org.rows[BODY]["1"]
+        async with text_runs.held(org.state, BODY):
+            assert await text_runtime.clean_up_all(org.state) == {REVIEWS.source_ref: 0}
+        assert set(await text_embedding.stored(org.store, NOTES_BODY)) == {"1", "2"}
+        assert await text_runtime.clean_up_all(org.state) == {NOTES.source_ref: 1}
+        assert set(await text_embedding.stored(org.store, NOTES_BODY)) == {"2"}
+
+    async def test_a_refresh_leaves_a_column_being_cleaned(self, org, monkeypatch):
+        org.keyed = {7}
+        await org.refresh()
+        await org.change({"1": "late", "2": "superb"})
+        clean_up = text_runtime.clean_up
+
+        async def refreshed_meanwhile(*args, **kw):
+            await org.refresh()
+            assert "superb" not in org.asked
+            return await clean_up(*args, **kw)
+
+        monkeypatch.setattr(text_runtime, "clean_up", refreshed_meanwhile)
+        await text_runtime.clean_up_all(org.state)
+        await org.refresh()
+        assert org.asked[-1] == "superb"
+
+    @pytest.fixture
+    def slow(self, org, monkeypatch):
+        """A source whose keys take more than half of one hold to read, then as long again."""
+        monkeypatch.setattr(text_runs, "HOLD_S", 2.0)
+        org.free = []
+
+        async def source_keys(texts, go_on):
+            for _ in range(5):
+                await go_on()
+                await asyncio.sleep(0.6)
+                async with text_runs.held(org.state, BODY) as other:
+                    org.free.append(bool(other))
+            return await Listed.source_keys(texts, go_on)
+
+        monkeypatch.setattr(Noted, "source_keys", source_keys)
+        org.keyed = {7}
+        return org
+
+    async def test_one_longer_than_a_lock_is_held_keeps_its_column(self, slow):
+        await slow.refresh()
+        del slow.rows[BODY]["1"]
+        assert await text_runtime.clean_up_all(slow.state) == {NOTES.source_ref: 1}
+        assert slow.free == [False] * 5
+
+    async def test_one_whose_column_another_took_removes_nothing_more(self, slow, monkeypatch):
+        await slow.refresh()
+        del slow.rows[BODY]["1"]
+        other, release = text_runs.Hold(slow.state, BODY), text_runs.Hold.release
+
+        async def taken(hold):
+            await release(hold)
+            if hold is not other:
+                await other.take()
+
+        monkeypatch.setattr(text_runs.Hold, "release", taken)
+        assert await text_runtime.clean_up_all(slow.state) == {}
+        await release(other)
+        assert set(await text_embedding.stored(slow.store, NOTES_BODY)) == {"1", "2"}
+        (held,) = (await text_embedding.following(slow.store)).values()
+        # It is due still, and no failure of the source is told.
+        assert held.cleaned_at is None and held.not_cleaned is None
+
+    async def test_a_column_found_untagged_by_a_cleanup_is_forgotten(self, org, monkeypatch):
+        await org.refresh()
+
+        async def load_targets(_conn):
+            return [REVIEWS]
+
+        monkeypatch.setattr(scope, "load_targets", load_targets)
+        await text_runtime.clean_up_all(org.state)
+        assert set(await text_runs.read(org.state)) == {COMMENT}
 
 
 class TestRate:

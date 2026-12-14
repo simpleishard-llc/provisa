@@ -30,6 +30,7 @@ from provisa.core.json_refusal import JsonValueRefused
 from provisa.executor.declared_rows import engine_rows
 from provisa.executor.function_dispatch import dispatch_function
 from provisa.executor.result import QueryResult
+from tests.helpers import stand_in_plan
 
 _NAN, _INF = float("nan"), float("inf")
 
@@ -70,6 +71,7 @@ async def _written(value: Any, kind: str, declared: str) -> Any:
     return json.loads(dumps(row))["v"]
 
 
+@pytest.mark.usefixtures("exact_decimals")
 @pytest.mark.parametrize(
     ("value", "kind", "declared", "written"),
     [
@@ -93,6 +95,24 @@ async def _written(value: Any, kind: str, declared: str) -> Any:
 async def test_a_value_of_its_declared_type_is_answered(value, kind, declared, written):
     answered = await _written(value, kind, declared)
     assert answered == written and type(answered) is type(written)
+
+
+@pytest.mark.parametrize(
+    ("value", "declared", "written"),
+    [
+        ("12.50", "numeric(18,2)", b'{"v":12.50}'),
+        ("NaN", "numeric(18,2)", b'{"v":"NaN"}'),
+        ("12.50", "text", b'{"v":"12.50"}'),
+        ("0.5", "numeric", b'{"v":0.5}'),
+    ],
+)
+async def test_with_exact_decimals_off_a_sized_numeric_is_the_number_of_its_digits(
+    value, declared, written
+):
+    """REQ-2171, JSON FORM SETTINGS: the default. A column declared text stays text."""
+    fn = _command(output_columns=[{"name": "v", "type": declared}])
+    (row,) = await dispatch_function(fn, {}, _state(Decimal(value), "numeric"), "clerk")
+    assert dumps(row) == written
 
 
 @pytest.mark.parametrize(
@@ -130,6 +150,7 @@ def _context(data_type: str, *, money: bool = False) -> SimpleNamespace:
     )
 
 
+@pytest.mark.usefixtures("exact_decimals")
 @pytest.mark.parametrize(
     ("value", "data_type", "money", "written"),
     [
@@ -170,7 +191,7 @@ async def test_a_relation_arguments_declared_numbers_are_checked_as_read(monkeyp
 
     async def govern(_sql, _role, *, relation_argument):
         assert relation_argument
-        return SimpleNamespace(limit_outcome=None)
+        return stand_in_plan(limit_outcome=None)
 
     async def execute(_plan, _state):
         return result

@@ -924,6 +924,16 @@
         "label": "Obiettivo di copertura dell'ontologia",
         "help": "La quota di colonne non tecniche, in percentuale, che l'ontologia deve coprire. Non impostato finché non lo imposti: Context Health mostra comunque la copertura e la confronta con l'obiettivo solo quando ne è impostato uno."
       }
+    },
+    "responses": {
+      "exact_decimals": {
+        "label": "Decimali esatti in JSON",
+        "help": "Disattivato, un decimale in una risposta JSON è un numero, con le cifre che scrive PostgreSQL. Attivato, è una stringa delle sue cifre esatte. NaN e Infinity sono stringhe in entrambi i casi. Vale per ogni risposta JSON, al livello superiore e nei valori annidati. OData e RDF mantengono le forme dei propri standard.",
+        "confirm": {
+          "on": "Attivando i decimali esatti, ogni decimale viene inviato come stringa. I client che si aspettano numeri devono convertirli, le risposte sono più grandi e scrivere i valori annidati richiede più lavoro.",
+          "off": "Disattivando i decimali esatti, ogni decimale viene inviato come numero. Le cifre inviate restano esatte, ma un client che legge i numeri come double, come JavaScript, arrotonda oltre circa 15 cifre."
+        }
+      }
     }
   }
 }

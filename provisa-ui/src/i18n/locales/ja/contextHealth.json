@@ -79,6 +79,16 @@
     "coverageDescribed": "説明あり",
     "coverageUndescribed": "説明なし",
     "coverageDraftTerm": "用語の下書きを作成",
-    "coverageDrafted": "列の説明から「{{name}}」の下書きを作成しました。オントロジーページで確定してください。"
+    "coverageDrafted": "列の説明から「{{name}}」の下書きを作成しました。オントロジーページで確定してください。",
+    "bulkAcceptOpen": "提案された用語エッジを承認",
+    "bulkAcceptHint": "各行は、横に件数が表示されたテーブルリレーションシップが提案する用語エッジです。承認すると、選択したものが 1 つの変更として確定され、元に戻すことができます。",
+    "bulkAcceptChoose": "{{from}} から {{to}} へのエッジを承認",
+    "bulkAcceptWithout": "用語エッジを提案しないリレーションシップ: {{count}}",
+    "bulkAccept": "用語エッジを承認: {{count}}",
+    "bulkAcceptLatest": "{{when}} にまとめて承認された用語エッジ: {{count}}",
+    "bulkAcceptUndo": "元に戻す",
+    "bulkAcceptTitle": "提案された用語エッジを承認",
+    "bulkAcceptEdge": "用語エッジ",
+    "bulkAcceptCovers": "リレーションシップ"
   }
 }

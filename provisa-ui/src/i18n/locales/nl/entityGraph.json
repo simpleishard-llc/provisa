@@ -27,7 +27,8 @@
       "moreOf": "Meer {{type}}",
       "moreEdges": "Meer tonen",
       "hint": "Dubbelklik op een record om het uit of samen te vouwen",
-      "pickHint": "Kies een record of een lijn om de details te zien."
+      "pickHint": "Kies een record of een lijn om de details te zien.",
+      "fromRelationship": "Uit relatie"
     }
   }
 }

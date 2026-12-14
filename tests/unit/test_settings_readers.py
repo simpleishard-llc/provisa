@@ -26,6 +26,7 @@ from sqlalchemy.pool import NullPool
 
 from provisa.core import deployment_settings, settings_registry
 from provisa.core.settings_registry import SettingInvalid
+from tests.role_state import RoleState
 
 
 @pytest.fixture
@@ -71,7 +72,7 @@ def test_the_engine_query_timeout_follows_stored_then_env_then_config(settings_p
     # What the app state copied at boot is not the value: a stored change must reach the reader.
     monkeypatch.setattr(
         "provisa.api.app.state",
-        types.SimpleNamespace(server_limits={"engine_query_timeout": 999}),
+        RoleState(server_limits={"engine_query_timeout": 999}),
         raising=False,
     )
     assert trino._trino_query_timeout() == 120
@@ -88,7 +89,7 @@ def test_the_retry_budget_follows_the_stored_value_in_both_executors(settings_pl
 
     monkeypatch.setattr(
         "provisa.api.app.state",
-        types.SimpleNamespace(server_limits={"retry_budget_secs": 999.0}),
+        RoleState(server_limits={"retry_budget_secs": 999.0}),
         raising=False,
     )
     assert trino._retry_budget() == 30.0 and direct._retry_budget() == 30.0

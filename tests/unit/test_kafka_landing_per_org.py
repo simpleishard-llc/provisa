@@ -220,6 +220,7 @@ async def test_a_change_without_the_table_s_key_is_not_landed(caplog):
     with (
         patch("provisa.events.ripple.ripple", AsyncMock()),
         patch("provisa.scheduler.table_triggers.table_changed", MagicMock()),
+        patch("provisa.vector.text_runtime.rows_changed", AsyncMock()),
     ):
         caplog.set_level(logging.ERROR)
         await _run_listener(

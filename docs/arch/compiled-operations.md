@@ -242,6 +242,7 @@ A kept request enqueues `Record::Parts`: the shared constant and an `Event` of u
 - `accepted` and `settled` count as they do in the writer. `flush`, `close`, the shutdown budget, the retry of held rows and the exit hook keep their meaning.
 - The writer's thread opens the queue before it reads and closes it before its last drain. A record is accepted before that drain and written, or refused with `NotRunning`. A caller held by a full queue when it closes is refused too.
 - A caller wakes the writer for a batch's first record and for the one that fills it, and for no other.
+- A record that appends no row (the query log is off) wakes it only when it fills a batch. Otherwise the writer takes the record when it next looks, within 0.05 s.
 - A started writer has a queue of its own, so an adapter takes the running writer's and is given the next one's. A forked process has no writer until it starts one.
 
 **Invalidation.** A plan's constant ends with the plan. An org whose record store or encryption key is replaced moves `Epochs.sources`.

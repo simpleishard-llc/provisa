@@ -69,11 +69,13 @@ def test_the_landed_column_declares_the_registered_size(size, platform):
     assert _landing_columns(size, platform) == [("ratio", size)]
 
 
-def test_a_decimal_with_no_size_lands_with_none():
-    assert _landing_columns("numeric", "duckdb") == [("ratio", "numeric")]
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_a_decimal_with_no_size_lands_as_a_double_but_on_postgresql(platform):
+    held = "numeric" if platform == "postgres" else "double"
+    assert _landing_columns("numeric", platform) == [("ratio", held)]
 
 
-@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("size", [*SIZES, "numeric"])
 def test_the_reconcile_wants_the_columns_a_build_lands(size):
     """Convergence compares the definition the worklist gives with the one a build recorded: the
     two spell a column alike, or every replica would be rebuilt on every model build."""
@@ -300,6 +302,65 @@ def _duckdb_table(path: str) -> list:
 
 
 @pytest.mark.parametrize("ensure", ["reconcile", "ensure_row_cache_table"])
+def test_a_decimal_standing_for_one_with_no_size_is_recreated_once_as_a_double(tmp_path, ensure):
+    path = str(tmp_path / "m.duckdb")
+    _standing_duckdb(path, '"ratio" DECIMAL(18,3)')
+    broker, columns = get_broker(path), _landing_columns("numeric", "duckdb")
+    getattr(broker, ensure)("r", "t", columns)
+    assert _duckdb_table(path) == []
+    with duckdb.connect(path) as con:
+        con.execute("INSERT INTO r.t VALUES (0.12345)")
+    getattr(broker, ensure)("r", "t", columns)
+    assert _duckdb_table(path) == [(0.12345, "DOUBLE")]
+
+
+WIDE_AND_FINE = ["123456789012345678901234567890.5", "0.0000000000123"]
+
+
+def test_rows_of_a_decimal_with_no_size_landed_as_a_batch_are_the_nearest_doubles(tmp_path):
+    """DuckDB reads a column of Decimals at one scale, which drops the digits of the finest."""
+    path = str(tmp_path / "m.duckdb")
+    columns = _landing_columns("numeric", "duckdb")
+    rows = [{"ratio": Decimal(v)} for v in WIDE_AND_FINE]
+    get_broker(path).land("r", "t", columns, rows, change_signal="ttl", watermark_column=None)
+    assert [value for value, _kind in _duckdb_table(path)] == [float(v) for v in WIDE_AND_FINE]
+
+
+def test_changes_to_a_decimal_with_no_size_are_applied_as_the_nearest_doubles(tmp_path):
+    path = str(tmp_path / "m.duckdb")
+    columns = _landing_columns("numeric", "duckdb")
+    events = [SimpleNamespace(operation="insert", row={"ratio": Decimal(v)}) for v in WIDE_AND_FINE]
+    broker = get_broker(path)
+    for _again in range(2):  # the second finds each key it wrote
+        broker.apply_cdc("r", "t", columns, ["ratio"], events)
+    assert sorted(value for value, _kind in _duckdb_table(path)) == sorted(
+        float(v) for v in WIDE_AND_FINE
+    )
+
+
+def test_a_driver_batch_of_decimals_is_read_as_the_nearest_doubles():
+    from provisa.federation.runtime_support import cast_arrow_column
+
+    values = [Decimal(n).scaleb(-scale) for scale in (5, 17, 25) for n in range(1, 10**17, 10**14)]
+    cast = cast_arrow_column(pa.array(values, pa.decimal128(38, 25)), pa.float64(), "ratio")
+    assert cast.to_pylist() == [float(v) for v in values]
+
+
+@pytest.mark.parametrize("text", ["0.12345", "1234567890123456.5", "NaN"])
+def test_a_double_column_takes_a_decimal_and_a_numbers_text(text):
+    from provisa.core.ir_arrow import arrow_schema, rows_to_batch
+    from provisa.federation.clickhouse_store import native_column
+
+    columns = [("ratio", "double")]
+    batch = rows_to_batch(
+        [{"ratio": Decimal(text)}, {"ratio": text}, {"ratio": None}], columns, arrow_schema(columns)
+    )
+    want = [float(text), float(text), None]
+    assert str(batch.column(0).to_pylist()) == str(want)
+    assert str(native_column([Decimal(text), None], "double")) == str([float(text), None])
+
+
+@pytest.mark.parametrize("ensure", ["reconcile", "ensure_row_cache_table"])
 def test_a_rounded_duckdb_replica_is_recreated_once(tmp_path, ensure):
     path = str(tmp_path / "m.duckdb")
     _standing_duckdb(path, '"ratio" DECIMAL(18,3)')
@@ -428,8 +489,8 @@ def test_a_warehouse_replica_at_another_size_is_recreated(outcome):
     assert outcome((38, 9), [("ratio", "numeric(38,18)")]) == "recreated"
     assert outcome((20, 5), [("ratio", "numeric(20,5)")]) == "kept"
     assert outcome((10, 0), [("ratio", "numeric(10,0)")]) == "kept"
-    # One with no declared size is not compared.
-    assert outcome((38, 9), [("ratio", "numeric")]) == "kept"
+    # One with no declared size is a double, so a decimal standing there is re-created.
+    assert outcome((38, 9), [("ratio", "double")]) == "recreated"
 
 
 @pytest.mark.parametrize(
@@ -451,6 +512,9 @@ def test_a_postgres_replica_at_another_size_is_recreated(standing, kept):
         ("INTEGER", "numeric(20,5)", ["ratio"]),
         ("INTEGER", "numeric(10,0)", []),
         ("NUMERIC", "numeric", []),
+        ("NUMERIC(38, 9)", "double", ["ratio"]),
+        ("NUMERIC", "double", ["ratio"]),
+        ("DOUBLE PRECISION", "double", []),
     ],
 )
 def test_a_server_store_replica_at_another_size_is_found(kind, declared, changed):

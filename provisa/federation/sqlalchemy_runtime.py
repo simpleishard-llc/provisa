@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import threading
 from collections.abc import Callable, Iterator, Sequence
 from decimal import Decimal
@@ -35,6 +36,50 @@ from provisa.federation.runtime_support import (
     release_shielded,
     take_shielded,
 )
+from provisa.transpiler.bind_style import FORMAT, NUMERIC, QMARK, BindStyle
+
+#: REQ-913: how a driver of each PEP 249 paramstyle takes a statement's values as a sequence, the
+#: form this runtime sends them in. A ``pyformat`` driver here (psycopg2, PyMySQL, singlestoredb)
+#: reads ``%s`` by occurrence beside its named form.
+_STYLE_OF_PARAMSTYLE = {"pyformat": FORMAT, "format": FORMAT, "qmark": QMARK, "numeric": NUMERIC}
+#: A ``named`` driver takes a sequence in a form of its own: python-oracledb, ``:k``.
+_STYLE_OF_NAMED_DRIVER = {"oracledb": NUMERIC}
+
+
+def driver_bind_style(url: str) -> BindStyle:
+    """The markers the DBAPI driver of ``url`` reads a statement's values at (REQ-913)."""
+    from sqlalchemy import make_url
+
+    return _drivername_bind_style(make_url(url).drivername)
+
+
+@functools.cache
+def _drivername_bind_style(drivername: str) -> BindStyle:
+    from sqlalchemy import URL
+
+    dialect = URL.create(drivername).get_dialect()
+    paramstyle = dialect.import_dbapi().paramstyle
+    style = (
+        _STYLE_OF_NAMED_DRIVER.get(dialect.driver)
+        if paramstyle == "named"
+        else _STYLE_OF_PARAMSTYLE.get(paramstyle)
+    )
+    if style is None:
+        raise ValueError(
+            f"SQLAlchemy driver {drivername!r} takes values as {paramstyle!r}, "
+            "which this engine has no form for"
+        )
+    return style
+
+
+def _exec_driver_sql(conn: Any, sql: str, params: list | None) -> Any:
+    """``sql`` run by ``conn``'s driver as written for it, its values beside it. A statement with
+    none is sent alone: given an empty set of values, psycopg2 and PyMySQL still format the text
+    and read a ``%`` of its own as a marker."""
+    if params:
+        return conn.exec_driver_sql(sql, tuple(params))
+    return conn.execution_options(no_parameters=True).exec_driver_sql(sql)
+
 
 # Leading keywords of a row-returning statement — the only kind a server-side (streaming) cursor is
 # valid for. Everything else (DDL/DML) is executed buffered; psycopg2 rejects DECLARE CURSOR FOR it
@@ -210,7 +255,7 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
             c = take_shielded(self._sa.connect)
             try:
                 with c.begin():
-                    c.exec_driver_sql(sql, tuple(params) if params else ())
+                    _exec_driver_sql(c, sql, params)
             finally:
                 release_shielded(c.close)
             return QueryResult(rows=[], column_names=[])
@@ -222,7 +267,7 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
             if _driver(dbapi_conn) == "pyodbc":
                 return self._run_sync_pyodbc(conn, dbapi_conn, sql, params)
             with _deadline_bounded(_dbapi_cancel(dbapi_conn, None, self._open_side_conn)):
-                result = conn.exec_driver_sql(sql, tuple(params) if params else ())
+                result = _exec_driver_sql(conn, sql, params)
         except BaseException:
             release_shielded(conn.close)
             raise

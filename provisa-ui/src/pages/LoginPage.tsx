@@ -84,7 +84,8 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
   // sandbox visitor sees what is actually happening instead of a stalled-looking button.
   const [provisioning, setProvisioning] = useState(false);
   const [inviteInfo, setInviteInfo] = useState<InviteInfo | null>(null);
-  const [inviteError, setInviteError] = useState<string | null>(null);
+  // Why the invitation in the address cannot be used: the server refused it, or did not answer.
+  const [inviteError, setInviteError] = useState<Error | null>(null);
   // REQ-1472: the deployment's break-glass account. It is not an IdP account, so under a
   // provider like firebase there is no button that can sign it in — this reveals its own form.
   // The email form is the tallest part of the sign-in card and most visitors use an SSO button, so
@@ -173,7 +174,12 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
         })
         .catch((err) => {
           console.error("[LoginPage] invite fetch failed:", err);
-          setInviteError(err.message);
+          setInviteError(err);
+          if (!(err instanceof InviteRefusedError)) return;
+          // REQ-1616: refused the same way on every retry, so it is dropped here and the sign-in
+          // below goes ahead with nothing to redeem.
+          forgetInvite();
+          setMode("login");
         });
     }
   }, []);
@@ -428,6 +434,19 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
     </Alert>
   ) : null;
 
+  // Above the sign-in on every provider's page: an invitation link that cannot be used says why.
+  const inviteRefused = inviteError instanceof InviteRefusedError;
+  const inviteNotice = inviteError && (
+    <Alert
+      color="red"
+      mb="md"
+      title={inviteRefused ? inviteError.message : undefined}
+      data-testid="invite-error"
+    >
+      {inviteRefused ? t("loginPage.inviteAskForNew") : inviteError.message}
+    </Alert>
+  );
+
   // REQ-1472: the operator form, reachable from any provider's sign-in page. Rendered as its own
   // view rather than inline so the IdP buttons above it cannot be mistaken for the credential
   // this form takes — the break-glass account exists only in this deployment's own config.
@@ -562,6 +581,7 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
       <div className="page">
         <OrgBrandingHeader branding={branding} />
         <Title order={2}>{t("loginPage.signInTitle")}</Title>
+        {inviteNotice}
         {samlRefused && (
           <Alert color="red" mb="md" data-testid="login-error">
             {t("loginPage.samlSignInFailed")}
@@ -605,6 +625,7 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
               : t("loginPage.signInTitle")}
         </Title>
         {sandboxBanner}
+        {inviteNotice}
         {firstLoginNotice}
         {error && (
           <Alert color="red" mb="md" data-testid="login-error">
@@ -742,6 +763,7 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
       <div className="page">
         <OrgBrandingHeader branding={branding} />
         <Title order={2}>{t("loginPage.createAccountTitle")}</Title>
+        {inviteNotice}
         <form onSubmit={handleRegister} style={{ maxWidth: 360 }}>
           <FormLayout>
             <FormField size="long">
@@ -785,11 +807,6 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
                   data-testid="reg-org-input"
                 />
               </FormField>
-            )}
-            {inviteError && (
-              <Alert color="red" data-testid="invite-error">
-                {inviteError}
-              </Alert>
             )}
             <FormField size="long">
               <PasswordInput
@@ -858,6 +875,7 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
       <Title order={2}>
         {firstLogin ? t("loginPage.firstLoginHeading") : t("loginPage.loginTitle")}
       </Title>
+      {inviteNotice}
       {firstLoginNotice}
       <form onSubmit={handleBasicLogin} style={{ maxWidth: 360 }}>
         <FormLayout>

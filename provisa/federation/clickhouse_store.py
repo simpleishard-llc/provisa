@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 import sqlglot.expressions as exp
 
 from provisa.core.ir_types import to_ir
-from provisa.federation.replica_decimals import Size, declared_size, resized, sized
+from provisa.federation.replica_decimals import Size, declared_size, resized, sizes_checked
 from provisa.federation.sql_nodes import columns as column_nodes
 from provisa.federation.sql_nodes import decimal_type, drop_table
 from provisa.federation.sql_nodes import schema as schema_node
@@ -83,11 +83,14 @@ def ddl_type(ir_type: str) -> str:
 
 def native_column(values: list[Any], ir_type: str) -> list[Any]:
     """A column of batch values as the native driver's column type takes them: a ``numeric``
-    carried as text becomes a Decimal, a ``uuid`` carried as text a UUID; every other IR type
+    carried as text becomes a Decimal, a ``double`` carried as a Decimal (a source's decimal with
+    no declared size, REQ-826) a float, a ``uuid`` carried as text a UUID; every other IR type
     already arrives as the Python value its ClickHouse column accepts."""
     canonical = to_ir(ir_type)
     if canonical == "numeric":
         return [None if v is None else decimal.Decimal(str(v)) for v in values]
+    if canonical == "double":
+        return [float(v) if isinstance(v, decimal.Decimal) else v for v in values]
     if canonical == "uuid":
         import uuid
 
@@ -220,7 +223,7 @@ def reconcile_clickhouse_native(
         backend.command(create_ddl(parts, columns, tuple(pk_columns or ())))
         return "created"
     if have == want and not (
-        sized(columns) and resized(existing_decimals(backend, parts), columns, "clickhouse")
+        sizes_checked(columns) and resized(existing_decimals(backend, parts), columns, "clickhouse")
     ):
         return "kept"
     backend.command(_ch(drop_table(table_node(*parts))))

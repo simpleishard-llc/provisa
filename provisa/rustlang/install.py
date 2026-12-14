@@ -63,6 +63,7 @@ from provisa.rustlang.reader import (
     run_cargo,
 )
 from provisa.rustlang.toolchain import Toolchain, static_target
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 LOCKFILES = ("Cargo.lock",)
 #: Where the install keeps its compiled host.
@@ -158,8 +159,8 @@ def fetch_crate(code: CrateCode, registries: Sequence[Resolved], http: Http, des
     if not index.startswith("sparse+"):
         raise BundleRefused(
             "cargo_index",
-            f"{index}: a crate is fetched from a sparse index (sparse+https://...)",
-            index=index,
+            f"{shown_address(index)}: a crate is fetched from a sparse index (sparse+https://...)",
+            index=shown_address(index),
         )
     headers: dict[str, str] = {}
     ca_bundle = None
@@ -171,9 +172,10 @@ def fetch_crate(code: CrateCode, registries: Sequence[Resolved], http: Http, des
     if "{sha256-checksum}" in config.get("dl", ""):
         raise BundleRefused(
             "cargo_index",
-            f"{index}: its crate files are named by checksum, which a source's exact version "
+            f"{shown_address(index)}: "
+            "its crate files are named by checksum, which a source's exact version "
             "does not give",
-            index=index,
+            index=shown_address(index),
         )
     url = download_url(config["dl"], code.crate, code.version)
     data = get(http, url, headers, ca_bundle)
@@ -182,7 +184,7 @@ def fetch_crate(code: CrateCode, registries: Sequence[Resolved], http: Http, des
     if not (root / "Cargo.toml").is_file():
         raise BundleRefused(
             "no_cargo_toml",
-            f"{code.crate} {code.version} from {url} holds no Cargo.toml",
+            f"{code.crate} {code.version} from {shown_address(url)} holds no Cargo.toml",
             crate=code.crate,
         )
     return root.resolve()

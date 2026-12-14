@@ -3301,6 +3301,14 @@ async def confirm_edge(
     return await _move_edge(conn, from_term_id, to_term_id, rel_type, PROPOSED, CONFIRMED)
 
 
+async def unconfirm_edge(
+    conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str
+) -> bool:
+    """REQ-2281 (BULK ACCEPT UNDOES AS ONE): a confirmed term edge is the proposal it was again.
+    False when there is no such confirmed edge."""
+    return await _move_edge(conn, from_term_id, to_term_id, rel_type, CONFIRMED, PROPOSED)
+
+
 async def reject_edge(
     conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str
 ) -> bool:

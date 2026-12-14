@@ -1787,6 +1787,13 @@ class Column(
     def _a_sources_column_name(cls, v: str) -> str:
         return source_object_name(v, "column")
 
+    @model_validator(mode="after")
+    def _not_one_of_provisas_own_names(self) -> "Column":  # REQ-266
+        from provisa.core.domain_policy import refuse_reserved_column
+
+        refuse_reserved_column(self.name, self.alias)
+        return self
+
     @model_validator(mode="before")
     @classmethod
     def _writes_are_granted_by_table(cls, data: Any) -> Any:  # REQ-2074
@@ -1847,12 +1854,23 @@ class Column(
         return self
 
     @model_validator(mode="after")
+    def _a_declared_size_is_given(self) -> "Column":  # REQ-826
+        from provisa.core.numeric_type import require_size_given
+
+        if self.declare_size:
+            require_size_given(self.name, self.data_type)
+        return self
+
+    @model_validator(mode="after")
     def _scope_is_a_column_scope(self) -> "Column":
         from provisa.core.column_scope import require_column_scope
 
         require_column_scope(self.name, self.scope)
         return self
 
+    # REQ-1375, REQ-2282: the tags the table's source supplies for the column that were removed
+    # from it: an export states them, and the table's first registration does not apply them.
+    removed_source_tags: list[str] = []
     # REQ-421: declare a column as an embedding vector. embedding_model references a
     # registered vector model (REQ-419); embedding_source_column is the text column it
     # is generated from (for the generation tier). dimensions come from the model.
@@ -1879,6 +1897,10 @@ class Column(
     # Whose spelling native_type is: the source's kind, or the engine's when the engine listed
     # the column. A value is cast into the native type only on that platform.
     native_platform: str | None = None
+    # REQ-826 (A MEASURED SIZE CAN BE DECLARED): the size data_type gives is declared as it
+    # stands, though registration measured it. Stored as a native_type with that size, which is
+    # what a configuration export states.
+    declare_size: bool = False
     # REQ-2171: the subtype of data_type the column registers as (inet, money, ...). A data_type
     # that names a subtype is stored as its base carrying it.
     subtype: str | None = None
@@ -1924,6 +1946,33 @@ class Column(
                 f"({sorted(EPOCH_TEMPORAL_TYPES)}), got {self.data_type!r}"
             )
         return self
+
+
+def own_names_refused(sql: str, what: str) -> str:  # REQ-266
+    """``sql``, a predicate or an expression an administrator writes (``what`` says which), refused
+    where it uses one of Provisa's own names: it is put into statements Provisa's own stand in."""
+    from provisa.core.domain_policy import refuse_reserved_names_in
+
+    refuse_reserved_names_in(sql, what)
+    return sql
+
+
+def row_predicate_refused(sql: str, what: str) -> str:  # REQ-039, REQ-266, REQ-1676
+    """:func:`own_names_refused` of a predicate over a row, refused too where it reads of a
+    relation of its own a column that relation does not have (``rls.read_rule``). One that does not
+    parse reads nothing yet: it is refused as such where it is read to be applied."""
+    from sqlglot.errors import ParseError
+
+    from provisa.compiler.rls import read_rule
+
+    own_names_refused(sql, what)
+    try:
+        read_rule(sql)
+    except ParseError:
+        # REQ-1676: a configuration's rule that does not parse fails closed when it is read
+        # (read_rule raises again there); this check judges only the names of one that does.
+        return sql
+    return sql
 
 
 class ColumnPreset(BaseModel):  # REQ-2074
@@ -1980,6 +2029,11 @@ class WriteGrant(BaseModel):  # REQ-2074
             raise ValueError(public_write_grant_message(self.operation))
         return self
 
+    @field_validator("rows", "check")
+    @classmethod
+    def _names_nothing_of_provisas(cls, value: str | None) -> str | None:  # REQ-266
+        return None if value is None else row_predicate_refused(value, "Write grant")
+
     @model_validator(mode="after")
     def _fits_its_operation(self) -> "WriteGrant":
         where = f"{self.operation} grant for {self.role!r}"
@@ -2019,6 +2073,11 @@ class ComputedColumn(BaseModel):  # REQ-2378
 
     name: str
     expression: str
+
+    @field_validator("expression")
+    @classmethod
+    def _names_nothing_of_provisas(cls, value: str) -> str:  # REQ-266
+        return own_names_refused(value, "Computed column")
 
 
 class LiveOutputConfig(BaseModel):  # REQ-565, REQ-286
@@ -2129,6 +2188,11 @@ class Metric(BaseModel):  # REQ-1317
     # REQ-2243: the glossary term the metric names, by its name, as a table names its class term.
     term: str | None = None
 
+    @field_validator("expression")
+    @classmethod
+    def _names_nothing_of_provisas(cls, value: str) -> str:  # REQ-266
+        return own_names_refused(value, "Metric expression")
+
     @field_validator("name")
     @classmethod
     def _valid_name(cls, v: str) -> str:
@@ -2144,6 +2208,11 @@ class ViewMetricsSpec(BaseModel):  # REQ-1318
     metrics: list[str]
     dimensions: list[str]
     filters: list[str] = Field(default_factory=list)
+
+    @field_validator("filters")
+    @classmethod
+    def _name_nothing_of_provisas(cls, value: list[str]) -> list[str]:  # REQ-266
+        return [own_names_refused(f, "View filter") for f in value]
 
     @field_validator("metrics")
     @classmethod
@@ -2260,6 +2329,9 @@ class Table(
     # is its alias), by Hasura's custom_root_fields key (naming.CUSTOM_ROOT_FIELDS): a table
     # served in a Hasura preset serves each under that exact name. Empty = none set.
     root_fields: dict[str, str] = Field(default_factory=dict)
+    # REQ-1375, REQ-2282: the tags its source supplies for the table that were removed from it
+    # (Column.removed_source_tags for a column's).
+    removed_source_tags: list[str] = Field(default_factory=list)
     description: str | None = None  # GraphQL type description
     cache_ttl: int | None = None  # overrides source-level; None = inherit; -1 never expires
     # REQ-1907: operator-set role -> TTL seconds. A reader's effective TTL on this table is
@@ -2586,6 +2658,10 @@ class Table(
                 f"table {self.table_name!r}: view_sql and view_metrics are mutually "
                 "exclusive — a view has exactly one definition form"
             )
+        if self.view_sql is not None:  # REQ-266
+            from provisa.core.domain_policy import refuse_reserved_names_in
+
+            refuse_reserved_names_in(self.view_sql, "View SQL")
         if self.golden_record is not None and not (self.view_sql and self.materialize):
             raise ValueError(
                 f"table {self.table_name!r}: golden_record states a materialized view made from an "
@@ -3050,6 +3126,11 @@ class RLSRule(BaseModel):  # REQ-041, REQ-402, REQ-1679
     # these rights, or a new one.
     id: int | None = None
 
+    @field_validator("filter")
+    @classmethod
+    def _names_nothing_of_provisas(cls, value: str) -> str:  # REQ-266
+        return row_predicate_refused(value, "Row rule")
+
     @field_validator("rights", mode="before")
     @classmethod
     def _rights(cls, value: Any) -> list[str]:  # REQ-2188
@@ -3112,6 +3193,13 @@ class DatasetColumn(BaseModel):  # REQ-1159
     # alias consumers query it by and its description.
     alias: str | None = None
     description: str | None = None
+
+    @model_validator(mode="after")
+    def _not_one_of_provisas_own_names(self) -> "DatasetColumn":  # REQ-266
+        from provisa.core.domain_policy import refuse_reserved_column
+
+        refuse_reserved_column(self.name, self.alias)
+        return self
 
 
 def queried_name(column: dict) -> str:

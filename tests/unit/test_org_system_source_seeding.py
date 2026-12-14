@@ -128,11 +128,13 @@ def test_the_seed_is_an_upsert_so_a_rebuild_does_not_collide():
 
 def test_only_a_demo_org_is_rebuilt_from_its_config_and_no_org_is_special():
     """REQ-1919 (DEMO ORGANISATIONS ARE THEIR CONFIG): a build rebuilds the org's model from the
-    demo configuration only when the org is a demo (``include_demo``, the org's seeded_demo flag);
+    demo configuration only when the org is a demo (``include_demo``, the org's seeded_demo flag)
+    and the build is prod's (REQ-1942: an environment's model is its own);
     whether it is the deployment's own org decides nothing — the flag does."""
     source = (_REPO_ROOT / "provisa/api/app.py").read_text()
     builder = source.split("async def _build_org_runtime")[1].split("\nasync def ")[0]
-    guard = builder.index("if include_demo:")
+    assert "reload_demo = include_demo and env == PROD" in builder
+    guard = builder.index("if reload_demo:")
     assert guard < builder.index("await rebuild_from_config(seed, conn", guard)
     block = builder[
         builder.index("if state.raw_config is not None:") : builder.index(

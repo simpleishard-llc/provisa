@@ -297,6 +297,7 @@ def test_a_declared_golden_record_view_waits_for_its_entitys_first_build():
     from provisa.mv.readable_inputs import config_table_views
 
     raw = {
+        "schema": "views",
         "table": "golden_party",
         "view_sql": "SELECT h.hub_key FROM entities.party AS h",
         "materialize": True,
@@ -317,8 +318,8 @@ async def test_the_refresh_that_first_builds_the_hub_builds_its_golden_records(
 
     built: list[str] = []
 
-    async def _activate(table_name: str) -> None:
-        built.append(table_name)
+    async def _activate(schema_name: str, table_name: str) -> None:
+        built.append(f"{schema_name}.{table_name}")
 
     monkeypatch.setattr("provisa.api.admin.schema_common.activate_view_mv", _activate)
     db = appmod.state.model_db
@@ -328,4 +329,4 @@ async def test_the_refresh_that_first_builds_the_hub_builds_its_golden_records(
     await _entity_tables.build_golden_records({"animal"})
     assert built == []
     await _entity_tables.build_golden_records({"party"})
-    assert built == ["golden_party"]
+    assert built == ["views.golden_party"]

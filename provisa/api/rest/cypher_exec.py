@@ -67,6 +67,7 @@ def _build_label_map(ctx: CompilationContext, role_id: str, state: AppState) -> 
     return kept_label_map(
         state,
         role_id,
+        context=ctx,
         domain_access=domain_access,
         cross_domain=True,
         business_view=False,

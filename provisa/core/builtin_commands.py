@@ -70,6 +70,8 @@ _REGISTRY: dict[str, str] = {
     "provisa.graph_clear": "provisa.api.data_change_commands:graph_clear",
     "provisa.profiler_run": "provisa.api.data_change_commands:profiler_run",
     "provisa.profile_table": "provisa.api.data_change_commands:profile_table",
+    # REQ-2282: every text of a table's natural_language columns read and compared again.
+    "provisa.check_embeddings": "provisa.vector.text_runtime:check_command",
     "provisa.synthetic_generate": "provisa.api.data_change_commands:synthetic_generate",
     "provisa.synthetic_drop": "provisa.api.data_change_commands:synthetic_drop",
     "provisa.environment_generate_model": (

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import pytest
+import sqlglot.expressions as exp
 
 from provisa.events import probes
 
@@ -119,6 +120,10 @@ def test_push_source_probe_type_is_inert():
     )
 
 
+#: The probed table as the engine names it; the query asked of it is a tree (REQ-913).
+_REF = exp.table_("t", db="s", catalog="cat", quoted=True)
+
+
 # -- SQL transports --------------------------------------------------------------------------------
 
 
@@ -127,10 +132,10 @@ async def test_watermark_token_is_max():
     captured = {}
 
     async def scalar(sql):
-        captured.setdefault("sql", sql)
-        return 7 if "COUNT(*)" in sql else 42
+        captured.setdefault("sql", sql.sql())
+        return 7 if "COUNT(*)" in sql.sql() else 42
 
-    token = await probes.sql_watermark_token(scalar, '"cat"."s"."t"', "updated_at")
+    token = await probes.sql_watermark_token(scalar, _REF, "updated_at")
     assert token == "42|7"  # REQ-926: the count moves when a row is deleted, the maximum does not
     assert 'MAX("updated_at")' in captured["sql"] and 'FROM "cat"."s"."t"' in captured["sql"]
 
@@ -138,10 +143,10 @@ async def test_watermark_token_is_max():
 @pytest.mark.asyncio
 async def test_count_token_is_count():
     async def scalar(sql):
-        assert "COUNT(*)" in sql
+        assert "COUNT(*)" in sql.sql()
         return 7
 
-    assert await probes.sql_count_token(scalar, '"cat"."s"."t"') == "7"
+    assert await probes.sql_count_token(scalar, _REF) == "7"
 
 
 @pytest.mark.asyncio
@@ -149,7 +154,7 @@ async def test_watermark_token_none_when_empty():
     async def scalar(sql):
         return None
 
-    assert await probes.sql_watermark_token(scalar, "ref", "wm") is None
+    assert await probes.sql_watermark_token(scalar, _REF, "wm") is None
 
 
 # -- build_probe: composition + degrade ------------------------------------------------------------
@@ -158,10 +163,10 @@ async def test_watermark_token_none_when_empty():
 @pytest.mark.asyncio
 async def test_build_probe_watermark_reads_scalar():
     async def scalar(sql):
-        return 3 if "COUNT(*)" in sql else "2026-07-10"
+        return 3 if "COUNT(*)" in sql.sql() else "2026-07-10"
 
     probe = probes.build_probe(
-        probes.WATERMARK, query_scalar=scalar, ref="ref", watermark_column="wm"
+        probes.WATERMARK, query_scalar=scalar, ref=_REF, watermark_column="wm"
     )
     assert await probe() == "2026-07-10|3"
 
@@ -171,7 +176,7 @@ async def test_build_probe_hash_on_sql_degrades_to_none():
     async def scalar(sql):  # would be called only by watermark/count
         raise AssertionError("hash probe on SQL must not query")
 
-    probe = probes.build_probe(probes.HASH, query_scalar=scalar, ref="ref")
+    probe = probes.build_probe(probes.HASH, query_scalar=scalar, ref=_REF)
     assert await probe() is None  # degrade → TTL cadence; REQ-981 output gate covers correctness
 
 
@@ -203,7 +208,7 @@ async def test_can_probe_says_what_build_probe_can_ask_for(
 
     asked: list[str] = []
 
-    async def scalar(_sql: str):
+    async def scalar(_sql):
         asked.append("sql")
         return 1
 
@@ -231,7 +236,7 @@ async def test_can_probe_says_what_build_probe_can_ask_for(
     transport = probes.build_probe(
         probe_type,
         query_scalar=scalar,
-        ref='"s"."t"',
+        ref=_REF,
         loader_probe=loader_token if from_loader else None,
         **given,
     )

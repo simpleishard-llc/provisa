@@ -298,21 +298,18 @@ def test_a_numeric_registered_with_no_size_is_its_nearest_double_on_provisa(
     assert (got.grade, got.detail) == (tc.CHANGED, double), got
 
 
-@pytest.mark.parametrize(
-    ("label", "iso"),
-    [("bc", "-0043-03-15"), ("min", "-4712-01-01"), ("year_10000", "+10000-01-01")],
-)
-def test_a_date_past_pythons_calendar_is_iso_with_an_expanded_year_on_provisa(
-    results: dict[str, tc.ProductResult], label: str, iso: str
+@pytest.mark.parametrize("label", ["bc", "min", "year_10000", "max"])
+def test_a_date_past_pythons_calendar_is_exact_on_provisa(
+    results: dict[str, tc.ProductResult], label: str
 ) -> None:
-    """GraphQL writes the ISO 8601 form, not PostgreSQL's text the bench grades by (REQ-1908,
-    REQ-2171): 44 BC is year -0043, year 10000 is +10000."""
+    """GraphQL writes the date PostgreSQL's JSON writes, the text the bench grades by (REQ-1908,
+    REQ-2171, amended 2026-12-12)."""
     got = next(
         v
         for v in results["provisa"].values
         if (v.table, v.column, v.label) == ("ty_datetime", "c_date", label)
     )
-    assert (got.grade, got.detail) == (tc.CHANGED, f'"{iso}"'), got
+    assert (got.grade, got.detail) == (tc.EXACT, ""), got
 
 
 @pytest.mark.parametrize(

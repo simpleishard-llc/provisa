@@ -42,6 +42,7 @@ from provisa.compiler.schema_gen import SchemaInput, build_table_path_map, gener
 from provisa.executor import json_encoders
 from tests.role_state import RoleState
 from tests.unit.test_action_governance import _Engine
+from tests.helpers import stand_in_plan
 
 pytestmark = [pytest.mark.anyio]
 
@@ -203,7 +204,7 @@ def get(state, monkeypatch):
         return real([batch], columns, *args, **kwargs)
 
     async def _govern(statement, role_id, **kwargs):
-        return SimpleNamespace()
+        return stand_in_plan()
 
     async def _execute(plan, state):
         return SimpleNamespace(redirect=None, cache_entry=None, rows=[[1]])

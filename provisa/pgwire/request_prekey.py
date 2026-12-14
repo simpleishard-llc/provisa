@@ -76,10 +76,11 @@ def typed_values(values: Any) -> str:
     return json.dumps(_typed(values), separators=(",", ":"))
 
 
-def slot(state: Any, stage: str, role_id: str, *body: Any) -> PlanSlot:
+def slot(state: Any, stage: str, role_id: str, *body: Any, held: tuple[Any, ...]) -> PlanSlot:
     """The pre-key of one request at one pipeline entry. ``body`` is everything the entry's answer
     depends on beyond the generation, role, anchors and settings ``PlanSlot`` already holds; the
-    tenant, temporary-table session and zone every entry shares are added here."""
+    tenant, temporary-table session and zone every entry shares are added here. ``held``: the
+    surface the request took (``PlanSlot``)."""
     from provisa.cache.tenancy import cache_tenant
     from provisa.compiler import temp_tables
     from provisa.core.session_time_zone import zone_cache_key
@@ -93,6 +94,7 @@ def slot(state: Any, stage: str, role_id: str, *body: Any) -> PlanSlot:
         temp_tables.plan_key(),
         temp_tables.slot_key(),
         zone_cache_key(),
+        held=held,
     )
 
 

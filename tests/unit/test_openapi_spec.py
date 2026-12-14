@@ -34,6 +34,7 @@ def _context(*fields: str) -> SimpleNamespace:
         aggregate_columns={i: [] for i in range(1, len(fields) + 1)},
         where_values={i: {} for i in range(1, len(fields) + 1)},
         array_columns={i: {} for i in range(1, len(fields) + 1)},
+        exact_decimals=False,
     )
 
 

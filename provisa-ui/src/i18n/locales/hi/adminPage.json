@@ -106,7 +106,8 @@
         "telemetry": "टेलीमेट्री",
         "mcp": "MCP",
         "provisioning": "प्रोविज़निंग",
-        "bootstrap": "बूटस्ट्रैप"
+        "bootstrap": "बूटस्ट्रैप",
+        "responses": "उत्तर"
       },
       "reason": {
         "not_in_choices": "सूची में दिए गए मानों में से एक चुनें।",

@@ -33,6 +33,7 @@ from provisa.compiler.sql_types import ColumnRef, CompiledQuery
 from provisa.executor.result import QueryResult
 from provisa.transpiler.router import Route
 from tests.unit.json_encoder.rows import field_answer
+from tests.helpers import stand_in_plan
 
 _HINT = CacheHint(opt_in=True, ttl=30, debug_trace=False)
 
@@ -51,7 +52,7 @@ def _compiled(root_field: str = "orders", **over) -> CompiledQuery:
 
 
 def _plan(route=Route.DIRECT, cache_hit=None, materialize=None):
-    return SimpleNamespace(
+    return stand_in_plan(
         route=route,
         cache_hit=cache_hit,
         materialize=materialize,

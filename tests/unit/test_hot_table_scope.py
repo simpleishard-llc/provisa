@@ -197,17 +197,21 @@ async def test_two_sources_same_named_tables_are_each_hot_with_their_own_rows(ma
     await _load(manager, GLOBEX_ROWS, table_id=OTHER_CUSTOMERS, catalog="warehouse")
     assert await manager.get_rows(CUSTOMERS) == ACME_ROWS
     assert await manager.get_rows(OTHER_CUSTOMERS) == GLOBEX_ROWS
-    assert manager.entries_for([CUSTOMERS])["customers"].rows == ACME_ROWS
-    assert manager.entries_for([OTHER_CUSTOMERS, 99])["customers"].rows == GLOBEX_ROWS
+    assert manager.entries_for([CUSTOMERS])[CUSTOMERS].rows == ACME_ROWS
+    assert manager.entries_for([OTHER_CUSTOMERS, 99])[OTHER_CUSTOMERS].rows == GLOBEX_ROWS
     assert len(await _keys(manager)) == 2
 
 
-async def test_a_statement_reading_both_substitutes_neither(manager, acting):
-    """A statement that reads both carries the name twice: substitution goes by name in its SQL,
-    which cannot say which reference is which, so neither is substituted for that statement."""
+async def test_a_statement_reading_both_is_given_each_under_its_id(manager, acting):
+    """A statement that reads both carries the name twice: each is given under its own id, and is
+    put in by its full name (test_hot_table_full_name)."""
     await _load(manager, ACME_ROWS, table_id=CUSTOMERS, catalog="pg")
     await _load(manager, GLOBEX_ROWS, table_id=OTHER_CUSTOMERS, catalog="warehouse")
-    assert manager.entries_for([CUSTOMERS, OTHER_CUSTOMERS]) == {}
+    both = manager.entries_for([CUSTOMERS, OTHER_CUSTOMERS])
+    assert {i: e.rows for i, e in both.items()} == {
+        CUSTOMERS: ACME_ROWS,
+        OTHER_CUSTOMERS: GLOBEX_ROWS,
+    }
     assert manager.is_hot(CUSTOMERS) and manager.is_hot(OTHER_CUSTOMERS)
 
 
@@ -363,7 +367,7 @@ async def test_boot_keeps_two_sources_same_named_tables_apart(monkeypatch, actin
             name = "pg row" if sql.startswith('SELECT * FROM "pg"') else "wh row"
             return QueryResult(rows=[(1, name)], column_names=["id", "name"])
 
-    mgr = await hot_tables.init_hot_tables(raw, _PerCatalog([], []), registered, {}, {})
+    mgr = await hot_tables.init_hot_tables(raw, _PerCatalog([], []), registered, {}, {}, {})
     try:
         assert mgr.get_entry(CUSTOMERS).rows == [{"id": 1, "name": "pg row"}]
         assert mgr.get_entry(OTHER_CUSTOMERS).rows == [{"id": 1, "name": "wh row"}]
@@ -375,7 +379,7 @@ async def test_boot_refuses_a_config_table_that_is_not_registered(monkeypatch, a
     _hot_settings(monkeypatch)
     raw = {"tables": [{"source_id": "pg", "schema": "public", "table": "ghost", "hot": True}]}
     with pytest.raises(ValueError, match=r"config table pg/public.ghost is not registered"):
-        await hot_tables.init_hot_tables(raw, _Engine([], []), [], {}, {})
+        await hot_tables.init_hot_tables(raw, _Engine([], []), [], {}, {}, {})
 
 
 def test_a_statement_holds_fetched_rows_under_the_table_it_reads(acting):
@@ -489,7 +493,7 @@ async def test_boot_finds_a_table_registered_under_its_settled_name(monkeypatch,
             "columns": [],
         }
     ]
-    mgr = await hot_tables.init_hot_tables(raw, _Engine([], []), registered, {}, {})
+    mgr = await hot_tables.init_hot_tables(raw, _Engine([], []), registered, {}, {}, {})
     try:
         (candidate,) = mgr.snapshot()
         assert (candidate["table_id"], candidate["table_name"]) == (CUSTOMERS, "animal_breeds")
@@ -559,7 +563,7 @@ async def test_boot_loads_an_openapi_table_through_its_endpoint_and_its_sources_
             ]
         )
         mgr = await hot_tables.init_hot_tables(
-            raw, _Engine([], []), registered, {("pay", "GetPlans"): endpoint}, {"pay": source}
+            raw, _Engine([], []), registered, {("pay", "GetPlans"): endpoint}, {"pay": source}, {}
         )
     try:
         assert mgr.get_entry(CUSTOMERS).rows == plans

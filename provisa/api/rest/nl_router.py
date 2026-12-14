@@ -27,14 +27,16 @@ import logging
 from typing import TYPE_CHECKING, AsyncGenerator
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 if TYPE_CHECKING:
     from provisa.api.app import AppState
     from provisa.executor.redirect import Delivery
 
-from provisa.nl.job import NlJob, _json_default, make_job_store, new_job_id
+from provisa.api.json_response import AppJSONResponse as JSONResponse
+from provisa.api.json_response import dumps
+from provisa.nl.job import NlJob, make_job_store, new_job_id
 from provisa.api.engine_error_names import client_value
 
 log = logging.getLogger(__name__)
@@ -216,7 +218,7 @@ async def _sse_generator(job_id: str) -> AsyncGenerator[str, None]:
                     "result": branch.result,
                     "error": client_value(branch.error),
                 }
-                yield f"event: branch\ndata: {json.dumps(payload, default=_json_default)}\n\n"
+                yield f"event: branch\ndata: {dumps(payload).decode()}\n\n"
 
         if job.state in ("complete", "failed"):
             yield f"event: done\ndata: {json.dumps({'state': job.state})}\n\n"

@@ -8,10 +8,15 @@ description: >-
   gives up and is retried, apt waits a bounded time for the lock; the caller bounds the step
   (`timeout-minutes` cannot be set inside a composite action).
 
-  Survives an Ubuntu archive outage (runs 43056312618, 43059293707 timed out fetching unixodbc,
-  odbcinst, libodbc2 from the mirrors): the .deb set (msodbcsql18 and its dependency closure) is
-  cached, keyed on the package versions. A hit installs from the cached files with dpkg, no
-  network. A miss downloads, installs and saves. A failed install stays a failure.
+  Survives an outage of either archive: Ubuntu's (runs 43056312618, 43059293707 timed out fetching
+  unixodbc, odbcinst, libodbc2) and Microsoft's (run 49298153167: packages.microsoft.com answered
+  403 to every retry, with the .deb set already cached). The .deb set (msodbcsql18 and its
+  dependency closure) is cached, keyed on the package versions, and the key is computed on the
+  runner: the driver's version is pinned here, the dependencies' come from the image's own Ubuntu
+  lists. A hit installs from the cached files with dpkg, no network. A miss fetches Microsoft's
+  keys and index, downloads, installs and saves. A failed install stays a failure.
+
+  A newer driver is a change of MSODBC_VERSION (Microsoft's archive keeps the older versions).
 runs:
   using: composite
   steps:
@@ -20,40 +25,26 @@ runs:
       shell: bash
       env:
         DEBIAN_FRONTEND: noninteractive
-        CURL_OPTS: --fail --silent --show-error --location --connect-timeout 20 --max-time 120 --retry 5 --retry-all-errors
-        APT_OPTS: -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=300
+        MSODBC_VERSION: 18.7.2.1-1
+        APT_OPTS: -o DPkg::Lock::Timeout=300
       run: |
         set -euo pipefail
-        # Both of Microsoft's signing keys into the one keyring every microsoft-prod list names
-        # (ours and the runner image's own): ubuntu/22.04 and 24.04 are signed with microsoft.asc
-        # (EB3E94ADBE1229CF), ubuntu/26.04 with microsoft-2025.asc (EE4D7792F748182B). The old key
-        # alone overwrote the image's keyring and left 26.04's index unverified (NO_PUBKEY
-        # EE4D7792F748182B, run 42161270533).
-        { curl $CURL_OPTS https://packages.microsoft.com/keys/microsoft.asc
-          curl $CURL_OPTS https://packages.microsoft.com/keys/microsoft-2025.asc
-        } | sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/microsoft-prod.gpg
-        curl $CURL_OPTS "https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/prod.list" \
-          | sudo tee /etc/apt/sources.list.d/mssql-release.list > /dev/null
-        # Refresh only Microsoft's list: a full `apt-get update` reaches every Ubuntu mirror, and
-        # an outage there (resolute InRelease, run 43036808445) failed this step though msodbcsql18
-        # is not on Ubuntu's. The runner image's own Ubuntu lists stay for the dependencies.
-        sudo apt-get $APT_OPTS update -q \
-          -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/mssql-release.list \
-          -o Dir::Etc::sourceparts=- \
-          -o APT::Get::List-Cleanup=0
-        # The closure, simulated against the local lists (no download): every package the install
-        # would unpack, name=version. The cache key hashes it, so a new msodbcsql18 or a new
-        # dependency version is a new key.
-        sudo ACCEPT_EULA=Y apt-get $APT_OPTS install -s -q msodbcsql18 unixodbc-dev \
-          | awk '/^Inst /{v=$3; sub(/^\(/, "", v); print $2 "=" v}' | sort > "$RUNNER_TEMP/odbc-closure.txt"
-        msodbc_version="$(apt-cache policy msodbcsql18 | awk '/Candidate:/{print $2}')"
-        test -n "$msodbc_version"
-        grep -q '^msodbcsql18=' "$RUNNER_TEMP/odbc-closure.txt"
+        # No network: a cached set must install while packages.microsoft.com is down.
+        msodbc_version="$MSODBC_VERSION"
+        # The closure: the pinned driver and every package its dependencies would unpack, simulated
+        # against the image's Ubuntu lists, name=version. The cache key hashes it, so a new
+        # msodbcsql18 or a new dependency version is a new key.
+        { echo "msodbcsql18=$msodbc_version"
+          sudo apt-get $APT_OPTS install -s -q unixodbc odbcinst unixodbc-dev \
+            | awk '/^Inst /{v=$3; sub(/^\(/, "", v); print $2 "=" v}'
+        } | sort > "$RUNNER_TEMP/odbc-closure.txt"
+        grep -q '^unixodbc=' "$RUNNER_TEMP/odbc-closure.txt"
         deps_hash="$(sha256sum "$RUNNER_TEMP/odbc-closure.txt" | cut -c1-16)"
         echo "msodbcsql18 $msodbc_version; closure:"
         cat "$RUNNER_TEMP/odbc-closure.txt"
         echo "key=mssql-odbc-debs-$(lsb_release -rs)-$(dpkg --print-architecture)-msodbcsql18-${msodbc_version}-deps-${deps_hash}" >> "$GITHUB_OUTPUT"
         echo "dir=$RUNNER_TEMP/odbc-debs" >> "$GITHUB_OUTPUT"
+        echo "version=$msodbc_version" >> "$GITHUB_OUTPUT"
 
     - name: Cache the msodbcsql18 .deb set
       id: debs
@@ -79,14 +70,33 @@ runs:
       shell: bash
       env:
         DEBIAN_FRONTEND: noninteractive
+        CURL_OPTS: --fail --silent --show-error --location --connect-timeout 20 --max-time 120 --retry 5 --retry-all-errors
         APT_OPTS: -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=300
         DEB_DIR: ${{ steps.resolve.outputs.dir }}
+        MSODBC_VERSION: ${{ steps.resolve.outputs.version }}
       run: |
         set -euo pipefail
+        # Both of Microsoft's signing keys into the one keyring every microsoft-prod list names
+        # (ours and the runner image's own): ubuntu/22.04 and 24.04 are signed with microsoft.asc
+        # (EB3E94ADBE1229CF), ubuntu/26.04 with microsoft-2025.asc (EE4D7792F748182B). The old key
+        # alone overwrote the image's keyring and left 26.04's index unverified (NO_PUBKEY
+        # EE4D7792F748182B, run 42161270533).
+        { curl $CURL_OPTS https://packages.microsoft.com/keys/microsoft.asc
+          curl $CURL_OPTS https://packages.microsoft.com/keys/microsoft-2025.asc
+        } | sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/microsoft-prod.gpg
+        curl $CURL_OPTS "https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/prod.list" \
+          | sudo tee /etc/apt/sources.list.d/mssql-release.list > /dev/null
+        # Refresh only Microsoft's list: a full `apt-get update` reaches every Ubuntu mirror, and
+        # an outage there (resolute InRelease, run 43036808445) failed this step though msodbcsql18
+        # is not on Ubuntu's. The runner image's own Ubuntu lists stay for the dependencies.
+        sudo apt-get $APT_OPTS update -q \
+          -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/mssql-release.list \
+          -o Dir::Etc::sourceparts=- \
+          -o APT::Get::List-Cleanup=0
         # Download the set (the dependencies from Ubuntu as before), keep the files for the
         # cache's post-step save (which runs only if the job succeeds), then install.
-        sudo ACCEPT_EULA=Y DEBIAN_FRONTEND=noninteractive apt-get $APT_OPTS install -y -q --download-only msodbcsql18 unixodbc-dev
+        sudo ACCEPT_EULA=Y DEBIAN_FRONTEND=noninteractive apt-get $APT_OPTS install -y -q --download-only "msodbcsql18=$MSODBC_VERSION" unixodbc-dev
         mkdir -p "$DEB_DIR"
         cp /var/cache/apt/archives/*.deb "$DEB_DIR"/
-        sudo ACCEPT_EULA=Y DEBIAN_FRONTEND=noninteractive apt-get $APT_OPTS install -y -q msodbcsql18 unixodbc-dev
+        sudo ACCEPT_EULA=Y DEBIAN_FRONTEND=noninteractive apt-get $APT_OPTS install -y -q "msodbcsql18=$MSODBC_VERSION" unixodbc-dev
         odbcinst -q -d -n "ODBC Driver 18 for SQL Server"

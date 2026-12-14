@@ -12,10 +12,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import sqlglot.expressions as exp
 
@@ -41,6 +42,27 @@ def definitions_generation() -> int:  # REQ-2403
     """Moves after any field of any view definition in the process is set
     (:attr:`MVRegistry.generation`)."""
     return _definitions
+
+
+def _definition(sql: str) -> str:
+    """A view's SQL as the rebuild keeps it, whichever of the two writers set it."""
+    return sql.rstrip().rstrip(";")
+
+
+class Definition(NamedTuple):
+    """What a materialized view's rows are built from: the view it answers, that view's SQL, and
+    ``through``, a digest of the SQL as the model reads it down through every view and Class it
+    reads (``view_read.defined_through``). ``through`` is None until a model states it, and always
+    for a materialized view declared on its own, which answers no view."""
+
+    view: str | None
+    sql: str | None
+    through: str | None
+
+    @property
+    def version(self) -> str:
+        """It as one text, for the fleet's record of what a build holds."""
+        return hashlib.sha256(repr(tuple(self)).encode()).hexdigest()
 
 
 class MVStatus(str, Enum):  # REQ-160, REQ-199, REQ-235
@@ -173,6 +195,10 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
     # build is registered; None for a materialized view declared on its own. A rebuild unregisters
     # a build whose view is deleted or no longer materialized, by this and never by the id.
     view_table: str | None = None
+    # The schema that view is registered under: with ``view_table`` its identity (:attr:`view`).
+    # Two domains may each hold a view of one name, and a Class shares the name of a table
+    # grounded in it (REQ-2163); set and None with ``view_table``.
+    view_schema: str | None = None
     # The registered tables (bare names) a SQL-defined view reads, from its SEMANTIC SQL — taken
     # before ``sql`` is lowered to physical. A write to any of them marks the view stale
     # (registry.mark_stale); ``source_tables`` stays what the event graph is built from.
@@ -275,6 +301,17 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
     row_count: int | None = None
     last_error: str | None = None
     last_input_token: str | None = None  # REQ-881: source version token at last materialization
+    # This view's definition down through every view it reads, as the last model build gives it
+    # (app_rebuild.lower_view_sql): part of :attr:`definition`.
+    through: str | None = None
+    # The definition its stored rows were built from; None when this process has not built them.
+    built: Definition | None = None
+    # The version of the definition its stored rows were built from as its region's record gives it
+    # (``mv_build_state``), when that is not the view's now: what this process did not build.
+    recorded: str | None = None
+    # The definition its stored rows are known to be of, learned since the view was last defined
+    # otherwise: from the build that ended here, or the region's record (view_rebuild.settle).
+    settled: Definition | None = None
     # REQ-2131: the kept input columns its stored table holds, as read from the table, with the
     # (last_refresh_at, rules generation) they were read for (transform_view_rules).
     stored_rule_inputs: tuple[tuple[float | None, int], frozenset[str]] | None = None
@@ -297,6 +334,47 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
         # After the change: a reader that takes the generation first sees the change it names.
         _definitions = next(_GENERATIONS)
         model_epochs.moved()  # REQ-2404
+
+    @property
+    def view(self) -> str | None:
+        """The view this is the build of, by its key in the view map (``schema.name``); None for a
+        materialized view declared on its own. A build answers that view and no other."""
+        if self.view_table is None or self.view_schema is None:
+            return None
+        from provisa.compiler.view_expand import view_key
+
+        return view_key(self.view_schema, self.view_table)
+
+    def holds(self, view: str, semantic_sql: str) -> bool:
+        """Whether the rows stored here were built for ``view`` as ``semantic_sql`` defines it."""
+        return (
+            self.view == view
+            and self.semantic_sql is not None
+            and _definition(self.semantic_sql) == _definition(semantic_sql)
+        )
+
+    @property
+    def definition(self) -> Definition:
+        """The view's definition as it is now: what rows built from it are fresh for."""
+        sql = None if self.semantic_sql is None else _definition(self.semantic_sql)
+        return Definition(self.view, sql, self.through)
+
+    @property
+    def built_for_another(self) -> bool:
+        """Whether the rows stored here are known to be of another definition than the view's."""
+        return self.holds_another(self.definition)
+
+    def holds_another(self, now: Definition) -> bool:
+        """Whether the rows stored here are known to be of another definition than ``now``."""
+        if self.built is not None:
+            return self.built != now
+        return self.recorded is not None and self.recorded != now.version
+
+    @property
+    def holds_its_own(self) -> bool:
+        """Whether the rows stored here are known to be of the view as it is defined now. Neither
+        this nor :attr:`built_for_another` where nothing has said what they are of."""
+        return self.settled is not None and self.settled == self.definition
 
     @property
     def tree(self) -> exp.Expr:  # REQ-913

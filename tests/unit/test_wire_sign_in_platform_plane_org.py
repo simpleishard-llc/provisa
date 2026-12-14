@@ -77,6 +77,40 @@ def test_cross_org_is_judged_with_the_deployment_org_bound(platform_reads):
     assert current_org.get() is None  # the binding does not outlive the read
 
 
+@pytest.mark.parametrize("seated", ["org_admin", "platform_admin"])
+def test_the_bootstrap_claimants_roles_are_judged_with_the_org_bound(
+    platform_reads, monkeypatch, seated
+):
+    """Whether the claimant already holds a control-plane role is read from the bound org's role
+    definitions, as their assignments are: unbound, it refused the deployment's first
+    administrator on every wire protocol."""
+
+    async def _claimant(state, user_id):  # noqa: ARG001  # the reader's
+        return True
+
+    async def _seated(db_pool, identity, default_assignments):  # noqa: ARG001  # the reader's
+        return [RoleAssignment(seated, "*")]
+
+    class _State(types.SimpleNamespace):
+        @property
+        def roles(self):
+            assert require_current_org() == "root"
+            return definitions
+
+    definitions = {
+        "org_admin": {"capabilities": ["org_settings"]},
+        "platform_admin": {"capabilities": ["cross_org"]},
+    }
+    state = _State(**{**vars(_state()), "platform_roles": definitions})
+    monkeypatch.setattr(held_assignments, "is_bootstrap_claimant", _claimant)
+    monkeypatch.setattr(held_assignments, "read_assignments", _seated)
+
+    held = asyncio.run(held_assignments.held_assignments(state, _USER, "root"))
+    assert {a.role_id for a in held} == {seated, "platform_admin"}
+    assert asyncio.run(held_assignments.may_act_cross_org(state, _USER)) is True
+    assert current_org.get() is None
+
+
 def test_cross_org_reads_the_platform_plane_even_inside_a_tenant_binding(platform_reads):
     from provisa.core.request_context import reset_current_org, set_current_org
 

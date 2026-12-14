@@ -455,13 +455,13 @@ def test_a_materialized_view_over_a_search_is_read_before_and_after_its_build(se
     before = _rows(_sql(server, f"SELECT id, title FROM view_{view} ORDER BY score DESC"))
     assert before[0] == {"id": 1, "title": "Dogs at the beach"}
     refreshed = _admin(
-        server, f'mutation {{ refreshMv(mvId: "view-view_{view}") {{ success message }} }}'
+        server, f'mutation {{ refreshMv(mvId: "view-views.view_{view}") {{ success message }} }}'
     )["refreshMv"]
     assert refreshed["success"], refreshed["message"]
     [built] = [
         mv
         for mv in _admin(server, "{ mvList { id status rowCount lastError } }")["mvList"]
-        if mv["id"] == f"view-view_{view}"
+        if mv["id"] == f"view-views.view_{view}"
     ]
     assert built["status"] == "fresh" and built["lastError"] is None, built
     after = _rows(_sql(server, f"SELECT id, title FROM view_{view} ORDER BY score DESC"))

@@ -31,6 +31,7 @@
     "registrationFailed": "登録に失敗しました",
     "firebaseSignInFailed": "Firebaseサインインに失敗しました",
     "inviteNoLongerValid": "この招待リンクは無効になったため、使用されませんでした。招待なしで続行するには、もう一度サインインしてください。",
+    "inviteAskForNew": "招待した方に新しい招待を依頼してください。招待がなくてもサインインできます。",
     "operatorSignIn": "オペレーターサインイン",
     "operatorSignInTitle": "オペレーターサインイン",
     "backToSignIn": "サインインに戻る",

@@ -35,6 +35,7 @@ import pytest
 import provisa.api.data.endpoint_grpc_proxy  # noqa: F401
 from provisa.executor.result import QueryResult
 from tests.grpc_model import serving_state
+from tests.helpers import stand_in_plan
 
 
 def _model(customer_visible_to=("admin",), domain_access=("*",)):
@@ -251,7 +252,7 @@ def _result(model, type_name, paths, rows):
 async def _run(servicer, request, context, result, handler="_handle_query", type_name="Orders"):
     from provisa.transpiler.router import Route
 
-    plan = SimpleNamespace(
+    plan = stand_in_plan(
         route=Route.CACHE, source_id=None, cache_hit=None, warnings=[], materialize=None
     )
     with (
@@ -372,7 +373,7 @@ async def test_proxy_row_read_nests_the_masked_relations():
     paths = ["id", "customer.prefs.theme"]
     prefs = {"theme": "dark", "lang": "en"}
     result = _result(model, "Orders", paths, [(7, json.dumps({"prefs": prefs})), (8, None)])
-    plan = SimpleNamespace(warnings=[])
+    plan = stand_in_plan(warnings=[])
     with (
         patch("provisa.api.app.state", serving_state(model)),
         patch.object(proxy, "_govern_and_route_compiled", AsyncMock(return_value=plan)) as govern,
@@ -399,7 +400,7 @@ async def test_proxy_row_read_nests_a_path_through_two_relations():
     paths = ["id", "customer.name", "customer.orders.note"]
     nested = {"name": "Ann", "orders": [{"note": "a"}, {"note": "b"}]}
     result = _result(model, "Orders", paths, [(7, json.dumps(nested))])
-    plan = SimpleNamespace(warnings=[])
+    plan = stand_in_plan(warnings=[])
     with (
         patch("provisa.api.app.state", serving_state(model)),
         patch.object(proxy, "_govern_and_route_compiled", AsyncMock(return_value=plan)),

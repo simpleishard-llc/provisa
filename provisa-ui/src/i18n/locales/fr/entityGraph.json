@@ -27,7 +27,8 @@
       "moreOf": "Plus de {{type}}",
       "moreEdges": "Afficher plus",
       "hint": "Double-cliquez sur un enregistrement pour le développer ou le réduire",
-      "pickHint": "Choisissez un enregistrement ou une ligne pour en voir les détails."
+      "pickHint": "Choisissez un enregistrement ou une ligne pour en voir les détails.",
+      "fromRelationship": "De la relation"
     }
   }
 }

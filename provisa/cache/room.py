@@ -27,8 +27,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager
 from typing import Any
 
 from provisa.core import request_deadline, settings_registry
@@ -70,23 +69,59 @@ def _count(size: int) -> int:
         return _in_flight
 
 
-@asynccontextmanager
-async def claim(redis: Any, size: int) -> AsyncIterator[bool]:
+class _Claim:
+    """One write's room (:func:`claim`). REQ-1905: counting it and giving it back are each a section
+    the request's deadline does not interrupt. Ended in the door of its block, a claim is dropped
+    with the request, and gives its room back then: an async generator would give it back only
+    when its loop next ran."""
+
+    def __init__(self, redis: Any, size: int) -> None:
+        self._redis = redis
+        self._size = size
+        self._counted = False
+        self._fits = False
+
+    async def __aenter__(self) -> bool:
+        shield = request_deadline.shielded()
+        try:
+            # Counted before the memory is read: of two claims at once, the later sees the earlier.
+            with shield.lock:
+                shield.settle()
+                claimed = _count(self._size)
+                self._counted = True
+            left = await room(self._redis)
+        except BaseException:
+            self._give_back()
+            raise
+        self._fits = left is None or claimed * _COPIES_ARRIVING <= left
+        return self._fits
+
+    async def __aexit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: object
+    ) -> bool:
+        self._give_back()
+        refused = isinstance(exc, redis_error()) and out_of_memory(exc)
+        if refused or (exc is None and not self._fits):
+            await _count_skipped(self._redis, self._size)
+        return refused
+
+    def __del__(self) -> None:
+        self._give_back()
+
+    def _give_back(self) -> None:
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            if self._counted:
+                self._counted = False
+                _count(-self._size)
+
+
+def claim(redis: Any, size: int) -> AbstractAsyncContextManager[bool, bool]:
     """Room for one cache write of ``size`` bytes: yields whether there is any. The caller writes
     only when there is. A write Redis refuses for memory all the same (another process took the
     room) ends the block there, skipped like one with no room; any other error goes up."""
-    # Counted before the memory is read: of two claims at once, the later sees the earlier.
-    with request_deadline.holding(lambda: _count(size), lambda: _count(-size)) as claimed:
-        left = await room(redis)
-        fits = left is None or claimed * _COPIES_ARRIVING <= left
-        try:
-            yield fits
-        except redis_error() as exc:
-            if not out_of_memory(exc):
-                raise
-            fits = False
-    if not fits:
-        await _count_skipped(redis, size)
+    return _Claim(redis, size)
 
 
 async def _count_skipped(redis: Any, size: int) -> None:

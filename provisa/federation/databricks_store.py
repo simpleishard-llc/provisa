@@ -41,7 +41,7 @@ from provisa.federation.replica_decimals import (
     Size,
     declared_size,
     resized,
-    sized,
+    sizes_checked,
     staged_decimal,
 )
 from provisa.federation.sql_nodes import column as column_node
@@ -226,7 +226,10 @@ def reconcile_databricks_native(
     if (
         have == want
         and existing_primary_key(cur, parts) == tuple(pk_columns or ())
-        and not (sized(columns) and resized(_existing_decimals(cur, *parts), columns, "databricks"))
+        and not (
+            sizes_checked(columns)
+            and resized(_existing_decimals(cur, *parts), columns, "databricks")
+        )
     ):
         return "kept"
     cur.execute(_dbx(drop_table(table_node(catalog, schema, table))))

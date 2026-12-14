@@ -12,7 +12,7 @@
 
 import time
 
-from provisa.mv.models import JoinPattern, MVDefinition, MVStatus
+from provisa.mv.models import Definition, JoinPattern, MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
 
 
@@ -215,7 +215,9 @@ class TestMVRegistryStateTransitions:
         reg = MVRegistry()
         mv = _mv(status=MVStatus.REFRESHING)
         reg.register(mv)
-        reg.mark_refreshed("mv-orders-customers", row_count=1000)
+        reg.mark_refreshed(
+            "mv-orders-customers", row_count=1000, built=reg.get("mv-orders-customers").definition
+        )
         assert mv.status == MVStatus.FRESH
         assert mv.row_count == 1000
         assert mv.last_refresh_at is not None
@@ -237,7 +239,7 @@ class TestMVRegistryStateTransitions:
 
     def test_mark_refreshed_nonexistent_is_noop(self):
         reg = MVRegistry()
-        reg.mark_refreshed("nonexistent", 0)
+        reg.mark_refreshed("nonexistent", 0, built=Definition(None, None, None))
         assert reg.all() == []
         assert reg.get("nonexistent") is None
 
@@ -263,11 +265,11 @@ def test_the_generation_moves_with_every_change_to_the_views():  # REQ-2403
     assert moved()
     reg.mark_refreshing("g1")
     assert moved()
-    reg.mark_refreshed("g1", 3)
+    reg.mark_refreshed("g1", 3, built=reg.get("g1").definition)
     assert moved()
     reg.mark_stale("orders")
     assert moved()
-    reg.mark_unchanged("g1")
+    reg.mark_unchanged("g1", built=reg.get("g1").definition)
     assert moved()
     reg.mark_refresh_failed("g1", "no")
     assert moved()

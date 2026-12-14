@@ -27,6 +27,7 @@ import gc
 import itertools
 import threading
 import time
+import weakref
 from collections.abc import Callable, Coroutine, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -477,7 +478,8 @@ _SITES: list[tuple[Callable[..., Made], str, str, Place]] = [
     (_row, "row_lock", "_RowLockHandle._give_back", 1),
     (_templates_ahead, "demo_templates", "start_building_ahead", _PASS_STARTED),
     (_cache_write, "cache/room", "_count", RETURN),
-    (_cache_write, *_HOLD_LEFT),
+    (_cache_write, "cache/room", "_Claim.__aenter__", "self._counted = True"),
+    (_cache_write, "cache/room", "_Claim._give_back", "_count(-self._size)"),
     (_nl_record, "nl/job", "_count", RETURN),
     (_nl_record, *_HOLD_LEFT),
     (_sandbox_open, "demo_sandbox", "_open_begins", RETURN),
@@ -519,6 +521,8 @@ _DOORS: list[tuple[Callable[..., Made], str, str, Place]] = [
     (_land, *_DOOR),
     (_entity, "_entity_tables", "_Held.__aenter__", RETURN),
     (_entity, "_entity_tables", "_Held.__aexit__", 1),
+    (_cache_write, "cache/room", "_Claim.__aenter__", RETURN),
+    (_cache_write, "cache/room", "_Claim.__aexit__", 1),
     (_row, "row_lock", "_RowLockHandle.__aenter__", RETURN),
     (_row, "row_lock", "_RowLockHandle.__aexit__", 1),
     (_live_permit, "live_concurrency", "acquire", RETURN),
@@ -553,6 +557,29 @@ def test_a_redis_connection_cut_before_its_reply_was_read_is_not_handed_on_with_
     assert connection.drops >= 1 and connection.unread == 0
 
 
+def test_a_cache_write_ended_in_the_door_of_its_block_gives_its_room_back_at_once(monkeypatch):
+    """On a loop that serves other requests and runs nothing more for this one."""
+    from provisa.cache import room
+
+    redis = SimpleNamespace(embedded=True)
+    entering = type(room.claim(redis, 7)).__aenter__.__code__
+    loop = asyncio.new_event_loop()
+
+    async def write() -> None:
+        async with room.claim(redis, 7):
+            pass
+
+    parked = Parked(entering.co_filename, entering.co_qualname, RETURN)
+    work = lambda: loop.run_until_complete(write())  # noqa: E731
+    try:
+        seen = end_while(work, parked, monkeypatch, lambda: {"left": room._in_flight})
+    finally:
+        loop.run_until_complete(loop.shutdown_asyncgens())
+        loop.close()
+    assert parked.at is not None
+    assert seen["left"] == 0 and isinstance(seen["error"], TimeoutError)
+
+
 # --- the engine's catalogue gate and a result's hold on it -----------------------------------
 
 
@@ -565,7 +592,7 @@ def _duckdb_runtime() -> Any:
     rt._con = duckdb.connect()
     rt._catalog_gate = _CatalogGate()
     rt._prepared = lambda statement, **_: ("SELECT 1 AS a", None, False)  # type: ignore[method-assign]
-    rt._cursors, rt._cursors_lock = set(), threading.Lock()
+    rt._cursors, rt._cursors_lock = weakref.WeakSet(), threading.RLock()
     rt._streams, rt._streams_lock = set(), threading.Lock()
     rt._closed = False
     return rt
@@ -603,6 +630,76 @@ def test_a_read_its_deadline_ends_leaves_the_engines_catalogue_free(
     assert parked.at is not None
     assert (seen["readers"], seen["streams"]) == (0, 0), parked.at
     assert isinstance(seen["error"], TimeoutError)
+
+
+@pytest.mark.parametrize("read", ["run_sync", "run_arrow_stream", "run_arrow", "describe_sync"])
+@pytest.mark.parametrize(
+    ("file", "function", "place"),
+    [
+        ("runtime_support", "open_cursor", RETURN),
+        ("duckdb_runtime", "DuckDBFederationRuntime._open_cursor", "self._cursors.add(cur)"),
+        ("duckdb_runtime", "DuckDBFederationRuntime._open_cursor", RETURN),
+        ("duckdb_runtime", "DuckDBFederationRuntime._close_cursor", 1),
+        ("runtime_support", "close_cursor", 1),
+    ],
+)
+def test_a_cursor_opened_for_a_read_its_deadline_ends_is_closed(
+    read, file, function, place, monkeypatch
+):
+    """Opened, and its reader or its stream not there yet to close it: one left open is a DuckDB
+    connection the engine keeps, and interrupts at its close, for as long as it runs."""
+    import duckdb
+
+    from provisa.federation import duckdb_runtime
+    from tests.bound_statements import duck
+
+    rt = duckdb_runtime.DuckDBFederationRuntime()
+    opened: list[weakref.ref[Any]] = []
+
+    class Noting:
+        """The engine's connection, whose cursors are noted."""
+
+        def __init__(self, con: Any) -> None:
+            self._con = con
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._con, name)
+
+        def cursor(self) -> Any:
+            cur = self._con.cursor()
+            opened.append(weakref.ref(cur))
+            return cur
+
+    rt._con = Noting(rt._con)  # type: ignore[assignment]
+
+    def is_open(cur: Any) -> bool:
+        try:
+            cur.execute("SELECT 1")
+        except duckdb.ConnectionException:
+            return False
+        return True
+
+    def work() -> None:
+        got = getattr(rt, read)(duck("SELECT 1 AS a"))
+        if read == "run_sync":
+            assert len(got.rows) == 1
+        elif read == "run_arrow_stream":
+            list(got[1])
+
+    def left() -> dict:
+        alive = [cur for ref in opened if (cur := ref()) is not None]
+        return {
+            "open": sum(map(is_open, alive)),
+            "kept": len(rt._cursors),
+            "readers": rt._catalog_gate._readers,
+        }
+
+    parked = Parked(file, function, place)
+    seen = end_while(work, parked, monkeypatch, left)
+    assert parked.at is not None and opened
+    assert (seen["open"], seen["kept"], seen["readers"]) == (0, 0, 0), parked.at
+    assert isinstance(seen["error"], TimeoutError)
+    rt.close()
 
 
 @pytest.mark.parametrize("read", ["run_sync", "run_arrow_stream"])
@@ -701,6 +798,89 @@ def test_a_jdbc_statement_waits_for_the_connection_no_longer_than_its_deadline()
         assert lock.locked()  # another's: not given back here
 
 
+def _busy_redis() -> tuple[Callable[[], Any], Callable[[], None], Callable[[], object]]:
+    pool = _redis_client().connection_pool
+    held = [pool.get_connection() for _ in range(pool.max_connections)]
+    left = _pool_left(pool)
+    return pool.get_connection, lambda: pool.release(held.pop()), lambda: left() - 2 * len(held)
+
+
+def _busy_jdbc() -> tuple[Callable[[], Any], Callable[[], None], Callable[[], object]]:
+    from provisa.executor.drivers.jdbc_source import JdbcResultStream
+
+    lock = threading.Lock()
+    lock.acquire()
+    cursor = SimpleNamespace(execute=lambda *_: None, description=[("a",)], close=lambda: None)
+    conn = SimpleNamespace(cursor=lambda: cursor)
+    busy = [True]
+
+    def free() -> None:
+        busy.clear()
+        lock.release()
+
+    return lambda: JdbcResultStream(conn, lock, ()), free, lambda: lock.locked() != bool(busy)
+
+
+def _busy_pool() -> tuple[Callable[[], Any], Callable[[], None], Callable[[], object]]:
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import QueuePool
+
+    from provisa.core.database import _PoolGate
+
+    gate = _PoolGate(create_engine("sqlite://", poolclass=QueuePool, pool_size=1, max_overflow=0))
+    gate._lock.acquire()
+    busy = [True]
+
+    def free() -> None:
+        busy.clear()
+        gate._lock.release()
+
+    def enter() -> None:
+        with gate.slot():
+            pass
+
+    return enter, free, lambda: 1 - gate._lock._value != len(busy)
+
+
+_BUSY_SLOTS = [_busy_redis, _busy_jdbc, _busy_pool]
+
+
+@pytest.mark.parametrize("busy", _BUSY_SLOTS)
+def test_a_wait_for_a_slot_ends_at_once_when_the_request_is_ended_early(busy):
+    """Its client left: the wait is inside the shield, and looks for it itself."""
+    enter, free, left = busy()
+    started = time.monotonic()
+    with pytest.raises(TimeoutError, match="request cancelled: the client left"):
+        with request_deadline.within(45.0) as dl:
+            threading.Timer(0.1, dl.expire, ["the client left"]).start()
+            enter()
+    assert time.monotonic() - started < 10
+    assert not left()
+    free()
+    enter()
+
+
+@pytest.mark.parametrize("busy", _BUSY_SLOTS)
+def test_a_wait_for_a_slot_ends_when_the_slot_is_freed(busy):
+    """Several slices into the wait."""
+    enter, free, _ = busy()
+    threading.Timer(0.6, free).start()
+    with request_deadline.within(45.0):
+        enter()
+
+
+def test_a_turn_is_taken_within_its_wait_or_not_at_all():
+    lock = threading.Lock()
+    assert request_deadline.take_turn(lock, 0.0) and lock.locked()
+    assert not request_deadline.take_turn(lock, 0.05)  # outside a request
+    with request_deadline.within(45.0):
+        started = time.monotonic()
+        assert not request_deadline.take_turn(lock, 0.4)
+        assert 0.35 <= time.monotonic() - started < 10
+    threading.Timer(0.1, lock.release).start()
+    assert request_deadline.take_turn(lock, None)  # as long as it takes
+
+
 def test_what_a_take_refused_is_not_given_back():
     given: list[str] = []
     with request_deadline.holding(lambda: False, lambda: given.append("back")) as taken:
@@ -715,7 +895,7 @@ def test_what_a_take_refused_is_not_given_back():
 
 _PROVISA = Path(request_deadline.__file__).resolve().parents[1]
 
-_TAKES = {"acquire", "try_acquire", "acquire_read", "acquire_write"}
+_TAKES = {"acquire", "try_acquire", "acquire_read", "acquire_write", "take_turn"}
 
 #: Where one is taken outside the shield, and why no request's deadline can leave it taken.
 _NOT_A_REQUESTS = {
@@ -730,6 +910,8 @@ _NOT_A_REQUESTS = {
     "codesource/pgwire_sidecar.py:_Bridge._send_rows": "a credit the sidecar grants a call, on the "
     "call's own thread; it is spent, never given back",
     "core/request_deadline.py:Deadline._at_expiry": "the watchdog's own thread",
+    "core/request_deadline.py:take_turn": "the taking itself, for a caller inside the shield: each "
+    "call of it is held to this rule",
     "federation/replica_locks.py:BuildLocks.try_node_slot": "a build's slot, on the replica "
     "runner's background thread",
     "federation/replica_runner.py:": "the replica runner's background thread",
@@ -893,6 +1075,13 @@ class Gate:
         with self._lock:
             self._readers -= 1
 """
+
+
+def test_the_rule_names_a_wait_for_a_turn_outside_the_shield():
+    waiting = _UNSHIELDED.replace(
+        "self._slots.acquire(timeout=1)", "request_deadline.take_turn(self._slots, 1)"
+    )
+    assert set(_Module("m.py", waiting).takings()) == {"m.py:Gate.take"}
 
 
 def test_the_rule_names_one_outside_the_shield_and_passes_one_inside():

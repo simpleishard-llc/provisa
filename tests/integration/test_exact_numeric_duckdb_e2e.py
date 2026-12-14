@@ -19,7 +19,7 @@ Postgres; no docker.
 
 from __future__ import annotations
 
-from tests.bound_statements import duck
+from tests.bound_statements import Binds, duck
 import tempfile
 from decimal import Decimal
 from types import SimpleNamespace
@@ -29,11 +29,14 @@ import sqlglot
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
+duckdb = pytest.importorskip("duckdb")
 pgserver = pytest.importorskip("pixeltable_pgserver")
 psycopg2 = pytest.importorskip("psycopg2")
 
+from provisa.core.pg_error import from_engine  # noqa: E402
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime  # noqa: E402
 from provisa.federation.exact_numeric import WideTable, exact_numeric_reads  # noqa: E402
+from provisa.transpiler.bind_style import PYFORMAT  # noqa: E402
 from provisa.transpiler.transpile import written  # noqa: E402
 
 from tests.integration.test_duckdb_postgres_sorted_pages_e2e import _libpq  # noqa: E402
@@ -52,33 +55,42 @@ def pg():
         cur.execute("DROP TABLE IF EXISTS ledger.entries")
         cur.execute("CREATE TABLE ledger.entries(id int PRIMARY KEY, amount numeric)")
         cur.execute("INSERT INTO ledger.entries VALUES (1, %s)", (_VALUE,))
+        cur.execute("DROP TABLE IF EXISTS ledger.priced")
+        cur.execute("DROP DOMAIN IF EXISTS ledger.amount_dom, ledger.price_dom")
+        cur.execute("CREATE DOMAIN ledger.amount_dom AS numeric")
+        cur.execute("CREATE DOMAIN ledger.price_dom AS numeric(10,2)")
+        cur.execute(
+            "CREATE TABLE ledger.priced(id int PRIMARY KEY, amount ledger.amount_dom, "
+            "price ledger.price_dom)"
+        )
+        cur.execute("INSERT INTO ledger.priced VALUES (1, 0.1, 2.5), (2, 10, 12.25)")
+        cur.execute("DROP TABLE IF EXISTS ledger.ratios")
+        cur.execute("CREATE TABLE ledger.ratios(id int PRIMARY KEY, ratio numeric)")
+        cur.execute("INSERT INTO ledger.ratios VALUES (1, 0.25), (2, 0.5), (3, NULL)")
     yield SimpleNamespace(uri=uri, conn=conn)
     conn.close()
 
 
-async def test_an_unsized_numeric_reads_back_exactly_on_duckdb(pg, tmp_path):
-    from provisa.api.admin.introspect import _sized_numeric
+class _Pool(Binds):
+    """The PostgreSQL source: a statement reaches it written from its tree in the PostgreSQL
+    driver's dialect and bind style (REQ-913)."""
 
+    def __init__(self, conn) -> None:
+        super().__init__("postgresql")
+        self._conn = conn
+
+    def has(self, _source_id) -> bool:
+        return True
+
+    async def execute(self, _source_id, statement):
+        with self._conn.cursor() as cur:
+            cur.execute(*statement.args(PYFORMAT))
+            return SimpleNamespace(rows=cur.fetchall())
+
+
+def _attached(pg, table_name: str, tmp_path):
+    """The DuckDB engine with ``ledger.<table_name>`` attached, and the table's name there."""
     p = _libpq(pg.uri)
-
-    from tests.bound_statements import Binds
-
-    class _Pool(Binds):
-        """The PostgreSQL source: a statement reaches it written from its tree in the
-        PostgreSQL driver's dialect and bind style (REQ-913), run here with no values."""
-
-        def __init__(self) -> None:
-            super().__init__("postgresql")
-
-        async def execute(self, source_id, statement):
-            with pg.conn.cursor() as cur:
-                cur.execute(statement.text)
-                return SimpleNamespace(rows=cur.fetchall())
-
-    # Registration: the column's scale is read from its values.
-    typing = await _sized_numeric(_Pool(), "pgsrc", "ledger", "entries", "amount")
-    assert typing.data_type == "numeric(38,6)"
-
     src = SimpleNamespace(
         id="pgsrc",
         catalog="pgsrc",
@@ -89,13 +101,25 @@ async def test_an_unsized_numeric_reads_back_exactly_on_duckdb(pg, tmp_path):
         username=p["username"],
         password=None,
         schema_name="ledger",
-        table_name="entries",
+        table_name=table_name,
         path=None,
         max_live_concurrency=None,
     )
     rt = DuckDBFederationRuntime(materialize_dsn=f"duckdb:///{tmp_path / 'store.duckdb'}")
     rt.attach_source(src)
-    catalog, schema, table = (part.strip('"') for part in rt._phys_name(src).split("."))
+    return rt, tuple(part.strip('"') for part in rt._phys_name(src).split("."))
+
+
+async def test_an_unsized_numeric_reads_back_exactly_on_duckdb(pg, tmp_path):
+    from provisa.api.admin.introspect import _sized_numeric
+
+    # Registration: the column's scale is read from its values.
+    typing = await _sized_numeric(
+        _Pool(pg.conn), "pgsrc", "ledger", "entries", "amount", platform="postgresql"
+    )
+    assert typing.data_type == "numeric(38,6)"
+
+    rt, (catalog, schema, table) = _attached(pg, "entries", tmp_path)
     sql = f'SELECT "e"."amount" FROM "{catalog}"."{schema}"."{table}" AS "e" WHERE "e"."id" = 1'
 
     # The attached scan alone: the value a double holds, not the one PostgreSQL holds.
@@ -111,3 +135,112 @@ async def test_an_unsized_numeric_reads_back_exactly_on_duckdb(pg, tmp_path):
     assert exact[0] == _VALUE
     (exact_sync,) = rt.run_sync(duck(exact_sql)).rows
     assert exact_sync[0] == _VALUE
+
+
+async def test_a_domain_over_a_numeric_is_filtered_and_totalled_as_the_numeric(pg, tmp_path):
+    """REQ-826: DuckDB's PostgreSQL reader takes a domain as text, so a comparison with a number
+    was refused; registered as its base type, it is cast to that at its source."""
+    from provisa.api.admin.introspect import native_column_typings
+    from provisa.federation.exact_numeric import wide_numeric_tables
+
+    typings = await native_column_typings("pgsrc", "postgresql", "ledger", "priced", _Pool(pg.conn))
+    assert typings is not None
+    types = {name: typing.data_type for name, typing in typings}
+    assert types == {"id": "integer", "amount": "numeric(38,1)", "price": "numeric(10,2)"}
+
+    rt, (catalog, schema, table) = _attached(pg, "priced", tmp_path)
+    columns = [
+        {"column_name": n, "data_type": t.data_type, "native_type": t.native_type}
+        for n, t in typings
+    ]
+    registered = {
+        "source_id": "pgsrc",
+        "schema_name": schema,
+        "table_name": table,
+        "columns": columns,
+    }
+    wide = wide_numeric_tables(
+        SimpleNamespace(
+            schema_build_cache={"tables": [registered]},
+            source_types={"pgsrc": "postgresql"},
+            catalog_for=lambda _source_id: catalog,
+        )
+    )
+    sql = (
+        f'SELECT count(*), sum("p"."price") FROM "{catalog}"."{schema}"."{table}" AS "p" '
+        'WHERE "p"."amount" > 9 AND "p"."price" > 9'
+    )
+    exact_sql = written(
+        exact_numeric_reads(sqlglot.parse_one(sql, read="duckdb"), wide, rt.remote_table), "duckdb"
+    )
+    assert (await rt.run(duck(exact_sql))).rows == [(1, Decimal("12.25"))]
+
+
+async def test_a_value_with_more_decimals_than_were_measured_is_never_rounded(pg, tmp_path):
+    """REQ-826, REQ-1961: a size registration measured says nothing of a value written later. One
+    it does not keep is refused naming the column, where it is shown, compared or totalled;
+    a row that does fit, and a statement that does not read the column, are answered."""
+    from provisa.api.admin.introspect import native_column_typings
+    from provisa.federation.exact_numeric import wide_numeric_tables
+
+    typings = await native_column_typings("pgsrc", "postgresql", "ledger", "ratios", _Pool(pg.conn))
+    assert typings is not None
+    assert {n: t.data_type for n, t in typings} == {"id": "integer", "ratio": "numeric(38,2)"}
+    rt, (catalog, schema, table) = _attached(pg, "ratios", tmp_path)
+    registered = {
+        "source_id": "pgsrc",
+        "schema_name": schema,
+        "table_name": table,
+        "columns": [
+            {"column_name": n, "data_type": t.data_type, "native_type": t.native_type}
+            for n, t in typings
+        ],
+    }
+    wide = wide_numeric_tables(
+        SimpleNamespace(
+            schema_build_cache={"tables": [registered]},
+            source_types={"pgsrc": "postgresql"},
+            catalog_for=lambda _source_id: catalog,
+        )
+    )
+
+    async def answer(selected: str, where: str = "TRUE"):
+        """The rows DuckDB answers, or the (SQLSTATE, message) it refuses with."""
+        sql = f'SELECT {selected} FROM "{catalog}"."{schema}"."{table}" AS "r" WHERE {where}'
+        tree = exact_numeric_reads(sqlglot.parse_one(sql, read="duckdb"), wide, rt.remote_table)
+        try:
+            return (await rt.run(duck(written(tree, "duckdb")))).rows
+        except duckdb.Error as error:
+            refused = from_engine(error)
+            if refused is None:
+                raise
+            return refused.sqlstate, str(refused)
+
+    shown = ('"r"."ratio"', '"r"."id" = 4')
+    reads = {"shown": shown, "filtered": ('"r"."id"', '"r"."ratio" > 0.144')}
+    reads["total"] = ('sum("r"."ratio")', "TRUE")
+    assert await answer(*reads["total"]) == [(Decimal("0.75"),)]
+
+    with pg.conn.cursor() as cur:
+        cur.execute("INSERT INTO ledger.ratios VALUES (4, 0.1449)")
+    refusal = (
+        "22003",
+        f"column 'ratio' of {catalog}.{schema}.{table} holds a value with more than 2 decimals, "
+        "which its registered type numeric(38,2) would round: register the column as "
+        "numeric(38,s), s the most decimals a value of it can have",
+    )
+    answers = {name: await answer(*read) for name, read in reads.items()}
+    assert answers == dict.fromkeys(reads, refusal)
+    assert await answer('"r"."ratio"', '"r"."id" <= 3') == [
+        (Decimal("0.25"),),
+        (Decimal("0.50"),),
+        (None,),
+    ]
+    assert await answer("count(*)") == [(4,)]
+    assert await answer("1") == [(1,)] * 4
+    assert await answer('max("r"."id")') == [(4,)]
+
+    # Trailing zeros are no more decimals: the value is one the registered type holds.
+    with pg.conn.cursor() as cur:
+        cur.execute("UPDATE ledger.ratios SET ratio = 0.1400 WHERE id = 4")
+    assert await answer(*shown) == [(Decimal("0.14"),)]

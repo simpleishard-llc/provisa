@@ -8,17 +8,60 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A Salesforce source's login URL (REQ-1946), read by both of its readers: the pgwire server's
-model (``pgwire_replica``) and the Trino catalog (``trino_connectors``)."""
+"""What both readers of a Salesforce source share (REQ-1946), the pgwire server's model
+(``pgwire_replica``) and the Trino catalog (``trino_connectors``): its login URL, and which of its
+fields are prose."""
+
+# Requirements: REQ-1946, REQ-2282
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any
 
 from provisa.core.secrets import resolve_secrets
 from provisa.federation.connector_config import MissingConnectorConfig
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 LOGIN_URL_SCHEME = "https://"
+
+#: REQ-1946 (amended 2026-12-12), REQ-2282: the fields that are prose, by Salesforce's own object
+#: and field names. Registering the object tags them ``natural_language``. ``ANY_STANDARD_OBJECT``
+#: holds for every object Salesforce defines. An email's HtmlBody is not one: TextBody holds the
+#: same text.
+ANY_STANDARD_OBJECT = "*"
+PROSE: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        ANY_STANDARD_OBJECT: ("Description",),
+        "Case": ("Subject",),
+        "Task": ("Subject",),
+        "Event": ("Subject",),
+        "EmailMessage": ("Subject", "TextBody"),
+        "CaseComment": ("CommentBody",),
+        "FeedItem": ("Body",),
+        "FeedComment": ("CommentBody",),
+    }
+)
+
+#: In the name of every object and field an org or an installed package adds (``Visit__c``,
+#: ``acme__Visit__c``, ``Visit__Feed``), and of none Salesforce defines.
+CUSTOM_MARK = "__"
+
+
+def prose_fields(sobject: str) -> frozenset[str]:
+    """The prose fields of ``sobject`` (:data:`PROSE`), in lower case. Salesforce's names ignore
+    case, and the two readers spell them differently: the pgwire server as Salesforce does
+    (``CaseComment.CommentBody``), Trino in lower case."""
+    if CUSTOM_MARK in sobject:
+        return frozenset()
+    name = sobject.lower()
+    return frozenset(
+        field.lower()
+        for held_by, fields in PROSE.items()
+        if held_by == ANY_STANDARD_OBJECT or held_by.lower() == name
+        for field in fields
+    )
 
 
 def salesforce_login_url(source: Any) -> str:
@@ -34,6 +77,6 @@ def salesforce_login_url(source: Any) -> str:
     if not login_url.startswith(LOGIN_URL_SCHEME) or login_url == LOGIN_URL_SCHEME:
         raise MissingConnectorConfig(
             f"{who}: loginUrl must be the full {LOGIN_URL_SCHEME}… My Domain URL "
-            f"(for example https://acme.my.salesforce.com), got {login_url!r}"
+            f"(for example https://acme.my.salesforce.com), got {shown_address(login_url)!r}"
         )
     return login_url

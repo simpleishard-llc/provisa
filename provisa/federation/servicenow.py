@@ -15,16 +15,22 @@ The adapter reads each table through the instance's Table API. It requests only 
 columns (``sysparm_fields``) and sends a filter (``sysparm_query``) only in a form verified against
 a live instance; every other filter, and every sort and limit, is applied to the rows it reads. The
 instance's whole table list is offered; a table's columns are read only when it is selected for
-registration."""
+registration.
 
-# Requirements: REQ-1954
+Registering a table tags its prose ``natural_language`` (:data:`PROSE`, REQ-2282)."""
+
+# Requirements: REQ-1954, REQ-2282
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any
 
 from provisa.core.secrets import resolve_secrets
 from provisa.federation.connector_config import MissingConnectorConfig
+from provisa.core.url_redaction import shown_address  # REQ-1575
+from provisa.security.masking import is_text_type
 
 INSTANCE_URL_SCHEME = "https://"
 
@@ -44,6 +50,33 @@ TRANSFORM_MAP_LIST = "_servicenow_transform_maps"
 #: each data_type the PostgreSQL type the registered table will have.
 COLUMN_LIST = "_servicenow_columns"
 
+#: The column that tells every ServiceNow table's records apart: the instance gives each record one.
+RECORD_KEY = "sys_id"
+
+#: In :data:`PROSE`, the columns that are prose on whichever table has them.
+ANY_TABLE = "*"
+
+#: REQ-1954 (amended 2026-12-12), REQ-2282: the columns that are prose, by table. Registering a
+#: table tags those it has ``natural_language``; no other text column is tagged by default. A
+#: task's comments and work notes are rows of ``sys_journal_field``.
+PROSE: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        ANY_TABLE: ("short_description", "description", "close_notes"),
+        "kb_knowledge": ("text",),
+        "sys_journal_field": ("value",),
+    }
+)
+
+
+def prose_columns(table: Any) -> tuple[str, ...]:
+    """The columns of ``table`` (a Table being registered) that are prose (:data:`PROSE`). An
+    instance's own table may give one of these names to a column that holds no text (a number, a
+    date): it is not prose. A first registration, the one that tags, types every column; only a
+    registered table saved again may leave a type out (REQ-1426)."""
+    listed = (*PROSE[ANY_TABLE], *PROSE.get(table.table_name, ()))
+    text = {c.name for c in table.columns if c.data_type is not None and is_text_type(c.data_type)}
+    return tuple(name for name in listed if name in text)
+
 
 def servicenow_instance_url(source: Any) -> str:
     """The instance's address, from ``base_url`` or ``host`` with its secret reference resolved.
@@ -57,7 +90,7 @@ def servicenow_instance_url(source: Any) -> str:
     if not url.startswith(INSTANCE_URL_SCHEME) or url == INSTANCE_URL_SCHEME:
         raise MissingConnectorConfig(
             f"{who}: instanceUrl must be the full {INSTANCE_URL_SCHEME}… address "
-            f"(for example https://acme.service-now.com), got {url!r}"
+            f"(for example https://acme.service-now.com), got {shown_address(url)!r}"
         )
     return url.rstrip("/")
 

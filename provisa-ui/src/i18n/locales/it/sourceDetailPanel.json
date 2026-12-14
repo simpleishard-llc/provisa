@@ -17,6 +17,7 @@
     "profilerFailed": "{{table}}: {{error}}",
     "profilerNotRead": "{{table}}: non letta. Richiede {{parameters}}, quindi non può essere contata né profilata.",
     "withdrawConsequence": "Nessun ruolo legge alcuna delle sue tabelle, nessun motore la collega e le repliche delle sue tabelle vengono rimosse. Definizione, tabelle e autorizzazioni restano, e Ripristina la riporta com'era.",
-    "withdrawnNote": "Ritirata: nessuna delle sue tabelle serve alcun ruolo finché non viene ripristinata."
+    "withdrawnNote": "Ritirata: nessuna delle sue tabelle serve alcun ruolo finché non viene ripristinata.",
+    "indexesUnread": "Non è stato possibile leggere i suoi indici, quindi gli elenchi annidati vengono letti come se le sue tabelle non ne avessero: {{reason}}"
   }
 }

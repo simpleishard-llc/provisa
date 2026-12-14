@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
-use crate::{Bounded, Limits, Queue, Record, Refused};
+use crate::{Bounded, Haste, Limits, Queue, Record, Refused};
 
 pyo3::create_exception!(
     provisa._encoders.audit,
@@ -125,10 +125,10 @@ impl PyQueue {
     }
 
     /// Accepts `record` now. False when the queue is full; RuntimeError when nothing drains it.
-    /// With `event`, the record is the constant part the event completes.
-    #[pyo3(signature = (record, event=None))]
-    fn try_enqueue(&self, record: Py<PyAny>, event: Option<&PyEvent>) -> PyResult<bool> {
-        match self.0.try_enqueue(of(record, event)) {
+    /// With `event`, the record is the constant part the event completes. `wake`: `Haste`.
+    #[pyo3(signature = (record, event=None, *, wake=true))]
+    fn try_enqueue(&self, record: Py<PyAny>, event: Option<&PyEvent>, wake: bool) -> PyResult<bool> {
+        match self.0.try_enqueue(of(record, event), haste(wake)) {
             Ok(()) => Ok(true),
             Err(refused) => match refused.1 {
                 Refused::Full { .. } => Ok(false),
@@ -139,8 +139,15 @@ impl PyQueue {
 
     /// Accepts `record`, waiting for room up to `wait_s` (None: the limit for a caller with no
     /// deadline), then raises `AuditQueueFull`.
-    #[pyo3(signature = (record, event, wait_s))]
-    fn enqueue(&self, py: Python<'_>, record: Py<PyAny>, event: Option<&PyEvent>, wait_s: Option<f64>) -> PyResult<()> {
+    #[pyo3(signature = (record, event, wait_s, *, wake=true))]
+    fn enqueue(
+        &self,
+        py: Python<'_>,
+        record: Py<PyAny>,
+        event: Option<&PyEvent>,
+        wait_s: Option<f64>,
+        wake: bool,
+    ) -> PyResult<()> {
         let waited = match wait_s {
             Some(given) => seconds("wait_s", given)?,
             None => self.0.limits().no_deadline_wait,
@@ -149,7 +156,7 @@ impl PyQueue {
         let mut record = of(record, event);
         loop {
             let turn = until.min(Instant::now() + SIGNALS);
-            match py.allow_threads(|| self.0.offer(record, turn)) {
+            match py.allow_threads(|| self.0.offer(record, haste(wake), turn)) {
                 Ok(()) => return Ok(()),
                 Err(refused) => match *refused {
                     (_, Refused::NotRunning) => return Err(not_running()),
@@ -212,6 +219,14 @@ fn of(record: Py<PyAny>, event: Option<&PyEvent>) -> Record<Py<PyAny>> {
     match event {
         None => Record::Whole(record),
         Some(event) => Record::Parts(Arc::new(record), event.0.clone()),
+    }
+}
+
+pub fn haste(wake: bool) -> Haste {
+    if wake {
+        Haste::Wake
+    } else {
+        Haste::None
     }
 }
 

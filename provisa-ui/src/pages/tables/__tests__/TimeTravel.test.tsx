@@ -135,9 +135,9 @@ const mvList = (lastRefreshAt: number | null) => ({
       mvList: [
         {
           __typename: "MVType",
-          id: "view-trades",
+          id: "view-views.trades",
           sourceTables: [],
-          targetTable: "mv_trades",
+          targetTable: "mv_views__trades",
           refreshInterval: 300,
           enabled: true,
           status: "fresh",

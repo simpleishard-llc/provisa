@@ -66,7 +66,7 @@ def _risk_table() -> dict:
     return {
         "id": RISK,
         "source_id": "model",
-        "schema_name": "model",
+        "schema_name": "public",
         "table_name": "churn_risk",
         "cache_ttl": 0,
         "arguments": None,

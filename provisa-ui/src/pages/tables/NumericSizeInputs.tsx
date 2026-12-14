@@ -5,7 +5,7 @@
 // found in the LICENSE file in the root directory of this source tree.
 
 import { useState } from "react";
-import { Group, NumberInput, Text } from "@mantine/core";
+import { Checkbox, Group, NumberInput, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { NUMERIC_MAX_PRECISION, isNumericSize, numericSize, numericType } from "../../irTypes";
 
@@ -13,16 +13,23 @@ import { NUMERIC_MAX_PRECISION, isNumericSize, numericSize, numericType } from "
  * A numeric column's precision and scale (REQ-1961). With both set the column is exact and its
  * type is `numeric(p,s)`; with both empty it declares no size and is read as an approximate
  * number. The type changes only when the two fields together say one or the other.
+ * `inKey`: the column is part of a key, which needs its size (REQ-826).
+ * `measured`: the size was measured from the data and not declared (REQ-826); the checkbox
+ * declares it as it stands.
  */
 export function NumericSizeInputs({
   dataType,
   onChange,
   disabled = false,
+  inKey = false,
+  measured,
   testId,
 }: {
   dataType: string;
   onChange: (dataType: string) => void;
   disabled?: boolean;
+  inKey?: boolean;
+  measured?: { declared: boolean; onDeclare: (declared: boolean) => void };
   testId?: string;
 }) {
   const { t } = useTranslation();
@@ -39,6 +46,7 @@ export function NumericSizeInputs({
   };
   const empty = precision === "" && scale === "";
   const valid = precision !== "" && scale !== "" && isNumericSize(precision, scale);
+  const missing = empty ? inKey : !valid;
   const asNumber = (v: number | string): number | "" => (typeof v === "number" ? v : "");
 
   return (
@@ -54,7 +62,7 @@ export function NumericSizeInputs({
           allowDecimal={false}
           hideControls
           disabled={disabled}
-          error={!empty && !valid}
+          error={missing}
           size="xs"
           w={86}
         />
@@ -68,18 +76,32 @@ export function NumericSizeInputs({
           allowDecimal={false}
           hideControls
           disabled={disabled}
-          error={!empty && !valid}
+          error={missing}
           size="xs"
           w={86}
         />
       </Group>
-      <Text size="xs" c={!empty && !valid ? "red" : "dimmed"} mt={2}>
+      <Text size="xs" c={missing ? "red" : "dimmed"} mt={2}>
         {empty
-          ? t("tableEditForm.numericSizeNone")
+          ? t(inKey ? "tableEditForm.numericSizeKey" : "tableEditForm.numericSizeNone")
           : valid
-            ? t("tableEditForm.numericSizeExact")
+            ? t(
+                measured && !measured.declared
+                  ? "tableEditForm.numericSizeMeasured"
+                  : "tableEditForm.numericSizeExact",
+              )
             : t("tableEditForm.numericSizeInvalid", { max: NUMERIC_MAX_PRECISION })}
       </Text>
+      {measured && valid && (
+        <Checkbox
+          size="xs"
+          mt={4}
+          label={t("tableEditForm.numericSizeDeclare")}
+          checked={measured.declared}
+          onChange={(e) => measured.onDeclare(e.currentTarget.checked)}
+          disabled={disabled}
+        />
+      )}
     </div>
   );
 }

@@ -111,9 +111,8 @@ tables:
   - {name: county_name, data_type: varchar, description: The county's name, visible_to: [data_steward, insurance_analyst]}
   - {name: population, data_type: integer, description: The county's population, visible_to: [data_steward, insurance_analyst]}
   - {name: building_value_usd, data_type: double, description: The value of all the county's buildings in USD, visible_to: [data_steward, insurance_analyst]}
-  - {name: risk_score, data_type: double, description: FEMA's all-hazard risk index score, visible_to: [data_steward, insurance_analyst]}
+  - {name: risk_score, data_type: double, description: 'FEMA''s all-hazard risk index score, the county''s national percentile of risk from 0 to 100', visible_to: [data_steward, insurance_analyst]}
   - {name: risk_rating, data_type: varchar, description: 'FEMA''s all-hazard risk rating, from Very Low to Very High', visible_to: [data_steward, insurance_analyst]}
-  - {name: risk_national_pctl, data_type: double, description: The county's national percentile of all-hazard risk, visible_to: [data_steward, insurance_analyst]}
   - {name: eal_score, data_type: double, description: FEMA's expected annual loss score across every hazard, visible_to: [data_steward, insurance_analyst]}
   - {name: eal_rating, data_type: varchar, description: FEMA's expected annual loss rating across every hazard, visible_to: [data_steward, insurance_analyst]}
   - {name: earthquake_risk_score, data_type: double, description: FEMA's earthquake risk index score, visible_to: [data_steward, insurance_analyst]}
@@ -164,7 +163,6 @@ views:
            SUM(p.insured_value) / MAX(r.building_value_usd) AS share_of_building_value,
            MAX(r.risk_score) AS risk_score,
            MAX(r.risk_rating) AS risk_rating,
-           MAX(r.risk_national_pctl) AS risk_national_pctl,
            MAX(r.eal_rating) AS eal_rating,
            MAX(w.buildings_fraction_direct_exposure) AS wildfire_direct_exposure,
            MAX(s.storm_damage_5y) AS storm_damage_5y
@@ -186,9 +184,8 @@ views:
   - {name: policies, data_type: bigint, description: The insurer's policies in the county, visible_to: [data_steward, insurance_analyst]}
   - {name: tiv, data_type: decimal, description: Their total insured value (TIV) in USD, visible_to: [data_steward, insurance_analyst]}
   - {name: share_of_building_value, data_type: double, description: TIV as a share of the value of all the county's buildings, visible_to: [data_steward, insurance_analyst]}
-  - {name: risk_score, data_type: double, description: FEMA's all-hazard risk index score, visible_to: [data_steward, insurance_analyst]}
+  - {name: risk_score, data_type: double, description: 'FEMA''s all-hazard risk index score, the county''s national percentile of risk from 0 to 100', visible_to: [data_steward, insurance_analyst]}
   - {name: risk_rating, data_type: varchar, description: FEMA's all-hazard risk rating, visible_to: [data_steward, insurance_analyst]}
-  - {name: risk_national_pctl, data_type: double, description: The county's national percentile of all-hazard risk, visible_to: [data_steward, insurance_analyst]}
   - {name: eal_rating, data_type: varchar, description: FEMA's expected annual loss rating, visible_to: [data_steward, insurance_analyst]}
   - {name: wildfire_direct_exposure, data_type: double, description: The share of its buildings a wildfire could reach directly, visible_to: [data_steward, insurance_analyst]}
   - {name: storm_damage_5y, data_type: double, description: Storm property damage in the county since 2020 in USD, visible_to: [data_steward, insurance_analyst]}

@@ -32,6 +32,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from provisa.core import request_deadline
+from provisa.executor.drivers.bigquery import query_job
 from provisa.executor.result import QueryResult
 from provisa.executor.result import ResultStream
 from provisa.federation.bigquery_store import schema_field
@@ -314,7 +315,7 @@ class BigQueryFederationRuntime:  # REQ — BigQuery federation engine
 
     # -- execution -------------------------------------------------------------
 
-    def run_sync(self, sql: str, params: list | None = None) -> ResultStream:
+    def run_sync(self, sql: str, params: dict[str, Any] | None = None) -> ResultStream:
         """Execute BigQuery-dialect SQL (transpiled by the backend seam) and STREAM it.
 
         Built on the lazy ``to_arrow_iterable`` terminal (``run_arrow_stream``) so the pgwire ENGINE
@@ -322,20 +323,19 @@ class BigQueryFederationRuntime:  # REQ — BigQuery federation engine
         schema, batches = self.run_arrow_stream(sql, params)
         return stream_rows_from_arrow(schema, batches)
 
-    async def run(self, sql: str, params: list | None = None) -> QueryResult:
+    async def run(self, sql: str, params: dict[str, Any] | None = None) -> QueryResult:
         return await run_async_materialized(self.run_sync, sql, params)
 
     # -- Arrow transport -------------------------------------------------------
 
-    def run_arrow(self, sql: str, params: list | None = None) -> Any:
+    def run_arrow(self, sql: str, params: dict[str, Any] | None = None) -> Any:
         """Execute BigQuery-dialect SQL and return a ``pyarrow.Table`` — BigQuery delivers Arrow
         natively via the Storage Read API (``to_arrow``), so no Python rows are materialized."""
-        del params
-        job = self._client.query(sql)
+        job = query_job(self._client, sql, params)
         with request_deadline.cancel_on_deadline(_job_cancel(job)):
             return job.to_arrow()
 
-    def run_arrow_stream(self, sql: str, params: list | None = None) -> tuple[Any, Any]:
+    def run_arrow_stream(self, sql: str, params: dict[str, Any] | None = None) -> tuple[Any, Any]:
         """Execute BigQuery-dialect SQL and return ``(schema, batch_generator)`` for lazy record-batch
         streaming through the Flight server's GeneratorStream (REQ-1216, REQ-1217).
 
@@ -344,8 +344,7 @@ class BigQueryFederationRuntime:  # REQ — BigQuery federation engine
         zero-row result yields an empty-schema stream (column names from the query schema, no rows)."""
         import pyarrow as pa
 
-        del params
-        job = self._client.query(sql)
+        job = query_job(self._client, sql, params)
         with request_deadline.cancel_on_deadline(_job_cancel(job)):
             it = job.result()
             batch_iter = iter(it.to_arrow_iterable())

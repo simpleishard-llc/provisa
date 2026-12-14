@@ -23,9 +23,15 @@ from collections.abc import Callable, Sequence
 import sqlglot
 from sqlglot.dialects.postgres import Postgres
 
-from provisa.compiler.cte_utils import cte_in_scope, names_a_cte_in_scope
+from provisa.compiler.cte_utils import (
+    cte_in_scope,
+    names_a_cte_in_scope,
+    relation_named,
+    relations_of,
+)
 from provisa.core.pg_error import MARK, raising
 from provisa.transpiler import (
+    bigquery_lists,
     clickhouse_case_fold,
     dialects,
     distinct_rows,
@@ -58,6 +64,7 @@ from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
 from provisa.transpiler.native_arrays import resolve_native_arrays
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
+from provisa.transpiler.nested_reads import BUILDS_WITH_CALLS, GROUPED_ONLY, per_parent_row
 from provisa.transpiler.duckdb_json_once import json_written_once
 from provisa.transpiler.kept_on_tree import kept_on
 from provisa.transpiler.pg_forms_json import json_member
@@ -233,6 +240,7 @@ def _trino_rewrites(tree: exp.Expr) -> exp.Expr:
     tree = _rewrite_json_build_object_for_trino(tree)
     tree = _rewrite_json_arrayagg_for_trino(tree)
     tree = _rewrite_empty_json_list_for_trino(tree)
+    tree = _nested_json_for_trino(tree)
     tree = _rewrite_regex_backreferences_for_trino(tree)
     tree = _rewrite_json_size_for_trino(tree)
     return _rewrite_to_json_for_trino(tree)
@@ -639,6 +647,20 @@ def _rewrite_empty_json_list_for_trino(tree: exp.Expr) -> exp.Expr:
     return tree.transform(_transform, copy=False)
 
 
+def _nested_json_for_trino(tree: exp.Expr) -> exp.Expr:
+    """A relationship field nested in another's object (sql_selection.grouped_read), or a declared
+    object in it, is the JSON it is, not a string of it: Trino holds either as text, which
+    JSON_OBJECT embeds as a string unless told FORMAT JSON. So the answer's bytes are the engine's own (REQ-2404)."""
+    for pair in tree.find_all(exp.JSONKeyValue):
+        value = pair.expression
+        read = value.this if isinstance(value, exp.Coalesce) else value
+        if isinstance(value, exp.JSONObject) or (
+            isinstance(read, exp.Column) and _is_json_text_aggregate(read)
+        ):
+            pair.set("expression", exp.FormatJson(this=value))
+    return tree
+
+
 def _rewrite_epoch_of_timestamp_for_trino(tree: exp.Expr) -> exp.Expr:
     """PostgreSQL reads the epoch of a timestamp without a time zone as UTC; Trino's TO_UNIXTIME
     reads it in the session's zone, so the same statement gave a different number by the
@@ -755,30 +777,37 @@ def rewrite_prometheus_labels_for_trino(
     populated at registration time — to that table's label column names; every other table's
     columns pass through untouched. A single-table query need not alias its label references; a
     multi-table query needs the label qualified by that table's alias to disambiguate."""
-    alias_labels: dict[str | None, set[str]] = {}
+    labelled: dict[int, set[str]] = {}  # each prometheus table read, by identity
     for tbl in tree.find_all(exp.Table):
         catalog = tbl.args.get("catalog")
         if catalog is None:
             continue
         labels = label_columns.get((catalog.name, tbl.name))
         if labels:
-            alias_labels[tbl.alias_or_name] = labels
-    if not alias_labels:
+            labelled[id(tbl)] = labels
+    if not labelled:
         return tree
-    single_alias = next(iter(alias_labels)) if len(alias_labels) == 1 else None
 
-    def _rewrite(node: exp.Expression) -> exp.Expression:
-        if isinstance(node, exp.Column) and not isinstance(node.parent, exp.Bracket):
-            tbl_alias = node.table or single_alias
-            labels = alias_labels.get(tbl_alias) if tbl_alias else None
-            if labels and node.name in labels:
-                return exp.Bracket(
-                    this=exp.Column(this=exp.to_identifier("labels"), table=node.args.get("table")),
-                    expressions=[exp.Literal.string(node.name)],
-                )
-        return node
+    def _labels_of(column: exp.Column) -> set[str]:
+        """The labels of the prometheus table ``column`` reads: the one it names where it stands
+        (every governed relation reads its table by the same name, REQ-039), or, unqualified, the
+        one its own SELECT reads."""
+        if column.table:
+            return labelled.get(id(relation_named(column)), set())
+        select = column.find_ancestor(exp.Select)
+        found = [] if select is None else [id(t) for t in relations_of(select) if id(t) in labelled]
+        return labelled[found[0]] if len(found) == 1 else set()
 
-    return tree.transform(_rewrite, copy=False)
+    for column in list(tree.find_all(exp.Column)):
+        if isinstance(column.parent, exp.Bracket) or column.name not in _labels_of(column):
+            continue
+        column.replace(
+            exp.Bracket(
+                this=exp.Column(this=exp.to_identifier("labels"), table=column.args.get("table")),
+                expressions=[exp.Literal.string(column.name)],
+            )
+        )
+    return tree
 
 
 def _rewrite_to_json_for_trino(tree: exp.Expr) -> exp.Expr:
@@ -1560,6 +1589,14 @@ def _rewrite_json_agg_for_duckdb(tree: exp.Expr) -> exp.Expr:
             inner = node.expressions[0]
         elif isinstance(node, exp.JSONArrayAgg):
             inner = node.this
+        if isinstance(inner, exp.Order):
+            # An ordered list (REQ-2404), which the macro takes no more than a FILTER.
+            ordered = exp.Order(
+                this=json_member(inner.this.transform(_transform)),
+                expressions=[key.copy() for key in inner.expressions],
+            )
+            listing = exp.Anonymous(this="list", expressions=[ordered])
+            return exp.Anonymous(this="to_json", expressions=[listing])
         if inner is not None:
             # Recurse: transform is pre-order and skips a replaced node's children, so a
             # nested aggregate (a one-to-many inside a one-to-many) would survive unrewritten.
@@ -2807,7 +2844,7 @@ def _lowered(
         tree = _strip_schema_qualifiers(tree)
     # REQ-1965: each read of a natively array/struct/map column becomes this backend's own
     # to-JSON expression here, the one place every route's dialect is known.
-    tree = resolve_native_json(tree, target_dialect)
+    tree = resolve_native_json(tree, target_dialect, engine_kind)
     # REQ-2171: each subtyped column read as a value, in PostgreSQL's canonical text.
     tree = resolve_reads(tree, target_dialect)
     from provisa.vector.similarity import lower as _lower_similarity
@@ -2821,6 +2858,8 @@ def _lowered(
     if target_dialect == "postgres":
         tree = pg_syntax.overlaps_restored(tree)
     tree = ported.restored(tree)
+    if target_dialect == "bigquery":
+        tree = bigquery_lists.memberships(tree)  # REQ-913: after every step that writes one
     if target_dialect == "clickhouse":
         # REQ-2236: last, so a lower() or upper() any step wrote folds every letter as PostgreSQL's
         # does, in the form the ClickHouse product (engine_kind) runs.
@@ -2828,6 +2867,14 @@ def _lowered(
     if json_build_object:
         if target_dialect != "postgres":
             raise ValueError(f"json_build_object is PostgreSQL's; the target is {target_dialect}")
+        # REQ-913: walk-test, decides only the walk
+        if generated and "_read" in said and engine_kind not in GROUPED_ONLY:
+            # REQ-2404: each relationship field read per row of its parent.
+            tree = per_parent_row(tree, rows_as_objects=engine_kind is not None)
+        tree = json_objects_built(tree)
+    elif (
+        target_dialect == "postgres" and generated and engine_kind in BUILDS_WITH_CALLS
+    ):  # REQ-2404
         tree = json_objects_built(tree)
     return tree, identify
 
@@ -3255,11 +3302,13 @@ def _exasol_stored_case(tree: exp.Expr) -> exp.Expr:  # REQ-1731
 
 
 def _strip_schema_qualifiers(tree: exp.Expr) -> exp.Expr:
-    """Drop db/catalog qualifiers from every table reference (sqlite target only), in place."""
+    """Drop db/catalog qualifiers from every table reference (sqlite target only), in place, as
+    the DIRECT route drops a flat source's (``sql_rewrite.strip_schema_tree``)."""
+    from provisa.compiler.sql_rewrite import strip_schema_tree
+
     for table in tree.find_all(exp.Table):
-        table.set("db", None)
         table.set("catalog", None)
-    return tree
+    return strip_schema_tree(tree)
 
 
 # ── CTE rewriter ──────────────────────────────────────────────────────────────

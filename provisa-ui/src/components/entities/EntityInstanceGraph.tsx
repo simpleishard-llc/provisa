@@ -22,11 +22,13 @@ import {
   fetchEdges,
   fetchHubRow,
   fetchNeighbours,
+  type EdgeFacts,
   type HubGraph,
   type HubRow,
 } from "../../api/entityInstances";
 import { entityHref } from "../../lib/entityHref";
 import { SidePanel } from "../collapsible/SidePanel";
+import { EntityLink } from "../EntityLink";
 import { BreakableName } from "../list/BreakableName";
 import { ProvisaGraph } from "../provisa-graph/ProvisaGraph";
 import {
@@ -135,9 +137,7 @@ function RowDetail({
 /** A line picked: the individual edges it stands for, each with its attributes. */
 function EdgeDetail({ graph, line }: { graph: HubGraph; line: InstanceEdge }) {
   const { t } = useTranslation();
-  const [read, setRead] = useState<{ edges: Record<string, unknown>[]; more: boolean } | null>(
-    null,
-  );
+  const [read, setRead] = useState<{ edges: EdgeFacts[]; more: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -153,7 +153,7 @@ function EdgeDetail({ graph, line }: { graph: HubGraph; line: InstanceEdge }) {
       live = false;
     };
   }, [graph, line.edge, line.from.key, line.to.key]);
-  const readMore = (shown: Record<string, unknown>[]) =>
+  const readMore = (shown: EdgeFacts[]) =>
     void fetchEdges(graph, line.edge, line.from.key, line.to.key, shown.length).then(
       (page) => setRead({ edges: [...shown, ...page.edges], more: page.more }),
       (e: unknown) => setError(messageOf(e)),
@@ -173,8 +173,21 @@ function EdgeDetail({ graph, line }: { graph: HubGraph; line: InstanceEdge }) {
         </Alert>
       )}
       {read === null && error === null && <Loader size="sm" />}
-      {read?.edges.map((values, i) => (
-        <Facts key={i} values={values} testId={`entity-instance-edge-facts-${i}`} />
+      {read?.edges.map((e, i) => (
+        <div key={i} data-testid={`entity-instance-edge-${i}`}>
+          {e.relationship !== null && (
+            <Text size="xs" data-testid={`entity-instance-edge-relationship-${i}`}>
+              {t("entityGraph.instance.fromRelationship")}{" "}
+              <EntityLink kind="relationship" id={e.relationship.id}>
+                {e.relationship.alias ?? e.relationship.id}
+              </EntityLink>
+            </Text>
+          )}
+          {e.attributes.map((values, a) => (
+            <Facts key={a} values={values} testId={`entity-instance-edge-attributes-${i}-${a}`} />
+          ))}
+          <Facts values={e.values} testId={`entity-instance-edge-facts-${i}`} />
+        </div>
       ))}
       {read?.more && (
         <Group>

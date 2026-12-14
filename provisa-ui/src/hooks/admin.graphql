@@ -28,6 +28,7 @@ fragment ColumnFields on TableColumnType {
   computedGqlAlias
   description
   dataType
+  measuredType
   subtype
   nativeFilterType
   nativeFilterRequired
@@ -143,6 +144,7 @@ query SourcesQuery {
     passwordRef
     changeSignal
     rowFetchByKeys
+    indexesUnread
     isSystem
     withdrawn
     setupOutcomes {
@@ -380,6 +382,7 @@ query TableListQuery($includeWithdrawn: Boolean! = false) {
       computedSqlAlias
       description
       dataType
+      subtype
       nativeFilterType
       nativeFilterRequired
       requiredBySteward
@@ -965,6 +968,7 @@ query AvailableColumnsMetadata($sourceId: String!, $schemaName: String!, $tableN
   availableColumnsMetadata(sourceId: $sourceId, schemaName: $schemaName, tableName: $tableName) {
     name
     dataType
+    measuredType
     subtype
     comment
     nativeFilterType
@@ -972,6 +976,26 @@ query AvailableColumnsMetadata($sourceId: String!, $schemaName: String!, $tableN
     isPrimaryKey
     path
     suppliedTags
+  }
+}
+
+query TextProposal($sourceId: String!, $schemaName: String!, $tableName: String!) {
+  textProposal(sourceId: $sourceId, schemaName: $schemaName, tableName: $tableName) {
+    status
+    error
+    columns {
+      name
+      prose
+      reason
+      values
+      words
+      different
+      found
+    }
+    key
+    suggestedKey
+    updatesFollowed
+    suggestedTimestamp
   }
 }
 

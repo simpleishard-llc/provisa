@@ -52,7 +52,7 @@ from provisa.profiler.statement import (
 )
 from provisa.transpiler.router import Route
 from provisa.transpiler.transpile import transpile
-from tests.helpers import unscoped_role
+from tests.helpers import stand_in_plan, unscoped_role
 
 _META = TableMeta(
     table_id=7,
@@ -369,7 +369,7 @@ class _FakePipeline:
         async def _route(sql):
             self.statements.append(sql)
             r = self.block_route if "TABLESAMPLE" in sql else self.route
-            return SimpleNamespace(
+            return stand_in_plan(
                 route=r, sql=transpile(sql, "postgres", generated=False), dialect="postgres"
             )
 
@@ -516,7 +516,7 @@ async def test_a_block_sample_that_drew_no_block_is_read_again_at_four_times(mon
     clause = re.compile(r" TABLESAMPLE SYSTEM \(([\d.]+)\)")
 
     async def _route(sql):
-        return SimpleNamespace(route=Route.DIRECT, sql=sql, dialect="postgres")
+        return stand_in_plan(route=Route.DIRECT, sql=sql, dialect="postgres")
 
     async def _execute(plan):
         found = clause.search(plan.sql)

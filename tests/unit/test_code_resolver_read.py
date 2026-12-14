@@ -145,19 +145,20 @@ def _state(
             if column["column_name"] in (hidden or {}).get(table["id"], set()):
                 column["visible_to"] = []
     registry = MVRegistry()
-    registry.register(
-        MVDefinition(
-            id="view-order_clips",
-            source_tables=[],
-            target_catalog="mat_store",
-            target_schema="org_default_mv_cache",
-            target_table="mv_order_clips",
-            sql=definition,
-            semantic_sql=definition,
-            view_table="order_clips",
-            status=MVStatus.FRESH,
-        )
+    view = MVDefinition(
+        id="view-sales.order_clips",
+        source_tables=[],
+        target_catalog="mat_store",
+        target_schema="org_default_mv_cache",
+        target_table="mv_order_clips",
+        sql=definition,
+        semantic_sql=definition,
+        view_schema="sales",
+        view_table="order_clips",
+        status=MVStatus.FRESH,
     )
+    view.built = view.settled = view.definition  # its rows are of it as it is
+    registry.register(view)
     return RoleState(
         admin_db=None,
         contexts={"analyst": ctx},
@@ -192,8 +193,8 @@ def _state(
         ],
         metrics={},
         federation_engine=None,
-        view_sql_map={"order_clips": f"SELECT * FROM {_STORED}"},
-        stored_view_reads={"order_clips"},
+        view_sql_map={"sales.order_clips": f"SELECT * FROM {_STORED}"},
+        stored_view_reads={"sales.order_clips"},
         mv_registry=registry,
         role_build_inputs={
             "withdrawn_tables": [],
@@ -369,7 +370,9 @@ async def test_a_direct_read_of_the_bridge_is_filtered_by_the_rule_on_each_input
     the reader's rule on each is held through that input's relationship to the bridge."""
     governed = await _govern(monkeypatch, _READ_BRIDGE, _state(rules={2: "id = 1"}))
     flat = governed.replace('"', "")
-    assert "EXISTS(SELECT 1 FROM clips AS __rule_2 WHERE __rule_2.id = m.clip_id" in flat, governed
+    assert (
+        "EXISTS(SELECT 1 FROM clips AS __rule_2 WHERE __rule_2.id = _provisa_source.clip_id" in flat
+    ), governed
     assert "__rule_2.id = 1" in flat, governed
 
 

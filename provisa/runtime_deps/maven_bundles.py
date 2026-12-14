@@ -34,7 +34,13 @@ from defusedxml.ElementTree import parse as parse_xml
 
 from provisa.api.admin.secret_redaction import redact_url_password  # REQ-1575
 from provisa.core.host_lock import FileLock
-from provisa.runtime_deps.rate_limit import RETRY_STATUSES, RateLimited, RateLimitWaiter
+from provisa.runtime_deps.rate_limit import (
+    PUBLISHED_RETRY_STATUSES,
+    RETRY_STATUSES,
+    NotServed,
+    RateLimited,
+    RateLimitWaiter,
+)
 from provisa.runtime_deps.pgwire_bundles import (
     BundleSpec,
     BundleUnavailable,
@@ -79,17 +85,22 @@ def artifact_url(artifact: str, version: str, repo: str | None = None) -> str:
 
 def _get_ok(url: str, consume) -> None:
     """GET ``url`` and pass the 200 response to ``consume``. A 429 or 503 is waited out for its
-    Retry-After (``rate_limit``); a repository that keeps refusing is reported as rate-limiting."""
+    Retry-After (``rate_limit``); a repository that keeps refusing is reported as rate-limiting. A
+    404 from Maven Central itself is waited out too: every artifact asked for is pinned, so it is
+    published there. From any other repository a 404 says it does not hold the artifact."""
     import httpx
 
     waiter = RateLimitWaiter(url)
+    passing = PUBLISHED_RETRY_STATUSES if url.startswith(f"{CENTRAL}/") else RETRY_STATUSES
     while True:
         with httpx.stream("GET", url, follow_redirects=True, timeout=120.0) as resp:
-            if resp.status_code in RETRY_STATUSES:
+            if resp.status_code in passing:
                 try:
                     waiter.wait(resp.status_code, resp.headers.get("Retry-After"))
                 except RateLimited as exc:
                     raise BundleUnavailable(f"{exc}; Maven is rate-limiting") from exc
+                except NotServed as exc:
+                    raise BundleUnavailable(str(exc)) from exc
                 continue
             if resp.status_code != HTTPStatus.OK:
                 raise BundleUnavailable(f"{redact_url_password(url)}: HTTP {resp.status_code}")

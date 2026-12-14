@@ -35,7 +35,7 @@ from sqlglot import exp
 
 from provisa.entities.text.scope import ScanTarget
 from provisa.transpiler.transpile import transpile
-from provisa.vector import text_embedding, text_refresh, text_runtime
+from provisa.vector import text_embedding, text_refresh, text_rows
 from provisa.vector.providers import (
     BatchLimits,
     EmbeddingBusy,
@@ -47,9 +47,9 @@ from provisa.vector.providers import (
 )
 from provisa.vector.registry import VectorModel
 from provisa.vector.text_embedding import Companion, KeyedText, declare, progress, stored, vectors
-from provisa.vector.text_refresh import Asking, Texts, refresh
-from provisa.vector.text_runtime import KeyColumn, TableRead, TableTexts
-from tests.unit.text_refresh_double import listed
+from provisa.vector.text_refresh import Asking, clean_up, refresh
+from provisa.vector.text_rows import KeyColumn, TableRead, TableTexts
+from tests.unit.text_refresh_double import DuckStore, Listed, Runtime, listed
 
 NOTES = Companion(table_id=7, domain_id="sales", table_name="notes", column_name="body")
 NOW = "2026-12-12 12:00:00"
@@ -154,30 +154,6 @@ def asking(model: VectorModel) -> Asking:
 # -- the store and the table -----------------------------------------------------------------------
 
 
-class DuckStore:
-    """The materialization store as an in-memory DuckDB."""
-
-    takes_arrow = False  # each statement is run, and read by the test, as SQL
-
-    def __init__(self) -> None:
-        self.db = duckdb.connect()
-        self.read_sizes: list[int] = []
-
-    def table(self, schema_name: str, table_name: str) -> exp.Table:
-        return exp.table_(table_name, db=schema_name, quoted=True)
-
-    def schema(self, schema_name: str) -> exp.Table:
-        return exp.Table(db=exp.to_identifier(schema_name, quoted=True))
-
-    async def run(self, statement: exp.Expr) -> None:
-        self.db.execute(transpile(statement, "duckdb", generated=False))
-
-    async def read(self, statement: exp.Expr) -> list[tuple]:
-        rows = self.db.execute(transpile(statement, "duckdb", generated=False)).fetchall()
-        self.read_sizes.append(len(rows))
-        return rows
-
-
 async def declared_store() -> DuckStore:
     store = DuckStore()
     await declare(store, NOTES)
@@ -193,8 +169,9 @@ def notes(n: int) -> list[KeyedText]:
 
 
 async def bring_up(store: DuckStore, rows: list[KeyedText], model: VectorModel, **kw: Any) -> Any:
+    """``store`` brought up to ``rows`` by a full check."""
     texts = kw.pop("texts", None) or listed(rows, page=100)
-    return await refresh(store, NOTES, texts, asking(model), now=lambda: NOW, **kw)
+    return await refresh(store, NOTES, texts, asking(model), now=lambda: NOW, full=True, **kw)
 
 
 # -- what a request may hold -----------------------------------------------------------------------
@@ -340,8 +317,8 @@ class TestRefresh:
         store.read_sizes.clear()
         await bring_up(store, notes(300), model)
         assert max(store.read_sizes) <= 100  # a page's hashes, never the whole companion
-        out = await bring_up(store, notes(250), model)
-        assert out.removed == 50 and len(await stored(store, NOTES)) == 250
+        assert await clean_up(store, NOTES, listed(notes(250)), now=lambda: NOW) == 50
+        assert len(await stored(store, NOTES)) == 250
 
     async def test_a_model_change_cut_short_goes_on_and_keeps_what_it_made(self, serve):
         service, store = serve(), await declared_store()
@@ -360,15 +337,17 @@ class TestRefresh:
     async def test_the_newest_rows_are_embedded_first(self, serve):
         service, store = serve(), await declared_store()
         rows = notes(300)
-        base = listed(rows, page=100)
         newest_read: list[int] = []
 
-        async def newest():
-            for i in range(300, 0, -100):
-                newest_read.append(i)
-                yield list(reversed(rows[i - 100 : i]))
+        class Dated(Listed):
+            newest_first = True
 
-        texts = Texts(count=base.count, pages=base.pages, newest=newest)
+            async def newest(self):
+                for i in range(300, 0, -100):
+                    newest_read.append(i)
+                    yield list(reversed(rows[i - 100 : i]))
+
+        texts = Dated(rows, page=100)
         model = service.model(batch_texts=50, concurrent_requests=1)
         service.down_after = 3
         with pytest.raises(httpx.HTTPStatusError):
@@ -387,32 +366,6 @@ class TestRefresh:
 # -- the pages -------------------------------------------------------------------------------------
 
 
-class Runtime:
-    """The federation runtime a table's texts are read through, on DuckDB."""
-
-    def __init__(self, ddl: list[str]) -> None:
-        self.db = duckdb.connect()
-        for statement in ddl:
-            self.db.execute(statement)
-        self.sizes: list[int] = []
-
-    async def read_table(self, identity: Any) -> exp.Table:
-        return exp.table_(identity.table_name, db=identity.schema_name, quoted=True)
-
-    def engine_physical(self, tree: exp.Expr) -> exp.Expr:
-        return tree
-
-    def bound(self, tree: exp.Expr, values: tuple) -> Any:
-        assert values == ()
-        return SimpleNamespace(text=transpile(tree, "duckdb", generated=False))
-
-    async def execute_engine(self, statement: Any, *, authorization: Any) -> Any:
-        assert authorization is not None
-        rows = self.db.execute(statement.text).fetchall()
-        self.sizes.append(len(rows))
-        return SimpleNamespace(rows=rows)
-
-
 TARGET = ScanTarget(7, "src", "s", "notes", "sales", "body")
 
 
@@ -425,7 +378,7 @@ async def read_all(runtime: Runtime, read: TableRead, *, newest: bool = False) -
 class TestPages:
     @pytest.fixture(autouse=True)
     def _small_pages(self, monkeypatch):
-        monkeypatch.setattr(text_runtime, "PAGE_ROWS", 10)
+        monkeypatch.setattr(text_rows, "PAGE_ROWS", 10)
 
     async def test_a_table_is_read_in_pages_by_its_key(self):
         runtime = Runtime(

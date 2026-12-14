@@ -27,7 +27,8 @@
       "moreOf": "更多 {{type}}",
       "moreEdges": "顯示更多",
       "hint": "按兩下記錄可將其展開或摺疊",
-      "pickHint": "選擇一筆記錄或一條線以查看其詳細資料。"
+      "pickHint": "選擇一筆記錄或一條線以查看其詳細資料。",
+      "fromRelationship": "來自關係"
     }
   }
 }

@@ -50,6 +50,7 @@ from provisa.compiler.sql_gen import compile_query as real_compile_query
 from provisa.pgwire import governed_plan
 from tests.unit.test_jsonapi import _build_test_schema
 from tests.role_state import RoleState
+from tests.helpers import stand_in_plan
 
 pytestmark = [pytest.mark.anyio]
 
@@ -87,10 +88,15 @@ class _Pipeline:
 
         sql, exec_params = entry_parts(statement)
         self.statements.append((sql, list(exec_params or [])))
-        return SimpleNamespace(sql=sql, params=list(exec_params or []))
+        return stand_in_plan(
+            sql=sql,
+            exec_params=list(exec_params or []),
+            dialect="postgres",
+            cache_hit=None,
+        )
 
     async def execute(self, plan, state):
-        sql, params = plan.sql, plan.params
+        sql, params = plan.sql, plan.exec_params
         if "COUNT(*)" in sql:
             return QueryResult(rows=[(_TABLE_ROWS,)], column_names=["total"])
 
@@ -306,7 +312,7 @@ async def test_jsonapi_total_is_counted_when_the_request_asks(surface):
     assert len(surface.pipeline.sql) == 2, surface.pipeline.sql
     assert len(counts) == 1
     assert counts[0].startswith("SELECT COUNT(*) AS total FROM (")
-    assert counts[0].endswith(") AS _provisa_count")
+    assert counts[0].endswith(") AS _counted_rows")
 
     assert body["meta"]["total"] == _TABLE_ROWS
     assert [r["id"] for r in body["data"]] == [str(i) for i in range(1, 26)]

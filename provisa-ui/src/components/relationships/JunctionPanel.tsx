@@ -15,6 +15,7 @@ import { keyList } from "../../naming";
 import type { ListedTable } from "../../types/admin";
 import { tableRef, type RelForm } from "./relationship-types";
 import { FormChecks, FormField, FormLayout } from "../form/FormLayout";
+import { KeyColumnSizes } from "./KeyColumnSizes";
 
 interface JunctionPanelProps {
   form: RelForm;
@@ -127,6 +128,15 @@ export function JunctionPanel({ form, setForm, tables, testIdPrefix }: JunctionP
                 data-testid={`${testIdPrefix}-via-target-column`}
               />
             </FormField>
+            <KeyColumnSizes
+              tables={tables}
+              end={{
+                table: form.viaTable,
+                columns: `${form.viaSourceColumn},${form.viaTargetColumn}`,
+              }}
+              sizes={form.keySizes}
+              onChange={(keySizes) => setForm({ ...form, keySizes })}
+            />
             <FormField size="medium">
               <Select
                 label={t("addRelationshipForm.viaTypeColumnLabel")}

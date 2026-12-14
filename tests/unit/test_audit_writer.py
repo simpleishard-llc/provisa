@@ -32,6 +32,7 @@ import threading
 import time
 import uuid
 from datetime import datetime, timezone
+from typing import Any
 
 import pytest
 
@@ -49,7 +50,7 @@ def _record(
     meter_pool: object | None = None,
     hot_counts: object | None = None,
     route: str | None = None,
-    status_code: int = 200,
+    status_code: Any = 200,  # Any: None stands for a status nobody worked out
     query_log: bool = True,
 ) -> AuditRecord:
     return AuditRecord(
@@ -237,6 +238,182 @@ def test_a_failed_insert_is_logged_at_error_and_retried_until_it_lands(writer, s
     assert sorted(r["duration_ms"] for r in store.rows()) == [1, 2]  # each landed exactly once
     failures = [r for r in caplog.records if "audit batch insert failed" in r.getMessage()]
     assert len(failures) == 2 and all(r.levelno == logging.ERROR for r in failures)
+
+
+# -- a record its store will never take -------------------------------------------------------------
+
+
+def _not_null(*_args) -> Exception:
+    from sqlalchemy.exc import IntegrityError
+
+    return IntegrityError(
+        "INSERT INTO query_audit_log",
+        {},
+        Exception(
+            'null value in column "status_code" violates not-null constraint\n'
+            "DETAIL:  Failing row contains (SELECT secret)."
+        ),
+    )
+
+
+def _refusing(store: _Store):
+    """``store.insert``, refusing as the database does any statement carrying a null status."""
+
+    async def insert(db: object, rows: list[dict]) -> None:
+        if any(row["status_code"] is None for row in rows):
+            store.thread_names.append("refused")
+            raise _not_null()
+        await store.insert(db, rows)
+
+    return insert
+
+
+def _refusals(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if "audit record refused" in r.getMessage()]
+
+
+def test_a_record_the_store_refuses_is_named_and_the_rest_of_its_batch_lands(store, caplog):
+    writer = AuditWriter(interval_s=0.05, retry_s=0.01, insert=_refusing(store)).start()
+    try:
+        with caplog.at_level(logging.ERROR, logger="provisa.audit.writer"):
+            for n in range(9):
+                writer.enqueue(_record(n, status_code=None if n == 4 else 200))
+            assert writer.flush(3.0), writer.status()
+            attempts = len(store.thread_names)
+            time.sleep(0.1)
+            assert len(store.thread_names) == attempts  # nothing is tried again
+            writer.enqueue(_record(20))
+            assert writer.flush(3.0), writer.status()
+    finally:
+        writer.close(5.0)
+    assert [r["duration_ms"] for r in store.rows()] == [0, 1, 2, 3, 5, 6, 7, 8, 20]
+    (said,) = _refusals(caplog)
+    assert "alice" in said and "analyst" in said and "pgwire" in said and "status_code" in said
+    assert "secret" not in said  # the store's copy of the row is not repeated in the log
+
+
+def test_a_store_lost_while_a_refused_record_is_singled_out_lands_the_rest_once(store, caplog):
+    calls = [0]
+    refusing = _refusing(store)
+
+    async def insert(db: object, rows: list[dict]) -> None:
+        calls[0] += 1
+        if calls[0] == 3:  # the whole batch, its first half, then the second half
+            raise ConnectionError("store unreachable")
+        await refusing(db, rows)
+
+    writer = AuditWriter(interval_s=0.05, retry_s=0.01, insert=insert).start()
+    try:
+        with caplog.at_level(logging.ERROR, logger="provisa.audit.writer"):
+            for n in range(4):
+                writer.enqueue(_record(n, status_code=None if n == 3 else 200))
+            assert writer.flush(3.0), writer.status()
+    finally:
+        writer.close(5.0)
+    assert [r["duration_ms"] for r in store.rows()] == [0, 1, 2]
+    assert len(_refusals(caplog)) == 1
+
+
+def test_a_record_whose_row_cannot_be_made_is_named_and_the_rest_land(writer, store, caplog):
+    import dataclasses
+
+    with caplog.at_level(logging.ERROR, logger="provisa.audit.writer"):
+        writer.enqueue(_record(1))
+        writer.enqueue(dataclasses.replace(_record(2), table_ids=(8,)))  # not in the model
+        writer.enqueue(_record(3))
+        assert writer.flush(3.0), writer.status()
+    assert [r["duration_ms"] for r in store.rows()] == [1, 3]
+    (said,) = _refusals(caplog)
+    assert "table id(s) 8" in said
+
+
+def test_a_refused_record_is_still_metered(store, caplog):
+    metered: list[str] = []
+
+    async def meter(_pool: object, org_id: str) -> None:
+        metered.append(org_id)
+
+    async def no_commit(*_args) -> None:
+        return None
+
+    async def stage(*_args) -> str:
+        return "production"
+
+    writer = AuditWriter(
+        interval_s=0.01,
+        retry_s=0.01,
+        insert=_refusing(store),
+        meter=meter,
+        deployed_commit=no_commit,
+        env_stage=stage,
+    ).start()
+    try:
+        writer.enqueue(_record(1, meter_pool=object(), status_code=None))
+        assert writer.flush(3.0), writer.status()
+    finally:
+        writer.close(5.0)
+    assert metered == ["default"]
+
+
+def test_a_meter_its_store_refuses_is_named_and_not_tried_again(store, caplog):
+    asked: list[str] = []
+
+    async def meter(_pool: object, org_id: str) -> None:
+        asked.append(org_id)
+        raise _not_null()
+
+    async def no_commit(*_args) -> None:
+        return None
+
+    async def stage(*_args) -> str:
+        return "production"
+
+    writer = AuditWriter(
+        interval_s=0.01,
+        retry_s=0.01,
+        insert=store.insert,
+        meter=meter,
+        deployed_commit=no_commit,
+        env_stage=stage,
+    ).start()
+    try:
+        with caplog.at_level(logging.ERROR, logger="provisa.audit.writer"):
+            writer.enqueue(_record(1, meter_pool=object()))
+            assert writer.flush(3.0), writer.status()
+    finally:
+        writer.close(5.0)
+    assert asked == ["default"]
+    assert any("metering refused for org default" in r.getMessage() for r in caplog.records)
+
+
+def test_a_record_whose_grants_cannot_be_read_does_not_stop_the_writer(writer, store, caplog):
+    import dataclasses
+
+    def unreadable() -> tuple[str, ...]:
+        raise KeyError("orders")
+
+    with caplog.at_level(logging.ERROR, logger="provisa.audit.writer"):
+        writer.enqueue(dataclasses.replace(_record(1), usage_db=object(), used_roles=unreadable))
+        assert writer.flush(3.0), writer.status()
+        writer.enqueue(_record(2))
+        assert writer.flush(3.0), writer.status()
+    assert [r["duration_ms"] for r in store.rows()] == [1, 2]
+    assert any("role grants used not known" in r.getMessage() for r in caplog.records)
+
+
+def test_the_real_log_refuses_a_record_with_no_status_and_takes_the_others(control_plane, caplog):
+    writer = AuditWriter(interval_s=0.05, retry_s=0.05).start()
+    db = control_plane.org()
+    try:
+        with caplog.at_level(logging.ERROR, logger="provisa.audit.writer"):
+            for n in range(5):
+                writer.enqueue(_record(n, db=db, status_code=None if n == 2 else 200))
+            assert writer.flush(10.0), writer.status()
+    finally:
+        writer.close(5.0)
+    assert _logged(db, "duration_ms") == [(0,), (1,), (3,), (4,)]
+    (said,) = _refusals(caplog)
+    assert "status_code" in said
 
 
 def test_flush_does_not_report_success_while_an_insert_keeps_failing(writer, store):

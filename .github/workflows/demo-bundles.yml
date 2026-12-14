@@ -180,6 +180,19 @@ jobs:
           bash scripts/ci/lanes/suite-prepare.sh
           PROVISA_LANE_TESTS="${TESTS:-tests/integration/test_sandbox_visitor_walk.py::test_a_visitor_opens_the_demo_walks_its_tour_and_closes_it[$DEMO]}" \
             uv run python scripts/ci/run_lane.py demo_walk
+      # How long the demo took to open, its views, and what each tour step and example answered.
+      - name: Show what the walk found
+        if: always()
+        env:
+          DEMO: ${{ matrix.demo }}
+        run: |
+          report="results/walk/visitor-walk-$DEMO.txt"
+          if [ -f "$report" ]; then
+            cat "$report"
+            { echo "### $DEMO"; echo '```'; cat "$report"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "$DEMO was not walked"
+          fi
       # On a failure; and on a dispatch naming its tests, whose measurements are kept there too.
       - name: Upload the walk's server log
         if: failure() || inputs.tests != ''

@@ -87,6 +87,13 @@ def _sql(model, cypher: str) -> str:
     return apply_graph_rewrites(sql_ast, graph_vars, lm).sql(dialect="postgres")
 
 
+def _parameterized_state():
+    """The REQ-1986 fixture's state, its source read under the catalog the model's nodes name."""
+    state = _openapi_state(_param("region", "query_param", True))
+    state.source_catalogs = {"src": "cat"}
+    return state
+
+
 def _rows(model, cypher: str) -> list[tuple]:
     _, con = model
     return con.execute(transpile_to_duckdb(_sql(model, cypher), generated=True)).fetchall()
@@ -221,7 +228,7 @@ def test_a_label_naming_a_parameterized_table_reads_it(model, cypher):
     "cypher", ["MATCH (x:P)-[r:T]->(y) RETURN y.name", "MATCH (x:P) RETURN x.name"]
 )
 async def test_a_label_naming_a_parameterized_table_still_requires_its_parameters(model, cypher):
-    state = _openapi_state(_param("region", "query_param", True))
+    state = _parameterized_state()
     with patch(_STEPS["openapi"], new=AsyncMock()) as step:
         with pytest.raises(
             ParameterRequired, match=r"'orders' requires the parameter\(s\) \['region'\]"
@@ -231,7 +238,7 @@ async def test_a_label_naming_a_parameterized_table_still_requires_its_parameter
 
 
 async def test_the_type_chip_sends_no_parameterized_table_to_be_refused(model):
-    state = _openapi_state(_param("region", "query_param", True))
+    state = _parameterized_state()
     with patch(_STEPS["openapi"], new=AsyncMock()) as step:
         await _read(state, _sql(model, "MATCH ()-[r:T]->() RETURN r LIMIT 25"))
     step.assert_not_awaited()

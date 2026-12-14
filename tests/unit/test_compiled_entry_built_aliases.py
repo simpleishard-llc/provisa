@@ -43,7 +43,12 @@ async def test_a_column_qualified_by_a_built_relation_alias_is_governed(monkeypa
     state = _fake_pipeline_state(tables=[_ORDERS_TABLE_DICT])
     monkeypatch.setattr(app_mod, "state", state, raising=False)
     governed = await _pipeline._govern_compiled(
-        entry_statement(_built(), []), "analyst", state, {}, sdl_joins=False
+        entry_statement(_built(), []),
+        "analyst",
+        state,
+        state.surfaces["analyst"],
+        {},
+        sdl_joins=False,
     )
     assert "'***'" in governed.governed_sql  # the analyst's mask on region
 
@@ -56,7 +61,12 @@ async def test_the_surface_keeps_its_built_statement(monkeypatch):
     monkeypatch.setattr(app_mod, "state", state, raising=False)
     statement = _built()
     await _pipeline._govern_compiled(
-        entry_statement(statement, []), "analyst", state, {}, sdl_joins=False
+        entry_statement(statement, []),
+        "analyst",
+        state,
+        state.surfaces["analyst"],
+        {},
+        sdl_joins=False,
     )
     # Governed on a copy: the surface's kept translation is not rewritten.
     assert isinstance(statement.find(exp.Table).args["alias"], exp.Identifier)

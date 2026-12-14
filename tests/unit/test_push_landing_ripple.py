@@ -78,6 +78,18 @@ async def _listen_once(state, engine, batch, *, row_materialize: bool = False) -
         )
 
 
+@pytest.fixture(autouse=True)
+def noted(monkeypatch) -> list[tuple[tuple[str, str, str], list[dict]]]:
+    """The rows a landed batch names for the table's text embeddings (REQ-2282)."""
+    told: list[tuple[tuple[str, str, str], list[dict]]] = []
+
+    async def rows_changed(_state, key, rows):
+        told.append((key, rows))
+
+    monkeypatch.setattr("provisa.vector.text_runtime.rows_changed", rows_changed)
+    return told
+
+
 def _state(db) -> SimpleNamespace:
     processor = SourceTableProcessor(
         _NODE,
@@ -130,3 +142,12 @@ async def test_a_row_level_table_is_left_to_its_row_cache(control_plane):
         assert engine.applied, "the batch was landed"
         async with db.acquire() as conn:
             assert await queue.peek_pending(conn, dependent_table=_VIEW) == []
+
+
+@pytest.mark.asyncio
+async def test_a_landed_batch_names_its_rows_for_the_text_embeddings(control_plane, noted):
+    """Each changed and each deleted row, whether or not the store found it changed (REQ-2282)."""
+    async with _db(control_plane) as db:
+        batch = [{"op": "update", "row": {"id": 1}}, {"op": "delete", "row": {"id": 2}}]
+        await _listen_once(_state(db), _Engine({"upserted": 0, "deleted": 1}), batch)
+    assert noted == [(("kafka_src", "s", "orders"), [{"id": 1}, {"id": 2}])]

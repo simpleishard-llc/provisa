@@ -359,6 +359,29 @@ class EngineTextSource:
             target, f"AND LENGTH(s.body) > 0 {past}ORDER BY s.id LIMIT {int(limit)}"
         )
 
+    async def section_fingerprints(
+        self, target: ScanTarget, *, after: str | None, limit: int
+    ) -> list[tuple[str, str]]:
+        """The ids and content fingerprints of up to ``limit`` of the sections with a text, in id
+        order, from the one past ``after``: no text is read."""
+        from provisa.compiler.sql_literals import sql_literal
+
+        past = "" if after is None else f"AND s.id > {sql_literal(after, 'postgres')} "
+        columns = f"s.{_quote(SECTION_ID)}, s.{_quote(SECTION_CONTENT_KEY)}"
+        async with self._state.model_db.acquire() as conn:
+            rows = await conn.fetch(
+                self._sections_read(target, columns)
+                + f"AND LENGTH(s.body) > 0 {past}ORDER BY s.id LIMIT {int(limit)}"
+            )
+        return [(str(r[0]), str(r[1])) for r in rows]
+
+    async def sections_named(self, target: ScanTarget, ids: list[str]) -> list[TextRow]:
+        """Those of the sections ``ids`` that have a text."""
+        from provisa.compiler.sql_literals import sql_literal
+
+        named = ", ".join(sql_literal(i, "postgres") for i in ids)
+        return await self._section_rows(target, f"AND LENGTH(s.body) > 0 AND s.id IN ({named})")
+
     async def settle(self, proposals: list[Proposal]) -> list[Mention]:
         from provisa.entities.store import normalize_value
         from provisa.entities.text.builtin import BY_ENTITY

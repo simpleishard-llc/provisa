@@ -32,6 +32,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from provisa.core.view_builds import view_build_id
+
 
 def source_node(source_id: str, schema_name: str, table_name: str) -> str:
     """The node of the registered source table ``(source_id, schema_name, table_name)``."""
@@ -110,10 +112,10 @@ def _nodes_of(
         return {source_node(row["source_id"], row["schema_name"], row["table_name"])}
     # A view registered as a table: its materialized form is a node; a view held only as SQL is
     # read through, so its own inputs are what the reading view reads.
-    materialized = registry.get(f"view-{row['table_name']}")
+    name = view_build_id(row["schema_name"], row["table_name"])
+    materialized = registry.get(name)
     if materialized is not None:
         return {view_node(materialized)}
-    name = f"view-{row['table_name']}"
     if name in seen:
         raise ValueError(f"view {row['table_name']!r} reads itself through other views")
     inline = _Inline(name, row["view_sql"])

@@ -27,6 +27,7 @@ import pytest
 
 from provisa.api.data import materialization as mat
 from provisa.cache.values_cte import InlineRows
+from tests.helpers import stand_in_plan
 
 _TABLE = {
     "table_name": "movie_hits",
@@ -264,7 +265,7 @@ async def test_above_0_the_rows_are_landed_kept_for_the_ttl_and_reused(monkeypat
 def test_a_plan_with_a_scratch_table_runs_through_the_pipeline_terminal():
     from provisa.pgwire._pipeline import streams_from_terminal
 
-    plan = SimpleNamespace(
+    plan = stand_in_plan(
         two_step=None,
         code_write=None,
         keyed_write=None,
@@ -288,7 +289,7 @@ async def test_the_terminal_drops_the_scratch_tables_however_the_statement_ends(
 
     monkeypatch.setattr(mat, "drop_scratch", _drop)
     monkeypatch.setattr(_pipeline, "_execute_plan_with_secrets", _fails)
-    plan = SimpleNamespace(
+    plan = stand_in_plan(
         scratch=(("loc", "scratch__x"),),
         embedded=None,
         two_step=None,

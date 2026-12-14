@@ -98,6 +98,21 @@ export async function fetchDemoStatus(name: string, ticket: string): Promise<Dem
   throw await refusedBy(res, "fetchDemoStatus");
 }
 
+/** What the server answers of an org's address: the demo a visitor's sandbox is or was of, and
+ * whether the sandbox has ended. ``demo`` is null for any other org, existing or not. */
+export interface SandboxAddress {
+  demo: string | null;
+  ended: boolean;
+}
+
+/** Asked as nobody: no login or visit this browser holds is sent, and the ask does not reach the
+ * sandbox, so it neither keeps one open nor starts one that has ended. */
+export async function fetchSandboxAddress(orgId: string): Promise<SandboxAddress> {
+  const res = await anonymousFetch(`${API_BASE}/public/sandboxes/${encodeURIComponent(orgId)}`);
+  if (!res.ok) throw new Error(requestFailed("fetchSandboxAddress", res.status));
+  return res.json();
+}
+
 export interface SandboxLimits {
   engine: string;
   memory_limit: number;

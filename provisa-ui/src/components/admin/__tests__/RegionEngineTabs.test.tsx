@@ -29,7 +29,7 @@ import {
 import { FederationEngineTab } from "../FederationEngineTab";
 import { OrgEngineTab } from "../OrgEngineTab";
 
-const auth = { capabilities: [] as string[], activeOrgId: "acme" as string | null };
+const auth = { capabilities: [] as string[], activeOrgId: "acme" as string | null, billing: true };
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
 vi.mock("../settingsCards", () => ({ FederationSettingsCards: () => null }));
 vi.mock("../../../api/admin", async (orig) => ({
@@ -108,7 +108,13 @@ const ENGINE: admin.FederationEngineState = {
   config: {},
   secret_set: {},
   engines: [
-    { key: "duckdb", label: "DuckDB", description: "In-process.", config_fields: [], unavailable: null },
+    {
+      key: "duckdb",
+      label: "DuckDB",
+      description: "In-process.",
+      config_fields: [],
+      unavailable: null,
+    },
   ],
   restart_required_note: "restart",
 };
@@ -134,6 +140,7 @@ const ORG_ENGINE: admin.OrgEngineState = {
 beforeEach(() => {
   auth.capabilities = PLATFORM_ADMIN;
   auth.activeOrgId = "acme";
+  auth.billing = true;
   vi.mocked(admin.fetchFederationEngine).mockReset().mockResolvedValue(ENGINE);
   vi.mocked(admin.fetchOrgEngine).mockReset().mockResolvedValue(ORG_ENGINE);
   fetchGrant.mockReset().mockResolvedValue(GRANT);
@@ -169,9 +176,7 @@ describe("Admin > Federation with regions", () => {
     expect(fetchGrant).toHaveBeenCalledWith("acme");
 
     expect(screen.getByTestId("federation-region-eu-kind")).toHaveTextContent("trino-byo");
-    expect(screen.getByTestId("federation-region-eu-url")).toHaveTextContent(
-      "${env:EU_TRINO_URL}",
-    );
+    expect(screen.getByTestId("federation-region-eu-url")).toHaveTextContent("${env:EU_TRINO_URL}");
 
     await user.click(screen.getByTestId("federation-region-tab-us"));
     expect(await screen.findByTestId("federation-region-us-kind")).toHaveTextContent("trino");
@@ -254,5 +259,21 @@ describe("Admin > Federation with regions", () => {
     expect(screen.queryByTestId("org-engine-mode")).not.toBeInTheDocument();
     expect(screen.queryByTestId("org-engine-save-button")).not.toBeInTheDocument();
     expect(screen.queryByTestId("org-engine-hosted-change")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["a demo sandbox", "sbx-visitor-1"],
+    ["a deployment with no billing", "acme"],
+  ])("reads no plan, and shows no error, in %s", async (_where, org) => {
+    // The org's lane route is the commercial plugin's: elsewhere it answers 404.
+    auth.capabilities = ORG_ADMIN;
+    auth.activeOrgId = org;
+    auth.billing = false;
+    vi.mocked(admin.fetchOrgEngine).mockRejectedValue(new Error("Org engine fetch failed (404)"));
+    render(<OrgEngineTab />, { mocks: choices(["eu", "us"]) });
+    expect(await screen.findByTestId("federation-region-tab-eu")).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByText(/Org engine fetch failed/)).not.toBeInTheDocument();
+    expect(admin.fetchOrgEngine).not.toHaveBeenCalled();
   });
 });

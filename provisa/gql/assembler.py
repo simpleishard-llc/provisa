@@ -26,6 +26,7 @@ from typing import Any, TypeVar
 from sqlalchemy import bindparam, select, update
 from sqlalchemy.exc import IntegrityError
 
+from provisa.core.ir_types import CalendarText, infinity_of
 from provisa.core.schema_org import node_ids, rel_ids
 from provisa.gql.translator_types import CUT_COLUMN, GraphVarKind, PathDepthExceeded
 
@@ -693,7 +694,8 @@ async def register_node_ids(  # REQ-394
 def to_serializable(obj: Any, *, keep_values: bool = False) -> Any:  # REQ-349, REQ-350
     """Recursively convert Node/Edge/Path to JSON-serializable dicts. A temporal value is
     written as Cypher writes it, and a decimal (a sized numeric) as the string of its exact
-    digits (REQ-1961), unless ``keep_values`` (Bolt, which sends a temporal value as its own
+    digits (REQ-1961); a date Python's calendar cannot hold and an infinite one, which openCypher
+    has no form for, as PostgreSQL's JSON writes it (REQ-1908); unless ``keep_values`` (Bolt, which sends a temporal value as its own
     structure, REQ-2173, and packs a decimal's digits itself)."""
     import datetime
     from decimal import Decimal
@@ -737,14 +739,20 @@ def to_serializable(obj: Any, *, keep_values: bool = False) -> Any:  # REQ-349, 
         return obj.as_map()
     if isinstance(obj, Duration):  # REQ-2173: as Cypher writes it
         return obj.iso()
+    if isinstance(obj, CalendarText):
+        # REQ-1908: a BC date or one past year 9999, in the JSON form every surface writes.
+        return obj.iso_text
+    if sign := infinity_of(obj):
+        return "infinity" if sign > 0 else "-infinity"
     if isinstance(obj, (datetime.date, datetime.time)):  # REQ-2173: as Cypher writes it
         from provisa.gql.temporal import cypher_text
 
         return cypher_text(obj)
     if isinstance(obj, Decimal):
-        # REQ-1961 (amended 2026-11-24): every JSON surface carries a sized numeric as the string
-        # of its exact digits, as Bolt, GraphQL and gRPC do; never rounded through a float.
-        from provisa.core.numeric_type import decimal_text
+        # REQ-1961, REQ-2171: its exact digits, never rounded through a float; a JSON answer
+        # writes them as its setting says (a number, or their string), any other as their string.
+        from provisa.core.numeric_type import DecimalText, decimal_text
 
-        return decimal_text(obj)
+        text = decimal_text(obj)
+        return DecimalText(text) if obj.is_finite() else text
     return obj

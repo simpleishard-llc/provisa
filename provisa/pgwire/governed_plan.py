@@ -39,12 +39,14 @@ One :class:`PlanSlot` per request holds the rules they share:
   is one plan for all of them.
 - a kept plan answers only the model version it was built under: ``schema_boot_id`` +
   ``schema_version``, bumped by every schema, masking, RLS, relationship and role change.
-- and only while every governance object it was built from is still the SAME
-  object (identity, not equality): a rebuild swaps those objects before it bumps
-  ``schema_version``, so the generation alone would let a plan built from the old objects answer
-  under the new number. The objects: the role's compilation context, RLS context and role
-  record, the masking rules, the registered tables, the relationships, the metrics, the source
-  types and the bound engine.
+  ``schema_boot_id`` names the governed model the request reads (``AppState.schema_boot_id``).
+- and only a request that HOLDS the same objects it was made from (``held``; identity, not
+  equality): the role's surface, or what the stage compiles from. They are the request's, taken
+  when it began, never looked up here: a rebuild may replace the model between the two, and a
+  plan made from the old surface must not answer a request that took the new one.
+- and only while every other governance object is still the same object: the role's record, the
+  masking rules, the registered tables, the relationships, the metrics, the source types and
+  the bound engine.
 - and only while the settings governance reads have the SAME VALUE (:func:`governance_settings`):
   the default row limit and the security mode. Neither moves the schema generation when it
   changes, so a plan built under the old value would otherwise answer until evicted.
@@ -87,19 +89,19 @@ def _acting_runtime(state: Any) -> Any:
     return state._active_runtime() if hasattr(type(state), "_active_runtime") else state
 
 
+def _generation(state: Any, runtime: Any) -> tuple[Any, Any]:
+    """``(schema_boot_id, schema_version)`` of the model this work reads."""
+    boot = state.schema_boot_id if runtime is state else state.model_id(runtime)
+    return (boot, state.schema_version)
+
+
 def governance_anchors(state: Any, role_id: str) -> tuple[Any, ...]:
-    """The objects governance reads for a role — compared by identity."""
+    """The objects governance reads for a role beside its surface — compared by identity."""
     return _anchors(state, _acting_runtime(state), role_id)
 
 
 def _anchors(state: Any, runtime: Any, role_id: str) -> tuple[Any, ...]:
-    from provisa.api.role_surface import built_surface
-
-    # One snapshot: context and row filters of one build.
-    surface = built_surface(runtime.surfaces[role_id])
     return (
-        surface.context,
-        surface.rls,
         runtime.roles.get(role_id),
         runtime.masking_rules,
         runtime.tables,
@@ -124,12 +126,20 @@ def governance_settings(state: Any) -> tuple[int, bool]:
     return (default_row_limit(), bool(getattr(state, "security_high", False)))
 
 
+#: Set while a statement Provisa wrote itself is governed (``own_statement``).
+OWN_STATEMENT: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "governs_an_own_statement", default=False
+)
+
+
 def reader_scoped_body(state: Any, stage: str, role_id: str, body: list[Any]) -> list[Any]:
     """``body`` with what governance reads of the request beside its statement, role and session
     variables, so a plan governed for one reader is never read for another:
 
     - the model build's measurement of the values behind fakes, which reads them as they are
       (REQ-1942, ``stage2._bind_fakes``): its plan never answers a reader, who is given the fake;
+    - whether Provisa wrote the statement from one it had judged (REQ-266, ``own_statement``): a
+      client's statement of the same words is refused for the names this one holds as Provisa's;
     - the reader's entitlement mask (REQ-2219). One that narrows nothing leaves the body as it
       was. The governance context is built once per role and narrowed per read, so it holds no
       mask."""
@@ -139,6 +149,8 @@ def reader_scoped_body(state: Any, stage: str, role_id: str, body: list[Any]) ->
         body = [*body, ("provisa.measuring", "1")]
     if stage == "governance":
         return body
+    if OWN_STATEMENT.get():
+        body = [*body, ("provisa.own_statement", "1")]
     from provisa.entitlements import runtime  # noqa: PLC0415
 
     mask_hash = runtime.current_mask_hash(state, role_id)
@@ -172,7 +184,12 @@ class Slot:
 
 
 class PlanSlot(Slot):
-    """A slot in the plan store of the bound org."""
+    """A slot in the plan store of the bound org.
+
+    ``held``: what the plan is made from, as the request holds it -- the role's surface it took,
+    or that surface's context, schema or what was derived from them. Passed by every caller and
+    never read here: what is in force by now may be another model's. ``extra_anchors``: the
+    registry's own objects the stage reads beside them."""
 
     def __init__(
         self,
@@ -180,8 +197,11 @@ class PlanSlot(Slot):
         stage: str,
         role_id: str,
         *body: Any,
+        held: tuple[Any, ...],
         extra_anchors: tuple[Any, ...] = (),
     ) -> None:
+        if not held or held[0] is None:
+            raise ValueError(f"a kept {stage!r} plan names the surface or context it is made from")
         runtime = _acting_runtime(state)
         self._state = state
         # The store of the org whose objects the plan is anchored to.
@@ -189,9 +209,9 @@ class PlanSlot(Slot):
         self._key = plans.Key(
             stage, role_id, *reader_scoped_body(state, stage, role_id, list(body))
         )
-        self._generation = (state.schema_boot_id, state.schema_version)
+        self._generation = _generation(state, runtime)
         self._under = plans.Under(
-            (*_anchors(state, runtime, role_id), *extra_anchors),
+            (*held, *_anchors(state, runtime, role_id), *extra_anchors),
             (*self._generation, *governance_settings(state)),
         )
         self._rebuilding_at_miss = False
@@ -208,7 +228,7 @@ class PlanSlot(Slot):
         return (
             not self._rebuilding_at_miss
             and not _rebuild_in_progress()
-            and (state.schema_boot_id, state.schema_version) == self._generation
+            and _generation(state, _acting_runtime(state)) == self._generation
         )
 
     def beside(self, values: Iterable[tuple[str, str | None]]) -> "PlanSlot":
@@ -400,15 +420,25 @@ def governance_reader(state: Any, surface: Any, role_id: str) -> Callable[[], An
     since replaced answers no later request. Each read is its own copy, since a statement's
     governance sets its own limits on the context: a field is assigned on the copy. What the fields
     hold is shared by every reader of the role, so it is read-only: a write into it raises, where
-    it would otherwise change the rights of every later request."""
+    it would otherwise change the rights of every later request.
+
+    What governs a surface is the model it was built for (``RoleSurface.model``), so a request a
+    rebuild overtakes reads no part of the model that replaced it."""
     from provisa.compiler.stage2 import build_governance_context
     from provisa.security.rights import effective_domain_access_role, withdrawn_reach
 
-    slot = PlanSlot(state, "governance", role_id, extra_anchors=(surface.context, surface.rls))
-    masking_rules = state.masking_rules
-    tables = getattr(state, "tables", [])
-    role = effective_domain_access_role(role_id, state.roles)
-    relationships = getattr(state, "relationships", None)
+    model = state if surface.model is None else surface.model
+    masking_rules = model.masking_rules
+    tables = getattr(model, "tables", [])
+    roles = model.roles
+    slot = PlanSlot(
+        state,
+        "governance",
+        role_id,
+        held=(surface.context, surface.rls, masking_rules, tables, roles[role_id]),
+    )
+    role = effective_domain_access_role(role_id, roles)
+    relationships = getattr(model, "relationships", None)
     source_types = state.source_types
     source_hints = getattr(state, "source_federation_hints", {})
     engine = getattr(state, "federation_engine", None)
@@ -431,7 +461,7 @@ def governance_reader(state: Any, surface: Any, role_id: str) -> Callable[[], An
             source_hints=source_hints,
             # REQ-1921: the withdrawn rows of the model table it reads, asked only of a
             # statement reading that table.
-            withdrawn_reach=lambda: withdrawn_reach(role, state.roles),
+            withdrawn_reach=lambda: withdrawn_reach(role, roles),
         )
         return _shared(governance), True
 
@@ -448,5 +478,9 @@ def governance_reader(state: Any, surface: Any, role_id: str) -> Callable[[], An
 
 
 def role_governance(state: Any, surface: Any, role_id: str) -> Any:
-    """``role_id``'s governance context on ``surface``: the one way every surface reads it."""
-    return governance_reader(state, surface, role_id)()
+    """``role_id``'s governance context on ``surface``: the one way every surface reads it. A
+    role removed by now is refused."""
+    from provisa.api.governed_model import governed_on
+
+    with governed_on(state, surface, role_id):
+        return governance_reader(state, surface, role_id)()

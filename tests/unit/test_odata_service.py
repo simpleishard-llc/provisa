@@ -71,6 +71,7 @@ from provisa.fakes.duckdb_functions import register
 from provisa.pgwire import governed_plan
 from provisa.security.masking import MaskingRule, MaskType
 from tests.role_state import RoleState
+from tests.helpers import stand_in_plan
 
 pytestmark = [pytest.mark.anyio]
 
@@ -302,14 +303,14 @@ class _Pipeline:
         from provisa.transpiler.transpile import transpile_to_duckdb
 
         native = transpile_to_duckdb(lowered, generated=True)
-        return SimpleNamespace(sql=native, params=list(exec_params or []))
+        return stand_in_plan(sql=native, exec_params=list(exec_params or []))
 
     async def execute(self, plan, state):
         # DuckDB's own Arrow, as its engine terminal hands the encoders (REQ-2194).
         from provisa.executor.drivers.duckdb_arrow import arrow_rows
         from provisa.executor.result import ArrowResult
 
-        table = self.con.execute(plan.sql, plan.params).to_arrow_table()
+        table = self.con.execute(plan.sql, plan.exec_params).to_arrow_table()
         return ArrowResult(table, to_rows=arrow_rows)
 
 

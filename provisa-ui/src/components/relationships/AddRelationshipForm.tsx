@@ -21,6 +21,7 @@ import {
   type RelForm,
 } from "./relationship-types";
 import { KeyColumnsSelect } from "./KeyColumnsSelect";
+import { KeyColumnSizes } from "./KeyColumnSizes";
 import { FormChecks, FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
 import { ResolverIncrementalFields } from "./ResolverIncrementalFields";
 
@@ -117,6 +118,12 @@ export function AddRelationshipForm({
             />
           </FormField>
         )}
+        <KeyColumnSizes
+          tables={tables}
+          end={{ table: form.sourceTableId, columns: form.sourceColumn }}
+          sizes={form.keySizes}
+          onChange={(keySizes) => setForm({ ...form, keySizes })}
+        />
         <FormField size="medium">
           <Select
             label={t("addRelationshipForm.targetTypeLabel")}
@@ -168,6 +175,12 @@ export function AddRelationshipForm({
                 data-testid="rel-form-target-column"
               />
             </FormField>
+            <KeyColumnSizes
+              tables={tables}
+              end={{ table: form.targetTableId, columns: form.targetColumn }}
+              sizes={form.keySizes}
+              onChange={(keySizes) => setForm({ ...form, keySizes })}
+            />
             <FormField
               size="medium"
               docs="code-sources/#code-resolvers"
@@ -226,6 +239,12 @@ export function AddRelationshipForm({
               onChange={(v) => setForm({ ...form, targetColumn: v })}
               unpaired={unpaired}
               testId="rel-form-target-column"
+            />
+            <KeyColumnSizes
+              tables={tables}
+              end={{ table: form.targetTableId, columns: form.targetColumn }}
+              sizes={form.keySizes}
+              onChange={(keySizes) => setForm({ ...form, keySizes })}
             />
           </>
         ) : (

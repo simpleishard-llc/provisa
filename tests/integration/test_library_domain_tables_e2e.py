@@ -40,10 +40,12 @@ _ADMIN = "org_admin"
 _SECTIONS = (("Who is a Client", "A Client holds an account."), ("Payments", "A payment settles."))
 
 
-async def _add_document(srv) -> int:
+async def _add_document(srv, env: str | None = None) -> int:
+    from provisa.core.environments import org_schema
     from provisa.reference_library import store
 
-    db = srv.plane.org(_ORG)
+    # The plane names an org's schema from its id; an environment's is the org's, suffixed.
+    db = srv.plane.org(org_schema(_ORG, env).removeprefix("org_"))
     try:
         async with db.acquire() as conn:
             return await store.insert_document(
@@ -88,10 +90,13 @@ async def _admin(srv, mutation: str) -> None:
 _FIRST_BUILD_SECONDS = 180
 
 
-async def _first_built(srv, domains: tuple[str, ...], document: int) -> None:
+async def _first_built(
+    srv, domains: tuple[str, ...], document: int, env: str | None = None
+) -> None:
     """Wait until each of ``domains``' documents and sections tables answers with ``document``:
     their first build runs by itself when they are created (``domain_tables.first_builds``)."""
     deadline = asyncio.get_running_loop().time() + _FIRST_BUILD_SECONDS
+    headers = {"X-Provisa-Role": _ADMIN, **({"X-Provisa-Env": env} if env else {})}
     for domain in domains:
         for sql, key in (
             (f"SELECT id FROM {_sql_name(dt.DOCUMENTS, domain)}", "id"),
@@ -100,9 +105,7 @@ async def _first_built(srv, domains: tuple[str, ...], document: int) -> None:
             last = ""
             while True:
                 async with httpx.AsyncClient(base_url=srv.base_url, timeout=120.0) as c:
-                    resp = await c.post(
-                        "/data/sql", json={"sql": sql}, headers={"X-Provisa-Role": _ADMIN}
-                    )
+                    resp = await c.post("/data/sql", json={"sql": sql}, headers=headers)
                 last = resp.text
                 if resp.status_code == 200 and document in {r[key] for r in _rows(resp.json())}:
                     break
@@ -253,3 +256,20 @@ async def test_taking_a_domain_out_takes_the_document_out_of_its_tables(server):
     # la keeps the document, and its row rule still narrows its reader.
     rows = await _sql(srv, _sections("la"), "a_reader")
     assert [r["heading"] for r in rows] == ["Payments"], rows
+
+
+async def test_an_environment_opened_with_documents_and_no_built_tables_serves_them(server):
+    """An org's environment -- as every org but a server's own -- is opened on its first request.
+    Opened with documents whose tables were never built (the server stopped before their first
+    build, say), it wires its event loop beside that build; the wiring made the tables, empty, and
+    the first build took them as built, so they read as empty for good. The banksecrecy demo's
+    template is opened the same way."""
+    srv, _document = server
+    await _send(
+        srv,
+        "POST",
+        f"/admin/orgs/{_ORG}/environments",
+        {"name": "branch", "data_mode": "inherit"},
+    )
+    document = await _add_document(srv, "branch")
+    await _first_built(srv, ("la",), document, "branch")

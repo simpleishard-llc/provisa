@@ -28,6 +28,7 @@ import sys
 import pytest
 
 from provisa.core import demo_spark, spark_cluster
+from tests import maven_jars
 
 pytestmark = [pytest.mark.integration]
 
@@ -67,7 +68,10 @@ def _listening(port: int) -> bool:
 
 
 def test_the_demo_starts_queries_and_stops_its_local_test_cluster(demo_home):
-    # First use: resolution downloads, checks and starts it.
+    # Delta Lake's jars are the pinned ones the suite keeps (tests/maven_jars.py), so a run does not
+    # ask Maven Central for them.
+    demo_spark.install_jars(demo_spark.spark_root(), stream=maven_jars.stream)
+    # First use: resolution downloads the distribution, checks and starts it.
     address = spark_cluster.local_test_cluster()
     assert address is not None and address.startswith("sc://127.0.0.1:")
     assert os.environ[spark_cluster.LOCAL_TEST_CLUSTER_ENV] == address

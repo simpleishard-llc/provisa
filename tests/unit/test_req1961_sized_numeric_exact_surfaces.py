@@ -38,7 +38,9 @@ _COLUMNS = [("id", "integer"), ("amount", "numeric(18,2)"), ("ratio", "numeric")
 
 
 def _model(columns=_COLUMNS) -> tuple[Any, Any]:
+    # Its digits are a string where exact decimals are on (REQ-2171).
     si = SchemaInput(
+        exact_decimals=True,
         tables=[
             {
                 "id": 1,
@@ -296,6 +298,7 @@ def test_a_bolt_row_keeps_a_decimal_for_its_exact_digits_and_cypher_http_writes_
     assert to_serializable(row) == {"amount": "12.50", "ratio": 0.5}
 
 
+@pytest.mark.usefixtures("exact_decimals")
 def test_cypher_over_http_writes_a_sized_numeric_as_its_exact_digits():
     """The rows the Cypher HTTP routes (cypher_router, neo4j_compat_router, Flight's Cypher
     stream, NL) take from to_serializable, encoded by the app's JSON response: a scalar decimal
@@ -323,6 +326,7 @@ def test_cypher_over_http_writes_a_sized_numeric_as_its_exact_digits():
     assert body[0]["o"]["properties"] == {"amount": "12.50"}
 
 
+@pytest.mark.usefixtures("exact_decimals")
 def test_the_neo4j_query_api_writes_a_node_property_decimal_as_its_exact_digits():
     from provisa.api.json_response import AppJSONResponse
     from provisa.api.rest import neo4j_compat_router
@@ -334,12 +338,11 @@ def test_the_neo4j_query_api_writes_a_node_property_decimal_as_its_exact_digits(
     assert orjson.loads(AppJSONResponse(value).body)["properties"] == {"amount": "12.50"}
 
 
+@pytest.mark.usefixtures("exact_decimals")
 def test_an_nl_job_stores_a_sized_numeric_as_its_exact_digits():
-    import json
+    from provisa.api.json_response import dumps
 
-    from provisa.nl.job import _json_default
-
-    assert json.loads(json.dumps({"a": Decimal("12.50")}, default=_json_default)) == {"a": "12.50"}
+    assert orjson.loads(dumps({"a": Decimal("12.50")})) == {"a": "12.50"}
 
 
 def test_a_cypher_float_literal_is_a_double_so_a_json_surface_writes_a_float():

@@ -23,6 +23,7 @@ from provisa.api.errors import ApiError
 from provisa.compiler.directives import NO_CACHE_HINT
 from provisa.executor.redirect import DeliveryFailed
 from provisa.transpiler.router import Route
+from tests.helpers import stand_in_plan
 
 
 def _field_through(monkeypatch, *, materialize, failure):
@@ -30,7 +31,7 @@ def _field_through(monkeypatch, *, materialize, failure):
     from provisa.api.data import endpoint
     from provisa.pgwire import _pipeline
 
-    plan = SimpleNamespace(route=Route.ENGINE, cache_hit=None, materialize=materialize)
+    plan = stand_in_plan(route=Route.ENGINE, cache_hit=None, materialize=materialize)
     monkeypatch.setattr(_pipeline, "_govern_and_route_compiled", AsyncMock(return_value=plan))
     monkeypatch.setattr(_pipeline, "_execute_plan", AsyncMock(side_effect=failure))
     monkeypatch.setattr(endpoint, "note_request_route", lambda route: None)

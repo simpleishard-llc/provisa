@@ -532,7 +532,7 @@ class Stack:
         self._server._extra_env.update(  # noqa: SLF001
             {
                 "UVICORN_WORKERS": str(self.workers),
-                "UVICORN_UDS": str(self.out / "provisa-supervisor.sock"),
+                "UVICORN_UDS": str(self._supervisor_socket()),
                 "PROVISA_WORKERS": str(self.workers),
                 "PROVISA_HTTP_LISTEN": f"127.0.0.1:{self._server.http_port}",
             }
@@ -540,10 +540,16 @@ class Stack:
         self._time_provisa(lambda: self._server.start(timeout=900))
         self.urls["provisa"] = self._server.base_url
 
+    def _supervisor_socket(self) -> Path:
+        return self.out / "provisa-supervisor.sock"
+
     def _time_provisa(self, begin: Callable[[], None]) -> None:
         """Run ``begin``, which starts the server, until every worker answers. The server's first
         process is put in Provisa's cgroup as soon as it exists, before it imports anything: memory
         is charged to the cgroup a process is in when it takes it and does not move with it."""
+        # uvicorn with one worker dies of its signal before it removes its socket, and with more it
+        # fails to bind over the file: "Address already in use"
+        self._supervisor_socket().unlink(missing_ok=True)
         # a new launch id a start, so each start applies the config (REQ-1900)
         self._server._extra_env["PROVISA_LAUNCH_ID"] = str(uuid.uuid4())  # noqa: SLF001
         before = self._server._proc  # noqa: SLF001

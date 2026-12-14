@@ -37,6 +37,7 @@ from provisa.compiler.sql_nodes import (
 )
 from provisa.compiler.sql_nodes import col as _col
 from provisa.compiler.sql_types import (
+    BuiltJson,
     ColumnRef,
     CompilationContext,
     CompiledQuery,
@@ -155,6 +156,10 @@ def _result_type(func_name: str, table_id: int, phys: str, ctx: CompilationConte
     return registered_type(ctx, table_id, phys) if func_name in _SAME_TYPE else None
 
 
+#: The functions whose result is computed, a number on every engine and declared a Float, whatever
+#: column they read (REQ-1961).
+_COMPUTED = frozenset({"avg", "stddev", "variance"})
+
 #: Each aggregate function a field selects, as its node.
 _AGG_FUNCS: dict[str, type[exp.AggFunc]] = {
     "sum": exp.Sum,
@@ -198,6 +203,7 @@ def _build_agg_func_parts(
                 field_name=field_name,
                 nested_in=f"{agg_key}.{fn_key}",
                 integer=_integer_result(func_name, table_id, phys, ctx),
+                number=func_name in _COMPUTED,
                 data_type=_result_type(func_name, table_id, phys, ctx),
             )
         )
@@ -224,7 +230,12 @@ def _nodes_column(
     ColumnRef, the alias the table is read under and the reads joined to it, the tables it
     reads), or None when ``nodes`` is not selected. One statement: the rows are never read again
     beside it, nor joined back to the groups (REQ-196)."""
-    from provisa.compiler.sql_selection import empty_list_if_none, grouped_read, json_member
+    from provisa.compiler.sql_selection import (
+        empty_list_if_none,
+        grouped_read,
+        holds_decimals,
+        json_member,
+    )
 
     assert field_node.selection_set is not None
     nodes_sel: FieldNode | None = None
@@ -245,7 +256,7 @@ def _nodes_column(
 
     pairs: list[exp.JSONKeyValue] = []
     joins: list[exp.Join] = []
-    json_text: set[str] = set()
+    built = BuiltJson()
     for node_sel in nodes_sel.selection_set.selections:
         if not isinstance(node_sel, FieldNode):
             continue
@@ -272,16 +283,18 @@ def _nodes_column(
                 alias_counter,
                 sources,
                 variables,
-                json_text=json_text,
+                built=built,
                 key_prefix=f"{key}.",
                 collector=collector,
             )
             joins.append(read_join)
-            json_text.add(key)
+            built.text.add(key)
             pairs.append(key_value(key, json_expr))
         else:
             phys = ctx.exposed_to_physical.get((table.table_id, sel_name), sel_name)
-            value = json_member(ctx, table, phys, _col(phys, root_alias))
+            value = json_member(ctx, table, phys, _col(phys, root_alias), built)
+            if holds_decimals(ctx, table.table_id, phys):
+                built.decimals.add(key)
             pairs.append(key_value(key, value))
     if not pairs:
         return None
@@ -294,8 +307,7 @@ def _nodes_column(
         nested_in=None,
         cardinality="one-to-many",
         is_agg=True,
-        json=True,
-        json_text=frozenset(json_text),
+        **built.stated(),
     )
     return as_(empty_list_if_none(objects), nodes_key), column, root_alias, joins, sources
 
@@ -392,6 +404,22 @@ def _compile_group_by_order(  # REQ-2007, REQ-913
     return parts
 
 
+def _group_distinct_on(  # REQ-654, REQ-213
+    given: str | list[str] | None, by_cols: list[str], table_id: int, exposed_to_physical: dict
+) -> list[exp.Expr]:
+    """The columns a group-by's ``distinct_on`` names. Its rows are its groups, so a column the
+    statement does not group by is refused, naming it."""
+    distinct: list[exp.Expr] = []
+    for name in _sw._as_list(given) or []:
+        if name not in by_cols:
+            raise ValueError(
+                f"distinct_on {name!r} is not a group key of this statement; it groups by "
+                f"{', '.join(by_cols)}"
+            )
+        distinct.append(_col(exposed_to_physical.get((table_id, name), name)))
+    return distinct
+
+
 def _filtered(aggregate: exp.Expr, condition: exp.Expr | None) -> exp.Expr:
     """``aggregate FILTER (WHERE condition)``, each its own copy of the condition; the aggregate
     as it is for none."""
@@ -438,7 +466,12 @@ def _conditions(  # noqa: PLR0913 -- a where's arguments and the table's paramet
             postgraphile_tables=ctx.postgraphile_tables,
             where_values=ctx.where_values,
         )
-    api_args = _sw.native_args(args, standard, ctx.parameter_names.get(table.table_id, {}))
+    api_args = _sw.native_args(
+        args,
+        standard,
+        ctx.parameter_names.get(table.table_id, {}),
+        ctx.native_filter_columns.get(table.table_id, {}),
+    )
     conjuncts += _sw.native_arg_conditions(api_args)
     return (all_of(conjuncts) if conjuncts else None), api_args
 
@@ -555,6 +588,7 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
                     field_name=col_aliases.get(func_name, {}).get(col_name, col_name),
                     nested_in=f"aggregate.{func_name}",
                     integer=_integer_result(func_name, table.table_id, phys, ctx),
+                    number=func_name in _COMPUTED,
                     data_type=_result_type(func_name, table.table_id, phys, ctx),
                 )
             )
@@ -608,6 +642,12 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
             order_by_val, by_cols, table.table_id, ctx.exposed_to_physical
         )
 
+    from provisa.compiler.sql_selection import distinct_order, numbered_distinct
+
+    distinct = _group_distinct_on(
+        args.get("distinct_on"), by_cols, table.table_id, ctx.exposed_to_physical
+    )
+
     limit = param(collector, whole_number(args["limit"])) if "limit" in args else None
     offset = param(collector, whole_number(args["offset"])) if "offset" in args else None
 
@@ -617,12 +657,20 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
         joins=nodes[3] if nodes is not None else None,
         where=where,
         group=[_col(c) for c in phys_by_cols],
-        order=order,
-        limit=limit,
-        offset=offset,
     )
     if having is not None:
         tree.set("having", exp.Having(this=having))
+    if distinct:
+        # Its rows are its groups, told apart by what it groups by (REQ-654, REQ-213).
+        groups: list[exp.Expr] = [_col(c) for c in phys_by_cols]
+        tree = numbered_distinct(tree, distinct, distinct_order(distinct, order, groups))
+    elif order:
+        tree.set("order", exp.Order(expressions=order))
+    # Over the groups kept, as a plain list's are over its rows.
+    if limit is not None:
+        tree.set("limit", exp.Limit(expression=limit))
+    if offset is not None:
+        tree.set("offset", exp.Offset(expression=offset))
 
     return _compiled(
         tree,

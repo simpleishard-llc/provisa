@@ -49,6 +49,7 @@ from typing import TYPE_CHECKING, Any
 import sqlglot.expressions as exp
 from sqlalchemy import select, update
 
+from provisa.audit.context import SystemReader, read_as
 from provisa.core.schema_org import mv_build_state
 
 if TYPE_CHECKING:
@@ -255,6 +256,7 @@ def _landed(kept: Kept, row: dict) -> dict:
     return {name: row[name] for name, _ in _columns(kept)}
 
 
+@read_as(SystemReader.VIEW_REFRESH)  # REQ-203
 async def call_change(state: Any, kept: Kept, cursor: Any) -> list[dict]:
     """Call ``kept``'s ``@change`` function with the resolver's tables and ``cursor`` (None: no
     cursor), as the build calls the resolver: as the region's administrator."""
@@ -335,7 +337,8 @@ async def refresh_by_change(
     state: Any, engine: Any, mv: "MVDefinition", kept: Kept, *, full: bool = False
 ) -> Applied:
     """Refresh ``mv`` through its ``@change`` function: whole when the replicas' rule says so
-    (no cursor, an operator's ``full`` refresh, ``rebuild_every`` elapsed), else by the stored
+    (no cursor, rows of another definition, an operator's ``full`` refresh,
+    ``rebuild_every`` elapsed), else by the stored
     cursor. ``engine`` is the EngineRuntime it lands through."""
     from provisa.federation import replica_state as rs
     from provisa.federation.delta import delta_build_reason
@@ -354,7 +357,7 @@ async def refresh_by_change(
         has_delta=True,
         has_cursor=cursor is not None,
         reason=rs.REASON_OPERATOR if full else "",
-        definition_changed=False,
+        definition_changed=mv.built_for_another,
         store_applies_delta=True,
         rebuild_due=due,
     )

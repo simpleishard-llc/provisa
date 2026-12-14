@@ -38,6 +38,7 @@ from provisa.compiler.sql_rewrite import semantic_table_name
 from provisa.federation.replica_address import ReplicaRoutes
 from provisa.security.masking import MaskingRule, MaskType
 from tests.role_state import RoleState
+from tests.helpers import stand_in_plan
 
 pytestmark = pytest.mark.unit
 
@@ -179,7 +180,7 @@ async def _read(monkeypatch, state: RoleState, fn: dict, ref: str) -> str:
 @pytest.mark.parametrize("ref", ["pet_store.orders", '"pet_store"."orders"'])
 async def test_a_logical_name_is_read_as_the_role_with_its_row_filter_and_mask(monkeypatch, ref):
     governed = await _read(monkeypatch, _state(), _fn(["id", "card"]), ref)
-    assert """WHERE "orders"."region" = 'eu'""" in governed  # the role's row filter
+    assert """WHERE "_provisa_source"."region" = 'eu'""" in governed  # the role's row filter
     assert "'MASKED' AS \"card\"" in governed  # the role's mask on card
 
 
@@ -257,14 +258,13 @@ def _pipeline_answering(
     """The pipeline stood in for: a read answering ``rows`` rows, bounded at ``cap`` (the role's
     ceiling, or a table's: ``kind``) with what the check past it found (``outcome``: cut |
     unchecked | None)."""
-    from types import SimpleNamespace
 
     from provisa.compiler.row_limit import RowLimit
     from provisa.executor.result import QueryResult
     from provisa.pgwire import _pipeline
 
     asked: list = []
-    plan = SimpleNamespace(
+    plan = stand_in_plan(
         row_limit=RowLimit(cap, kind) if cap is not None else None, limit_outcome=None
     )
 

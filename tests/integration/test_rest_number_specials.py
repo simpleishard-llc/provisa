@@ -100,7 +100,8 @@ def server():
         pg_host=_PG_HOST,
         pg_port=_PG_PORT,
         extra_config={"tables": [*base["tables"], readings], "functions": commands},
-        env={"PROVISA_REDIRECT_ENABLED": "false"},
+        # The sized column's least value is stated as its string: exact decimals are on (REQ-2171).
+        env={"PROVISA_REDIRECT_ENABLED": "false", "PROVISA_EXACT_DECIMALS": "true"},
     )
     boot.create_database()
     try:

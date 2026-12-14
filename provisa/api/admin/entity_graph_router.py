@@ -127,6 +127,34 @@ async def find_rows(request: Request, entity: str, q: str) -> dict:
         raise _refused(exc) from exc
 
 
+@router.post("/edges")
+async def describe_edges(request: Request) -> dict:
+    """REQ-2281 rule 4: the table relationship each of ``edges`` (its ``source_ref`` and
+    ``source_row``) comes from, and a junction-backed one's attributes, read now under the
+    caller's rights (:mod:`provisa.api._entity_edges`)."""
+    from provisa.api import _entity_edges
+    from provisa.api.app import state
+
+    require_active_org_id(request)
+    require_domain_request(request, ENTITIES_DOMAIN_ID)
+    asked = (await request.json())["edges"]
+    if len(asked) > _entity_edges.EDGES_READ:
+        raise ApiError(
+            400,
+            "entity.too_many_edges",
+            f"At most {_entity_edges.EDGES_READ} edges are described at once",
+            limit=_entity_edges.EDGES_READ,
+        )
+    edges = [
+        {"source_ref": str(e["source_ref"]), "source_row": str(e["source_row"])} for e in asked
+    ]
+    return {
+        "edges": await _entity_edges.describe(
+            state, edges, request.state.role, allowed_domains_request(request)
+        )
+    }
+
+
 @router.get("/relationships/{relationship_id}")
 async def relationship_edges(request: Request, relationship_id: str) -> dict:
     """What one relationship yields, for its form: its kind, and as a hierarchical or related one

@@ -51,7 +51,7 @@ def camel():
 
 
 def test_each_aggregate_function_names_a_column_as_the_row_type_does():
-    agg = build_agg_fields_type("SlowPages", _COLUMNS, _META, _NAMES)
+    agg = build_agg_fields_type("SlowPages", _COLUMNS, _META, _NAMES, exact_decimals=False)
     for fn in ("sum", "avg", "stddev", "variance", "min", "max"):
         sub = agg.fields[fn].type
         assert isinstance(sub, GraphQLObjectType)
@@ -158,7 +158,7 @@ def test_grpc_selects_each_aggregate_field_under_its_physical_name(camel):
 def test_jsonapi_selects_each_aggregate_field_under_its_physical_name(camel):
     from provisa.api.jsonapi.generator import _build_agg_selection
 
-    agg = build_agg_fields_type("SlowPages", _COLUMNS, _META, _NAMES)
+    agg = build_agg_fields_type("SlowPages", _COLUMNS, _META, _NAMES, exact_decimals=False)
     selection = _build_agg_selection(
         agg, ["avg"], {"slowestSqlMs": "slowest_sql_ms", "pageMs": "page_ms", "page": "page"}
     )

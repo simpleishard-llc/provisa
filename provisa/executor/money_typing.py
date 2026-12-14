@@ -15,7 +15,10 @@ it is, typed by registered column metadata, never by the value."""
 from __future__ import annotations
 
 from collections.abc import Set as AbstractSet
+from decimal import Decimal
 from typing import Any
+
+from provisa.core.numeric_type import DecimalText
 
 
 async def money_columns(result: Any, result_shape: Any) -> list[bool]:  # REQ-2171
@@ -34,17 +37,46 @@ async def money_columns(result: Any, result_shape: Any) -> list[bool]:  # REQ-21
 
 
 async def money_rows(result: Any, result_shape: Any) -> list[dict]:  # REQ-2171
-    """``result``'s rows as dicts, each money column's value written as its number."""
+    """``result``'s rows as dicts, each money column's value written as its number, and an array
+    of decimals' elements as a decimal is."""
     from provisa.executor.serialize import number_value
 
     flags = await money_columns(result, result_shape)
+    arrays = await decimal_arrays(result, result_shape)
     return [
         {
-            name: number_value(v, name) if is_money else v
-            for name, v, is_money in zip(result.column_names, row, flags, strict=True)
+            name: number_value(v) if is_money else decimal_elements(v) if is_array else v
+            for name, v, is_money, is_array in zip(
+                result.column_names, row, flags, arrays, strict=True
+            )
         }
         for row in result.rows
     ]
+
+
+async def decimal_arrays(result: Any, result_shape: Any) -> list[bool]:  # REQ-2171
+    """For each result column, whether it is a registered column typed an array of decimals, whose
+    elements an engine writes as their digits' strings (``transpiler.native_json``)."""
+    from provisa.compiler.result_shape import RegisteredType
+
+    shape = None if result_shape is None else await result_shape()
+    declared = dict(shape or [])
+    return [
+        isinstance(of := declared.get(name), RegisteredType)
+        and of.endswith("[]")
+        and of.split("(", 1)[0].split("[", 1)[0] == "numeric"
+        for name in result.column_names
+    ]
+
+
+def decimal_elements(value: Any) -> Any:  # REQ-2171
+    """An array of decimals with each element its digits as what writes the answer writes a
+    decimal (:class:`DecimalText`); a NaN or an infinity stays its string."""
+    if isinstance(value, list):
+        return [decimal_elements(v) for v in value]
+    if isinstance(value, str) and Decimal(value).is_finite():
+        return DecimalText(value)
+    return value
 
 
 def number_properties(
@@ -90,14 +122,14 @@ def number_graph_values(
         if not value.properties:  # an end stub of an edge's id: no registered label to read
             return value
         for prop in numbered[value.label].intersection(value.properties):
-            value.properties[prop] = number_value(value.properties[prop], prop)
+            value.properties[prop] = number_value(value.properties[prop])
         return value
     if isinstance(value, Edge):
         number_graph_values(value.start_node, numbered, numbered_edges)
         number_graph_values(value.end_node, numbered, numbered_edges)
         if value.junction_table is not None:
             for prop in numbered_edges[value.junction_table].intersection(value.properties):
-                value.properties[prop] = number_value(value.properties[prop], prop)
+                value.properties[prop] = number_value(value.properties[prop])
         return value
     if isinstance(value, Path):
         for element in (*value.nodes, *value.edges):

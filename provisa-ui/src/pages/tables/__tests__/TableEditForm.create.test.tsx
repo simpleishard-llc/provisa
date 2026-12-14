@@ -185,6 +185,41 @@ describe("TableEditForm creating a table (REQ-2109)", () => {
     expect(sent(removed)).not.toHaveProperty("declinedTags");
   });
 
+  // REQ-826 (A MEASURED SIZE CAN BE DECLARED): registered or saved as it is, a measured size stays
+  // measured; the column's checkbox declares it; another size declares itself.
+  it("declares a measured size only when its checkbox is ticked", () => {
+    const registration = {
+      ...REGISTRATION,
+      input: {
+        ...REGISTRATION.input,
+        columns: [
+          {
+            name: "ratio",
+            dataType: "numeric(38,2)",
+            measuredType: "numeric(38,2)",
+            visibleTo: ["analyst"],
+            scope: "domain",
+          },
+        ],
+      },
+    };
+    const measured = draftFromRegistration(registration);
+    const column = (over: object) => ({
+      ...measured,
+      columns: [{ ...measured.columns[0], ...over }],
+    });
+    const sent = (table: RegisteredTable) =>
+      (registrationInput(table, registration, null).columns as Record<string, unknown>[])[0];
+    expect(sent(measured).declareSize).toBeUndefined();
+    expect(sent(measured)).not.toHaveProperty("measuredType");
+    expect(sent(column({ declareSize: true })).declareSize).toBe(true);
+    expect(sent(column({ declareSize: true, dataType: "text" })).declareSize).toBeUndefined();
+
+    renderForm(measured, null, "columns");
+    fireEvent.click(screen.getByTestId("column-tab-type"));
+    expect(screen.getByRole("checkbox", { name: "Declare this size" })).not.toBeChecked();
+  });
+
   it("shows no natural language field where the source supplies none", () => {
     renderForm(draft, null, "columns");
     expect(screen.queryByTestId("register-prose-columns")).toBeNull();

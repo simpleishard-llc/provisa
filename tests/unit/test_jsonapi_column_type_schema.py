@@ -19,7 +19,6 @@ its resources are validated against the schema the description declares for them
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -39,6 +38,7 @@ from provisa.compiler.schema_gen import SchemaInput, build_table_path_map, gener
 from provisa.executor.result import QueryResult
 from provisa.executor.serialize import result_records
 from tests.role_state import with_surfaces
+from tests.helpers import stand_in_plan
 
 _ROLE = "clerk"
 _NAN, _INF = float("nan"), float("inf")
@@ -203,7 +203,7 @@ def read(state, monkeypatch):
         return real([batch], columns, *args, **kwargs)
 
     async def _govern(statement, role_id, **kwargs):
-        return SimpleNamespace()
+        return stand_in_plan()
 
     async def _execute(plan, state):
         result = MagicMock()

@@ -17,6 +17,11 @@ const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
 vi.mock("../lib/notifySuccess", () => toast);
 import type { OrgEngineState } from "../api/admin";
 
+// The signed-in state the app's AuthProvider gives the page: a deployment with billing, unless a
+// test says otherwise.
+const auth = vi.hoisted(() => ({ billing: true }));
+vi.mock("../context/AuthContext", () => ({ useAuth: () => auth }));
+
 vi.mock("../api/admin", () => ({
   fetchOrgEngine: vi.fn(),
   fetchPlatformOrgEngine: vi.fn(),
@@ -86,6 +91,7 @@ describe("OrgEngineTab", () => {
     mockSet.mockReset();
     mockSet.mockResolvedValue({ success: true, mode: "external" });
     regionEngines.current = { status: "none" };
+    auth.billing = true;
   });
 
   // REQ-1418: which address the org supplies follows the KIND it picked, as reported by the
@@ -256,6 +262,19 @@ describe("OrgEngineTab", () => {
         await mockOrgFetch.mock.results[0].value;
       });
       expect(screen.getByTestId("federation-regions")).toBeInTheDocument();
+      expect(screen.queryByTestId("org-engine-hosted-change")).not.toBeInTheDocument();
+    });
+
+    // The plan is read from the commercial plugin's route, which answers 404 where there is no
+    // billing: the page neither asks for it nor shows that refusal.
+    it("asks for no plan where the deployment has no billing", async () => {
+      auth.billing = false;
+      mockOrgFetch.mockRejectedValue(new Error("Org engine fetch failed (404)"));
+      render(<OrgEngineTab />);
+      expect(screen.getByTestId("federation-regions")).toBeInTheDocument();
+      await act(async () => {});
+      expect(mockOrgFetch).not.toHaveBeenCalled();
+      expect(screen.queryByText(/Org engine fetch failed/)).not.toBeInTheDocument();
       expect(screen.queryByTestId("org-engine-hosted-change")).not.toBeInTheDocument();
     });
 

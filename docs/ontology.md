@@ -124,6 +124,27 @@ Provisa reads prose for entities. A statistical language model (spaCy) finds the
 
 Only tagged columns are read. Put the `natural_language` tag on a text column, or let the system do it for the `body` column of a library document table. A bare tag searches the column for every entity, glossary term and registered table and column name. `natural_language:customer,vendor` narrows it to the entities and terms you name.
 
+#### Keeping the text searchable
+
+The same tag makes a column searchable by meaning. Provisa embeds its text in the background, starting when you put the tag on, and you can keep working while it runs. The table needs a primary key.
+
+Every 15 minutes Provisa reads the rows that are new or changed. How it finds an edited row depends on what the table tells it:
+
+| What the table has | Which edits are found |
+| --- | --- |
+| Change events that carry the row (Kafka, Debezium) | Each row the events name |
+| A column tagged `nl_timestamp` | Each row with a later time in that column than the last one read |
+| A watermark column and no `nl_timestamp` tag | Each row with a later time in the watermark column |
+| None of these | None until a full check. New rows are still found, by their keys |
+
+Put `nl_timestamp` on the column that says when a row's text last changed. It takes a date and time column (`timestamp` or `timestamptz`), and a table has at most one. Your application has to set the column at every edit: a text edited without a new time is found only by a full check. The tag affects embedding alone. The table's copy still refreshes by its watermark column.
+
+A tagged column can be given another type later, by you or by its source. The tag stays, but the column no longer says when a text changed, so edits wait for a full check and the column's embedding status names the column. Give it a date and time type again, or move the tag.
+
+A full check reads every text in the table and embeds what differs. Run it with the `provisa.check_embeddings` command and the table's id. To check a table regularly, create a trigger that calls the same command on the schedule you want.
+
+Deleted rows are cleaned up separately, once a day, by comparing keys. A deleted row can therefore stay in the embeddings for up to a day. The same comparison finds any new row an earlier refresh missed. If the table cannot be read, or returns no text at all, nothing is removed and the column's status gives the reason. A row that your soft-delete column marks deleted loses its embedding sooner, at the first refresh that reads the change.
+
 The settings are on the Entities page under **Text scanning**. Everyone who can reach the Entities domain can read them, and the organization's administrators save them.
 
 #### Handling
@@ -661,7 +682,9 @@ A **term binding**, a term bound to a column and recorded in `_term_refs`, is di
 
 Each Class term that is not retired becomes a view in the `ontology` schema named for that term, with spaces replaced by underscores. A Class grounded in one table yields one view; a Class grounded in several tables yields the union of those tables.
 
-In a union view, every source table's rows appear. The column `_source_table` identifies which table each row came from by holding the table's qualified name, `domain.table`. A Property column that one source table does not bind is `NULL` for its rows. A Property bound to several columns of one table becomes an array column.
+A table that requires a parameter is left out of the view, because it can't be read without a value. You can still query it by its own name. A table whose parameters are all optional is included. A Class grounded only in tables that require a parameter has no view; `GET /admin/glossary/terms` returns the reason in the term's `class_refused` field.
+
+In a union view, the rows of every included table appear. The column `_source_table` identifies which table each row came from by holding the table's qualified name, `domain.table`. A Property column that one source table does not bind is `NULL` for its rows. A Property bound to several columns of one table becomes an array column.
 
 Every column in a Class view corresponds to a bound Property. The view is governed through the same pipeline as any other read.
 
@@ -680,7 +703,7 @@ The same governance rules that apply to your own tables apply here.
 
 A term appears in the definition views only if you reach at least one of its domains. A term with no domain is visible to everyone. A binding row appears only when its column is served to you. An edge appears only when both its terms are visible to you. A Property column in a Class view appears only when its underlying columns are served.
 
-No special access is needed. If you can query a table, you can query the Class terms grounded in it.
+No special access is needed. If you can query a table, you can query the Class terms that include it, in every query language. The `glossary_read` capability opens the definition views, not the Class tables.
 
 ### SPARQL
 

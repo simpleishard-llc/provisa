@@ -16,6 +16,7 @@ zero-copy. Skipped without GCP creds (GOOGLE_CLOUD_PROJECT + GOOGLE_APPLICATION_
 from __future__ import annotations
 
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -153,12 +154,201 @@ async def test_bigquery_engine_land_govern_read_and_rls(runtime):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("terminal", ["arrow", "arrow stream", "rows", "async rows"])
+async def test_bigquery_engine_binds_a_statements_values(runtime, terminal):
+    """REQ-913: a statement with two values over a registered table, run as the engine runs it
+    (``bound_physical``, then the backend's own terminal). Each value is bound where its ``$N``
+    stood; a ``$2``, a ``%`` or an ``@p1`` inside a string is that string's, never a value."""
+    from provisa.federation.engine import build_bigquery_engine
+
+    await runtime.land_table(
+        schema=_DS,
+        table="orders",
+        columns=[("id", "bigint"), ("region", "text"), ("amount", "double")],
+        rows=[
+            {"id": 1, "region": "west", "amount": 100.0},
+            {"id": 2, "region": "east", "amount": 200.0},
+            {"id": 3, "region": "east", "amount": 50.0},
+        ],
+    )
+    si = _si()
+    gql = '{ orders(where: { region: { eq: "east" }, amount: { gt: 150 } }) { id region amount } }'
+    ctx = build_context(si)
+    compiled = compile_query(parse_query(generate_schema(si), gql, {}, ctx=ctx), ctx)[0]
+    assert sorted(compiled.params, key=str) == [150, "east"]
+    rls = RLSContext(
+        rules={1: "region <> '$2' AND region NOT LIKE '%w%' AND region <> '@p1'"},
+        domain_rules={},
+    )
+    gov_ctx = build_governance_context("admin", rls, {}, ctx, si.tables, role=_ADMIN)
+    physical_pg = rewrite_semantic_to_catalog_physical(apply_governance(compiled.sql, gov_ctx), ctx)
+
+    backend = build_bigquery_engine().backend
+    backend._runtime = runtime  # the fixture's project, which holds the registered table
+    tree = backend.lower_physical(backend.statement(physical_pg), generated=True)
+    state = SimpleNamespace(config=None)
+    statement = backend.bound_physical(tree, compiled.params)
+    assert "'$2'" in statement.text and "'%w%'" in statement.text
+    if terminal == "arrow":
+        rows = backend.execute_arrow(state, statement).to_pylist()
+    elif terminal == "arrow stream":
+        _schema, batches = backend.execute_stream(state, statement)
+        rows = [row for batch in batches for row in batch.to_pylist()]
+    elif terminal == "rows":
+        result = backend.execute_sync(state, statement)
+        rows = [dict(zip(result.column_names, row)) for row in result.iter_rows()]
+    else:
+        result = await backend.execute(state, statement)
+        rows = [dict(zip(result.column_names, row)) for row in result.rows]
+    assert [(int(r["id"]), r["region"], float(r["amount"])) for r in rows] == [(2, "east", 200.0)]
+
+
+@pytest.mark.asyncio
+async def test_bigquery_types_a_null_and_an_empty_list_by_the_statement(runtime):
+    """REQ-913: a null or an empty list says no type of its own, and is sent with the type its
+    column gives it in the statement, beside values that do say theirs. One the statement gives
+    no type is refused, its parameter named."""
+    from google.api_core.exceptions import BadRequest
+
+    await runtime.land_table(
+        schema=_DS,
+        table="typed",
+        columns=[("id", "bigint"), ("region", "text"), ("placed", "date")],
+        rows=[
+            {"id": 1, "region": "west", "placed": "2026-01-01"},
+            {"id": 2, "region": None, "placed": "2026-01-02"},
+            {"id": 3, "region": "east", "placed": None},
+        ],
+    )
+
+    def ids(where: str, params: dict) -> list[int]:
+        sql = f"SELECT id FROM `{_PROJ}`.`{_DS}`.`typed` WHERE {where} ORDER BY id"
+        return runtime.run_arrow(sql, params).column("id").to_pylist()
+
+    assert ids("region IS NOT DISTINCT FROM @p1", {"p1": None}) == [2]
+    assert ids("placed IS NOT DISTINCT FROM @p1 AND id > @p2", {"p1": None, "p2": 1}) == [3]
+    assert ids("region = @p1", {"p1": None}) == []
+    assert ids("region IN UNNEST(@p1)", {"p1": []}) == []
+    assert ids("id NOT IN UNNEST(@p1) AND id < @p2", {"p1": [], "p2": 3}) == [1, 2]
+    with pytest.raises(BadRequest, match="parameter p1"):
+        runtime.run_arrow("SELECT x FROM UNNEST(@p1) AS x", {"p1": []})
+    with pytest.raises(BadRequest, match="parameter p1"):
+        ids("region IN UNNEST(@p1)", {"p1": None})
+
+
+#: A bound list, what it holds, and PostgreSQL's answer over ``_listed``'s rows (1 west, 2 a null,
+#: 3 east): the ids ``= ANY`` keeps, the ids ``<> ALL`` keeps, and what each says of every row.
+_LISTS = [
+    pytest.param(["west", "north"], [1], [3], [True, None, False], id="a list"),
+    pytest.param([], [], [1, 2, 3], [False, False, False], id="an empty list"),
+    pytest.param(["west", None], [1], [], [True, None, None], id="a list holding a null"),
+    pytest.param([None, "west"], [1], [], [True, None, None], id="a list whose first is null"),
+]
+
+
+async def _listed(runtime):
+    """The engine's and the source driver's own read of a PostgreSQL statement over one landed
+    table (``{t}``), each as a function of the statement and its values, answering rows."""
+    from provisa.executor.drivers.bigquery import BigQueryDriver
+    from provisa.federation.engine import build_bigquery_engine
+    from provisa.transpiler.bind_style import BIGQUERY
+    from provisa.transpiler.transpile import transpile_bound
+
+    await runtime.land_table(
+        schema=_DS,
+        table="listed",
+        columns=[("id", "bigint"), ("region", "text"), ("placed", "date")],
+        rows=[
+            {"id": 1, "region": "west", "placed": "2026-01-01"},
+            {"id": 2, "region": None, "placed": "2026-01-02"},
+            {"id": 3, "region": "east", "placed": None},
+        ],
+    )
+    backend = build_bigquery_engine().backend
+    backend._runtime = runtime
+    driver = BigQueryDriver()
+    await driver.connect("", 0, _PROJ, "", "")
+
+    def said(sql: str) -> str:
+        return sql.format(t=f'"{_PROJ}"."{_DS}"."listed"')
+
+    async def engine(sql: str, values: list) -> list[tuple]:
+        tree = backend.lower_physical(backend.statement(said(sql)), generated=False)
+        table = backend.execute_arrow(
+            SimpleNamespace(config=None), backend.bound_physical(tree, values)
+        )
+        return [tuple(row.values()) for row in table.to_pylist()]
+
+    def bound(sql: str, values: list):
+        return transpile_bound(said(sql), "bigquery", BIGQUERY, values, generated=False)
+
+    async def source(sql: str, values: list) -> list[tuple]:
+        return [tuple(row) for row in (await driver.execute(bound(sql, values))).rows]
+
+    async def streamed(sql: str, values: list) -> list[tuple]:
+        stream = await driver.open_stream(bound(sql, values))
+        try:
+            return [tuple(row) for row in await stream.fetch(100)]
+        finally:
+            await stream.close()
+
+    return driver, {"engine": engine, "source": source, "source stream": streamed}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reader", ["engine", "source", "source stream"])
+@pytest.mark.parametrize(("values", "any_ids", "all_ids", "said_any"), _LISTS)
+async def test_bigquery_reads_a_bound_list_as_postgresql_does(
+    runtime, reader, values, any_ids, all_ids, said_any
+):
+    """REQ-913: ``= ANY($1)`` and ``<> ALL($1)`` with a bound list keep the rows PostgreSQL keeps,
+    and say of each row what it says, read by the engine and by the source's own driver."""
+    driver, readers = await _listed(runtime)
+    read = readers[reader]
+    try:
+        for listed in ("$1", "$1::text[]"):
+            kept = await read(
+                f"SELECT id FROM {{t}} WHERE region = ANY({listed}) ORDER BY id", [values]
+            )
+            assert [row[0] for row in kept] == any_ids, listed
+            left = await read(
+                f"SELECT id FROM {{t}} WHERE region <> ALL({listed}) ORDER BY id", [values]
+            )
+            assert [row[0] for row in left] == all_ids, listed
+        rows = await read(
+            "SELECT id, region = ANY($1) AS a, region <> ALL($1) AS b, "
+            "region <> ALL($1) IS NULL AS n FROM {t} ORDER BY id",
+            [values],
+        )
+        said_all = [None if a is None else not a for a in said_any]
+        assert [row[1] for row in rows] == said_any
+        assert [row[2] for row in rows] == said_all
+        assert [row[3] for row in rows] == [a is None for a in said_all]
+    finally:
+        await driver.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reader", ["source", "source stream"])
+async def test_the_bigquery_source_driver_sends_a_null_typed_by_the_statement(runtime, reader):
+    """REQ-913: the direct driver sends a null with the type its column gives it, as the engine
+    does, beside a value that says its own."""
+    driver, readers = await _listed(runtime)
+    read = readers[reader]
+    try:
+        sql = "SELECT id FROM {t} WHERE placed IS NOT DISTINCT FROM $1 AND id > $2"
+        assert await read(sql, [None, 1]) == [(3,)]
+        assert await read("SELECT id FROM {t} WHERE region = $1", [None]) == []
+    finally:
+        await driver.close()
+
+
+@pytest.mark.asyncio
 async def test_bigquery_gcs_external_link_is_zero_copy(runtime):
     import io
 
     import pyarrow as pa
     import pyarrow.parquet as pq
-    from types import SimpleNamespace
 
     from google.cloud import storage
     from provisa.core.models import SourceType

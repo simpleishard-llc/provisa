@@ -218,7 +218,7 @@ class TestSchemaVersionFormat:  # REQ-537
         assert parts[1] == str(counter)
 
     def test_version_string_matches_state_fields(self):
-        # REQ-537: the endpoint combines schema_boot_id and schema_version
+        # REQ-537: the endpoint combines boot_id and schema_version
         import uuid
 
         boot_id = uuid.uuid4().hex
@@ -243,17 +243,17 @@ class TestSchemaVersionFormat:  # REQ-537
 
     def test_sdl_endpoint_version_function_produces_combined_string(self):
         # REQ-537: directly test the version-building logic in sdl.py
-        # Mirrors the exact code: f"{state.schema_boot_id}-{state.schema_version}"
-        schema_boot_id = "f3a1c2d4"
+        # Mirrors the exact code: f"{state.boot_id}-{state.schema_version}"
+        boot_id = "f3a1c2d4"
         schema_version = 7
-        version = f"{schema_boot_id}-{schema_version}" if schema_boot_id else str(schema_version)
+        version = f"{boot_id}-{schema_version}" if boot_id else str(schema_version)
         assert version == "f3a1c2d4-7"
 
     def test_sdl_endpoint_falls_back_to_counter_only_when_no_boot_id(self):
         # REQ-537: when boot_id is empty string (initial state), return just counter
-        schema_boot_id = ""
+        boot_id = ""
         schema_version = 2
-        version = f"{schema_boot_id}-{schema_version}" if schema_boot_id else str(schema_version)
+        version = f"{boot_id}-{schema_version}" if boot_id else str(schema_version)
         assert version == "2"
 
     def test_get_schema_version_returns_json_with_version_key(self):
@@ -262,7 +262,7 @@ class TestSchemaVersionFormat:  # REQ-537
         from unittest.mock import MagicMock, patch
 
         mock_state = MagicMock()
-        mock_state.schema_boot_id = "cafe1234"
+        mock_state.boot_id = "cafe1234"
         mock_state.schema_version = 4
 
         async def _run():
@@ -279,3 +279,27 @@ class TestSchemaVersionFormat:  # REQ-537
         body = json.loads(bytes(response.body))
         assert "version" in body
         assert body["version"] == "cafe1234-4"
+
+    def test_the_version_names_the_process_start_and_not_the_model_read(self, monkeypatch):
+        # REQ-537: `<boot-id>-<counter>`. What is kept of a request is keyed by the governed
+        # model as well (AppState.schema_boot_id); a client is told of a rebuild by the counter.
+        import asyncio
+        import json
+        import uuid
+
+        from provisa.api.app import AppState
+        from provisa.api.data.sdl import get_schema_version
+        from provisa.core.request_context import reset_current_org, set_current_org
+
+        boot_id = uuid.uuid4().hex
+        state = AppState()
+        state.schema_boot_id = boot_id
+        state.schema_version = 4
+        monkeypatch.setattr("provisa.api.app.state", state)
+        token = set_current_org(state.org_id)
+        try:
+            assert state.schema_boot_id != boot_id
+            response = asyncio.run(get_schema_version())
+        finally:
+            reset_current_org(token)
+        assert json.loads(bytes(response.body)) == {"version": f"{boot_id}-4"}

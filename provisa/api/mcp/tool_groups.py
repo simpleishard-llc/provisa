@@ -24,7 +24,6 @@ mode, and is allowed or refused by the caller's rights as in full mode.
 from __future__ import annotations
 
 from typing import Any
-from weakref import WeakKeyDictionary
 
 # The address parameter and the operator setting name the mode with the same words.
 MODE_PARAMETER = "tools"
@@ -387,39 +386,33 @@ def mode_named(word: str | None) -> str:
     return word
 
 
-# The groups a sip session added, by its MCP session. Weak: an ended session takes its groups with it.
-_added: WeakKeyDictionary[Any, set[str]] = WeakKeyDictionary()
+def check_group(add: str) -> None:
+    """Refuse a group to add that is no group, by name."""
+    if add not in PURPOSES:
+        raise ValueError(f"unknown tool group {add!r}: the groups are {sorted(PURPOSES)}")
 
 
-def added_groups(session: Any) -> frozenset[str]:
-    return frozenset(_added.get(session, ()))
-
-
-def listed(mode: str, session: Any, name: str) -> bool:
-    """Whether the tool ``name`` is listed to ``session`` in ``mode``."""
+def listed(mode: str, added: frozenset[str], name: str) -> bool:
+    """Whether the tool ``name`` is listed in ``mode`` to a session that added ``added``."""
     if mode == FULL:
         return True
     group = GROUP_OF[name]
-    return group in SIP_GROUPS or group in _added.get(session, ())
+    return group in SIP_GROUPS or group in added
 
 
-def answer(mode: str, session: Any, add: str | None, registered: set[str]) -> dict[str, Any]:
+def answer(
+    mode: str, added: frozenset[str], add: str | None, registered: set[str]
+) -> dict[str, Any]:
     """What ``tool_groups`` answers: the groups a sip session can add, each with its purpose, its
     tools (of ``registered``: the tools offered to the session's principal) and whether it is
-    listed now; a group none of whose tools is offered is not named. With ``add``, that group is
-    added to the session first."""
-    if add is not None:
-        if add not in PURPOSES:
-            raise ValueError(f"unknown tool group {add!r}: the groups are {sorted(PURPOSES)}")
-        if add not in SIP_GROUPS:
-            _added.setdefault(session, set()).add(add)
-    now = added_groups(session)
+    listed now; a group none of whose tools is offered is not named. ``added``: the groups the
+    session has added. ``add``: the one this call added to them, if any."""
     groups = [
         {
             "group": group,
             "purpose": purpose,
             "tools": sorted(t for t, g in GROUP_OF.items() if g == group and t in registered),
-            "listed": mode == FULL or group in now,
+            "listed": mode == FULL or group in added,
         }
         for group, purpose in PURPOSES.items()
         if group not in SIP_GROUPS

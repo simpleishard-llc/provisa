@@ -1330,6 +1330,10 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS technical_removed BOOLEAN
 -- code table registered from config (seed, rebuild) waits for the first read of its code, which
 -- applies them and sets this; it is never applied twice, so a person's removal sticks.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS source_tags_applied BOOLEAN NOT NULL DEFAULT FALSE;
+-- REQ-1375, REQ-2282: the tags the table's source supplied at its first registration, as
+-- {"table": [...], "columns": {"<column>": [...]}}, those removed before it included. One that is
+-- no longer assigned was removed, which a configuration export states.
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS source_tags JSONB;
 
 -- Closed, enum-typed relationship set (REQ-1387) — free-form edge types are not permitted.
 CREATE TABLE IF NOT EXISTS glossary_term_edges (
@@ -1369,6 +1373,19 @@ DO $$ BEGIN
     ALTER TABLE glossary_term_edges ADD CONSTRAINT glossary_term_edges_status_check
         CHECK (status IN ('proposed', 'confirmed', 'rejected'));
 END $$;
+
+-- REQ-2281 (amended 2026-12-03, BULK ACCEPT UNDOES AS ONE): each bulk accept of the term edges
+-- uncovered table relationships suggest, recorded as one change set and undone as one. mappings:
+-- [{edge: [from term, to term, type], was: proposed or null (no edge stood), relationships}].
+CREATE TABLE IF NOT EXISTS term_edge_change_sets (
+    id        SERIAL PRIMARY KEY,
+    mappings  JSONB NOT NULL,
+    made_by   TEXT,
+    made_at   TIMESTAMPTZ NOT NULL,
+    undone_by TEXT,
+    undone_at TIMESTAMPTZ,
+    tenant_id UUID
+);
 
 -- REQ-1591: a term's DECLARED domains. A rooted term's domains are derived from its refs'
 -- tables and nothing is written here while it holds a ref; rows appear for two reasons only:

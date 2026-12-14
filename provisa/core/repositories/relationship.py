@@ -25,6 +25,7 @@ from provisa.core.repositories import table as table_repo
 from provisa.core.relationship_naming import RelationshipNameTaken
 from provisa.core.repositories.consequences import admit_delete
 from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
+from provisa.core.repositories.key_size import require_relationship_keys_sized, stored_ends
 from provisa.core.repositories.relationship_kind import name_kind, suggested_kind
 from provisa.core.schema_org import (
     registered_tables,
@@ -277,6 +278,8 @@ async def upsert(
     from a sample or an accepted suggestion).
 
     Refuses (:class:`RelationshipWithoutColumns`) a relationship naming no column at an end.
+    Refuses (:class:`~provisa.core.repositories.key_size.KeyColumnUnsized`) one keyed on a numeric
+    column that declares no precision and scale (REQ-826).
     Refuses (:class:`ReservedRelationshipPrefix`) an id with a built-in prefix: the seed writes
     its own relationships directly (``startup_seed._seed_meta_relationships``) and is the only
     writer of those ids; every caller of this function is not the seed."""
@@ -326,6 +329,15 @@ async def upsert(
 
     if await _provided_elsewhere(conn, rel, source_tbl["id"], target_tbl_id):
         return
+
+    await require_relationship_keys_sized(  # REQ-826
+        conn,
+        (
+            (source_tbl["id"], key_list(rel.source_column)),
+            (target_tbl_id, key_list(rel.target_column)),
+            (via_tbl_id, (*key_list(rel.via_source_column), *key_list(rel.via_target_column))),
+        ),
+    )
 
     # REQ-2371: a kind stated is stored as stated; none stated keeps the stored relationship's,
     # and a new relationship is given the kind its caller proposes, else the suggested one,
@@ -655,6 +667,8 @@ async def restore(conn: "Connection", rel_id: str) -> bool:  # REQ-2248
         held = await get(conn, rel_id)
         if held is None or not held["retired"]:
             return False
+        # REQ-826: a column can have lost its size since the relationship was retired.
+        await require_relationship_keys_sized(conn, stored_ends(held))
         await _name_change(conn, "restore", rel_id)
         await conn.execute_core(
             update(relationships).where(relationships.c.id == rel_id).values(**retirement.cleared())

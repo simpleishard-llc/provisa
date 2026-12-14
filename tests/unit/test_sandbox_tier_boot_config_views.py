@@ -170,4 +170,4 @@ async def test_a_build_whose_registration_ran_holds_no_failure(install_model, mo
 
     assert state.view_registration_failure is None
     views = config_table_views(state, {"tables": [_dim_pet(_install_config())]})
-    assert [mv.id for mv in views] == ["view-dim_pet"]
+    assert [mv.id for mv in views] == ["view-views.dim_pet"]

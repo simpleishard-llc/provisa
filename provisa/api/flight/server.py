@@ -65,6 +65,7 @@ from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import in_request_span as _in_request_span
 from provisa.otel_compat import request_span as _request_span
 from provisa.security.high_security import high_security_wire_reject
+from provisa.cypher.detect import with_language
 from provisa.sparql_query.detect import is_sparql
 from provisa.fakes.read_sql import reads_fakes
 from provisa.transpiler.router import Route, decide_route
@@ -98,9 +99,10 @@ _ticket_identity: contextvars.ContextVar[Any] = contextvars.ContextVar("flight_t
 # ends; the stream is drained on the same handler thread.
 
 
-_SQL_PREFIX = re.compile(r"\s*(SELECT|WITH)\b", re.IGNORECASE)
+# A statement that opens with WITH is in either language: provisa.cypher.detect tells which.
+_SQL_PREFIX = re.compile(r"\s*SELECT\b", re.IGNORECASE)
 _CYPHER_PREFIX = re.compile(
-    r"\s*(MATCH|OPTIONAL\s+MATCH|CALL|WITH|MERGE|CREATE|RETURN)\b", re.IGNORECASE
+    r"\s*(MATCH|OPTIONAL\s+MATCH|CALL|MERGE|CREATE|RETURN)\b", re.IGNORECASE
 )
 # Leading comments a statement may carry before its first keyword — e.g. the REQ-544 response-cache
 # opt-in `-- @provisa cache=true` (SQL) or a `// @provisa ...` hint (Cypher) — skipped when the
@@ -175,11 +177,13 @@ def _after_leading_comments(comments: re.Pattern[str], query: str) -> int:
 
 
 def _is_sql(query: str) -> bool:
-    return bool(_SQL_PREFIX.match(query, _after_leading_comments(_SQL_LEADING_COMMENTS, query)))
+    return with_language(query) == "sql" or bool(
+        _SQL_PREFIX.match(query, _after_leading_comments(_SQL_LEADING_COMMENTS, query))
+    )
 
 
 def _is_cypher(query: str) -> bool:
-    return bool(
+    return with_language(query) == "cypher" or bool(
         _CYPHER_PREFIX.match(query, _after_leading_comments(_CYPHER_LEADING_COMMENTS, query))
     )
 
@@ -1991,7 +1995,8 @@ class ProvisaFlightServer(
             raise _flight_error(f"No schema for role {role_id!r}")
 
         schema = cast("GraphQLSchema", surface.schema)
-        ctx = surface.context
+        # Arrow, not JSON: a relationship's JSON text holds a decimal's exact digits (REQ-2171).
+        ctx = surface.context.with_exact_decimals()
         rls = surface.rls
         role = self._state.roles.get(role_id)
 
@@ -2048,10 +2053,9 @@ class ProvisaFlightServer(
         params_obj = request.get("params") or {}
         params: dict[str, object] = params_obj if isinstance(params_obj, dict) else {}
 
-        if role_id not in self._state.contexts:
+        ctx = self._state.contexts.get(role_id)
+        if ctx is None:
             raise _flight_error(f"No schema for role {role_id!r}")
-
-        ctx = self._state.contexts[role_id]
 
         # REQ-1877: a statement this role already translated under this schema generation is not
         # parsed or translated again — only its values are bound.
@@ -2065,6 +2069,7 @@ class ProvisaFlightServer(
         kept = TranslationRequest(
             self._state,
             role_id,
+            context=ctx,
             surface="flight",
             domain_access=None,
             cypher=query_text,
@@ -2079,6 +2084,7 @@ class ProvisaFlightServer(
             label_map = kept_label_map(
                 self._state,
                 role_id,
+                context=ctx,
                 domain_access=_role_domain_access,
                 cross_domain=False,
                 business_view=False,

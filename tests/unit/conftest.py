@@ -42,6 +42,9 @@ from tests.region_launch import _no_test_leaves_the_process_mode_changed  # noqa
 # No test leaves uvicorn's loggers changed for the tests after it (tests/uvicorn_loggers.py).
 from tests.uvicorn_loggers import _no_test_leaves_the_uvicorn_loggers_changed  # noqa: F401
 
+# No test leaves a product module bound to its stand-in state (tests/stand_in_state.py).
+from tests.stand_in_state import pytest_runtest_teardown  # noqa: F401
+
 
 import sys  # noqa: E402
 
@@ -82,6 +85,13 @@ def control_plane_template(embedded_postgres):
     from tests.pg_control_plane import build_template
 
     return build_template(embedded_postgres)
+
+
+@pytest.fixture
+def exact_decimals(monkeypatch):
+    """The setting on (REQ-2171): each decimal of an answer is the string of its exact digits. Off,
+    the default, it is the JSON number of them."""
+    monkeypatch.setenv("PROVISA_EXACT_DECIMALS", "true")
 
 
 @pytest.fixture

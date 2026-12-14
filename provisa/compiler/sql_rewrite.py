@@ -30,7 +30,7 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import is_write_target, lead_with, names_a_cte_in_scope
-from provisa.compiler.governed_relation import ReadThrough, read_through
+from provisa.compiler.governed_relation import ReadThrough, read_name, read_through
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.core.ir_types import EPOCH_UNITS
@@ -619,6 +619,7 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
         # place, stage2; the lowering's rename, rename_tables).
         alias_q = alias if alias else name
         quoted_aliases.add(alias_q)
+        quoted_aliases.add(read_name(node))  # and the governed relation's it stands in
         # REQ-1942: a TRUNCATE's target takes no alias -- its grammar has no place for one, and
         # it has no column qualifiers to keep bound. Nor does an INSERT's (REQ-670): its column
         # list follows the target, and read back `INSERT INTO t AS t (a, b)` is an alias that
@@ -659,7 +660,7 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
         if isinstance(tbl_id, exp.Identifier) and tbl_id.this in quoted_aliases:
             tbl_id.set("quoted", True)
     # A derived table under one of those names -- governance's relation in a table's place keeps
-    # the statement's alias (stage2), its inner table aliased the same -- is bound by the
+    # the statement's alias (stage2, governed_relation.read_name) -- is bound by the
     # qualifiers just quoted, so its alias is quoted with them: unquoted, PostgreSQL folds a
     # mixed-case `AS mRegisteredTa` and `"mRegisteredTa"."id"` names nothing.
     for sub in tree.find_all(exp.Subquery):
@@ -1259,6 +1260,7 @@ def catalog_folded_into_schema(tree: exp.Expr) -> exp.Expr:  # REQ-1730, REQ-913
 # specific physical file/database, so a schema qualifier is purely Provisa's own catalog
 # convention and has nothing to resolve against on the wire (REQ-1361).
 FLAT_NAMESPACE_SOURCES: frozenset[str] = frozenset({"sqlite"})
+_SQLITE_MAIN = "main"
 
 # REQ-1671: source types with no SQLGlot dialect of their own (their statements are written as
 # PostgreSQL) whose database folds an unquoted name to UPPER CASE. A statement's own unquoted
@@ -1273,10 +1275,16 @@ def strip_schema_tree(tree: exp.Expr) -> exp.Expr:  # REQ-1361, REQ-913
 
     Structural, mirroring strip_catalog_tree: used to lower a DIRECT-routed mutation/query onto a
     FLAT_NAMESPACE_SOURCES driver (sqlite via the generic SQLAlchemy fallback), whose connection
-    is already scoped to the one physical file -- the schema segment is unresolvable there."""
+    is already scoped to the one physical file -- the schema segment is unresolvable there.
+
+    A table whose bare name is also a CTE's of the statement is put in ``main``, SQLite's own name
+    for that file: bare, SQLite reads the CTE for it, so what the caller names a CTE would stand in
+    for the table a row rule reads. SQLite compares names without regard to case, quoted or not."""
+    ctes = {cte.alias.lower() for cte in tree.find_all(exp.CTE)}
     for tbl in tree.find_all(exp.Table):
         if tbl.args.get("db") is not None:
-            tbl.set("db", None)
+            taken = tbl.name.lower() in ctes
+            tbl.set("db", exp.to_identifier(_SQLITE_MAIN) if taken else None)
     return tree
 
 

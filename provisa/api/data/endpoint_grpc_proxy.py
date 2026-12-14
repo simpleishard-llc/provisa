@@ -510,12 +510,11 @@ async def grpc_proxy(type_name: str, request: Request):  # REQ-045, REQ-266
     if read_mask is not None and read_mask.relations:
         # REQ-1929: a mask naming relations reads each row with them nested, as the GraphQL it
         # lowered to answers it, keyed by proto field (the lowering's aliases).
-        import json
-
+        from provisa.api.json_response import loads
         from provisa.executor.json_encoders import graphql_field, result_batches
 
         answer = graphql_field(result_batches(result), compiled.columns)
-        return AppJSONResponse([read_mask.restrict_row(r) for r in json.loads(answer.body)])
+        return AppJSONResponse([read_mask.restrict_row(r) for r in loads(answer.body)])
 
     # Key each row by the proto field name (the physical column → proto name authority). The query
     # already selected only the masked columns; a JSON sub-path selection is applied to its value.

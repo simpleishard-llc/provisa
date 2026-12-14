@@ -225,7 +225,7 @@ def test_the_answer_is_the_same_live_and_built(server):
         server,
         "/admin/graphql",
         {
-            "query": 'mutation { refreshMv(mvId: "view-view_exploited_in_our_code") '
+            "query": 'mutation { refreshMv(mvId: "view-views.view_exploited_in_our_code") '
             "{ success message } }"
         },
     )

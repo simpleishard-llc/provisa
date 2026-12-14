@@ -26,6 +26,7 @@ from provisa.compiler.stage2 import GovernanceContext
 from tests.sql_text import apply_governance
 from provisa.executor.writable import WritePath, resolve_write_path, write_refused_forms
 from tests.write_governance import grants_over
+from tests.helpers import stand_in_plan
 
 # --- which sources run a write led by WITH ----------------------------------------------------
 
@@ -117,7 +118,7 @@ async def _plan(sql: str, *, two_steps: bool, reads: list):
 
     async def _read(tree):
         reads.append(tree)
-        return SimpleNamespace(sources=frozenset({"shop"}), audit="its own")
+        return stand_in_plan(sources=frozenset({"shop"}), audit="its own")
 
     async def _write(_statement, _values):  # pragma: no cover - not reached while planning
         raise AssertionError("nothing is written while the plan is made")
@@ -172,7 +173,7 @@ async def test_the_terminal_reads_the_keys_then_writes_by_key(monkeypatch):
     routed: list[tuple[str, list | None]] = []
 
     async def _read(_tree):
-        return SimpleNamespace(sources=frozenset({"shop"}), audit=None)
+        return stand_in_plan(sources=frozenset({"shop"}), audit=None)
 
     async def _write(statement, values):
         routed.append((statement.sql(dialect="postgres"), values))

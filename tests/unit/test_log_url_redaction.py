@@ -56,10 +56,68 @@ SECRET = "s3cr3t-pw-value"
             "https://example.com/path?keyspace=a&page=2",
         ),
         ("http://localhost:3000/?tour=1", "http://localhost:3000/?tour=1"),
+        # A signed address: its signature alone lets whoever holds it in.
+        (
+            f"https://b.s3.amazonaws.com/k?X-Amz-Expires=60&X-Amz-Signature={SECRET}",
+            "https://b.s3.amazonaws.com/k?X-Amz-Expires=60",
+        ),
+        (
+            f"https://b.s3.amazonaws.com/k?X-Amz-Security-Token={SECRET}&X-Amz-Expires=60",
+            "https://b.s3.amazonaws.com/k?X-Amz-Expires=60",
+        ),
+        (
+            f"https://b.s3.amazonaws.com/k?Expires=1&Signature={SECRET}",
+            "https://b.s3.amazonaws.com/k?Expires=1",
+        ),
+        (
+            f"https://storage.googleapis.com/b/k?X-Goog-Expires=60&X-Goog-Signature={SECRET}",
+            "https://storage.googleapis.com/b/k?X-Goog-Expires=60",
+        ),
+        (
+            f"https://acct.blob.core.windows.net/c/b?sv=2024-11-04&sp=r&sig={SECRET}",
+            "https://acct.blob.core.windows.net/c/b?sv=2024-11-04&sp=r",
+        ),
+        (
+            f"https://b.oss-cn-beijing.aliyuncs.com/k?x-oss-expires=60&x-oss-signature={SECRET}",
+            "https://b.oss-cn-beijing.aliyuncs.com/k?x-oss-expires=60",
+        ),
+        ("https://example.com/p?design=a&sigma=2", "https://example.com/p?design=a&sigma=2"),
+        # An address whose port does not read, as several hosts or a raw "/" in a password make it.
+        (
+            f"postgresql://app:{SECRET}@h1:5432,h2:5432/db?sslmode=require",
+            "postgresql://app@h1:5432,h2:5432/db?sslmode=require",
+        ),
+        (f"postgresql://app:p/{SECRET}@db.internal/db", "postgresql://app@db.internal/db"),
+        (
+            f"postgresql://h1:5432,h2:5432/db?password={SECRET}",
+            "postgresql://h1:5432,h2:5432/db",
+        ),
     ],
 )
 def test_redact_url_password_cases(url: str, expected: str) -> None:
     assert redact_url_password(url) == expected
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (f"https://{SECRET}@git.internal/a", "https://git.internal/a"),
+        (f"https://ci:{SECRET}@git.internal:8443/a?b=1", "https://git.internal:8443/a?b=1"),
+        (f"https://ci:p/{SECRET}@git.internal/a", "https://git.internal/a"),
+        (f"ci:{SECRET}@git.internal/a", "git.internal/a"),
+        (f"https://h.example/a?b=1&sig={SECRET}", "https://h.example/a?b=1"),
+        (f"jdbc:oracle:thin:scott/{SECRET}@//db.internal:1521/x", "jdbc:oracle:…"),
+        (f"jdbc:sqlserver://db.internal;user=a;password={SECRET}", "jdbc:sqlserver:…"),
+        ("postgresql+psycopg:///provisa?host=/dir", "postgresql+psycopg:///provisa?host=/dir"),
+        ("/files/a@b.proto", "/files/a@b.proto"),
+        ("C:\\files\\a@b.proto", "C:\\files\\a@b.proto"),
+        ("provisa://acme/sales/tables/orders/pk=a@b", "provisa://acme/sales/tables/orders/pk=a@b"),
+    ],
+)
+def test_shown_address_cases(url: str, expected: str) -> None:
+    from provisa.core.url_redaction import shown_address
+
+    assert shown_address(url) == expected
 
 
 def test_apq_cache_log_line_carries_no_redis_password(
@@ -175,14 +233,18 @@ _LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "criti
 _URL_TOKENS = {"url", "urls", "uri", "uris", "dsn", "dsns"}
 _URL_SUFFIX = re.compile(r"(url|uri|dsn)s?$", re.IGNORECASE)
 #: Attributes of a parsed URL that hold no credential: reading one of them is not a URL.
-_SAFE_ATTRS = {"path", "hostname", "scheme", "port"}
-_HELPER = "redact_url_password"
+_SAFE_ATTRS = {"path", "host", "hostname", "scheme", "port", "drivername", "get_backend_name"}
+_HELPER = "shown_address"
+#: The functions of provisa.core.url_redaction that give an address, or a text, as it may be shown.
+_HELPERS = {"redact_url_password", "shown_address", "shown_text"}
 #: (path relative to provisa/, line) of a logging call allowed to format a URL-named value raw.
 #: This list only shrinks.
 _ALLOWED: set[tuple[str, int]] = set()
 
 
 def _url_named(name: str) -> bool:
+    if name.lower().endswith("_scheme"):  # the scheme an address must have, not an address
+        return False
     return bool(_URL_TOKENS & set(name.lower().split("_"))) or bool(_URL_SUFFIX.search(name))
 
 
@@ -216,7 +278,7 @@ def _raw_urls(node: ast.AST) -> list[str]:
         if isinstance(n, ast.Call):
             callee = n.func
             name = callee.attr if isinstance(callee, ast.Attribute) else getattr(callee, "id", "")
-            if name == _HELPER or name == "len":  # a count of URLs holds none of them
+            if name in _HELPERS or name == "len":  # a count of URLs holds none of them
                 return
         if isinstance(n, ast.Attribute) and n.attr in _SAFE_ATTRS:
             return
@@ -279,50 +341,11 @@ def test_guard_catches_a_raw_url_and_passes_a_redacted_one() -> None:
 
 # --- guard: no raised message formats a URL-named value without the redaction helper ---------
 
-#: The package whose raised messages are all redacted: its URLs are a machine's own mirrors.
+#: The package whose raised messages were the first all redacted: its URLs are a machine's mirrors.
 _RAISES_REDACTED = "runtime_deps/"
 #: Raises outside it that format a URL-named value raw, by file (path relative to provisa/): how
-#: many each file has. Some name an address that holds no credential (a ``provisa:`` address); none
-#: may be added. This list only shrinks.
-_RAISED_ELSEWHERE: dict[str, int] = {
-    "api/data/resolve.py": 9,
-    "api/metadata_export/snowflake_horizon.py": 1,
-    "api_source/caller.py": 3,
-    "api_source/replica_read.py": 2,
-    "codesource/install.py": 2,
-    "core/database.py": 3,
-    "core/demo_spark.py": 3,
-    "core/env_files.py": 3,
-    "core/offer_hooks.py": 2,
-    "core/region_purge.py": 1,
-    "core/source_downloads.py": 1,
-    "core/trino_system_catalogs.py": 1,
-    "executor/redirect.py": 2,
-    "federation/databricks_uc.py": 1,
-    "federation/duckdb_runtime.py": 1,
-    "federation/jira.py": 1,
-    "federation/native_backend.py": 2,
-    "federation/pg_runtime.py": 1,
-    "federation/salesforce.py": 1,
-    "federation/servicenow.py": 1,
-    "graphql_remote/executor.py": 3,
-    "grpc_remote/loader.py": 1,
-    "hasura_v2/mapper.py": 1,
-    "jdbc_source/jdbc.py": 1,
-    "jdbc_source/settings.py": 2,
-    "jdbc_source/url.py": 3,
-    "kafka/avro_registry.py": 5,
-    "microsoft365/graph.py": 3,
-    "odata_source/auth.py": 1,
-    "odata_source/uri.py": 9,
-    "processors/http.py": 2,
-    "python/install.py": 1,
-    "reference_library/extract.py": 1,
-    "reference_library/library.py": 2,
-    "rustlang/install.py": 1,
-    "security/sandbox_egress.py": 3,
-    "sparql/reasoner_bundle.py": 1,
-}
+#: many each file has. Every file is redacted now, so a new raise goes through the helper.
+_RAISED_ELSEWHERE: dict[str, int] = {}
 
 
 def _message_parts(raised: ast.Raise) -> list[ast.expr]:
@@ -372,6 +395,8 @@ def test_the_raise_list_names_no_file_of_the_redacted_package() -> None:
         ('raise Refused("code", f"no answer from {url}", url=url)', ["url"]),
         ("raise Refused(url)", ["url"]),
         ('raise Refused(f"{redact_url_password(url)}: HTTP 404") from exc', []),
+        ('raise Refused(f"{shown_address(url)}: HTTP 404")', []),
+        ('raise Refused(f"{url.get_backend_name()} is not {HOOK_URL_SCHEME}")', []),
         ('raise Refused(f"{len(urls)} assets listed", asset.web_url)', []),
         ("raise", []),
     ],

@@ -14,7 +14,6 @@ name in ``fields[<type>]``."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import httpx
@@ -27,6 +26,7 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from tests.role_state import with_surfaces
+from tests.helpers import stand_in_plan
 
 _ROLE = "org_admin"
 _COLUMNS = {
@@ -156,7 +156,7 @@ def client(request, monkeypatch):
     state.source_dialects = {"hr-pg": "postgres"}
 
     async def _govern(statement, role_id, **kwargs):
-        return SimpleNamespace()
+        return stand_in_plan()
 
     async def _execute(plan, state):
         result = MagicMock()

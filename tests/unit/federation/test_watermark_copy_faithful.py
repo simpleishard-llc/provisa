@@ -23,6 +23,7 @@ from typing import Any
 
 import duckdb
 import pytest
+import sqlglot.expressions as exp
 
 from provisa.core.models import DeltaConfig
 from provisa.events.handlers import make_source_land
@@ -168,7 +169,19 @@ async def test_a_table_only_added_to_is_never_read_for_its_keys(tmp_path):
     assert await copy.rows() == source.sql("SELECT * FROM orders ORDER BY id")
 
 
-async def test_a_soft_delete_is_used_instead_and_needs_no_comparison(tmp_path):
+@pytest.fixture(autouse=True)
+def noted(monkeypatch) -> list[tuple[tuple[str, str, str], list[dict]]]:
+    """The rows a delta names as gone for the table's text embeddings (REQ-2282)."""
+    told: list[tuple[tuple[str, str, str], list[dict]]] = []
+
+    async def rows_changed(_state, key, rows):
+        told.append((key, rows))
+
+    monkeypatch.setattr("provisa.vector.text_runtime.rows_changed", rows_changed)
+    return told
+
+
+async def test_a_soft_delete_is_used_instead_and_needs_no_comparison(tmp_path, noted):
     columns = [*_COLS, ("gone", "boolean")]
     source = _Source("id INTEGER, note TEXT, updated_at INTEGER, gone BOOLEAN", (1, "a", 1, False))
     soft = DeltaConfig(deletes="tombstone", tombstone_column="gone")
@@ -178,6 +191,9 @@ async def test_a_soft_delete_is_used_instead_and_needs_no_comparison(tmp_path):
     await copy.refresh()
     assert await copy.rows() == []
     assert len(source.sent) == 1
+    # The copy no longer holds the row, so the delta is what names it.
+    ((key, rows),) = noted
+    assert key == ("src", "main", "orders") and [r["id"] for r in rows] == [1]
 
 
 async def test_a_row_edited_out_of_the_landing_filter_leaves_the_copy(tmp_path):
@@ -222,8 +238,6 @@ def test_which_keys_a_copy_is_compared_by(key, answer):
 
 
 def _side(con: Any, table: str, key: list[tuple[str, str]], sent: list | None = None) -> SqlKeys:
-    import sqlglot.expressions as exp
-
     binds = Binds("duckdb")
 
     async def run(tree: Any, values: list[Any]) -> list[tuple]:
@@ -307,8 +321,6 @@ async def test_several_rows_of_a_copy_under_one_source_key():
     """An embeddings table holds a row a chunk under its source row's key: its side of the
     comparison is the distinct keys."""
     import dataclasses
-
-    import sqlglot.expressions as exp
 
     con = duckdb.connect(":memory:")
     con.execute("CREATE TABLE src AS SELECT range AS id FROM range(10) WHERE range <> 4")
@@ -421,11 +433,11 @@ async def test_the_watermark_probe_sees_a_delete():
 
     source = _orders()
 
-    async def scalar(sql: str) -> Any:
-        return source.sql(sql)[0][0]
+    async def scalar(query: exp.Expr) -> Any:
+        return source.sql(query.sql(dialect="duckdb"))[0][0]
 
     async def token() -> str | None:
-        return await sql_watermark_token(scalar, "orders", "updated_at")
+        return await sql_watermark_token(scalar, exp.table_("orders"), "updated_at")
 
     before = await token()
     assert await token() == before

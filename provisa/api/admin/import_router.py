@@ -454,11 +454,14 @@ async def _dry_run_report(config: ProvisaConfig) -> ImportDryRunReport:  # REQ-2
     from provisa.dq.contract import ContractError
 
     from provisa.core.domain_policy import TableDomainRequired, TablesOutsideDefaultDomain
+    from provisa.core.repositories.key_size import KeyColumnUnsized
 
     try:
         outcome = await dry_run_configuration(config)
     except TableDomainRequired as refused:  # REQ-1531: refused by name, with its own code
         raise ApiError(422, refused.code, str(refused), table=refused.table) from refused
+    except KeyColumnUnsized as refused:  # REQ-826: a key column declares its size
+        raise ApiError(400, refused.code, str(refused), **refused.params) from refused
     except (ValueError, ContractError, TablesOutsideDefaultDomain) as refused:
         raise ApiError(
             400, "import.refused", str(refused), refusal=type(refused).__name__
@@ -539,6 +542,7 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
         TableDomainRequired,
         TablesOutsideDefaultDomain,
     )
+    from provisa.core.repositories.key_size import KeyColumnUnsized
     from provisa.core.repositories.relationship import ColumnNotRegistered
 
     try:
@@ -546,6 +550,8 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
         await apply_configuration(config, applied_by=getattr(identity, "user_id", "anonymous"))
     except TableDomainRequired as refused:  # REQ-1531: every imported table names its domain
         raise ApiError(422, refused.code, str(refused), table=refused.table) from refused
+    except KeyColumnUnsized as refused:  # REQ-826: a key column declares its size
+        raise ApiError(400, refused.code, str(refused), **refused.params) from refused
     # Refused by name, as its dry run refuses it: the file turns domains off over tables outside
     # the default domain, or states no domain mode and places a table outside the one domain of an
     # org with domains off (REQ-1919), or relates a column that is not registered (REQ-2400).

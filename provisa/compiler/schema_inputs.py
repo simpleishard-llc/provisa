@@ -53,7 +53,8 @@ from provisa.compiler.type_map import (
     native_array_type,
     nested_column_graphql_type,
     registered_filter_type,
-    registered_graphql_type,
+    served_graphql_type,
+    served_nested_graphql_type,
 )
 from provisa.compiler.schema_types import _TableInfo
 from provisa.core.modeling_tags import column_comment
@@ -140,7 +141,9 @@ def _build_column_fields(  # REQ-008, REQ-010, REQ-039, REQ-155, REQ-156, REQ-22
             import json as _json
 
             object_fields = _json.loads(object_fields)
-        nested_type = nested_column_graphql_type(col)  # REQ-1965
+        nested_type = served_nested_graphql_type(  # REQ-1965, REQ-2171
+            col, exact_decimals=table.exact_decimals
+        )
         if col.get("embedding"):
             # REQ-424: an embedding is the list of its components, never REQ-1965's JSON value
             gql_type = array_graphql_type(meta.data_type)
@@ -162,7 +165,9 @@ def _build_column_fields(  # REQ-008, REQ-010, REQ-039, REQ-155, REQ-156, REQ-22
             if enum_gql is not None:
                 gql_type = enum_gql if nullable else GraphQLNonNull(enum_gql)
             else:
-                scalar_type = registered_graphql_type(meta.data_type, meta.subtype)
+                scalar_type = served_graphql_type(
+                    meta.data_type, meta.subtype, exact_decimals=table.exact_decimals
+                )
                 if not nullable and not isinstance(scalar_type, GraphQLList):
                     gql_type = GraphQLNonNull(scalar_type)
                 else:

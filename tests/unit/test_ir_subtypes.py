@@ -43,6 +43,7 @@ from provisa.pgwire.catalog_data import _PG_OID_ATTR_META, _TYPEINFO, pg_type_ro
 from provisa.pgwire.catalog_populate import _physical_to_pg_name, _physical_to_pg_oid
 from provisa.pgwire.server import _sql_type_to_bvtype
 from provisa.pgwire.client_statement import ClientStatement
+from tests.helpers import stand_in_plan
 
 # name: (base IR type, PostgreSQL type OID): one subtype per distinct PostgreSQL type.
 _FIRST_SET = {
@@ -448,16 +449,15 @@ def test_a_statement_reading_no_subtyped_table_derives_no_shape_where_the_role_h
 
 def test_a_temporary_table_statement_answers_its_command_not_its_selects_rows():
     # CREATE TEMP TABLE ... AS SELECT reads a subtyped table, and answers a command (no columns).
-    from types import SimpleNamespace as NS
 
     from provisa.pgwire.server import _undescribed_read_shape
 
     create_as = "CREATE TEMP TABLE h AS SELECT id, ip FROM net.hosts"
-    plan = NS(temp=object(), writes_tables=False, result_shape=_kept({"net.hosts": 1}))
+    plan = stand_in_plan(temp=object(), writes_tables=False, result_shape=_kept({"net.hosts": 1}))
     assert _undescribed_read_shape(plan, None) is None, create_as
-    write = NS(temp=None, writes_tables=True, result_shape=_kept({"net.hosts": 1}))
+    write = stand_in_plan(temp=None, writes_tables=True, result_shape=_kept({"net.hosts": 1}))
     assert _undescribed_read_shape(write, None) is None  # a write answers its command
-    plan = NS(temp=None, writes_tables=False, result_shape=_kept({"net.hosts": 1}))
+    plan = stand_in_plan(temp=None, writes_tables=False, result_shape=_kept({"net.hosts": 1}))
     assert _undescribed_read_shape(plan, None) == _SHAPE
     assert _undescribed_read_shape(plan, [("id", "integer")]) is None  # described: its own shape
 

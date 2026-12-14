@@ -155,10 +155,7 @@ def test_a_default_read_and_bound_is_not_another_texts(env):
 )
 def test_the_adapter_binds_no_variable_the_compiler_read(env, column, op, many, form):
     _, binding = _bound(env.state.contexts[_ROLE], _twice(column, op, many)[form], {"v": "foo"})
-    # A nested field's virtual column is compared in the statement, so its value is bound, where
-    # the adapter binds the operator's.
-    bound = form == "both in a nested list" and op in ("eq", "neq", "gt", "gte", "lt", "lte")
-    assert binding.names == (["v"] if bound else [])
+    assert binding.names == []
 
 
 def test_the_adapter_binds_the_variables_beside_one_the_compiler_read(env):

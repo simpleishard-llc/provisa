@@ -30,9 +30,12 @@ import { ProposalsTable } from "./ProposalsTable";
 import { runFraction, runLine, runStatus } from "./runLine";
 import { waitingCount } from "./useDiscoveryRun";
 import type { RunProposalsState } from "./useRunProposals";
+import type { ListedTable } from "../../types/admin";
 
 /** What the dialog needs of the page to show and decide a run's proposals. */
 export interface SuggestionActions {
+  /** REQ-826: the tables as listed, whose key columns with no size the edit dialog gives one. */
+  tables: ListedTable[];
   tableDomainById: Record<string, string>;
   tableNameById: Record<string, string>;
   /** REQ-2192: each table's column names, offered where a proposal names no columns. */
@@ -195,6 +198,7 @@ export function DiscoverRunView({
           tableDomainById={suggestions.tableDomainById}
           tableNameById={suggestions.tableNameById}
           tableColumnsById={suggestions.tableColumnsById}
+          tables={suggestions.tables}
           newRun={
             <>
               <Button variant="default" onClick={onNewRun} data-testid="discover-new-run">

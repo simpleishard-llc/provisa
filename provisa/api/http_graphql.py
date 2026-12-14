@@ -545,7 +545,7 @@ class Observed:
         org_id = require_current_org()
         _check_org(state, org_id, decided.role, decided.role_id)
         for answered in self.fields:
-            _check_answer(answered.plan)
+            _check_answer(answered.plan, cached=self.hit is not None)
         if self.hit is None:
             for answered in self.fields:
                 _check_plan(answered, state)
@@ -786,12 +786,35 @@ _MORE_THAN_A_READ = (
     "session_hints",
 )
 
+#: Those of them that say only how the statement's rows are read, and so say nothing of an answer
+#: the response cache gives: no statement is run for it, by Python or by the adapter. The rest stay
+#: Python's on a hit too. ``tier_caps``: the org's plan is asked for on every request, and may
+#: refuse it. ``warnings``, ``no_rows_yet``: Python gives no such answer from the cache.
+#: ``reads_session``: the answer is the one caller's whose values the statement reads.
+#: ``cache_zone``: part of the cache's key that the session says and the request does not.
+#: ``replicas_read``, ``answered_in``, ``limit_outcome``: set by running the statement, so the
+#: answer was not the cache's. The others are a write, a delivery, or a read of several steps.
+_OF_THE_RUN = frozenset(
+    {
+        "pk_bounds",  # the rows a table replicated by key is asked for
+        "live_caps",  # the sources whose connections the run waits for (REQ-1909)
+        "session_hints",  # the engine's settings: the request's own are refused by _check_request
+        "scratch",  # what was landed for the statement to read, and nothing else reads (REQ-1986)
+        "optimizations",  # what the statement reads in a table's place; a view: _check_answer
+    }
+)
 
-def _check_answer(plan: Any) -> None:
-    """Whether the field's answer is one statement's and nothing more, and the role's."""
+
+def _check_answer(plan: Any, *, cached: bool) -> None:
+    """Whether the field's answer is one statement's and nothing more, or one the response cache
+    keeps (``cached``), and the role's."""
     for name in _MORE_THAN_A_READ:
-        if getattr(plan, name):
+        if getattr(plan, name) and not (cached and name in _OF_THE_RUN):
             raise _Pythons(f"its plan has {name}")
+    # A view is read in its tables' place until its refresh time passes, which moves no epoch:
+    # from then on the record of a cached answer names the tables' sources, not the view's.
+    if any(label.startswith("materialized view: ") for label in plan.optimizations):
+        raise _Pythons("a materialized view answers it, until its time passes")
     from provisa.compiler import temp_tables
 
     if temp_tables.slot_key():
@@ -968,7 +991,7 @@ def _kept_field(
 ) -> http_graphql.Field:
     """The field as the adapter answers it."""
     from provisa.api.json_response import dumps
-    from provisa.executor.json_encoders import plan_tuples
+    from provisa.executor.json_encoders import plan_tuples, written_by
     from provisa.executor.serialize import to_one_truncated
 
     plan, compiled = answered.plan, answered.compiled
@@ -990,7 +1013,7 @@ def _kept_field(
         template = bind.Template(written, slots)
     except TypeError as why:
         # REQ-2404 (docs/arch/compiled-operations.md, "Rules"): a value of a type the binder does
-        # not hold, as the decimal a sized numeric is compared with (REQ-1961), is Python's to bind.
+        # not hold, as text no UTF-8 writes, is Python's to bind.
         raise _Pythons(f"the binder holds no such value: {why}") from why
     nested = set()
     for path in {c.nested_in for c in compiled.columns if c.nested_in}:
@@ -1001,7 +1024,7 @@ def _kept_field(
         dumps(compiled.root_field) + b":",
         template,
         state.source_pools.get(plan.source_id).lender,
-        plan_tuples(compiled.columns),
+        plan_tuples(compiled.columns, written_by(plan)),
         answered.libpq_columns,
         kind=kind,
         limit=compiled.result_limit,

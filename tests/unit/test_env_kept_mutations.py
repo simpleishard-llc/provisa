@@ -19,8 +19,9 @@ import duckdb
 import pytest
 import sqlglot
 
-from provisa.core.env_changes import overlay
+from provisa.core.env_changes import LOG_ROW, overlay
 from provisa.pgwire.kept_mutations import _reads
+from tests.helpers import stand_in_plan
 
 
 def overlay_sql(
@@ -72,13 +73,17 @@ def test_the_row_filter_reaches_the_kept_versions_too():
         "log",
         ["id"],
         ["id", "region"],
-        "l.region = 'east'",
+        f"{LOG_ROW}.region = 'east'",
     )
     assert con.execute(f"SELECT id FROM ({sql}) s ORDER BY id").fetchall() == [(1,), (8,)]
 
 
 def _parsed(sql: str):
     return sqlglot.parse_one(sql, read="postgres")
+
+
+def _text(read) -> str:
+    return read.sql(dialect="postgres")
 
 
 def test_an_insert_is_kept_as_the_rows_it_supplies():
@@ -88,7 +93,7 @@ def test_an_insert_is_kept_as_the_rows_it_supplies():
         ["id"],
     )
     assert op == "upsert" and given == ["id", "region"]
-    assert duckdb.connect().execute(read).fetchall() == [(9, "north")]
+    assert duckdb.connect().execute(_text(read)).fetchall() == [(9, "north")]
 
 
 def test_an_insert_naming_no_key_is_refused():
@@ -103,7 +108,7 @@ def test_an_update_is_kept_as_every_row_it_reaches_with_its_values_set():
         ["id"],
     )
     assert op == "upsert" and given == ["id", "region"]
-    assert read == 'SELECT "id", UPPER(region) AS "region" FROM sales.orders WHERE id = 1'
+    assert _text(read) == 'SELECT "id", UPPER(region) AS "region" FROM sales.orders WHERE id = 1'
 
 
 def test_a_delete_is_kept_as_the_keys_it_reaches():
@@ -111,7 +116,7 @@ def test_a_delete_is_kept_as_the_keys_it_reaches():
         _parsed("DELETE FROM sales.orders WHERE region = 'west'"), ["id", "region"], ["id"]
     )
     assert (op, given) == ("delete", ["id"])
-    assert read == "SELECT \"id\" FROM sales.orders WHERE region = 'west'"
+    assert _text(read) == "SELECT \"id\" FROM sales.orders WHERE region = 'west'"
 
 
 def test_a_merge_is_kept_as_what_each_of_its_clauses_writes():
@@ -138,7 +143,7 @@ def test_a_merge_is_kept_as_what_each_of_its_clauses_writes():
         ["id", "region"],
         ["id"],
     )
-    got = [(op, sorted(con.execute(read).fetchall())) for read, op, _given in steps]
+    got = [(op, sorted(con.execute(_text(read)).fetchall())) for read, op, _given in steps]
     assert got == [
         ("delete", [(1,)]),
         ("upsert", [(2, "south")]),  # 1 took the earlier clause
@@ -190,7 +195,7 @@ def test_a_truncate_alone_leaves_nothing():
 
 def test_a_truncate_is_kept_as_one_marker_with_nothing_to_read():
     assert _reads(_parsed("TRUNCATE TABLE sales.orders"), ["id", "region"], ["id"]) == (
-        "",
+        None,
         "truncate",
         [],
     )
@@ -213,9 +218,10 @@ async def test_a_kept_mutation_is_read_on_its_governed_tree(monkeypatch):
     read: list[str] = []
     kept: list[tuple[str, list]] = []
 
-    async def _govern(sql, role_id, *, params=None):
+    async def _govern(sql, role_id, *, params=None, parsed, approved=False):
+        assert approved, "the kept mutation's read is asked for a second time"
         read.append(sql)
-        return SimpleNamespace()
+        return stand_in_plan()
 
     async def _execute(plan, state):
         return QueryResult(rows=[(1, "x")], column_names=["id", "region"])

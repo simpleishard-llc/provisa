@@ -742,11 +742,11 @@ def _typed_array_columns(columns: Sequence[Mapping]) -> dict[str, str]:  # REQ-2
     record (REQ-1965), its IR array type (``integer[]``). An array of a subtype (REQ-2171: an
     inet's, a range's) is held as an array of its base, text, which PostgreSQL does not compare
     with the column's own: a PostgreSQL source's, its native array type (``inet[]``), read by the
-    type's own input."""
-    from provisa.core.ir_arrays import column_array_type
+    type's own input. Its depth is the recorded one: PostgreSQL spells every depth ``inet[]``."""
+    from provisa.core.ir_arrays import ARRAY_SUFFIX, column_array_type
     from provisa.core.source_registry import engine_dialect
     from provisa.core.ir_types import element_subtype
-    from provisa.core.native_types import natively_nested
+    from provisa.core.native_types import natively_nested, parse_native_type
 
     out: dict[str, str] = {}
     for col in columns:
@@ -762,7 +762,13 @@ def _typed_array_columns(columns: Sequence[Mapping]) -> dict[str, str]:  # REQ-2
             and engine_dialect(platform) == "postgres"
             and element_subtype(native, platform) is not None
         )
-        out[col["column_name"]] = native.strip() if held_as_text else typed.name
+        if not held_as_text:
+            out[col["column_name"]] = typed.name
+            continue
+        element = parse_native_type(native)
+        while element.element is not None:
+            element = element.element
+        out[col["column_name"]] = element.spelling + ARRAY_SUFFIX * typed.depth
     return out
 
 
@@ -898,7 +904,7 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
     )
 
     assert isinstance(si, SchemaInput)
-    ctx = CompilationContext(role_id=si.role["id"])
+    ctx = CompilationContext(role_id=si.role["id"], exact_decimals=si.exact_decimals)
 
     from provisa.compiler.naming import domain_alias_map as _domain_alias_map
 

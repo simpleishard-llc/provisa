@@ -187,6 +187,7 @@ def _types_fixture():
         role={"id": "admin", "capabilities": [], "domain_access": ["*"]},
         domains=[{"id": "conformance", "description": "Conformance"}],
         source_types={"conf-pg": "postgresql"},
+        exact_decimals=True,  # REQ-2171: a sized numeric is declared and written as its string
     )
     schema = generate_schema(si)
     (compiled,) = compile_query(

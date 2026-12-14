@@ -213,7 +213,13 @@ class PgBackend(NativeEngineBackend):
         unconditional for the pg engine."""
         from provisa.transpiler.transpile import lowered
 
-        return lowered(pg, self.dialect, generated=generated, json_build_object=True)
+        return lowered(
+            pg,
+            self.dialect,
+            generated=generated,
+            engine_kind=self.engine_kind,
+            json_build_object=True,
+        )
 
     def _new_runtime(self) -> Any:
         dsn = self.engine.default_materialize_store()

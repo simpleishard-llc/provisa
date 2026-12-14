@@ -172,7 +172,9 @@
       "view_awaits_rule_rebuild": "De view {{view}} wordt opnieuw opgebouwd vanwege een wijziging in de rijregels op de invoer. Deze rol kan hem lezen zodra die build is gepubliceerd.",
       "parameter_required": "Tabel '{{table}}' vereist de parameter(s) {{parameters}}: geef elk een waarde (een WHERE-voorwaarde op de kolom in SQL, een argument in GraphQL).",
       "parameter_wrong_type": "De parameter {{parameter}} neemt een waarde van type {{type}}; '{{value}}' is dat niet.",
-      "statement_failed": "De instructie is mislukt binnen de server ({{kind}}): {{error}}"
+      "statement_failed": "De instructie is mislukt binnen de server ({{kind}}): {{error}}",
+      "source_being_rebuilt": "Bron '{{source}}' is gewijzigd en het model wordt ermee opnieuw opgebouwd: probeer het zo meteen opnieuw",
+      "view_being_rebuilt": "De view {{view}} wordt opnieuw opgebouwd: deze, of een view die hij leest, is opnieuw gedefinieerd sinds de rijen zijn gebouwd. Hij kan worden gelezen zodra die build klaar is."
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter voor '{{source_type}}' implementeert discover_schema niet",
@@ -335,6 +337,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} is een catalogusview van het meta-domein en kan niet in één instructie samen met een tabel van een databron worden gelezen: lees ze in twee instructies.",
+      "engine_starting": "De query-engine {{engine}} wordt nog gestart en deze query heeft die nodig. Probeer het straks opnieuw.",
       "function_unsupported": "{{function}}() heeft geen equivalent op {{dialect}}."
     },
     "replication": {
@@ -583,6 +586,8 @@
       "version_stale_unread": "Tabel '{{table}}' is niet opgeslagen: iemand heeft haar gewijzigd nadat u haar had geopend, in instellingen die u niet kunt lezen. Breng uw wijziging opnieuw aan op de tabel zoals die nu is.",
       "table_state_from_function": "Tabel '{{table}}' is afgeleid van de functie '{{name}}' en heeft haar releasestatus: ze wordt niet op zichzelf teruggetrokken of teruggezet",
       "table_region_from_function": "De tabel '{{table}}' is afgeleid van de functie '{{name}}' en heeft haar regio: ze wordt niet op zichzelf naar een andere regio verplaatst",
+      "name_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Gebruik een andere naam.",
+      "source_column_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Geef de kolom een alias om een bronkolom met die naam te registreren.",
       "table_name_reserved": "De tabelnaam '{{table}}' is gereserveerd: de commando's van een domein worden onder 'commands' aangeboden. Registreer de tabel onder een andere naam of alias.",
       "domain_stewards_saved": "Stewards van domein '{{domain}}' opgeslagen",
       "table_has_dependents": "Tabel '{{name}}' wordt nog gelezen of genoemd door andere objecten: trek ze eerst in of wijzig ze",
@@ -592,7 +597,12 @@
       "relationship_column_not_registered": "De relatie '{{relationship}}' koppelt op een kolom die niet is geregistreerd in tabel '{{table}}': {{columns}}. Registreer eerst de kolom in de tabel.",
       "role_request_approved": "Rol {{role}} goedgekeurd voor {{user}}",
       "column_request_approved": "Leestoegang verleend aan {{roles}} in {{domain}}",
-      "relationship_same_entity_unpaired": "Relatie '{{relationship}}' kan niet als dezelfde entiteit worden gemarkeerd: de kolommen worden op volgorde gekoppeld, en {{source_columns}} van {{source}} en {{target_columns}} van {{target}} zijn niet evenveel kolommen"
+      "relationship_same_entity_unpaired": "Relatie '{{relationship}}' kan niet als dezelfde entiteit worden gemarkeerd: de kolommen worden op volgorde gekoppeld, en {{source_columns}} van {{source}} en {{target_columns}} van {{target}} zijn niet evenveel kolommen",
+      "key_column_unsized": "Tabel '{{table}}' heeft een sleutel op een numerieke kolom zonder precisie en schaal: {{columns}}. Geef de kolom een grootte.",
+      "numeric_size_invalid": "Kolom {{table}}.{{column}} is gedeclareerd als '{{declared}}', een grootte die een numerieke kolom niet kan hebben: de precisie is 1 tot en met 76 en de schaal 0 tot en met de precisie.",
+      "declared_size_missing": "Kolom '{{column}}': om de grootte te declareren is een numeriek type met precisie en schaal nodig",
+      "registration_tag": "Kolom {{column}}: een registratie zet alleen natural_language en nl_timestamp op een kolom. Registreer de tabel en zet daarna '{{tag}}' erop.",
+      "tags_at_registration": "Kolom {{column}}: tags worden gezet wanneer een tabel wordt geregistreerd. Zet of verwijder bij een geregistreerde tabel de tag zelf."
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",
@@ -872,7 +882,11 @@
       "name_taken_unscoped": "Er bestaat al een term met de naam '{{name}}' zonder domein, dus hij geldt voor elk domein. Kies een andere naam.",
       "column_covered": "Kolom {{column}} verankert al een term, dus uit de beschrijving wordt geen concept gemaakt.",
       "column_excluded": "Kolom {{column}} is gelabeld als technisch of niet gemodelleerd en heeft dus geen term.",
-      "column_undescribed": "Kolom {{column}} heeft geen beschrijving om een term uit op te stellen."
+      "column_undescribed": "Kolom {{column}} heeft geen beschrijving om een term uit op te stellen.",
+      "edge_set_empty": "Er is geen voorgestelde termrand om te accepteren.",
+      "edge_set_changed": "De voorgestelde termranden zijn sinds het voorbeeld gewijzigd. Bekijk het voorbeeld opnieuw.",
+      "edge_set_not_found": "Die gezamenlijke acceptatie bestaat niet meer.",
+      "edge_set_undone": "Die gezamenlijke acceptatie is al ongedaan gemaakt."
     },
     "table": {
       "requires_parameters": "De tabel {{table}} kan niet worden geteld of geprofileerd: ze vereist {{parameters}}. Geef elk een waarde om de rijen te lezen."

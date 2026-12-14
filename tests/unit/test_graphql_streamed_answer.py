@@ -57,6 +57,7 @@ from provisa.pgwire import _pipeline as P
 from provisa.transpiler.router import Route
 from tests import city_rows
 from tests.unit.json_encoder.rows import identified, joined
+from tests.helpers import stand_in_plan
 
 _REPO = Path(__file__).resolve().parents[2]
 
@@ -86,8 +87,14 @@ def _compiled(root: str, columns: list[ColumnRef], **kw: Any) -> Any:
 
 
 def _plan() -> Any:
-    return SimpleNamespace(
-        route=Route.ENGINE, sources=set(), source_id="pg", dialect="duckdb", route_reason="", sql=""
+    return stand_in_plan(
+        route=Route.ENGINE,
+        sources=set(),
+        source_id="pg",
+        dialect="duckdb",
+        route_reason="",
+        sql="",
+        cache_hit=None,
     )
 
 
@@ -160,8 +167,8 @@ def _buffered(prepared: list, rows: dict[str, list[tuple]]) -> bytes:
         if c.is_aggregate:
             data[c.root_field] = Fragment(je.graphql_aggregate(batches, c.columns, c.agg_alias))
             continue
-        body = je.graphql_field(batches, c.columns, c.result_limit).body
-        data[c.root_field] = Fragment(je.single_row_body(body) if c.single_row else body)
+        answer = je.graphql_field(batches, c.columns, c.result_limit)
+        data[c.root_field] = Fragment(je.single_row_body(answer) if c.single_row else answer.body)
     return bytes(DocumentResponse({"data": data}).body)
 
 
@@ -324,7 +331,7 @@ async def test_the_compiled_read_streams_every_row_of_equal_parents_and_children
         for table in tree.find_all(exp.Table):
             table.set("db", None)
             table.set("catalog", None)
-        rows = con.execute(tree.sql(dialect="duckdb"), zones.params).fetchall()
+        rows = con.execute(city_rows.on_duckdb(tree), zones.params).fetchall()
     _Reads(monkeypatch, {"zones": lambda: (["a"], None, _batches(rows, size))})
     _response, body = await _answer(prepared, _store(), ctx)
     assert body == _buffered(prepared, {"zones": rows})

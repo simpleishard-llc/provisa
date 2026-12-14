@@ -138,6 +138,7 @@ export function sourceOf(type: string, extra: Partial<Source> = {}): Source {
     rowFetchByKeys: false,
     isSystem: false,
     withdrawn: false,
+    indexesUnread: null,
     setupOutcomes: { tables: null, relationships: null, query: null, decidedAt: null },
     cdc: null,
     ...extra,

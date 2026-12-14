@@ -179,7 +179,7 @@ def test_a_nested_where_s_exists_body_is_governed_with_the_target_s_row_rules(sc
     }
     governed = governed_for_role(q.sql, ctx, "admin", rls=rls, column_types=columns)
     related = governed[governed.index(" IN (SELECT") :]
-    assert '"w1"."name" = \'ann\'' in related
+    assert '"_provisa_source"."name" = \'ann\'' in related
 
 
 def test_a_nested_where_without_a_relationship_reads_its_rows_under_the_alias(schema_and_ctx):
@@ -188,6 +188,54 @@ def test_a_nested_where_without_a_relationship_reads_its_rows_under_the_alias(sc
     )
     # REQ-2174: the grouped read keeps the rows it groups, read under the field's alias.
     assert 'FROM "public"."orders" AS "t1" WHERE "t1"."status" = $1 GROUP BY' in q.sql
+
+
+@pytest.mark.parametrize(
+    ("column", "compared", "held"),
+    [
+        ("_domain_", '{ eq: "sales" }', "TRUE"),
+        ("_domain_", '{ neq: "sales" }', "FALSE"),
+        ("_domain_", '{ eq: "x" }', "FALSE"),
+        ("_name_", '{ eq: "x" }', "FALSE"),
+        ("_name_", '{ ilike: "%ORDERS" }', "TRUE"),
+    ],
+)
+@pytest.mark.parametrize("flat", [False, True], ids=["as a list", "row by row"])
+def test_a_nested_where_on_a_virtual_column_is_its_tables_constant(
+    schema_and_ctx, flat, column, compared, held
+):
+    """No source has a column ``_name_`` or ``_domain_``: a nested field's where compares what
+    its own table holds there, as a root field's does, alone and beside other conditions."""
+    _, ctx = schema_and_ctx
+
+    def where_of(where: str) -> str:
+        [q] = compile_query(
+            parse("{ customers { id orders(where: %s) { id } } }" % where), ctx, flat=flat
+        )
+        assert column not in q.sql
+        return q.sql
+
+    condition = "{ %s: %s }" % (column, compared)
+    sql = where_of(condition)
+    assert (f"({held})" if flat else f'AS "t1" WHERE {held} GROUP BY') in sql, sql
+    assert f"NOT ({held})" in where_of("{ _not: %s }" % condition)
+    assert f" OR {held})" in where_of('{ _or: [{ status: { eq: "open" } }, %s] }' % condition)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        '{ customers(where: { orders: { _domain_: { eq: "x" } } }) { id } }',
+        '{ customers { id orders(where: { customer: { _domain_: { eq: "x" } } }) { id } } }',
+        '{ orders { id customer { id orders(where: { _domain_: { eq: "x" } }) { id } } } }',
+    ],
+    ids=["a root's relationship", "a nested list's relationship", "a list two levels down"],
+)
+def test_a_virtual_column_is_a_constant_wherever_a_where_is_read(schema_and_ctx, query):
+    q = _compiled(schema_and_ctx, query)
+    assert "_domain_" not in q.sql
+    assert "FALSE" in q.sql
+    assert q.params == []
 
 
 def test_an_empty_or_holds_for_no_row_and_an_empty_and_for_every_row(schema_and_ctx):

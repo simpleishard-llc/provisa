@@ -99,7 +99,11 @@ def test_every_view_its_region_keeps_is_built_once_its_replicas_have_landed(monk
 
     def view(name, region):
         return SimpleNamespace(
-            source_id=DERIVED_SOURCE_ID, materialize=True, table_name=name, region=region
+            source_id=DERIVED_SOURCE_ID,
+            materialize=True,
+            schema_name="views",
+            table_name=name,
+            region=region,
         )
 
     config = SimpleNamespace(
@@ -110,8 +114,8 @@ def test_every_view_its_region_keeps_is_built_once_its_replicas_have_landed(monk
         ]
     )
     assert demo_region_seed.views_kept_here_ids(config) == [
-        "view-view_eod_totals",
-        "view-view_rollup",
+        "view-views.view_eod_totals",
+        "view-views.view_rollup",
     ]
 
 

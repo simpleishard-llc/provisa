@@ -18,6 +18,7 @@ stores cannot be reached refuses the read naming the table and its region."""
 
 from __future__ import annotations
 
+import contextlib
 import threading
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -516,6 +517,111 @@ def test_trino_reads_an_orgs_own_store_through_its_catalog_not_the_control_plane
     assert backend.materialize_store_target(state, "beta")[0] == "provisa_admin"
 
 
+class _Coordinator(_TrinoConn):
+    """A Trino coordinator holding its catalogs in memory: a restart comes back with none."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.starts = 1
+
+    @property
+    def catalogs(self) -> set[str]:
+        held: set[str] = set()
+        for statement in self.statements:
+            words = statement.split()
+            if words[:2] == ["CREATE", "CATALOG"]:
+                held.add(words[2])
+            elif words[:2] == ["DROP", "CATALOG"]:
+                held.discard(words[-1])
+        return held
+
+    def restart(self) -> None:
+        self.starts += 1
+        self.statements.clear()
+
+
+_EU = "postgresql://reader:pw@eu-replicas:5433/replicas"
+
+
+@pytest.fixture
+def restartable(monkeypatch, acme):
+    """The shared Trino terminal on a coordinator that can restart, and an org (acme) with a
+    store of its own reading another region's too. The deployment's org has no store of its own
+    unless ``stores`` names one."""
+    backend, state, _conn = _trino(monkeypatch)
+    coordinator = _Coordinator()
+    stores = {"acme": "postgresql://u:p@acme-store/db"}
+
+    @contextlib.contextmanager
+    def _registrar(url):
+        yield
+
+    monkeypatch.setattr("provisa.core.trino_system_catalogs.one_registrar", _registrar)
+    monkeypatch.setattr("provisa.storage.byo.org_store_dsn", stores.get)
+
+    def _provision(st, ops_views):
+        st.engine_conn = coordinator
+
+    monkeypatch.setattr("provisa.federation.trino_lifecycle.provision", _provision)
+    monkeypatch.setattr(
+        "provisa.federation.trino_lifecycle.coordinator_start",
+        lambda kwargs, timeout, *, fresh=False: f"trino:8080/start{coordinator.starts}",
+    )
+    state.engine_conn = coordinator
+    region = ForeignRegion("eu", _EU, None, "pg", _EU, "replicas")  # type: ignore[arg-type]
+
+    def issue() -> None:
+        backend.materialize_store_target(state, "acme")
+        backend.attach_region_read(state, region, "org_acme_replicas", "orders", ("h1", "[]"))
+
+    return SimpleNamespace(
+        backend=backend, state=state, coordinator=coordinator, stores=stores, issue=issue
+    )
+
+
+_ISSUED = {"org_acme__store", "org_acme__region_eu"}
+
+
+def test_a_restored_terminal_is_issued_the_store_catalogs_again(restartable):
+    """A wake restores the shared terminal on a new coordinator, which holds no catalog."""
+    restartable.issue()
+    assert restartable.coordinator.catalogs == _ISSUED
+    restartable.coordinator.restart()
+    restartable.backend.provision(restartable.state, [])
+    restartable.issue()
+    assert restartable.coordinator.catalogs == _ISSUED
+
+
+def test_a_build_that_finds_another_start_issues_its_store_catalogs_to_it(restartable):
+    """Outside provisioning a runtime's build samples the coordinator's start before it issues
+    anything, and may be the first to see a restart: the shared terminal is restored later."""
+    restartable.backend.coordinator_start(restartable.state)
+    restartable.issue()
+    restartable.coordinator.restart()
+    restartable.backend.coordinator_start(restartable.state)
+    restartable.issue()
+    assert restartable.coordinator.catalogs == _ISSUED
+
+
+def test_the_same_start_is_issued_its_store_catalogs_once(restartable):
+    restartable.backend.coordinator_start(restartable.state)
+    restartable.issue()
+    issued = list(restartable.coordinator.statements)
+    restartable.backend.coordinator_start(restartable.state, fresh=True)
+    restartable.issue()
+    assert restartable.coordinator.statements == issued
+
+
+def test_a_restored_terminal_holds_the_deployment_orgs_own_store(restartable):
+    """The deployment org's runtime is not built again by a wake, so nothing after the restore
+    would issue the catalog its replicas are read through."""
+    restartable.stores["boot"] = "postgresql://u:p@boot-store/db"
+    restartable.backend.materialize_store_target(restartable.state, "boot")
+    restartable.coordinator.restart()
+    restartable.backend.provision(restartable.state, [])
+    assert restartable.coordinator.catalogs == {"org_boot__store"}
+
+
 def test_trino_refuses_a_store_it_cannot_read():
     from provisa.core.trino_system_catalogs import store_catalog_spec
 
@@ -621,7 +727,7 @@ async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
     """The event loop is the view's one builder in eu; its build is recorded on eu's build row,
     which us reads before reading eu's copy (REQ-1922)."""
     from provisa.core.request_context import current_org
-    from provisa.events.app_wiring import registry_marking
+    from provisa.events.app_wiring import RegistryMarking
     from provisa.federation.query_residency import read_home_view
     from provisa.mv.registry import MVRegistry
 
@@ -634,7 +740,7 @@ async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
     from provisa.mv.models import MVDefinition
 
     mv = MVDefinition(
-        id="view-view_gold",
+        id="view-views.view_gold",
         source_tables=[],
         target_catalog="store",
         target_schema="mv_cache",
@@ -650,8 +756,9 @@ async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
         # session's launch: a monkeypatch here would be undone after ``launched`` (the autouse
         # fixtures set monkeypatch up first) and leave the process in us for later tests.
         launched("eu")
-        built = registry_marking(MVRegistry(), control_plane.org(), eu_state)(mv)
-        await built(("replace", {"rows": 3, "landed": "x"}))
+        marking = RegistryMarking(MVRegistry(), control_plane.org(), eu_state)
+        marking.started(mv)()
+        await marking(mv)(("replace", {"rows": 3, "landed": "x"}))
         await read_home_view(_state(eu_state), _Backend(), mv, "view_gold")
     finally:
         current_org.reset(token)

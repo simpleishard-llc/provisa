@@ -221,7 +221,7 @@ def test_bind_names_every_style_the_transpiler_has_as_it_describes_it():
 
     styles = [v for v in vars(bind_style).values() if isinstance(v, bind_style.BindStyle)]
     styles += [bind_style.clickhouse_typed(str), bind_style.trino_execute_immediate(str)]
-    assert len({s.name for s in styles}) == 15
+    assert sorted(s.name for s in styles) == sorted(bind.Style.names())
     for style in styles:
         compiled = bind.Style(style.name)
         assert compiled.name == style.name
@@ -229,6 +229,17 @@ def test_bind_names_every_style_the_transpiler_has_as_it_describes_it():
         assert compiled.writes_values is style.writes_values, style.name
     with pytest.raises(ValueError, match="not a bind style"):
         bind.Style("ansi")
+
+
+def test_the_databricks_style_binds_each_value_in_the_texts_order():
+    """REQ-913: the connector takes a value per ``?``. A statement written without that order
+    would send the values by number, and is not made."""
+    from provisa._encoders import bind
+
+    written = bind.Written(["a = ? AND b > ? AND e = ?"], [], "databricks", 2, order=[1, 0, 1])
+    assert written.bind((7, "x")) == ("a = ? AND b > ? AND e = ?", ("x", 7, "x"))
+    with pytest.raises(ValueError, match="positional style has an order"):
+        bind.Written(["a = ?"], [], "databricks", 1)
 
 
 def test_epochs_differ_when_any_version_does():

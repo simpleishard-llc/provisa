@@ -172,7 +172,9 @@
       "view_awaits_rule_rebuild": "La vue {{view}} est en cours de reconstruction suite à une modification des règles de ligne sur ses entrées. Ce rôle pourra la lire une fois cette construction publiée.",
       "parameter_required": "La table '{{table}}' exige le ou les paramètres {{parameters}} : donnez une valeur à chacun (une condition WHERE sur sa colonne en SQL, un argument en GraphQL).",
       "parameter_wrong_type": "Le paramètre {{parameter}} prend une valeur de type {{type}} ; '{{value}}' n'en est pas une.",
-      "statement_failed": "L'instruction a échoué dans le serveur ({{kind}}) : {{error}}"
+      "statement_failed": "L'instruction a échoué dans le serveur ({{kind}}) : {{error}}",
+      "source_being_rebuilt": "La source '{{source}}' a changé et le modèle est en cours de reconstruction avec elle : réessayez dans un instant",
+      "view_being_rebuilt": "La vue {{view}} est en cours de reconstruction : elle, ou une vue qu'elle lit, a été redéfinie depuis la construction de ses lignes. Elle pourra être lue une fois cette reconstruction terminée."
     },
     "discovery": {
       "adapter_missing_discover_schema": "L'adaptateur pour « {{source_type}} » n'implémente pas discover_schema",
@@ -335,6 +337,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} est une vue de catalogue du domaine meta et ne peut pas être lue dans une même instruction avec une table d'une source de données : lisez-les en deux instructions.",
+      "engine_starting": "Le moteur de requêtes {{engine}} est encore en cours de démarrage et cette requête en a besoin. Réessayez sous peu.",
       "function_unsupported": "{{function}}() n'a pas d'équivalent sur {{dialect}}."
     },
     "replication": {
@@ -583,6 +586,8 @@
       "version_stale_unread": "La table '{{table}}' n'a pas été enregistrée : quelqu'un l'a modifiée après que vous l'avez ouverte, dans des paramètres que vous ne pouvez pas lire. Refaites votre modification sur la table telle qu'elle est maintenant.",
       "table_state_from_function": "La table '{{table}}' est dérivée de la fonction '{{name}}' et en a l'état de publication : elle n'est ni retirée ni remise en service seule",
       "table_region_from_function": "La table '{{table}}' est dérivée de la fonction '{{name}}' et a sa région : elle n'est pas déplacée seule vers une autre région",
+      "name_reserved_prefix": "Le nom '{{table}}' est réservé : les noms commençant par _provisa_ appartiennent à Provisa. Utilisez un autre nom.",
+      "source_column_reserved_prefix": "Le nom '{{table}}' est réservé : les noms commençant par _provisa_ appartiennent à Provisa. Pour enregistrer une colonne source de ce nom, donnez un alias à la colonne.",
       "table_name_reserved": "Le nom de table '{{table}}' est réservé : les commandes d'un domaine sont servies sous 'commands'. Enregistrez la table sous un autre nom ou alias.",
       "domain_stewards_saved": "Intendants du domaine '{{domain}}' enregistrés",
       "table_has_dependents": "La table '{{name}}' est encore lue ou référencée par d'autres objets : retirez-les ou modifiez-les d'abord",
@@ -592,7 +597,12 @@
       "relationship_column_not_registered": "La relation « {{relationship}} » joint sur une colonne non enregistrée dans la table « {{table}} » : {{columns}}. Enregistrez d'abord la colonne dans la table.",
       "role_request_approved": "Rôle {{role}} approuvé pour {{user}}",
       "column_request_approved": "Lecture accordée à {{roles}} dans {{domain}}",
-      "relationship_same_entity_unpaired": "La relation '{{relationship}}' ne peut pas être marquée comme même entité : ses colonnes sont appariées dans l'ordre, et {{source_columns}} de {{source}} et {{target_columns}} de {{target}} ne comptent pas le même nombre de colonnes"
+      "relationship_same_entity_unpaired": "La relation '{{relationship}}' ne peut pas être marquée comme même entité : ses colonnes sont appariées dans l'ordre, et {{source_columns}} de {{source}} et {{target_columns}} de {{target}} ne comptent pas le même nombre de colonnes",
+      "key_column_unsized": "La table « {{table}} » a une clé sur une colonne numérique sans précision ni échelle : {{columns}}. Donnez une taille à la colonne.",
+      "numeric_size_invalid": "La colonne {{table}}.{{column}} est déclarée « {{declared}} », une taille impossible pour une colonne numérique : la précision va de 1 à 76 et l'échelle de 0 à la précision.",
+      "declared_size_missing": "Colonne '{{column}}' : déclarer sa taille exige un type numérique avec une précision et une échelle",
+      "registration_tag": "Colonne {{column}} : un enregistrement ne pose que natural_language et nl_timestamp sur une colonne. Enregistrez la table, puis posez '{{tag}}'.",
+      "tags_at_registration": "Colonne {{column}} : les étiquettes sont posées à l'enregistrement d'une table. Sur une table enregistrée, posez ou retirez plutôt l'étiquette."
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",
@@ -872,7 +882,11 @@
       "name_taken_unscoped": "Un terme nommé '{{name}}' existe déjà sans domaine et couvre donc tous les domaines. Choisissez un autre nom.",
       "column_covered": "La colonne {{column}} ancre déjà un terme : aucun brouillon n'est créé à partir de sa description.",
       "column_excluded": "La colonne {{column}} est étiquetée technique ou non modélisée : elle n'a pas de terme.",
-      "column_undescribed": "La colonne {{column}} n'a pas de description à partir de laquelle rédiger un terme."
+      "column_undescribed": "La colonne {{column}} n'a pas de description à partir de laquelle rédiger un terme.",
+      "edge_set_empty": "Il n'y a aucune arête de terme suggérée à accepter.",
+      "edge_set_changed": "Les arêtes de terme suggérées ont changé depuis l'aperçu. Affichez de nouveau l'aperçu.",
+      "edge_set_not_found": "Cette acceptation groupée n'existe plus.",
+      "edge_set_undone": "Cette acceptation groupée est déjà annulée."
     },
     "table": {
       "requires_parameters": "La table {{table}} ne peut être ni comptée ni profilée : elle exige {{parameters}}. Donnez une valeur à chacun pour lire ses lignes."

@@ -455,8 +455,23 @@ def test_a_template_has_a_slot_for_each_value() -> None:
     for slot in (("constant",), ("other", "x"), ("variable", "w", [], "Money")):
         with pytest.raises(ValueError, match="not a"):
             _template("SELECT $1", slot)
-    with pytest.raises(TypeError, match="plain value"):
-        _template("SELECT $1", ("constant", dt.date(2026, 1, 2)))
+    for value in (dt.date(2026, 1, 2), Decimal("NaN"), Decimal("-Infinity"), [Decimal("sNaN")]):
+        with pytest.raises(TypeError, match="plain value"):
+            _template("SELECT $1", ("constant", value))
+
+
+def test_a_decimal_constant_is_held_to_its_last_digit() -> None:
+    digits = ("9.75", "9.750", "-0.00", "7", "1E+5", "1E-30", "0E-10", "9" * 5000, "1." + "3" * 99)
+    values = [Decimal(text) for text in digits]
+    bound = _template("SELECT", ("constant", values), *(("constant", v) for v in values)).bind(
+        {}, {}
+    )
+    assert bound is not None
+    held, *each = bound[1]
+    assert isinstance(held, list)
+    for given, back, listed in zip(values, each, held, strict=True):
+        assert type(back) is type(listed) is Decimal
+        assert given.as_tuple() == back.as_tuple() == listed.as_tuple()
 
 
 def test_no_text_of_the_binders_shows_a_value() -> None:

@@ -172,7 +172,9 @@
       "view_awaits_rule_rebuild": "Die Ansicht {{view}} wird wegen einer Änderung der Zeilenregeln für ihre Eingaben neu erstellt. Diese Rolle kann sie lesen, sobald dieser Build veröffentlicht ist.",
       "parameter_required": "Die Tabelle '{{table}}' erfordert den Parameter bzw. die Parameter {{parameters}}: Geben Sie jedem einen Wert (in SQL eine WHERE-Bedingung auf seiner Spalte, in GraphQL ein Argument).",
       "parameter_wrong_type": "Der Parameter {{parameter}} nimmt einen Wert vom Typ {{type}}; '{{value}}' ist keiner.",
-      "statement_failed": "Die Anweisung ist im Server fehlgeschlagen ({{kind}}): {{error}}"
+      "statement_failed": "Die Anweisung ist im Server fehlgeschlagen ({{kind}}): {{error}}",
+      "source_being_rebuilt": "Die Quelle '{{source}}' wurde geändert und das Modell wird damit neu aufgebaut: Versuchen Sie es gleich noch einmal",
+      "view_being_rebuilt": "Die Ansicht {{view}} wird neu erstellt: Sie oder eine Ansicht, die sie liest, wurde seit der Erstellung ihrer Zeilen neu definiert. Sie kann gelesen werden, sobald dieser Build abgeschlossen ist."
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter für '{{source_type}}' implementiert discover_schema nicht",
@@ -335,6 +337,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} ist eine Katalogsicht der Meta-Domäne und kann nicht in einer Anweisung zusammen mit einer Tabelle einer Datenquelle gelesen werden: Lesen Sie sie in zwei Anweisungen.",
+      "engine_starting": "Die Abfrage-Engine {{engine}} startet noch, und diese Abfrage benötigt sie. Versuchen Sie es in Kürze erneut.",
       "function_unsupported": "{{function}}() hat auf {{dialect}} keine Entsprechung."
     },
     "replication": {
@@ -583,6 +586,8 @@
       "version_stale_unread": "Die Tabelle '{{table}}' wurde nicht gespeichert: Jemand hat sie geändert, nachdem Sie sie geöffnet haben, in Einstellungen, die Sie nicht lesen können. Nehmen Sie Ihre Änderung an der aktuellen Tabelle erneut vor.",
       "table_state_from_function": "Die Tabelle '{{table}}' ist von der Funktion '{{name}}' abgeleitet und hat deren Freigabestatus: Sie wird nicht für sich allein zurückgezogen oder wieder eingesetzt",
       "table_region_from_function": "Die Tabelle '{{table}}' ist von der Funktion '{{name}}' abgeleitet und hat deren Region: Sie wird nicht für sich allein in eine andere Region verschoben",
+      "name_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Verwenden Sie einen anderen Namen.",
+      "source_column_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Um eine Quellspalte dieses Namens zu registrieren, geben Sie der Spalte einen Alias.",
       "table_name_reserved": "Der Tabellenname '{{table}}' ist reserviert: Die Commands einer Domäne werden unter 'commands' bereitgestellt. Registrieren Sie die Tabelle unter einem anderen Namen oder Alias.",
       "domain_stewards_saved": "Stewards der Domäne '{{domain}}' gespeichert",
       "table_has_dependents": "Die Tabelle '{{name}}' wird noch von anderen Objekten gelesen oder referenziert: Ziehen Sie diese zuerst zurück oder ändern Sie sie",
@@ -592,7 +597,12 @@
       "relationship_column_not_registered": "Die Beziehung '{{relationship}}' verknüpft über eine Spalte, die in der Tabelle '{{table}}' nicht registriert ist: {{columns}}. Registrieren Sie zuerst die Spalte in der Tabelle.",
       "role_request_approved": "Rolle {{role}} für {{user}} genehmigt",
       "column_request_approved": "Lesezugriff für {{roles}} in {{domain}} gewährt",
-      "relationship_same_entity_unpaired": "Die Beziehung '{{relationship}}' kann nicht als dieselbe Entität markiert werden: Die Spalten werden der Reihe nach gepaart, und {{source_columns}} von {{source}} und {{target_columns}} von {{target}} sind nicht gleich viele Spalten"
+      "relationship_same_entity_unpaired": "Die Beziehung '{{relationship}}' kann nicht als dieselbe Entität markiert werden: Die Spalten werden der Reihe nach gepaart, und {{source_columns}} von {{source}} und {{target_columns}} von {{target}} sind nicht gleich viele Spalten",
+      "key_column_unsized": "Die Tabelle '{{table}}' hat einen Schlüssel auf einer numerischen Spalte ohne Genauigkeit und Skalierung: {{columns}}. Geben Sie der Spalte eine Größe.",
+      "numeric_size_invalid": "Die Spalte {{table}}.{{column}} ist als '{{declared}}' deklariert. Diese Größe kann eine numerische Spalte nicht haben: Die Genauigkeit liegt zwischen 1 und 76, die Skalierung zwischen 0 und der Genauigkeit.",
+      "declared_size_missing": "Spalte '{{column}}': Um ihre Größe zu deklarieren, braucht sie einen numerischen Typ mit Genauigkeit und Nachkommastellen",
+      "registration_tag": "Spalte {{column}}: Eine Registrierung setzt nur natural_language und nl_timestamp an eine Spalte. Registrieren Sie die Tabelle und setzen Sie danach '{{tag}}'.",
+      "tags_at_registration": "Spalte {{column}}: Tags werden bei der Registrierung einer Tabelle gesetzt. Setzen oder entfernen Sie an einer registrierten Tabelle stattdessen das einzelne Tag."
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",
@@ -872,7 +882,11 @@
       "name_taken_unscoped": "Ein Begriff namens '{{name}}' existiert bereits ohne Domäne und gilt daher für jede Domäne. Wählen Sie einen anderen Namen.",
       "column_covered": "Die Spalte {{column}} verankert bereits einen Begriff, daher wird aus ihrer Beschreibung kein Entwurf erstellt.",
       "column_excluded": "Die Spalte {{column}} ist als technisch oder nicht modelliert markiert und hat daher keinen Begriff.",
-      "column_undescribed": "Die Spalte {{column}} hat keine Beschreibung, aus der ein Begriff entworfen werden kann."
+      "column_undescribed": "Die Spalte {{column}} hat keine Beschreibung, aus der ein Begriff entworfen werden kann.",
+      "edge_set_empty": "Es gibt keine vorgeschlagene Begriffskante zum Annehmen.",
+      "edge_set_changed": "Die vorgeschlagenen Begriffskanten haben sich seit der Vorschau geändert. Rufen Sie die Vorschau erneut auf.",
+      "edge_set_not_found": "Diese Sammelannahme gibt es nicht mehr.",
+      "edge_set_undone": "Diese Sammelannahme ist bereits rückgängig gemacht."
     },
     "table": {
       "requires_parameters": "Die Tabelle {{table}} kann nicht gezählt oder profiliert werden: Sie verlangt {{parameters}}. Geben Sie jedem einen Wert, um ihre Zeilen zu lesen."

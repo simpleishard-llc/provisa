@@ -20,6 +20,7 @@ it has no data rather than answering empty.
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import datetime, timezone
 
 import pytest
@@ -136,6 +137,27 @@ def test_off_a_served_statement_appends_no_row_but_is_still_metered():
     rows, metered = _write([_record(200, query_log=False, meter_pool=object())])
     assert rows == []
     assert metered == ["default"]
+
+
+@pytest.mark.parametrize("query_log", [False, True])
+def test_off_a_served_statement_does_not_wake_the_writer(query_log, monkeypatch):
+    """Its thread takes the record when it next looks, or with one that appends a row."""
+    monkeypatch.setattr("provisa.audit.writer._STOP_POLL_S", 5.0)
+    rows: list[dict] = []
+
+    async def insert(_db: object, batch: list[dict]) -> None:
+        rows.extend(batch)
+
+    writer = AuditWriter(insert=insert, interval_s=0.01).start()
+    try:
+        time.sleep(0.2)  # the writer is asleep over an empty queue
+        writer.enqueue(_record(200, query_log=query_log, meter_pool=None))
+        assert writer.flush(1.0) is query_log
+        writer.enqueue(_record(403, query_log=query_log, meter_pool=None))
+        assert writer.flush(1.0), writer.status()
+    finally:
+        writer.close(5.0)
+    assert [r["status_code"] for r in rows] == ([200, 403] if query_log else [403])
 
 
 def test_off_a_denial_still_appends_its_row():

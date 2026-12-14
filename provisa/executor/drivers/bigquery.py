@@ -29,21 +29,79 @@ from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
 
 
-def _job_config(statement: BoundStatement) -> Any:  # noqa: ANN401 — a QueryJobConfig, or None
-    """The statement's values as BigQuery query parameters, each typed by its value as the
-    client's DB-API types it (``scalar_to_query_parameter``); None for a statement with none."""
-    text, *values = statement.args(BIGQUERY)
-    del text
+def _untyped(value: Any) -> bool:
+    """Whether ``value`` does not say its own BigQuery type: a null, or a list of none (empty, or
+    one whose first item, the one the client reads the type from, is a null)."""
+    return value is None or (isinstance(value, (list, tuple)) and (not value or value[0] is None))
+
+
+def _typed_parameter(name: str, value: Any, declared: Any) -> Any:
+    """The query parameter of an untyped ``value``, with the type BigQuery gave ``name`` in the
+    statement (``declared``, None when it gave none). One it gave no type, or the type of a list
+    for a null or of a single value for a list, is refused by name."""
+    from google.api_core.exceptions import BadRequest
+    from google.cloud import bigquery
+
+    said = "a null" if value is None else "a list that names no type"
+    if value is None and isinstance(declared, bigquery.ScalarQueryParameter):
+        return bigquery.ScalarQueryParameter(name, declared.type_, None)
+    if value is not None and isinstance(declared, bigquery.ArrayQueryParameter):
+        return bigquery.ArrayQueryParameter(name, declared.array_type, list(value))
+    taken = "gives it no type" if declared is None else "takes another kind of value there"
+    raise BadRequest(f"parameter {name} is {said}, and the statement {taken}")
+
+
+def _statement_types(client: Any, sql: str, names: list[str]) -> dict[str, Any]:
+    """The type BigQuery reads each parameter of ``names`` as where ``sql`` uses it, by name:
+    a dry run, which reads no data and is not billed, reports the type of every parameter
+    when it is sent none (sent some, BigQuery refuses the statement for the others)."""
+    from google.api_core.exceptions import BadRequest
+    from google.cloud import bigquery
+
+    config = bigquery.QueryJobConfig(dry_run=True)
+    try:
+        job = client.query(sql, job_config=config)
+    except BadRequest as exc:
+        raise BadRequest(
+            f"BigQuery read no type for parameter {', '.join(names)}, whose value names "
+            f"none: {exc.message}"
+        ) from exc
+    return {p.name: p for p in job.undeclared_query_parameters}
+
+
+def query_job(client: Any, sql: str, params: dict[str, Any] | None) -> Any:
+    """The query job of ``sql`` on ``client``, the source's or the engine's (REQ-913), ``params``
+    (``BIGQUERY``'s ``{"pN": value}``) sent beside it as named query parameters, each typed by its
+    value as the client's DB-API types it. A value that does not say its type is sent with the
+    statement's own for it (:func:`_statement_types`); one of a kind the client has no type for is
+    refused, the parameter named, as BigQuery refuses a statement."""
+    if params is None:
+        return client.query(sql)
+    from google.api_core.exceptions import BadRequest
+    from google.cloud import bigquery
+    from google.cloud.bigquery.dbapi import ProgrammingError
+    from google.cloud.bigquery.dbapi._helpers import to_query_parameters
+
+    untyped = {name: value for name, value in params.items() if _untyped(value)}
+    typed = {name: value for name, value in params.items() if name not in untyped}
+    try:
+        sent = to_query_parameters(typed, {})
+    except ProgrammingError as exc:
+        raise BadRequest(str(exc)) from exc
+    if untyped:
+        types = _statement_types(client, sql, list(untyped))
+        sent += [_typed_parameter(n, v, types.get(n)) for n, v in untyped.items()]
+    return client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=sent))
+
+
+def _named_values(statement: BoundStatement) -> dict[str, Any] | None:
+    """The statement's values by name, None for a statement with none."""
+    _text, *values = statement.args(BIGQUERY)
     if not values:
         return None
-    from google.cloud import bigquery
-    from google.cloud.bigquery.dbapi._helpers import scalar_to_query_parameter
-
     (named,) = values
     assert isinstance(named, dict)  # BIGQUERY binds by name (BoundStatement.parameters)
-    return bigquery.QueryJobConfig(
-        query_parameters=[scalar_to_query_parameter(v, name=k) for k, v in named.items()]
-    )
+    return named
 
 
 class BigQueryDriver(DirectDriver):
@@ -98,12 +156,12 @@ class BigQueryDriver(DirectDriver):
         self._client = await asyncio.to_thread(_open)
 
     async def execute(self, statement: BoundStatement) -> QueryResult:
-        config = _job_config(statement)
+        params = _named_values(statement)
 
         def _run() -> QueryResult:
             # REQ-2194: the job's result through the client's Arrow interface (the Storage Read
             # API where the result spans more than its first page), never its rows.
-            job = self._client.query(statement.text, job_config=config)
+            job = query_job(self._client, statement.text, params)
             return source_arrow_result(job.to_arrow())
 
         return await asyncio.to_thread(_run)
@@ -115,7 +173,7 @@ class BigQueryDriver(DirectDriver):
     async def open_stream(self, statement: BoundStatement) -> Any:  # REQ-1190, REQ-2194
         """The result a batch at a time, as the record batches the job's row iterator yields
         (``to_arrow_iterable``), one page at a time; ``job.cancel()`` stops a job still running."""
-        config = _job_config(statement)
+        params = _named_values(statement)
         from provisa.core.ir_arrow import column_values
         from provisa.executor.drivers.cursor_stream import ArrowCursorStream
 
@@ -124,7 +182,7 @@ class BigQueryDriver(DirectDriver):
             raise RuntimeError("BigQueryDriver is not connected")
         return ArrowCursorStream(
             open_cursor=lambda: _JobCursor(client),
-            execute=lambda cur: cur.execute(statement.text, config),
+            execute=lambda cur: cur.execute(statement.text, params),
             cancel=lambda cur: cur.cancel(),
             to_rows=lambda batch: list(zip(*(column_values(c) for c in batch.columns))),
         )
@@ -152,10 +210,10 @@ class _JobCursor:
         self.description: list[tuple[str]] | None = None
         self.schema: Any = None
 
-    def execute(self, sql: str, config: Any) -> None:  # noqa: ANN401 — a QueryJobConfig, or None
+    def execute(self, sql: str, params: dict[str, Any] | None) -> None:
         from google.cloud.bigquery._pandas_helpers import bq_to_arrow_field
 
-        self._job = self._client.query(sql, job_config=config)
+        self._job = query_job(self._client, sql, params)
         result = self._job.result()
         if not result.schema:
             return

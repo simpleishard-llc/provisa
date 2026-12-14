@@ -37,6 +37,7 @@ from provisa.vector.embed_fn import (
     mentions,
 )
 from provisa.vector.registry import VectorModel, VectorModelError, VectorModelRegistry
+from tests.helpers import stand_in_plan
 
 pytestmark = pytest.mark.asyncio
 
@@ -273,7 +274,7 @@ async def test_a_plan_that_embeds_rows_does_not_stream_from_its_terminal():
     from provisa.pgwire._pipeline import streams_from_terminal
     from provisa.vector.embed_fn import Folded
 
-    plan = SimpleNamespace(
+    plan = stand_in_plan(
         embedded=None,
         two_step=None,
         code_write=None,
@@ -294,7 +295,7 @@ async def test_the_audit_record_names_the_models_used():
     from provisa.vector.embed_fn import Folded
 
     used = ({"id": "mini", "provider": "openai", "dimensions": 3, "version": "v"},)
-    plan = SimpleNamespace(
+    plan = stand_in_plan(
         limit_outcome=None, embedded=Folded(sqlglot.parse_one("SELECT 1"), audit=used)
     )
     resolved = _enforced_with_limit_outcome({"row_cap": 10}, plan)  # type: ignore[arg-type]

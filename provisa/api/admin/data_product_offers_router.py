@@ -442,9 +442,10 @@ async def _reload_held(conn: Any, state: Any, principal: str) -> None:
     """What the runtime holds of the entitlement store, after a grant or removal for
     ``principal`` wrote to it, and their effective rows recomputed from it (REQ-2219): accepting
     a bid grants a role and its entries, cancelling one removes them."""
+    from provisa.api.governed_model import save_parts
     from provisa.entitlements import effective_store, store
 
-    state.held_entitlements = await store.load_held(conn)
+    await save_parts(conn, state, held_entitlements=store.load_held)
     await effective_store.write_person(conn, state, principal)
 
 

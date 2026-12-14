@@ -7,12 +7,7 @@
    "currency",
    "posting_count",
    "net_movement",
-   "postings__transactionId",
-   "postings__kind",
-   "postings__amount",
-   "postings__counterparty",
-   "postings__status",
-   "postings__updatedAt"
+   "postings"
   ],
   "engine": "duckdb",
   "ordered": true,
@@ -28,12 +23,7 @@
    "currency",
    "posting_count",
    "net_movement",
-   "postings__transactionId",
-   "postings__kind",
-   "postings__amount",
-   "postings__counterparty",
-   "postings__status",
-   "postings__updatedAt"
+   "postings"
   ],
   "engine": "postgres",
   "ordered": true,

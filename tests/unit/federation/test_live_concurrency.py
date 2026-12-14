@@ -26,6 +26,7 @@ import pytest
 from provisa.core import request_deadline
 from provisa.federation import live_concurrency as lc
 from provisa.transpiler.router import Route
+from tests.helpers import stand_in_plan
 
 
 @pytest.fixture
@@ -186,7 +187,7 @@ def _state(attaching: set[str]):
 
 
 def test_live_sources_direct_route_is_its_one_source():
-    plan = SimpleNamespace(route=Route.DIRECT, source_id="pg", sources=frozenset({"pg"}))
+    plan = stand_in_plan(route=Route.DIRECT, source_id="pg", sources=frozenset({"pg"}))
     by_id = {"pg": _src("pg", "postgresql")}
     assert lc._live_source_ids(_state(set()), plan, by_id, set()) == ["pg"]
 
@@ -198,7 +199,7 @@ def test_live_sources_engine_route_counts_only_attached_sources_not_on_their_rep
         "ch": _src("ch", "clickhouse"),
         "api": _src("api", "openapi"),
     }
-    plan = SimpleNamespace(route=Route.ENGINE, source_id="", sources=frozenset(by_id))
+    plan = stand_in_plan(route=Route.ENGINE, source_id="", sources=frozenset(by_id))
     # mongo and ch: the tables of them this statement reads are served from their replicas
     # (the operator's floor for the statement, registry_view.operator_floor).
     replicated = {"mongo", "ch"}
@@ -226,7 +227,7 @@ async def test_a_source_holds_its_live_permit_unless_every_table_read_is_on_its_
     state.replica_routes = ReplicaRoutes(floored={1: ("pg", "replicate")}, unfloored={2: "pg"})
 
     async def _caps(table_ids):
-        plan = SimpleNamespace(
+        plan = stand_in_plan(
             route=Route.ENGINE,
             source_id="",
             sources=frozenset({"pg"}),
@@ -240,28 +241,26 @@ async def test_a_source_holds_its_live_permit_unless_every_table_read_is_on_its_
 
 
 def test_live_sources_api_route_is_its_upstream():
-    plan = SimpleNamespace(route=Route.API, source_id="petstore", sources=frozenset({"petstore"}))
+    plan = stand_in_plan(route=Route.API, source_id="petstore", sources=frozenset({"petstore"}))
     by_id = {"petstore": _src("petstore", "openapi")}
     assert lc._live_source_ids(_state(set()), plan, by_id, set()) == ["petstore"]
 
 
 def test_live_sources_cache_route_reads_nothing_live():
-    plan = SimpleNamespace(route=Route.CACHE, source_id="", sources=frozenset({"pg"}))
+    plan = stand_in_plan(route=Route.CACHE, source_id="", sources=frozenset({"pg"}))
     by_id = {"pg": _src("pg", "postgresql")}
     assert lc._live_source_ids(_state({"postgresql"}), plan, by_id, set()) == []
 
 
 def test_a_plan_with_no_capped_live_source_takes_no_permit_and_touches_no_store():
-    plan = SimpleNamespace(live_caps=(), live_caps_org=None, tier_caps=None, tier_plan=None)
+    plan = stand_in_plan(live_caps=(), live_caps_org=None, tier_caps=None, tier_plan=None)
     permits = lc.acquire_plan_permits(SimpleNamespace(), plan)  # no live_permit_store needed
     assert permits.count == 0
     permits.release()
 
 
 def test_a_plan_acquires_the_caps_bound_when_it_was_minted(store, org):
-    plan = SimpleNamespace(
-        live_caps=(("src", 1),), live_caps_org=org, tier_caps=None, tier_plan=None
-    )
+    plan = stand_in_plan(live_caps=(("src", 1),), live_caps_org=org, tier_caps=None, tier_plan=None)
     state = SimpleNamespace(live_permit_store=store)
     with lc.acquire_plan_permits(state, plan) as permits:
         assert permits.count == 1

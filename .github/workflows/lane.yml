@@ -69,6 +69,12 @@ on:
           caller primes them in a job this one needs (.github/actions/pgwire-bundles).
         type: boolean
         default: false
+      maven-jars:
+        description: >-
+          Restore the Maven Central jars the suite's tests load (tests/maven_jars.py) into
+          ~/.cache/provisa-test-jars (.github/actions/maven-jars).
+        type: boolean
+        default: false
       pyodide-downloads:
         description: >-
           Put Pyodide's files in PROVISA_NOTEBOOK_DOWNLOADS (a lane with a test that builds the app
@@ -333,6 +339,14 @@ jobs:
         uses: ./.github/actions/pgwire-bundles
         with:
           phase: restore
+
+      - name: Restore the pinned Maven jars
+        if: inputs.maven-jars
+        uses: ./.github/actions/maven-jars
+        with:
+          phase: restore
+          script: tests/maven_jars.py
+          path: ~/.cache/provisa-test-jars
 
       - name: Pyodide downloads
         if: inputs.pyodide-downloads

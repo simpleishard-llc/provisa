@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Any
 
 from provisa.jdbc_source import SOURCE_TYPE
 from provisa.jdbc_source.settings import InvalidJdbcSource, backend
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import URL
@@ -100,7 +101,7 @@ def _parsed(url: str) -> "URL":
     try:
         parsed = make_url(url)
     except ArgumentError as exc:
-        raise InvalidJdbcSource(f"{url!r} is not a connection URL: {exc}") from None
+        raise InvalidJdbcSource(f"{shown_address(url)!r} is not a connection URL: {exc}") from None
     if parsed.password:
         raise InvalidJdbcSource(
             "the connection URL carries a password; give it in the source's password field"

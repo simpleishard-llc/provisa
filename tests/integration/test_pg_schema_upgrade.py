@@ -616,6 +616,7 @@ _CREATE_ONLY = {
     ),
     "synthetic_source_bindings": "source_id previous",
     "table_columns": "id table_id column_name visible_to",
+    "term_edge_change_sets": "id mappings made_by made_at undone_by undone_at tenant_id",
     "table_meta_links": "source_table_id target_table_id",
     "table_write_grants": (
         "id table_id role_id operation columns rows_expr check_expr presets tenant_id"

@@ -11,9 +11,9 @@
 """A sandbox is opened across its template's process and its own (REQ-2006, amended 2026-11-30).
 
 Under process-per-sandbox the open reaches the demo's template process (the UI server routes it
-there). That process writes the sandbox's DuckDB file from the template's data and closes it; only
-then does it ask the supervisor for the sandbox's own process, which builds the sandbox's runtime and
-finishes the open; the visitor's token comes back through the template's process. A DuckDB file is
+there). That process asks the supervisor for the sandbox's own process and, while it starts, writes
+the sandbox's DuckDB file from the template's data and closes it; only then does the sandbox's own
+process build the sandbox's runtime and finish the open; the visitor's token comes back through the template's process. A DuckDB file is
 never open in two processes at the same time.
 
 Both processes are this one here: what each "is" is its ``PROVISA_SANDBOX_ORG``, switched to the
@@ -29,6 +29,7 @@ import asyncio
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +57,9 @@ DEMO_NAME = "worldcup"
 TEMPLATE = template_org_id(DEMO_NAME)
 SANDBOX = "sbx0123456789ab"
 PORT = 8123
+#: How the template's process and the sandbox's came up, as the supervisor says it.
+TEMPLATE_START = {"waited_s": 1.5, "start_s": 41.0, "ready_at": 1_790_000_000.0}
+SANDBOX_START = {"waited_s": 0.0, "start_s": 38.0, "ready_at": 1_790_000_050.0}
 KEY = "the-supervisors-key"
 
 
@@ -147,7 +151,8 @@ def tier(monkeypatch, tmp_path):
         con.execute("CREATE TABLE replicas.matches AS SELECT 1 AS id, 'BRA' AS home")
 
     events: list[tuple[str, str | None]] = []
-    seen: dict[str, Any] = {"fail_finish": False}
+    seen: dict[str, Any] = {"fail_finish": False, "fail_prepare": False, "ahead": None}
+    asked = threading.Event()
     demo = PublishedDemo(name=DEMO_NAME, title="World Cup", directory=tmp_path / "demo" / "v1")
 
     async def _ready_demo(name, org_id):
@@ -157,6 +162,10 @@ def tier(monkeypatch, tmp_path):
         # The template's data, into the sandbox's file: every write of the real open is a
         # copy_schema, which closes the files it opened.
         seen["environments_rows"] = environments_rows
+        # The sandbox's own process starts beside this copy, never after it.
+        assert await asyncio.to_thread(asked.wait, 10), "its process was not asked for meanwhile"
+        if seen["fail_prepare"]:
+            raise RuntimeError("its file could not be written")
         await asyncio.to_thread(
             copy_schema, str(template_file), "replicas", str(sandbox_file), "replicas"
         )
@@ -169,16 +178,18 @@ def tier(monkeypatch, tmp_path):
         # every later one (the warm-up's).
         if "started" not in seen:
             seen["started"] = True
-            closed = _closed_in_every_process(sandbox_file)
-            events.append(("file closed" if closed else "file open", None))
             events.append(("process started", org_id))
+            asked.set()
         else:
             events.append(("process asked for", org_id))
-        return PORT
+        return sandbox_process.Started(PORT, SANDBOX_START, TEMPLATE_START)
 
     async def _call(port, path, body):
         # The sandbox's own process serves it: its PROVISA_SANDBOX_ORG is the sandbox's.
         assert port == PORT
+        if path == sandbox_process.OPEN_PATH:
+            closed = _closed_in_every_process(sandbox_file)
+            events.append(("file closed" if closed else "file open", None))
         monkeypatch.setenv("PROVISA_SANDBOX_ORG", SANDBOX)
         monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(telemetry / SANDBOX))
         try:
@@ -193,6 +204,10 @@ def tier(monkeypatch, tmp_path):
         if answer.status_code != 200:
             raise sandbox_process._refusal(f"the sandbox process on port {port}", answer)
         return answer.json()
+
+    async def _claim(demo_name):
+        assert demo_name == DEMO_NAME
+        return seen["ahead"]
 
     async def _stop(org_id):
         events.append(("process stopped", org_id))
@@ -232,6 +247,7 @@ def tier(monkeypatch, tmp_path):
     monkeypatch.setattr("provisa.api.admin.orgs_router._admin_pool", lambda: _Pool())
     monkeypatch.setattr(sandbox_process, "start", _start)
     monkeypatch.setattr(sandbox_process, "call", _call)
+    monkeypatch.setattr(sandbox_process, "claim", _claim)
     monkeypatch.setattr(sandbox_process, "stop", _stop)
     monkeypatch.setattr(demo_replicas, "carried_view_builds", _carried)
     monkeypatch.setattr(demo_warmup, "warm_tour", _warm_tour)
@@ -244,9 +260,9 @@ async def test_the_file_is_written_and_closed_before_the_sandboxs_process_builds
     await demo_sandbox_router.open_demo(DEMO_NAME, _Request())  # type: ignore[arg-type]
 
     assert events == [
+        ("process started", SANDBOX),
         ("file written", TEMPLATE),
         ("file closed", None),
-        ("process started", SANDBOX),
         ("carried read", SANDBOX),
         ("runtime built", SANDBOX),
         ("process asked for", SANDBOX),
@@ -272,7 +288,7 @@ def _refresh_records(folder: Path) -> list[tuple[str, str]]:
 
     return [
         (r["trace_id"], r["tenant_id"])
-        for r in native_traces.refresh_records(str(folder / "parquet" / "traces"), ["view-v"])
+        for r in native_traces.refresh_records(str(folder / "parquet" / "traces"), ["mv_v"])
     ]
 
 
@@ -291,7 +307,11 @@ def _carry_refresh(path: Path, trace_id: str) -> None:
         parent_span_id=None,
         name=MV_REFRESH_LINEAGE_SPAN,
         kind=1,
-        attributes={"mv.id": "view-v", "lineage.definition_version": "sha256:d"},
+        attributes={
+            "mv.id": "view-v",
+            "mv.target_table": "mv_v",
+            "lineage.definition_version": "sha256:d",
+        },
         resource_attributes={"service.name": "provisa"},
         scope_name="provisa",
         start_ns=1_790_000_000 * 1_000_000_000,
@@ -365,6 +385,27 @@ async def test_the_visitors_token_reaches_the_visitor_through_the_templates_proc
 
 
 @pytest.mark.asyncio
+async def test_an_open_says_in_one_line_the_time_of_each_stage_in_every_process(tier, caplog):
+    """REQ-2006: how long a demo took to open is read from one line of the server's log: its
+    template's process, every stage in it, the sandbox's own process and every stage there."""
+    caplog.set_level("WARNING", logger="provisa.api.demo_sandbox")
+    await demo_sandbox.open_sandbox(DEMO_NAME, kind=demo_sandbox.VISITOR)
+    (line,) = [m for m in caplog.messages if f"{SANDBOX} of {DEMO_NAME} opened in " in m]
+    said = [
+        "its template's process ready ",
+        "(waited 1.5s to start, started in 41.0s)",
+        "its demo's readiness ",
+        "a place ",
+        "its own process ",
+        "(waited 0.0s to start, started in 38.0s)",
+        "its open, in its own process ",
+        "(the refreshes that built its views' history ",
+    ]
+    at = [line.find(part) for part in said]
+    assert -1 not in at and at == sorted(at), line
+
+
+@pytest.mark.asyncio
 async def test_the_templates_process_forgets_the_sandbox_once_its_own_process_has_it(
     tier, monkeypatch
 ):
@@ -389,11 +430,56 @@ async def test_an_open_its_process_could_not_finish_stops_the_process_before_it_
     with pytest.raises(sandbox_process.SandboxProcessFailed):
         await demo_sandbox.open_sandbox(DEMO_NAME, kind=demo_sandbox.VISITOR)
 
-    assert events[-3:] == [
+    assert events[-4:] == [
         ("runtime built", SANDBOX),
+        ("process stopped", SANDBOX),
         ("process stopped", SANDBOX),
         ("reaped", SANDBOX),
     ]
+
+
+@pytest.mark.asyncio
+async def test_an_open_whose_file_could_not_be_written_leaves_no_process(tier):
+    """Its own process was starting meanwhile: it is stopped once asked for, and again once that
+    ask is answered, so one the supervisor read after the first stop is not left running."""
+    events, seen, _demo = tier
+    seen["fail_prepare"] = True
+
+    with pytest.raises(RuntimeError, match="its file could not be written"):
+        await demo_sandbox.open_sandbox(DEMO_NAME, kind=demo_sandbox.VISITOR)
+
+    assert events == [
+        ("process started", SANDBOX),
+        ("process stopped", SANDBOX),
+        ("process stopped", SANDBOX),
+        ("reaped", SANDBOX),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_open_takes_the_sandbox_whose_process_was_started_ahead(tier, monkeypatch):
+    """REQ-2006: its process started with its template's, the open is of that sandbox."""
+    events, seen, _demo = tier
+    seen["ahead"] = SANDBOX
+    monkeypatch.setattr(demo_sandbox, "new_sandbox_org_id", lambda: "sbxfedcba987654")
+    opened = await demo_sandbox.open_sandbox(DEMO_NAME, kind=demo_sandbox.VISITOR)
+    assert opened.org_id == SANDBOX
+    assert events[0] == ("process started", SANDBOX)
+    assert not [event for event in events if event[0] == "process stopped"]
+
+
+@pytest.mark.asyncio
+async def test_an_open_refused_before_its_place_leaves_no_process_started_ahead(tier, monkeypatch):
+    events, seen, _demo = tier
+    seen["ahead"] = "sbxa4ead0000000"
+
+    async def _refused(name, org_id):
+        raise ApiError(503, "sandbox.demo_not_ready", "still being prepared", demo=name)
+
+    monkeypatch.setattr(demo_sandbox, "_ready_demo", _refused)
+    with pytest.raises(ApiError):
+        await demo_sandbox.open_sandbox(DEMO_NAME, kind=demo_sandbox.VISITOR)
+    assert events == [("process stopped", "sbxa4ead0000000")]
 
 
 @pytest.mark.asyncio

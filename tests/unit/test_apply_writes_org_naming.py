@@ -35,9 +35,12 @@ from provisa.compiler import naming
 from provisa.core import config_loader, domain_policy, secrets_store
 from provisa.core.org_settings import own_domain_policy, read_org_overrides, write_org_overrides
 from provisa.core.request_context import (
+    current_env,
     current_org,
     register_org_overrides_provider,
+    reset_current_env,
     reset_current_org,
+    set_current_env,
     set_current_org,
 )
 from provisa.core.schema_org import org_settings, registered_tables
@@ -193,6 +196,42 @@ async def test_a_file_with_domains_on_turns_them_on(runtime, db, monkeypatch, tm
     assert await _table_domains(db) == {"sales", "hr"}
     assert domain_policy.snapshot() == (True, "default")
     assert runtime.settings_overrides["naming"] == {**OFF, "use_domains": True}
+
+
+@pytest.mark.parametrize("env", [None, "branch"])
+async def test_the_reload_is_the_deployment_orgs_and_the_apply_the_acting_orgs(
+    runtime, db, monkeypatch, tmp_path, env
+):
+    """PUT reloads the deployment's configuration, which binds the stores of the org it runs in
+    (``_init_control_planes``): never the acting org's, nor its environment's, whose members and
+    model would be the deployment org's from then on (REQ-1266, REQ-1919)."""
+    from provisa.api import app
+
+    serving = runtime
+    if env is not None:
+        serving = OrgRuntime(org_id=ORG, env=env)
+        serving.model_db = serving.tenant_db = db
+        app.state.org_registry.set(app.runtime_key(ORG, env), serving)
+    deployments = cast(Any, object())
+    reloaded: list[tuple] = []
+
+    async def _reload(path: str) -> None:
+        reloaded.append((current_org.get(), current_env.get()))
+        app.state.model_db = deployments
+
+    monkeypatch.setattr("provisa.api.app._load_and_build", _reload)
+    await _org_has(serving, db, {"use_domains": True})
+    token = set_current_env(env)
+    try:
+        await _put(_file(None, "sales"), monkeypatch, tmp_path)
+        assert (current_org.get(), current_env.get()) == (ORG, env)
+    finally:
+        reset_current_env(token)
+
+    assert reloaded == [(app.state.org_id, None)]
+    assert app.state._default_runtime().model_db is deployments
+    assert serving.model_db is db
+    assert await _table_domains(db) == {"sales"}
 
 
 @DOORS

@@ -57,7 +57,7 @@ class _FakeHotManager:
         from provisa.cache.hot_tables import HotTableEntry
 
         return {
-            "orders": HotTableEntry(
+            table_id: HotTableEntry(
                 table_id=table_id,
                 table_name="orders",
                 catalog="cat",
@@ -318,6 +318,17 @@ async def test_hot_table_query_never_cached_and_route_tracks_live_state():
     gov_ctx = _gov_ctx(ctx)
     hot_mgr = _FakeHotManager()
     state = _state(hot_manager=hot_mgr)
+    # The registered table the hot rows are of, and the statement as the pipeline lowers it.
+    state.tables = [
+        {
+            "id": 1,
+            "source_id": PG_SOURCE_ID,
+            "schema_name": "public",
+            "table_name": "orders",
+            "columns": [],
+        }
+    ]
+    lowered = "SELECT * FROM public.orders"
     # Table has no PG pool and no API registration either — only the hot-mgr flag drives this
     # test; would_materialize_optimize must return True the instant ``orders`` (id 1)
     # is hot, regardless of anything else.
@@ -346,7 +357,7 @@ async def test_hot_table_query_never_cached_and_route_tracks_live_state():
 
     with patch("provisa.pgwire._pipeline._optimize_and_route", wraps=_optimize_and_route) as m_opt:
         r2 = await _optimize_and_route_cached(
-            sqlglot.parse_one(sql, read="postgres"),
+            sqlglot.parse_one(lowered, read="postgres"),
             sql,
             gov_ctx,
             ctx,

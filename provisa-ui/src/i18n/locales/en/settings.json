@@ -924,6 +924,16 @@
         "label": "Ontology coverage target",
         "help": "The share of non-technical columns, in percent, the ontology should cover. Unset unless you set it: Context Health shows the coverage either way and compares it with the target only when one is set."
       }
+    },
+    "responses": {
+      "exact_decimals": {
+        "label": "Exact decimals in JSON",
+        "help": "Off, a decimal in a JSON answer is a number, with the digits PostgreSQL writes. On, it is a string of its exact digits. NaN and Infinity are strings either way. This applies to every JSON answer, at the top level and in nested values. OData and RDF keep their own standards' forms.",
+        "confirm": {
+          "on": "Turning exact decimals on sends every decimal as a string. Clients that expect numbers must convert them, answers are larger, and nested values take more work to write.",
+          "off": "Turning exact decimals off sends every decimal as a number. The digits sent are still exact, but a client that reads numbers as doubles, as JavaScript does, rounds past about 15 digits."
+        }
+      }
     }
   }
 }

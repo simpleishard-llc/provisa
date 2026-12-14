@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from tests.sql_text import entry_parts, compiled_query
 from provisa.api.data.endpoint import _handle_normalized
 from provisa.compiler.normalize import NormalizeError, NormalizedTable
+from tests.helpers import stand_in_plan
 
 
 def _ntable(name, path, sql):
@@ -41,7 +42,7 @@ def _pipeline(handles):
     async def _govern(statement, role_id, **kwargs):
         sql, exec_params = entry_parts(statement)
         asked.append({"sql": sql, "role_id": role_id, "exec_params": exec_params, **kwargs})
-        return SimpleNamespace(sql=sql)
+        return stand_in_plan(sql=sql)
 
     async def _execute(plan, state):
         return SimpleNamespace(redirect=next(it))

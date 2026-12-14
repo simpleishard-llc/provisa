@@ -22,6 +22,7 @@ import pytest
 import yaml
 
 from provisa.api.demo_sandbox import record_visitor_attributes
+from provisa.core.repositories import user_attribute
 from provisa.api.demo_templates import demo_visitor_attributes
 from provisa.auth.derived_roles import held_derived_roles
 
@@ -56,6 +57,7 @@ async def test_opening_records_the_visitors_attributes_so_it_holds_the_derived_r
 ):
     db = control_plane.org()
     async with db.acquire() as conn:
-        held = await record_visitor_attributes(conn, "sandbox-visitor-x", _NAMED / "retail")
+        await record_visitor_attributes(conn, "sandbox-visitor-x", _NAMED / "retail")
+        held = await user_attribute.org_by_user(conn)
     assert held["sandbox-visitor-x"] == {"region": "eu"}
     assert "region__eu" in held_derived_roles(["region"], held["sandbox-visitor-x"])

@@ -29,9 +29,12 @@ from typing import Any
 
 def entities_fed_by(declared: Iterable[dict], key: tuple[str, str, str]) -> set[str]:
     """The entities a column of the table ``key`` (source, schema, table) feeds, by the
-    ``groundings.entity_sources`` rows."""
+    ``groundings.entity_sources`` rows: a column of its own, or one looked up in it."""
     return {
-        c["entity"] for c in declared if (c["source_id"], c["schema_name"], c["table_name"]) == key
+        c["entity"]
+        for c in declared
+        for at in (c, c.get("lookup"))  # an edge's declaration looks nothing up
+        if at is not None and (at["source_id"], at["schema_name"], at["table_name"]) == key
     }
 
 

@@ -34,7 +34,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
@@ -94,6 +94,11 @@ class ReplicaAddress:
     table: str
 
 
+#: What the table a view's build stages its rows in adds to the view's own table's name
+#: (``mv.governed_build.staged_table``): a view's name leaves it room.
+STAGED_SUFFIX = "__direct"
+
+
 def replica_table_name(
     source_id: str, schema_name: str, table_name: str, *, for_region: str | None = None
 ) -> str:
@@ -123,14 +128,32 @@ def replica_table_name(
     return _bounded(name, joined)
 
 
-def _bounded(name: str, whole: str, *, always: bool = False) -> str:
-    """``name`` within PostgreSQL's identifier limit: over it, its head and a digest of ``whole``.
+def view_table_name(schema_name: str, table_name: str) -> str:
+    """The one name of a registered view's stored table in its org's views schema, on every engine:
+    its schema and name joined, by the rules a replica is named by (:func:`replica_table_name`).
+    Ended in a digest of the two kept apart where the joined name could be read as another
+    schema and name (``a__b`` + ``c``, ``a`` + ``b__c``), so no two views share a table."""
+    joined = f"{schema_name}__{table_name}"  # naming-ok: a stored table's name, as a replica's is
+    name = f"mv_{joined}".lower()
+    separators = sum(joined.startswith("__", at) for at in range(len(joined)))
+    apart = "\x00".join((schema_name, table_name))
+    return _bounded(
+        name,
+        apart,
+        always=separators > 1 or joined != joined.lower(),
+        limit=_MAX_NAME_BYTES - len(STAGED_SUFFIX),
+    )
+
+
+def _bounded(name: str, whole: str, *, always: bool = False, limit: int = _MAX_NAME_BYTES) -> str:
+    """``name`` within ``limit`` bytes, at most PostgreSQL's identifier limit: over it, its head
+    and a digest of ``whole``.
     ``always`` ends it in that digest whatever its length."""
     if always:
         name = _with_digest(name, whole)
-    if len(name.encode()) <= _MAX_NAME_BYTES:
+    if len(name.encode()) <= limit:
         return name
-    head = name.encode()[: _MAX_NAME_BYTES - _DIGEST_CHARS - 2].decode(errors="ignore")
+    head = name.encode()[: limit - _DIGEST_CHARS - 2].decode(errors="ignore")
     return _with_digest(head, whole)
 
 
@@ -264,6 +287,8 @@ class ReplicaRoute:
     source_id: str
     table_name: str
     target: TableKey
+    #: REQ-1939: the synthetic dataset ``target`` is in; None for a replica of the table's rows.
+    dataset: str | None = field(default=None, compare=False)
 
 
 class AmbiguousReplica(RuntimeError):
@@ -329,6 +354,29 @@ class ReplicaRoutes:
         return bool(self.routes) or bool(self.ambiguous)
 
 
+def off_source(routes: ReplicaRoutes, other: ReplicaRoutes) -> ReplicaRoutes:
+    """``routes`` with each table that ``other`` takes off its source taken off it too: read from
+    the synthetic copy ``other`` reads (REQ-1939), or refused as ``other`` refuses it (REQ-1942).
+    Every other table as ``routes`` has it; ``routes`` itself when there is none."""
+    copies = other.synthetic.keys() - routes.synthetic.keys()
+    if not copies and other.unavailable.keys() <= routes.unavailable.keys():
+        return routes
+    to_copies = {
+        name: route
+        for name, route in other.routes.items()
+        if route.dataset is not None
+        and ((here := routes.routes.get(name)) is None or here.dataset is None)
+    }
+    return replace(
+        routes,
+        routes={**routes.routes, **to_copies},
+        floored={**routes.floored, **{t: other.floored[t] for t in copies}},
+        unfloored={t: sid for t, sid in routes.unfloored.items() if t not in copies},
+        synthetic={**routes.synthetic, **{t: other.synthetic[t] for t in copies}},
+        unavailable={**other.unavailable, **routes.unavailable},
+    )
+
+
 def addressed_replicas(tree: exp.Expr, routes: ReplicaRoutes) -> bool:
     """Rename each table of ``tree`` that is served from its replica to its replica's address, in
     place; whether one was.
@@ -352,7 +400,7 @@ def addressed_replicas(tree: exp.Expr, routes: ReplicaRoutes) -> bool:
     if not routes:
         return False
     changed = False
-    replica_aliases: set[str] = set()
+    replicas: set[int] = set()  # the tables re-addressed, by identity
     live_tables = 0
     for tbl in tree.find_all(exp.Table):
         if not tbl.name:
@@ -362,7 +410,7 @@ def addressed_replicas(tree: exp.Expr, routes: ReplicaRoutes) -> bool:
         if target == key:
             live_tables += 1
             continue
-        replica_aliases.add(tbl.alias_or_name.lower())
+        replicas.add(id(tbl))
         catalog, schema, table = target
         if not tbl.alias:
             # Column references written against the table's own name keep binding to it.
@@ -372,14 +420,17 @@ def addressed_replicas(tree: exp.Expr, routes: ReplicaRoutes) -> bool:
         tbl.set("catalog", exp.to_identifier(catalog, quoted=True) if catalog else None)
         changed = True
     if changed:
+        from provisa.compiler.cte_utils import table_read
         from provisa.transpiler.native_json import strip_native_json
         from provisa.transpiler.native_subtype import strip_reads
 
         def _read_from_a_replica(column: exp.Expr) -> bool:
-            qualifier = column.args.get("table")
             # An unqualified column binds to the statement's tables; it is a replica's when
-            # every one of them is.
-            return qualifier.name.lower() in replica_aliases if qualifier else live_tables == 0
+            # every one of them is. A name is its statement's own: each governed relation reads
+            # its table by the same one (REQ-039).
+            if not isinstance(column, exp.Column) or not column.table:
+                return live_tables == 0
+            return id(table_read(column)) in replicas
 
         strip_native_json(tree, _read_from_a_replica)
         strip_reads(tree, _read_from_a_replica)

@@ -19,7 +19,6 @@ refused by name, and a list sent with a batch is refused: values belong to one s
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 
 import pytest
 
@@ -28,6 +27,7 @@ from provisa.compiler.params import (
     require_parameters_fit,
     statement_placeholders,
 )
+from tests.helpers import stand_in_plan
 
 
 @pytest.mark.parametrize(
@@ -114,7 +114,7 @@ async def test_a_statement_sent_without_values_is_governed_by_the_call_it_always
     from provisa.pgwire import _pipeline
 
     # A governed plan always carries its result shape (REQ-1961), handed on with the result.
-    govern = AsyncMock(return_value=SimpleNamespace(result_shape=None))
+    govern = AsyncMock(return_value=stand_in_plan(result_shape=None))
     monkeypatch.setattr(_pipeline, "_govern_and_route", govern)
     monkeypatch.setattr(
         _pipeline, "_execute_plan", AsyncMock(return_value=QueryResult(rows=[], column_names=[]))

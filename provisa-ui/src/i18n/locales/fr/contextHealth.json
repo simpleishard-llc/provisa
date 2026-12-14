@@ -84,6 +84,16 @@
     "coverageDescribed": "décrite",
     "coverageUndescribed": "non décrite",
     "coverageDraftTerm": "Rédiger un terme",
-    "coverageDrafted": "« {{name}} » rédigé à partir de la description de la colonne. Confirmez-le sur la page Ontologie."
+    "coverageDrafted": "« {{name}} » rédigé à partir de la description de la colonne. Confirmez-le sur la page Ontologie.",
+    "bulkAcceptOpen": "Accepter les arêtes de terme suggérées",
+    "bulkAcceptHint": "Chaque ligne est une arête de terme que suggèrent les relations de table comptées à côté. Accepter confirme celles qui sont cochées en une seule modification, que vous pouvez annuler.",
+    "bulkAcceptChoose": "Accepter l'arête de {{from}} vers {{to}}",
+    "bulkAcceptWithout": "Relations ne suggérant aucune arête de terme : {{count}}",
+    "bulkAccept": "Accepter les arêtes de terme : {{count}}",
+    "bulkAcceptLatest": "Arêtes de terme acceptées ensemble le {{when}} : {{count}}",
+    "bulkAcceptUndo": "Annuler l'acceptation",
+    "bulkAcceptTitle": "Accepter les arêtes de terme suggérées",
+    "bulkAcceptEdge": "Arête de terme",
+    "bulkAcceptCovers": "Relations"
   }
 }

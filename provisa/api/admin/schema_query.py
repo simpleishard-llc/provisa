@@ -127,6 +127,7 @@ from provisa.api.admin.types import (
     SourceType,
     SystemHealthType,
     TableAccessType,
+    TextProposalType,
     LibraryCitationType,
     TagAssignmentType,
     TagParamValueType,
@@ -478,8 +479,9 @@ def _mvs_read(state: Any, scope: CatalogScope) -> list[Any]:
     reads = _names_read(state, scope)
 
     def _readable(mv: Any) -> bool:
-        over = [mv.id[len("view-") :]] if mv.id.startswith("view-") else mv.source_tables
-        return all(reads(name) for name in over)
+        if mv.table_id is not None:  # a registered view's build: read as that view is
+            return scope.whole or scope.lists_table(mv.table_id)
+        return all(reads(name) for name in mv.source_tables)
 
     return [mv for mv in state.mv_registry.all() if _readable(mv)]
 
@@ -1973,6 +1975,25 @@ class Query:  # REQ-021, REQ-042
         return columns
 
     @strawberry.field
+    async def text_proposal(  # REQ-2282
+        self,
+        info: StrawberryInfo,
+        source_id: str,
+        schema_name: str,
+        table_name: str,
+        key: Optional[list[str]] = None,
+    ) -> TextProposalType:
+        """Which columns of a table not yet registered read as prose, each with its reason, from
+        one read of its first rows; and the key and the last-modified time the sample suggests.
+        ``key`` is the key the registration declares, where the source declares none."""
+        require_capability(info, "table_registration")
+        from provisa.api.admin._text_proposal import text_proposal
+        from provisa.api.admin.describe_subject import require_source_readable
+
+        require_source_readable(info, source_id)
+        return await text_proposal(source_id, schema_name, table_name, key)
+
+    @strawberry.field
     async def table_access(
         self, info: StrawberryInfo, table_id: int, role: str
     ) -> TableAccessType:  # REQ-2234
@@ -2150,9 +2171,22 @@ class Query:  # REQ-021, REQ-042
         """List all materialized views with status."""
         _require_materialized_read(info)
         from provisa.api.app import state
+        from provisa.federation.query_residency import home_view_builds
         from provisa.mv.bitemporal_capture import logged_table_id
 
         names = {row["id"]: row["table_name"] for row in state.tables}
+        read = _mvs_read(state, catalog_scope(info))
+        builds = {
+            mv.id: {
+                "status": mv.status.value,
+                "last_refresh_at": mv.last_refresh_at,
+                "row_count": mv.row_count,
+                "last_error": mv.last_error,
+            }
+            for mv in read
+        }
+        # REQ-1921: a view another region keeps is built there alone: its build is that region's.
+        builds.update(await home_view_builds(state, read))
 
         return [
             MVType(
@@ -2161,14 +2195,11 @@ class Query:  # REQ-021, REQ-042
                 target_table=mv.target_table or "",
                 refresh_interval=mv.refresh_interval,
                 enabled=mv.enabled,
-                status=mv.status.value,
-                last_refresh_at=mv.last_refresh_at,
-                row_count=mv.row_count,
-                last_error=mv.last_error,
                 allowed_lateness=mv.allowed_lateness,
                 version_log_of=(None if (tid := logged_table_id(mv.id)) is None else names[tid]),
+                **builds[mv.id],
             )
-            for mv in _mvs_read(state, catalog_scope(info))
+            for mv in read
         ]
 
     @strawberry.field
@@ -3422,6 +3453,36 @@ def _spec_queries(source_id: str, spec: dict) -> list:
     return held[1]
 
 
+async def _jira_columns(
+    source_id: str, schema_name: str, table_name: str
+) -> list[AvailableColumnType]:
+    """One Jira form's columns (REQ-2069), each with the field it reads as its path: what the
+    column is tagged with at registration goes by its field, not by its name."""
+    from provisa.api.admin.introspect import jira_form_columns
+    from provisa.core.ir_types import column_typing
+    from provisa.federation.jira import PRIMARY_KEY
+
+    columns: list[AvailableColumnType] = []
+    for name, data_type, field_id, _read_only in await jira_form_columns(
+        source_id, schema_name, table_name
+    ):
+        typing = column_typing(data_type, "jira")
+        columns.append(
+            AvailableColumnType(
+                name=name,
+                data_type=typing.data_type,
+                comment=None,
+                is_primary_key=name in PRIMARY_KEY,
+                path=field_id,
+                array_depth=typing.array_depth,
+                element_type=typing.element_type,
+                native_type=typing.native_type,
+                native_platform=typing.native_platform,
+            )
+        )
+    return columns
+
+
 async def _introspect_available_columns(
     source_id: str, schema_name: str, table_name: str
 ) -> list[AvailableColumnType]:
@@ -3514,6 +3575,8 @@ async def _introspect_available_columns(
         ]
     if source_type == "logs":
         return await _logs_columns(source_id)
+    if source_type == "jira":
+        return await _jira_columns(source_id, schema_name, table_name)
     if source_type == "quickbooks":
         # REQ-2197: an entity's columns are the catalog's, typed as QuickBooks' schema types them.
         from provisa.api_source.persist import data_type_for_api_column

@@ -27,6 +27,7 @@ import httpx
 
 from provisa.core.statement_warnings import ServerWarning, warn
 from provisa.api.admin.secret_redaction import redact_url_password  # REQ-1575
+from provisa.core.url_redaction import shown_address  # REQ-1575
 from provisa.federation.replica_errors import BuildFailure
 from provisa.graphql_remote.introspect import _build_headers
 
@@ -294,7 +295,7 @@ def _wait_asked(resp: httpx.Response, policy: ErrorPolicy) -> tuple[float | None
     said = f"{body.get('errors')} cost={(body.get('extensions') or {}).get('cost')}"
     computed = _throttle_wait(body)
     if computed is None:
-        raise Throttled(str(resp.request.url), f"{said}; it states no wait")
+        raise Throttled(shown_address(str(resp.request.url)), f"{said}; it states no wait")
     return computed, said
 
 
@@ -318,7 +319,7 @@ async def _post(
         if wait > _RETRY_AFTER_MAX_SECONDS or attempt == _RETRY_AFTER_ATTEMPTS:
             if resp.status_code in _RETRY_AFTER_STATUSES:
                 return resp
-            raise Throttled(url, said)
+            raise Throttled(shown_address(url), said)
         log.warning(
             "graphql_remote %s: rate limited (%s); retrying in %.1fs",
             redact_url_password(url),
@@ -768,7 +769,7 @@ def iter_remote_rows_spooled(  # REQ-1915, REQ-1923
                         or wait > _RETRY_AFTER_MAX_SECONDS
                         or throttled == _RETRY_AFTER_ATTEMPTS
                     ):
-                        raise Throttled(url, said)
+                        raise Throttled(shown_address(url), said)
                     throttled += 1
                     log.warning(
                         "graphql_remote %s: rate limited (%s); retrying in %.1fs",

@@ -440,6 +440,7 @@ async def _create_role(info: Any, row: Mapping[str, Any]) -> "MutationResult":
     from provisa.api.admin.schema_mutation import _save_role
     from provisa.api.admin.types import MutationResult, RoleInput
     from provisa.api.app import state
+    from provisa.api.governed_model import save_parts
     from provisa.core.org_membership import grant_org_roles
     from provisa.entitlements import effective_store, store
 
@@ -467,7 +468,7 @@ async def _create_role(info: Any, row: Mapping[str, Any]) -> "MutationResult":
                 [asked["name"]],
                 granter_capabilities=granter_capabilities(info.context["request"]),
             )
-            state.held_entitlements = await store.load_held(conn)
+            await save_parts(conn, state, held_entitlements=store.load_held)
             await effective_store.write_person(conn, state, requester)
     return MutationResult(
         success=True,

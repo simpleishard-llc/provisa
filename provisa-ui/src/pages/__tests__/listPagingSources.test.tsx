@@ -26,6 +26,7 @@ const SOURCES: Source[] = Array.from({ length: COUNT }, (_, i) => ({
   dialect: "postgres",
   isSystem: false,
   withdrawn: false,
+  indexesUnread: null,
   setupOutcomes: { tables: "registered", relationships: "found", query: "done", decidedAt: null },
   cacheEnabled: false,
   cacheTtl: null,

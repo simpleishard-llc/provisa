@@ -26,13 +26,13 @@ graphql-http audit's recommendations among it.
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from graphql import build_schema
 
+from provisa.compiler.sql_types import CompilationContext
 from tests.role_state import RoleState
 
 _SCHEMA = build_schema(
@@ -52,7 +52,7 @@ def client(monkeypatch):
 
     state = RoleState(
         schemas={"analyst": _SCHEMA},
-        contexts={"analyst": SimpleNamespace()},
+        contexts={"analyst": CompilationContext(role_id="analyst")},
         rls_contexts={"analyst": object()},
         roles={"analyst": {"id": "analyst"}},
         compiled_query_cache=None,

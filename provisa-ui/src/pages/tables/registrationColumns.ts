@@ -25,6 +25,8 @@ export function registeredColumns(columns: ColumnForm[], searchQuery: string | n
     .map((c) => ({
       name: c.name,
       dataType: c.dataType,
+      measuredType: c.measuredType ?? undefined, // REQ-826: goes with the draft
+      declareSize: c.declareSize || undefined,
       subtype: c.subtype || undefined, // REQ-2171
       visibleTo: c.visibleTo,
       masks: c.masks,
@@ -44,5 +46,6 @@ export function registeredColumns(columns: ColumnForm[], searchQuery: string | n
       embeddingModel: c.embeddingModel || undefined,
       suppliedTags: c.suppliedTags, // REQ-1923: what the person declined goes with the draft
       declinedTags: c.declinedTags,
+      tags: c.tags, // REQ-2282
     }));
 }

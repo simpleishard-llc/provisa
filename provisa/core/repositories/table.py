@@ -32,7 +32,7 @@ from sqlalchemy import (
 
 from provisa.core.paging import paging_row
 from provisa.core import domain_policy
-from provisa.core.ir_types import names_null_type
+from provisa.core.ir_types import names_null_type, unsized_numeric_column
 from provisa.core.models import Column, Table
 from provisa.core.numeric_type import ReportedNumericMalformed, stored_type_of
 from provisa.core.glossary import table_business_name
@@ -42,6 +42,7 @@ from provisa.core.registration_tags import (
     apply_first_registration,
     apply_supplied,
     keeping,
+    removed_by,
 )
 from provisa.core.repositories import data_product as data_product_repo
 from provisa.core.repositories import glossary as glossary_repo
@@ -59,6 +60,7 @@ from provisa.core.repositories.integrity import (
     remove_parts,
     view_loop,
 )
+from provisa.core.repositories.key_size import require_table_keys_sized
 from provisa.core.schema_org import (
     api_endpoints,
     registered_tables,
@@ -150,9 +152,25 @@ _COLUMN_PROJECTION = [
 def _nested_attributes(
     col: Any, data_type: str, existing: tuple[str, int, str | None, str, str | None] | None
 ) -> dict[str, Any]:
-    """The hidden attributes to store for ``col`` (REQ-1965): the ones this registration recorded
-    from the source, else the ones already stored while the column's type is the one they were
-    recorded with, else none."""
+    """The hidden attributes to store for ``col`` (REQ-1965), its measured size declared when
+    ``col`` says so (REQ-826, A MEASURED SIZE CAN BE DECLARED): the native type recorded is then
+    the sized type, as for a domain over a sized numeric, where the source's bare ``numeric``
+    said the size was measured. It is stated and not dropped, so a configuration carries the
+    declaration: a column stating no native type leaves the stored one as it is."""
+    from provisa.core.ir_types import size_measured
+
+    kept = _kept_attributes(col, data_type, existing)
+    if col.declare_size and size_measured(data_type, kept["native_type"]):
+        kept["native_type"] = data_type
+    return kept
+
+
+def _kept_attributes(
+    col: Any, data_type: str, existing: tuple[str, int, str | None, str, str | None] | None
+) -> dict[str, Any]:
+    """The hidden attributes of ``col`` before its size is declared: the ones this registration
+    recorded from the source, else the ones already stored while the column's type is the one
+    they were recorded with, else none."""
     native = getattr(col, "native_type", None)
     if native:
         return {
@@ -596,6 +614,20 @@ async def _require_landed_if_member(  # REQ-1634
         )
 
 
+def _declared_key_columns(table: Table, declared: "DeclaredKeys | None") -> set[str]:
+    """The columns ``table``'s registration declares part of a key (REQ-826): its primary key, its
+    unique keys and its foreign-key marks, with the keys its source declares."""
+    keys = {
+        c.name for c in table.columns if c.is_primary_key or c.is_alternate_key or c.is_foreign_key
+    }
+    keys.update(table.mv_primary_key)
+    for unique in table.unique_constraints:
+        keys.update(unique.columns)
+    if declared is not None:
+        keys.update((*declared.primary_key, *declared.alternate_columns))
+    return keys
+
+
 async def _upsert(
     conn: "Connection",
     table: Table,
@@ -608,6 +640,8 @@ async def _upsert(
 ) -> int | None:
     domain_id = domain_policy.table_domain_id(table.domain_id, table.table_name)  # REQ-1531
     domain_policy.require_table_name(table.table_name, table.alias)  # REQ-1929
+    for column in table.columns:  # REQ-266
+        domain_policy.refuse_reserved_column(column.name, column.alias)
     await _require_not_retired(conn, table)
     await _require_free_sql_address(conn, table, domain_id)
     await _require_label_not_a_domain(conn, table)
@@ -690,6 +724,11 @@ async def _upsert(
         )
         for col in table.columns
     }
+    _unsized = [
+        col.name
+        for col in table.columns
+        if unsized_numeric_column(*_stored[col.name], getattr(col, "array_depth", 0))
+    ]
     # JSON columns take Python objects directly — SQLAlchemy serializes per dialect.
     values = {
         "source_id": table.source_id,
@@ -866,6 +905,11 @@ async def _upsert(
         index_elements=["source_id", "schema_name", "table_name"],
         returning="id",
         update_columns=_update_columns,
+    )
+
+    # REQ-826 (KEY COLUMNS MUST DECLARE A SIZE): before any column is written.
+    await require_table_keys_sized(
+        conn, table, _unsized, _declared_key_columns(table, declared), table_id
     )
 
     # REQ-1965: the hidden attributes of a natively nested column are recorded from the source at
@@ -1129,15 +1173,22 @@ async def _upsert(
         # technical is excluded from them from the start (REQ-1387).
         # REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): and the tags its source supplies,
         # once, as the model's are; a column the source tags technical takes no model tag.
-        _supplied, _settled = await _source_supplied(conn, table, manifest)
+        _offered, _settled = await _source_supplied(conn, table, manifest)
+        _removed = removed_by(table)
+        _supplied = _offered
         # REQ-1923 (amended 2026-12-12): less those the person removed before saving.
         if kept_tags:
             _supplied = keeping(_supplied or SuppliedTags(), kept_tags, table.source_id)
+        # REQ-2282: and less those the configuration says were removed where it was written.
+        if _supplied is not None:
+            _supplied = _supplied.without(_removed)
         await apply_first_registration(
             conn,
             table_id,
             _registered,
-            frozenset() if _supplied is None else _supplied.technical_columns(),
+            # A column whose technical was removed takes no model tag either: the store the
+            # removal was made in, and one its configuration is loaded into, tag it alike.
+            frozenset() if _offered is None else _offered.technical_columns(),
         )
         if _supplied is not None:
             await apply_supplied(
@@ -1146,7 +1197,10 @@ async def _upsert(
         await conn.execute_core(
             update(registered_tables)
             .where(registered_tables.c.id == table_id)
-            .values(source_tags_applied=_settled)
+            .values(
+                source_tags_applied=_settled,
+                source_tags=(_offered or SuppliedTags()).recorded_with(_removed),
+            )
         )
     # REQ-1387: this is the single write path for table_columns, so the glossary term
     # lifecycle (create/link on add, remove-or-deprecate on departure) rides it here —
@@ -1597,17 +1651,20 @@ async def update_values(  # REQ-1919, REQ-2308
     return int(result.rowcount or 0)
 
 
-async def claim_source_tags(conn: "Connection", table_id: int) -> bool:  # REQ-1375, REQ-2308
+async def claim_source_tags(  # REQ-1375, REQ-2308
+    conn: "Connection", table_id: int, source_tags: dict[str, Any] | None
+) -> bool:
     """Mark the registered table ``table_id`` as given its source's tags
-    (``registered_tables.source_tags_applied``) if it was not yet. True: this call claimed it, so
-    the caller applies them; False: they were applied already (or there is no such table)."""
+    (``registered_tables.source_tags_applied``) if it was not yet, recording what they are
+    (``source_tags``). True: this call claimed it, so the caller applies them; False: they were
+    applied already (or there is no such table)."""
     result = await conn.execute_core(
         update(registered_tables)
         .where(
             registered_tables.c.id == table_id,
             registered_tables.c.source_tags_applied.is_(False),
         )
-        .values(source_tags_applied=True)
+        .values(source_tags_applied=True, source_tags=source_tags)
     )
     return bool(result.rowcount)
 

@@ -763,6 +763,31 @@ functions:
       exclude: true
     sparql:
       exclude: true
+- name: provisa.check_embeddings
+  description: 'Starts a full check of the embeddings of the registered table table_id''s
+    natural_language columns: every text is read and an edited one embedded again. Called by a
+    trigger, it is the table''s own schedule of one. The caller needs table_registration. One row
+    per column: column and started.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: check_embeddings
+  returns: ''
+  binding:
+    callable: provisa.check_embeddings
+  arguments:
+  - name: table_id
+    type: integer
+  visible_to:
+  - source_admin
+  language_bindings:
+    graphql:
+      name: provisa_check_embeddings
+    mcp:
+      name: provisa_check_embeddings
+    sparql:
+      exclude: true
 - name: provisa.synthetic_generate
   description: 'Generates the synthetic dataset dataset_id''s rows into its store schema, as the
     caller, who needs environment_management. One row: id and status.'

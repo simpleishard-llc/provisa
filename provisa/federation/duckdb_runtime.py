@@ -78,6 +78,7 @@ from provisa.federation.runtime_support import (
 )
 
 from provisa.transpiler.transpile import written
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -561,8 +562,11 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         self._streams_lock = threading.Lock()
         # REQ-1316: the cursor of every statement running or being read (``_open_cursor``), which
         # close interrupts: DuckDB does not close a connection while a cursor of it is in a call.
-        self._cursors: set[Any] = set()
-        self._cursors_lock = threading.Lock()
+        # Weak: a cursor whose request was ended as it was handed over, or as it was about to be
+        # closed, is dropped with that request, which closes it (REQ-1905).
+        self._cursors: weakref.WeakSet[Any] = weakref.WeakSet()
+        # Re-entrant: a dropped result the collector ends on a thread inside it closes its cursor.
+        self._cursors_lock = threading.RLock()
         self._closed = False
 
     # -- source exposure -------------------------------------------------------
@@ -694,6 +698,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             self._ch_relations.pop((parts[0].lower(), parts[1].lower(), parts[2].lower()), None)
         with self._dbx_lock:
             self._dbx_relations.pop(self._phys_key(source), None)
+        self._remote_tables.pop(self._phys_parts(source), None)
         if parts[0] not in self._phys_catalogs:
             return  # nothing of this source was ever exposed on this connection
 
@@ -724,12 +729,43 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         aliases = [a for a, sid in self._attach_source.items() if sid == source_id]
         with self._catalog_gate.write():
             for alias in aliases:
-                self._on_instance(f"DETACH {ident(alias)}")
-                del self._attach_source[alias]
-                self._raw_attached.discard(alias)
-                self._raw_attach_ddl.pop(alias, None)
-                self._phys_catalogs.discard(alias)
-                self._let_file_go(alias)
+                self._detach(alias)
+
+    def release_source(self, source_id: str, catalog: str) -> None:
+        """REQ-1914: let go of what this connection attached for ``source_id`` under ``catalog``,
+        whose connection has changed: the catalog its views stand in, and each remote database no
+        other catalog's view reads (an environment on the same connection shares it, REQ-1529).
+        Not under the catalogue gate, which waits for every reader: a statement waits for this,
+        and its own request may hold a result open. DuckDB keeps a detached database for the
+        results still reading it."""
+        if catalog in self._attach_source:
+            self._detach(catalog)
+        read = {alias for alias, _schema, _table in list(self._remote_tables.values())}
+        for alias in [a for a, sid in list(self._attach_source.items()) if sid == source_id]:
+            if alias in self._raw_attach_ddl and alias not in read:
+                self._detach(alias)
+
+    def _detach(self, alias: str) -> None:
+        """Detach one database attached for a source -- a remote one, or the catalog its views
+        stand in -- and forget what was exposed there."""
+        if alias not in self._unreachable:  # else it is detached already (_set_aside_unreachable)
+            self._on_instance(f"DETACH {ident(alias)}")
+        self._unreachable.pop(alias, None)
+        del self._attach_source[alias]
+        self._raw_attached.discard(alias)
+        self._raw_attach_ddl.pop(alias, None)
+        self._let_file_go(alias)
+        if alias not in self._phys_catalogs:
+            return
+        self._phys_catalogs.discard(alias)
+        for view in [v for v in list(self._remote_tables) if v[0] == alias]:
+            del self._remote_tables[view]
+        with self._ch_lock:
+            for key in [k for k in self._ch_relations if k[0] == alias.lower()]:
+                del self._ch_relations[key]
+        with self._dbx_lock:
+            for key in [k for k in self._dbx_relations if k[0] == alias.lower()]:
+                del self._dbx_relations[key]
 
     def _listing(self, run: Callable[[], _T]) -> _T:
         """``run`` -- a catalog listing on this connection -- with any raw attach whose server
@@ -931,7 +967,6 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         the source's http secret (credentials only there — never in a URL or a log line), and reads
         the table's (name, type) list from ClickHouse's system.columns over the same interface; a
         table ClickHouse does not have raises here, at attach."""
-        from provisa.core.catalog import _to_catalog_name
         from provisa.federation.clickhouse_http_scan import (
             ClickHouseRelation,
             columns_query,
@@ -961,11 +996,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 f"ClickHouse table {source.schema_name}.{source.table_name} (source "
                 f"{source.id!r}) does not exist or has no columns"
             )
-        key = (
-            _to_catalog_name(source.id).lower(),
-            source.schema_name.lower(),
-            source.table_name.lower(),
-        )
+        key = self._phys_key(source)  # REQ-1529: under the catalog of the environment served
         relation = ClickHouseRelation(
             base_url=base_url,
             database=source.schema_name,
@@ -1443,7 +1474,9 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             target = url.database if store_type in self._FILE_ATTACH_TYPES else _attach_url(url)
             if store_type == "duckdb":
                 if not target:
-                    raise RuntimeError(f"materialize store DSN {dsn!r} has no file path")
+                    raise RuntimeError(
+                        f"materialize store DSN {shown_address(dsn)!r} has no file path"
+                    )
                 from provisa.federation.materialize_broker import get_broker
 
                 self._store_broker = get_broker(target)
@@ -1921,6 +1954,16 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             res = cur.execute(_duck_sql(exp.Describe(this=target)))
             # DESCRIBE rows: (column_name, column_type, null, key, default, extra)
             return columns_from_describe(res.fetchall())
+        finally:
+            self._close_cursor(cur)
+
+    def sample(self, source: Any, read: Callable[[exp.Table], exp.Select]) -> list[tuple]:
+        """REQ-2282: the rows ``read`` takes of the source's table, attached for the read."""
+        self.attach_source(source)
+        self._phys_name(source)  # the catalog and schema the physical table is named in
+        cur = self._open_cursor(live_http=False)
+        try:
+            return cur.execute(_duck_sql(read(self._phys_table(source)))).fetchall()
         finally:
             self._close_cursor(cur)
 

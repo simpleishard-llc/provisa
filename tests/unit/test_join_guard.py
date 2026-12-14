@@ -1078,7 +1078,7 @@ def test_branches_reading_no_registered_table_are_one_alternative():
     from provisa.compiler.join_guard import _Resolver
 
     tree = sqlglot.parse_one(_hops(3, 4, "session_table"), read="postgres")
-    resolver = _Resolver(lambda _table: None, lambda _table_id: set())
+    resolver = _Resolver(tree, lambda _table: None, lambda _table_id: set())
     assert len(resolver.alternatives(build_scope(tree))) == 1
 
 
@@ -1098,7 +1098,9 @@ def test_branches_of_registered_tables_stay_alternatives():
     tree = sqlglot.parse_one(
         "SELECT * FROM (SELECT id FROM orders UNION ALL SELECT id FROM visits) u", read="postgres"
     )
-    resolver = _Resolver(lambda table: {"orders": 1, "visits": 3}[table.name], lambda _i: set())
+    resolver = _Resolver(
+        tree, lambda table: {"orders": 1, "visits": 3}[table.name], lambda _i: set()
+    )
     assert len(resolver.alternatives(build_scope(tree))) == 2
     assert _v002(
         "SELECT u.id FROM (SELECT id FROM orders UNION ALL SELECT id FROM visits) u "
@@ -1184,8 +1186,6 @@ def test_views_of_a_union_read_again_and_again_are_refused_as_before():
         started = time.perf_counter()
         found = _crosswalk_check(_crosswalks(4, 3), without_d)
         took = time.perf_counter() - started
-    # Which tables a piece combined with nothing is named by follows the instances' order in
-    # memory, as it always has; the pairings refused for their condition do not.
     assert sorted({(f.left_table, f.right_table) for f in found if f.reason == UNREGISTERED}) == [
         (1, 4),
         (2, 4),
@@ -1303,12 +1303,14 @@ def test_the_connection_check_agrees_with_listing_every_set(seed):
     listed, is. A statement let through here that a listing would refuse is a hole in REQ-603."""
     import random
 
+    from sqlglot import exp
+
     from provisa.compiler.join_guard import _Choice, _Pieces, _Resolver
 
     rng = random.Random(seed)
     disconnected = 0
     for _ in range(1500):
-        resolver = _Resolver(lambda _t: None, lambda _i: set())
+        resolver = _Resolver(exp.select("1"), lambda _t: None, lambda _i: set())
         instances = list(range(1, rng.randint(3, 10)))
         views = frozenset(i for i in instances if rng.random() < 0.3)
 

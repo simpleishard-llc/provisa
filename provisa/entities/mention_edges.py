@@ -124,6 +124,7 @@ def mention_rows(
             "schema_name": d["schema_name"],
             "domain_id": d["domain_id"],
             "source_column": d["column_name"],
+            "stated_columns": (d["column_name"],),
             "edge_type": MENTIONS,
             "from_entity": d["row_entity"],
             "to_entity": entity,

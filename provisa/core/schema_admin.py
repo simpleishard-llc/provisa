@@ -450,6 +450,18 @@ demo_sandboxes = Table(
     CheckConstraint("kind IN ('visitor','named')", name="demo_sandboxes_kind_check"),
 )
 
+# REQ-2006: the demo each visitor's sandbox that has ended was of. Deleting a sandbox deletes its org
+# and everything that names it; this one row is what its address is answered from afterwards, so a
+# visitor who comes back to it is offered the demo again and not a sign-in. No foreign key: the org is
+# gone. Kept for good, as the address may be opened at any time; a sandbox's id is never minted twice.
+ended_sandboxes = Table(
+    "ended_sandboxes",
+    metadata,
+    Column("org_id", Text, primary_key=True),
+    Column("demo", Text, nullable=False),
+    Column("ended_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+
 # REQ-2006: when each sandbox tier on the sandbox VM was last in use, by the region it serves (the
 # ordinary tier's is the default region). The VM is one for every tier on it and each tier stops it
 # when idle, but a tier's use is in its own process (an open under way, a template built ahead, the
@@ -926,6 +938,22 @@ running_sinks = Table(
     Column("last_seen", DateTime(timezone=True), nullable=False),
 )
 
+# REQ-1900: the PLATFORM STATE STORE's open MCP sessions (provisa/core/platform_state/mcp_sessions.py).
+# A client's requests reach any worker of any node, so what a session holds is here and not in the
+# worker that opened it. Per deployment; never an org's model.
+mcp_sessions = Table(
+    "mcp_sessions",
+    metadata,
+    Column("session_id", Text, primary_key=True),
+    # Who opened it: only that principal's requests are served in it. NULL for a local client,
+    # which presents no credential.
+    Column("user_id", Text, nullable=True),
+    Column("tool_groups", JSON, nullable=False),  # REQ-2246: the groups the session added
+    Column("log_level", Text, nullable=True),  # NULL until the client sets one
+    Column("license_noticed", Boolean, nullable=False),  # REQ-1137: sent once in a session
+    Column("last_used", DateTime(timezone=True), nullable=False, index=True),
+)
+
 # The PLATFORM STATE STORE's record of each coordinator's system catalogs
 # (provisa/core/platform_state/catalogs.py): the hash of the spec a catalog was last created
 # from, by coordinator address and catalog name. Trino cannot read a catalog's properties back,
@@ -1116,6 +1144,7 @@ REGISTRY_TABLES = [
     personal_access_tokens,
     minted_call_tokens,
     demo_sandboxes,
+    ended_sandboxes,
     sandbox_tier_use,
     demo_template_readiness,
     scram_credentials,
@@ -1128,6 +1157,7 @@ REGISTRY_TABLES = [
     cluster_nodes,
     engine_system_catalogs,
     running_sinks,
+    mcp_sessions,
 ]
 
 
@@ -1148,16 +1178,22 @@ async def init_registry_schema(db: "Database", org_id: str) -> None:  # REQ-696,
     control plane's resolved org id — the same value that names the tenant schema
     ``org_<id>``. Seeding a different literal here strands the registry row on an org
     whose schema does not exist, and every org-runtime resolution for it then fails."""
-    from provisa.core.database import bounded_connection
+    from provisa.core import database
 
-    with bounded_connection(db.engine, begin=True) as conn:
+    with database.bounded_connection(db.engine, begin=True) as conn:
         # REQ-1900: `uvicorn --workers N` runs this in N processes at once. PostgreSQL's
         # CREATE TABLE IF NOT EXISTS is not atomic across sessions — two of them race in the
         # catalog and the loser dies on pg_type_typname_nsp_index — so the registry DDL runs under
         # a transaction-scoped advisory lock (released at commit): the first worker creates the
         # tables, the rest find them. Other control-plane dialects are single-writer file stores.
+        # REQ-2006: waited for and held within the control plane's bounds.
         if conn.dialect.name == "postgresql":
-            conn.execute(text(f"SELECT pg_advisory_xact_lock({_REGISTRY_DDL_LOCK_KEY})"))
+            database.take_pg_transaction_lock(
+                conn,
+                _REGISTRY_DDL_LOCK_KEY,
+                database.CONTROL_PLANE_LOCK_WAIT_S,
+                database.CONTROL_PLANE_LOCK_HOLD_S,
+            )
         metadata.create_all(conn, tables=REGISTRY_TABLES)
         # V1 no-migrations: the metadata is the registry's schema, but ``create_all`` skips tables
         # that already exist, so a column added here never reaches a deployment whose registry

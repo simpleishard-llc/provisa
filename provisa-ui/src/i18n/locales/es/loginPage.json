@@ -31,6 +31,7 @@
     "registrationFailed": "Error en el registro",
     "firebaseSignInFailed": "Error al iniciar sesión con Firebase",
     "inviteNoLongerValid": "Ese enlace de invitación ya no es válido, por lo que no se usó. Inicie sesión de nuevo para continuar sin él.",
+    "inviteAskForNew": "Pida una nueva invitación a la persona que le invitó. Aun así, puede iniciar sesión sin ella.",
     "operatorSignIn": "Acceso de operador",
     "operatorSignInTitle": "Acceso de operador",
     "backToSignIn": "Volver al inicio de sesión",

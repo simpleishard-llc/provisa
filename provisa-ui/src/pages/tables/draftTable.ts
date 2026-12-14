@@ -13,6 +13,7 @@
 // the same sections as the editor then hold every setting, on the table as it will be
 // registered, and one Save registers it with all of them.
 
+import type { TextProposal } from "../../api/admin";
 import type { ProfilerRowRule } from "../../api/profiler";
 import type {
   Paging,
@@ -35,12 +36,17 @@ export interface Registration {
   rowRules: ProfilerRowRule[];
   /** REQ-1924: an OpenAPI table with no response schema, whose columns the panel declares. */
   declaresColumns?: boolean;
+  /** REQ-2282: what a sample of the table proposed for its text; null when none was read. */
+  textProposal?: TextProposal | null;
 }
 
 /** One column of a registration input, as the create step builds it. */
 interface ColumnInput {
   name: string;
   dataType?: string;
+  /** REQ-826: dataType while its size is a measured one, and whether the person declared it. */
+  measuredType?: string | null;
+  declareSize?: boolean;
   /** REQ-2171: the subtype of dataType the column registers as. */
   subtype?: string;
   visibleTo?: string[];
@@ -57,6 +63,7 @@ interface ColumnInput {
   embeddingModel?: string;
   suppliedTags?: string[];
   declinedTags?: string[];
+  tags?: string[];
 }
 
 /** The id a table has until it is registered: the server numbers tables from 1. */
@@ -78,6 +85,8 @@ export function draftColumn(c: ColumnInput, i: number): TableColumn {
     computedGqlAlias: c.alias || c.name,
     description: c.description ?? null,
     dataType: c.dataType ?? null,
+    measuredType: c.measuredType ?? null,
+    declareSize: c.declareSize,
     subtype: c.subtype ?? null,
     nativeFilterType: c.nativeFilterType ?? null,
     nativeFilterRequired: c.nativeFilterRequired ?? null,
@@ -93,6 +102,7 @@ export function draftColumn(c: ColumnInput, i: number): TableColumn {
     isImplicitDimension: false,
     suppliedTags: c.suppliedTags,
     declinedTags: c.declinedTags,
+    tags: c.tags,
   };
 }
 

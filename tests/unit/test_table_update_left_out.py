@@ -253,6 +253,36 @@ async def test_a_columns_epoch_unit_is_kept_while_its_type_is(editor):
     assert (after["data_type"], after["epoch_unit"]) == ("varchar", None)
 
 
+async def test_a_measured_size_is_declared_only_when_the_save_says_so(editor):
+    """REQ-826, A MEASURED SIZE CAN BE DECLARED: saving the column unchanged does not declare it."""
+    from provisa.api.mcp.table_edit import read_table
+
+    async def _measured() -> str | None:
+        table = await read_table(editor.ids["orders"])
+        return next(c.measured_type for c in table.columns if c.column_name == "id")
+
+    def _id(**stated: Any) -> list[dict[str, Any]]:
+        return [{**COLUMNS[0], "dataType": "numeric(38,2)", **stated}, *COLUMNS[1:]]
+
+    await _store(editor, {}, {"data_type": "numeric(38,2)", "native_type": "numeric"})
+    assert await _measured() == "numeric(38,2)"
+    await _saved(editor, columns=_id())
+    assert await _measured() == "numeric(38,2)"
+    await _saved(editor, columns=_id(declareSize=True))
+    assert await _measured() is None
+    assert (await _column(editor))["data_type"] == "numeric(38,2)"
+    await _saved(editor, columns=_id())
+    assert await _measured() is None
+
+
+async def test_declaring_a_size_the_type_does_not_give_is_refused_by_name(editor):
+    result = await _save(
+        editor, columns=[{**COLUMNS[0], "dataType": "numeric", "declareSize": True}, *COLUMNS[1:]]
+    )
+    assert (result["success"], result["code"]) == (False, "schema.declared_size_missing")
+    assert result["params"] == {"column": "id"}
+
+
 async def test_values_given_as_null_are_cleared(editor):
     await _store(
         editor,

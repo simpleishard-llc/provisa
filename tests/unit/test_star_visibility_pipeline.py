@@ -72,7 +72,7 @@ async def _compiled(monkeypatch, sql: str, *, tables: list[dict]) -> str:
     state = _fake_pipeline_state(tables=tables)
     monkeypatch.setattr(app_mod, "state", state, raising=False)
     governed = await _pipeline._govern_compiled(
-        entry_statement(sql), "analyst", state, {}, sdl_joins=True
+        entry_statement(sql), "analyst", state, state.surfaces["analyst"], {}, sdl_joins=True
     )
     return governed.governed_sql
 

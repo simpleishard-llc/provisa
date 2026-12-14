@@ -9,6 +9,7 @@
     "sourceTableLabel": "Brontabel",
     "sourceColumnLabel": "Bronkolom",
     "selectPlaceholder": "Selecteren...",
+    "keySizeLabel": "Grootte van {{column}}",
     "targetTypeLabel": "Doeltype",
     "targetTypeTable": "Tabel",
     "targetTypeFunction": "Functie (berekend)",

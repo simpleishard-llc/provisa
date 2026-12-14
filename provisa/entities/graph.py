@@ -31,7 +31,9 @@ row's hub row is the end (REQ-2281 amended 2026-12-02: rows are located by their
 there is no surrogate role); where it references a name or identifier grounding the value matches
 as one. The referencing column needs no grounding. An edge
 scores the product of its ends' link scores. An excluded edge, and every edge of an excluded hub
-row, is never written. A hierarchical type refuses a cycle by name (:func:`find_cycle`).
+row, is never written. A junction-backed relationship (REQ-2281 rule 4) states one edge per row of
+its junction table (:class:`JunctionEnd`): both ends are referenced values, the row's identity is
+its key, and parallel edges between two hub rows are kept. A hierarchical type refuses a cycle by name (:func:`find_cycle`).
 
 MENTIONS (rule 13). A document is an entity like any other, grounded on the table that holds it. A
 mention the text scanner found in a document's text is an edge of the reserved type
@@ -222,13 +224,26 @@ class EdgeEnd:
 
 
 @dataclass(frozen=True)
+class JunctionEnd:
+    """REQ-2281 rule 4: the first end of a junction table's rows (JUNCTION ENDS COME FROM THE
+    RELATIONSHIP): the column referring to it, the end it refers to, and the junction's key
+    columns, which tell its rows -- each one edge -- apart."""
+
+    fk_column: str
+    end: EdgeEnd
+    key_columns: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class EdgeSource:
     """A declaration as an edge build reads it (REQ-2281, amended 2026-12-01): its id, the
     registered relationship's source table (domain, registered name, the table node the serving
     engine reads it by: ``EngineRuntime.read_table``, REQ-913), its foreign key column, the end the
     key references, its typings, and the source table's key columns (what locates the row:
     ``sql_tree.row_key_expr``, REQ-2281 amended 2026-12-02).
-    Each source row is the edge's row end; the referenced row is the other."""
+    Each source row is the edge's row end; the referenced row is the other. Where ``junction`` is
+    set the source table is a junction: each of its rows is an edge, from the row
+    ``junction`` refers to."""
 
     id: int | str
     domain_id: str
@@ -241,6 +256,7 @@ class EdgeSource:
     kind_column: str | None = None
     valid_from_column: str | None = None
     valid_to_column: str | None = None
+    junction: JunctionEnd | None = None
 
     @property
     def source_ref(self) -> str:
@@ -248,8 +264,14 @@ class EdgeSource:
 
     @property
     def stated_columns(self) -> tuple[str, ...]:
-        """The columns its ``source_row`` joins, in order: the foreign key and the kind."""
-        return (self.fk_column,) if self.kind_column is None else (self.fk_column, self.kind_column)
+        """The columns its ``source_row`` joins, in order: the foreign key and the kind; a
+        junction's two referring columns, its kind and its key."""
+        stated = (
+            (self.fk_column,) if self.kind_column is None else (self.fk_column, self.kind_column)
+        )
+        if self.junction is None:
+            return stated
+        return tuple(dict.fromkeys([self.junction.fk_column, *stated, *self.junction.key_columns]))
 
     @property
     def row_entity(self) -> str:
@@ -287,7 +309,8 @@ class EdgeExclusion:
 
 
 #: The columns of each domain's edge observation table: each declared source row, keyed as its
-#: entity keys it, with the normalized value its foreign key holds, its kind and validity.
+#: entity keys it (a junction row: the value locating its first end, as ``end_value`` does its
+#: other), with the normalized value its foreign key holds, its kind and validity.
 EDGE_OBS_COLUMNS: tuple[tuple[str, str], ...] = (
     ("source_ref", "TEXT"),
     ("source_table", "TEXT"),
@@ -307,17 +330,16 @@ def _dated(column: str | None) -> exp.Expr:
     return null_of("TIMESTAMP") if column is None else cast(quoted_col(column), "TIMESTAMP")
 
 
-def _end_value(source: EdgeSource, entities: Mapping[str, Entity]) -> exp.Expr:
-    """The value the foreign key ``fk`` (as text) resolves its end by: the referenced row's key
-    (:data:`KEY_END`), else the value normalized as the referenced column's role compares it."""
-    end = source.end
-    target = entities[source.end_entity]
+def _end_value(end: EdgeEnd, target: Entity, fk: str) -> exp.Expr:
+    """The value the foreign key ``fk`` (as text) resolves its end of entity ``target`` by: the
+    referenced row's key (:data:`KEY_END`), else the value normalized as the referenced column's
+    role compares it."""
     if end.role == KEY_END:
         return exp.Case(
-            ifs=[exp.If(this=exp.Is(this=col("fk"), expression=exp.Null()), true=exp.Null())],
-            default=row_key_expr(target.name, end.table_name, ["fk"]),
+            ifs=[exp.If(this=exp.Is(this=col(fk), expression=exp.Null()), true=exp.Null())],
+            default=row_key_expr(target.name, end.table_name, [fk]),
         )
-    return value_expr(target, end.role, end.key_space, end.column_rules, col("fk"))
+    return value_expr(target, end.role, end.key_space, end.column_rules, col(fk))
 
 
 def _source_observations(source: EdgeSource, entities: Mapping[str, Entity]) -> exp.Select:
@@ -326,11 +348,26 @@ def _source_observations(source: EdgeSource, entities: Mapping[str, Entity]) -> 
         if source.kind_column is None
         else cast(quoted_col(source.kind_column), "TEXT")
     )
+    junction = source.junction
+    # REQ-2281 rule 4: a junction row is no row of an entity; its first end is resolved as its
+    # other is, by the value its column refers to.
+    first = (
+        aliased(row_key_expr(source.row_entity, source.table_name, source.row_columns), "row_key")
+        if junction is None
+        else aliased(cast(quoted_col(junction.fk_column), "TEXT"), "near_fk")
+    )
+    row_key = (
+        col("row_key")
+        if junction is None
+        else aliased(_end_value(junction.end, entities[source.row_entity], "near_fk"), "row_key")
+    )
+    resolves: exp.Expr = exp.Is(this=col("end_value"), expression=exp.Null(), negate=True)
+    if junction is not None:
+        both = [exp.Is(this=col("row_key"), expression=exp.Null(), negate=True), resolves]
+        resolves = and_all(both)
     read = select(
         [
-            aliased(
-                row_key_expr(source.row_entity, source.table_name, source.row_columns), "row_key"
-            ),
+            first,
             aliased(cast(quoted_col(source.fk_column), "TEXT"), "fk"),
             aliased(kind, "kind"),
             aliased(row_expr(source.stated_columns), "source_row"),
@@ -341,8 +378,8 @@ def _source_observations(source: EdgeSource, entities: Mapping[str, Entity]) -> 
     )
     resolved = select(
         [
-            col("row_key"),
-            aliased(_end_value(source, entities), "end_value"),
+            row_key,
+            aliased(_end_value(source.end, entities[source.end_entity], "fk"), "end_value"),
             *(col(c) for c in _CARRIED),
         ],
         derived(read, "e0"),
@@ -356,7 +393,7 @@ def _source_observations(source: EdgeSource, entities: Mapping[str, Entity]) -> 
             *(col(c) for c in _CARRIED),
         ],
         derived(resolved, "e1"),
-        where=exp.Is(this=col("end_value"), expression=exp.Null(), negate=True),
+        where=resolves,
         distinct=True,
     )
 
@@ -496,6 +533,25 @@ def _links(entity: str, link_tables: Iterable[exp.Table]) -> exp.Query:
     )
 
 
+def _located(end: EdgeEnd, links: str, value: str) -> exp.Expr:
+    """The links ``links`` of the row a foreign key's value ``value`` (an observation's) refers to:
+    by the row's key, or through the referenced column's role in its kind."""
+    if end.role == KEY_END:
+        return eq(col("row_key", links), col(value, "e"))
+    space = (
+        exp.Is(this=col("key_space", links), expression=exp.Null())
+        if end.key_space is None
+        else eq(col("key_space", links), lit(end.key_space))
+    )
+    return and_all(
+        [
+            eq(col("role", links), lit(end.role)),
+            space,
+            eq(col("norm_value", links), col(value, "e")),
+        ]
+    )
+
+
 def _typing_edges(
     source: EdgeSource,
     typing: Typing,
@@ -505,23 +561,16 @@ def _typing_edges(
     """The edges ``source`` states under ``typing``: each source row's hub row (through its
     entity's links of the row) to the hub row of the value its foreign key holds (the row it
     locates by its key, or through the referenced column's role in its kind), the other way round
-    where ``typing`` is inverted. An edge scores the product of the two ends' link scores."""
-    end = source.end
-    if end.role == KEY_END:
-        end_on: exp.Expr = eq(col("row_key", "t"), col("end_value", "e"))
-    else:
-        space = (
-            exp.Is(this=col("key_space", "t"), expression=exp.Null())
-            if end.key_space is None
-            else eq(col("key_space", "t"), lit(end.key_space))
-        )
-        end_on = and_all(
-            [
-                eq(col("role", "t"), lit(end.role)),
-                space,
-                eq(col("norm_value", "t"), col("end_value", "e")),
-            ]
-        )
+    where ``typing`` is inverted. An edge scores the product of the two ends' link scores. A
+    junction's first end is located as its other is, and each of its rows is one edge between two
+    hub rows however many links resolve them (REQ-2281 rule 4), scored by the best."""
+    junction = source.junction
+    end_on = _located(source.end, "t", "end_value")
+    near_on = (
+        eq(col("row_key", "f"), col("row_key", "e"))
+        if junction is None
+        else _located(junction.end, "f", "row_key")
+    )
     row_hub, end_hub = col("hub_key", "f"), col("hub_key", "t")
     from_key, to_key = (end_hub, row_hub) if typing.inverted else (row_hub, end_hub)
     where: exp.Expr = eq(col("source_ref", "e"), lit(source.source_ref))
@@ -529,8 +578,13 @@ def _typing_edges(
         where = and_all([where, in_list(col("kind", "e"), typing.kinds)])
     observations = obs_table.copy()
     observations.set("alias", exp.TableAlias(this=exp.to_identifier("e")))
-    score = exp.Mul(this=col("score", "f"), expression=col("score", "t"))
-    return select(
+    score: exp.Expr = exp.Mul(this=col("score", "f"), expression=col("score", "t"))
+    if junction is not None:
+        score = func("max", score)
+    stated = [
+        col(c, "e") for c in ("source_table", "source_ref", "source_row", "valid_from", "valid_to")
+    ]
+    edges = select(
         [
             aliased(from_key, "from_key"),
             aliased(lit(typing.type.name), "type"),
@@ -538,22 +592,23 @@ def _typing_edges(
             aliased(cast(score, "DOUBLE PRECISION"), "score"),
             aliased(lit("declared"), "origin"),
             aliased(lit(source.domain_id), "source_domain"),
-            *(
-                col(c, "e")
-                for c in ("source_table", "source_ref", "source_row", "valid_from", "valid_to")
-            ),
+            *stated,
         ],
         observations,
         joins=[
             (
                 derived(_links(source.row_entity, link_tables[source.row_entity]), "f"),
-                eq(col("row_key", "f"), col("row_key", "e")),
+                near_on,
             ),
             (derived(_links(source.end_entity, link_tables[source.end_entity]), "t"), end_on),
         ],
         where=where,
-        distinct=True,
+        distinct=junction is None,
     )
+    if junction is not None:
+        keys = [from_key, to_key, *stated]
+        edges.set("group", exp.Group(expressions=[k.copy() for k in keys]))
+    return edges
 
 
 def declared_edges_delete(table: exp.Table, type_name: str | None = None) -> exp.Delete:

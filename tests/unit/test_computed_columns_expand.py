@@ -43,6 +43,7 @@ from provisa.transpiler.computed_pushdown import computed_reads, inexact
 from provisa.transpiler.router import Route, decide_route
 from provisa.transpiler.transpile import transpile_to_duckdb
 from tests.sql_text import lower_to_catalog_physical
+from tests.helpers import stand_in_plan
 
 ROLE = {"id": "customer", "capabilities": ["query_development"], "domain_access": ["*"]}
 FULL_NAME = {"name": "full_name", "expression": "first_name || ' ' || last_name"}
@@ -338,7 +339,7 @@ def _state(dialect: str):
 
 def test_explain_labels_a_computed_column_read_on_its_source_pushed():
     statement, tree = _governed("SELECT id FROM shop.people WHERE full_name = 'Ada Lovelace'")
-    plan = SimpleNamespace(
+    plan = stand_in_plan(
         route=Route.DIRECT, sql=statement, governed_tree=tree, source_id="pg", dialect="postgres"
     )
     (placement,) = computed_placements(plan, _state("postgres"))
@@ -351,7 +352,7 @@ def test_explain_labels_a_computed_column_read_on_its_source_pushed():
 def test_explain_labels_a_computed_column_the_engine_computes_and_why():
     statement, tree = _governed("SELECT shouted FROM shop.people")
     physical = lower_to_catalog_physical(statement, _model()[0])
-    plan = SimpleNamespace(
+    plan = stand_in_plan(
         route=Route.ENGINE,
         physical_sql=physical,
         physical_tree=sqlglot.parse_one(physical, read="postgres"),
@@ -369,7 +370,7 @@ def test_explain_labels_a_computed_column_the_engine_computes_and_why():
 def test_explain_names_the_form_a_source_lacks_for_an_engine_computed_column():
     statement, _tree = _governed("SELECT given FROM shop.people")
     physical = lower_to_catalog_physical(statement, _model()[0])
-    plan = SimpleNamespace(
+    plan = stand_in_plan(
         route=Route.ENGINE,
         physical_sql=physical,
         physical_tree=sqlglot.parse_one(physical, read="postgres"),

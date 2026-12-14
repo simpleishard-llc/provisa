@@ -192,7 +192,7 @@ def _views(server) -> dict[str, tuple[str, int | None]]:
     resp = _post(server, "/admin/graphql", {"query": "{ mvList { id status rowCount } }"})
     assert resp.status_code == 200, resp.text
     return {
-        m["id"].removeprefix("view-view_"): (m["status"], m["rowCount"])
+        m["id"].removeprefix("view-views.view_"): (m["status"], m["rowCount"])
         for m in resp.json()["data"]["mvList"]
     }
 
@@ -356,7 +356,9 @@ def _close_build(server) -> dict:
     query = "{ mvList { id status lastRefreshAt lastError } }"
     resp = _post(server, "/admin/graphql", {"query": query})
     assert resp.status_code == 200, resp.text
-    [close] = [m for m in resp.json()["data"]["mvList"] if m["id"] == "view-view_close_by_category"]
+    [close] = [
+        m for m in resp.json()["data"]["mvList"] if m["id"] == "view-views.view_close_by_category"
+    ]
     return close
 
 

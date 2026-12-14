@@ -24,8 +24,7 @@ pipeline as that tree (``CompiledQuery.statement_tree``); ``CompiledQuery.sql`` 
 from __future__ import annotations
 
 import dataclasses
-
-
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Protocol
 
@@ -35,7 +34,7 @@ from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import stage as _stage
 
 if TYPE_CHECKING:
-    from provisa.cache.values_cte import HotRows
+    from provisa.cache.values_cte import HotEntry
 
     pass
 
@@ -51,6 +50,7 @@ from provisa.compiler.params import ParamCollector, value_as_given, whole_number
 from provisa.core.source_type_descriptor import types_with
 
 from provisa.compiler.sql_types import (
+    BuiltJson,
     ColumnRef,
     CompilationContext,
     CompiledQuery,
@@ -66,13 +66,12 @@ from provisa.compiler.sql_where import (
     _order_items,
     junction_hop,
     where_names_relationship,
+    _as_list,
     native_arg_conditions,
     native_args,
     _VIRTUAL_COLS,
     _extract_value,
     _has_joins,
-    _below_takes_lateral_args,
-    _grouped_read_refuses,
     _has_lateral_force_args,
     _joins_row_level_to_one,
 )
@@ -90,6 +89,7 @@ from provisa.compiler.sql_selection import (
     identify_rows,
     join_sides,
     joined_order,
+    json_decimals,
     left_join,
     param,
     relation,
@@ -99,6 +99,9 @@ from provisa.compiler.sql_selection import (
     subquery,
     table_node,
     distinct_on,
+    distinct_order,
+    numbered_distinct,
+    table_key,
 )
 
 _tracer = _get_tracer(__name__)
@@ -131,21 +134,17 @@ def _rows_repeat_a_root(columns: list[ColumnRef]) -> bool:  # REQ-2399
 
 
 def _distinct_rows(
-    read: exp.Select, columns: list[exp.Expr], table: TableMeta, alias: str
+    read: exp.Select, distinct: list[exp.Expr], order: list[exp.Ordered], table: TableMeta
 ) -> exp.Select:
-    """``read``'s rows, one per value of ``columns``. A source that answers DISTINCT ON does (its
+    """``read``'s rows, one per value of ``distinct``: the first of each in ``order`` (a
+    ``distinct_order``), and those in ``order`` too. A source that answers DISTINCT ON does (its
     type's ``distinct_on``, REQ-2251); for any other (the engine, Iceberg, etc.) the rows are
-    numbered by ROW_NUMBER() within those values and each first one kept, read as ``alias``."""
+    numbered (``numbered_distinct``)."""
     if not table.source_type or table.source_type in types_with("distinct_on"):
-        read.set("distinct", distinct_on(columns))
+        read.set("distinct", distinct_on(distinct))
+        read.set("order", exp.Order(expressions=[o.copy() for o in order]))
         return read
-    number = exp.Window(this=exp.RowNumber(), partition_by=columns, over="OVER")
-    inner = select([exp.Star(), exp.alias_(number, "__rn")], subquery(read, "__distinct_inner"))
-    return select(
-        [exp.Star()],
-        subquery(inner, alias),
-        where=exp.EQ(this=exp.column("__rn"), expression=exp.Literal.number(1)),
-    )
+    return numbered_distinct(read, distinct, order)
 
 
 def _then_by_root_key(order: list[exp.Ordered], root_key: list[exp.Expr]) -> list[exp.Ordered]:
@@ -182,6 +181,13 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             _extract_value(arg.value, variables, value_as_given), ctx, table.type_name
         )
         for arg in field_node.arguments or ()
+    )
+    # REQ-213: PostgreSQL reads a bare name of a DISTINCT ON or its ORDER BY as a column of the
+    # answer before one of the table, so beside a renamed field the table's are read under an alias.
+    use_aliases = use_aliases or (
+        field_node.selection_set is not None
+        and any(arg.name.value == "distinct_on" for arg in field_node.arguments or ())
+        and any(isinstance(s, FieldNode) and s.alias for s in field_node.selection_set.selections)
     )
     root_alias: str | None = "t0" if use_aliases else None
     alias_counter = 1
@@ -253,18 +259,9 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                 else exp.EQ(this=tgt_expr.copy(), expression=src_expr.copy())
             )
             lateral: exp.Join | None = None
-            _below = _below_takes_lateral_args(sel, ctx, join_meta.target.type_name)
-            _use_agg = (
-                not flat
-                and not _grouped_read_refuses(sel)
-                and not _below
-                and not _joins_row_level_to_one(sel, join_meta, ctx)
-            )
+            _use_agg = not flat and not _joins_row_level_to_one(sel, join_meta, ctx)
             if (
-                join_meta.default_limit is not None
-                or _has_lateral_force_args(sel)
-                # A to-many field whose descendants are joined is joined as they are.
-                or (_below and join_meta.cardinality == "one-to-many")
+                join_meta.default_limit is not None or _has_lateral_force_args(sel)
             ) and not _use_agg:
                 # A lateral join repeats each root row once per joined row, so the root's own
                 # WHERE, ORDER BY and LIMIT are applied to the root rows before it.
@@ -284,6 +281,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     ctx.array_columns,
                     ctx.postgraphile_tables,
                     ctx.where_values,
+                    ctx.virtual_columns,
                 )
                 join_clauses.append(lateral)
                 if sel.selection_set:
@@ -320,7 +318,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     has_lateral_ops_joins |= _child_lateral
             elif _use_agg and sel.selection_set:
                 _rel_key = sel.alias.value if sel.alias else sel_name
-                _json_text: set[str] = set()
+                _built = BuiltJson()
                 json_expr, read_join, alias_counter = grouped_read(
                     sel,
                     join_meta,
@@ -333,7 +331,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     alias_counter,
                     sources,
                     variables,
-                    json_text=_json_text,
+                    built=_built,
                     collector=collector,
                 )
                 join_clauses.append(read_join)
@@ -346,8 +344,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                         nested_in=None,
                         cardinality=join_meta.cardinality,
                         is_agg=True,
-                        json=True,
-                        json_text=frozenset(_json_text),
+                        **_built.stated(),
                     )
                 )
             else:
@@ -436,6 +433,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     field_name=gql_field_name,
                     nested_in=None,
                     json=(table.table_id, phys_name.lower()) in ctx.json_columns,
+                    json_decimals=json_decimals(ctx, table.table_id, phys_name),
                     integer=(table.table_id, phys_name.lower()) in ctx.integer_columns,
                     number=(table.table_id, phys_name.lower()) in ctx.number_columns,
                     data_type=registered_type(ctx, table.table_id, phys_name),
@@ -470,7 +468,12 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
     # Native filter args (any arg not handled by SQL compilation): each a _nf_-prefixed condition
     # of the root's WHERE, so the SQL/CQL preview shows the filter. nf_extractor strips them before
     # the engine runs the statement; endpoint.py uses api_args for the REST call.
-    api_args = native_args(args, _STANDARD_ARGS, ctx.parameter_names.get(table.table_id, {}))
+    api_args = native_args(
+        args,
+        _STANDARD_ARGS,
+        ctx.parameter_names.get(table.table_id, {}),
+        ctx.native_filter_columns.get(table.table_id, {}),
+    )
 
     # WHERE
     where_parts: list[exp.Expr] = []
@@ -512,6 +515,8 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             for c in distinct_cols
         ]
 
+        order = distinct_order(distinct, order, table_key(ctx, table.table_id, root_alias))
+
     # REQ-2405: the joined rows of an answer built of nested objects are grouped back to the rows
     # they came from by those rows' numbers, never by their values.
     numbered = row_ids and not flat and bool(joined_fields)
@@ -530,10 +535,8 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             base_limit = _get_default_row_limit()
         base = select([exp.Star()], from_node, where=where)
         if distinct:
-            base = _distinct_rows(
-                base, [d.copy() for d in distinct], table, root_alias or "__distinct_dedup"
-            )
-        if order:
+            base = _distinct_rows(base, distinct, order, table)
+        elif order:
             base.set("order", exp.Order(expressions=[o.copy() for o in order]))
         if base_limit is not None:
             base.set("limit", exp.Limit(expression=exp.Literal.number(base_limit)))
@@ -576,9 +579,6 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
 
     statement = select(select_parts, from_node, joins=join_clauses)
 
-    if distinct and not reads_base:
-        statement = _distinct_rows(statement, distinct, table, "__distinct_dedup")
-
     # The root rows' order holds over the expanded rows too.
     if where is not None:
         held = statement.args.get("where")
@@ -590,16 +590,12 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
         if not root_key:
             # REQ-2399: a root selecting no scalar column beside its join is keyed by its
             # primary key, selected or not, so every such read has a root key.
-            root_key = [
-                col(ctx.physical_to_sql.get((table.table_id, pk), pk), root_alias)
-                for pk in ctx.pk_columns[table.table_id]
-            ]
+            root_key = table_key(ctx, table.table_id, root_alias)
         order = _then_by_root_key(order, root_key)
-    elif distinct and reads_base:
-        # The rows are the answer, each root one of the distinct values.
-        order = _then_by_root_key(order, distinct)
     order += nested_order
-    if order:
+    if distinct and not reads_base:
+        statement = _distinct_rows(statement, distinct, order, table)
+    elif order:
         statement.set("order", exp.Order(expressions=order))
 
     # LIMIT / OFFSET: over joined rows they chose the root rows in the subquery above.
@@ -636,7 +632,7 @@ class HotTableSource(Protocol):  # REQ-1678
     """What the hot-join rewrite needs from the cache: the manager satisfies it structurally, so
     the compiler never imports the cache manager (which pulls the file-source and DuckDB stack)."""
 
-    def entries_for(self, table_ids: Iterable[int]) -> "Mapping[str, HotRows]": ...
+    def entries_for(self, table_ids: Iterable[int]) -> "Mapping[int, HotEntry]": ...
 
 
 def rewrite_hot_joins(  # REQ-230, REQ-232
@@ -647,23 +643,25 @@ def rewrite_hot_joins(  # REQ-230, REQ-232
     When the query reads a hot-cached table, replace the table reference with a CTE containing
     the cached rows as VALUES. This works cross-source since the data travels as constants in the
     query. The hot tables are those among the tables the query reads (``compiled.table_ids``),
-    each under the name the SQL carries for it.
+    each under the name the SQL carries for it. A name the query reads two tables by is left as
+    it is: an entry does not say which of the two its rows are.
 
     REQ-913: structural, AST-only, on the compiler's statement tree: the set of hot tables is
     read from it and the rewrite (``with_values_ctes``) renames each table node and attaches its
     CTE on a copy of it.
     """
     from provisa.cache.values_cte import with_values_ctes
+    from provisa.compiler.cte_utils import read_tables
 
     tree = compiled.statement_tree
     if tree is None:
         raise ValueError("rewrite_hot_joins rewrites a statement as the compiler built it")
-    hot = hot_manager.entries_for(compiled.table_ids)
-    hot_names: list[str] = []
-    for tbl in tree.find_all(exp.Table):
-        if tbl.name in hot and tbl.name not in hot_names:
-            hot_names.append(tbl.name)
-    entries = {name: hot[name] for name in hot_names if hot[name].column_names}
+    held = list(hot_manager.entries_for(compiled.table_ids).values())
+    named = Counter(entry.table_name for entry in held)
+    # read_tables keys a table by its name only when the query reads no other of that name.
+    read = read_tables(tree)
+    hot = {e.table_name: e for e in held if named[e.table_name] == 1 and e.column_names}
+    entries = {key: hot[key] for key in read if key in hot}
     if not entries:
         return compiled
     rewritten = with_values_ctes(tree.copy(), entries)
@@ -726,6 +724,7 @@ def _compile_connection_field(  # REQ-218
                 sel_name,
                 None,
                 json=(table.table_id, phys_name.lower()) in ctx.json_columns,
+                json_decimals=json_decimals(ctx, table.table_id, phys_name),
                 integer=(table.table_id, phys_name.lower()) in ctx.integer_columns,
                 number=(table.table_id, phys_name.lower()) in ctx.number_columns,
                 data_type=registered_type(ctx, table.table_id, phys_name),
@@ -868,7 +867,7 @@ def _similarity_expr(
     column = str(spec["column"])
     physical = ctx.exposed_to_physical.get((table.table_id, column), column)
     sql_name = ctx.physical_to_sql.get((table.table_id, physical), physical)
-    query = param(collector, text if text is not None else list(vector))  # pyright: ignore[reportArgumentType]
+    query = param(collector, text if text is not None else _as_list(vector))
     return exp.Anonymous(this="cosine_similarity", expressions=[col(sql_name, root_alias), query])
 
 
@@ -971,4 +970,12 @@ def compile_query(  # REQ-007, REQ-009, REQ-010, REQ-011, REQ-262, REQ-263, REQ-
                     span.set_attribute("db.statement", compiled.sql[:1000])
                 results.append(compiled)
 
-    return results
+    if not ctx.exact_decimals:
+        return results
+    return [_with_exact_decimals(compiled) for compiled in results]  # REQ-2171
+
+
+def _with_exact_decimals(compiled: CompiledQuery) -> CompiledQuery:
+    """``compiled`` with each column's decimal written as the string of its exact digits."""
+    columns = [dataclasses.replace(c, exact_decimals=True) for c in compiled.columns]
+    return dataclasses.replace(compiled, columns=columns)

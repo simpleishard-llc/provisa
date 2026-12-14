@@ -2,28 +2,26 @@
  {
   "columns": [
    "customer_id",
-   "viewCustomerAsKnowns__asOf",
-   "viewCustomerAsKnowns__ordersSource",
-   "viewCustomerAsKnowns__ordersLoadDate",
-   "viewCustomerAsKnowns__ordersAddress",
-   "viewCustomerAsKnowns__crmSource",
-   "viewCustomerAsKnowns__crmLoadDate",
-   "viewCustomerAsKnowns__crmAddress"
+   "viewCustomerAsKnowns"
   ],
   "engine": "duckdb",
-  "ordered": true,
+  "ordered": false,
   "origin": "demo:datavault/1-what-was-known.graphql",
   "root_field": "v__viewHubCustomer",
   "rows": [
    [
     "ALFKI",
-    "1996-07-01 09:00:00",
-    "orders",
-    "1996-07-01 09:00:00",
-    "Obere Str. 57",
-    "crm",
-    "1996-07-01 09:00:00",
-    "Obere Str. 57"
+    [
+     {
+      "asOf": "1996-07-01T09:00:00",
+      "crmAddress": "Obere Str. 57",
+      "crmLoadDate": "1996-07-01T09:00:00",
+      "crmSource": "crm",
+      "ordersAddress": "Obere Str. 57",
+      "ordersLoadDate": "1996-07-01T09:00:00",
+      "ordersSource": "orders"
+     }
+    ]
    ]
   ]
  },

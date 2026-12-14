@@ -201,7 +201,7 @@ async def neo4j_query_v2(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-35
     serializable_rows = [to_serializable(r) for r in assembled]
 
     # REQ-1961 (amended 2026-11-24): the app's JSON response, which writes a decimal a node or
-    # relationship property holds as the string of its exact digits; the standard library's
+    # relationship property holds as its exact digits (REQ-2171); the standard library's
     # refuses a Decimal.
     return AppJSONResponse(
         {

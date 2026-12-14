@@ -146,7 +146,7 @@ def _views(server) -> dict[str, tuple[str, int | None]]:
     resp = _post(server, "/admin/graphql", {"query": "{ mvList { id status rowCount } }"})
     assert resp.status_code == 200, resp.text
     return {
-        m["id"].removeprefix("view-view_"): (m["status"], m["rowCount"])
+        m["id"].removeprefix("view-views.view_"): (m["status"], m["rowCount"])
         for m in resp.json()["data"]["mvList"]
     }
 

@@ -54,6 +54,7 @@ def _build_column_models(columns: list) -> list:
             alias=c.alias,
             description=c.description,
             data_type=getattr(c, "data_type", None),
+            declare_size=c.declare_size,  # REQ-826
             subtype=getattr(c, "subtype", None),  # REQ-2171
             path=getattr(c, "path", None),
             native_filter_type=c.native_filter_type,
@@ -523,6 +524,7 @@ async def _build_columns_for_input(pool, input) -> "tuple[list, MutationResult |
     """
     from provisa.api.admin._left_out import register_left_out
     from provisa.api.admin.types import MutationResult
+    from provisa.core.numeric_type import DeclaredSizeMissing, require_size_given
 
     # An update has given each setting it leaves out the stored one by here (keep_left_out); what
     # is still left out is a registration's.
@@ -543,6 +545,16 @@ async def _build_columns_for_input(pool, input) -> "tuple[list, MutationResult |
                     "scopes": ", ".join(COLUMN_SCOPES),
                 },
             )
+        if _column.declare_size:  # REQ-826
+            try:
+                require_size_given(_column.name, _column.data_type)
+            except DeclaredSizeMissing as missing:
+                return [], MutationResult(
+                    success=False,
+                    message=str(missing),
+                    code="schema.declared_size_missing",
+                    params={"column": missing.column},
+                )
     columns = _build_column_models(input.columns)
     if input.view_sql and input.business_key:
         # REQ-2064: a bitemporal view answers each version's times beside its own columns.

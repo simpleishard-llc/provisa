@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from provisa.compiler.rls import rule_text
+from provisa.core.domain_policy import without_key_marks
 
 
 log = logging.getLogger(__name__)
@@ -106,7 +107,7 @@ def _parse_directives(query: str) -> tuple[Any, str]:
 
 
 async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ-262, REQ-263
-    compiled, ctx, role_id: str, fresh_mvs, state
+    compiled, surface, role_id: str, fresh_mvs, state
 ) -> tuple[Any, bool]:
     """Govern, then the MV rewrite and Kafka filters. Returns (compiled, mv_applied).
 
@@ -121,10 +122,11 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
 
     # REQ-913: the compiler's own tree, never a parse of its text (sql_gen.compiled_statement).
     # Governed with no bound values: the SQL shown is the statement's, its values beside it.
+    ctx = surface.context
     session_vars = current_session_vars.get()
     governed = await _compiled_for_session(
         await _govern_compiled(
-            compiled.entry_statement([]), role_id, state, session_vars, sdl_joins=True
+            compiled.entry_statement([]), role_id, state, surface, session_vars, sdl_joins=True
         ),
         session_vars,
     )
@@ -157,19 +159,22 @@ def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
     """Return (decision, engine_sql, direct_sql, route_str)."""
     from provisa.fakes.read_sql import reads_fakes
     from provisa.transpiler.router import Route, decide_route
+    from provisa.core import source_indexes
+    from provisa.transpiler.nested_reads import mark_indexes, mark_values
     from provisa.transpiler.transpile import transpile
     from provisa.federation.typed_transpile import direct_engine_kind
 
     has_json_extract = "->>" in compiled.sql
+    # REQ-913: client-statement -- the GraphQL compiler hands its statement as text
+    # (CompiledQuery.sql), read once here for the route's gates and the source's form.
+    tree = sqlglot.parse_one(compiled.sql, read="postgres")
     decision = decide_route(
         sources=compiled.sources,
         source_types=state.source_types,
         source_dialects=state.source_dialects,
         steward_hint=steward_hint,
         statement=compiled.sql,
-        # REQ-913: client-statement -- the GraphQL compiler hands its statement as text
-        # (CompiledQuery.sql), read once here for the route's gates.
-        tree=sqlglot.parse_one(compiled.sql, read="postgres"),
+        tree=tree,
         has_json_extract=has_json_extract,
         source_dsns=getattr(state, "source_dsns", None),
         operator_floor=operator_floor,
@@ -183,10 +188,18 @@ def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
     )
     direct_sql = (
         transpile(
-            compiled.sql,
+            # REQ-2404: each nested read is stated by the indexes its table has at the source.
+            mark_values(
+                mark_indexes(tree, source_indexes.of_source(state, decision.source_id)),
+                source_indexes.values_of(state, decision.source_id),
+            ),
             decision.dialect,
             generated=True,
-            engine_kind=direct_engine_kind(decision.dialect),  # REQ-2236
+            engine_kind=direct_engine_kind(  # REQ-2236
+                decision.dialect, state.source_types.get(decision.source_id)
+            ),
+            # As the source is sent it (pgwire._pipeline).
+            json_build_object=decision.dialect == "postgres",
         )
         if decision.route == Route.DIRECT and decision.dialect
         else None
@@ -312,6 +325,36 @@ async def compile_query(  # REQ-001, REQ-002, REQ-007, REQ-009, REQ-038, REQ-039
 ) -> list[dict[str, Any]]:
     """Compile a GraphQL query → SQL. Returns list of compile result dicts."""
     from provisa.api.app import state
+    from provisa.api.governed_model import governed_on
+
+    surface = role_surface(state, role_id)  # one snapshot: the parts are of one build
+    if surface is None:
+        raise ValueError(f"No schema for role {role_id!r}")
+    with governed_on(state, surface, role_id):
+        return await _compile_on_surface(
+            state,
+            surface,
+            role_id,
+            query,
+            variables,
+            flat_sql=flat_sql,
+            flat_cypher=flat_cypher,
+            node_only_cypher=node_only_cypher,
+        )
+
+
+async def _compile_on_surface(
+    state: Any,
+    surface: Any,
+    role_id: str,
+    query: str,
+    variables: dict | None,
+    *,
+    flat_sql: bool,
+    flat_cypher: bool,
+    node_only_cypher: bool,
+) -> list[dict[str, Any]]:
+    """:func:`compile_query` on ``surface``, the model it was built for being the one read."""
     from provisa.compiler.params import render_with_params, with_params
     from provisa.compiler.parser import (
         GraphQLValidationError,
@@ -322,10 +365,6 @@ async def compile_query(  # REQ-001, REQ-002, REQ-007, REQ-009, REQ-038, REQ-039
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.security.rights import has_capability, Capability
     from graphql import GraphQLSyntaxError
-
-    surface = role_surface(state, role_id)  # one snapshot: the parts are of one build
-    if surface is None:
-        raise ValueError(f"No schema for role {role_id!r}")
 
     schema = surface.schema
     ctx = surface.context
@@ -355,7 +394,7 @@ async def compile_query(  # REQ-001, REQ-002, REQ-007, REQ-009, REQ-038, REQ-039
     for root_index, _compiled_orig in enumerate(compiled_queries):
         pre_mv_sources = set(_compiled_orig.sources)
         compiled, mv_applied = await _apply_pipeline_transforms(
-            _compiled_orig, ctx, role_id, fresh_mvs, state
+            _compiled_orig, surface, role_id, fresh_mvs, state
         )
 
         sampling = not has_capability(role, Capability.FULL_RESULTS) if role else True
@@ -400,13 +439,14 @@ async def compile_query(  # REQ-001, REQ-002, REQ-007, REQ-009, REQ-038, REQ-039
 
         results.append(
             {
-                "sql": compiled.sql,
-                "semantic_sql": semantic_sql_str,
+                # REQ-039: no internal name leaves in a statement shown.
+                "sql": without_key_marks(compiled.sql),
+                "semantic_sql": without_key_marks(semantic_sql_str),
                 # REQ-913: the tree semantic_sql is written from, for in-process checks (the NL
                 # loop's group-by check); never serialized, the client is given semantic_sql.
                 "semantic_tree": semantic_tree,
-                "engine_sql": engine_sql,
-                "direct_sql": direct_sql,
+                "engine_sql": None if engine_sql is None else without_key_marks(engine_sql),
+                "direct_sql": None if direct_sql is None else without_key_marks(direct_sql),
                 "route": decision.route.value,
                 "route_reason": decision.reason,
                 "sources": list(compiled.sources),

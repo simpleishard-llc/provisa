@@ -265,8 +265,8 @@ def hot_candidates(
     so this is the one place it can be missing. A table the Redis hot tier manages
     (``hot_tier``: ``HotTableManager.managed_tables()``) is not judged either: a table lives in
     at most one tier, and the hot tier wins (REQ-241). One with a column whose type ``engine``
-    cannot hold exactly (an unsized numeric, money, an interval, an array) stays live, where its
-    source answers exactly (REQ-2171)."""
+    cannot hold exactly (a numeric with no declared size or over 38 digits, money, an interval, an
+    array) stays live, where its source answers exactly (REQ-2171)."""
     from provisa.cache.values_cte import inexact_columns, value_judged_columns
     from provisa.federation.replica_converge import builds_here, home_region, whole_copy
     from provisa.federation.replica_routing import has_live_attach, owns_replica
@@ -388,10 +388,16 @@ def hot_view(state: Any, source: Any, table: Any) -> "HotView":
     from its replica, or left live for a stated reason. Read from what this process already
     holds — the published routes and the count store — so a list of tables costs no
     control-plane read."""
-    from provisa.cache.values_cte import inexact_columns
+    from provisa.api.data.materialization import is_api_table
+    from provisa.cache.values_cte import (
+        inexact_columns,
+        measured_numeric_columns,
+        unsized_numeric_columns,
+    )
     from provisa.core import settings_registry
     from provisa.core.boot_lock import expected_workers
     from provisa.core.environments import PROD
+    from provisa.core.parameters import is_parameter
     from provisa.core.request_context import current_env, require_current_org
     from provisa.federation.policy_summary import HotView
     from provisa.federation.replica_converge import whole_copy
@@ -401,13 +407,19 @@ def hot_view(state: Any, source: Any, table: Any) -> "HotView":
     default_threshold = settings_registry.value("replication.hot_threshold")
     routes = state.replica_routes
     key = (source.id, table.schema_name, table.table_name)
+    row = _registered_row(state, key)
+    columns = row["columns"] if row is not None else []
+    dialect = state.federation_engine.engine.dialect
+    inexact = inexact_columns(columns, [], dialect)
     skipped: str | None = None
     if threshold_of(source, table, default_threshold) is not None:
         scope = count_scope(require_current_org(), current_env.get() or PROD)
-        row = _registered_row(state, key)
         if row is not None and int(row["id"]) in hot_tier_tables(state):
             skipped = HOT_TIER
-        elif not whole_copy(source, table, state.federation_engine):
+        # The columns are the registered ones: ``table`` states the settings in the editor alone.
+        elif any(is_parameter(c) for c in columns) or not whole_copy(
+            source, table, state.federation_engine
+        ):
             skipped = NOT_WHOLE
         elif (
             missing_landing_ttl(
@@ -420,10 +432,7 @@ def hot_view(state: Any, source: Any, table: Any) -> "HotView":
             is not None
         ):
             skipped = NO_CLOCK
-        elif (
-            row is not None
-            and inexact_columns(row["columns"], [], state.federation_engine.engine.dialect)
-        ) or state.hot_counts.inexact(scope, key):
+        elif inexact or state.hot_counts.inexact(scope, key):
             skipped = INEXACT
         elif state.hot_counts.too_large(scope, key):
             skipped = TOO_LARGE
@@ -435,6 +444,10 @@ def hot_view(state: Any, source: Any, table: Any) -> "HotView":
         promoted=key in routes.promoted,
         serving=key in routes.serving,
         skipped=skipped,
+        inexact=tuple(inexact),
+        unsized=tuple(unsized_numeric_columns(columns, dialect)),
+        measured=tuple(measured_numeric_columns(columns, dialect)),
+        inlined=row is not None and is_api_table(state, row),
     )
 
 

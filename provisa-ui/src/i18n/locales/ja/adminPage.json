@@ -106,7 +106,8 @@
         "telemetry": "テレメトリー",
         "mcp": "MCP",
         "provisioning": "プロビジョニング",
-        "bootstrap": "ブートストラップ"
+        "bootstrap": "ブートストラップ",
+        "responses": "応答"
       },
       "reason": {
         "not_in_choices": "一覧の値から選択してください。",

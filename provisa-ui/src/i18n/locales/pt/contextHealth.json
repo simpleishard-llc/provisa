@@ -84,6 +84,16 @@
     "coverageDescribed": "descrita",
     "coverageUndescribed": "sem descrição",
     "coverageDraftTerm": "Rascunhar termo",
-    "coverageDrafted": "Rascunho '{{name}}' criado a partir da descrição da coluna. Confirme-o na página Ontologia."
+    "coverageDrafted": "Rascunho '{{name}}' criado a partir da descrição da coluna. Confirme-o na página Ontologia.",
+    "bulkAcceptOpen": "Aceitar arestas de termo sugeridas",
+    "bulkAcceptHint": "Cada linha é uma aresta de termo sugerida pelas relações de tabela contadas ao lado. Aceitar confirma as marcadas como uma única alteração, que você pode desfazer.",
+    "bulkAcceptChoose": "Aceitar a aresta de {{from}} para {{to}}",
+    "bulkAcceptWithout": "Relações que não sugerem aresta de termo: {{count}}",
+    "bulkAccept": "Aceitar arestas de termo: {{count}}",
+    "bulkAcceptLatest": "Arestas de termo aceitas juntas em {{when}}: {{count}}",
+    "bulkAcceptUndo": "Desfazer",
+    "bulkAcceptTitle": "Aceitar arestas de termo sugeridas",
+    "bulkAcceptEdge": "Aresta de termo",
+    "bulkAcceptCovers": "Relações"
   }
 }

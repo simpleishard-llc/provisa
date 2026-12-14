@@ -64,12 +64,14 @@ if TYPE_CHECKING:
 from provisa.compiler.sql_types import key_list
 from provisa.core.paging import stored_paging
 from provisa.security.sensitive import SENSITIVE_DATA
+from provisa.core.view_builds import view_build_id
 from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
 from provisa.core.repositories import source as source_repo, table as table_repo
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
 from provisa.security.rights import ALL_DOMAINS
 from provisa.api.admin._retired_objects import restore as restore_retired
 from provisa.api.admin._retired_objects import retired_name_result
+from provisa.core.repositories.key_size import KeyColumnUnsized
 from provisa.core.repositories.retirement import RetiredNameTaken
 from provisa.api.admin.types import (
     SetupQueryOutcome,
@@ -1658,6 +1660,8 @@ async def save_relationship(
             from provisa.api.admin.schema_mutation_ops import column_not_registered_result
 
             return column_not_registered_result(absent)
+        except KeyColumnUnsized as unsized:  # REQ-826
+            return _ops.key_column_unsized_result(unsized)
         except rel_repo.ReservedRelationshipPrefix as reserved:
             return MutationResult(
                 success=False,
@@ -3409,7 +3413,7 @@ async def _set_table_withdrawn(
         # Put back: a materialized view is built now, as a newly saved one is.
         from provisa.api.admin.schema_common import activate_view_mv
 
-        await activate_view_mv(row.table_name)
+        await activate_view_mv(row.schema_name, row.table_name)
     return MutationResult(
         success=True,
         message=f"table {row.table_name!r} {'withdrawn' if withdrawn else 'put back'}",
@@ -5394,7 +5398,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         self, info: StrawberryInfo, input: TableInput
     ) -> MutationResult:  # REQ-013, REQ-016, REQ-252, REQ-366, REQ-413, REQ-432, REQ-433, REQ-434
         # REQ-1531: a registration naming no domain is refused by name, before its right is asked.
-        _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias)
+        _no_domain = table_domain_refusal(
+            input.domain_id, input.table_name, input.alias, input.columns
+        )
         if _no_domain is not None:
             return _no_domain
         require_capability(info, "table_registration", domain_id=input.domain_id)
@@ -5571,7 +5577,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         )
 
         # REQ-1531: a table stays in a domain; a save naming none is refused by name.
-        _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias)
+        _no_domain = table_domain_refusal(
+            input.domain_id, input.table_name, input.alias, input.columns
+        )
         if _no_domain is not None:
             return _no_domain
         _tagged = next((c.name for c in input.columns if c.supplied_tags is not None), None)
@@ -5584,6 +5592,17 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 ),
                 code="schema.supplied_tags_at_registration",
                 params={"table": input.table_name, "column": _tagged},
+            )
+        _stated = next((c.name for c in input.columns if c.tags is not None), None)
+        if _stated is not None:  # REQ-2282
+            return MutationResult(
+                success=False,
+                message=(
+                    f"Column {_stated!r}: tags is a registration's; an update changes no tag, "
+                    "assignTag and unassignTag do"
+                ),
+                code="schema.tags_at_registration",
+                params={"table": input.table_name, "column": _stated},
             )
         _governance_sets = governance_sets(info, input)  # REQ-1958: of the input as sent
         _read_at = input.version
@@ -5883,22 +5902,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     await record_source_definition(
                         model, _app_state.source_types.get(model.source_id)
                     )
-                    if _app_state.source_types.get(model.source_id) == "jira":
-                        # REQ-2069: a form's project and issue type, and each column's field, from the
-                        # account's form and field lists -- the steward picks a form and its columns.
-                        from provisa.api.admin.introspect import complete_jira_form
+                    from provisa.api.admin._import_set import jira_form_refusal
 
-                        try:
-                            await complete_jira_form(model)
-                        except ValueError as exc:
-                            raise TableSaveRefused(
-                                MutationResult(
-                                    success=False,
-                                    message=str(exc),
-                                    code="schema.jira_form_unresolved",
-                                    params={"table": model.table_name, "source": model.source_id},
-                                )
-                            )
+                    _form_refusal = await jira_form_refusal(  # REQ-2069
+                        _app_state.source_types.get(model.source_id), model
+                    )
+                    if _form_refusal is not None:
+                        raise TableSaveRefused(_form_refusal)
 
                     from provisa.api.admin._import_set import table_import_set_refusal
 
@@ -6039,6 +6049,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                                 },
                             )
                         )
+                    except KeyColumnUnsized as _key:  # REQ-826: a key column declares its size
+                        raise TableSaveRefused(_ops.key_column_unsized_result(_key))
                     except table_repo.ColumnDropRefused as _drop:
                         # REQ-1918, REQ-1969: a column something still refers to is not dropped,
                         # or is dropped only on confirmation.
@@ -6128,6 +6140,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     input.view_sql,
                     input.mv_refresh_interval,
                     input.change_signal,
+                    schema_name=model.schema_name,
                     debounce_quiet=input.mv_debounce_quiet,  # REQ-963
                     debounce_max_delay=input.mv_debounce_max_delay,  # REQ-963
                     consistency=input.mv_consistency,  # REQ-879
@@ -6155,13 +6168,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             except ValueError as _det_err:  # REQ-964: reject non-deterministic MV SQL
                 return MutationResult(success=False, message=str(_det_err))
         elif not input.materialize:
-            _remove_view_mv(input.table_name)
+            _remove_view_mv(model.schema_name, input.table_name)
         await _rebuild_schemas()
         # Materialize + wire a (re)materialized view immediately — FRESH now, not STALE-until-restart.
         if input.view_sql and input.materialize and not _stored_withdrawn:
             from provisa.api.admin.schema_common import activate_view_mv
 
-            await activate_view_mv(input.table_name)
+            await activate_view_mv(model.schema_name, input.table_name)
         from provisa.dq.scan import reschedule_org_checkers
 
         await reschedule_org_checkers()  # REQ-1443: a checker table's job follows its edit
@@ -7940,7 +7953,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             schema_name, table_name, source_id = row[0], row[1], row[2]
             from provisa.events.nodes import source_node, view_node
 
-            view = state.mv_registry.get(f"view-{table_name}")
+            view = state.mv_registry.get(view_build_id(schema_name, table_name))
             node = (
                 view_node(view)
                 if view is not None

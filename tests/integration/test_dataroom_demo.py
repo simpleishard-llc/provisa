@@ -267,8 +267,8 @@ def test_the_aggregates_are_the_seller_s_own_numbers(server, analysts):
         'SELECT SUM(customers) AS customers FROM "dataroom"."view_customer_counts"',
     )
     # The view reads one PostgreSQL source, so the statement runs there, and PostgreSQL's SUM of a
-    # bigint is a numeric: written as the string of its exact digits (REQ-1867, amended 2026-11-02).
-    assert _rows(counted) == [{"customers": "2400"}]
+    # bigint is a numeric: written as the number of its digits, exact decimals being off (REQ-2171).
+    assert _rows(counted) == [{"customers": 2400}]
     assert counted.json()["column_types"] == ["numeric"]
     assert _rows(_as(server, _ana(analysts), "bidder_a", ANSWER_SQL))
 

@@ -12,6 +12,10 @@
 
 It stands in ``provisa.core`` because both the settings surfaces and the modules under the
 compiler show addresses, and the compiler may not import ``provisa.api``.
+
+A message that names an address -- a log line, a refusal, a failure -- shows it through
+:func:`shown_address`, or through :func:`redact_url_password` where its user is worth naming; text
+that holds addresses goes through :func:`shown_text`.
 """
 
 # Requirements: REQ-1575
@@ -26,6 +30,9 @@ import re
 #: ``?motherduck_token=`` does (REQ-1999). Matching the ending keeps ``keyspace``, ``token_type``
 #: and ``access_key_id`` out. ``sslkey`` is out too: libpq defines it as a path to the key file.
 #: ``odbc_connect`` holds a whole ODBC connection string, UID and PWD included, so all of it goes.
+#: ``signature`` is a signed address's (``X-Amz-Signature``, ``X-Goog-Signature``,
+#: ``x-oss-signature``, ``q-signature``, CloudFront's and S3's older ``Signature``): whoever holds
+#: it is let in. The names beside it (``X-Amz-Credential``, an access key's id) let no one in alone.
 _CREDENTIAL_NAME_ENDINGS = (
     "odbcconnect",
     "password",
@@ -38,7 +45,11 @@ _CREDENTIAL_NAME_ENDINGS = (
     "secretkey",
     "privatekey",
     "accountkey",
+    "signature",
 )
+#: The names that are a credential only whole: an API's ``key`` and Azure's ``sig`` (a shared access
+#: signature).
+_CREDENTIAL_NAMES = frozenset({"key", "sig"})
 
 
 def param_name(segment: str) -> str:
@@ -50,7 +61,7 @@ def param_name(segment: str) -> str:
 
 def _is_credential(segment: str) -> bool:
     name = "".join(c for c in param_name(segment).lower() if c.isalnum())
-    return name == "key" or name.endswith(_CREDENTIAL_NAME_ENDINGS)
+    return name in _CREDENTIAL_NAMES or name.endswith(_CREDENTIAL_NAME_ENDINGS)
 
 
 #: One ``name=value`` of a query, with the separator written before it (empty for the first).
@@ -94,6 +105,23 @@ def with_query(url: str, segments: list[_Segment]) -> str:
     return f"{head}{query}{hash_}{fragment}"
 
 
+#: The password of an address that does not parse, up to the last ``@``: where the password ends
+#: cannot be told there, so more than it may go, never less.
+_UNPARSED_PASSWORD = re.compile(r"(?<=://)([^\s:/?#@]*):.*@", re.DOTALL)
+
+
+def _parses(url: str) -> bool:
+    """Whether the authority of ``url`` reads: several hosts, or a raw ``/`` in a password, leave
+    a port that is no number."""
+    from urllib.parse import urlsplit
+
+    try:
+        urlsplit(url).port  # noqa: B018 - reading it is the check
+    except ValueError:
+        return False
+    return True
+
+
 def redact_url_password(url: str | None) -> str | None:
     """Strip the password out of a DSN, keeping everything an operator reads it for.
 
@@ -103,12 +131,17 @@ def redact_url_password(url: str | None) -> str | None:
     port, path and user are what tell an operator what they are pointed at, so those stay and only
     the password -- or the credential query parameter -- goes. Anything that does not parse as a
     URL is returned untouched -- there is no password to find in it, and rewriting it would corrupt
-    a value the form must save back.
+    a value the form must save back. An address whose port or host does not read loses its password
+    all the same.
     """
     if not url:
         return url
     from urllib.parse import urlsplit, urlunsplit
 
+    if not _parses(url):
+        url = _UNPARSED_PASSWORD.sub(r"\1@", url)
+        kept, secret = secret_query(url.partition("#")[0].partition("?")[2])
+        return with_query(url, kept) if secret else url
     parts = urlsplit(url)
     kept, secret = secret_query(parts.query)
     if secret:
@@ -120,3 +153,35 @@ def redact_url_password(url: str | None) -> str | None:
     if parts.port is not None:
         netloc = f"{netloc}:{parts.port}"
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
+#: The login of an address: what stands before the last ``@`` of its authority.
+_LOGIN = re.compile(r"(?<=://)[^\s/?#]*@")
+#: The login of an address written without its scheme. A Windows path (``C:\\...``) has none.
+_BARE_LOGIN = re.compile(r"^[^\s:/?#@]*:(?![/\\])[^\s]*@")
+#: An address inside running text. Its login may hold a quote, which ends the rest of it.
+_ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://(?:[^\s/?#]*@)?[^\s'\"<>]*")
+#: A JDBC URL's subprotocol. What follows it is the driver's own syntax.
+_JDBC = re.compile(r"\s*(jdbc:[A-Za-z0-9+.\-]*)", re.IGNORECASE)
+
+
+def shown_address(url: str) -> str:
+    """``url`` as a message names it: without its login and without each query parameter whose
+    name says it holds a credential. The login goes whole: a token can stand in it as the user,
+    with no password. Of a JDBC URL only the kind is shown: each driver has its own place for a
+    password (``jdbc:oracle:thin:user/password@host``). Never fails: a refusal names addresses
+    that do not parse."""
+    jdbc = _JDBC.match(url)
+    if jdbc:
+        return f"{jdbc.group(1)}:…"
+    if "://" not in url:
+        url = _BARE_LOGIN.sub("", url)
+    elif not _parses(url):
+        url = _UNPARSED_PASSWORD.sub(r"\1@", url)
+    head, mark, query = _LOGIN.sub("", url).partition("?")
+    return f"{head}{redact_url_password(mark + query)}" if mark else head
+
+
+def shown_text(text: str) -> str:
+    """``text`` with every address in it as :func:`shown_address` gives it."""
+    return _ADDRESS.sub(lambda match: shown_address(match.group(0)), text)

@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import json
+import inspect
 import logging
 import time as _time
 from collections.abc import AsyncGenerator
@@ -40,14 +40,16 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import Response
 from graphql import GraphQLSyntaxError, OperationType
 from pydantic import BaseModel
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from provisa.api.role_surface import role_surface
+from provisa.api.role_surface import RoleSurface, role_surface
 from provisa.core import request_deadline
 from provisa.core.read_refusal import ReadRefused
 from provisa.core.parameter_binding import ParameterBindingRefused
 from provisa.core.statement_warnings import collecting, raised, warn
 from provisa.api.engine_error_names import client_text, client_value
 from provisa.api.errors import ApiError
+from provisa.api.json_response import loads
 from provisa.cache import encoded
 from provisa.cache.middleware import build_cache_headers
 from provisa.federation.replica_state import ReplicaBuilding
@@ -245,14 +247,24 @@ async def _handle_normalized(document, ctx, state, variables, role_id):
     return JSONResponse({"normalized": manifest})
 
 
-def answered_status(exc: BaseException) -> int:
-    """The HTTP status the client is answered for ``exc`` raised out of the route: its own, else
-    the app handler's 400 for a vector model it cannot use (app.py), else the catch-all's 500."""
-    from provisa.vector.registry import VectorModelError
-
-    if isinstance(exc, VectorModelError):
-        return 400
-    return getattr(exc, "status_code", 500)
+async def answered_status(request: Request, exc: Exception) -> int:
+    """The HTTP status the client is sent for ``exc`` raised out of the route: an HTTP error's own,
+    else that of the handler the app registers for its type (or the nearest base it has one for).
+    A ``status_code`` any other error carries is not the client's: redis-py's errors hold None
+    there, an upstream service's error the status that service gave Provisa."""
+    if isinstance(exc, StarletteHTTPException):
+        return exc.status_code
+    handlers = request.app.exception_handlers
+    answering = next((cls for cls in type(exc).__mro__ if cls in handlers), Exception)
+    # These two log the failure, and the app runs them when the error reaches it: not run twice.
+    if answering is Exception:
+        return 500
+    if answering is TimeoutError:
+        return 504
+    response = handlers[answering](request, exc)
+    if inspect.isawaitable(response):
+        response = await response
+    return response.status_code
 
 
 # REQ-2403 (small-query fix 8): the routes read their eight headers from the raw request, not as
@@ -364,6 +376,42 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
             role_id=role_id,
         )
 
+    from provisa.api.governed_model import governed_on
+
+    # The request is governed, planned and recorded on the model that surface was built for, to
+    # its end: every statement it lowers to takes its surface in here.
+    with governed_on(state, surface, role_id):
+        return await _answer_graphql(
+            raw_request,
+            request,
+            surface,
+            role_id,
+            accept=accept,
+            x_provisa_redirect=x_provisa_redirect,
+            x_provisa_redirect_threshold=x_provisa_redirect_threshold,
+            x_provisa_redirect_format=x_provisa_redirect_format,
+            x_provisa_stats=x_provisa_stats,
+            x_provisa_normalized=x_provisa_normalized,
+            x_provisa_trace=x_provisa_trace,
+        )
+
+
+async def _answer_graphql(
+    raw_request: Request,
+    request: GraphQLRequest,
+    surface: RoleSurface,
+    role_id: str,
+    *,
+    accept: str | None,
+    x_provisa_redirect: str | None,
+    x_provisa_redirect_threshold: int | None,
+    x_provisa_redirect_format: str | None,
+    x_provisa_stats: str | None,
+    x_provisa_normalized: str | None,
+    x_provisa_trace: str | None,
+):
+    """:func:`graphql_endpoint` for ``role_id`` on ``surface``, the one it took."""
+    from provisa.api.app import state
     from provisa.security.rights import require_role
 
     role = require_role(state.roles, role_id)
@@ -387,8 +435,15 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
     # Legacy comment hints (kept for backwards compat)
     _legacy_hints = extract_graphql_hints(request.query)
 
+    output_format = _parse_accept(accept)
     schema = surface.schema
-    ctx = surface.context
+    # REQ-2171: a file that is not JSON holds a relationship's JSON as text, with a decimal's
+    # exact digits under either value of the setting.
+    ctx = (
+        surface.context
+        if output_format in ("json", "ndjson")
+        else surface.context.with_exact_decimals()
+    )
     rls = surface.rls
 
     # REQ-259: the role the org's subgraph serves as is served the federated form of its own
@@ -412,9 +467,11 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
     plan_request = PlanRequest(
         state,
         role_id=role_id,
+        surface=surface,
         schema=schema,
         query=request.query,
         variables=request.variables,
+        exact_decimals=ctx.exact_decimals,
         eligible=(x_provisa_normalized or "").lower() != "true",
     )
     plan = plan_request.cached()
@@ -531,7 +588,7 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
         from provisa.api.data.subscription_sse import handle_subscription_sse
 
         # The row records the subscription being opened; the stream outlives the request.
-        audit_graphql_request(state, role_id, request.query, ctx, 200, _time.monotonic())
+        audit_graphql_request(state, role_id, request.query, surface, 200, _time.monotonic())
         return await handle_subscription_sse(
             document,
             ctx,
@@ -544,7 +601,6 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
             directives=directives,
         )
 
-    output_format = _parse_accept(accept)
     redirect_format, effective_threshold, force_redirect = _build_redirect_params(
         x_provisa_redirect, x_provisa_redirect_threshold, x_provisa_redirect_format, directives
     )
@@ -600,7 +656,7 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
                         directives=directives,
                         streamed=False,
                     )
-                    response = JSONResponse(fed_read.answer(json.loads(bytes(governed.body))))
+                    response = JSONResponse(fed_read.answer(loads(bytes(governed.body))))
                 else:
                     response = await _handle_query(
                         document,
@@ -642,8 +698,8 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
                 state,
                 role_id,
                 request.query,
-                ctx,
-                answered_status(exc),
+                surface,
+                await answered_status(raw_request, exc),
                 _audit_started,
                 _audit_outcome,
             )
@@ -652,7 +708,7 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
         state,
         role_id,
         request.query,
-        ctx,
+        surface,
         # A handler that returned a body rather than a Response completed normally.
         response.status_code if isinstance(response, Response) else 200,
         _audit_started,
@@ -777,6 +833,7 @@ async def _execute_one_field(  # REQ-027, REQ-028, REQ-029, REQ-137, REQ-140, RE
         graphql_aggregate,
         result_batches,
         single_row_body,
+        written_by,
     )
 
     from provisa.pgwire._pipeline import _govern_and_route_compiled
@@ -826,7 +883,12 @@ async def _execute_one_field(  # REQ-027, REQ-028, REQ-029, REQ-137, REQ-140, RE
         raised_before = raised()
         if compiled.is_aggregate:
             # REQ-196: an aggregate's answer is a map ({aggregate, nodes}), not rows.
-            body = graphql_aggregate(result_batches(result), compiled.columns, compiled.agg_alias)
+            body = graphql_aggregate(
+                result_batches(result),
+                compiled.columns,
+                compiled.agg_alias,
+                written_by(plan, result),
+            )
             answer = FieldAnswer(body, None, {}, [])
         else:
             answer = _format_response(
@@ -835,11 +897,12 @@ async def _execute_one_field(  # REQ-027, REQ-028, REQ-029, REQ-137, REQ-140, RE
                 root_field,
                 output_format,
                 result_limit=compiled.result_limit,
+                written_by=written_by(plan, result),
             )
             if compiled.single_row and isinstance(answer, FieldAnswer):
                 # REQ-194: a Hasura _by_pk read answers its row, or null.
                 answer = FieldAnswer(
-                    single_row_body(answer.body), answer.rows, answer.joined, answer.truncated
+                    single_row_body(answer), answer.rows, answer.joined, answer.truncated
                 )
         if encoded_field is not None and entry is not None and isinstance(answer, FieldAnswer):
             await encoded.keep(
@@ -923,7 +986,7 @@ class _StreamedField:
         self.state = state
         self.started = _time.perf_counter()
         self.rows_written = 0
-        self.libpq_columns: list[tuple[int, int]] | None = None  # PlanRows.libpq_columns
+        self.libpq_columns: list[tuple[int, Any]] | None = None  # PlanRows.libpq_columns
 
     def recorded(self, rows: int, joined: dict | None, truncated: list[str]) -> None:
         """What the field's answer said, as ``_execute_one_field`` records it: its truncated
@@ -967,6 +1030,7 @@ class _StreamedField:
             graphql_aggregate,
             graphql_field,
             single_row_body,
+            written_by,
         )
         from provisa.pgwire._pipeline import open_plan_rows
 
@@ -989,12 +1053,16 @@ class _StreamedField:
                 raise
             raise answered from exc
         if compiled.is_aggregate:
-            body = graphql_aggregate(batches, compiled.columns, compiled.agg_alias)
+            body = graphql_aggregate(
+                batches, compiled.columns, compiled.agg_alias, written_by(self.plan)
+            )
             self.recorded(0, None, [])
             return ValueRoot(compiled.root_field, body)
-        answer = graphql_field(batches, compiled.columns, compiled.result_limit)
+        answer = graphql_field(
+            batches, compiled.columns, compiled.result_limit, written_by(self.plan)
+        )
         self.recorded(answer.rows or 0, answer.joined, answer.truncated)
-        return ValueRoot(compiled.root_field, single_row_body(answer.body))
+        return ValueRoot(compiled.root_field, single_row_body(answer))
 
     async def rows(self) -> Any:  # noqa: ANN401 — AsyncIterator[bytes]
         """A list root's rows as part entries, written by the field writer batch by batch as the
@@ -1002,12 +1070,12 @@ class _StreamedField:
         request's (:class:`~provisa.cache.parts.Unanswered`): its status and error are a buffered
         answer's."""
         from provisa.cache.parts import Unanswered
-        from provisa.executor.json_encoders import _encoded, _encoders, plan_tuples
+        from provisa.executor.json_encoders import _encoded, _encoders, plan_tuples, written_by
         from provisa.pgwire._pipeline import open_plan_rows
 
         compiled = self.compiled
         writer = _encoders().graphql.open_field(
-            plan_tuples(compiled.columns), compiled.result_limit
+            plan_tuples(compiled.columns, written_by(self.plan)), compiled.result_limit
         )
         row_batches = _encoders().RowBatches
 

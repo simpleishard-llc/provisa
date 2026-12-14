@@ -53,6 +53,8 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import unquote
 
+from provisa.core.url_redaction import shown_address  # REQ-1575
+
 SCHEME = "provisa"
 _TABLES = "tables"
 _KEY_PREFIX = "pk="
@@ -83,36 +85,40 @@ def parse_address(uri: str, *, multitenant: bool) -> SemanticAddress:
     scheme, sep, rest = uri.partition("://")
     if not sep or scheme != SCHEME:
         raise AddressError(
-            f"{uri!r} is not a semantic address: only provisa:// addresses are dereferenceable, "
+            f"{shown_address(uri)!r} "
+            "is not a semantic address: only provisa:// addresses are dereferenceable, "
             "a physical address is refused"
         )
     rest, _, fragment = rest.partition("#")
     segments = rest.split("/")
     if "" in segments:
-        raise AddressError(f"{uri!r} has an empty path segment")
+        raise AddressError(f"{shown_address(uri)!r} has an empty path segment")
     org_id: str | None = None
     if multitenant:
         org_id = unquote(segments[0])
         segments = segments[1:]
     if _TABLES not in segments:
         raise AddressError(
-            f"{uri!r} does not address a table value: expected .../tables/<table>/pk=<value>"
+            f"{shown_address(uri)!r} "
+            "does not address a table value: expected .../tables/<table>/pk=<value>"
         )
     marker = segments.index(_TABLES)
     domain_id = "/".join(unquote(part) for part in segments[:marker])
     tail = segments[marker + 1 :]
     if len(tail) not in (2, 3) or not tail[1].startswith(_KEY_PREFIX):
         raise AddressError(
-            f"{uri!r} does not address a row: expected .../tables/<table>/pk=<value>[/<column>]"
+            f"{shown_address(uri)!r} "
+            "does not address a row: expected .../tables/<table>/pk=<value>[/<column>]"
         )
     key = tuple(unquote(value) for value in tail[1][len(_KEY_PREFIX) :].split(","))
     if "" in key:
-        raise AddressError(f"{uri!r} has an empty primary-key value")
+        raise AddressError(f"{shown_address(uri)!r} has an empty primary-key value")
     column = unquote(tail[2]) if len(tail) == 3 else None  # noqa: PLR2004 - table, key, column
     if fragment:
         if not fragment.startswith(_FIELD_PREFIX) or column is not None:
             raise AddressError(
-                f"{uri!r}: the fragment must be #field:<column>, and only when the path names "
+                f"{shown_address(uri)!r}: "
+                "the fragment must be #field:<column>, and only when the path names "
                 "no column"
             )
         column = unquote(fragment[len(_FIELD_PREFIX) :])
@@ -128,8 +134,8 @@ class ResolvedStatement:
     table_name: str
 
 
-def _not_found(uri: str) -> AddressNotFound:
-    return AddressNotFound(f"{uri!r} names nothing visible to this role")
+def _not_found(shown: str) -> AddressNotFound:
+    return AddressNotFound(f"{shown!r} names nothing visible to this role")
 
 
 def _table_meta(ctx: Any, address: SemanticAddress) -> Any:
@@ -170,7 +176,7 @@ def build_statement(
 
     meta = _table_meta(ctx, address)
     if meta is None:
-        raise _not_found(uri)
+        raise _not_found(shown_address(uri))
     columns = _visible_columns(ctx, meta.table_id)
     key_columns = ctx.pk_columns.get(meta.table_id) or []
     if not key_columns:
@@ -196,7 +202,7 @@ def build_statement(
     else:
         exposed = {name: name for name in columns.values()} | columns
         if address.column not in exposed:
-            raise _not_found(uri)
+            raise _not_found(shown_address(uri))
         projection = f'"{exposed[address.column]}"'
     predicate = " AND ".join(
         f'"{columns[column]}" = ${position}' for position, column in enumerate(key_columns, 1)
@@ -240,7 +246,7 @@ async def resolve(
             raise AddressError(f"invalid as_of or as_recorded: {exc}") from exc
     address = parse_address(uri, multitenant=bool(state.multitenancy))
     if address.org_id is not None and address.org_id != org_id:
-        raise AddressError(f"{uri!r} is an address in another organization")
+        raise AddressError(f"{shown_address(uri)!r} is an address in another organization")
     from provisa.api.role_surface import role_surface
 
     surface = role_surface(state, role_id)

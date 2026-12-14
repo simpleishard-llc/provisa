@@ -53,7 +53,8 @@ def _iso_temporal(kind: str, value: object) -> str:  # object-ok: an engine's da
     or anything else is a wrong type for this column and raises (a GraphQL field error).
     PostgreSQL's infinite date or timestamp is its own text, ``infinity`` or ``-infinity``
     (ir_types.infinite_date), never the edge date the IR holds it at. A BC date or one past year
-    9999 (ir_types.CalendarText) is ISO 8601 with an expanded year (``-0043-03-15``)."""
+    9999 (ir_types.CalendarText) is as PostgreSQL's JSON writes it (``0044-03-15 BC``,
+    ``10000-01-01``; REQ-1908, amended 2026-12-12)."""
     from datetime import date
 
     if sign := infinity_of(value):
@@ -362,6 +363,40 @@ def registered_graphql_type(data_type: str, subtype: str | None) -> GraphQLScala
     if subtype is None and numeric_size(data_type) is not None:
         return GraphQLString
     return column_type_to_graphql(subtype or data_type)
+
+
+def served_graphql_type(
+    data_type: str, subtype: str | None, *, exact_decimals: bool
+) -> GraphQLScalarType | GraphQLList:
+    """The GraphQL type a registered column's values are served as (REQ-2171, JSON FORM SETTINGS):
+    ``registered_graphql_type``, but for a sized numeric where ``exact_decimals`` is off, whose
+    value is the JSON number of its digits: a Float, as an unsized numeric is. What a client gives
+    (a filter's value, a mutation's) is the registered type under either value."""
+    from provisa.core.numeric_type import numeric_size
+
+    if not exact_decimals and subtype is None and numeric_size(data_type) is not None:
+        return GraphQLFloat
+    return registered_graphql_type(data_type, subtype)
+
+
+def served_nested_graphql_type(
+    column: Mapping, *, exact_decimals: bool
+) -> GraphQLScalarType | GraphQLList | None:
+    """The GraphQL type a natively nested column's values are served as (REQ-2171, JSON FORM
+    SETTINGS): ``nested_column_graphql_type``, but for an array of decimals where
+    ``exact_decimals`` is off, whose elements are Floats as a sized numeric column is."""
+    declared = nested_column_graphql_type(column)
+    if exact_decimals or not isinstance(declared, GraphQLList):
+        return declared
+    typed = column_array_type(column.get("array_depth"), column.get("element_type"))
+    assert typed is not None  # a list is declared of a typed array alone
+    if typed.element.split("(", 1)[0] != "numeric":
+        return declared
+    floats: GraphQLScalarType | GraphQLList = GraphQLFloat
+    for _ in range(typed.depth):
+        floats = GraphQLList(floats)
+    assert isinstance(floats, GraphQLList)  # depth >= 1
+    return floats
 
 
 def registered_filter_type(data_type: str, subtype: str | None) -> GraphQLInputObjectType | None:

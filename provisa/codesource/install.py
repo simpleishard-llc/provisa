@@ -42,6 +42,7 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 from provisa.core.http_failure import describe_http_failure
+from provisa.core.url_redaction import shown_address  # REQ-1575
 from provisa.codesource.bundle import BundleRefused, content_hash, unpack
 from provisa.core.package_registries import GIT, Resolved
 
@@ -167,7 +168,11 @@ def http_get(url: str, headers: dict[str, str], ca_bundle: str | None = None) ->
     import httpx
 
     if not url.startswith("https://"):
-        raise BundleRefused("not_https", f"refusing a non-https address: {url}", url=url)
+        raise BundleRefused(
+            "not_https",
+            f"refusing a non-https address: {shown_address(url)}",
+            url=shown_address(url),
+        )
     verify: ssl.SSLContext | bool = True if ca_bundle is None else trust_context(ca_bundle)
     try:
         response = httpx.get(
@@ -175,11 +180,13 @@ def http_get(url: str, headers: dict[str, str], ca_bundle: str | None = None) ->
         )
     except httpx.HTTPError as exc:
         raise BundleRefused(
-            "fetch_failed", f"could not fetch: {describe_http_failure(exc)}", url=url
+            "fetch_failed", f"could not fetch: {describe_http_failure(exc)}", url=shown_address(url)
         ) from exc
     if response.status_code != 200:
         raise BundleRefused(
-            "fetch_failed", f"could not fetch {url}: HTTP {response.status_code}", url=url
+            "fetch_failed",
+            f"could not fetch {shown_address(url)}: HTTP {response.status_code}",
+            url=shown_address(url),
         )
     return response.content
 

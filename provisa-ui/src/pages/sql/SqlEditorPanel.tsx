@@ -88,6 +88,8 @@ interface SqlEditorPanelProps {
   sampleSize: number;
   setSampleSize: React.Dispatch<React.SetStateAction<number>>;
   roles: (string | { value: string; label: string })[];
+  /** The picker's "All" entry (every active role), when it offers one. */
+  allRoles: string | null;
   setRole: React.Dispatch<React.SetStateAction<string>>;
   // REQ-1163: the time pickers' picks (ISO 8601, or none); a pick is written into the statement.
   asOf: string | null;
@@ -142,6 +144,7 @@ export function SqlEditorPanel({
   sampleSize,
   setSampleSize,
   roles,
+  allRoles,
   setRole,
   asOf,
   setAsOf,
@@ -503,9 +506,10 @@ export function SqlEditorPanel({
           onChange={(v) => setRole(v ?? role)}
           allowDeselect={false}
           data-testid="sql-role"
-          // REQ-2010: a demo's tour picks a role here by its id; the "All" set is "all".
+          // REQ-2010: a demo's tour picks a role here by its id; the "All" set is "all". Another set
+          // of roles a step handed over (reviewer,region__eu) is marked as itself.
           renderOption={({ option }) => (
-            <span data-sql-role-option={option.value.includes(",") ? "all" : option.value}>
+            <span data-sql-role-option={option.value === allRoles ? "all" : option.value}>
               {option.label}
             </span>
           )}

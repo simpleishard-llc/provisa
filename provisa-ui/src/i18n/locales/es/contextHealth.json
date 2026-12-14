@@ -84,6 +84,16 @@
     "coverageDescribed": "descrita",
     "coverageUndescribed": "sin descripción",
     "coverageDraftTerm": "Redactar término",
-    "coverageDrafted": "Se redactó '{{name}}' a partir de la descripción de la columna. Confírmelo en la página Ontología."
+    "coverageDrafted": "Se redactó '{{name}}' a partir de la descripción de la columna. Confírmelo en la página Ontología.",
+    "bulkAcceptOpen": "Aceptar aristas de término sugeridas",
+    "bulkAcceptHint": "Cada línea es una arista de término que sugieren las relaciones de tabla contadas a su lado. Al aceptar, se confirman las marcadas como un solo cambio, que puede deshacer.",
+    "bulkAcceptChoose": "Aceptar la arista de {{from}} a {{to}}",
+    "bulkAcceptWithout": "Relaciones que no sugieren ninguna arista de término: {{count}}",
+    "bulkAccept": "Aceptar aristas de término: {{count}}",
+    "bulkAcceptLatest": "Aristas de término aceptadas juntas el {{when}}: {{count}}",
+    "bulkAcceptUndo": "Deshacer",
+    "bulkAcceptTitle": "Aceptar aristas de término sugeridas",
+    "bulkAcceptEdge": "Arista de término",
+    "bulkAcceptCovers": "Relaciones"
   }
 }

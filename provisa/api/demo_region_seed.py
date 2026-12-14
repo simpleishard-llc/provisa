@@ -278,7 +278,12 @@ async def _write_records(
                     delete(mv_build_state).where(mv_build_state.c.mv_id == row["mv_id"])
                 )
             if views:
-                await conn.execute_core_many(insert(mv_build_state), views)
+                # A definition's version names the catalogs of the org it was built in: this org's
+                # first model gives each its own (view_rebuild.settle).
+                await conn.execute_core_many(
+                    insert(mv_build_state),
+                    [{**row, "materialized_definition_version": None} for row in views],
+                )
 
 
 def _tables_own(rows: list[dict]) -> list[dict]:
@@ -657,11 +662,11 @@ def views_kept_here_ids(config: Any) -> list[str]:
     """The materialized views this node's region keeps, by MV id: each built once its region's
     replicas have landed, whether a replica build fans out to it or not (a view whose inputs are
     all read in place has none; a periodic one waits for its next boundary)."""
-    from provisa.api.demo_replicas import view_mv_id
     from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.core.view_builds import view_build_id
 
     return [
-        view_mv_id(f"mv_{t.table_name}")
+        view_build_id(t.schema_name, t.table_name)
         for t in config.tables
         if t.source_id == DERIVED_SOURCE_ID and t.materialize and t.region == here()
     ]

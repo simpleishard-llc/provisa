@@ -331,15 +331,27 @@ class _SourcePool:
 
 def _sized_numeric(pg_dsn: str, column: str, table: str = FIXTURE_TABLE) -> dict[str, Any]:
     """An unsized numeric column as registration records it: ``numeric(38, s)``, ``s`` read from
-    the table's values by registration's own sampling (REQ-2167)."""
+    the table's values by registration's own sampling (REQ-2167), with the bare ``numeric`` the
+    source declares as its native type (REQ-826: the size was measured, not declared)."""
     import asyncio
 
     from provisa.api.admin.introspect import _sized_numeric as sample
 
     typing = asyncio.run(
-        sample(_SourcePool(pg_dsn), "conformance-pg", FIXTURE_SCHEMA, table, column)
+        sample(
+            _SourcePool(pg_dsn),
+            "conformance-pg",
+            FIXTURE_SCHEMA,
+            table,
+            column,
+            platform="postgresql",
+        )
     )
-    return {"data_type": typing.data_type}
+    return {
+        "data_type": typing.data_type,
+        "native_type": typing.native_type,
+        "native_platform": typing.native_platform,
+    }
 
 
 def registered_columns(

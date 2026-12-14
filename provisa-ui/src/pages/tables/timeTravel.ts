@@ -73,6 +73,6 @@ export function useHistoryLocked(saved: RegisteredTable | null): boolean {
   // Settled (REQ-2109): where the build cannot be told -- not yet read, or not readable -- the
   // change is refused, as for a view that has been built.
   if (error || !data) return true;
-  const mv = data.mvList.find((m) => m.id === `view-${saved.tableName}`);
+  const mv = data.mvList.find((m) => m.id === `view-${saved.schemaName}.${saved.tableName}`);
   return mv !== undefined && mv.lastRefreshAt !== null;
 }

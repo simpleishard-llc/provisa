@@ -441,6 +441,7 @@ const saved = (type: string, settings: Partial<Source>): Source => ({
   dialect: null,
   isSystem: false,
   withdrawn: false,
+  indexesUnread: null,
   setupOutcomes: { tables: null, relationships: null, query: null, decidedAt: null },
   cacheEnabled: true,
   cacheTtl: null,

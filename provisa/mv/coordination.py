@@ -45,7 +45,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, insert, or_, update
+from sqlalchemy import and_, case, insert, literal, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from provisa.core.schema_org import materialized_views as _definitions
@@ -113,20 +113,27 @@ INSTANCE_WRITER: str = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[
 DEFAULT_LEASE_SECONDS: int = 120
 
 
+#: What the record says the stored rows are of while a build of another definition replaces them.
+_BUILDING = "building:"
+
+
 async def claim_refresh(
     store: Database,
     mv_id: str,
     writer: str,
     target_input_version: str | None,
     lease_seconds: int = DEFAULT_LEASE_SECONDS,
+    *,
+    definition_version: str,
 ) -> bool:
     """Atomically claim this region's refresh of ``mv_id`` for ``writer`` (``store``: the
     region's state store).
 
     Returns True iff this instance won the per-MV election (exactly one caller can). The
     single conditional UPDATE:
-      - dedups: only when ``materialized_input_version`` differs from ``target_input_version``
-        (skip a refresh that would re-materialize the already-written version). When the
+      - dedups: only when ``materialized_input_version`` differs from ``target_input_version``, or
+        the rows were built from another definition than ``definition_version`` (skip a refresh
+        that would re-materialize the already-written version). When the
         target version is unknown (None) the dedup clause is dropped — mutual exclusion still
         holds.
       - excludes concurrent writers: claimable only when not currently refreshing under a
@@ -145,12 +152,30 @@ async def claim_refresh(
         ),
     ]
     if target_input_version is not None:
-        # Dedup: skip when the store already holds this exact input version.
-        conds.append(_mvt.c.materialized_input_version.is_distinct_from(target_input_version))
+        # Dedup: skip when the store already holds this exact input version, as defined now.
+        conds.append(
+            or_(
+                _mvt.c.materialized_input_version.is_distinct_from(target_input_version),
+                _mvt.c.materialized_definition_version.is_distinct_from(definition_version),
+            )
+        )
     stmt = (
         update(_mvt)
         .where(and_(*conds))
-        .values(status="refreshing", writer=writer, lease_until=lease_until)
+        .values(
+            status="refreshing",
+            writer=writer,
+            lease_until=lease_until,
+            # From here the stored rows are no definition's: a build that fails part-way leaves
+            # neither the rows it found nor its own, so the record names neither.
+            materialized_definition_version=case(
+                (
+                    _mvt.c.materialized_definition_version == definition_version,
+                    _mvt.c.materialized_definition_version,
+                ),
+                else_=literal(f"{_BUILDING}{definition_version}"),
+            ),
+        )
     )
     async with store.acquire() as conn:
         result = await conn.execute_core(stmt)
@@ -238,12 +263,27 @@ async def release_refresh(
     return result.rowcount == 1
 
 
+async def fresh_builds(store: Database, mv_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """This region's build rows of ``mv_ids`` that are fresh, by view id."""
+    async with store.acquire() as conn:
+        rows = await conn.execute_core(
+            select(_mvt).where(_mvt.c.mv_id.in_(sorted(mv_ids)), _mvt.c.status == "fresh")
+        )
+        return {r._mapping["mv_id"]: dict(r._mapping) for r in rows.fetchall()}
+
+
 async def record_build(
-    store: Database, mv_id: str, *, row_count: int | None = None, error: str | None = None
+    store: Database,
+    mv_id: str,
+    *,
+    row_count: int | None = None,
+    error: str | None = None,
+    definition_version: str | None = None,
 ) -> None:
     """Record on this region's ``mv_build_state`` row a build of ``mv_id`` the event loop ran
     (REQ-1922): it is the region's one builder of the view, so no lease is taken. A build is
-    ``fresh`` as of now, with its rows when known (``row_count`` None keeps those recorded); one
+    ``fresh`` as of now, with its rows when known (``row_count`` None keeps those recorded) and the
+    definition they were built from (``definition_version``, None for one that failed); one
     that failed is ``stale`` with ``error``, keeping when it was last built. Another region reads
     the row to know whether the view's copy here is built (``query_residency.read_home_view``)."""
     from provisa.core import process_region
@@ -253,7 +293,32 @@ async def record_build(
         values.update(status="stale", last_error=error)
     else:
         values.update(status="fresh", last_refresh_at=datetime.now(UTC), last_error=None)
+        values["materialized_definition_version"] = definition_version
         if row_count is not None:
             values["row_count"] = row_count
     async with store.acquire() as conn:
         await conn.upsert(_mvt, values, index_elements=["mv_id"])
+
+
+async def recorded_builds(store: Database, mv_ids: list[str]) -> dict[str, str | None]:
+    """``{view id: the definition version its stored rows were built from}`` for each of ``mv_ids``
+    this region's record says was built. None: rows copied in with their record from another org's
+    store (a demo's seed, a sandbox's template), whose versions are that org's."""
+    async with store.acquire() as conn:
+        rows = await conn.execute_core(
+            select(_mvt.c.mv_id, _mvt.c.materialized_definition_version).where(
+                _mvt.c.mv_id.in_(sorted(mv_ids)), _mvt.c.last_refresh_at.is_not(None)
+            )
+        )
+    return {r.mv_id: r.materialized_definition_version for r in rows.fetchall()}
+
+
+async def record_copied_definition(store: Database, mv_id: str, definition_version: str) -> None:
+    """Record rows copied in as of ``definition_version``, the definition the model they were
+    copied in with gives the view; a build recorded meanwhile keeps its own."""
+    async with store.acquire() as conn:
+        await conn.execute_core(
+            update(_mvt)
+            .where(_mvt.c.mv_id == mv_id, _mvt.c.materialized_definition_version.is_(None))
+            .values(materialized_definition_version=definition_version)
+        )

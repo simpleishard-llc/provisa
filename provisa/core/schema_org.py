@@ -334,6 +334,9 @@ registered_tables = Table(
     # REQ-1375 (amended 2026-12-09): the tags the table's source supplies are applied; a code
     # table registered from config waits for its code's first read (schema.sql).
     Column("source_tags_applied", Boolean, nullable=False, server_default=false()),
+    # REQ-1375, REQ-2282: the tags the source supplied, {table: [...], columns: {name: [...]}}:
+    # one no longer held was removed. NULL: none recorded (schema.sql).
+    Column("source_tags", JSON(none_as_null=True)),
     Column("materialize", Boolean, nullable=False, server_default=false()),
     Column("row_materialize", Boolean, nullable=False, server_default=false()),  # REQ-1865
     # REQ-413: when the table was registered; a discovery form names the tables registered since
@@ -1066,6 +1069,21 @@ glossary_term_edges = Table(
         "'TRANSLATION_OF', 'ANTONYM_OF')",
         name="glossary_term_edges_rel_type_check",
     ),
+)
+
+# REQ-2281 (amended 2026-12-03, BULK ACCEPT UNDOES AS ONE): each bulk accept of suggested term edges,
+# one change set: who made it and when, every mapping it made (the edge, its status before, the
+# relationships it covers), and who undid it. See schema.sql.
+term_edge_change_sets = Table(
+    "term_edge_change_sets",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("mappings", JSON, nullable=False),
+    Column("made_by", Text),
+    Column("made_at", DateTime(timezone=True), nullable=False),
+    Column("undone_by", Text),
+    Column("undone_at", DateTime(timezone=True)),
+    Column("tenant_id", Uuid),
 )
 
 # REQ-1591: a term's DECLARED domains — written only for an abstract term (which holds no refs

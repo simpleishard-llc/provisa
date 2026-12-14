@@ -71,6 +71,7 @@ BYTES = [b"", b"\x00'\xff", b"\\", b'"', b"plain"]
 DECIMALS = [
     Decimal(text) for text in ("1.50", "-0.00", "7", "-7", "1E+5", "1E-7", "0.1234567890123456789")
 ]
+DECIMALS += [Decimal(2**63), Decimal(-(2**70)), Decimal("9" * 5000), Decimal("1." + "3" * 99)]
 NESTED: list[Any] = [
     [],
     [None],
@@ -158,6 +159,7 @@ def test_a_value_psycopg_refuses_has_no_compiled_form(conn, value: Any) -> None:
         Decimal("NaN"),
         10**4300,
         [Decimal("1.5"), 2**70],
+        [Decimal(2**70), 2**70],
     ],
     ids=lambda v: type(v).__name__,
 )

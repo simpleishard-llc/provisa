@@ -31,6 +31,7 @@ import threading
 from typing import Any
 
 from provisa.jdbc_source.settings import InvalidJdbcSource
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 #: The settings a jdbc: URL needs beside it (the source's federation hints).
 DRIVER_JAR = "jdbc_driver_jar"
@@ -134,7 +135,9 @@ def connect(url: str, jar: str, driver_class: str, user: str, password: str) -> 
         props.setProperty("password", password)
     jconn = driver.connect(url, props)
     if jconn is None:
-        raise InvalidJdbcSource(f"the JDBC driver {driver_class} does not accept {url}")
+        raise InvalidJdbcSource(
+            f"the JDBC driver {driver_class} does not accept {shown_address(url)}"
+        )
     return dbapi.Connection(
         jconn,
         dbapi._default_adapters,
