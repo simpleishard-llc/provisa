@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock
 
 import duckdb
 import pytest
+import yaml
 from sqlalchemy import select
 
 from provisa.core.config_loader import (
@@ -30,12 +31,27 @@ from provisa.core.config_loader import (
     rebuild_from_config,
     seed_config,
 )
+from provisa.core.config_loader import read_config_with_includes
 from provisa.core.repositories import rls as rls_repo
 from provisa.core.schema_org import registered_tables
+from tests.unit import test_demo_class_grounding as demos
 from tests.unit import test_governed_relation_source_name as source
 from tests.unit.test_column_rules_in_config import _store
 
 clickhouse = source.clickhouse
+plane = demos.plane
+launched = demos.launched
+
+#: Every shipped configuration that declares a row rule or a write grant.
+_SHIPPED = sorted(
+    str(p.relative_to(demos._REPO))
+    for p in [
+        *(demos._REPO / "config").glob("*.yaml"),
+        *(demos._REPO / "demo" / "named").glob("*/config.yaml"),
+    ]
+    if (raw := yaml.safe_load(p.read_text()) or {}).get("rls_rules")
+    or any(t.get("write_grants") for t in raw.get("tables") or [])
+)
 
 #: What a rule names, and why the load is refused for it.
 _REFUSED = {
@@ -215,3 +231,22 @@ async def test_a_rule_that_loads_keeps_its_rows_on_duckdb_and_clickhouse(
         con.execute(source._DUCKDB)
         assert con.execute(source._written(physical, "duckdb")).fetchall() == [(2,)]
     assert source._on_clickhouse(clickhouse, physical) == ["2"]
+
+
+@pytest.mark.parametrize("path", _SHIPPED)
+async def test_every_rule_a_shipped_configuration_declares_loads(plane, monkeypatch, path):
+    from provisa.core.demo_bundles import store_namespaces
+
+    config = demos._REPO / path
+    for name, value in store_namespaces(config.parent).items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", str(config.parent))
+    # The banking demo's own servers, which its launch starts; a load does not reach them.
+    for name in ("LEDGER", "WAREHOUSE"):
+        address = f"postgresql://u:p@127.0.0.1:9/{name.lower()}"
+        monkeypatch.setenv(f"PROVISA_DEMO_{name}_PG_URL", address)
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:9/0")
+    declared = parse_config_dict(read_config_with_includes(config))
+    async with plane.acquire() as conn:
+        await apply_config(declared, conn)
+        assert len(await rls_repo.list_all(conn)) == len(declared.rls_rules)
