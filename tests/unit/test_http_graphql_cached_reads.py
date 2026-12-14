@@ -572,7 +572,7 @@ INSERT INTO public.yards VALUES (1, 'Upper'), (2, 'Lower')
 
 @pytest.fixture(scope="module")
 def federated(postgres, store):  # noqa: F811
-    """A server whose reads the engine answers, of two PostgreSQL sources and an API."""
+    """A server whose reads the engine answers, of three PostgreSQL sources and an API."""
     shipping = ThreadingHTTPServer(("127.0.0.1", 0), _Shipping)
     threading.Thread(target=shipping.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{shipping.server_port}"
@@ -744,6 +744,33 @@ def test_a_cached_answer_of_the_engines_ends_with_its_time_and_its_tables(federa
 def test_the_processors_time_a_cached_answer_of_the_engines_takes(federated, name, by, capsys):
     each = _timed(federated, name, _cached(FEDERATED[name]), None, by, capsys)
     assert by == "python" or each < 1.0
+
+
+def _scratch(boot: WorkerBoot) -> list[str]:
+    with _connect(boot) as sock:
+        answer = _send(sock, "GET", "/test/scratch", b"", {})
+    assert answer.status == 200, answer
+    return json.loads(answer.body)
+
+
+@pytest.mark.usefixtures("_no_federated_answer")
+def test_no_answer_leaves_the_table_its_rows_were_landed_in(federated):
+    """REQ-1986: more rows than the large-result threshold, of a table kept for no time, are
+    landed for the one statement. A read the cache answers runs none, and drops them too."""
+    query = _cached(FEDERATED["an API asked with a parameter"].replace("Ace", "Landed"))
+    _set(federated, redirect__threshold=0)
+    try:
+        said = [
+            dict(_ask(federated, query, **_PYTHONS).headers)["x-provisa-cache"] for _ in range(4)
+        ]
+        assert said == ["MISS", "HIT", "HIT", "HIT"]
+        assert federated.log_text().count("rows → scratch") == 4
+        until = time.monotonic() + 20
+        while (left := _scratch(federated)) and time.monotonic() < until:
+            time.sleep(0.1)  # a hit's are dropped on a background worker
+        assert left == []
+    finally:
+        _set(federated, redirect__threshold=100_000)
 
 
 def _plan(**held: Any) -> SimpleNamespace:

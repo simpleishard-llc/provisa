@@ -67,6 +67,19 @@ async def _setting(request: Request) -> JSONResponse:
     return JSONResponse({})
 
 
+async def _scratch(_request: Request) -> JSONResponse:
+    """The scratch tables the engine holds (REQ-1986)."""
+    from provisa.api.app import state
+    from provisa.auth.wiring import resolve_default_org_id
+    from provisa.core.request_context import current_org
+
+    current_org.set(resolve_default_org_id(state.config))
+    with state.federation_engine.isolated_sync() as engine:
+        engine.execute("SELECT table_name FROM information_schema.tables")
+        held = [name for (name,) in engine.fetchall() if name.startswith("scratch__")]
+    return JSONResponse(held)
+
+
 class _Counted:
     """The query instruments, in the place of those a collector is sent: what each was given."""
 
@@ -95,6 +108,7 @@ _OWN = Router(
     [
         Route("/test/state", _state),
         Route("/test/hold", _hold),
+        Route("/test/scratch", _scratch),
         Route("/test/signals", _signals),
         Route("/test/setting", _setting, methods=["PUT"]),
     ]
