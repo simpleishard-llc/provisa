@@ -30,7 +30,7 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import is_write_target, lead_with, names_a_cte_in_scope
-from provisa.compiler.governed_relation import ReadThrough, read_name, read_through
+from provisa.compiler.governed_relation import RULE_NAME, ReadThrough, read_name, read_through
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.core.ir_types import EPOCH_UNITS
@@ -757,13 +757,18 @@ def _stands_free(tbl: exp.Table) -> bool:
 def _ungoverned_reads(tree: exp.Expr, ctx: CompilationContext) -> Iterator[exp.Table]:
     """Each registered table, and each bare name no CTE in scope and no temporary table answers,
     that ``tree`` reads outside every governed relation, and not left standing there
-    (:data:`RULE_FREE`)."""
+    (:data:`RULE_FREE`); and each name of a rule's own (:data:`RULE_NAME`) the role defines."""
     from provisa.compiler import temp_tables
     from provisa.compiler.stage2 import _inside_governed
 
     registered = context_derived(ctx, "registered_relations", _registered_relations)
     for tbl in tree.find_all(exp.Table):
         if not isinstance(tbl.this, exp.Identifier):
+            continue
+        if tbl.meta.get(RULE_NAME):
+            # An administrator's rule names it: the source's own, never what the role calls so.
+            if names_a_cte_in_scope(tbl) or tbl.name in temp_tables.names():
+                yield tbl
             continue
         if tbl.db:
             judged = (tbl.db.lower(), tbl.name.lower()) in registered

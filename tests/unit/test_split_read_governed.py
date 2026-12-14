@@ -627,15 +627,63 @@ async def test_a_row_rule_reads_its_own_table(model, routed, zones, led):
     assert _answers(await _read(led + "SELECT people.id FROM people", routed)) == [(1,)]
 
 
+def _holding(name: str) -> temp_tables.TempSession:
+    """A session holding a temporary table ``name`` of ids."""
+    session = temp_tables.TempSession()
+    session.tables[name] = temp_tables.TempTable(name=name, columns=[("id", "integer")])
+    return session
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("zones", ["zones", "s.zones"])
-async def test_a_view_reads_its_own_table(model, routed, zones):
+async def test_a_temporary_table_is_read_by_its_own_name(model, routed):
+    token = temp_tables.bind(_holding("zones"))
+    try:
+        assert _bare(await _read("SELECT id FROM zones", routed)) == {"zones"}
+    finally:
+        temp_tables.unbind(token)
+
+
+@pytest.mark.asyncio
+async def test_a_row_rule_reads_its_own_table_beside_a_temporary_one(model, routed):
+    model.rls_contexts["analyst"].rules[_PEOPLE] = "id IN (SELECT id FROM zones WHERE id = 1)"
+    token = temp_tables.bind(_holding("zones"))
+    try:
+        assert _answers(await _read("SELECT people.id FROM people", routed)) == [(1,)]
+    finally:
+        temp_tables.unbind(token)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "sql",
+    ["SELECT people.id FROM people", "UPDATE s.near SET name = 'x' WHERE id = 1"],
+)
+async def test_a_name_only_a_rule_knows_is_not_the_roles_to_define(model, routed, sql):
+    for table in (_PEOPLE, _NEAR):
+        model.rls_contexts["analyst"].rules[table] = "id IN (SELECT id FROM listed)"
+    assert _bare(await _read(sql, routed)) == {"listed"}  # the source's own
+    for rows in ("WITH listed AS (SELECT 2 AS id) ", "WITH RECURSIVE listed AS (SELECT 2 AS id) "):
+        with pytest.raises(PermissionError, match="V006"):
+            await _pipeline._govern_and_route(rows + sql, "analyst")
+    token = temp_tables.bind(_holding("listed"))
+    try:
+        with pytest.raises(PermissionError, match="V006"):
+            await _pipeline._govern_and_route(sql, "analyst")
+    finally:
+        temp_tables.unbind(token)
+
+
+@pytest.mark.asyncio
+async def test_a_view_reads_its_own_table(model, routed):
     model.contexts["analyst"].tables["said"] = _meta(5, "said", "pg")
     model.tables.append(_table(5, "said", "pg", [_col("id")]))
-    model.view_sql_map = {"s.said": f"SELECT z.id AS id FROM {zones} AS z"}
+    model.view_sql_map = {"s.said": 'SELECT z.id AS id FROM "pg"."s"."zones" AS z'}
     model.role_build_inputs = {"withdrawn_tables": []}
-    sql = "WITH zones AS (SELECT 9 AS id) SELECT v.id FROM s.said AS v"
-    assert _answers(await _read(sql, routed)) == [(1,), (2,)]
+    sql = "WITH {n} AS (SELECT 9 AS id) SELECT v.id FROM s.said AS v"
+    assert _answers(await _read(sql.format(n="other"), routed)) == [(1,), (2,)]
+    for name in ("zones", "ZONES"):
+        with pytest.raises(PermissionError, match="V006"):
+            await _pipeline._govern_and_route(sql.format(n=name), "analyst")
 
 
 # --- a compiled write -------------------------------------------------------------------------------
@@ -715,9 +763,7 @@ async def test_a_compiled_write_by_key_is_routed(model, routed, monkeypatch):
 @pytest.mark.parametrize("name", ["people", "other", '"Other"'])
 @pytest.mark.parametrize("held", ["tmp", "s.zones"])
 async def test_a_stages_key_read_names_no_cte_it_does_not_hold(model, routed, name, held):
-    session = temp_tables.TempSession()
-    session.tables["tmp"] = temp_tables.TempTable(name="tmp", columns=(("id", "integer"),))
-    token = temp_tables.bind(session)
+    token = temp_tables.bind(_holding("tmp"))
     try:
         plan = await _pipeline._govern_and_route(
             f"WITH {name} AS (SELECT 1 AS id), c AS (SELECT z.id, enrich(z.id) FROM s.zones AS z) "

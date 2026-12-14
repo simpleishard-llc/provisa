@@ -28,7 +28,12 @@ from provisa.compiler.cte_utils import (
     physical_tables,
     reads_of,
 )
-from provisa.compiler.governed_relation import OWN_IDENTIFIER, SOURCE_NAME, keep_each_read
+from provisa.compiler.governed_relation import (
+    OWN_IDENTIFIER,
+    RULE_NAME,
+    SOURCE_NAME,
+    keep_each_read,
+)
 from provisa.compiler.rls import Rule, all_of, every_row, qualified_filter
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import extracts_paths, stored_path
@@ -945,35 +950,52 @@ def _table_id_for_node(table_node: exp.Table, gov_ctx: GovernanceContext) -> int
     return table_id_of(table_node, gov_ctx.table_map)
 
 
-def name_in_full(tbl: exp.Table, gov_ctx: GovernanceContext, *, aliased: bool = True) -> None:
-    """Name the registered table ``tbl`` names by its bare name in full, in place, so no CTE of
-    the statement it is put in is read for it (REQ-039). ``tbl`` is no part of the statement the
-    role wrote the CTE's name for: a write's target, a table an administrator's rule reads. The
-    name its columns are qualified by stays its own: its alias, where one may be written
-    (``aliased``) and the full name ends in another. A name already in full, a CTE's and one of no
-    registered table are left as they are."""
-    if tbl.args.get("db") is not None or not isinstance(tbl.this, exp.Identifier):
-        return
-    tid = _table_id_for_node(tbl, gov_ctx)
-    if tid is None:
-        return
+def _bare_name(tbl: exp.Table) -> bool:
+    """Whether ``tbl`` names a relation by its name alone."""
+    return tbl.args.get("db") is None and isinstance(tbl.this, exp.Identifier)
+
+
+def _name_in_full(
+    tbl: exp.Table, tid: int, gov_ctx: GovernanceContext, *, aliased: bool = True
+) -> None:  # REQ-039
+    """Name table ``tid``, which the bare name ``tbl`` is, in full, in place, so nothing the role
+    names -- a CTE, a temporary table -- is read for it. Its columns stay qualified by the name
+    they were: its alias, where one may be written (``aliased``) and the full name ends in
+    another."""
     schema, name = gov_ctx.full_names[tid]
     if aliased and not tbl.alias and tbl.name != name:
         tbl.set("alias", exp.TableAlias(this=tbl.this.copy()))
     tbl.set("this", exp.to_identifier(name, quoted=True))
     tbl.set("db", exp.to_identifier(schema, quoted=True))
     if _table_id_for_node(tbl, gov_ctx) != tid:
-        raise PermissionError(
-            f"[V006] {name!r} is ambiguous beside a CTE of its name: name it by its schema"
-        )
+        raise PermissionError(f"[V006] the name {name!r} is of more than one table here")
+
+
+def _name_target(write: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
+    """Name the table ``write`` writes in full, in place: it is copied into reads of its own,
+    where its bare name would be a CTE's the statement defines."""
+    from provisa.compiler.write_admission import _target
+
+    target = _target(write)[0]  # pyright: ignore[reportArgumentType]
+    tid = _table_id_for_node(target, gov_ctx) if _bare_name(target) else None
+    if tid is not None:  # None: named in full, or refused by admission
+        _name_in_full(target, tid, gov_ctx, aliased=not isinstance(write, exp.Insert))
 
 
 def rule_in_full(rule: Rule, gov_ctx: GovernanceContext) -> Rule:  # REQ-039
-    """A copy of ``rule``, an administrator's, each registered table it reads named in full
-    (:func:`name_in_full`): what it reads is never a CTE of the statement it is put in."""
+    """A copy of ``rule``, an administrator's, as it is put into a statement: each registered table
+    it reads by its bare name is named in full, so it is never read for a CTE or a temporary
+    table of the role's; a bare name the role's model does not hold is marked
+    (:data:`RULE_NAME`), and the statement refused where the role defines it."""
     named = rule.copy()
     for tbl in list(named.find_all(exp.Table)):
-        name_in_full(tbl, gov_ctx)
+        if not _bare_name(tbl) or names_a_cte_in_scope(tbl):
+            continue
+        tid = gov_ctx.table_map.get(tbl.name)
+        if tid is None:
+            tbl.meta[RULE_NAME] = True
+        else:
+            _name_in_full(tbl, tid, gov_ctx)
     return named
 
 
@@ -3022,8 +3044,7 @@ def _govern_write(
     read over the served, masked columns of the rows it wrote. Returns the statement."""
     from provisa.compiler.write_admission import _target, admit_write
 
-    # The target is copied below into reads of its own, where a CTE could take its bare name.
-    name_in_full(_target(write)[0], gov_ctx, aliased=not isinstance(write, exp.Insert))  # pyright: ignore[reportArgumentType]
+    _name_target(write, gov_ctx)
     # The CTEs of the statement the write reads where it stands in one of them.
     ahead = ctes_read(write, tree.args["with_"]) if write is not tree else None
     role_where = write.args.get("where") if isinstance(write, (exp.Update, exp.Delete)) else None

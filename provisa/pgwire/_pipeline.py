@@ -1872,7 +1872,7 @@ async def _read_document_paths(tree: Any, state: Any) -> bool:  # REQ-039, REQ-9
     return read_document_paths(tree, paths)
 
 
-async def _off_loop(fn, *args, **kwargs):
+async def _off_loop(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     """REQ-1882: run a synchronous, CPU-bound call (sqlglot parsing, the regex-based SQL-rewrite
     passes) on the default thread pool executor instead of in-line on the caller's event loop.
 
@@ -1888,13 +1888,11 @@ async def _off_loop(fn, *args, **kwargs):
     that loop serves one connection, so the call blocks no one else and the request never leaves
     its thread. On the shared process loop (HTTP/GraphQL/gRPC) this still offloads to the pool.
     """
-    loop = asyncio.get_running_loop()
-    if kwargs:
-        from functools import partial
-
-        fn = partial(fn, **kwargs)
-        return await loop.run_in_executor(None, fn, *args)
-    return await loop.run_in_executor(None, fn, *args)
+    # In the request's own context, as asyncio.to_thread runs a call: a stage reads what its
+    # session holds there (compiler/temp_tables.py, REQ-615), and a pool thread has none.
+    own = contextvars.copy_context()
+    call: Callable[[], Any] = functools.partial(own.run, fn, *args, **kwargs)
+    return await asyncio.get_running_loop().run_in_executor(None, call)
 
 
 def embedding_provider(model: Any) -> Any:  # REQ-2002
