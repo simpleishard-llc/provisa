@@ -488,6 +488,30 @@ def test_a_source_is_called_what_the_picker_calls_its_type():
     }
 
 
+async def test_a_sources_type_and_brand_are_read_from_the_model_store(tmp_path):
+    from sqlalchemy import insert
+
+    from provisa.core import schema_org
+    from provisa.core.database import Database, create_engine_from_url
+
+    store = Database(
+        create_engine_from_url(f"sqlite+pysqlite:///{tmp_path / 'store.db'}"), name="search-names"
+    )
+    with store.engine.begin() as conn:
+        schema_org.metadata.create_all(conn, tables=[schema_org.sources])
+    async with store.acquire() as conn:
+        for row in (
+            {"id": "code", "type": "graphql_remote", "federation_hints": {"brand": "github"}},
+            {"id": "crm", "type": "postgresql", "federation_hints": {}},
+            {"id": "other", "type": "mysql", "federation_hints": {}},
+        ):
+            await conn.execute_core(insert(schema_org.sources).values(**row))
+        assert await text_runtime.source_kinds(conn, ["code", "crm"]) == {
+            "code": ("graphql_remote", {"brand": "github"}),
+            "crm": ("postgresql", {}),
+        }
+
+
 async def test_a_source_holds_only_its_own_places(monkeypatch):
     """With room for two of a source and three in all, a source with five waiting columns leaves
     another's column its place, and never reads more than two at once."""

@@ -210,6 +210,27 @@ async def test_no_hook_costs_a_statement_nothing(pipeline, path, monkeypatch):  
     await _PATHS[path](pipeline)
 
 
+@pytest.mark.asyncio
+async def test_asking_whether_a_read_is_refused_plans_none(pipeline, asked_of, monkeypatch):  # noqa: F811
+    """REQ-2282: the hook's and the role's refusal are the read's own, and nothing is routed."""
+
+    async def _never(*_args, **_named):
+        raise AssertionError("planned")
+
+    monkeypatch.setattr(pipeline.mod, "route_governed", _never)
+    admit, state = pipeline.mod.admit_read, pipeline.state
+    allowed = asked_of(_Hook(additional_filter="region = 'us-east'"))
+    await admit(_SQL, "analyst", state)
+    assert len(allowed.asked) == 1
+    for refusal in (_Hook(approved=False), _Hook(additional_filter="tenant = 1")):
+        asked_of(refusal)
+        with pytest.raises(pipeline.mod.ApprovalDenied):
+            await admit(_SQL, "analyst", state)
+    asked_of(None)
+    with pytest.raises(PermissionError):
+        await admit("SELECT id FROM hr.salaries", "analyst", state)
+
+
 # --- the code rule --------------------------------------------------------------------------------
 
 _PIPELINE = Path(provisa.__file__).parent / "pgwire" / "_pipeline.py"
