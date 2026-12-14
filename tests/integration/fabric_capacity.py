@@ -48,6 +48,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 from provisa.federation import fabric_capacity as _product
+from tests.workflow_log import masked
 
 # States in which the capacity was brought up by someone other than the test about to use it.
 _ALREADY_RUNNING = ("Active", "Resuming")
@@ -263,7 +264,7 @@ def _fabric_client():
     import httpx
     from azure.identity import DefaultAzureCredential
 
-    token = DefaultAzureCredential().get_token(_FABRIC_SCOPE).token
+    token = masked(DefaultAzureCredential().get_token(_FABRIC_SCOPE).token)
     return httpx.Client(headers={"Authorization": f"Bearer {token}"}, timeout=60.0)
 
 
@@ -310,7 +311,7 @@ def _create_capacity() -> None:
     from tests.integration.cloud_run_tag import run_tags
 
     name = os.environ["FABRIC_CAPACITY_NAME"]
-    arm_token = DefaultAzureCredential().get_token(_product._ARM_SCOPE).token
+    arm_token = masked(DefaultAzureCredential().get_token(_product._ARM_SCOPE).token)
     with _product._client() as client:
         url = _capacity_url(client)
         params = {"api-version": _product._API_VERSION}

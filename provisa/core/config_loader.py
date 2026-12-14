@@ -1076,11 +1076,15 @@ async def _upsert_single_table(
     # repository refuses it rather than persisting a hole the catalog renders as "unknown".
     # REQ-1965: a column declared natively nested registers as json with its hidden attributes,
     # as admin registration records it.
-    settle_declared_columns(tbl.columns, await _source_kind(conn, tbl, src))
+    kind = await _source_kind(conn, tbl, src)
+    settle_declared_columns(tbl.columns, kind)
+    from provisa.discovery.declared_keys import canonical_keys
+
     # REQ-1921: a configuration carries a withdrawn table as withdrawn.
     await table_repo.upsert(
         conn,
         tbl,
+        declared=canonical_keys(kind, tbl.table_name),  # REQ-1923, REQ-2282
         withdrawn=tbl.withdrawn,
         config_foreign_keys=foreign_keys,
     )

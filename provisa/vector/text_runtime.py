@@ -13,6 +13,7 @@
 * :func:`tag_changed` -- the tag hook: tagging a column declares its companion table and starts
   embedding it in the background, removing the tag drops it.
 * :func:`table_registered` -- the registration hook: a table that comes with the tag starts too.
+* :func:`configuration_applied` -- the same for the tables a configuration loads.
 * :func:`refresh_all` -- one refresh of every companion: reconciled against the tags (any route
   that removed a tag or a table is caught here), then the rows new or changed since the last one
   read and embedded (:mod:`provisa.vector.text_refresh`). Run by the scheduler every
@@ -211,13 +212,28 @@ async def table_registered(state: Any, pool: Any, table_id: int) -> None:  # REQ
         start(state, table_id)
 
 
-def start(state: Any, table_id: int, *, full: bool = False) -> None:  # REQ-2282
-    """Start a refresh of table ``table_id``'s companions in the background, a ``full`` check of
-    every text when asked; the caller never waits for it."""
+async def configuration_applied(state: Any) -> bool:  # REQ-2282
+    """The configuration's registration hook: every ``natural_language`` column of the tables it
+    loaded has its companion declared, as a table registered in the admin does, so it can be
+    searched at once. Whether there is one; the caller starts its embedding, or leaves it to the
+    org's next scheduled refresh."""
+    from provisa.entities.text.scope import load_targets
+
+    async with state.model_db.acquire() as conn:
+        tagged = await load_targets(conn)
+    if tagged:
+        await _reconcile(state, companion_store(state), tagged)
+    return bool(tagged)
+
+
+def start(state: Any, table_id: int | None, *, full: bool = False) -> None:  # REQ-2282
+    """Start a refresh of table ``table_id``'s companions (None: every table's) in the
+    background, a ``full`` check of every text when asked; the caller never waits for it."""
     from provisa.core.connection_loop import spawn_background
 
     _ask(table_id, full=full)
-    spawn_background(_do_asked(state), name=f"{JOB_ID}:table_{table_id}")
+    of = "every_table" if table_id is None else f"table_{table_id}"
+    spawn_background(_do_asked(state), name=f"{JOB_ID}:{of}")
 
 
 def _bound() -> tuple[str, str]:

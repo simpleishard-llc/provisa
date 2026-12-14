@@ -15,7 +15,7 @@
     "serverStarting": "Le serveur de démonstration démarre…",
     "connecting": "Connexion au serveur…",
     "elapsed": "{{time}} écoulées",
-    "coldStart": "Une démo inactive met environ une minute à démarrer.",
+    "coldStart": "Une démo inactive démarre généralement en moins d'une minute, ou en trois minutes au plus lorsque le serveur de démos est occupé.",
     "gaveUp": "La démo ne s'est pas ouverte en {{minutes}} minutes. Réessayez plus tard.",
     "queuedHeadline": "Nos démos sont très demandées en ce moment.",
     "queuedPlaceEta_one": "Vous êtes n° {{position}} dans la file : votre démo démarrera d'elle-même dans environ {{count}} minute.",

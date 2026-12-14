@@ -934,6 +934,48 @@ async def test_nothing_is_kept_where_the_engine_is_always_on(monkeypatch):
     assert engine_wake.defer_to_engine("a step", _step) is False
 
 
+async def test_what_a_deferred_build_left_to_do_runs_once_its_engine_serves(monkeypatch):
+    """REQ-2282: the embedding tables of a configuration loaded while the engine slept are
+    declared after the wake, bound to the org whose build left them."""
+    from provisa.core.request_context import active_env, current_org
+
+    monkeypatch.setattr(engine_wake.k8s, "provisioning_available", lambda: False)
+    seen: list[str] = []
+    done = threading.Event()
+
+    async def _awake(_state) -> None:
+        seen.append("awake")
+
+    async def _then() -> None:
+        seen.append(f"then in {current_org.get()}/{active_env()}")
+        done.set()
+
+    monkeypatch.setattr(engine_wake, "ensure_engine_awake", _awake)
+    runtime = SimpleNamespace(isolated_engine=True)
+    state = SimpleNamespace(org_registry=SimpleNamespace(get=lambda _key: runtime))
+    engine_wake.finish_deferred_build(state, "acme", "prod", then=_then)
+    assert await asyncio.to_thread(done.wait, 10)
+    assert seen == ["awake", "then in acme/prod"]
+
+
+def test_a_start_and_an_org_build_declare_the_embedding_tables_of_what_they_loaded():
+    """REQ-2282: only after the schemas are built, only where a configuration was loaded, and on
+    an engine that serves."""
+    import inspect
+
+    from provisa.api import app as app_module
+
+    boot = inspect.getsource(app_module._load_and_build)
+    kept = 'if not defer_to_engine("text embedding tables", _declare_text_embeddings):'
+    assert "if _seeded_now:" in boot[: boot.index(kept)].rsplit("_mark(", 1)[1]
+    assert boot.index("await _rebuild_schemas(raw_config") < boot.index(kept)
+    build = inspect.getsource(app_module._build_org_runtime)
+    declared = build.index("await _declare_text_embeddings()")
+    assert build.index("await _converge_after_seed(") < declared
+    assert "if configuration_loaded and not engine_deferred:" in build[:declared]
+    assert "then=_declare_text_embeddings if configuration_loaded else None" in build
+
+
 async def test_two_queries_after_a_wake_rebuild_the_orgs_runtime_once(fake_k8s, monkeypatch):
     """A deferred build is finished by the wake's own step and by whichever query came first: one
     rebuild serves both, rather than the second dropping the runtime the first just built."""

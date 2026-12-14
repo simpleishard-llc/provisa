@@ -26,6 +26,7 @@ from tests.sql_text import apply_governance
 from provisa.entitlements import runtime
 from provisa.entitlements.lists import HeldEntitlements, effective_lists
 from provisa.entitlements.mask import MaskCache, MemberInput, compute_mask
+from provisa.federation.replica_address import ReplicaRoutes
 from provisa.pgwire import _pipeline
 from provisa._encoders.plans import Key
 from provisa.pgwire.governed_plan import PlanSlot
@@ -599,7 +600,7 @@ async def test_callers_differing_only_in_zone_get_separate_engine_forms(monkeypa
     """A kept plan's physical text serves every zone (REQ-2171); what is written for one zone is
     its engine form, kept with the plan and derived again for another."""
     memo: dict = {}
-    state = SimpleNamespace(federation_engine=object())
+    state = SimpleNamespace(federation_engine=object(), replica_routes=ReplicaRoutes())
     zone = {"now": "Asia/Tokyo"}
     monkeypatch.setattr(_pipeline, "zone_cache_key", lambda: zone["now"])
 

@@ -127,7 +127,7 @@ async def test_the_ui_server_asks_the_deployment_and_starts_no_sandbox_for_it(mo
         headers = {"host": f"{org}.provisa.dev", "x-org-provisa": org}
         monkeypatch.setattr(ui_server, "SANDBOX_API_URL", None)
         monkeypatch.setattr(ui_server, "SANDBOX_SUPERVISOR_URL", "http://sandbox:8100")
-        assert await ui_server.resolve_api_base(path, headers) == "http://provisa:8000"
+        assert await ui_server.resolve_api_base("GET", path, headers) == "http://provisa:8000"
         monkeypatch.setattr(ui_server, "SANDBOX_SUPERVISOR_URL", None)
         monkeypatch.setattr(ui_server, "SANDBOX_API_URL", "http://provisa-sandbox:8000")
-        assert await ui_server.resolve_api_base(path, headers) == "http://provisa:8000"
+        assert await ui_server.resolve_api_base("GET", path, headers) == "http://provisa:8000"
