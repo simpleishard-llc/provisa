@@ -585,6 +585,7 @@
       "table_state_from_function": "La table '{{table}}' est dérivée de la fonction '{{name}}' et en a l'état de publication : elle n'est ni retirée ni remise en service seule",
       "table_region_from_function": "La table '{{table}}' est dérivée de la fonction '{{name}}' et a sa région : elle n'est pas déplacée seule vers une autre région",
       "name_reserved_prefix": "Le nom '{{table}}' est réservé : les noms commençant par _provisa_ appartiennent à Provisa. Utilisez un autre nom.",
+      "source_column_reserved_prefix": "Le nom '{{table}}' est réservé : les noms commençant par _provisa_ appartiennent à Provisa. Pour enregistrer une colonne source de ce nom, donnez un alias à la colonne.",
       "table_name_reserved": "Le nom de table '{{table}}' est réservé : les commandes d'un domaine sont servies sous 'commands'. Enregistrez la table sous un autre nom ou alias.",
       "domain_stewards_saved": "Intendants du domaine '{{domain}}' enregistrés",
       "table_has_dependents": "La table '{{name}}' est encore lue ou référencée par d'autres objets : retirez-les ou modifiez-les d'abord",

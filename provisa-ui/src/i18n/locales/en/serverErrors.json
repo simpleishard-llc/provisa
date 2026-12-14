@@ -585,6 +585,7 @@
       "table_state_from_function": "Table '{{table}}' is derived from the function '{{name}}' and has its release state: it is not withdrawn or put back on its own",
       "table_region_from_function": "Table '{{table}}' is derived from the function '{{name}}' and has its region: it is not moved to another region on its own",
       "name_reserved_prefix": "The name '{{table}}' is reserved: names beginning with _provisa_ are Provisa's own. Use another name.",
+      "source_column_reserved_prefix": "The name '{{table}}' is reserved: names beginning with _provisa_ are Provisa's own. To register a source column of that name, give the column an alias.",
       "table_name_reserved": "Table name '{{table}}' is reserved: a domain's commands are served under 'commands'. Register the table under another name or alias.",
       "domain_stewards_saved": "Domain '{{domain}}' stewards saved",
       "table_has_dependents": "Table '{{name}}' is still read or referred to by other objects: retire or change them first",

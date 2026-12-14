@@ -22,6 +22,7 @@ from unittest.mock import MagicMock
 
 import duckdb
 import pytest
+import sqlglot
 from pydantic import ValidationError
 
 from provisa.api import stats_commands
@@ -32,7 +33,16 @@ from provisa.compiler.rls import RLSContext, as_rule
 from provisa.compiler.sql_gen import TableMeta
 from provisa.compiler.sql_validator import GovernanceRefused
 from provisa.core import domain_policy
-from provisa.core.models import Column, DatasetColumn, Table
+from provisa.core.models import (
+    Column,
+    ComputedColumn,
+    DatasetColumn,
+    Metric,
+    RLSRule,
+    Table,
+    ViewMetricsSpec,
+    WriteGrant,
+)
 from provisa.transpiler import transpile
 from tests.unit import test_governed_relation_source_name as source
 from tests.unit.test_governed_relation_source_name import (
@@ -52,10 +62,14 @@ _SPELLINGS = [
     "_proviſa_source",  # and the long s for S
     "＿provisa_source",  # SQL Server tells no width apart
     "_provisá_source",  # MySQL tells no accent apart
+    "_provißa_source",  # and reads ß as s
+    "_PROVI\u1e9eA_SOURCE",
 ]
+# An engine passes over a control character; a registered name holds none, whatever it says.
+_WITH_A_CONTROL_CHARACTER = ["_provisa\x01_source", "\x00_provisa_source"]
 
 
-@pytest.mark.parametrize("name", _SPELLINGS)
+@pytest.mark.parametrize("name", [*_SPELLINGS, *_WITH_A_CONTROL_CHARACTER])
 def test_the_prefix_is_reserved_in_every_spelling_an_engine_reads_alike(name):
     assert domain_policy.reserved_name(name)
 
@@ -72,7 +86,10 @@ _REFUSED = [
     "SELECT * FROM s.trips AS t(a, b, _provisa_source)",
     "SELECT t.a, t.b FROM s.trips AS t(a, b, _provisa_source)",
     "SELECT t._provisa_source, t.b FROM s.trips AS t(_provisa_source, b)",
-    *(f'SELECT t.a FROM s.trips AS t(a, b, "{name}")' for name in _SPELLINGS),
+    *(
+        f'SELECT t.a FROM s.trips AS t(a, b, "{name}")'
+        for name in (*_SPELLINGS, _WITH_A_CONTROL_CHARACTER[0])
+    ),
     "SELECT t.a FROM s.trips AS t(a, b, _PROVISA_SOURCE)",
     # a relation's alias
     "SELECT _provisa_source.id, _provisa_source.fare FROM s.trips _provisa_source",
@@ -203,16 +220,114 @@ def test_a_table_or_column_is_not_registered_under_a_reserved_name(name):
     for given in ({"table_name": name}, {"alias": name}):
         with pytest.raises(ValidationError, match="names beginning with _provisa_"):
             Table(**_fields(**given))
-    for given in ({"name": name}, {"name": "fare", "alias": name}):
+    for given in ({"name": name}, {"name": "fare", "alias": name}, {"name": name, "alias": name}):
         with pytest.raises(ValidationError, match="names beginning with _provisa_"):
             Column(visible_to=["analyst"], **given)
         with pytest.raises(ValidationError, match="names beginning with _provisa_"):
             DatasetColumn(type="integer", **given)
 
 
+_OWN_RELATIONS = sorted(domain_policy.OWN_RELATIONS)
+
+
+def test_a_source_column_of_a_reserved_name_is_registered_under_an_alias():
+    """Provisa's own Neo4j export writes ``_provisa_id``; the refusal says how to register it."""
+    for model, given in ((Column, {"visible_to": ["analyst"]}), (DatasetColumn, {"type": "text"})):
+        with pytest.raises(ValidationError, match="set its alias"):
+            model(name="_provisa_id", **given)
+        for alias in ("_provisa_other", "_PROVISA_ID"):
+            with pytest.raises(ValidationError, match="names beginning with _provisa_"):
+                model(name="_provisa_id", alias=alias, **given)
+        model(name="_provisa_id", alias="node_id", **given)
+        # An engine that reads a qualifier as a column first would take it for governance's relation.
+        for own in (*_OWN_RELATIONS, "_PROVISA_SOURCE", "_provisa_source_0"):
+            with pytest.raises(ValidationError, match="names beginning with _provisa_"):
+                model(name=own, alias="node_id", **given)
+
+
+# Reserved names the code writes that a source's column never stands beside: a name that is no SQL
+# identifier of a statement, and the relations of the catalog's forms, which read Provisa's own tables.
+_BESIDE_NO_SOURCE_COLUMN = {
+    "_provisa_attach",  # an engine connection's database
+    "_provisa_comments",
+    "_provisa_describe",  # around a whole statement, whose outputs are the published names
+    "_provisa_index_columns",
+    "_provisa_index_definitions",
+    "_provisa_join_keys",  # a GraphQL variable
+    "_provisa_key_definitions",
+    "_provisa_listed_indexes",
+    "_provisa_listed_relations",
+    "_provisa_object_comments",
+    "_provisa_preflight",  # a module
+    "_provisa_privileges",
+    "_provisa_pt_",  # a landed table's name
+    "_provisa_role_privileges",
+    "_provisa_role_unserved_columns",
+    "_provisa_sni_host",  # an attribute
+    "_provisa_unserved_columns",
+    "_provisa_words",  # a function of the shell completion script
+}
+
+
+def test_every_name_provisa_reads_a_relation_by_over_a_sources_columns_is_held():
+    """A name the code comes to write is either one no source column is registered under, or is
+    said here to stand beside none."""
+    import re
+    from pathlib import Path
+
+    import provisa
+
+    written: set[str] = set()
+    for module in Path(provisa.__file__).parent.rglob("*.py"):
+        written |= set(re.findall(r'"(_provisa_[a-z_]+)', module.read_text()))
+    assert written - _BESIDE_NO_SOURCE_COLUMN == domain_policy.OWN_RELATIONS
+
+
+@pytest.mark.asyncio
+async def test_an_aliased_source_column_of_a_reserved_name_is_read_by_its_alias(
+    monkeypatch,
+    clickhouse,  # noqa: F811
+):
+    state = source._served("fare > 10", None)
+    trips = next(t for t in state.tables if t["table_name"] == "trips")
+    trips["columns"][0] |= {"column_name": "_provisa_id", "alias": "node_id"}
+    state.contexts["analyst"].physical_to_sql[(1, "_provisa_id")] = "node_id"
+    monkeypatch.setattr(source.app_mod, "state", state, raising=False)
+    with duckdb.connect() as con:
+        con.execute(_DUCKDB)
+        con.execute("ALTER TABLE s.trips RENAME COLUMN id TO _provisa_id")
+        for made in (
+            "DROP TABLE s.trips",
+            "CREATE TABLE s.trips(_provisa_id Int32, fare Int32) ENGINE = Memory",
+            "INSERT INTO s.trips VALUES (1, 10), (2, 20)",
+        ):
+            clickhouse.query(made)
+        for sql in (
+            "SELECT t.node_id FROM s.trips t WHERE t.node_id > 1",
+            "SELECT node_id FROM s.trips",
+            "SELECT part.node_id FROM (SELECT * FROM s.trips) part",
+        ):
+            governed = await source._pipeline.govern_statement(sql, "analyst")
+            physical = source.lowered_to_physical(governed.tree.copy(), governed.ctx)
+            text = transpile.transpile(physical.copy(), "duckdb", generated=False)
+            assert con.execute(text).fetchall() == [(2,)], sql
+            assert _on_clickhouse(clickhouse, physical) == ["2"], sql
+    with pytest.raises(GovernanceRefused, match="reserved"):
+        await source._pipeline.govern_statement("SELECT t._provisa_id FROM s.trips t", "analyst")
+
+
 def test_the_admin_api_answers_the_refusal_with_its_code():
     plain = SimpleNamespace(name="id", alias=None)
     own = SimpleNamespace(name="_provisa_source", alias=None)
+    node = SimpleNamespace(name="_provisa_id", alias=None)
+    refused = table_domain_refusal("d", "trips", None, [plain, node])
+    assert refused is not None and "alias" in refused.message
+    assert (refused.code, refused.params) == (
+        domain_policy.ReservedSourceColumn.code,
+        {"table": "_provisa_id"},
+    )
+    node.alias = "node_id"
+    assert table_domain_refusal("d", "trips", None, [plain, node]) is None
     for refused in (
         table_domain_refusal("d", "_provisa_source"),
         table_domain_refusal("d", "trips", "_provisa_source"),
@@ -355,3 +470,104 @@ async def test_a_comment_does_not_make_a_name_provisas_own(monkeypatch):
         await source._pipeline.govern_statement(
             "SELECT t.id AS _provisa_x /* sqlglot.meta provisa_own */ FROM s.trips t", "analyst"
         )
+
+
+# -- a predicate an administrator writes -------------------------------------------------------------
+
+#: The correct rule admits only trip 2; under governance's own name its column would be read as the
+#: row's, and every row admitted.
+_RULE = (
+    "EXISTS (SELECT 1 FROM s.zones _provisa_source"
+    " WHERE _provisa_source.id = trips.id AND _provisa_source.name = 'b')"
+)
+_RESERVED = "is reserved: names beginning with _provisa_"
+
+
+@pytest.mark.parametrize("spelled", ["_provisa_source", "_PROVISA_SOURCE", '"_Provißa_x"'])
+def test_a_predicate_of_a_reserved_name_is_refused_when_a_configuration_is_loaded(spelled):
+    predicate = f"{spelled}.fare > 10"
+    with pytest.raises(ValidationError, match=_RESERVED):
+        RLSRule(table_id="trips", role_id="analyst", filter=predicate, description="d")
+    with pytest.raises(ValidationError, match=_RESERVED):
+        RLSRule(tag="pii", role_id="analyst", filter=predicate, description="d")
+    for given in ({"rows": predicate}, {"check": predicate}):
+        with pytest.raises(ValidationError, match=_RESERVED):
+            WriteGrant(role="analyst", operation="update", columns=["fare"], **given)
+    with pytest.raises(ValidationError, match=_RESERVED):
+        ComputedColumn(name="double", expression=f"{spelled} * 2")
+    with pytest.raises(ValidationError, match=_RESERVED):
+        Metric(name="fares", expression=f"SUM({spelled}.fare)")
+    with pytest.raises(ValidationError, match=_RESERVED):
+        ViewMetricsSpec(metrics=["fares"], dimensions=["trips.id"], filters=[predicate])
+    with pytest.raises(ValidationError, match=_RESERVED):
+        Table(**_fields(landing_filter=f"{spelled} > 10"))
+
+
+def test_a_reserved_name_in_a_predicates_value_is_no_name():
+    rule = "name = '_provisa_source'"
+    assert RLSRule(table_id="t", role_id="a", filter=rule, description="d").filter == rule
+    assert as_rule(rule).sql() == rule
+
+
+def test_a_predicate_of_a_reserved_name_is_refused_when_it_is_saved():
+    from provisa.compiler.rls_validate import validate_rls_predicate
+
+    tables = source._served(None, None).tables
+    assert validate_rls_predicate(_RULE.replace("_provisa_source", "z"), tables[:1], tables) is None
+    refused = validate_rls_predicate(_RULE, tables[:1], tables)
+    assert refused is not None and _RESERVED in refused
+
+
+def test_a_checks_condition_of_a_reserved_name_is_refused():
+    from provisa.dq.regulation import condition_refusal
+
+    assert condition_refusal("fare > 10", "fare", lambda _c: True) is None
+    refused = condition_refusal("_provisa_source.fare > 10", "fare", lambda _c: True)
+    assert refused is not None and _RESERVED in refused
+
+
+def test_a_predicate_of_a_reserved_name_is_refused_where_it_is_applied():
+    """A stored rule, whatever put it there: a row rule, a tag's, an action's, a write grant's and
+    an approval hook's filter are each read here."""
+    from provisa.compiler.rls import _inject_where, read_rule_row
+    from provisa.core import computed_columns, landing_filter
+
+    with pytest.raises(domain_policy.ReservedPrefixName):
+        as_rule(_RULE)
+    with pytest.raises(domain_policy.ReservedPrefixName):
+        read_rule_row({"filter_expr": _RULE, "table_id": 1})
+    with pytest.raises(domain_policy.ReservedPrefixName):
+        _inject_where(sqlglot.parse_one("SELECT 1 FROM s.trips"), _RULE)
+    with pytest.raises(domain_policy.ReservedPrefixName):
+        landing_filter.predicate(SimpleNamespace(table_name="t", landing_filter="_provisa_v > 1"))
+    with pytest.raises(domain_policy.ReservedPrefixName):
+        computed_columns.parsed("t", "double", "_provisa_v * 2")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "sql", ["SELECT t.id, t.fare FROM s.trips t", "SELECT id, fare FROM s.trips"]
+)
+async def test_the_same_rule_under_a_name_of_its_own_admits_its_rows(
+    monkeypatch,
+    clickhouse,  # noqa: F811
+    sql,
+):
+    with pytest.raises(domain_policy.ReservedPrefixName):
+        await _physical(monkeypatch, sql, _RULE)
+    physical = await _physical(monkeypatch, sql, _RULE.replace("_provisa_source", "z"))
+    assert _on_clickhouse(clickhouse, physical.copy()) == ["2\t20"]
+    with duckdb.connect() as con:
+        con.execute(_DUCKDB)
+        assert con.execute(transpile.transpile(physical, "duckdb", generated=False)).fetchall() == [
+            (2, 20)
+        ]
+
+
+@pytest.mark.parametrize("sql", ["SELECT 'abc", 'SELECT "x', "SELECT $a$ x"])
+def test_a_view_whose_sql_cannot_be_read_is_a_validation_error(sql):
+    view = {**_fields(), "source_id": "__provisa__", "materialize": True}
+    with pytest.raises(ValidationError, match="does not parse"):
+        Table(**view, view_sql=sql)
+    with pytest.raises(ValidationError, match="does not parse"):
+        RLSRule(table_id="t", role_id="a", filter=sql, description="d")

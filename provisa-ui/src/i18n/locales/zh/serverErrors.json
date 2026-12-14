@@ -585,6 +585,7 @@
       "table_state_from_function": "表 '{{table}}' 派生自函数 '{{name}}'，并具有其发布状态：不能单独撤回或恢复",
       "table_region_from_function": "表 '{{table}}' 派生自函数 '{{name}}'，并沿用其区域：不能单独将其移动到其他区域",
       "name_reserved_prefix": "名称 '{{table}}' 为保留名称：以 _provisa_ 开头的名称归 Provisa 专用。请使用其他名称。",
+      "source_column_reserved_prefix": "名称 '{{table}}' 为保留名称：以 _provisa_ 开头的名称归 Provisa 专用。要注册该名称的源列，请为该列设置别名。",
       "table_name_reserved": "表名 '{{table}}' 为保留名称：域的命令在 'commands' 下提供。请使用其他名称或别名注册该表。",
       "domain_stewards_saved": "已保存域 '{{domain}}' 的数据管家",
       "table_has_dependents": "表 '{{name}}' 仍被其他对象读取或引用：请先停用或修改这些对象",

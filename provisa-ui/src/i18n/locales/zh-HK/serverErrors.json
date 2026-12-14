@@ -585,6 +585,7 @@
       "table_state_from_function": "表 '{{table}}' 衍生自函數 '{{name}}'，並具有其發佈狀態：不能單獨撤回或恢復",
       "table_region_from_function": "表 '{{table}}' 衍生自函數 '{{name}}'，並沿用其區域：不能單獨將其移動到其他區域",
       "name_reserved_prefix": "名稱 '{{table}}' 為保留名稱：以 _provisa_ 開頭的名稱歸 Provisa 專用。請使用其他名稱。",
+      "source_column_reserved_prefix": "名稱 '{{table}}' 為保留名稱：以 _provisa_ 開頭的名稱歸 Provisa 專用。要註冊該名稱的來源欄，請為該欄設定別名。",
       "table_name_reserved": "表名 '{{table}}' 為保留名稱：域的指令在 'commands' 下提供。請使用其他名稱或別名註冊該表。",
       "domain_stewards_saved": "已儲存網域 '{{domain}}' 的數據管家",
       "table_has_dependents": "表 '{{name}}' 仍被其他物件讀取或引用：請先停用或修改這些物件",

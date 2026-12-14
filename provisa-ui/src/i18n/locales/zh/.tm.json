@@ -8354,6 +8354,7 @@
   "zh/serverErrors.json::serverErrors.schema.mv_window_needs_calendar": "MV '{{mv}}' names no calendar: a build sealed at a business day's close needs one",
   "zh/serverErrors.json::serverErrors.schema.mv_window_unchanged": "MV '{{mv}}' was not sealed at {{day}}'s close: nothing it reads changed since its last build",
   "zh/serverErrors.json::serverErrors.schema.name_reserved_prefix": "The name '{{table}}' is reserved: names beginning with _provisa_ are Provisa's own. Use another name.",
+  "zh/serverErrors.json::serverErrors.schema.source_column_reserved_prefix": "The name '{{table}}' is reserved: names beginning with _provisa_ are Provisa's own. To register a source column of that name, give the column an alias.",
   "zh/serverErrors.json::serverErrors.schema.naming_convention_set": "Naming convention set to '{{convention}}'",
   "zh/serverErrors.json::serverErrors.schema.new_id_empty": "New ID must not be empty",
   "zh/serverErrors.json::serverErrors.schema.no_table_refs": "no recognized table references",

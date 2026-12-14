@@ -126,6 +126,9 @@ async def test_a_base_tables_row_rule_holds_on_what_is_read_again(monkeypatch, r
 def _grant_delete(state) -> None:
     state.roles["analyst"]["capabilities"].append("write")
     trips = next(t for t in state.tables if t["table_name"] == "trips")
+    trips |= {"write_ops": ["delete"], "write_returns_rows": False, "write_refused_forms": []}
+    trips["columns"][0]["is_primary_key"] = True
+    state.contexts["analyst"].pk_columns = {1: ["id"]}
     trips["write_grants"] = [
         {"role": "analyst", "operation": "delete", "columns": [], "presets": []}
     ]
