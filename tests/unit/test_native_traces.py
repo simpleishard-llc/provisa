@@ -34,6 +34,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 
 from provisa.api.otel_setup import OrgSpanProcessor
 from provisa.compiler.rls import ORG_SCOPED_SIGNALS_RULE, RLSContext, org_scoped_signals
+from provisa.core import engine_memory
 from provisa.core.request_context import current_org, session_vars_for
 from provisa.mv import refresh
 from provisa.mv.models import MVDefinition
@@ -73,8 +74,9 @@ def _provider(exporter) -> TracerProvider:
 
 
 def _engine(root: str) -> duckdb.DuckDBPyConnection:
-    """The views a DuckDB engine defines over the landed traces, as its attach walk does."""
-    con = duckdb.connect()
+    """The views a DuckDB engine defines over the landed traces, as its attach walk does, on a
+    database opened as Provisa opens every one."""
+    con = engine_memory.connect()
     con.execute("ATTACH ':memory:' AS otel")
     con.execute("CREATE SCHEMA otel.signals")
     for name, select in nt.signal_views(
