@@ -26,7 +26,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.helpers import engine_plan, src_table
+from tests.helpers import RendersTrees, engine_plan, src_table
 from provisa.mv.models import JoinPattern, MVDefinition, MVStatus
 from provisa.mv.refresh import _build_refresh_sql
 
@@ -76,7 +76,7 @@ async def _built_sql(monkeypatch, mv: MVDefinition, columns: dict[str, list[str]
     monkeypatch.setattr(registry_view, "registered_tables", _tables)
     monkeypatch.setattr(_pipeline, "_govern_and_route", _govern_and_route)
     monkeypatch.setattr(query_residency, "prepare_engine_residency", _resident)
-    await _build_refresh_sql(mv, object())
+    await _build_refresh_sql(mv, RendersTrees())
     [sql] = routed
     return sql
 
