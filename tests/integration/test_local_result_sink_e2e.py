@@ -256,22 +256,23 @@ def _get(path: str):
 
 
 def _cypher(server, headers: dict[str, str]):
-    query = "MATCH (s:Shelves) RETURN s.id AS id, s.shelf_code AS code ORDER BY s.id LIMIT 5"
+    query = "MATCH (s:Shelves) RETURN s.id AS id, s.shelfCode AS code ORDER BY s.id LIMIT 5"
     return httpx.post(
         f"{server.base_url}/data/cypher", json={"query": query}, headers=headers, timeout=120
     )
 
 
 # One read of five rows per buffered surface: the request, the rows of its inline answer, and
-# where its answer carries the delivery's handle.
+# where its answer carries the delivery's handle. The REST reads are of columns spelled the same in
+# GraphQL and in SQL: REST answers the GraphQL spelling, the file has the SQL one.
 _READS = {
     "rest": (
-        _get("/data/rest/store/shelves?limit=5&order_by.id=asc"),
+        _get("/data/rest/store/items?limit=5&order_by.id=asc"),
         _rest_rows,
         lambda body: body["meta"]["redirect"],
     ),
     "rest_fields": (
-        _get("/data/rest/store/shelves?limit=5&order_by.id=asc&fields=id,shelf_code"),
+        _get("/data/rest/store/items?limit=5&order_by.id=asc&fields=id,name"),
         _rest_rows,
         lambda body: body["meta"]["redirect"],
     ),
@@ -302,7 +303,7 @@ def test_the_saved_file_holds_what_the_inline_answer_holds(server, surface, ask)
     inline = rows_of(resp.json())
     assert len(inline) == 5, inline
     if surface == "rest":
-        assert (inline[0]["_name_"], inline[0]["_domain_"]) == ("shelves", "store")
+        assert (inline[0]["_name_"], inline[0]["_domain_"]) == ("items", "store")
 
     resp = read(server, {**headers, **_ASKS[ask]})
     assert resp.status_code == 200, resp.text
