@@ -157,6 +157,19 @@ def test_one_vm_does_both_halves_when_both_are_asked_for(tmp_path: Path) -> None
     assert not any("--earlier" in s or "carried" in s for s in steps)
 
 
+def test_the_table_of_cpus_is_a_stage_of_its_own(tmp_path: Path) -> None:
+    out, home = tmp_path / "out", tmp_path / "home"
+    home.mkdir()
+    asked = ["--ref", "abc", "--stages", "nested-scaling"]
+    env = os.environ | {"SPOT_BENCH": "true", "OUT": str(out)}
+    subprocess.run(["bash", str(BENCH / "timing.sh"), *asked], check=True, env=env)
+    (home / "step.sh").write_text('step() { echo "$1" >> ~/steps; }; finish() { :; }\n')
+    job = ["bash", str(out / "timing-job.sh")]
+    subprocess.run(job, check=True, env=os.environ | {"HOME": str(home), "REF": "abc"})
+    steps = (home / "steps").read_text().split()
+    assert steps == ["setup", "smoke-nested-scaling", "nested-scaling"]
+
+
 def test_before_and_after_has_the_servers_cpu(tmp_path: Path) -> None:
     before = tmp_path / "before"
     before.mkdir()

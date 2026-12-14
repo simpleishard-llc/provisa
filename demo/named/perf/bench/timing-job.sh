@@ -62,6 +62,12 @@ bench() {
 # The cores of the nested run's scaling table: 8 CPUs for the product under test.
 WIDE="--postgresql-cores 7 --product-cores 4 --harness-cores 4"
 
+smoke_scaling() {
+  # shellcheck disable=SC2086
+  step smoke-nested-scaling bench nested_bench.py smoke-nested-scaling --parts scaling $WIDE \
+    --cpus 1 2 --clients 1 --warm-s 1 --window-s 1
+}
+
 step setup setup
 for stage in $STAGES; do
   case $stage in
@@ -92,16 +98,16 @@ for stage in $STAGES; do
     # shellcheck disable=SC2086
     step smoke-nested bench nested_bench.py smoke-nested --parts $SMOKE paths --largest 100 \
       --clients 1 16 --warm-s 1 --window-s 1 --mix-warm-s 5 --trace-s 2
-    case " $STAGES " in *" nested-detail "*)
-      # shellcheck disable=SC2086
-      step smoke-nested-scaling bench nested_bench.py smoke-nested-scaling --parts scaling $WIDE \
-        --cpus 1 2 --clients 1 --warm-s 1 --window-s 1;;
-    esac
+    case " $STAGES " in *" nested-detail "*) smoke_scaling;; esac
     # A step each: what is finished is fetched, whatever becomes of the VM.
     for part in $PARTS; do
       step "nested-$part" bench nested_bench.py "nested-$part" --parts "$part" \
         --window-s 4
     done;;
+  nested-scaling)
+    smoke_scaling
+    # shellcheck disable=SC2086
+    step nested-scaling bench nested_bench.py nested-scaling --parts scaling $WIDE;;
   nested-detail)
     export PATH="$HOME/.local/bin:$PATH"
     step profilers profilers
