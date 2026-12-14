@@ -52,7 +52,7 @@ KINDS: dict[str, tuple[B.BindStyle, str]] = {
     "duckdb": (B.DOLLAR, "duckdb"),
     "trino": (B.NAMED, "trino"),
     "snowflake": (B.PYFORMAT, "snowflake"),
-    "databricks": (B.QMARK, "databricks"),
+    "databricks": (B.DATABRICKS, "databricks"),
     "bigquery": (B.BIGQUERY, "bigquery"),
     "hiveserver2": (B.PYFORMAT, "hive"),
     "exasol": (B.INLINE, "exasol"),

@@ -24,7 +24,7 @@ from typing import Any
 from provisa.executor.drivers.arrow_result import source_arrow_result
 from provisa.executor.drivers.pooled import SingleStatementConnectionDriver
 from provisa.executor.result import QueryResult
-from provisa.transpiler.bind_style import QMARK, BoundStatement
+from provisa.transpiler.bind_style import DATABRICKS, BoundStatement
 
 
 class DatabricksDriver(SingleStatementConnectionDriver):  # REQ-987
@@ -33,8 +33,8 @@ class DatabricksDriver(SingleStatementConnectionDriver):  # REQ-987
 
     #: REQ-913: the connector's native parameters, ``?`` by position, read by the server. Given
     #: values by name, the connector rewrites each ``%(word)s`` of the statement to ``:word``,
-    #: inside a string too.
-    bind_style = QMARK
+    #: inside a string too. A list is written into the statement: sent beside it, it arrives empty.
+    bind_style = DATABRICKS
 
     def __init__(self) -> None:
         self._http_path: str | None = None

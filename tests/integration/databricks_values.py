@@ -33,7 +33,9 @@ MARKER_STATEMENT = "SELECT $2 AS b, $1 AS a, " + ", ".join(
 #: One value of each kind a query binds that is not plain text or a whole number.
 TYPED: dict[str, Any] = {
     "null": None,
-    "list": ["west", "it's ?"],
+    "list": ["west", "it's ?", "a\\b\n%(p1)s ${1}", None],
+    "list of a thousand": list(range(1000)),
+    "empty list": [],
     "date": dt.date(2026, 1, 2),
     "decimal": Decimal("-1234.50"),
     "zoned timestamp": dt.datetime(

@@ -289,8 +289,8 @@ def test_databricks_engine_keeps_marker_text_inside_strings(runtime, terminal):
 @pytest.mark.parametrize("terminal", _TERMINALS)
 @pytest.mark.parametrize("kind", list(TYPED))
 def test_databricks_engine_binds_a_value_of_each_kind(runtime, kind, terminal):
-    """REQ-913: a null, a list, a date, a decimal and a timestamp with a zone are read back as
-    the value sent."""
+    """REQ-913: a null, a list (empty, of texts, of a thousand numbers), a date, a decimal and a
+    timestamp with a zone are read back as the value sent."""
     backend = _engine_backend(runtime)
     statement = _engine_statement(backend, "SELECT $1 AS v", [TYPED[kind]])
     (row,) = _rows_of(backend, statement, terminal)

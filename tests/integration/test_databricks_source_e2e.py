@@ -178,8 +178,8 @@ def test_databricks_direct_read_keeps_marker_text_inside_strings(direct, termina
 @pytest.mark.parametrize("terminal", _DIRECT_TERMINALS)
 @pytest.mark.parametrize("kind", list(TYPED))
 def test_databricks_direct_read_binds_a_value_of_each_kind(direct, kind, terminal):
-    """REQ-913: a null, a list, a date, a decimal and a timestamp with a zone are read back as
-    the value sent."""
+    """REQ-913: a null, a list (empty, of texts, of a thousand numbers), a date, a decimal and a
+    timestamp with a zone are read back as the value sent."""
     (row,) = _direct_rows(direct, "SELECT $1 AS v", [TYPED[kind]], terminal)
     assert_same_value(row["v"], TYPED[kind])
 
@@ -194,10 +194,13 @@ def test_databricks_direct_read_binds_values_over_a_table(direct, seeded):
         "GROUP BY name || $1"
     )
     listed = f"SELECT id FROM {table} WHERE id < $2 AND name = ANY($1)"
+    many = [f"it's {n}" for n in range(1000)]
     for terminal in _DIRECT_TERMINALS:
         assert _direct_rows(direct, two, [1, "c"], terminal) == [{"id": 2, "name": "b"}]
         assert _direct_rows(direct, repeated, ["a"], terminal) == [{"k": "ba", "n": 1}]
         assert _direct_rows(direct, listed, [["a", "c"], 3], terminal) == [{"id": 1}]
+        assert _direct_rows(direct, listed, [[*many, "b"], 3], terminal) == [{"id": 2}]
+        assert _direct_rows(direct, listed, [[], 3], terminal) == []
 
 
 #: Every kind of Python value a query can bind, beside :data:`TYPED`.
@@ -212,7 +215,6 @@ _OTHER_KINDS = {
     "zoneless timestamp": dt.datetime(2026, 1, 2, 3, 4, 5, 600),
     "list with a null": ["a", None],
     "list of numbers": [1, 2**40],
-    "empty list": [],
     "map": {"k": "it's"},
     "bytes": b"\x00\xff",
     "time": dt.time(3, 4, 5),
@@ -237,7 +239,7 @@ def test_the_connector_takes_a_value_by_position_as_it_does_by_name(direct, kind
             cur.close()
         return str(table.schema.field(0).type), table.column(0).to_pylist()
 
-    with direct._pool.connection() as conn:
+    with direct._pool.connection(is_broken=direct._is_broken) as conn:
         by_position = _answer(conn, "SELECT ? AS v", [value])
         by_name = _answer(conn, "SELECT :v AS v", {"v": value})
     print(f"{kind}: by position {by_position}; by name {by_name}")

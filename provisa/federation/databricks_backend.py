@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from provisa.federation.native_backend import NativeEngineBackend, runtime_args
-from provisa.transpiler.bind_style import QMARK
+from provisa.transpiler.bind_style import DATABRICKS
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
@@ -29,8 +29,9 @@ class DatabricksBackend(NativeEngineBackend):
     Arrow-native read transport (execute_arrow/execute_stream via NativeEngineBackend → runtime)."""
 
     #: REQ-913: the connector's native parameters, as the direct driver's (``DatabricksDriver``):
-    #: ``?`` by position. Databricks refuses the dialect's own ``${N}`` as a syntax error.
-    bind_style = QMARK
+    #: ``?`` by position, a list written as a literal. Databricks refuses the dialect's own
+    #: ``${N}`` as a syntax error.
+    bind_style = DATABRICKS
 
     def _driver_errors(
         self,

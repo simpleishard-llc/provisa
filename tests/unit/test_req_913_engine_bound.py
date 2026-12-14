@@ -210,6 +210,27 @@ def test_databricks_engine_binds_by_position() -> None:
     )
 
 
+def test_databricks_engine_writes_a_list_into_the_statement() -> None:
+    """The Databricks server reads none of the items of a list the connector sends beside the
+    statement: it arrives empty, and ``= ANY($1)`` matches nothing. The list is written as a
+    literal and the other values are sent, in a kept statement and in a wrapped one alike."""
+    from provisa.federation.engine import build_databricks_engine
+
+    backend = build_databricks_engine().backend
+    tree = _tree("SELECT a FROM t WHERE b > $2 AND a = ANY($1) AND c <> '?' AND d = $2")
+    for wrap in (None, lambda t: t):
+        statement = backend.bound_physical(tree, [["it's ?", None], 7], wrap=wrap)
+        assert runtime_args(statement) == (
+            "SELECT a FROM t WHERE b > ? AND EXISTS(ARRAY('it\\'s ?', NULL), x -> a = x) "
+            "AND c <> '?' AND d = ?",
+            [7, 7],
+        )
+        alone = backend.bound_physical(_tree("SELECT $1 AS v"), [[(1, 2), []]], wrap=wrap)
+        assert runtime_args(alone) == ("SELECT ARRAY(ARRAY(1, 2), ARRAY()) AS v", None)
+    # The statement is kept for its count of values: the same one still sends a plain value.
+    assert runtime_args(backend.bound_physical(tree, ["x", 7]))[1] == [7, "x", 7]
+
+
 def test_databricks_engine_statement_without_values_is_run_as_its_text() -> None:
     from provisa.federation.engine import build_databricks_engine
 
