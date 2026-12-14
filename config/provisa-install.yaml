@@ -1778,6 +1778,16 @@ tag_assignments:
   object_type: column
   table_ref: inquiries-sqlite.default.users
   column_name: phone
+# REQ-2282: the columns holding sentences. Context > Text Search finds their rows by meaning and by
+# word, each located by its table's declared key (a breed's name, an inquiry's id).
+- tag_id: natural_language
+  object_type: column
+  table_ref: graphql-demo.graphql.animalBreeds
+  column_name: description
+- tag_id: natural_language
+  object_type: column
+  table_ref: inquiries-sqlite.default.inquiries
+  column_name: message
 vector_models:
   # REQ-1008: MCP catalog search (search_catalog) needs an enabled embedding model registered
   # here, or it raises "catalog search requires an enabled embedding model" and the explore
