@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ops_bind::{postgres, Bind, Binder, Inputs, Value};
 use ops_pgexec::{After, Cancelled, Exchange, Failure, RawResult, Statement, Stop, Values};
 use ops_plans::Kept;
-use ops_token::{Planes, Principal, PrincipalKey, Serving};
+use ops_token::{Moment, Planes, Principal, PrincipalKey, Serving};
 use tokio::time::{sleep, timeout_at};
 
 use crate::front::{
@@ -292,12 +292,19 @@ impl Adapter {
         let org = self.named_org(ask)?;
         let found = secured.principals.find(&PrincipalKey::new(credential, org.as_deref(), ask.roles, None))?;
         let (org, model) = front.orgs.get(found.org_id()?)?;
-        let connection = lent(&secured.connections, limits).await?;
-        let stop = Stop::new();
-        let exchange = found.planes().exchange(connection.session.clone(), stop.clone())?;
-        let (read, after) = run(exchange, stop, limits).await;
-        connection.give_back(after);
-        let reading = Planes::reading(&read.ok()?).ok()?;
+        let reading = match secured.watch.current(found.planes(), Moment::now()) {
+            Some(reading) => reading,
+            None => {
+                let connection = lent(&secured.connections, limits).await?;
+                let (stop, began) = (Stop::new(), Moment::now());
+                let exchange = found.planes().exchange(connection.session.clone(), stop.clone())?;
+                let (read, after) = run(exchange, stop, limits).await;
+                connection.give_back(after);
+                let reading = Planes::reading(&read.ok()?)?;
+                secured.watch.read(found.planes(), reading, began);
+                reading
+            }
+        };
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs().try_into().ok()?;
         let serving = Serving { rules: secured.rules, model: *model };
         let principal: Arc<Principal> = secured.principals.settle(found, reading, serving, now)?;

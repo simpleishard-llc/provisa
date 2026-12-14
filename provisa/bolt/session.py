@@ -12,17 +12,19 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import re
 from dataclasses import dataclass
 from enum import Enum, auto
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
 import provisa.bolt.messages as msg
 from provisa._encoders.token import role_names
+from provisa.auth.access_watch import Unconfirmed
 from provisa.auth.held_assignments import NoRoleHeld, may_act_cross_org
 from provisa.auth.throttle import LockedOut
 from provisa.bolt.packstream import pack_message
@@ -39,6 +41,10 @@ from provisa.security.rights import can_act_cross_org, capabilities_for_claims
 
 from provisa.core.statement_warnings import warn
 from provisa.cypher.counters import count_unknown_warning, relationship_unread_warning
+
+if TYPE_CHECKING:
+    from provisa.auth.held_assignments import SignIn
+    from provisa.auth.standing import Standing
 
 log = logging.getLogger(__name__)
 _tracer = _get_tracer(__name__)
@@ -66,6 +72,8 @@ _ARGUMENT_ERROR = "Neo.ClientError.Statement.ArgumentError"
 # A fault inside Provisa (not a statement the client got wrong): Neo4j's code for it, and a message
 # that carries nothing of the server's internals -- those are in the server log.
 _INTERNAL_ERROR = "Neo.DatabaseError.General.UnknownError"
+#: A worker that cannot confirm the session's access now: a driver tries the statement again.
+_UNAVAILABLE = "Neo.TransientError.General.DatabaseUnavailable"
 _INTERNAL_ERROR_MESSAGE = "An internal error occurred; see the server log."
 
 
@@ -87,6 +95,12 @@ def _bookmark() -> str:
     import uuid
 
     return f"provisa:{uuid.uuid4().hex}"
+
+
+def _selectable(app_state: Any, holds: "SignIn") -> "SignIn | None":
+    """``holds`` with the roles that exist as compiled contexts alone; None when none does."""
+    named = [r for r in holds.may_name if r in app_state.contexts]
+    return dataclasses.replace(holds, may_name=named) if named else None
 
 
 class State(Enum):
@@ -130,6 +144,11 @@ class BoltSession:
         # The validated identity of a secured session (None unsecured): the principal its RUNs
         # bind attributes and derived roles for (REQ-1382, REQ-2057).
         self._identity: Any = None
+        # REQ-2404: what a secured session signed in under, compared with the control plane's
+        # access stamps before each RUN (None unsecured), and the roles it held that it has since
+        # lost: naming one of those is no probe for a role.
+        self._standing: Standing | None = None
+        self._lost: frozenset[str] = frozenset()
         # All role_ids the authenticated user holds; each surfaces as a "provisa_<role>" database.
         self.roles: list[str] = []
         # What the home database acts as (REQ-2155): the comma-separated set of every held role,
@@ -361,13 +380,24 @@ class BoltSession:
             self.default_role = ordered[0]
             return principal or "anonymous", ordered
 
+        from provisa.auth import standing
+        from provisa.auth.held_assignments import default_request
+
+        # REQ-2404: before anything of the credential is read.
+        began = standing.begin(app_state)
         identity = await self._authenticate(app_state, scheme, principal, credentials)
         if identity is None:
             return None
-        roles = await self._selectable_roles(app_state, identity)
-        if not roles:
+        if began is not None and identity.active_org_id is not None:
+            began.in_org(identity.active_org_id)
+        holds = await self._holds(app_state, identity)
+        if holds is None:
             return None
-        from provisa.auth.held_assignments import default_request
+        roles = holds.may_name
+        if began is not None:
+            began.until(holds, identity)
+        self._standing = began
+        self._lost = frozenset()
 
         self.default_role = default_request(app_state, identity, roles[0], roles)
         self._credential_org = identity.active_org_id
@@ -412,29 +442,85 @@ class BoltSession:
             return None
 
     @staticmethod
-    async def _selectable_roles(app_state, identity) -> list[str]:
-        """The roles this identity may select, mapped role first (REQ-273, REQ-551).
+    async def _holds(app_state, identity) -> "SignIn | None":
+        """What this identity holds, and may name: the roles it may select, mapped role first
+        (REQ-273, REQ-551). None when there is none.
 
         The server derives them from the validated identity — the claim-mapped role plus its
         assignments, or a personal access token's scopes its owner still holds, as every transport
-        reads them (provisa.auth.held_assignments.sign_in_roles) — and keeps only those that exist
+        reads them (provisa.auth.held_assignments.sign_in) — and keeps only those that exist
         as compiled contexts. A role the identity does not hold is not
         selectable, whatever database the client names.
         """
-        from provisa.auth.held_assignments import sign_in_roles
+        from provisa.auth.held_assignments import sign_in
 
         if not app_state.auth_config.get("default_role"):
             # No admin default: an identity matching no mapping rule is refused, not escalated.
             raise RuntimeError("bolt auth requires auth.default_role to be configured")
         try:
-            _acts_as, ordered = await sign_in_roles(app_state, identity, identity.active_org_id)
+            holds = await sign_in(app_state, identity, identity.active_org_id)
         except NoRoleHeld:
             # REQ-120, REQ-802: refused by name, as every wire sign-in refuses it (handle_hello).
             raise
         except PermissionError:
             # REQ-1263: a personal access token none of whose scopes its owner still holds.
-            return []
-        return [r for r in ordered if r in app_state.contexts]
+            return None
+        return _selectable(app_state, holds)
+
+    async def _admitted(self) -> bool:
+        """Hold what the session signed in under against the control plane's access stamps, in
+        memory, before a RUN (REQ-2404). One that moved resolves the sign-in again: the session
+        goes on with the roles it holds now, or ends. False when the client has its answer."""
+        if self._standing is None:
+            return True
+        from provisa.auth.standing import SignInEnded
+
+        try:
+            if not self._standing.holds():
+                await self._sign_in_again()
+        except Unconfirmed as exc:
+            self.send_failure(_UNAVAILABLE, str(exc))
+            return False
+        except SignInEnded:
+            self._sign_out()
+            return False
+        return True
+
+    async def _sign_in_again(self) -> None:
+        from provisa.api.app import state as app_state
+        from provisa.auth import standing
+        from provisa.auth.held_assignments import default_request
+        from provisa.core.request_context import reset_current_org, set_current_org
+
+        # Where the sign-in read them: with the deployment's own org bound (_resolve_user).
+        token = set_current_org(app_state.org_id)
+        try:
+            now = await standing.again(
+                app_state,
+                self._identity,
+                org_id=self.org_id,
+                roles_in=self._credential_org,
+                transport="bolt",
+            )
+        finally:
+            reset_current_org(token)
+        holds = _selectable(app_state, now.sign_in)
+        if holds is None:
+            raise standing.SignInEnded
+        self._lost = (self._lost | set(self.roles)) - set(holds.may_name)
+        self.roles = holds.may_name
+        self.default_role = default_request(
+            app_state, now.identity, holds.may_name[0], holds.may_name
+        )
+        self._identity = now.identity
+        self._standing = now.standing
+
+    def _sign_out(self) -> None:
+        """The sign-in stands no more: the session ends, the client told nothing of why."""
+        from provisa.security import role_probe
+
+        self.send_failure("Neo.ClientError.Security.Forbidden", role_probe.NOT_PERMITTED)
+        self.state = State.DEFUNCT
 
     def _bound_org(self) -> str:
         """The org this session resolved (_ensure_org runs before any RUN reaches here)."""
@@ -484,6 +570,9 @@ class BoltSession:
         from provisa.api.org_resolve import OrgResolutionError
         from provisa.security import role_probe
 
+        if refused.role in self._lost:  # held when it signed in: lost, not probed for (REQ-2404)
+            self._sign_out()
+            return
         try:
             await self._ensure_org(database_org)
         except OrgResolutionError:
@@ -500,8 +589,7 @@ class BoltSession:
                 client=None if not peer else str(peer[0]),
             )
         )
-        self.send_failure("Neo.ClientError.Security.Forbidden", role_probe.NOT_PERMITTED)
-        self.state = State.DEFUNCT
+        self._sign_out()
 
     def _derived_held(self, app_state: Any) -> Callable[[str], bool]:
         """Whether a name is a derived role this session holds (REQ-2057), read in its bound org:
@@ -589,6 +677,9 @@ class BoltSession:
             except NoRoleHeld as refused:
                 self.send_failure("Neo.ClientError.Security.Unauthorized", str(refused))
                 return
+            except Unconfirmed as exc:
+                self.send_failure(_UNAVAILABLE, str(exc))
+                return
             if resolved is None:
                 self.send_failure(
                     "Neo.ClientError.Security.Unauthorized",
@@ -630,6 +721,9 @@ class BoltSession:
             # credentials" -- its credential was valid.
             self.send_failure("Neo.ClientError.Security.Unauthorized", str(refused))
             return
+        except Unconfirmed as exc:
+            self.send_failure(_UNAVAILABLE, str(exc))
+            return
         if resolved is None:
             self.send_failure(
                 "Neo.ClientError.Security.Unauthorized",
@@ -645,6 +739,7 @@ class BoltSession:
         self.user_id = None
         self._credential_org = None
         self._identity = None
+        self._standing = None
         self.roles = []
         self.default_role = None
         self.role_id = None
@@ -811,6 +906,9 @@ class BoltSession:
         parameters: dict = fields[1] if len(fields) > 1 and isinstance(fields[1], dict) else {}
         extra: dict = fields[2] if len(fields) > 2 and isinstance(fields[2], dict) else {}
 
+        if self.state != State.FAILED and not await self._admitted():
+            return
+
         # db selection: autocommit RUN carries `db` in extra; explicit-tx inherits BEGIN's db.
         db = extra.get("db", self._tx_db)
         # REQ-1235: under multi-tenancy the database name carries the org, <org>.provisa_<role>.
@@ -888,8 +986,7 @@ class BoltSession:
             return
         # REQ-2076: an IdP-signed principal whose token access to the org is suspended.
         if await role_probe.suspended(self._identity, self.org_id, "bolt"):
-            self.send_failure("Neo.ClientError.Security.Forbidden", role_probe.NOT_PERMITTED)
-            self.state = State.DEFUNCT
+            self._sign_out()
             return
 
         if "," in role_id or role_id not in self.roles:

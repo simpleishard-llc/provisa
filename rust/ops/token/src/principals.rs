@@ -2,19 +2,19 @@
 // still holds.
 //
 // Python resolves a credential in full (provisa/auth/middleware.py) and keeps the result here with
-// the access stamps it read before it began, so a write made while it resolved ends the result. A
-// request finds it by its `Key`, reads the stamps again (`Planes`), and has it only if none moved.
-// Nothing hands out a principal without that read: `Principals::find` gives a `Candidate`, and
-// only `Principals::settle` turns one into a `Principal`.
+// the access stamps read before it began, so a write made while it resolved ends the result. A
+// request finds it by its `Key`, has the stamps from the worker's `Watch` (or reads them, with
+// `Planes`, when the watch has none read in time), and has it only if none moved. Nothing hands out
+// a principal without them: `Principals::find` gives a `Candidate`, and only `Principals::settle`
+// turns one into a `Principal`.
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
 
 use ops_pgexec::libpq::{libpq, Libpq};
-use ops_pgexec::{After, Exchange, Failure, RawResult, Session, Statement, Stop, Values};
+use ops_pgexec::{Exchange, RawResult, Session, Statement, Stop, Values};
 use ring::digest::{Context, SHA256};
 
 use crate::{AccessStamp, Grants, Principal, Serving, UnixSeconds};
@@ -52,30 +52,11 @@ pub struct Reading {
     pub at: UnixSeconds,
 }
 
-/// Why the stamps were not read. The request has no verdict here and goes to Python.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Unread {
-    Failed(Failure),
-    /// A plane has no `access` row, or the answer is not the statement's.
-    Malformed,
-    /// The connection is running another statement.
-    Busy,
-}
-
-impl fmt::Display for Unread {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Failed(failure) => write!(f, "the access stamps could not be read: {failure}"),
-            Self::Malformed => f.write_str("a control plane holds no access stamp"),
-            Self::Busy => f.write_str("the connection is running another statement"),
-        }
-    }
-}
-
 /// The schemas whose access stamps one org's principals rest on, all in one database: the platform
 /// plane's, the deployment's own org's (where platform rights are granted) and the org's.
 #[derive(Debug)]
 pub struct Planes {
+    schemas: [Arc<str>; 3],
     statement: Statement,
 }
 
@@ -97,7 +78,13 @@ impl Planes {
             types: Arc::new([]),
             zone: None,
         };
-        Some(Self { statement })
+        let schemas = [platform.into(), home.into(), org.into()];
+        Some(Self { schemas, statement })
+    }
+
+    /// The platform plane's, the deployment's own org's and the org's.
+    pub fn schemas(&self) -> &[Arc<str>; 3] {
+        &self.schemas
     }
 
     /// The read on `session`, for a caller that waits for the socket itself. None when the
@@ -108,27 +95,13 @@ impl Planes {
             .then(|| Exchange::new(session, stop, &self.statement, Values::default()))
     }
 
-    /// The read, blocking the calling thread.
-    pub fn read(&self, session: Arc<Session>, stop: Stop, until: Option<Instant>) -> (Result<Reading, Unread>, After) {
-        match self.exchange(session, stop) {
-            None => (Err(Unread::Busy), After::Keep),
-            Some(exchange) => {
-                let (result, after) = exchange.block(until);
-                (
-                    result.map_err(Unread::Failed).and_then(|raw| Self::reading(&raw)),
-                    after,
-                )
-            }
-        }
-    }
-
-    /// What an exchange's result says.
-    pub fn reading(raw: &RawResult) -> Result<Reading, Unread> {
-        let pq = libpq().map_err(|_| Unread::Malformed)?;
+    /// What an exchange's result says; None when a plane has no `access` row.
+    pub fn reading(raw: &RawResult) -> Option<Reading> {
+        let pq = libpq().ok()?;
         // SAFETY: the result is alive and its columns are read within its bounds.
-        let [platform, home, org, at] = unsafe { row(pq, raw) }.ok_or(Unread::Malformed)?;
-        let stamp = |cell: i64| u64::try_from(cell).map_err(|_| Unread::Malformed);
-        Ok(Reading {
+        let [platform, home, org, at] = unsafe { row(pq, raw) }?;
+        let stamp = |cell: i64| u64::try_from(cell).ok();
+        Some(Reading {
             grants: Grants {
                 platform: stamp(platform)?,
                 home: stamp(home)?,

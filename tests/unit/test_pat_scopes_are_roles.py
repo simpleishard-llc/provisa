@@ -350,7 +350,8 @@ def _bolt(state: Any, secret: str, named: str | None) -> str:
     async def _sign_in() -> list[str]:
         identity = await BoltSession._authenticate(state, "bearer", "", secret)
         assert identity is not None
-        return await BoltSession._selectable_roles(state, identity)
+        holds = await BoltSession._holds(state, identity)
+        return [] if holds is None else holds.may_name
 
     try:
         roles = asyncio.run(_sign_in())

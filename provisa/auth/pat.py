@@ -193,7 +193,11 @@ class PersonalAccessTokenStore:  # REQ-1263
         unknown, revoked, suspended or expired. The reason is the audit trail's alone: the
         developer's services route (REQ-2106, amended 2026-11-24) records it and answers as
         every sign-in does through :meth:`validate`, saying only that the token is not valid."""
-        token_hash = hash_token(token)
+        return await self.by_hash(hash_token(token))
+
+    async def by_hash(self, token_hash: str) -> AuthIdentity:  # REQ-2404
+        """:meth:`resolve`'s identity for a token known by its hash: one a connection signed in
+        with, whose secret it does not keep."""
         async with self._pool.acquire() as conn:
             result = await conn.execute_core(
                 select(

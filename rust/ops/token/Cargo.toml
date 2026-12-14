@@ -14,7 +14,7 @@ name = "ops_token"
 crate-type = ["rlib"]
 
 [features]
-python = ["dep:pyo3", "ops_pgexec/python"]
+python = ["dep:pyo3"]
 
 [dependencies]
 # HMAC-SHA256 and RSASSA-PKCS1-v1_5 verification, both without a Python object.

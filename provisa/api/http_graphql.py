@@ -280,7 +280,12 @@ class _Serving:
             principals = kept_principals.opened()
             if principals is None:
                 return None
-            secured = (principals.store, principals.lender, state.auth_reconfig_generation)
+            secured = (
+                principals.store,
+                principals.stamps,
+                principals.lender,
+                state.auth_reconfig_generation,
+            )
         orgs = []
         for org_id, org in self._orgs.items():
             runtime = state.org_registry.get(org_id)

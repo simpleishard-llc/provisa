@@ -2,13 +2,15 @@
 // is told.
 
 use std::sync::Arc;
+use std::time::Duration;
 
-use ops_pgexec::python::{PySession, PyStop};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
-use crate::{AccessStamp, Candidate, Grants, Planes, Principal, PrincipalKey, Principals, Reading};
+use crate::{
+    AccessStamp, Candidate, Grants, Moment, Planes, Principal, PrincipalKey, Principals, Reading, Watch, BOUND,
+};
 use crate::{Algorithm, Checker, Claims, Detail, Key, Refusal, RoleHeader, Rules};
 use crate::{Segment, Serving, SessionValue, TokenCheck, Undecided, Verdict};
 
@@ -175,6 +177,21 @@ pub struct PyReading(pub Reading);
 
 #[pymethods]
 impl PyReading {
+    #[new]
+    #[pyo3(signature = (*, platform, home, org, at))]
+    fn new(platform: u64, home: u64, org: u64, at: i64) -> Self {
+        Self(Reading {
+            grants: Grants { platform, home, org },
+            at,
+        })
+    }
+
+    /// The control plane's clock.
+    #[getter]
+    fn at(&self) -> i64 {
+        self.0.at
+    }
+
     #[getter]
     fn platform(&self) -> u64 {
         self.0.grants.platform
@@ -209,22 +226,63 @@ impl PyPlanes {
         Ok(Self(Arc::new(planes)))
     }
 
-    /// Reads the stamps on `session`, the GIL released. psycopg.OperationalError when they cannot
-    /// be.
-    fn read(&self, py: Python<'_>, session: &PySession, stop: &PyStop) -> PyResult<PyReading> {
-        read(py, &self.0, session, stop).map(PyReading)
+    #[getter]
+    fn schemas(&self) -> (&str, &str, &str) {
+        let [platform, home, org] = self.0.schemas();
+        (platform, home, org)
     }
 }
 
-fn read(py: Python<'_>, planes: &Planes, session: &PySession, stop: &PyStop) -> PyResult<Reading> {
-    let (session, stop) = (session.0.clone(), stop.0.clone());
-    let reading = py.allow_threads(|| planes.read(session, stop, None).0);
-    reading.map_err(|unread| {
-        let made = py
-            .import("psycopg")
-            .and_then(|m| m.getattr("OperationalError")?.call1((unread.to_string(),)));
-        made.map_or_else(|e| e, PyErr::from_value)
-    })
+/// An instant, for a read that starts now.
+#[pyclass(name = "Moment", module = "provisa._encoders.token", frozen)]
+pub struct PyMoment(pub Moment);
+
+#[pymethods]
+impl PyMoment {
+    /// `ago`: that many seconds before now, for a test.
+    #[new]
+    #[pyo3(signature = (*, ago=0.0))]
+    fn new(ago: f64) -> PyResult<Self> {
+        let now = Moment::now();
+        let ago = Duration::try_from_secs_f64(ago).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let running = now.running.checked_sub(ago);
+        let wall = now.wall.checked_sub(ago);
+        match (running, wall) {
+            (Some(running), Some(wall)) => Ok(Self(Moment { running, wall })),
+            _ => Err(PyValueError::new_err("before the clock began")),
+        }
+    }
+}
+
+/// What this worker last read of the access stamps.
+#[pyclass(name = "Watch", module = "provisa._encoders.token", frozen)]
+pub struct PyWatch(pub Arc<Watch>);
+
+#[pymethods]
+impl PyWatch {
+    #[new]
+    fn new() -> Self {
+        Self(Arc::default())
+    }
+
+    /// The stamps of `planes`; None when they were not read within the bound.
+    fn current(&self, planes: &PyPlanes) -> Option<PyReading> {
+        self.0.current(&planes.0, Moment::now()).map(PyReading)
+    }
+
+    fn saw(&self, schema: &str, stamp: u64, at: i64, began: &PyMoment) {
+        self.0.saw(schema, stamp, at, began.0);
+    }
+
+    /// The schemas to read now.
+    fn watched(&self) -> Vec<String> {
+        let schemas = self.0.watched(Moment::now());
+        schemas.iter().map(|schema| schema.to_string()).collect()
+    }
+
+    fn forget(&self, schema: &str) {
+        self.0.forget(schema);
+    }
 }
 
 /// What a credential was resolved to.
@@ -265,7 +323,7 @@ impl PyPrincipal {
     }
 }
 
-/// A kept principal whose stamps are not read yet.
+/// A kept principal not held against the stamps yet.
 #[pyclass(name = "Candidate", module = "provisa._encoders.token", frozen)]
 pub struct PyCandidate(pub Candidate);
 
@@ -274,6 +332,11 @@ impl PyCandidate {
     #[getter]
     fn org_id(&self) -> Option<&str> {
         self.0.org_id()
+    }
+
+    #[getter]
+    fn planes(&self) -> PyPlanes {
+        PyPlanes(self.0.planes().clone())
     }
 }
 
@@ -293,25 +356,20 @@ impl PyPrincipals {
         self.0.find(&key.0).map(PyCandidate)
     }
 
-    /// Reads `candidate`'s stamps on `session`, the GIL released, and gives its principal when
-    /// nothing it rests on moved. `now`: this process's clock.
-    #[pyo3(signature = (candidate, session, stop, *, rules, model, now))]
-    #[allow(clippy::too_many_arguments)]
+    /// `candidate`'s principal when nothing it rests on differs from `reading`. `now`: this
+    /// process's clock.
+    #[pyo3(signature = (candidate, reading, *, rules, model, now))]
     fn settle(
         &self,
-        py: Python<'_>,
         candidate: &PyCandidate,
-        session: &PySession,
-        stop: &PyStop,
+        reading: &PyReading,
         rules: u64,
         model: u64,
         now: i64,
-    ) -> PyResult<Option<PyPrincipal>> {
-        let reading = read(py, candidate.0.planes(), session, stop)?;
-        let principal = self
-            .0
-            .settle(candidate.0.clone(), reading, Serving { rules, model }, now);
-        Ok(principal.map(PyPrincipal))
+    ) -> Option<PyPrincipal> {
+        self.0
+            .settle(candidate.0.clone(), reading.0, Serving { rules, model }, now)
+            .map(PyPrincipal)
     }
 
     /// Keeps what `key` was resolved to, under the stamps `reading` gave before the resolving
@@ -359,6 +417,9 @@ pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>
     m.add_class::<PyKey>()?;
     m.add_class::<PyReading>()?;
     m.add_class::<PyPlanes>()?;
+    m.add_class::<PyMoment>()?;
+    m.add_class::<PyWatch>()?;
+    m.add("BOUND_S", BOUND.as_secs())?;
     m.add_class::<PyPrincipal>()?;
     m.add_class::<PyCandidate>()?;
     m.add_class::<PyPrincipals>()?;
