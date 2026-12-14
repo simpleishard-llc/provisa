@@ -474,14 +474,14 @@ def test_a_nested_bound_is_held_to_the_compiler_s_own_rule(nested, argument, the
     ],
 )
 def test_an_ordered_nested_list_s_kept_plan_is_its_fresh_compile(nested, template):
-    """#406: the list's own terms end the statement's ORDER BY, and its values are bound still."""
+    """#406: the list's own terms order its rows, and a kept plan holds no other request's value."""
     for n in (5, 1, 40, 7):
         text = template.format(n, n + 3)
         assert _outcome(lambda: nested.run(text)) == _outcome(lambda: nested.fresh(text))
     made = nested.run(template.format(9, 12))[0]
-    # A root list's limit is written in the statement; every other value is bound.
-    assert 9 in made.params or "LIMIT 9" in made.sql
-    assert "ORDER BY" in made.sql.rsplit("LEFT JOIN", 1)[1].rsplit(")", 1)[1]
+    # An ordered list's own limit is written in the statement; every other value is bound.
+    assert 9 in made.params or '"_row" <= 9' in made.sql
+    assert 'PARTITION BY "t1"."customer_id" ORDER BY "t1".' in made.sql
 
 
 def test_a_plan_of_a_replaced_context_answers_no_later_request(env):

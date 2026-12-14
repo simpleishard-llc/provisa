@@ -305,21 +305,23 @@ def with_person(
 
 @contextmanager
 def governed_on(
-    state: Any, surface: RoleSurface, role_id: str, statement: str = ""
+    state: Any, surface: RoleSurface, role_id: str, statement: str = "", runtime: Any = None
 ) -> Iterator[None]:
     """Do this work on the model ``surface`` was built for: every part read from ``state`` in it
     is that model's, whatever is in force by then, and so is the key of everything it keeps
     (``AppState.schema_boot_id``). A role the model in force no longer has is refused, and the
     refusal recorded for ``statement``, the request's text (REQ-1386). A surface no build made
-    (``RoleSurface.model``) is governed by the state it is read with."""
-    from provisa.pgwire.governed_plan import refused_role
+    (``RoleSurface.model``) is governed by the state it is read with. ``runtime``: the bound org's,
+    where the caller has resolved it (REQ-2403); None: it is resolved here."""
+    from provisa.pgwire.governed_plan import acting_runtime, refused_role
 
-    if surface.model is None or not hasattr(type(state), "_active_runtime"):
-        if role_id not in state.roles:
+    if runtime is None:
+        runtime = acting_runtime(state)
+    if surface.model is None or runtime is state:
+        if role_id not in runtime.roles:
             raise refused_role(state, role_id, statement)
         yield
         return
-    runtime = state._active_runtime()
     with runtime.reading(surface.model):
         if role_id not in runtime.roles_in_force:
             raise refused_role(state, role_id, statement)

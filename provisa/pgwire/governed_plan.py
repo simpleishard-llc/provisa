@@ -84,7 +84,7 @@ def _rebuild_in_progress() -> bool:
     return rebuild_in_progress()
 
 
-def _acting_runtime(state: Any) -> Any:
+def acting_runtime(state: Any) -> Any:
     """Where the bound org's own objects are, resolved once for everything a slot reads of them
     (REQ-2403): each of ``AppState``'s org-routed properties resolves the runtime again. A state
     that routes nothing (a state made for one org) holds them itself."""
@@ -202,11 +202,12 @@ class ModelView:
     ``surface``: the one the request took already; None: it is taken now."""
 
     def __init__(self, state: Any, role_id: str, statement: str = "", surface: Any = None) -> None:
+        from provisa.api.governed_model import governed_on
         from provisa.api.role_surface import built_surface
 
         # Whether a rebuild runs: what is built from a view taken meanwhile is never kept.
         self.rebuilding = _rebuild_in_progress()
-        runtime = _acting_runtime(state)
+        runtime = acting_runtime(state)
         self.state = state
         self.role_id = role_id
         self.statement = statement
@@ -218,7 +219,7 @@ class ModelView:
         self.surface = surface
         # The org's store of kept plans, its objects the ones the plans are anchored to.
         self.store = runtime.compiled_query_cache
-        with self.reading():
+        with governed_on(state, surface, role_id, statement, runtime):
             self.generation = _generation(state, runtime)
             role = runtime.roles.get(role_id)
             if role is None:
@@ -252,7 +253,7 @@ class ModelView:
     def in_force(self) -> bool:
         """Whether the model this work reads and the settings are still this view's."""
         state = self.state
-        return _generation(state, _acting_runtime(state)) == self.generation and (
+        return _generation(state, acting_runtime(state)) == self.generation and (
             governance_settings(state) == self.settings
         )
 
