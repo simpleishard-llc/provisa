@@ -36,6 +36,7 @@ import pyarrow as pa
 from buenavista.postgres import BuenaVistaHandler
 
 from provisa.core import ir_arrow
+from provisa.core.ir_types import CalendarText
 from provisa.executor.result import ArrowStreamResult, StreamingQueryResult
 from provisa.pgwire.server import ProvisaQueryResult
 from tests.unit.pgwire_encoder import oracle
@@ -192,20 +193,32 @@ def rows_wired_encode(
 def has_row_form(batch: pa.RecordBatch) -> bool:
     """Whether a row source can hold this batch's values as column_values gives them: not a map
     (a list of (key, value) tuples, where a row source holds a dict), nor a DuckDB opaque type
-    (DuckDB's own bytes, which only its Arrow carries), nor a value no Python object holds (a date
-    PostgreSQL holds past year 9999 or BC, REQ-2236), which column_values cannot give."""
+    (DuckDB's own bytes, which only its Arrow carries), nor a date or timestamp pgwire does not send
+    of Arrow (``_past_refused``). One past Python's calendar that it sends is compared: its row holds
+    PostgreSQL's text of it (ir_types.CalendarText, REQ-1908)."""
     if any(
         "map<" in str(f.type) or (f.metadata or {}).get(b"ARROW:extension:name") == b"arrow.opaque"
         for f in batch.schema
     ):
         return False
     try:
-        _rows_of(batch)
+        rows = _rows_of(batch)
     except OverflowError:  # CPython's "date value out of range": no row source holds it
         return False
     except Exception:  # noqa: BLE001 -- a value column_values refuses (NaT, an unknown zone):
         return True  # the rows form exists and must refuse it as the Arrow form does
-    return True
+    return not any(isinstance(v, CalendarText) and _past_refused(v) for row in rows for v in row)
+
+
+def _past_refused(text: CalendarText) -> bool:
+    """Whether pgwire refuses the Arrow value ``text`` is of: a timestamp past year 9999 (22008,
+    server._UNSENDABLE), or a date or timestamp PostgreSQL does not hold (before 4714-11-24 BC, a
+    date past 5874897-12-31), which no PostgreSQL source's row is."""
+    day, _, clock = text.removesuffix(" BC").partition(" ")
+    year, month, dom = (int(part) for part in day.rsplit("-", 2))
+    if text.endswith(" BC"):
+        return (-year, month, dom) < (-4714, 11, 24)
+    return bool(clock) or year > 5_874_897
 
 
 def wired_encode_count(
