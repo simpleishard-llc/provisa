@@ -85,7 +85,8 @@ def _encoded(call: Callable[[], _T]) -> _T:
 
 def written_by(plan: Any, result: Any = None) -> str | None:  # noqa: ANN401 — _Plan, QueryResult
     """The dialect ``plan``'s statement wrote its rows in, or its product where that has JSON forms
-    of its own (``json_member.PRODUCT_FORMS``), as ``plan_tuples`` takes it; None for a ``result`` the response cache served, which another route may have written. No ``result``: the
+    of its own (``json_member.PRODUCT_FORMS``), as ``plan_tuples`` takes it; None for a
+    ``result`` the response cache served, which another route may have written. No ``result``: the
     rows are read of the source or the engine as they are written."""
     if plan.cache_hit is not None or (result is not None and result.cache_entry is not None):
         return None
