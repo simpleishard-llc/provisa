@@ -144,6 +144,18 @@ def test_a_date_is_not_read_in_a_session_of_another_style(source):
     assert "at" not in _values(source)["public", "trips"].kinds
 
 
+def test_columns_compare_exactly_that_are_of_one_class(source):
+    source.execute("CREATE DOMAIN counted AS int")
+    source.execute("CREATE TABLE t (a smallint, b bigint, c numeric(9,2), r real, f float8,"
+                   " t text, v varchar(3), p char(3), x text COLLATE \"C\", s timestamp,"
+                   " z timestamptz, i inet, d counted)")  # fmt: skip
+    held: dict[str, set[str]] = {}
+    for column, said in _values(source)["public", "t"].compares.items():
+        held.setdefault(said, set()).add(column)
+    alike = [{"a", "b", "c"}, {"r"}, {"f"}, {"t", "v"}, {"p"}, {"x"}, {"s"}, {"z"}, {"i"}]
+    assert sorted(held.values(), key=min) == sorted(alike, key=min)
+
+
 @pytest.mark.parametrize(
     "ddl, keys",
     [
@@ -153,6 +165,9 @@ def test_a_date_is_not_read_in_a_session_of_another_style(source):
         ("CREATE UNIQUE INDEX ON trips (id) WHERE zone > 5", ()),
         ("CREATE UNIQUE INDEX ON trips (id, lower(note))", ()),
         ("ALTER TABLE trips ADD UNIQUE (id) DEFERRABLE", ()),
+        # Two texts may be one by the column's own collation.
+        ('CREATE UNIQUE INDEX ON trips (id, note COLLATE "C")', ()),
+        ("CREATE UNIQUE INDEX ON trips (note)", (("note",),)),
         # Its key does not cover the rows of the table that inherits from it.
         ("ALTER TABLE trips ADD PRIMARY KEY (id); CREATE TABLE more () INHERITS (trips)", ()),
     ],
@@ -239,7 +254,7 @@ async def test_a_source_s_plans_are_made_again_only_when_its_own_indexes_changed
     assert _turns(worker.state) == (a + 1, b)
 
     # A column's type changed there: the statements that read it by its type are made again.
-    changed = {("public", "trips"): source_indexes.TableValues({"fare": "number"})}
+    changed = {("public", "trips"): source_indexes.TableValues({"fare": "number"}, {})}
     worker.drivers["a"].values = changed
     await source_indexes.read_sources(worker.state)
     assert _turns(worker.state) == (a + 2, b)
