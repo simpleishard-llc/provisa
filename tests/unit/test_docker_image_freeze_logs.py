@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: eb2c5c72-63e1-4f5d-afcd-4f3629d19513
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -65,7 +66,7 @@ def test_no_freeze_is_seen_when_none_was_recorded_or_the_demos_were_never_opened
 
 def test_the_logs_are_kept_on_a_failure_or_a_freeze():
     steps = _steps()
-    keep = next(step for step in steps if step["name"].startswith("Keep the preparing"))
+    keep = next(step for step in steps if step.get("name", "").startswith("Keep the preparing"))
     assert keep["if"] == "failure() || steps.froze.outputs.seen == 'true'"
     # A step with no status function in its condition is skipped once a step before it failed.
     assert _froze_step()["if"] == "${{ !cancelled() }}"
