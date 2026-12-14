@@ -54,6 +54,9 @@ def _row(sid: str, host: str = "db1") -> dict:
         "type": "postgresql",
         "host": host,
         "port": 5432,
+        "base_url": None,
+        "mapping": {},
+        "download_from": None,
         "database": "d",
         "username": "u",
         "password_ref": "",
@@ -76,10 +79,12 @@ def worker(monkeypatch):
     runtime = OrgRuntime(org_id="acme")
     runtime.source_pools = SimpleNamespace(remove=AsyncMock())
     attached: list[tuple[str, str | None]] = []
+    released: list[tuple[str, str]] = []
     engine = SimpleNamespace(
         register_source=lambda source, _pw, catalog_name=None: attached.append(
             (source.id, catalog_name)
-        )
+        ),
+        release_source=lambda sid, catalog: released.append((sid, catalog)),
     )
     state = SimpleNamespace(
         _active_runtime=lambda: runtime,
@@ -102,7 +107,9 @@ def worker(monkeypatch):
     monkeypatch.setattr("provisa.api.app_loaders._build_source_pools_and_enums", _build)
     # No organisation vault here: the sources' credentials are plain values.
     monkeypatch.setattr("provisa.core.secrets_store.bound_to_request_org", contextlib.nullcontext)
-    return SimpleNamespace(state=state, runtime=runtime, built=built, attached=attached)
+    return SimpleNamespace(
+        state=state, runtime=runtime, built=built, attached=attached, released=released
+    )
 
 
 def _reconcile(rows: list[dict]) -> None:
@@ -157,6 +164,72 @@ def test_a_source_another_worker_changed_gets_a_new_pool(worker):
     _reconcile([_row("a", host="db2")])
     worker.runtime.source_pools.remove.assert_awaited_once_with("a")
     assert [s.host for s in worker.built[0]] == ["db2"]
+
+
+@pytest.mark.parametrize(
+    "change, released",
+    [
+        ({"host": "db2"}, [("a", "acme_a")]),
+        ({"base_url": "https://other.example"}, [("a", "acme_a")]),
+        ({"mapping": {"k": "v"}}, [("a", "acme_a")]),
+        ({"pool_max": 9}, []),  # sizes the pool: it reads the same database
+        ({"description": "said better"}, []),
+    ],
+)
+def test_a_moved_source_is_taken_off_this_workers_engine(worker, change, released):
+    """REQ-1914: the engine's attach is of the connection before, and goes before the model that
+    names the new one is in force. Its other source's stands."""
+    _reconcile([_row("a"), _row("b")])
+    worker.runtime.source_catalogs.update(a="acme_a", b="acme_b")
+    _reconcile([{**_row("a"), **change}, _row("b")])
+    assert worker.released == released
+
+
+def test_an_attach_that_cannot_be_removed_does_not_stop_the_reload(worker, caplog):
+    def _fails(_sid, _catalog):
+        raise RuntimeError("still read")
+
+    worker.state.federation_engine.release_source = _fails
+    _reconcile([_row("a")])
+    worker.runtime.source_catalogs["a"] = "acme_a"
+    _reconcile([_row("a", host="db2")])
+    assert "the engine's attach of source a was not removed" in caplog.text
+    assert [[s.id for s in batch] for batch in worker.built] == [["a"]]
+
+
+def test_a_cloned_environment_is_built_again_once_prods_source_moves(worker, monkeypatch):
+    """REQ-1529: it reads its unchanged sources under prod's catalog names, and prod's attach is
+    of prod's new connection now. Built in full, it has names of its own and is left alone."""
+    from provisa.api.org_runtime import OrgRegistry, runtime_key
+
+    registry, plane = OrgRegistry(), SimpleNamespace()
+    prod, clone = worker.runtime, OrgRuntime(org_id="acme", env="qa")
+    for rt in (prod, clone):
+        rt.model_db = rt.tenant_db = plane
+        registry.set(runtime_key("acme", rt.env), rt)
+        rt.source_catalogs["a"] = "org_acme__a"
+    worker.state.org_registry, worker.state.admin_db = registry, None
+    worker.state.org_id = "default"
+    _reconcile([_row("a")])
+    clone.source_rows = dict(prod.source_rows)
+
+    def renewals() -> list:
+        return [t for t in model_reload.targets() if t.name.endswith("no longer prod's")]
+
+    assert renewals() == []
+    _reconcile([_row("a", host="db2")])
+    prod.source_catalogs["a"] = "org_acme__a"  # its name does not follow its connection
+    [renewal] = renewals()
+    asyncio.run(renewal.reload())
+    assert registry.get(runtime_key("acme", "qa")) is None  # its next request builds it
+    assert registry.get(runtime_key("acme")) is prod
+
+    built = OrgRuntime(org_id="acme", env="qa")
+    built.model_db = built.tenant_db = plane
+    built.source_rows = dict(clone.source_rows)
+    built.source_catalogs["a"] = "org_acme_env_qa__a"
+    registry.set(runtime_key("acme", "qa"), built)
+    assert renewals() == []
 
 
 def test_a_change_that_is_not_to_the_connection_builds_nothing(worker):

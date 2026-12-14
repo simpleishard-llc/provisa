@@ -35,19 +35,26 @@ The parents are the rows the statement itself reads, under their own rules, filt
 they are chosen once. Which columns are indexed is told beforehand (:func:`mark_indexes`, from
 ``core.source_indexes``); a table nothing is told of has none.
 
-A PostgreSQL source writes no JSON of such a read: it answers the rows themselves, as one array,
-and the compiled encoder writes their JSON, the same bytes (``rust/encoders/json/src/rows.rs``)::
+A PostgreSQL source writes no JSON of such a read: it answers the text of the rows themselves, one
+after another, and the compiled encoder writes their JSON, the same bytes
+(``rust/encoders/json/src/rows.rs``)::
 
-    SELECT ... COALESCE("t1_read"."_value", CAST('{}' AS TEXT)) ... LEFT JOIN LATERAL (
-        SELECT CAST(array_agg(_r) AS TEXT) AS "_value" FROM (SELECT "t1"."id" AS "_v0", ...) AS _r)
+    SELECT ... COALESCE("t1_read"."_value", CAST('[]' AS TEXT)) ... LEFT JOIN LATERAL (
+        SELECT '[' || string_agg(CAST(_r AS TEXT), '') || ']' AS "_value"
+        FROM (SELECT "t1"."id" AS "_v0", ...) AS _r)
 
-A row with a read nested in it is followed by that read's own text, not holding it: held, its quotes
-would be doubled at every level. What each value of a row is named and is, the statement's tree says once, beside its text
-(:func:`row_shapes`). A column of a type the encoder reads goes as it is, its type told beforehand
-(:func:`mark_values`); any other value as ``to_json`` of it, which is what PostgreSQL's JSON of a row
-writes of it. A to-one whose key names one row of its table is joined as it is, with no lateral. A
-read whose value the statement does more with than answer it (a list inside an aggregate's
-``nodes``) stays JSON, as does one of a table nothing is told of.
+Their text and no array of them: an array holds every row until the last is read, in four times the
+memory, and its text quotes each row again. A row with a read nested in it is followed by that
+read's own text, not holding it: held, its quotes would be doubled at every level. What each value
+of a row is named and is, the statement's tree says once, beside its text (:func:`row_shapes`). A
+column of a type the encoder reads goes as it is, its type told beforehand (:func:`mark_values`);
+any other value as ``to_json`` of it, which is what PostgreSQL's JSON of a row writes of it. A read
+whose value the statement does more with than answer it (a list inside an aggregate's ``nodes``)
+stays JSON, as does one of a table nothing is told of.
+
+A to-one whose key names one row of its table is joined as it is, with no lateral, where the
+parent's column is compared with that key exactly (``TableValues.compares``): two bigint keys may
+equal one double, and the parent would be answered twice.
 
 A name PostgreSQL's columns cannot carry (longer than 63 bytes, given twice, ``_r`` itself) keeps the
 JSON object the compiler wrote, and so do the federation engine (``rows_as_objects``), whose
@@ -86,8 +93,8 @@ _PARENTS = "_provisa_rows_"
 _VALUES = "provisa_values"
 #: Where the statement's root holds the shape of each column that answers rows.
 _SHAPES = "provisa_row_shapes"
-#: PostgreSQL's text of an array of no rows.
-_NO_ROWS = "{}"
+#: The text of a list of no rows.
+_NO_ROWS = "[]"
 #: What follows a row for a read nested in it that has none.
 _NO_ROW = "-"
 
@@ -280,31 +287,22 @@ class _Packed:
         return [self.row()] if self.nested else self.values
 
     def row(self) -> exp.Expr:
-        row: exp.Expr = exp.Anonymous(this="ROW", expressions=self.values)
-        if not self.nested:
-            return row
-        row = _text_of(row)
+        """The text of a row, and of the reads that follow it."""
+        row = _text_of(exp.Anonymous(this="ROW", expressions=self.values))
         for read in self.nested:
             none = exp.Coalesce(this=read, expressions=[exp.Literal.string(_NO_ROW)])
             row = exp.DPipe(this=row, expression=none)
         return row
 
-    def listed(self, row: exp.Expr, order: list[exp.Expr] | None = None) -> exp.Expr:
-        """The text of the list of each ``row``, in ``order``."""
 
-        def ordered(last: exp.Expr) -> exp.Expr:
-            return last if order is None else exp.Order(this=last, expressions=order)
-
-        if not self.nested:
-            return _text_of(exp.Anonymous(this="array_agg", expressions=[ordered(row)]))
-        apart = ordered(exp.Literal.string(""))
-        rows = exp.Anonymous(this="string_agg", expressions=[row, apart])
-        opened = exp.DPipe(this=exp.Literal.string("["), expression=rows)
-        return exp.DPipe(this=opened, expression=exp.Literal.string("]"))
-
-    def one(self, row: exp.Expr) -> exp.Expr:
-        """The text of the one ``row`` of a to-one."""
-        return row if self.nested else _text_of(row)
+def _listed(row: exp.Expr, order: list[exp.Expr] | None = None) -> exp.Expr:
+    """The text of the list of each ``row``, a row's text, in ``order``."""
+    apart: exp.Expr = exp.Literal.string("")
+    if order is not None:
+        apart = exp.Order(this=apart, expressions=order)
+    rows = exp.Anonymous(this="string_agg", expressions=[row, apart])
+    opened = exp.DPipe(this=exp.Literal.string("["), expression=rows)
+    return exp.DPipe(this=opened, expression=exp.Literal.string("]"))
 
 
 @dataclass
@@ -431,7 +429,7 @@ def _none_as_rows(value: exp.Expr) -> None:
 
 
 def _text_of(rows: exp.Expr) -> exp.Expr:
-    """``rows``, a to-one's row or the array of a list's, as PostgreSQL's text of it."""
+    """``rows``, a row or the list of none, as PostgreSQL's text of it."""
     return exp.Cast(this=rows, to=exp.DataType(this=exp.DataType.Type.TEXT))
 
 
@@ -465,19 +463,35 @@ def _grouped_rows(select: exp.Select, read: _Read, packed: _Packed) -> None:
     listed = answered.unalias()
     if isinstance(listed, exp.JSONArrayAgg):
         order = listed.this.expressions if isinstance(listed.this, exp.Order) else None
-        answer = packed.listed(row, order)
+        answer = _listed(row, order)
     else:
-        answer = packed.one(row)
+        answer = row
     answered.replace(as_(answer, READ_VALUE))
 
 
-def _by_unique(read: _Read) -> bool:
-    """Whether the key of the to-one ``read`` names one row of its table."""
+def _by_unique(read: _Read, select: exp.Select) -> bool:
+    """Whether a row of ``select``, the parent of the to-one ``read``, names one row of its table:
+    by a unique key, each column of it compared as its index compares it."""
     found = _key_table(read) if read.to_one else None
-    if found is None:
+    told = None if found is None else found[0].meta.get(_VALUES)
+    if found is None or told is None or not told.unique:
         return False
-    told = found[0].meta.get(_VALUES)
-    return told is not None and any(set(key) <= set(found[1]) for key in told.unique)
+    exact = {
+        name
+        for name, (_, outer) in zip(found[1], read.keys, strict=True)
+        if name in told.compares and told.compares[name] == _compared_as(outer, select)
+    }
+    return any(set(key) <= exact for key in told.unique)
+
+
+def _compared_as(outer: exp.Expr, select: exp.Select) -> str | None:
+    """How ``outer``, a value of ``select``'s row, compares (``TableValues.compares``); None where
+    it is no table's column, or nothing is told of it."""
+    if not isinstance(outer, exp.Column):
+        return None
+    found = _table_of(_relation(select, outer.table), [outer.name])
+    told = None if found is None else found[0].meta.get(_VALUES)
+    return None if found is None or told is None else told.compares.get(found[1][0])
 
 
 def _joined(read: _Read, taken: set[str]) -> list[exp.Join] | None:
@@ -572,8 +586,8 @@ def _lateral(
     whole_row = exp.Column(this=exp.to_identifier(_ROW))
     row: exp.Expr = col(READ_VALUE, _ROW) if columns is None else whole_row
     if packed is not None:
-        of = col("_v0", _ROW) if packed.nested else whole_row
-        answer: exp.Expr = packed.one(of) if read.to_one else packed.listed(of)
+        of = col("_v0", _ROW) if packed.nested else _text_of(whole_row)
+        answer: exp.Expr = of if read.to_one else _listed(of)
     elif not read.to_one:
         answer = exp.Anonymous(this="json_agg", expressions=[row])
     elif columns is None:
@@ -866,7 +880,11 @@ def _restate(
     # Before the sources below are changed: a column's type is read through them.
     read_at = [_read_in(place.unalias()) for place in places or []]
     answered = _answered(select, found, read_at)
-    unique = {join.this.alias for join, read in found if _by_unique(read)} & per_row & {*answered}
+    unique = (
+        {join.this.alias for join, read in found if _by_unique(read, select)}
+        & per_row
+        & {*answered}
+    )
     if per_row or keyed:
         alias = _source(select).alias
         parents = _parents_first(select, {join.this.alias for join, _ in found}, keyed=bool(keyed))
@@ -921,8 +939,7 @@ def _read_where_joined(select: exp.Select, alias: str, read: _Read, packed: _Pac
         c for c in select.find_all(exp.Column) if c.table == alias and c.name == READ_VALUE
     )
     joined = exp.Not(this=exp.Is(this=read.keys[0][0].copy(), expression=exp.null()))
-    row = packed.one(packed.row())
-    value: exp.Expr = exp.Case(ifs=[exp.If(this=joined, true=row)])
+    value: exp.Expr = exp.Case(ifs=[exp.If(this=joined, true=packed.row())])
     column.replace(as_(value, READ_VALUE) if column.parent is select else value)
 
 

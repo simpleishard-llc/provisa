@@ -23,6 +23,7 @@ from typing import Any
 
 import duckdb
 import pytest
+import sqlglot.expressions as exp
 
 from provisa.core.models import DeltaConfig
 from provisa.events.handlers import make_source_land
@@ -237,8 +238,6 @@ def test_which_keys_a_copy_is_compared_by(key, answer):
 
 
 def _side(con: Any, table: str, key: list[tuple[str, str]], sent: list | None = None) -> SqlKeys:
-    import sqlglot.expressions as exp
-
     binds = Binds("duckdb")
 
     async def run(tree: Any, values: list[Any]) -> list[tuple]:
@@ -322,8 +321,6 @@ async def test_several_rows_of_a_copy_under_one_source_key():
     """An embeddings table holds a row a chunk under its source row's key: its side of the
     comparison is the distinct keys."""
     import dataclasses
-
-    import sqlglot.expressions as exp
 
     con = duckdb.connect(":memory:")
     con.execute("CREATE TABLE src AS SELECT range AS id FROM range(10) WHERE range <> 4")
@@ -436,11 +433,11 @@ async def test_the_watermark_probe_sees_a_delete():
 
     source = _orders()
 
-    async def scalar(sql: str) -> Any:
-        return source.sql(sql)[0][0]
+    async def scalar(query: exp.Expr) -> Any:
+        return source.sql(query.sql(dialect="duckdb"))[0][0]
 
     async def token() -> str | None:
-        return await sql_watermark_token(scalar, "orders", "updated_at")
+        return await sql_watermark_token(scalar, exp.table_("orders"), "updated_at")
 
     before = await token()
     assert await token() == before

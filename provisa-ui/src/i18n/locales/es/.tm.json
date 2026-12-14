@@ -7938,6 +7938,7 @@
   "es/serverErrors.json::serverErrors.data.unknown_command_field": "Unknown command field: '{{field}}'",
   "es/serverErrors.json::serverErrors.data.unknown_root_field": "Unknown query field '{{field}}': this role is not served a table by that name",
   "es/serverErrors.json::serverErrors.data.view_awaits_rule_rebuild": "The view {{view}} is being built again for a change to the row rules on its inputs. This role can read it once that build has published.",
+  "es/serverErrors.json::serverErrors.data.view_being_rebuilt": "The view {{view}} is being rebuilt: it, or a view it reads, was redefined since its rows were built. It can be read once that rebuild has finished.",
   "es/serverErrors.json::serverErrors.data.view_outside_load_window": "The view {{view}} can be read only within its read window. It next opens at {{opens_at}}.",
   "es/serverErrors.json::serverErrors.data.viewer_column_unknown": "'{{column}}' is not a column of table '{{table}}'",
   "es/serverErrors.json::serverErrors.data.viewer_filter_unknown": "'{{operator}}' is not a filter of column '{{column}}'",

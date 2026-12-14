@@ -173,7 +173,8 @@
       "parameter_required": "La tabla '{{table}}' requiere el parámetro o los parámetros {{parameters}}: dé un valor a cada uno (una condición WHERE sobre su columna en SQL, un argumento en GraphQL).",
       "parameter_wrong_type": "El parámetro {{parameter}} toma un valor de tipo {{type}}; '{{value}}' no lo es.",
       "statement_failed": "La sentencia falló dentro del servidor ({{kind}}): {{error}}",
-      "source_being_rebuilt": "El origen '{{source}}' ha cambiado y el modelo se está reconstruyendo con él: vuelva a intentarlo en un momento"
+      "source_being_rebuilt": "El origen '{{source}}' ha cambiado y el modelo se está reconstruyendo con él: vuelva a intentarlo en un momento",
+      "view_being_rebuilt": "La vista {{view}} se está volviendo a crear: ella, o una vista que lee, se redefinió después de crearse sus filas. Se podrá leer cuando esa compilación haya terminado."
     },
     "discovery": {
       "adapter_missing_discover_schema": "El adaptador para '{{source_type}}' no implementa discover_schema",

@@ -145,20 +145,20 @@ def _state(
             if column["column_name"] in (hidden or {}).get(table["id"], set()):
                 column["visible_to"] = []
     registry = MVRegistry()
-    registry.register(
-        MVDefinition(
-            id="view-sales.order_clips",
-            source_tables=[],
-            target_catalog="mat_store",
-            target_schema="org_default_mv_cache",
-            target_table="mv_order_clips",
-            sql=definition,
-            semantic_sql=definition,
-            view_schema="sales",
-            view_table="order_clips",
-            status=MVStatus.FRESH,
-        )
+    view = MVDefinition(
+        id="view-sales.order_clips",
+        source_tables=[],
+        target_catalog="mat_store",
+        target_schema="org_default_mv_cache",
+        target_table="mv_order_clips",
+        sql=definition,
+        semantic_sql=definition,
+        view_schema="sales",
+        view_table="order_clips",
+        status=MVStatus.FRESH,
     )
+    view.built = view.settled = view.definition  # its rows are of it as it is
+    registry.register(view)
     return RoleState(
         admin_db=None,
         contexts={"analyst": ctx},

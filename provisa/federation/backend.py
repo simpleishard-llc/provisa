@@ -856,6 +856,11 @@ class EngineBackend:
     def drop_source(self, state: Any, source_id: str, catalog_name: str | None = None) -> None:
         """No dynamic catalog to drop."""
 
+    def release_source(self, state: Any, source_id: str, catalog_name: str) -> None:
+        """REQ-1914: remove the engine's attach of a source whose connection has changed. Nothing
+        here: a Trino catalog is every worker's, and the worker that saved the change replaced
+        it."""
+
     def analyze(
         self, state: Any, source: Any, tables: list, catalog_name: str | None = None
     ) -> None:
@@ -1070,6 +1075,9 @@ class EngineBackend:
                 type=source.type,
                 host=_rs(getattr(source, "host", None)),
                 port=getattr(source, "port", None),
+                # REQ-1914: part of the connection the engine's attach is marked with.
+                base_url=_rs(getattr(source, "base_url", None)),
+                mapping=getattr(source, "mapping", {}) or {},
                 database=_rs(getattr(source, "database", None)),
                 username=_rs(getattr(source, "username", None)),
                 password=_rs(getattr(source, "password", None)),

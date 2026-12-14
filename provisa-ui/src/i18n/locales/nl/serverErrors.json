@@ -173,7 +173,8 @@
       "parameter_required": "Tabel '{{table}}' vereist de parameter(s) {{parameters}}: geef elk een waarde (een WHERE-voorwaarde op de kolom in SQL, een argument in GraphQL).",
       "parameter_wrong_type": "De parameter {{parameter}} neemt een waarde van type {{type}}; '{{value}}' is dat niet.",
       "statement_failed": "De instructie is mislukt binnen de server ({{kind}}): {{error}}",
-      "source_being_rebuilt": "Bron '{{source}}' is gewijzigd en het model wordt ermee opnieuw opgebouwd: probeer het zo meteen opnieuw"
+      "source_being_rebuilt": "Bron '{{source}}' is gewijzigd en het model wordt ermee opnieuw opgebouwd: probeer het zo meteen opnieuw",
+      "view_being_rebuilt": "De view {{view}} wordt opnieuw opgebouwd: deze, of een view die hij leest, is opnieuw gedefinieerd sinds de rijen zijn gebouwd. Hij kan worden gelezen zodra die build klaar is."
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter voor '{{source_type}}' implementeert discover_schema niet",

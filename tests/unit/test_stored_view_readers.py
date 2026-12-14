@@ -147,6 +147,7 @@ class _Model:
         )
         self.state.mv_registry.register(mv)
         mv.status = MVStatus.FRESH
+        mv.settled = mv.definition  # its rows are its own
         return mv
 
     async def sql(self, role: str, statement: str) -> list[tuple]:

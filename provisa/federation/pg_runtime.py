@@ -26,10 +26,11 @@ import logging
 import contextlib
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any
 
 import psycopg2
+import psycopg2.errors
 import psycopg2.extensions
 import psycopg2.pool
 
@@ -38,11 +39,16 @@ from provisa.core.schema_create import create_schema_on_cursor
 from provisa.core.ir_types import interval_value
 from provisa.core.pg_range import RANGE_TYPES
 from provisa.core.session_time_zone import carrying_zone, told_as
+from provisa.federation.attach_connection import AttachedElsewhere, connection_mark, is_prods
 from provisa.federation.land_guard import LandGuard
 import sqlglot.expressions as exp
 
 from provisa.federation.pg_quoting import (
+    comment_on_server_ddl,
+    comment_on_view_ddl,
     drop_foreign_table_ddl,
+    drop_server_ddl,
+    move_server_ddl,
     fdw_server_ddl,
     fdw_user_mapping_ddl,
     import_foreign_schema_ddl,
@@ -91,6 +97,9 @@ _POOL_MAXCONN = 10
 # the pgwire request budget (server.py's .result(timeout=120) contract) so a leaked connection
 # surfaces as a clear error instead of an indefinite hang.
 _POOL_WAIT_S = 120.0
+# How long removing a source's old attach waits for the statements still reading through it. Past
+# it the removal fails, the source is refused by name, and its next read removes it.
+_DROP_WAIT = "10s"
 
 
 class _WaitingThreadedPool(psycopg2.pool.ThreadedConnectionPool):
@@ -481,6 +490,46 @@ def _install_raise_function(con: Any) -> None:
         cur.close()
 
 
+@contextlib.contextmanager
+def _advisory_lock(cur: Any, key: str) -> Iterator[None]:
+    """Hold the advisory lock ``key``. A transaction holds it until it ends; a connection with
+    none holds it until the block does."""
+    in_transaction = not cur.connection.autocommit
+    cur.execute(
+        "SELECT pg_advisory_xact_lock(hashtext(%s))"
+        if in_transaction
+        else "SELECT pg_advisory_lock(hashtext(%s))",
+        (key,),
+    )
+    try:
+        yield
+    finally:
+        if not in_transaction:
+            cur.execute("SELECT pg_advisory_unlock(hashtext(%s))", (key,))
+
+
+def _connection_marked(held: str) -> str:
+    """The connection's part of a server's mark, without where its server listens."""
+    return held.partition("@")[0]
+
+
+def _drop_server(cur: Any, server: str) -> None:
+    """Drop the foreign server ``server`` and everything over it, waiting at most
+    :data:`_DROP_WAIT` for the statements reading through it."""
+    in_transaction = not cur.connection.autocommit
+    cur.execute("SELECT current_setting('lock_timeout')")
+    before = cur.fetchone()[0]
+    wait = "SELECT set_config('lock_timeout', %s, %s)"
+    cur.execute(wait, (_DROP_WAIT, in_transaction))
+    try:
+        cur.execute(drop_server_ddl(server))
+    except psycopg2.Error:
+        if not in_transaction:  # a transaction's own setting ends with it
+            cur.execute(wait, (before, in_transaction))
+        raise
+    cur.execute(wait, (before, in_transaction))
+
+
 def _analyze(relation: exp.Expr) -> str:
     """``ANALYZE relation`` written for PostgreSQL (REQ-1900)."""
     return written(exp.Analyze(tables=[relation.copy()]), "postgres")
@@ -519,6 +568,10 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         # store is configured. Landed/cached rows live in a schema this same connection reads.
         self._materialize_dsn = materialize_dsn
         self._raw_attached: set[str] = set()
+        # REQ-1914: what attach_source made, by (source id, catalog): each foreign server with the
+        # mark of its connection, and each live view (release_source).
+        self._servers: dict[tuple[str, str], dict[str, str]] = {}
+        self._views: dict[tuple[str, str], set[tuple[str, str]]] = {}
         # Issue 254: the MotherDuck databases whose pg_duckdb sync this runtime saw settle.
         self._motherduck_settled: set[str] = set()
         # REQ-1867: in-place Databricks views — quoted live view name -> (source, iceberg_scan's
@@ -592,17 +645,18 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             per_table = "server_ddl_for_copy" in details
             # Keyed by the foreign schema too: a source whose server has several schemas
             # (AskAmerica) imports each into its own, and two of them may hold one table name.
-            attach_key = (
-                f"{source.id}\x00{details['local_schema']}\x00{source.table_name}"
-                if per_table
-                else source.id
+            attach_key = self._attach_key(source) + (
+                f"{details['local_schema']}\x00{source.table_name}" if per_table else ""
             )
             if attach_key not in self._raw_attached:
                 if per_table:
-                    self._ensure_foreign_table(cur, details, source.table_name)
+                    self._ensure_foreign_table(cur, details, source)
                 else:
-                    for ddl in details["attach_ddl"]:
-                        cur.execute(ddl)
+                    *server_ddl, import_ddl = details["attach_ddl"]
+                    self._ensure_server(cur, details, source, server_ddl)
+                    # An earlier process of this engine may have imported the schema.
+                    if not self._exists(cur, details["local_schema"], source.table_name):
+                        cur.execute(import_ddl)
                 self._raw_attached.add(attach_key)
                 # REQ-1900: `IMPORT FOREIGN SCHEMA` creates the foreign table with NO statistics —
                 # postgres_fdw/clickhouse_fdw/mongodb_wrapper foreign tables are never touched by
@@ -629,11 +683,10 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         elif (
             "server_ddl" in details
         ):  # file_fdw (csv) — per-table foreign table from column metadata
-            first_attach = source.id not in self._raw_attached
+            first_attach = self._attach_key(source) not in self._raw_attached
             if first_attach:
-                for ddl in details["server_ddl"]:
-                    cur.execute(ddl)
-                self._raw_attached.add(source.id)
+                self._ensure_server(cur, details, source, details["server_ddl"])
+                self._raw_attached.add(self._attach_key(source))
             cols = ", ".join(f"{pg_ident(n)} {t}" for n, t in source.columns)
             foreign_name = f"{details['server']}__{source.table_name}"
             ft = pg_ident(foreign_name)
@@ -648,6 +701,110 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         else:
             raise KeyError(f"pg connector for {source.type.value!r} has no attach/server DDL")
         self._create_live_view(cur, source, remote)
+
+    @staticmethod
+    def _attach_key(source: Any) -> str:
+        """What every ``_raw_attached`` key of ``source`` starts with: each environment attaches a
+        source under a catalog name of its own (REQ-1529)."""
+        return f"{source.id}\x00{source.catalog}\x00"
+
+    @staticmethod
+    def _exists(cur: Any, schema: str, table: str) -> bool:
+        cur.execute("SELECT to_regclass(%s)", (pg_ident(schema, table),))
+        row = cur.fetchone()
+        assert row is not None  # a scalar function: always exactly one row
+        return row[0] is not None
+
+    @staticmethod
+    def _server_mark(cur: Any, server: str) -> tuple[bool, str | None]:
+        """Whether the foreign server ``server`` is there, and the connection mark it carries."""
+        cur.execute(
+            "SELECT obj_description(oid, 'pg_foreign_server') FROM pg_foreign_server "
+            "WHERE srvname = %s",
+            (server,),
+        )
+        row = cur.fetchone()
+        return (False, None) if row is None else (True, row[0])
+
+    def _ensure_server(self, cur: Any, details: dict, source: Any, ddl: list[str]) -> None:
+        """REQ-1914: the foreign server ``ddl`` makes for ``source``, made of its connection. A
+        server outlives the process that made it, and the DDL makes only what is not there: one
+        made of another connection is dropped first, with what was imported through it. Each
+        carries its connection's mark; one with none was made before they did, of an unknown
+        connection. One step across processes, under an advisory lock on the server.
+
+        A source served by a server of this process's own (``details["endpoint"]``) is marked with
+        where it listens too: one left by a process that has gone listens nowhere now, or there is
+        another source's. It is pointed here once in each process, not each time two that run
+        together find each other's."""
+        server, mark = details["server"], connection_mark(source)
+        at = f"@{details['endpoint']}" if "endpoint" in details else ""
+        made = self._servers.setdefault((source.id, source.catalog), {})
+        with _advisory_lock(cur, f"provisa.foreign_server/{server}"):
+            there, held = self._server_mark(cur, server)
+            ours = held is not None and _connection_marked(held) == mark
+            if there and not ours:
+                if is_prods(source.catalog):
+                    raise AttachedElsewhere(source.id)
+                _drop_server(cur, server)
+            for statement in ddl:
+                cur.execute(statement)
+            if ours and held != mark + at and server not in made:
+                host, _, port = details["endpoint"].rpartition(":")
+                cur.execute(move_server_ddl(server, host, port))
+                held = None
+            if held is None or not ours:
+                cur.execute(comment_on_server_ddl(server, mark + at))
+            made[server] = mark
+
+    def release_source(self, source_id: str, catalog: str) -> None:
+        """REQ-1914: remove what this process attached for ``source_id`` under ``catalog``, whose
+        connection has changed. A server another process has made again since, of the new
+        connection, stands."""
+        key = (source_id, catalog)
+        # A connection of its own: a drop waits for the statements reading through the server.
+        con = self.open_engine_connection()
+        try:
+            cur = con.cursor()
+            cur.execute("SELECT set_config('lock_timeout', %s, false)", (_DROP_WAIT,))
+            made_again = False
+            for server, mark in self._servers.get(key, {}).items():
+                with _advisory_lock(cur, f"provisa.foreign_server/{server}"):
+                    there, held = self._server_mark(cur, server)
+                    if there and held is not None and _connection_marked(held) == mark:
+                        _drop_server(cur, server)
+                    elif there:
+                        made_again = True
+            if not made_again:
+                for schema, view in sorted(self._views.get(key, ())):
+                    self._drop_view(cur, schema, view)
+        finally:
+            con.close()
+        self._servers.pop(key, None)
+        self._views.pop(key, None)
+        mine = f"{source_id}\x00{catalog}\x00"
+        self._raw_attached = {k for k in self._raw_attached if not k.startswith(mine)}
+        with self._dbx_lock:
+            for name in [n for n, (s, _) in self._dbx_relations.items() if self._is(s, key)]:
+                del self._dbx_relations[name]
+
+    def drop_source(self, source_id: str) -> None:
+        """Remove everything this process attached for the deleted source ``source_id``."""
+        for held_by, catalog in {*self._servers, *self._views}:
+            if held_by == source_id:
+                self.release_source(source_id, catalog)
+
+    @staticmethod
+    def _is(source: Any, key: tuple[str, str]) -> bool:
+        return (source.id, source.catalog) == key
+
+    @staticmethod
+    def _drop_view(cur: Any, schema: str, view: str) -> None:
+        from provisa.federation.replica_guard import pg_relation_kind
+
+        found = pg_relation_kind(cur, schema, view)
+        if found is not None and found[1] == "v":
+            cur.execute(f"DROP VIEW {pg_ident(schema, view)}")
 
     def _create_live_view(self, cur: Any, source: Any, remote: exp.Expr) -> None:
         """Expose ``remote`` (a relation expression) as the source's live view, at the name the
@@ -687,8 +844,26 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 pg_kind_name(found[1]),
                 "create the live view at",
             )
+        # REQ-1914: the view carries its connection's mark, for the sources read with no server of
+        # their own (a scan): an environment never points prod's view at its own source.
+        mark = connection_mark(source)
+        if found is not None and is_prods(source.catalog):
+            cur.execute("SELECT obj_description(%s::oid, 'pg_class')", (found[0],))
+            row = cur.fetchone()
+            if row is not None and row[0] != mark:
+                raise AttachedElsewhere(source.id)
         target = table_node(folded_schema, source.table_name)
-        cur.execute(written(create_view(target, select_all(remote), replace=True), "postgres"))
+        create = written(create_view(target, select_all(remote), replace=True), "postgres")
+        try:
+            cur.execute(create)
+        except psycopg2.errors.InvalidTableDefinition:
+            # The table read now has other columns than the one the view was made over.
+            self._drop_view(cur, folded_schema, source.table_name)
+            cur.execute(create)
+        cur.execute(comment_on_view_ddl(folded_schema, source.table_name, mark))
+        self._views.setdefault((source.id, source.catalog), set()).add(
+            (folded_schema, source.table_name)
+        )
 
     def _live_view_name(self, source: Any) -> str:
         """The live view's quoted ``"schema"."table"``, as the engine route's SQL names it."""
@@ -776,15 +951,11 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         can then read the source through this engine. The foreign table in the connector's own
         schema stays — the engine-side replica build copies from it."""
         from provisa.compiler.naming import live_view_schema
-        from provisa.federation.replica_guard import pg_relation_kind
 
         folded_schema = live_view_schema(source.catalog, source.schema_name)
         with self._dbx_lock:
             self._dbx_relations.pop(self._live_view_name(source), None)
-        cur = self._con.cursor()
-        found = pg_relation_kind(cur, folded_schema, source.table_name)
-        if found is not None and found[1] == "v":
-            cur.execute(f"DROP VIEW {pg_ident(folded_schema, source.table_name)}")
+        self._drop_view(self._con.cursor(), folded_schema, source.table_name)
 
     # -- replicas ---------------------------------------------------------------
 
@@ -1058,40 +1229,26 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         con.autocommit = True
         return con
 
-    @staticmethod
-    def _ensure_foreign_table(cur: Any, details: dict, table_name: str) -> None:
-        """The source's foreign server, and the foreign table for ``table_name`` in the
+    def _ensure_foreign_table(self, cur: Any, details: dict, source: Any) -> None:
+        """The source's foreign server, and the foreign table for ``source``'s table in the
         connector's own schema — each created only when it is not there, so a live attach and a
-        replica build (in any order, in any process, across restarts) converge on one object.
+        replica build (in any order, in any process, across restarts) converge on one object. A
+        server made of another connection is not there (``_ensure_server``).
 
         The check and the creation are one step across processes, under an advisory lock on the
         foreign table: two servers sharing the engine both found it absent and both imported it,
         and the second failed (``type ... already exists``). A transaction holds the lock until it
         ends; a connection with no transaction holds it until this returns."""
-        local = details["local_schema"]
+        local, table_name = details["local_schema"], source.table_name
         key = f"provisa.foreign_table/{details['server']}/{local}/{table_name}"
-        in_transaction = not cur.connection.autocommit
-        cur.execute(
-            "SELECT pg_advisory_xact_lock(hashtext(%s))"
-            if in_transaction
-            else "SELECT pg_advisory_lock(hashtext(%s))",
-            (key,),
-        )
-        try:
-            for ddl in details["server_ddl_for_copy"]:
-                cur.execute(ddl)
-            cur.execute("SELECT to_regclass(%s)", (pg_ident(local, table_name),))
-            row = cur.fetchone()
-            assert row is not None  # a scalar function: always exactly one row
-            if row[0] is None:
+        with _advisory_lock(cur, key):
+            self._ensure_server(cur, details, source, details["server_ddl_for_copy"])
+            if not self._exists(cur, local, table_name):
                 cur.execute(
                     import_foreign_schema_ddl(
                         details["remote_schema"], details["server"], local, [table_name]
                     )
                 )
-        finally:
-            if not in_transaction:
-                cur.execute("SELECT pg_advisory_unlock(hashtext(%s))", (key,))
 
     async def apply_cdc_events(
         self,

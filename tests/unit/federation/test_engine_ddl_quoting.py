@@ -257,6 +257,8 @@ class _Cur:
     def fetchone(self):
         if "pg_namespace WHERE nspname" in self._log[-1]:
             return (1,)  # the schema is there: creating one takes a server (its lock's session)
+        if "to_regclass" in self._log[-1]:
+            return (None,)  # nothing imported yet
         return self._fetch
 
 
@@ -275,6 +277,7 @@ def _pg_runtime(details: dict, log: list[str], fetch: Any = None) -> PgFederatio
     rt = PgFederationRuntime.__new__(PgFederationRuntime)
     rt._con = _Con(log, fetch)  # type: ignore[assignment] -- a recording connection
     rt._raw_attached = set()
+    rt._servers, rt._views = {}, {}
     rt._dbx_lock = threading.Lock()
     rt._dbx_relations = {}
     rt._engine = types.SimpleNamespace(  # type: ignore[assignment] -- resolves to ``details``
@@ -287,7 +290,8 @@ def _pg_runtime(details: dict, log: list[str], fetch: Any = None) -> PgFederatio
 @pytest.mark.parametrize("value", HOSTILE)
 def test_the_pg_live_view_names_stay_names(field, value):
     log: list[str] = []
-    details = {"attach_ddl": [], "local_schema": "fdw_src_1"}
+    imported = "IMPORT FOREIGN SCHEMA public FROM SERVER fdw_src_1 INTO fdw_src_1"
+    details = {"attach_ddl": [imported], "local_schema": "fdw_src_1", "server": "fdw_src_1"}
     _pg_runtime(details, log).attach_source(_source(**{field: value}))
     view = [s for s in log if s.startswith("CREATE OR REPLACE VIEW")]
     assert len(view) == 1
@@ -518,9 +522,10 @@ def _ch_runtime(details: dict, backend: _CHBackend) -> ClickHouseFederationRunti
 @pytest.mark.parametrize("value", HOSTILE)
 def test_the_clickhouse_live_view_names_stay_names(field, value):
     backend = _CHBackend()
-    details = {"attach_ddl": [], "local_schema": "ch_src_1"}
+    mounted = "CREATE DATABASE ch_src_1 ENGINE = PostgreSQL('h:1', 'd', 'u', 'p')"
+    details = {"attach_ddl": [mounted], "local_schema": "ch_src_1"}
     _ch_runtime(details, backend).attach_source(_source(**{field: value}))
-    view = [s for s in backend.commands if s.startswith("CREATE VIEW")]
+    view = [s for s in backend.commands if s.startswith("CREATE OR REPLACE VIEW")]
     assert len(view) == 1
     names = {t.text for t in _tokens(view[0], ClickHouse) if t.token_type == TokenType.IDENTIFIER}
     assert any(value in n for n in names), view[0]
