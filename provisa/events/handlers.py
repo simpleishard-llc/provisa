@@ -210,6 +210,19 @@ def make_source_build(
     ``kick`` starts this process's build pass now."""
     from provisa.federation import replica_state
 
+    async def ask_for_the_probe(conn: Any, record: Any) -> None:
+        """Ask for the build the node's own probe wants (REQ-855). The probe asks again at its
+        next tick for as long as the copy is not built from what the source holds, so it joins a
+        build that runs: asked for again, a table whose build outlasts the tick was built without
+        end. And it does not cut short the wait of a build that failed, which the runner tries
+        again itself."""
+        if record is not None and record.build_state == replica_state.BUILDING:
+            return
+        await replica_state.request_build(
+            conn, key, replica_state.REASON_REFRESH, retry=replica_state.retry_policy()
+        )
+        kick()
+
     async def land(
         pending: list[dict],
         *,
@@ -220,9 +233,14 @@ def make_source_build(
     ) -> tuple[str, dict, str | None] | None:
         del ctx, preprocess
         built = any((event.get("payload") or {}).get("built") for event in pending)
+        probed = ["token" in (event.get("payload") or {}) for event in pending]
         async with db.acquire() as conn:
             record = await replica_state.read(conn, key)
             if built and record is not None and record.exists_in(store_of()):
+                if probed[-1] and not forced:
+                    # The probe found a change after that build completed (the events are in the
+                    # order they were posted): the build's change is told, and the next asked for.
+                    await ask_for_the_probe(conn, record)
                 if (
                     not forced
                     and record.content_hash is not None
@@ -234,8 +252,13 @@ def make_source_build(
                     {"rows": record.rows_copied, "built": ".".join(key)},
                     record.content_hash,
                 )
-            reason = replica_state.REASON_OPERATOR if forced else replica_state.REASON_REFRESH
-            await replica_state.request_build(conn, key, reason)
+            if forced:
+                await replica_state.request_build(conn, key, replica_state.REASON_OPERATOR)
+            elif all(probed):
+                await ask_for_the_probe(conn, record)
+                return None
+            else:
+                await replica_state.request_build(conn, key, replica_state.REASON_REFRESH)
         kick()
         return None
 

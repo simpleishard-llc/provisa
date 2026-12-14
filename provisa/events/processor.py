@@ -416,7 +416,8 @@ class TableProcessor(ABC):
                     # but advisory warns still emit and the claimed events are completed. A clean
                     # no-change refresh IS fresh (REQ-961) — stamp the observed refresh state so a
                     # downstream periodic MV's contract sees this input fresh-through its boundary.
-                    await queue.record_refresh(conn, self.node, at=now, ok=True)
+                    if self._refreshes_here():
+                        await queue.record_refresh(conn, self.node, at=now, ok=True)
                     await self._emit_warns(conn, ctx, now)
                     await self._complete_all(conn, claimed, now)
                 await self._refreshed(None)
@@ -426,7 +427,8 @@ class TableProcessor(ABC):
                 if new_hash is not None:
                     await queue.set_node_state(conn, self.node, content_hash=new_hash)
                 # REQ-961: a successful land is fresh-through now — record it for the freshness contract.
-                await queue.record_refresh(conn, self.node, at=now, ok=True)
+                if self._refreshes_here():
+                    await queue.record_refresh(conn, self.node, at=now, ok=True)
                 my_event = await self._post_and_route(conn, event_type, payload)
                 await self._emit_warns(conn, ctx, now)
                 await self._complete_all(conn, claimed, now)
@@ -434,6 +436,11 @@ class TableProcessor(ABC):
         except OwnershipLost:
             return None
         return my_event
+
+    def _refreshes_here(self) -> bool:
+        """Whether handling this node's events refreshes its table, so that the handling's end is
+        the node's refresh (REQ-961). Not so of a node that only asks for a build."""
+        return True
 
     async def _refreshed(self, change: tuple[str, dict] | None) -> None:
         """What a committed refresh of this node tells, after its commit: ``change`` the node's
@@ -643,11 +650,75 @@ class SourceTableProcessor(TableProcessor):
 
     kind = "source"
 
-    def __init__(self, *args: Any, land: Callable[..., Any] | None = None, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *args: Any,
+        land: Callable[..., Any] | None = None,
+        probe_factory: Callable[[], injector.Probe] | None = None,
+        probe_decides: bool = False,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(*args, **kwargs)
+        # REQ-855: the node's probe, and not its TTL, says when its copy is rebuilt: a change it
+        # finds is work for this node, whose handle asks for the build.
+        if probe_decides and probe_factory is None:
+            raise ValueError(f"{self.node}: a node whose probe decides its builds needs its probe")
+        self._probe_factory = probe_factory
+        self.probe_decides = probe_decides
         # None is valid for a push-only (kafka/debezium) source that drains via consume_kafka and
         # never reaches handle; a poll/land source supplies the write-face callable.
         self._land = land  # async (pending, *, prior_hash) -> (event_type, payload, hash) | None
+
+    def _built_apart(self) -> bool:
+        """Whether this node's copy is built by the data replicator (handlers make_source_build):
+        the build, and not this node's handling, refreshes it and sets its probe baseline."""
+        return getattr(self._land, "replica_key", None) is not None
+
+    def _refreshes_here(self) -> bool:
+        return not self._built_apart()  # the build stamps it (replica_builds.run_build)
+
+    @property
+    def has_probe(self) -> bool:
+        """Whether this node's copy is one its probe is asked about: polled, and built apart."""
+        return self._probe_factory is not None and self._built_apart()
+
+    async def source_token(self) -> str | None:
+        """What this node's probe answers now; None when it has none, or none to give. A probe
+        that fails gives no token (REQ-982: the source cannot produce one this call, which asks
+        for a refresh rather than trusting the copy), and is logged with its cause."""
+        if self._probe_factory is None:
+            return None
+        return await self._answer(self._probe_factory())
+
+    async def _answer(self, probe: injector.Probe) -> str | None:
+        try:
+            return await probe()
+        except Exception as failed:  # noqa: BLE001 - REQ-982: the error type is the transport's own
+            log.warning("probe of %s failed, so it gives no token: %s", self.node, failed)
+            return None
+
+    async def inject(self, probe: injector.Probe) -> int | None:
+        """The poll job's tick. Where the probe decides (REQ-855), a change it finds -- or no token
+        to say there is none -- is fanned to THIS node, which asks for its build; the views over
+        the table follow from the completed build. Fanned to the views instead, no build was ever
+        asked for, and the views were rebuilt from the old copy. Any other node tells its
+        dependents: its own copy, if it has one, is on the TTL clock."""
+
+        async def answer() -> str | None:
+            return await self._answer(probe) if self.probe_decides else await probe()
+
+        async with self._db.acquire() as conn:
+            return await injector.check_node(
+                conn,
+                node=self.node,
+                change_signal=self.change_signal,
+                watermark_column=self.watermark_column,
+                probe=answer,
+                dependents=([self.node] if self.probe_decides else self._dependents_of(self.node)),
+                probe_type=self.probe_type,
+                on_unchanged=self._on_unchanged(),
+                keeps_token=not self._built_apart(),
+            )
 
     def _on_unchanged(self) -> Callable[[], Awaitable[None]] | None:
         # REQ-855: a source whose copy is a replica has it stamped verified (handlers

@@ -16,6 +16,7 @@ watermark_column-presence heuristic; a watermark type without a watermark_column
 from __future__ import annotations
 
 import pytest
+import sqlglot.expressions as exp
 
 from provisa.events import probes
 from provisa.events.content_hash import content_hash
@@ -206,16 +207,17 @@ def test_watermark_type_without_watermark_column_fails_loud_at_config():
 async def test_probe_transport_selection_by_type():
     captured: dict[str, str] = {}
     asked: list[str] = []
+    ref = exp.table_("t", db="s", quoted=True)
 
     async def scalar(sql):
-        captured["sql"] = sql
-        asked.append(sql)
+        captured["sql"] = sql.sql()
+        asked.append(sql.sql())
         return 5
 
-    wm = probes.build_probe(probes.WATERMARK, query_scalar=scalar, ref="ref", watermark_column="wm")
+    wm = probes.build_probe(probes.WATERMARK, query_scalar=scalar, ref=ref, watermark_column="wm")
     assert await wm() == "5|5"  # REQ-926: the maximum, and the count a delete moves
     assert 'MAX("wm")' in asked[0] and "COUNT(*)" in asked[1]
-    cnt = probes.build_probe(probes.COUNT, query_scalar=scalar, ref="ref")
+    cnt = probes.build_probe(probes.COUNT, query_scalar=scalar, ref=ref)
     assert await cnt() == "5"
     assert "COUNT(*)" in captured["sql"]
     # hash on SQL and none never query → None token (TTL degrade; REQ-981 output gate covers it)

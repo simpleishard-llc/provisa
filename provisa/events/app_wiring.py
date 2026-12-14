@@ -33,6 +33,9 @@ from collections.abc import Awaitable, Callable, Iterator
 from datetime import datetime
 from typing import Any
 
+import sqlglot.expressions as exp
+
+from provisa.compiler.sql_rewrite import catalog_folded_into_schema
 from provisa.core.runtime_gone import RuntimeNotBuilt
 from provisa.federation.execution_auth import run_as_system
 
@@ -159,6 +162,41 @@ def bound_to(wiring: tuple[str, str]) -> Iterator[None]:
     finally:
         reset_current_env(env_token)
         reset_current_org(org_token)
+
+
+def make_probe_scalar(state: Any, engine: Any) -> Callable[[Any, Any], Any]:
+    """``(source, table) -> (tree) -> value``: the one-value read a watermark/count probe
+    (REQ-982) asks its source with. It reads the SOURCE, the way the row loader does
+    (``source_loader.make_floored_direct_loader``): through the engine where the engine reads the
+    source in place, else through the source's own driver -- the engine has no relation for a
+    source it cannot attach, nor for one the operator floors, whose only copy there is the replica."""
+    from provisa.core.operator_floor import floor_setting
+    from provisa.events.source_loader import direct_statement
+    from provisa.federation.strategy import engine_attaches_source
+
+    wiring = wired_for()
+
+    def probe_scalar(src: Any, _tbl: Any) -> Any:
+        async def _scalar(tree: exp.Expr) -> Any:
+            with bound_to(wiring):
+                pools = state.source_pools
+                in_place = floor_setting(src) is None and engine_attaches_source(engine, src)
+                if not in_place and pools.has(src.id):
+                    for table in tree.find_all(exp.Table):
+                        table.set("catalog", None)  # the source's driver names no catalog
+                    result = await engine.execute_native(
+                        pools, src.id, direct_statement(pools, src.id, tree)
+                    )
+                else:
+                    if not engine.engine.catalog_qualified:
+                        # As every statement this engine runs names the table (REQ-1730).
+                        tree = catalog_folded_into_schema(tree)
+                    result = await run_as_system(engine, tree, "event signal")
+            return result.rows[0][0] if result.rows else None
+
+        return _scalar
+
+    return probe_scalar
 
 
 def make_source_probe(state: Any, loaders: dict[str, Any], sources: list[Any]) -> Any:
@@ -901,16 +939,6 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
         all_sources = await registered_sources(state)
         registered_tables_ = await registered_tables(state)
 
-        # REQ-982: the SQL scalar runner a watermark/count probe uses to read the source through the
-        # engine terminal — the same read path as the row loader, returning the single scalar.
-        def probe_scalar(_src: Any, _tbl: Any) -> Any:
-            async def _scalar(sql: str) -> Any:
-                with bound_to(wiring):
-                    result = await run_as_system(engine, engine.authored(sql), "event signal")
-                return result.rows[0][0] if result.rows else None
-
-            return _scalar
-
         # REQ-962: the shared calendar registry (periodic MV boundary source). REQ-961: the real
         # per-input freshness reader the periodic contract PULLs at fire time (persisted refresh state).
         from provisa.events.freshness_reader import make_db_freshness_of
@@ -948,7 +976,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
             source_fetch=source_fetch,
             mv_columns=mv_columns,
             mv_run_query=mv_run_query,
-            probe_scalar=probe_scalar,
+            probe_scalar=make_probe_scalar(state, engine),
             source_probe=make_source_probe(state, _adapter_loaders, all_sources),
             replica_build=_replica_build_factory(state, db),  # REQ-1915
             write_lock=replica_write_lock_factory(state),  # REQ-1915
@@ -1157,14 +1185,6 @@ async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
 
             return _fetch
 
-        def probe_scalar(_src: Any, _tbl: Any) -> Any:
-            async def _scalar(sql: str) -> Any:
-                with bound_to(wiring):
-                    result = await run_as_system(engine, engine.authored(sql), "event signal")
-                return result.rows[0][0] if result.rows else None
-
-            return _scalar
-
         mvs = _views_built_here(getattr(state, "mv_registry", None))
         graph = _lineage(mvs, state, log)
         try:
@@ -1183,7 +1203,7 @@ async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
                 engine=bare_engine,
                 engine_runtime=engine,
                 source_fetch=source_fetch,
-                probe_scalar=probe_scalar,
+                probe_scalar=make_probe_scalar(state, engine),
                 source_probe=make_source_probe(state, _adapter_loaders, all_sources),
                 replica_build=_replica_build_factory(state, db),  # REQ-1915
                 write_lock=replica_write_lock_factory(state),  # REQ-1915

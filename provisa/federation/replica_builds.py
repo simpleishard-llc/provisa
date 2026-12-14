@@ -28,7 +28,7 @@ from __future__ import annotations
 import logging
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.federation import replica_state
 from provisa.federation.data_replicator import (
@@ -42,6 +42,9 @@ from provisa.federation.replica_errors import BuildFailure
 from provisa.federation.replica_converge import definition_hash, drop_retired, whole_copy
 from provisa.federation.replica_source import BATCH_ROWS
 from provisa.federation.replica_state import ReplicaKey
+
+if TYPE_CHECKING:
+    from provisa.events.probe_baseline import Baseline
 
 log = logging.getLogger(__name__)
 
@@ -590,6 +593,7 @@ async def run_build(state: Any, key: ReplicaKey, progress: Progress) -> BuildOut
     dependents ripple."""
     from provisa.events import queue
     from provisa.events.nodes import source_node
+    from provisa.events.probe_baseline import read_baseline
 
     if replica_state.calling_region(key) is not None:
         # REQ-1921: a calling region's replica of a homed table is a governed copy for that
@@ -597,6 +601,9 @@ async def run_build(state: Any, key: ReplicaKey, progress: Progress) -> BuildOut
         # to nothing that reads the table.
         return await build_replica(state, key, progress)
     node = source_node(*key)
+    # REQ-855: asked before the source is read, so a change made while it is read is one the next
+    # probe finds.
+    baseline = await read_baseline(state, [node])
     try:
         outcome = await build_replica(state, key, progress)
     except BaseException as failed:
@@ -606,6 +613,7 @@ async def run_build(state: Any, key: ReplicaKey, progress: Progress) -> BuildOut
         raise
     async with state.tenant_db.acquire() as conn:
         await queue.record_refresh(conn, node, at=datetime.now(UTC), ok=True)
+        await baseline.keep(conn, node)
         if outcome.changed:
             await _post_built(state, conn, key, node, outcome.rows_copied)
     landed = getattr(state, "on_input_landed", None)
@@ -702,6 +710,7 @@ async def build_group(
     from provisa.events import queue
     from provisa.events.land_lock import land_lock
     from provisa.events.nodes import source_node
+    from provisa.events.probe_baseline import read_baseline
     from provisa.federation.data_replicator import GroupPart, GroupReadFailed, ReplicaGroupJob
     from provisa.federation.replica_preflight import row_check
     from provisa.federation.residency import resolve_landing_args
@@ -739,6 +748,7 @@ async def build_group(
         return still_wanted
 
     nodes = {key: source_node(*key) for key in prepared}
+    baseline = await read_baseline(state, list(nodes.values()))  # REQ-855, as run_build
     try:
         # REQ-1695: the read dials the source, so the vault of the org it is registered in is
         # bound here, where the build runs.
@@ -751,7 +761,7 @@ async def build_group(
                     ):
                         await held.enter_async_context(land_lock(name))
                     built = await _land_units(state, loader, prepared, by_table)
-                return await _group_results(state, prepared, nodes, built, results)
+                return await _group_results(state, prepared, nodes, built, results, baseline)
             parts: dict[str, GroupPart] = {}
             for key, (src, table, args, address) in prepared.items():
                 engine_party = backend.replica_engine(state, src, table, address=address, args=args)
@@ -822,7 +832,7 @@ async def build_group(
             # Tables answered before the read keep their own reason on their records.
             raise GroupReadFailed(failed, dict(results)) from failed
         raise
-    return await _group_results(state, prepared, nodes, built, results)
+    return await _group_results(state, prepared, nodes, built, results, baseline)
 
 
 async def _group_results(
@@ -831,6 +841,7 @@ async def _group_results(
     nodes: dict[ReplicaKey, Any],
     built: dict[str, "BuildOutcome | BaseException"],
     results: dict[ReplicaKey, "BuildOutcome | BaseException"],
+    baseline: "Baseline",
 ) -> dict[ReplicaKey, "BuildOutcome | BaseException"]:
     """Each table's outcome of one read, stamped on its freshness node and posted to its
     event-loop node when the replica changed; what it was built from is added to it."""
@@ -846,6 +857,7 @@ async def _group_results(
                 results[key] = outcome
                 continue
             await queue.record_refresh(conn, node, at=datetime.now(UTC), ok=True)
+            await baseline.keep(conn, node)
             if outcome.changed and key in (getattr(state, "replica_nodes", None) or {}):
                 # The replica changed: post it to the table's event-loop node, as a single
                 # build does (run_build), so the views that read it ripple (REQ-981).
