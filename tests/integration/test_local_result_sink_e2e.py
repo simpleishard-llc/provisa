@@ -8,18 +8,19 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-1191, REQ-1192, REQ-1193, REQ-1195: with no object store, a large result lands in the org's
+"""REQ-1191, REQ-1192, REQ-1193, REQ-1195, REQ-1224: with no object store, a large result lands in the org's
 folder and is served to the user who asked for it alone.
 
 The regression: since GraphQL moved onto the one pipeline (c4fa112ca), a result the redirect took
 on a deployment with no object store answered 502 (``run_materialize`` had no local tier). A real
 server (DuckDB engine, SQLite control plane, simple auth with two users) over a SQLite source,
-redirect on with a threshold of 100 rows and no object store named. A GraphQL query over the
-threshold, and a small one that asks for the redirect itself, each land a file in the org's
-folder; the user who asked downloads it from /data/redirect-file/<name>, and the other user is
-refused."""
+redirect on with a threshold of 100 rows and no object store named. A REST read over the
+operator's threshold, a GraphQL query over the threshold it names, and a small one that asks for
+the redirect itself, each land a file in the org's folder; the user who asked downloads it from
+/data/redirect-file/<name>, and the other user is refused. A GraphQL answer over HTTP is streamed
+(REQ-2399), so the operator's threshold alone never lands one (REQ-1224, amended 2026-12-10)."""
 
-# Requirements: REQ-1191, REQ-1192, REQ-1193, REQ-1195
+# Requirements: REQ-1191, REQ-1192, REQ-1193, REQ-1195, REQ-1224, REQ-2399
 
 from __future__ import annotations
 
@@ -157,9 +158,15 @@ def items_field(server, headers: dict[str, str]) -> str:
     return found[0]
 
 
-def graphql(server, headers: dict[str, str], query: str) -> dict:
+def graphql(
+    server, headers: dict[str, str], query: str, asks: dict[str, str] | None = None
+) -> dict:
+    """The answer to ``query``; ``asks`` is the request's own X-Provisa-Redirect* headers."""
     resp = httpx.post(
-        f"{server.base_url}/data/graphql", json={"query": query}, headers=headers, timeout=120
+        f"{server.base_url}/data/graphql",
+        json={"query": query},
+        headers={**headers, **(asks or {})},
+        timeout=120,
     )
     assert resp.status_code == 200, resp.text
     return resp.json()
@@ -191,15 +198,48 @@ def assert_served_to_owner_only(server, handle: dict, rows: int) -> None:
 
 
 def test_a_result_over_the_threshold_lands_in_the_org_folder(server):
-    headers = login(server, "ada")
-    field = items_field(server, headers)
-    body = graphql(server, headers, f"{{ {field} {{ id name }} }}")
-    handle = body["redirect"]
+    """The operator's threshold, on a transport whose answer is buffered (REQ-1224)."""
+    resp = httpx.get(
+        f"{server.base_url}/data/rest/store/items", headers=login(server, "ada"), timeout=120
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["data"] is None, body
+    handle = body["meta"]["redirect"]
     assert handle["sink"] == "local", handle
     assert handle["content_type"] == "text/csv"
     assert handle["expires_in"] > 0
     landed(server, handle)
     assert_served_to_owner_only(server, handle, _ROWS)
+
+
+def test_a_graphql_result_over_the_threshold_it_names_lands_in_the_org_folder(server):
+    headers = login(server, "ada")
+    field = items_field(server, headers)
+    body = graphql(
+        server,
+        headers,
+        f"{{ {field} {{ id name }} }}",
+        {"X-Provisa-Redirect-Threshold": str(_THRESHOLD)},
+    )
+    assert body["data"] == {field: None}
+    handle = body["redirect"]
+    assert handle["sink"] == "local", handle
+    assert handle["content_type"] == "text/csv"
+    assert handle["expires_in"] > 0
+    assert_served_to_owner_only(server, handle, _ROWS)
+
+
+def test_a_graphql_result_over_the_operators_threshold_is_streamed_whole(server):
+    """REQ-2399: a GraphQL answer that asks for no redirect is inline at any size."""
+    headers = login(server, "ada")
+    field = items_field(server, headers)
+    body = graphql(server, headers, f"{{ {field} {{ id name }} }}")
+    assert "redirect" not in body
+    rows = body["data"][field]
+    assert sorted((r["id"], r["name"]) for r in rows) == [
+        (i, f"item {i}") for i in range(1, _ROWS + 1)
+    ]
 
 
 def test_a_forced_redirect_under_the_threshold_lands_in_the_org_folder(server):
