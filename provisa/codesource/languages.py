@@ -19,11 +19,11 @@ Everything that asks whether a source type is code asks :data:`CODE_SOURCE_TYPES
 This module imports nothing of any language's, so any layer may ask it.
 """
 
-# Requirements: REQ-1984, REQ-1993, REQ-2200, REQ-2227, REQ-2225
+# Requirements: REQ-1984, REQ-1993, REQ-2200, REQ-2227, REQ-2225, REQ-1914
 from __future__ import annotations
 
 import importlib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -115,3 +115,18 @@ ATTACHED_CODE_TYPES: frozenset[str] = CODE_SOURCE_TYPES | frozenset(BUILTIN_TYPE
 
 def language_of(source_type: str) -> CodeLanguage | None:
     return LANGUAGES.get(source_type)
+
+
+def only_pinned(source_type: str, was: Mapping[str, Any], now: Mapping[str, Any]) -> bool:
+    """Whether two mappings of a source name the same code and settings, one with the code's
+    content hash recorded and the other without (REQ-2098, REQ-1914). A configuration declares no
+    hash, and the code it declared is pinned once its model is built, so recording one says nothing
+    new of what a read reaches: a language's reference is an exact one (a package's version, a
+    commit, an upload's hash, the text entered). A built-in's code names none, and is not asked
+    about here."""
+    recorded = "content_hash"
+    if source_type not in LANGUAGES or (recorded in was) == (recorded in now):
+        return False
+    return {k: v for k, v in was.items() if k != recorded} == {
+        k: v for k, v in now.items() if k != recorded
+    }
