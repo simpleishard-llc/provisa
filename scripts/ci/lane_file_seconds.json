@@ -279,6 +279,7 @@
   "tests/integration/test_glossary_domain_authority.py": 5.9,
   "tests/integration/test_glossary_lifecycle.py": 3.7,
   "tests/integration/test_glossary_meta_domain.py": 1.5,
+  "tests/integration/test_not_null_order_e2e.py": 90.0,
   "tests/integration/test_ontology_all_hops_cypher.py": 10.0,
   "tests/integration/test_cypher_untyped_distinct_pg.py": 5.0,
   "tests/integration/test_go_decorators.py": 75.0,

@@ -30,6 +30,12 @@ any of it. A source whose indexes cannot be read has none, and :func:`unread` sa
 Beside its indexes, each table of a PostgreSQL source is read for what states a nested list as rows
 (:class:`TableValues`): which of its columns the encoder reads as PostgreSQL sends them, and which
 of its keys name one row.
+
+A source whose dialect has no words for the place of nulls in an order (SQL Server's and MySQL's
+families) is read, on the same schedule, for the columns of its own tables that are declared NOT
+NULL: an ORDER BY of one needs no key for its nulls, and so can follow an index
+(``transpiler.null_order``). No view's column counts: both families keep a view's columns as they
+were when it was made. Where they cannot be read none counts, and the log says why.
 """
 
 # Requirements: REQ-2404, REQ-2015
@@ -52,8 +58,11 @@ from provisa.core.request_context import (
     set_current_org,
 )
 
+
 if TYPE_CHECKING:
     from provisa.api.org_runtime import OrgRuntime
+    from provisa.executor.drivers.base import DirectDriver
+    from provisa.transpiler.null_order import Required
 
 log = logging.getLogger(__name__)
 
@@ -161,6 +170,29 @@ class TableValues:
 Values = Mapping[tuple[str, str], TableValues]
 
 
+#: The columns declared NOT NULL of each table of the source's own, by its dialect. An external
+#: table's are declared of data the source does not check.
+_REQUIRED_TSQL = """
+SELECT s.name, t.name, c.name
+FROM sys.columns AS c
+JOIN sys.tables AS t ON t.object_id = c.object_id
+JOIN sys.schemas AS s ON s.schema_id = t.schema_id
+WHERE c.is_nullable = 0 AND t.is_external = 0
+"""
+_REQUIRED_MYSQL = """
+SELECT c.table_schema, c.table_name, c.column_name
+FROM information_schema.columns AS c
+JOIN information_schema.tables AS t
+  ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+WHERE c.is_nullable = 'NO' AND t.table_type = 'BASE TABLE'
+  AND c.table_schema NOT IN ('mysql', 'sys', 'information_schema', 'performance_schema')
+"""
+_REQUIRED = {
+    **dict.fromkeys(("tsql", "fabric"), _REQUIRED_TSQL),
+    **dict.fromkeys(("mysql", "doris", "starrocks"), _REQUIRED_MYSQL),
+}
+
+
 class _Fetches(Protocol):
     async def fetch(self, sql: str) -> list[dict[str, Any]]: ...
 
@@ -175,6 +207,10 @@ class SourceIndexes:
     values: Mapping[str, Values] = field(default_factory=dict)
     #: source id -> why its indexes could not be read.
     unread: Mapping[str, str] = field(default_factory=dict)
+    #: source id -> the columns of its tables that hold no null.
+    required: Mapping[str, Required] = field(default_factory=dict)
+    #: source id -> why those could not be read.
+    required_unread: Mapping[str, str] = field(default_factory=dict)
     #: The indexes built on Provisa's own copies, by the copy's address in the engine's store.
     copies: Indexes = field(default_factory=dict)
     #: How many times each of these changed, by source id (``_COPIES``: the copies).
@@ -199,6 +235,12 @@ def of_source(state: Any, source_id: str) -> Indexes:
 def values_of(state: Any, source_id: str) -> Values:
     """What is known of the values of ``source_id``'s tables, by the names the source gives them."""
     return _held(state).values.get(source_id, {})
+
+
+def required_of(state: Any, source_id: str) -> Required:
+    """The columns of ``source_id``'s tables that hold no null, by the names the source gives
+    them, where its dialect needs told (:func:`read_required`)."""
+    return _held(state).required.get(source_id, {})
 
 
 def of_copies(state: Any) -> Indexes:
@@ -264,6 +306,19 @@ async def read_values(conn: _Fetches) -> dict[tuple[str, str], TableValues]:
     }
 
 
+async def read_required(
+    driver: DirectDriver, dialect: str
+) -> dict[tuple[str, str], frozenset[str]]:
+    """The NOT NULL columns of every table of a ``dialect`` database, in one query."""
+    from provisa.transpiler.bind_style import BoundStatement
+
+    found = await driver.execute(BoundStatement(_REQUIRED[dialect], (), None))
+    columns: dict[tuple[str, str], set[str]] = {}
+    for schema, table, column in found.rows:
+        columns.setdefault((schema, table), set()).add(column)
+    return {table: frozenset(named) for table, named in columns.items()}
+
+
 def _before_expression(columns: list[str | None]) -> tuple[str, ...]:
     held: list[str] = []
     for column in columns:
@@ -274,12 +329,26 @@ def _before_expression(columns: list[str | None]) -> tuple[str, ...]:
 
 
 async def read_sources(state: Any) -> None:
-    """Read the indexes of each PostgreSQL source of the bound runtime, and put in force what
-    changed."""
+    """Read the indexes of each PostgreSQL source of the bound runtime, and the NOT NULL columns
+    of each whose dialect needs told, and put in force what changed."""
     runtime = state._active_runtime()
     found: dict[str, Indexes] = {}
     values: dict[str, Values] = {}
     failed: dict[str, str] = {}
+    required: dict[str, Required] = {}
+    required_failed: dict[str, str] = {}
+    for source_id, dialect in list(runtime.source_dialects.items()):
+        # One with no connection of its own is answered by the engine, in the engine's dialect.
+        if dialect not in _REQUIRED or not state.source_pools.has(source_id):
+            continue
+        try:
+            required[source_id] = await read_required(state.source_pools.get(source_id), dialect)
+        except Exception as error:  # allow-ble: REQ-2404 keeps the nulls' key for such a source, with the reason logged
+            required_failed[source_id] = str(error) or type(error).__name__
+            if runtime.source_indexes.required_unread.get(source_id) != required_failed[source_id]:
+                log.warning(
+                    "the NOT NULL columns of source %s could not be read", source_id, exc_info=True
+                )
     for source_id, kind in list(runtime.source_types.items()):
         if kind != "postgresql":
             continue
@@ -296,7 +365,14 @@ async def read_sources(state: Any) -> None:
             failed[source_id] = str(error) or type(error).__name__
             if runtime.source_indexes.unread.get(source_id) != failed[source_id]:
                 log.warning("the indexes of source %s could not be read", source_id, exc_info=True)
-    _put(runtime, sources=found, values=values, unread=failed)
+    _put(
+        runtime,
+        sources=found,
+        values=values,
+        unread=failed,
+        required=required,
+        required_unread=required_failed,
+    )
 
 
 async def read_copies(state: Any) -> None:
@@ -324,13 +400,13 @@ def _put(runtime: OrgRuntime, **read: Any) -> None:
         if not changed:
             return
         turns = dict(held.turns)
-        sources = changed.get("sources", held.sources)
-        values = changed.get("values", held.values)
-        for source_id in sources.keys() | held.sources.keys():
-            if sources.get(source_id) != held.sources.get(source_id) or values.get(
-                source_id
-            ) != held.values.get(source_id):
-                turns[source_id] = turns.get(source_id, 0) + 1
+        moved: set[str] = set()
+        for name in ("sources", "values", "required"):
+            was = getattr(held, name)
+            now = changed.get(name, was)
+            moved |= {sid for sid in now.keys() | was.keys() if now.get(sid) != was.get(sid)}
+        for source_id in moved:
+            turns[source_id] = turns.get(source_id, 0) + 1
         if "copies" in changed:
             turns[_COPIES] = turns.get(_COPIES, 0) + 1
         runtime.source_indexes = replace(held, **changed, turns=turns)

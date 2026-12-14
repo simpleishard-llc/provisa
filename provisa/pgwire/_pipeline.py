@@ -4476,6 +4476,7 @@ async def route_governed(
         # lowered tree and that tree's render; the values are bound at the terminal.
         _direct_key = (
             f"direct_sql\x00{_direct_sid}\x00{dialect}\x00{_flat}\x00{_cap}\x00{zone_cache_key()}"
+            f"\x00{source_indexes.turn(state, _direct_sid)}"
         )
         _kept_direct = None if _optimized else governed.memo.get(_direct_key)
         if _kept_direct is None:
@@ -4495,8 +4496,11 @@ async def route_governed(
 
                 _physical = apply_row_cap(_physical, _cap)
             # REQ-913: the statement lowered once for the source's dialect, kept as its tree.
+            from provisa.transpiler.null_order import mark_required
             from provisa.transpiler.transpile import lowered_statement
 
+            # REQ-2404: a key its source never holds a null in is ordered by alone.
+            mark_required(_physical, source_indexes.required_of(state, _direct_sid))
             _lowered_direct = lowered_statement(
                 _physical,
                 dialect,
@@ -8323,11 +8327,14 @@ async def _route_compiled(
             # transpile takes the tree.
             physical_sql = physical.sql(dialect="postgres")
             from provisa.transpiler.nested_reads import mark_indexes, mark_values
+            from provisa.transpiler.null_order import mark_required
             from provisa.transpiler.transpile import lowered_statement
 
             # REQ-2404: each nested read is stated by the indexes its table has at the source.
             mark_indexes(physical, source_indexes.of_source(state, _direct_sid))
             mark_values(physical, source_indexes.values_of(state, _direct_sid))
+            # REQ-2404: a key its source never holds a null in is ordered by alone.
+            mark_required(physical, source_indexes.required_of(state, _direct_sid))
 
             # REQ-913: lowered once for the source's dialect and kept as its tree; the values are
             # bound at the terminal (_Plan.bound_statement).
