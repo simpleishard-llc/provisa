@@ -575,7 +575,7 @@ class RegistryMarking:
 
         def begin() -> bool:
             self._started[mv.id] = now = started_definition(mv)
-            return mv.built is not None and mv.built != now
+            return mv.holds_another(now)
 
         return begin
 
