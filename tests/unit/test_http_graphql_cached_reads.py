@@ -22,11 +22,14 @@ import datetime
 import ipaddress
 import json
 import ssl
+import statistics
 import threading
 import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import psutil
@@ -37,13 +40,15 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 
+from provisa.api import http_graphql
 from provisa.cache.store import RedisCacheStore
-from tests.integration.worker_boot_harness import WorkerBoot
+from tests.integration.worker_boot_harness import WorkerBoot, _config
 from tests.served_redis import ServedRedis
 from tests.unit.test_http_graphql_adapter import (
     _AUTH,
     _PYTHONS,
     _TRIPS_COLUMNS,
+    _TRIPS_TABLE,
     READS,
     Answer,
     Records,
@@ -130,30 +135,36 @@ def _is_pythons(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
     return answer
 
 
-@pytest.mark.parametrize("name", READS)
-@pytest.mark.parametrize("role", ["analyst", "masked"])
-def test_a_cached_answer_is_given_and_recorded_as_python_does(server, records, name, role):
-    query, variables, fields = READS[name]
-    query = _cached(query)
-    missed = _ask(server, query, variables, role=role)
+def _answered_as_python_does(
+    boot: WorkerBoot, records: Records, query: str, variables: Any, fields: int, role: str
+) -> None:
+    """The adapter's answer from the cache, its headers and its records are Python's."""
+    missed = _ask(boot, query, variables, role=role)
     assert ("x-provisa-cache", "MISS") in missed.headers, missed
-    pythons, _ = _aged(_ask(server, query, variables, role=role, **_PYTHONS))
-    _hit(server, query, variables, role=role)
+    pythons, _ = _aged(_ask(boot, query, variables, role=role, **_PYTHONS))
+    _hit(boot, query, variables, role=role)
     records.settled()
 
-    served = _state(server)["served"]
-    ours, age = _aged(_ask(server, query, variables, role=role))
-    assert _state(server)["served"] == served + 1
+    served = _state(boot)["served"]
+    ours, age = _aged(_ask(boot, query, variables, role=role))
+    assert _state(boot)["served"] == served + 1
     assert ours == pythons
     assert ours.body == missed.body
     kept = records.take(fields + 1)
-    _, pythons_age = _aged(_ask(server, query, variables, role=role, **_PYTHONS))
+    _, pythons_age = _aged(_ask(boot, query, variables, role=role, **_PYTHONS))
     assert 0 <= pythons_age - age <= 5
     expected = records.take(fields + 1)
     for rows, said in ((kept, age), (expected, pythons_age)):
         assert [r.pop("data_age") for r in rows[:-1]] == [{"cache_age_seconds": said}] * fields
         assert {r["route"] for r in rows[:-1]} == {"cache"}
     assert kept == expected
+
+
+@pytest.mark.parametrize("name", READS)
+@pytest.mark.parametrize("role", ["analyst", "masked"])
+def test_a_cached_answer_is_given_and_recorded_as_python_does(server, records, name, role):
+    query, variables, fields = READS[name]
+    _answered_as_python_does(server, records, _cached(query), variables, fields, role)
 
 
 def test_a_page_of_another_origin_reads_the_cached_answer(server):
@@ -329,35 +340,42 @@ def test_a_cached_answer_is_given_while_python_holds_the_gil(server, tmp_path):
     holder.join()
 
 
-@pytest.mark.parametrize("by", ["python", "adapter"])
-def test_the_processors_time_a_cached_answer_takes(server, by, capsys):
-    query, variables = _TRIP
-    _query_log(server, True)
-    _hit(server, query, variables)
+def _timed(boot: WorkerBoot, what: str, query: str, variables: Any, by: str, capsys: Any) -> float:
+    """The milliseconds of CPU a cached answer takes ``by`` Python or the adapter, printed."""
+    _query_log(boot, True)
+    _hit(boot, query, variables)
     body = json.dumps({"query": query, "variables": variables}).encode()
-    worker = psutil.Process(server.worker_pids()[0])
+    worker = psutil.Process(boot.worker_pids()[0])
     count = 500 if by == "python" else 3000
     sent = {"X-Provisa-Role": "analyst", **(_PYTHONS if by == "python" else {})}
+    took = []
 
     def spent() -> float:
         times = worker.cpu_times()
         return times.user + times.system
 
-    with _connect(server) as sock:
+    with _connect(boot) as sock:
         _send(sock, "POST", "/data/graphql", body, sent)
-        served, before, start = _state(server)["served"], spent(), time.monotonic()
+        served, before = _state(boot)["served"], spent()
         for _ in range(count):
+            start = time.monotonic()
             _send(sock, "POST", "/data/graphql", body, sent)
-        took = time.monotonic() - start
+            took.append(time.monotonic() - start)
         time.sleep(1.0)  # what is left to settle is the requests' too
         cpu = spent() - before
-    assert _state(server)["served"] == served + (0 if by == "python" else count)
+    assert _state(boot)["served"] == served + (0 if by == "python" else count)
     each = cpu / count * 1000
     with capsys.disabled():
         print(
-            f"\ncached trips_1 by {by}: {each:.3f} ms of CPU and "
-            f"{took / count * 1000:.3f} ms a request"
+            f"\ncached {what} by {by}: {each:.3f} ms of CPU a request, "
+            f"p50 {statistics.median(took) * 1000:.3f} ms"
         )
+    return each
+
+
+@pytest.mark.parametrize("by", ["python", "adapter"])
+def test_the_processors_time_a_cached_answer_takes(server, by, capsys):
+    each = _timed(server, "trips_1", *_TRIP, by, capsys)
     assert by == "python" or each < 1.0
 
 
@@ -440,3 +458,312 @@ def test_a_cache_reached_over_tls_answers_alike(postgres, tmp_path):  # noqa: F8
             assert _aged(answer)[0] == _aged(_ask(boot, query, **_PYTHONS))[0]
     finally:
         held.stop()
+
+
+# -- what the federation engine reads -------------------------------------------------------------
+
+
+class _Shipping(BaseHTTPRequestHandler):
+    """An API on this machine: its specification, every shipment, a carrier's quotes, a dock."""
+
+    SHIPMENTS = [{"id": 1, "carrier": "Ace"}, {"id": 2, "carrier": "Bolt"}]
+
+    def do_GET(self) -> None:
+        asked = urllib.parse.urlsplit(self.path)
+        given = urllib.parse.parse_qs(asked.query)
+        docks = [{"id": 1, "berth": "North"}, {"id": 2, "berth": "South"}]
+        answers: dict[str, Any] = {
+            "/openapi.json": _SPEC,
+            "/shipments": self.SHIPMENTS,
+            "/docks": [d for d in docks if "ids" not in given or str(d["id"]) in given["ids"]],
+            "/quotes": [{"id": 7, "price": 12}],
+        }
+        body = json.dumps(answers[asked.path]).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_: Any) -> None:
+        """Nothing: the test says what was asked."""
+
+
+def _operation(name: str, columns: dict[str, str], *parameters: dict[str, Any]) -> dict[str, Any]:
+    properties = {c: {"type": kind} for c, kind in columns.items()}
+    rows = {"type": "array", "items": {"type": "object", "properties": properties}}
+    return {
+        "get": {
+            "operationId": name,
+            "parameters": [{"in": "query", **given} for given in parameters],
+            "responses": {
+                "200": {"description": "Rows.", "content": {"application/json": {"schema": rows}}}
+            },
+        }
+    }
+
+
+_SPEC = {
+    "openapi": "3.0.0",
+    "info": {"title": "Shipping", "version": "1"},
+    "paths": {
+        "/shipments": _operation("shipments", {"id": "integer", "carrier": "string"}),
+        "/docks": _operation(
+            "docks",
+            {"id": "integer", "berth": "string"},
+            {"name": "ids", "schema": {"type": "array", "items": {"type": "integer"}}},
+        ),
+        "/quotes": _operation(
+            "quotes",
+            {"id": "integer", "price": "integer"},
+            {"name": "carrier", "required": True, "schema": {"type": "string"}},
+        ),
+    },
+}
+_READERS = ["org_admin", "analyst", "masked"]
+
+
+def _docks_by_key() -> dict[str, Any]:
+    """How the docks' rows are fetched by key, as their source's registration keeps it."""
+    from provisa.api_source.openapi_endpoint import table_key_fetches
+    from provisa.openapi.mapper import parse_spec
+
+    (docks,) = [q for q in parse_spec(_SPEC)[0] if q.operation_id == "docks"]
+    columns = [{"name": "id", "type": "integer"}, {"name": "berth", "type": "string"}]
+    return table_key_fetches(_SPEC, docks, columns)
+
+
+def _read_by(source: str, name: str, columns: dict[str, str], **more: Any) -> dict[str, Any]:
+    """A table whose text columns the ``masked`` role reads masked."""
+    hidden = [
+        {"to": ["org_admin", "analyst"], "mask": None},
+        {"mask": {"type": "constant", "value": "***"}},
+    ]
+    described = [
+        {
+            "name": column,
+            "data_type": kind,
+            "visible_to": _READERS,
+            "is_primary_key": column == "id",
+            **({"masks": hidden} if kind == "varchar" else {}),
+        }
+        for column, kind in columns.items()
+    ]
+    schema = "default" if source == "shipping" else "public"
+    return {
+        "source_id": source,
+        "domain_id": "sales",
+        "schema": schema,
+        "table": name,
+        "columns": described,
+        **more,
+    }
+
+
+_ZONES_TABLE = """;
+CREATE TABLE public.zones (id integer PRIMARY KEY, borough text);
+INSERT INTO public.zones VALUES (1, 'Bronx'), (2, 'Queens');
+CREATE TABLE public.hubs (id integer PRIMARY KEY, city text);
+INSERT INTO public.hubs VALUES (1, 'Albany'), (2, 'Buffalo');
+CREATE TABLE public.yards (id integer PRIMARY KEY, name text);
+INSERT INTO public.yards VALUES (1, 'Upper'), (2, 'Lower')
+"""
+
+
+@pytest.fixture(scope="module")
+def federated(postgres, store):  # noqa: F811
+    """A server whose reads the engine answers, of two PostgreSQL sources and an API."""
+    shipping = ThreadingHTTPServer(("127.0.0.1", 0), _Shipping)
+    threading.Thread(target=shipping.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{shipping.server_port}"
+    database = "provisa_cached_federated"
+    (sales,) = _config("127.0.0.1", postgres.port, database)["sources"]
+    quotes = _read_by("shipping", "quotes", {"id": "integer", "price": "integer"})
+    quotes["columns"].append(
+        {
+            "name": "_nf_carrier",
+            "data_type": "varchar",
+            "visible_to": _READERS,
+            "native_filter_type": "query_param",
+            "native_filter_required": True,
+        }
+    )
+    tables = [
+        _read_by(
+            "fares-pg", "zones", {"id": "integer", "borough": "varchar"}, replicate=0, cache_ttl=300
+        ),
+        _read_by("fares-pg", "hubs", {"id": "integer", "city": "varchar"}, hot=True),
+        _read_by("limited-pg", "yards", {"id": "integer", "name": "varchar"}),
+        _read_by("shipping", "shipments", {"id": "integer", "carrier": "varchar"}),
+        _read_by(
+            "shipping",
+            "docks",
+            {"id": "integer", "berth": "varchar"},
+            row_materialize=True,
+            cache_ttl=300,
+        ),
+        quotes,
+    ]
+    try:
+        with _launched(
+            postgres,
+            database,
+            env=_env(store.url(4)),
+            setup=_TRIPS_TABLE + _ZONES_TABLE,
+            tables=tuple(tables),
+            sources=[
+                sales,
+                {**sales, "id": "fares-pg", "gql_naming_convention": "hasura-default"},
+                {
+                    **sales,
+                    "id": "limited-pg",
+                    "max_live_concurrency": 4,
+                    "federation_hints": {"join": "broadcast"},
+                },
+                {
+                    "id": "shipping",
+                    "type": "openapi",
+                    "path": f"{base}/openapi.json",
+                    "base_url": base,
+                    "cache_ttl": 300,
+                    "mapping": {"tables": {"docks": {"by_keys": _docks_by_key()}}},
+                },
+            ],
+            relationships=[
+                {
+                    "id": f"orders-{target}",
+                    "source_table_id": "orders",
+                    "target_table_id": target,
+                    "source_column": "id",
+                    "target_column": "id",
+                    "cardinality": "many-to-one",
+                    "graphql_alias": name,
+                }
+                for target, name in (
+                    ("trips", "trip"),
+                    ("zones", "zone"),
+                    ("hubs", "hub"),
+                    ("shipments", "shipment"),
+                    ("docks", "dock"),
+                    ("yards", "yard"),
+                )
+            ],
+            views=[
+                {
+                    "id": "carried",
+                    "domain_id": "sales",
+                    "materialize": True,
+                    "sql": "SELECT o.id, o.region, t.fare FROM sales.orders AS o "
+                    "JOIN sales.trips AS t ON t.id = o.id",
+                    "columns": [
+                        {"name": "id", "data_type": "integer", "visible_to": _READERS},
+                        {"name": "region", "data_type": "varchar", "visible_to": _READERS},
+                        {"name": "fare", "data_type": "decimal(10,2)", "visible_to": _READERS},
+                    ],
+                }
+            ],
+            rls_rules=[
+                {
+                    "description": "Test rule.",
+                    "table_id": table,
+                    "role_id": "masked",
+                    "filter": "id < 2",
+                }
+                for table in ("orders", "trips", "zones", "hubs", "shipments", "docks", "yards")
+            ],
+        ) as boot:
+            yield boot
+    finally:
+        shipping.shutdown()
+        shipping.server_close()
+
+
+ORDERED = "order_by: {id: asc}"
+#: A read of each kind the engine answers.
+FEDERATED = {
+    "two sources joined": "{ s__orders(%s) { id region trip { id fare zone } } }" % ORDERED,
+    "a replica": "{ zones(%s) { id borough } }" % ORDERED,
+    "a replica joined to a source": "{ s__orders(%s) { id zone { borough } } }" % ORDERED,
+    "a hot table joined to a source": "{ s__orders(%s) { id hub { city } } }" % ORDERED,
+    "a landed table": "{ s__shipments(%s) { id carrier } }" % ORDERED,
+    "a landed table joined to a source": "{ s__orders(%s) { id shipment { carrier } } }" % ORDERED,
+    "rows replicated by key": "{ s__docks(where: {id: {eq: 1}}) { id berth } }",
+    "rows replicated by key joined to a source": (
+        "{ s__orders(where: {id: {eq: 1}}) { id dock { berth } } }"
+    ),
+    "a source of few connections and an operator's hints": (
+        "{ s__orders(%s) { id yard { name } } }" % ORDERED
+    ),
+    "a stored view": "{ s__viewCarried(%s) { id region fare } }" % ORDERED,
+    "an API asked with a parameter": '{ s__quotes(carrier: "Ace") { id price } }',
+}
+
+
+@pytest.fixture(scope="module")
+def federated_records(federated):
+    return Records(federated)
+
+
+@pytest.fixture
+def _no_federated_answer(store):
+    redis.Redis.from_url(store.url(4)).flushdb()
+
+
+@pytest.mark.usefixtures("_no_federated_answer")
+@pytest.mark.parametrize("name", FEDERATED)
+@pytest.mark.parametrize("role", ["analyst", "masked"])
+def test_a_cached_answer_of_the_engines_is_given_and_recorded_as_python_does(
+    federated, federated_records, name, role
+):
+    query = _cached(FEDERATED[name])
+    _answered_as_python_does(federated, federated_records, query, None, 1, role)
+    if role == "masked" and name != "an API asked with a parameter":
+        (rows,) = json.loads(_ask(federated, query, role=role).body)["data"].values()
+        assert [r["id"] for r in rows] == [1]  # its row filter
+        assert "***" in json.dumps(rows)
+
+
+@pytest.mark.usefixtures("_no_federated_answer")
+@pytest.mark.parametrize("name", FEDERATED)
+def test_a_cached_answer_of_the_engines_ends_with_its_time_and_its_tables(federated, store, name):
+    query = FEDERATED[name].replace("{", "query @cached(ttl: 2) {", 1)
+    whole = _hit(federated, query)
+    time.sleep(2.2)
+    again = _is_pythons(federated, query)
+    assert ("x-provisa-cache", "MISS") in again.headers
+    assert again.body == whole.body
+
+    query = _cached(FEDERATED[name])
+    _hit(federated, query)
+    _invalidate(store.url(4))
+    assert ("x-provisa-cache", "MISS") in _is_pythons(federated, query).headers
+
+
+@pytest.mark.parametrize("by", ["python", "adapter"])
+@pytest.mark.parametrize("name", ["a replica joined to a source", "a hot table joined to a source"])
+def test_the_processors_time_a_cached_answer_of_the_engines_takes(federated, name, by, capsys):
+    each = _timed(federated, name, _cached(FEDERATED[name]), None, by, capsys)
+    assert by == "python" or each < 1.0
+
+
+def _plan(**held: Any) -> SimpleNamespace:
+    names = http_graphql._MORE_THAN_A_READ
+    return SimpleNamespace(**{**dict.fromkeys(names, ()), **held})
+
+
+@pytest.mark.parametrize("name", http_graphql._MORE_THAN_A_READ)
+def test_what_says_only_how_the_rows_are_read_says_nothing_of_a_cached_answer(name):
+    plan = _plan(**{name: ("hot-table inline: hubs",)})
+    with pytest.raises(http_graphql._Pythons):
+        http_graphql._check_answer(plan, cached=False)
+    if name in {"pk_bounds", "live_caps", "session_hints", "scratch", "optimizations"}:
+        http_graphql._check_answer(plan, cached=True)
+    else:
+        with pytest.raises(http_graphql._Pythons):
+            http_graphql._check_answer(plan, cached=True)
+
+
+def test_an_answer_a_materialized_view_gave_stays_pythons():
+    plan = _plan(optimizations=("hot-table inline: hubs", "materialized view: carried (whole)"))
+    with pytest.raises(http_graphql._Pythons, match="materialized view"):
+        http_graphql._check_answer(plan, cached=True)

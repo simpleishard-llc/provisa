@@ -580,6 +580,10 @@ class _BackgroundPool:
                     fut.set_exception(exc)
                 else:
                     fut.set_result(result)
+                    del result
+            # Nothing of the finished work stays with the thread while it waits for more: its
+            # context and coroutine can hold a deleted org's whole runtime (REQ-2149).
+            del item, fut, fn, args
             with self._lock:
                 self._idle += 1
 

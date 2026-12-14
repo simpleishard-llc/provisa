@@ -510,6 +510,21 @@ def _conditions(read: _Read) -> list[exp.Expr]:
     return where + read.conditions
 
 
+def _order_carried(order: list[exp.Expr], target: str) -> tuple[list[exp.Expr], list[exp.Expr]]:
+    """What ``order`` reads of a table beside ``target`` (REQ-202: a related object's field), as
+    columns the chosen rows carry, and ``order`` over those rows, read under ``target``."""
+    columns: list[exp.Expr] = []
+    over: list[exp.Expr] = []
+    for term in order:
+        term = term.copy()
+        if any(c.table not in ("", target) for c in term.find_all(exp.Column)):
+            name = f"_o{len(columns)}"
+            columns.append(as_(term.this.copy(), name))
+            term.set("this", col(name, target))
+        over.append(term)
+    return columns, over
+
+
 def _lateral(
     read: _Read, alias: str, *, as_objects: bool, packed: _Packed | None = None
 ) -> exp.Join:
@@ -563,12 +578,13 @@ def _lateral(
         # ... and before the reads nested in them run.
         target = source.alias_or_name
         star = exp.Column(this=exp.Star(), table=ident(target))
-        kept = chosen(exp.Select(expressions=[star]))
+        carried, over = _order_carried(read.order, target)
+        kept = chosen(exp.Select(expressions=[star, *carried]))
         held = exp.Select(
             expressions=values, from_=exp.From(this=subquery(kept, target)), joins=nested or None
         )
-        if nested:
-            ordered(held)
+        if nested and over:
+            held.set("order", exp.Order(expressions=over))
     whole_row = exp.Column(this=exp.to_identifier(_ROW))
     row: exp.Expr = col(READ_VALUE, _ROW) if columns is None else whole_row
     if packed is not None:

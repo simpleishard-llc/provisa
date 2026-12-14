@@ -65,6 +65,7 @@ from provisa.compiler.sql_where import (
     _compile_where,
     _order_items,
     junction_hop,
+    order_names_relationship,
     where_names_relationship,
     _as_list,
     native_arg_conditions,
@@ -78,6 +79,7 @@ from provisa.compiler.sql_where import (
 from provisa.compiler.sql_selection import (
     ROW_ID,
     JoinedField,
+    RowOrder,
     _build_gql_selection,
     _collect_nested_columns,
     _lateral_join,
@@ -95,6 +97,7 @@ from provisa.compiler.sql_selection import (
     relation,
     row_number,
     select,
+    star_of,
     str_value,
     subquery,
     table_node,
@@ -188,6 +191,12 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
         field_node.selection_set is not None
         and any(arg.name.value == "distinct_on" for arg in field_node.arguments or ())
         and any(isinstance(s, FieldNode) and s.alias for s in field_node.selection_set.selections)
+    )
+    # REQ-202: an order by a related object's field reads the rows beside that object's.
+    use_aliases = use_aliases or any(
+        arg.name.value == "order_by"
+        and order_names_relationship(_extract_value(arg.value, variables, value_as_given))
+        for arg in field_node.arguments or ()
     )
     root_alias: str | None = "t0" if use_aliases else None
     alias_counter = 1
@@ -291,7 +300,9 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                             join_alias,
                             join_meta.cardinality,
                             lateral,
-                            joined_order(sel, join_meta, join_alias, variables, ctx),
+                            joined_order(
+                                sel, join_meta, join_alias, variables, ctx, use_catalog, sources
+                            ),
                         )
                     )
                     alias_counter, _child_lateral = _collect_nested_columns(
@@ -362,7 +373,9 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                             join_alias,
                             join_meta.cardinality,
                             lateral,
-                            joined_order(sel, join_meta, join_alias, variables, ctx),
+                            joined_order(
+                                sel, join_meta, join_alias, variables, ctx, use_catalog, sources
+                            ),
                         )
                     )
                     alias_counter, _child_lateral = _collect_nested_columns(
@@ -499,11 +512,18 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
 
     # ORDER BY -- a similar search first: the rows most like the query lead (REQ-430).
     order = [_ordered(similar.copy(), desc=True)] if similar is not None else []
+    row_order: RowOrder | None = None
+    order_joins: list[exp.Join] = []
     if "order_by" in args:
         order_by_val = args["order_by"]
         if isinstance(order_by_val, dict):
             order_by_val = [order_by_val]
-        order += _order_items(order_by_val, root_alias, table.table_id, ctx.exposed_to_physical)
+        if root_alias is None:
+            order += _order_items(order_by_val, None, table.table_id, ctx.exposed_to_physical)
+        else:
+            row_order = RowOrder(ctx, table, root_alias, use_catalog, sources)
+            order += row_order.terms(order_by_val)
+            order_joins = row_order.joins()
 
     distinct: list[exp.Expr] = []
     if "distinct_on" in args:
@@ -533,11 +553,17 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
         result_limit = base_limit
         if base_limit is None and has_lateral_ops_joins:
             base_limit = _get_default_row_limit()
-        base = select([exp.Star()], from_node, where=where)
+        rows_read: list[exp.Expr] = [exp.Star()]
+        rows_order = order
+        if row_order is not None and order_joins:
+            # REQ-202: the rows carry what they are ordered by of a related object.
+            carried, order = row_order.carried(order)
+            rows_read = [star_of(row_order.alias), *carried]
+        base = select(rows_read, from_node, joins=order_joins, where=where)
         if distinct:
-            base = _distinct_rows(base, distinct, order, table)
-        elif order:
-            base.set("order", exp.Order(expressions=[o.copy() for o in order]))
+            base = _distinct_rows(base, distinct, rows_order, table)
+        elif rows_order:
+            base.set("order", exp.Order(expressions=[o.copy() for o in rows_order]))
         if base_limit is not None:
             base.set("limit", exp.Limit(expression=exp.Literal.number(base_limit)))
         if "offset" in args:
@@ -577,6 +603,8 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
         if nested_order:
             order, root_key = [], root_key[-1:]  # the number is the root's place in the order
 
+    if not reads_base:
+        join_clauses += order_joins
     statement = select(select_parts, from_node, joins=join_clauses)
 
     # The root rows' order holds over the expanded rows too.
