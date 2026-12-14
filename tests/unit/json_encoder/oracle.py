@@ -43,7 +43,12 @@ marked ``CORRECTED (n)`` with the defect's number in rust/encoders/json/RESULTS.
   (``order_id`` and ``order``), beside the link it writes (REQ-1929);
 - (14) a JSON:API link is read from the relationship's join column, not from a column named
   ``<relationship>_id``, and a join column ``fields[<type>]`` names is an attribute beside it
-  (REQ-1929).
+  (REQ-1929);
+- (15) a date or timestamp of any year is written, not refused, and PostgreSQL's infinities are
+  read at any depth: a BC one and one past year 9999 as PostgreSQL's JSON writes it
+  (``0044-03-15 BC``, ``10000-01-01T00:00:00``), OData's in the years its ABNF has (``-0043``,
+  ``10000``); a timestamptz is written in UTC (REQ-1908, REQ-2171, amended 2026-12-12), but by
+  OData.
 """
 
 from __future__ import annotations
@@ -68,7 +73,7 @@ import pyarrow.compute as pc
 from provisa.api.json_response import Fragment, dumps
 from provisa.compiler.sql_types import ColumnRef
 from provisa.core.ir_arrow import column_values as product_column_values
-from provisa.core.ir_types import infinite_timestamp, infinity_of
+from provisa.core.ir_types import infinite_date, infinite_timestamp, infinity_of
 from provisa.executor.serialize import JsonNumber, json_float_text, to_one_truncated
 from provisa.executor.serialize import column_value as _product_column_value
 
@@ -162,72 +167,196 @@ def _zone(name: str) -> Any:  # noqa: ANN401 — a tzinfo
     return tzdata_zone(name)
 
 
-def _tz_name(tz: Any) -> str:  # noqa: ANN401 — the tzinfo pyarrow gave
-    zone = getattr(tz, "zone", None)
-    if zone is not None:
-        return zone
-    minutes = getattr(tz, "_minutes", None)  # pytz.FixedOffset
-    if minutes is None:
-        offset = tz.utcoffset(None)
-        minutes = int(offset.total_seconds() // 60) if offset is not None else 0
-    if minutes == 0:
-        return "UTC"
-    sign = "-" if minutes < 0 else "+"
-    return f"{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
+_EPOCH = datetime(1970, 1, 1)
+_EPOCH_ORDINAL = date(1970, 1, 1).toordinal()
+_DAY_US = 86_400_000_000
+#: The Gregorian calendar repeats every 400 years, a whole number of weeks.
+_CYCLE_DAYS = 146_097
+_CYCLE_US = _CYCLE_DAYS * _DAY_US
+_YEAR_2_US = (date(2, 1, 1).toordinal() - _EPOCH_ORDINAL) * _DAY_US
+_YEAR_9999_US = (date(9999, 1, 1).toordinal() - _EPOCH_ORDINAL) * _DAY_US
+_UNIT_US = {"s": 1_000_000, "ms": 1_000, "us": 1}
 
 
-def _rezoned(v: Any) -> Any:  # noqa: ANN401 — a to_pylist value
-    """CORRECTED (2): each aware datetime at any depth, the same instant in its zone by zoneinfo."""
-    if isinstance(v, datetime) and v.tzinfo is not None and not infinity_of(v):
-        return v.astimezone(_zone(_tz_name(v.tzinfo)))
-    if isinstance(v, list):
-        return [_rezoned(x) for x in v]
-    if isinstance(v, tuple):
-        return tuple(_rezoned(x) for x in v)
-    if isinstance(v, dict):
-        return {k: _rezoned(x) for k, x in v.items()}
-    return v
+class Past:
+    """CORRECTED (15): a date (``us`` None) or timestamp Python's calendar cannot hold, BC or past
+    year 9999: the days from 1970-01-01 and the time of day of its wall clock, and its zone."""
+
+    def __init__(self, days: int, us: int | None, offset: timedelta | None, tz: Any) -> None:  # noqa: ANN401
+        self.days, self.us, self.offset, self.tz = days, us, offset, tz
+
+    @staticmethod
+    def _ymd(days: int) -> tuple[int, int, int]:
+        """Year (astronomical: 1 BC is 0), month and day."""
+        cycles, within = divmod(days + _EPOCH_ORDINAL - 1, _CYCLE_DAYS)
+        day = date.fromordinal(within + 1)
+        return day.year + 400 * cycles, day.month, day.day
+
+    @staticmethod
+    def _clock(us: int) -> time:
+        return (_EPOCH + timedelta(microseconds=us)).time()
+
+    def date_text(self) -> str:
+        """OData's Edm.Date: an astronomical year, signed before year 0 only."""
+        year, month, day = self._ymd(self.days)
+        return f"{'-' if year < 0 else ''}{abs(year):04d}-{month:02d}-{day:02d}"
+
+    def iso(self, sep: str) -> str:
+        if self.us is None:
+            return self.date_text()
+        text = self.date_text() + sep + self._clock(self.us).isoformat()
+        if self.offset is None:
+            return text
+        return text + datetime(2000, 1, 1, tzinfo=timezone(self.offset)).isoformat()[19:]
+
+    def json(self) -> str:
+        """The text PostgreSQL's JSON writes of it, a timestamptz in UTC."""
+        days, us = self.days, self.us
+        if us is not None and self.offset is not None:
+            days, us = divmod(
+                days * _DAY_US + us - self.offset // timedelta(microseconds=1), _DAY_US
+            )
+        year, month, day = self._ymd(days)
+        text = f"{year if year > 0 else 1 - year:04d}-{month:02d}-{day:02d}"
+        if us is not None:
+            clock = self._clock(us).isoformat()
+            text += "T" + (clock.rstrip("0") if "." in clock else clock)
+        if self.offset is not None:
+            text += "+00:00"
+        return text if year > 0 else f"{text} BC"
+
+    def __str__(self) -> str:
+        return self.iso(" ")
+
+    def __repr__(self) -> str:
+        parts = list(self._ymd(self.days))
+        if self.us is None:
+            return f"datetime.date({', '.join(map(str, parts))})"
+        clock = self._clock(self.us)
+        parts += [clock.hour, clock.minute]
+        if clock.second or clock.microsecond:
+            parts.append(clock.second)
+        if clock.microsecond:
+            parts.append(clock.microsecond)
+        zone = "" if self.tz is None else f", tzinfo={self.tz!r}"
+        return f"datetime.datetime({', '.join(map(str, parts))}{zone})"
 
 
-_TIMESTAMP_INFINITY = 2**63 - 1
+def _is_calendar(t: pa.DataType) -> bool:
+    return pa.types.is_date(t) or pa.types.is_timestamp(t)
+
+
+def _day(days: int) -> Any:  # noqa: ANN401 — a date, or Past
+    ordinal = days + _EPOCH_ORDINAL
+    if 1 <= ordinal <= date.max.toordinal():
+        return date.fromordinal(ordinal)
+    return Past(days, None, None, None)
+
+
+def _offset_at(zone: Any, us: int) -> timedelta:  # noqa: ANN401 — a tzinfo
+    """``zone``'s offset at an instant of any year: before year 2 the zone's first, past 9998 the
+    one its yearly rule gives a whole number of 400 years before."""
+    if us < _YEAR_2_US:
+        us = _YEAR_2_US
+    elif us >= _YEAR_9999_US:
+        us -= ((us - _YEAR_9999_US) // _CYCLE_US + 1) * _CYCLE_US
+    at = zone.fromutc((_EPOCH + timedelta(microseconds=us)).replace(tzinfo=zone))
+    offset = at.utcoffset()
+    assert offset is not None
+    return offset
+
+
+def _instant(us: int, zone: Any) -> Any:  # noqa: ANN401 — a datetime, or Past
+    """CORRECTED (2): a zoned instant is in its zone by zoneinfo (J498)."""
+    try:
+        at = _EPOCH + timedelta(microseconds=us)
+        return at if zone is None else zone.fromutc(at.replace(tzinfo=zone))
+    except OverflowError:
+        offset = None if zone is None else _offset_at(zone, us)
+        local = us if offset is None else us + offset // timedelta(microseconds=1)
+        return Past(*divmod(local, _DAY_US), offset, zone)
+
+
+def _calendar_leaf(a: pa.Array) -> list[Any]:
+    """CORRECTED (15): a date or timestamp array's values, PostgreSQL's infinities at any depth."""
+    t = a.type
+    if pa.types.is_date32(t):
+        end = 2**31 - 1
+        return [
+            None if r is None else infinite_date(1 if r > 0 else -1) if abs(r) == end else _day(r)
+            for r in a.cast(pa.int32()).to_pylist()
+        ]
+    raw = a.cast(pa.int64()).to_pylist()
+    if pa.types.is_date(t):
+        return [None if r is None else _day(r // 86_400_000) for r in raw]
+    zone = None if t.tz is None else _zone(t.tz)
+    unit, end = _UNIT_US[t.unit], 2**63 - 1
+    return [
+        None
+        if r is None
+        else infinite_timestamp(1 if r > 0 else -1, aware=zone is not None)
+        if abs(r) == end
+        else _instant(r * unit, zone)
+        for r in raw
+    ]
+
+
+def _calendar_values(a: pa.Array) -> list[Any]:
+    """``to_pylist``, each date and timestamp at any depth as :func:`_calendar_leaf` reads it."""
+    t = a.type
+    if _is_calendar(t):
+        return _calendar_leaf(a)
+    if not _has(t, _is_calendar):
+        return a.to_pylist()
+    if pa.types.is_dictionary(t):
+        held = _calendar_values(a.dictionary)
+        return [None if i is None else held[i] for i in a.indices.to_pylist()]
+    valid = a.is_valid().to_pylist()
+    if pa.types.is_struct(t):
+        names = [t.field(i).name for i in range(t.num_fields)]
+        if len(set(names)) < len(names):
+            raise ValueError("a struct names a field twice")
+        kids = [_calendar_values(a.field(i)) for i in range(t.num_fields)]
+        rows = zip(*kids, strict=True)
+        return [dict(zip(names, row)) if ok else None for ok, row in zip(valid, rows, strict=True)]
+    if pa.types.is_fixed_size_list(t):
+        n = t.list_size
+        flat = _calendar_values(a.values.slice(a.offset * n, len(a) * n))
+        return [flat[i * n : (i + 1) * n] if ok else None for i, ok in enumerate(valid)]
+    ends = a.offsets.to_pylist()
+    if pa.types.is_list_view(t) or pa.types.is_large_list_view(t):
+        flat = _calendar_values(a.values)
+        return [
+            flat[o : o + n] if ok else None
+            for o, n, ok in zip(ends, a.sizes.to_pylist(), valid, strict=True)
+        ]
+    if pa.types.is_map(t):
+        flat = list(zip(_calendar_values(a.keys), _calendar_values(a.items), strict=True))
+    else:
+        flat = _calendar_values(a.values)
+    return [flat[ends[i] : ends[i + 1]] if ok else None for i, ok in enumerate(valid)]
 
 
 def column_values(column: pa.Array) -> list[Any]:
-    """ir_arrow.column_values, CORRECTED (2) and (3): a zoned timestamp in its zone by zoneinfo
-    (J498 ``_zoned_values``), a nanosecond value floored to the microsecond."""
-    t = column.type
-    was_us = pa.types.is_timestamp(t) and t.unit == "us"
+    """ir_arrow.column_values, CORRECTED (2), (3) and (15): a zoned timestamp in its zone by
+    zoneinfo, a nanosecond value floored to the microsecond, a date or timestamp of any year."""
     column = _floored(column)
-    t = column.type
-    if pa.types.is_timestamp(t) and t.tz is not None:
-        zone = _zone(t.tz)
-        utc = column.cast(pa.timestamp(t.unit))
-        if was_us:
-            raw = utc.cast(pa.int64())
-            ends = pc.call_function(
-                "equal",
-                [pc.call_function("abs", [raw]), pa.scalar(_TIMESTAMP_INFINITY, pa.int64())],
-            )
-            ends = pc.fill_null(ends, False)
-            finite = pc.call_function("if_else", [ends, pa.scalar(None, utc.type), utc])
-            values = [
-                infinite_timestamp(1 if r > 0 else -1, aware=True) if end else v
-                for v, r, end in zip(
-                    finite.to_pylist(), raw.to_pylist(), ends.to_pylist(), strict=True
-                )
-            ]
-        else:
-            values = utc.to_pylist()
-        return [
-            v if v is None or infinity_of(v) else zone.fromutc(v.replace(tzinfo=zone))
-            for v in values
-        ]
-    if pa.types.is_timestamp(t) and not was_us:
-        return column.to_pylist()  # a floored ns column carries no infinity marker
-    values = product_column_values(column)
-    if _has(t, lambda x: pa.types.is_timestamp(x) and x.tz is not None):
-        values = _rezoned(values)
-    return values
+    if _has(column.type, _is_calendar):
+        return _calendar_values(column)
+    return product_column_values(column)
+
+
+def _past_text(v: Any) -> Any:  # noqa: ANN401 — a converted value
+    """CORRECTED (15): each :class:`Past` in ``v``, at any depth, as PostgreSQL's JSON writes it."""
+    if isinstance(v, Past):
+        return v.json()
+    if isinstance(v, list):
+        return [_past_text(x) for x in v]
+    if type(v) is tuple:
+        return tuple(_past_text(x) for x in v)
+    if isinstance(v, dict):
+        return {k: _past_text(x) for k, x in v.items()}
+    return v
 
 
 class _Real(float):
@@ -291,8 +420,8 @@ def _float_text(v: Any) -> Any:  # noqa: ANN401 — a converted value
 
 
 def column_value(value: Any, col: ColumnRef) -> Any:  # noqa: ANN401
-    """serialize.column_value, CORRECTED (10) and (11)."""
-    return _float_text(_product_column_value(value, col))
+    """serialize.column_value, CORRECTED (10), (11) and (15)."""
+    return _past_text(_float_text(_product_column_value(value, col)))
 
 
 # ------------------------------------------------------------------ the dedup key
@@ -842,6 +971,9 @@ def _datetime_offset(value: Any) -> str:  # noqa: ANN401
     if infinity_of(value):
         # CORRECTED (9): PostgreSQL's infinity, as every JSON surface writes it.
         return "infinity" if infinity_of(value) > 0 else "-infinity"
+    if isinstance(value, Past):  # CORRECTED (15)
+        clocked = Past(value.days, value.us or 0, value.offset or timedelta(0), value.tz)
+        return clocked.iso("T").replace("+00:00", "Z")
     if isinstance(value, str):
         value = datetime.fromisoformat(value)
     elif not isinstance(value, datetime):
@@ -882,7 +1014,12 @@ def _decimal(value: Any) -> Any:  # noqa: ANN401
 
 
 def _text_default(value: Any) -> Any:  # noqa: ANN401
-    """``default=str``, a float as its shortest JSON number (CORRECTED (11))."""
+    """``default=str``, a float as its shortest JSON number (CORRECTED (11)), a date or timestamp of
+    any year and an infinite one (CORRECTED (15))."""
+    if isinstance(value, Past):
+        return value.iso("T")
+    if sign := infinity_of(value):
+        return "infinity" if sign > 0 else "-infinity"
     return orjson.Fragment(value.text) if isinstance(value, JsonNumber) else str(value)
 
 
@@ -906,6 +1043,8 @@ def _date(value: Any) -> str:  # noqa: ANN401
     sign = infinity_of(value)
     if sign:
         return "infinity" if sign > 0 else "-infinity"
+    if isinstance(value, Past):  # CORRECTED (15)
+        return value.date_text()
     if isinstance(value, datetime):
         return value.date().isoformat()
     if isinstance(value, date):
@@ -922,6 +1061,8 @@ def _time_of_day(value: Any) -> str:  # noqa: ANN401
         return value.replace(tzinfo=None).isoformat()
     if isinstance(value, datetime):
         return value.time().isoformat()
+    if isinstance(value, Past) and value.us is not None:  # CORRECTED (15)
+        return value.iso("T").split("T")[1][: 15 if value.us % 1_000_000 else 8]
     if isinstance(value, str):
         return time.fromisoformat(value).isoformat()
     raise TypeError(f"is no Edm.TimeOfDay: {value!r}")

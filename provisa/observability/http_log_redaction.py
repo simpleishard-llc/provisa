@@ -8,12 +8,13 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The HTTP client's request log carries no query string.
+"""The HTTP client's request log carries no login and no query string.
 
 httpx logs every request at INFO as ``HTTP Request: GET <url> ...``. A source that takes its
-credential in the query (``?api_key=...``) would have it written to every log the record reaches.
-The filter on the ``httpx`` logger drops the query (and fragment) from each URL in the record,
-keeping scheme, host and path. httpcore logs no URL (its trace lines show ``<Request [b'GET']>``
+credential in the query (``?api_key=...``) or in the login (``https://user:password@host``) would
+have it written to every log the record reaches. The filter on the ``httpx`` logger drops the login
+(:mod:`provisa.core.url_redaction`) and the query (and fragment) from each URL in the record,
+keeping scheme, host, port and path. httpcore logs no URL (its trace lines show ``<Request [b'GET']>``
 and host/port), so it needs none. Importing :mod:`provisa` installs it, so every Provisa process
 (server, workers, CLI) has it before its first request, whatever level is configured."""
 
@@ -21,6 +22,8 @@ from __future__ import annotations
 
 import logging
 import re
+
+from provisa.core.url_redaction import shown_text
 
 # A URL's query and fragment: from '?' or '#' to the next whitespace or quote.
 _URL_QUERY = re.compile(r"""(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s?#"'<>]*)[?#][^\s"'<>]*""")
@@ -32,11 +35,12 @@ def strip_url_queries(text: str) -> str:
 
 
 class UrlQueryFilter(logging.Filter):
-    """Rewrites a record's message so no URL in it carries a query string."""
+    """Rewrites a record's message so no URL in it carries a login or a query string."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         message = record.getMessage()
-        stripped = strip_url_queries(message)
+        # The login first: a quote in it would end the URL before its query.
+        stripped = strip_url_queries(shown_text(message))
         if stripped != message:
             record.msg, record.args = stripped, None
         return True

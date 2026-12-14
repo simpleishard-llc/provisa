@@ -105,11 +105,12 @@ Uncached, requests a second at the best of 1, 4, 16 and 64 clients (the client c
 
 ## Provisa's response cache
 
-Audit off, 4 workers. The cached path is not compiled, so for flat reads up to 1,000 rows it is now slower than reading the database. No other product here has a response cache.
+Audit off, 4 workers. No other product here has a response cache.
+
+**Corrected 2026-12-13.** This table did not use a Redis server. Each worker kept its own cache in process (`PROVISA_REDIS_EMBEDDED=1` in the bench's test server), which is not shared between workers. It was also measured before cached reads were compiled, so its finding that a cached flat read of up to 1,000 rows is slower than reading the database no longer holds at one row. `trips_1` and `trips_100000` were measured again on Redis and are in the next table. The other rows are the first measurement and were not measured again.
 
 | Form | p50 / p99, ms | Req/s (clients) |
 |---|---|---|
-| trips_1 | 3.5 / 6.0 | 688.2 (16) |
 | zone_trips_1 | 3.6 / 5.6 | 682.5 (16) |
 | trips_10 | 3.6 / 6.3 | 682.8 (16) |
 | zone_trips_10 | 3.6 / 5.6 | 670.1 (16) |
@@ -119,8 +120,34 @@ Audit off, 4 workers. The cached path is not compiled, so for flat reads up to 1
 | zone_trips_1000 | 3.6 / 4.8 | 623.8 (16) |
 | trips_10000 | 5.6 / 7.3 | 511.2 (16) |
 | zone_trips_10000 | 5.1 / 11.5 | 504.0 (16) |
-| trips_100000 | 19.1 / 19.7 | 135.1 (16) |
 | zone_trips_100000 | 17.7 / 18.8 | 157.6 (4) |
+
+### Measured again on Redis
+
+Redis 7.4.12 on the same host over loopback, a Spot `n2-standard-16`, 4 workers on 4 logical CPUs, audit off. "Before" is `59179bb3b9` and "after" is `26365f8f2b`, the same main with cached reads compiled. Each cell is p50 in ms / requests a second.
+
+With this report's own load generator, to compare with its other tables:
+
+| Form | Clients | First measurement, in-process cache | Before, in-process cache | Before, Redis | After, Redis |
+|---|---|---|---|---|---|
+| trips_1 | 1 | 3.58 / 270 | 3.24 / 301 | 3.16 / 308 | 0.49 / 1,967 |
+| trips_1 | 16 | 20.2 / 688 | 18.0 / 787 | 16.9 / 800 | 1.72 / 8,761* |
+| trips_100000 | 1 | 23.9 / 40 | 21.6 / 46 | 32.3 / 31 | 21.0 / 47 |
+| trips_100000 | 16 | 109 / 135 | 91.9 / 147 | 165 / 93 | 144 / 110 |
+
+With a compiled load generator, which is not the limit at one client and reaches further at 16:
+
+| Form | Clients | Cached, before | Cached, after | Uncached, after |
+|---|---|---|---|---|
+| trips_1 | 1 | 3.13 / 311 | 0.096 / 7,366 | 0.14 / 6,697 |
+| trips_1 | 16 | 17.9 / 802 | 0.22 / 27,013 | 0.39 / 22,473 |
+| trips_100000 | 1 | 23.5 / 39 | 8.9 / 92 | 78 / 12 |
+| trips_100000 | 16 | 166 / 93 | 149 / 104 | 530 / 23 |
+
+- At 100,000 rows and 16 clients Redis is the limit: one answer is 15 MB and costs its single command thread about 9.6 ms. There the shared cache on Redis serves fewer requests (110 a second) than the in-process one did (135).
+- The uncached `trips_100000` p50 of 561 ms in the tables above is out of date as well: both commits here read it in about 85 ms with the same load generator. The cause was not looked for, and the other products were not measured again.
+- Redis over a network was not measured.
+- 3,417,481 answers were each compared byte for byte with a copy whose rows were checked against PostgreSQL. None differed. The figures are in `competitor-timing/2026-12-13/cached-redis-tables.txt`.
 
 ## Cold
 

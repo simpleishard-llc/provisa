@@ -559,7 +559,7 @@ impl Cell {
                 }
                 _ => return None,
             },
-            Reader::Date32(..) | Reader::Ts(_, crate::pyval::Unit::S | crate::pyval::Unit::Ms | crate::pyval::Unit::Us, _, _) if convert => {
+            Reader::Date32(..) | Reader::Ts(_, crate::pyval::Unit::S | crate::pyval::Unit::Ms | crate::pyval::Unit::Us, _) if convert => {
                 let p = match self.r.get(row) {
                     Ok(p) => p,
                     Err(e) => return Some(Err(e)),
