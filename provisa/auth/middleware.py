@@ -853,7 +853,8 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         if (
             request.url.path in _SKIP_PATHS
             or request.url.path.startswith(
-                ("/public/invite-info/", "/public/demos/")  # REQ-1602; REQ-2006: before any sign-in
+                # REQ-1602; REQ-2006: before any sign-in
+                ("/public/invite-info/", "/public/demos/", "/public/sandboxes/")
             )
             or _DEVELOPER_SERVICES_PATH.match(request.url.path)  # REQ-2106: its token is its path's
         ):

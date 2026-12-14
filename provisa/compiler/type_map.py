@@ -364,6 +364,40 @@ def registered_graphql_type(data_type: str, subtype: str | None) -> GraphQLScala
     return column_type_to_graphql(subtype or data_type)
 
 
+def served_graphql_type(
+    data_type: str, subtype: str | None, *, exact_decimals: bool
+) -> GraphQLScalarType | GraphQLList:
+    """The GraphQL type a registered column's values are served as (REQ-2171, JSON FORM SETTINGS):
+    ``registered_graphql_type``, but for a sized numeric where ``exact_decimals`` is off, whose
+    value is the JSON number of its digits: a Float, as an unsized numeric is. What a client gives
+    (a filter's value, a mutation's) is the registered type under either value."""
+    from provisa.core.numeric_type import numeric_size
+
+    if not exact_decimals and subtype is None and numeric_size(data_type) is not None:
+        return GraphQLFloat
+    return registered_graphql_type(data_type, subtype)
+
+
+def served_nested_graphql_type(
+    column: Mapping, *, exact_decimals: bool
+) -> GraphQLScalarType | GraphQLList | None:
+    """The GraphQL type a natively nested column's values are served as (REQ-2171, JSON FORM
+    SETTINGS): ``nested_column_graphql_type``, but for an array of decimals where
+    ``exact_decimals`` is off, whose elements are Floats as a sized numeric column is."""
+    declared = nested_column_graphql_type(column)
+    if exact_decimals or not isinstance(declared, GraphQLList):
+        return declared
+    typed = column_array_type(column.get("array_depth"), column.get("element_type"))
+    assert typed is not None  # a list is declared of a typed array alone
+    if typed.element.split("(", 1)[0] != "numeric":
+        return declared
+    floats: GraphQLScalarType | GraphQLList = GraphQLFloat
+    for _ in range(typed.depth):
+        floats = GraphQLList(floats)
+    assert isinstance(floats, GraphQLList)  # depth >= 1
+    return floats
+
+
 def registered_filter_type(data_type: str, subtype: str | None) -> GraphQLInputObjectType | None:
     """The filter a registered column of ``data_type`` is compared by, or None when it has none.
     A sized numeric is declared a String but compared as the ordered number it is (REQ-1961,

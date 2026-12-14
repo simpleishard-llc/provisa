@@ -56,6 +56,15 @@ def require_numeric_size(precision: object, scale: object) -> tuple[int, int]:
     return precision, scale
 
 
+class DecimalText(str):
+    """A finite decimal's exact digits (REQ-1961), of a value no compiled column types. It is the
+    string of them everywhere, and what writes a JSON answer reads the setting there, once
+    (REQ-2171, JSON FORM SETTINGS): a number, or that string (``api.json_response.dumps``,
+    ``executor.serialize.json_decimals``)."""
+
+    __slots__ = ()
+
+
 def numeric_type(precision: int, scale: int) -> str:
     """The stored type of a numeric column that declares ``precision`` and ``scale``."""
     precision, scale = require_numeric_size(precision, scale)

@@ -21,11 +21,13 @@ import userEvent from "@testing-library/user-event";
 import { Fragment } from "react";
 
 const navigateTo = vi.fn();
+// What another page, or a demo's tour, hands this one.
+const nav = vi.hoisted(() => ({ location: {} as Record<string, unknown> }));
 vi.mock("react-router-dom", () => ({
   MemoryRouter: ({ children }: { children: React.ReactNode }) => <Fragment>{children}</Fragment>,
   useSearchParams: () => [new URLSearchParams(), vi.fn()],
   useNavigate: () => navigateTo,
-  useLocation: () => ({ state: null, pathname: "/sql", search: "", hash: "", key: "x" }),
+  useLocation: () => nav.location,
 }));
 import { MemoryRouter } from "react-router-dom";
 
@@ -96,6 +98,7 @@ describe("SQL Explorer under Role: All (REQ-1620)", () => {
   beforeEach(() => {
     localStorage.clear();
     idbStore.clear();
+    nav.location = { state: null, pathname: "/sql", search: "", hash: "", key: "x" };
     vi.clearAllMocks();
   });
 
@@ -155,5 +158,26 @@ describe("SQL Explorer under Role: All (REQ-1620)", () => {
     };
     expect(sent.state.createView.input.columns[0].visibleTo).toEqual(["analyst", "org_admin"]);
     expect(registerTable).not.toHaveBeenCalled();
+  });
+
+  it("marks only the whole set as All, never a set of roles handed to it", async () => {
+    // REQ-2010: a tour's "every role" step picks the entry marked "all" after another step handed
+    // over a set (reviewer,region__eu); that set is a comma-separated list too.
+    nav.location = { ...nav.location, state: { role: "analyst,region__eu" } };
+    render(
+      <MemoryRouter>
+        <SqlPage />
+      </MemoryRouter>,
+    );
+    const picker = screen.getByTestId("sql-role");
+    await waitFor(() => expect(picker).toHaveValue("analyst + region__eu"));
+    await userEvent.click(picker);
+    await waitFor(() =>
+      expect(document.querySelector('[data-sql-role-option="all"]')).not.toBeNull(),
+    );
+    const marked = document.querySelectorAll<HTMLElement>('[data-sql-role-option="all"]');
+    expect([...marked].map((m) => m.textContent)).toEqual(["All"]);
+    await userEvent.click(marked[0]);
+    await waitFor(() => expect(picker).toHaveValue("All"));
   });
 });

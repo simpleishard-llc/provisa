@@ -45,6 +45,7 @@ from provisa.core.connection_loop import (
 )
 from provisa.api.role_surface import LazySurface, RoleSurface
 from provisa.api import build_after_answer, column_drift, rebuild_trace
+from provisa.api import json_forms as _json_forms  # noqa: F401 -- applies its settings' changes
 from provisa.api.data.endpoint import router as data_router
 from provisa.api.data.redirect_file import router as redirect_file_router
 from provisa.api.data.signal import router as signal_router
@@ -3405,8 +3406,16 @@ async def _build_org_runtime(
 # write behind it.
 _rebuild_locks: dict[str, CrossLoopLock] = {}
 _rebuild_locks_guard = threading.Lock()
-# The process's schema generation is bumped by rebuilds of different runtimes on different threads.
+# The process's schema generation is bumped by a JSON form setting's change (json_forms) and by rebuilds of different runtimes on different threads.
 _schema_version_guard = threading.Lock()
+
+
+def next_schema_version() -> None:
+    """Move the schema version: no plan kept before this call is used after it."""
+    with _schema_version_guard:
+        state.schema_version += 1
+
+
 _SLOW_REBUILD_S = 2.0
 
 
@@ -3629,8 +3638,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.build_stamp = _stamps[_config_stamp.BUILD]
 
     # --- Schema versioning ---
-    with _schema_version_guard:
-        state.schema_version += 1
+    next_schema_version()
 
     # --- DB writes ---
     # persist_field_numbers and write_lineage_edges are written per-env; names_table (PROD-only,
@@ -4523,8 +4531,7 @@ async def _rebuild_schemas_impl(
         ),
         "metrics": _metric_dicts,  # REQ-1319
     }
-    with _schema_version_guard:
-        state.schema_version += 1
+    next_schema_version()
     _stamped_runtime.model_stamp = _stamps[_config_stamp.MODEL]  # REQ-1914
     _stamped_runtime.build_stamp = _stamps[_config_stamp.BUILD]
     # REQ-194: the names the prod build's clash policy derived are frozen as aliases before the
@@ -6308,10 +6315,12 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(settings_catalog_router)
+    from provisa.api.demo_sandbox_router import address_router as sandbox_address_router
     from provisa.api.demo_sandbox_router import named_router as named_sandbox_router
     from provisa.api.demo_sandbox_router import router as demo_sandbox_router  # REQ-2006
 
     app.include_router(demo_sandbox_router)
+    app.include_router(sandbox_address_router)
     app.include_router(named_sandbox_router)
     # REQ-2006 (amended 2026-11-30): a sandbox's open finished in its own process.
     from provisa.api.sandbox_process import router as sandbox_process_router

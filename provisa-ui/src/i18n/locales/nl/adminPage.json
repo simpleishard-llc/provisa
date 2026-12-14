@@ -106,7 +106,8 @@
         "telemetry": "Telemetrie",
         "mcp": "MCP",
         "provisioning": "Provisioning",
-        "bootstrap": "Bootstrap"
+        "bootstrap": "Bootstrap",
+        "responses": "Antwoorden"
       },
       "reason": {
         "not_in_choices": "Kies een van de vermelde waarden.",
