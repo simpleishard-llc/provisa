@@ -23,8 +23,14 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import time
+from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
+
+import psycopg
+import psycopg2
+from dateutil.relativedelta import relativedelta
 
 from provisa.core.ir_types import infinity_of, interval_parts
 from provisa.federation.engine import build_engine
@@ -69,8 +75,22 @@ def _said(value: Any) -> Any:  # noqa: ANN401 -- a value a result row holds
         return [_said(v) for v in value]
     if sign := infinity_of(value):
         return ("infinity", sign)
-    parts = interval_parts(value)
-    return value if parts is None else ("interval", *parts)
+    if isinstance(value, (datetime.timedelta, relativedelta)):
+        return ("interval", *interval_parts(value))
+    return value
+
+
+def once_up(connect: Callable[[], Any]) -> Any:  # noqa: ANN401 -- a driver's connection
+    """A connection, retried while the database initialises after its container starts: Greenplum
+    and openGauss answer their health check, then restart."""
+    deadline = time.monotonic() + 300
+    while True:
+        try:
+            return connect()
+        except (psycopg.OperationalError, psycopg2.OperationalError):
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(3)
 
 
 def answers(kind: str) -> dict[tuple[str, str], Any]:

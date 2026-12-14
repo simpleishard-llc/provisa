@@ -25,9 +25,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import time
-from collections.abc import Callable
-from typing import Any
 
 import psycopg
 import psycopg2
@@ -41,6 +38,7 @@ from provisa.federation.typed_transpile import direct_engine_kind
 from provisa.transpiler.transpile import lowered_statement
 from tests.nested_values import COLUMNS, PLACES, TOP, answer, differences, model, statement
 from tests.helpers import stand_in_plan
+from tests.integration.engine_psycopg2_reads import once_up
 
 pytestmark = [pytest.mark.integration]
 
@@ -146,23 +144,10 @@ def _seed(run) -> tuple[list[str], list[str]]:
     return held, refused
 
 
-def _once_up(connect: Callable[[], Any]) -> Any:  # noqa: ANN401 -- a driver's connection
-    """A connection, retried while the database initialises after its container starts: Greenplum
-    and openGauss answer their health check, then restart."""
-    deadline = time.monotonic() + 300
-    while True:
-        try:
-            return connect()
-        except (psycopg.OperationalError, psycopg2.OperationalError):
-            if time.monotonic() > deadline:
-                raise
-            time.sleep(3)
-
-
 def _on_source(source_type: str, *, port: int, database: str, user: str, password: str):
     """What the source would not hold, and each value that reads otherwise nested."""
     at = {"host": "localhost", "port": port, "user": user, "password": password}
-    with _once_up(lambda: psycopg.connect(dbname=database, autocommit=True, **at)) as admin:
+    with once_up(lambda: psycopg.connect(dbname=database, autocommit=True, **at)) as admin:
         held, refused = _seed(lambda statement: admin.execute(pgsql.SQL(statement)))
     loop = asyncio.new_event_loop()
     pool = SourcePool()
@@ -305,7 +290,7 @@ def test_on_opengauss():
     own = {"cash": "money", "ttz": "timetz", "iv": "interval"}
     at = {"host": "localhost", "port": int(os.environ["OPENGAUSS_PORT"])}
     login = {"dbname": "postgres", "user": "gaussdb", "password": "Provisa_2026!"}
-    _once_up(lambda: psycopg2.connect(**at, **login)).close()
+    once_up(lambda: psycopg2.connect(**at, **login)).close()
     postgres = SqlAlchemyFederationRuntime(
         url=f"postgresql+psycopg2://provisa:provisa@localhost:{os.environ['PG_PORT']}/provisa"
     )

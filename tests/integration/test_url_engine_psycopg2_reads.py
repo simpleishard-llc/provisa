@@ -20,6 +20,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
+import psycopg2
 import pytest
 
 from tests.integration import engine_psycopg2_reads as reads
@@ -49,5 +50,8 @@ def test_yugabytedb(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.requires_greenplum
 def test_greenplum(monkeypatch: pytest.MonkeyPatch) -> None:
-    at = f"gpadmin@localhost:{os.environ['GREENPLUM_PORT']}/postgres"
+    port = int(os.environ["GREENPLUM_PORT"])
+    login = {"host": "localhost", "dbname": "postgres", "user": "gpadmin"}
+    reads.once_up(lambda: psycopg2.connect(port=port, **login)).close()
+    at = f"gpadmin@localhost:{port}/postgres"
     assert not _differences(monkeypatch, "greenplum", f"postgresql+psycopg2://{at}", {})

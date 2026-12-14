@@ -16,7 +16,9 @@ workgroup (redshift_cluster.py), deleted when the run ends."""
 
 from __future__ import annotations
 
+import datetime
 import os
+from typing import Any
 from urllib.parse import quote
 
 import pytest
@@ -41,6 +43,13 @@ pytestmark = [
     ),
 ]
 
+#: It has no JSON type and no infinite date, and reads the end of a day as the start of one.
+_OTHERWISE: dict[str, Any] = {
+    **dict.fromkeys(("json", "jsonb", "json string"), "refused 42704"),
+    **dict.fromkeys(("infinite date", "past infinite date"), "refused 22007"),
+    "end of the day": datetime.time(0, 0),
+}
+
 
 def test_redshift(
     redshift_cluster,  # noqa: F811 -- pytest resolves the fixture by parameter name
@@ -52,5 +61,5 @@ def test_redshift(
         f"redshift+psycopg2://{env['REDSHIFT_USER']}:{quote(env['REDSHIFT_PASSWORD'], safe='')}"
         f"@{env['REDSHIFT_HOST']}:{env['REDSHIFT_PORT']}/{env['REDSHIFT_DATABASE']}",
     )
-    said = reads.differences("redshift", {})
+    said = reads.differences("redshift", _OTHERWISE)
     assert not said, "\n".join(said)
