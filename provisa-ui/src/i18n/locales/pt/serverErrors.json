@@ -591,6 +591,7 @@
       "table_not_in_graphql": "{{table}} não está exposta no esquema GraphQL compilado de nenhuma função",
       "table_not_in_cypher": "{{table}} não está exposta no esquema de grafo Cypher compilado",
       "relationship_column_not_registered": "O relacionamento '{{relationship}}' se une por uma coluna não registrada na tabela '{{table}}': {{columns}}. Registre primeiro a coluna na tabela.",
+      "key_column_unsized": "A tabela '{{table}}' tem uma chave em uma coluna numérica sem precisão nem escala: {{columns}}. Defina um tamanho para a coluna.",
       "role_request_approved": "Papel {{role}} aprovado para {{user}}",
       "column_request_approved": "Leitura concedida a {{roles}} em {{domain}}",
       "relationship_same_entity_unpaired": "A relação '{{relationship}}' não pode ser marcada como a mesma entidade: as colunas são emparelhadas por ordem, e {{source_columns}} de {{source}} e {{target_columns}} de {{target}} não são o mesmo número de colunas"

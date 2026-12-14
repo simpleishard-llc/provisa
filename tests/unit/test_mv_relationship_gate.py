@@ -613,6 +613,8 @@ def _gate_env(monkeypatch):
     monkeypatch.setattr(rel_repo, "upsert", _upsert)
     # The columns are the store's to check (test_config_relationship_unregistered_column.py).
     monkeypatch.setattr(rel_repo, "require_registered_columns", lambda conn, rel: _async(None))
+    # As are their sizes (test_key_column_declares_size.py).
+    monkeypatch.setattr(ops, "require_relationship_keys_sized", lambda conn, ends: _async(None))
 
     async def _queue(info, rtype, inp):
         rec["queued"].append((rtype, getattr(inp, "id", getattr(inp, "table_name", "?"))))

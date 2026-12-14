@@ -30,6 +30,8 @@ import {
   type RunProposal,
 } from "../../api/admin";
 import { matchesFilter } from "../../pages/sql/columnFilter";
+import { useSaveKeySizes } from "./keySizes";
+import type { KeySizes } from "./relationship-types";
 
 /** A row's Score as its cell shows it, in whole percent: what the Score filter is against. */
 export const scorePercent = (p: RunProposal): number | null =>
@@ -71,6 +73,9 @@ export interface RowEdit {
   cardinality?: string;
   source_column?: string;
   target_column?: string;
+  /** REQ-826: the sizes given for its key columns that declare none, saved on their tables before
+   *  it is accepted. */
+  key_sizes?: KeySizes;
 }
 
 /** Whether a row can be ticked to accept: it is acceptable, and one naming no columns has had
@@ -129,6 +134,7 @@ export function useRunProposals(
   /** Told after an Apply that decided something: relationships and suggestions have changed. */
   onApplied: (accepted: number) => void,
 ): RunProposalsState {
+  const saveKeySizes = useSaveKeySizes();
   const [read, setRead] = useState<{
     runId: number;
     proposals: RunProposal[];
@@ -241,10 +247,26 @@ export function useRunProposals(
       setApplying(true);
       setError("");
       try {
+        const accepted = chosen(accept)
+          .filter((p) => readyToAccept(p, edits.get(p.id)) && listed.has(p.id))
+          .map((p) => {
+            const { key_sizes: sizes = {}, ...edit } = edits.get(p.id) ?? {};
+            return { sizes, decision: { id: p.id, ...edit } };
+          });
+        // Two rows can give columns of one table their sizes: one save of each table.
+        const sizes: KeySizes = {};
+        for (const row of accepted) {
+          for (const [table, columns] of Object.entries(row.sizes)) {
+            sizes[table] = { ...sizes[table], ...columns };
+          }
+        }
+        const unsaved = await saveKeySizes(sizes);
+        if (unsaved !== null) {
+          setError(unsaved);
+          return;
+        }
         const results: DecisionResult[] = await applyRunDecisions(shown.runId, {
-          accept: chosen(accept)
-            .filter((p) => readyToAccept(p, edits.get(p.id)) && listed.has(p.id))
-            .map((p) => ({ id: p.id, ...edits.get(p.id) })),
+          accept: accepted.map((row) => row.decision),
           not_again: chosen(notAgain).map((p) => p.id),
         });
         setFailures(
@@ -264,7 +286,7 @@ export function useRunProposals(
         setApplying(false);
       }
     },
-    [shown, accept, notAgain, edits, load, onApplied],
+    [shown, accept, notAgain, edits, load, onApplied, saveKeySizes],
   );
 
   return {

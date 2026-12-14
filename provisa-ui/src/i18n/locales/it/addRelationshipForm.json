@@ -9,6 +9,7 @@
     "sourceTableLabel": "Tabella di origine",
     "sourceColumnLabel": "Colonna di origine",
     "selectPlaceholder": "Seleziona...",
+    "keySizeLabel": "Dimensione di {{column}}",
     "targetTypeLabel": "Tipo di destinazione",
     "targetTypeTable": "Tabella",
     "targetTypeFunction": "Funzione (calcolata)",

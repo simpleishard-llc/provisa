@@ -89,6 +89,13 @@ export function TableColumnsSection({
       .catch(() => setIrTypes(IR_TYPES_FALLBACK));
   }, []);
   const governanceHidden = governanceWithheld(editingTable);
+  // REQ-826: a column of any key declares its size.
+  const keyColumns = new Set([
+    ...editingTable.columns
+      .filter((c) => c.isPrimaryKey || c.isForeignKey || c.isAlternateKey)
+      .map((c) => c.columnName),
+    ...(editingTable.uniqueConstraints ?? []).flatMap((u) => u.columns),
+  ]);
   // The column editor shows a topic at a time. A caller not shown grants is not offered Access;
   // one who may change only how columns are hidden is not offered Testing (their Save writes
   // nothing of a column's test data).
@@ -265,6 +272,7 @@ export function TableColumnsSection({
                               dataType={c.dataType}
                               onChange={(v) => updateEditCol(i, "dataType", v)}
                               disabled={hidingOnly}
+                              inKey={keyColumns.has(c.columnName)}
                               testId={`edit-table-col-numeric-size-${c.columnName}`}
                             />
                           )}
