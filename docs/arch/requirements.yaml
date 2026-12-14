@@ -27449,7 +27449,7 @@
     before execution. (Amended 2026-11-09, WITHOUT THE GUARANTEE A READER GETS THE CURRENT COPY:) Maintainer
     2026-11-09: without the freshness guarantee a reader gets the current copy, and if it is past its freshness
     the read triggers a background refresh; the reader does not wait for it. With the guarantee a reader
-    never gets a copy past its freshness and waits for the refresh.'
+    never gets a copy past its freshness and waits for the refresh. (Amended 2026-12-14, maintainer, relayed by another session: A FAILED REFRESH SERVES THE OLD COPY WITH A WARNING) "Serve old with warning". Where a source does not have the freshness guarantee, a refresh that fails leaves its tables answered from the last completed copy, with a warning that names the table and the time the copy is current as of. It holds only for a whole copy the engine can read and the current model can use. Still refused by name: a source with the freshness guarantee, a table never landed, a copy that no longer fits the model, and a first build that failed part way. Row-by-row keyed fetches, live API and RSS fetches and a union with an unreachable remote keep refusing (REQ-1661). The warning is a statement warning (REQ-1350), translated; the build''s own error goes to the operator and not to every reader. Refreshes go on being retried, a read in the retry wait is answered at once, the audit record says the copy was past its freshness, and a warned answer is not kept in the response cache past the recovery. No limit is set on how old such a copy may be.'
   use_case: Prevents serving stale data from pull-through sources. Stewards can enforce freshness without
     materializing into an MV, reducing latency and compute overhead.
   related_reqs:
@@ -61078,7 +61078,7 @@
     joining a MATERIALIZED table that had never landed read an empty replica outright (not just a row_materialize/key-pushdown
     gap). All four call sites fixed to the full three-call pattern.) (Amended 2026-09-30, a failed land
     fails the query:) A land the query path runs before a read that fails is stamped not ok (so the next
-    query retries it) and fails the query with the land''s own cause; the query never reads the stale replica.
+    query retries it) and fails the query with the land''s own cause; [SUPERSEDED by REQ-860, 2026-12-14 -- without the freshness guarantee the last completed copy is served with a warning. Kept here for history; do not implement against it.] the query never reads the stale replica. [END SUPERSEDED BLOCK]
     The same holds on every query-serving fetch path: a row_materialize key-pushdown probe or keyed fetch
     (REQ-1865), an API endpoint whose expired cache must be re-fetched live, and an RSS feed whose fetch
     or parse fails (never read as an empty feed) all raise. Reproduced before the change by tests/integration/test_failed_land_fails_query_e2e.py:
@@ -61116,7 +61116,7 @@
     2026-11-16, AN ENDPOINT READ WITHOUT ITS REQUIRED PARAMETER IS REFUSED, NEVER SKIPPED OR DROPPED:) Lead
     2026-11-16, following REQ-1986''s parameter binding and the requirements audit of this day: an endpoint
     whose required path parameter is not given is refused with the catalogued binding refusal; it is never
-    skipped on a miss nor dropped as unmaterializable.'
+    skipped on a miss nor dropped as unmaterializable. (Amended 2026-12-14, maintainer, relayed by another session: ONLY THE GUARANTEE REFUSES AN OLD COPY) A failed land fails the query, and an old copy is never read, where the source has the freshness guarantee or holds no whole copy the current model can use. Without the guarantee the last completed copy is served with a warning, as REQ-860 amended this day says. The other query-serving fetch paths named here keep failing the query.'
   use_case: 'API-backed and other unreachable sources materialize lazily: a query that arrives before
     the event loop has landed a table, or after it went stale, is served fresh rows rather than an empty
     or stale replica. materialize_pending existed on the native backends with no caller since 2026-07.'
