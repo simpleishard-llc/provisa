@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: ab91a26f-9b4d-4ecd-b566-c66a7ab15dcd
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -34,7 +35,8 @@ _VIEW = f'(SELECT * FROM (SELECT k, n FROM c UNION ALL SELECT k, n FROM b) AS "{
 #: a and b are related on k, and no other two tables on anything; d is keyed on k and n.
 _REGISTERED = {(1, 2, "k", "k"), (2, 1, "k", "k")}
 
-#: Each statement, and the pairs its refusal names in the order it names them.
+#: Each statement, and the pairs its refusal names in the order it names them: the conditions it
+#: writes, then the tables it combines with nothing.
 _STATEMENTS: dict[str, list[str]] = {
     "SELECT 1 FROM d, c, b, a": ["c-d no_condition"],
     "SELECT 1 FROM b, d, a, c": ["b-d no_condition"],
@@ -63,9 +65,9 @@ _STATEMENTS: dict[str, list[str]] = {
         "b-c not_equality",
     ],
     f"SELECT 1 FROM {_VIEW} AS m JOIN d ON m.k = d.k, a": [
-        "d-v no_condition",
         "c-d unregistered",
         "b-d unregistered",
+        "d-v no_condition",
     ],
 }
 

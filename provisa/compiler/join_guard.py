@@ -790,8 +790,8 @@ def unrelated_tables(
     composite: CompositeKeys = NO_COMPOSITE_KEYS,
 ) -> list[Unrelated]:
     """The pairs of registered tables ``tree`` combines outside the ``registered`` relationships
-    -- (table id, table id, column, column), both directions -- in the order the statement reads
-    them, the same on every run. ``computed``: the relationships
+    -- (table id, table id, column, column), both directions -- the conditions it writes, then
+    the tables it combines with nothing, each in the order it reads them. ``computed``: the relationships
     registered with a computed side, as (table id, table id, form, form), both directions, each
     form as :func:`registered_form` writes it. ``constants``: those whose source side is a
     constant, as (source table id, target table id, the constant, the target side's form) -- the
@@ -965,12 +965,13 @@ def _unrelated_in(
     edges: set[frozenset[int]] = set()  # registered pairings, by instance pair
     # Each set of instances combined, by the choice of union branches it may be (_Choice).
     groups: list[_Choice] = []
-    # Each refusal -> the two instances, in statement order, it is first made of.
-    found: dict[Unrelated, tuple[int, int]] = {}
+    # Each refusal -> where it is named: a condition the statement writes before the tables left
+    # combined with nothing, often for want of it; then by the two instances it is first made of.
+    found: dict[Unrelated, tuple[bool, int, int]] = {}
     table_of = resolver.table_of
 
     def refuse(item: Unrelated, a: int, b: int) -> None:
-        at = (min(a, b), max(a, b))
+        at = (item.reason in (NO_CONDITION, NEVER_TRUE), min(a, b), max(a, b))
         found[item] = min(at, found.get(item, at))
 
     def exempt(instance: int) -> bool:
