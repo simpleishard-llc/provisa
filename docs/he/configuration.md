@@ -1528,9 +1528,9 @@ OrderBy משתמש בפורמט `{column: direction}` עם enum כיוון בע�
 
 ```graphql
 {
-  orders(order_by: [{customers: {name: asc}}]) {
+  orders(order_by: [{customer: {name: asc}}]) {
     id
-    customers { name }
+    customer { name }
   }
 }
 ```

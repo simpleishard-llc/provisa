@@ -1528,9 +1528,9 @@ OrderBy использует формат `{column: direction}` с перечи�
 
 ```graphql
 {
-  orders(order_by: [{customers: {name: asc}}]) {
+  orders(order_by: [{customer: {name: asc}}]) {
     id
-    customers { name }
+    customer { name }
   }
 }
 ```
