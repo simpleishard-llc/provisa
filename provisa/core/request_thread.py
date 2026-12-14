@@ -245,6 +245,9 @@ class _RequestThread:
                     with shield.lock:
                         shield.settle()
                         shield.quiesce()
+            # Nor does anything the request held, while the thread is idle: its context can hold a
+            # deleted org's whole runtime (REQ-2149).
+            del job, make_coro, ctx, fut
             if not self._pool.release(self):
                 return  # the pool has no place for it any more
 
