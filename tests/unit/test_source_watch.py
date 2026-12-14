@@ -213,7 +213,7 @@ async def test_a_source_removed_is_newer_than_every_model_that_read_it(db) -> No
 async def test_a_replaced_model_is_told_while_it_answers_and_holds_up_no_one_after(
     db, monkeypatch
 ) -> None:
-    monkeypatch.setattr(source_watch, "LEASE_S", 0.3)
+    monkeypatch.setattr(source_watch, "LEASE_S", 3.0)
     watch, replaced = _worker(db, "b")
     serving = _Model("crm", "erp")
     assert watch.add(serving) and not watch.add(serving)
@@ -227,7 +227,7 @@ async def test_a_replaced_model_is_told_while_it_answers_and_holds_up_no_one_aft
     watch.retire(serving)
     assert watch.poll()  # what it knows counts still: its row stays
     assert set(await _recorded(db)) == {"b"}
-    await asyncio.sleep(0.4)
+    await asyncio.sleep(3.1)
     assert not watch.poll()
     assert await _recorded(db) == {}
 
@@ -266,5 +266,5 @@ async def test_an_api_sources_address_is_a_place_of_its_source(db) -> None:
 
     first = await _api(base_url="http://a")
     assert await _api(base_url="http://a") == first
-    assert await _api(auth='{"type": "none"}') == first
+    assert await _api(auth=b"{}") == first
     assert await _api(base_url="http://b") > first

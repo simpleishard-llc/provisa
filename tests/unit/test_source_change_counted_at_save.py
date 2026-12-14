@@ -233,10 +233,14 @@ def engine_sent(state, monkeypatch) -> list[str]:  # noqa: F811
         found.append("sent")
         return MagicMock()
 
+    def _stream(_self: Any, _state: Any, *_a: Any, **_k: Any) -> Any:
+        found.append("sent")
+        return MagicMock(), iter(())
+
     monkeypatch.setattr(backend, "execute", _execute)
+    monkeypatch.setattr(backend, "execute_stream", _stream)
     for terminal in (
         "execute_sync",
-        "execute_stream",
         "execute_arrow",
         "ctas_redirect",
         "write_result_file",
@@ -456,7 +460,8 @@ async def test_a_worker_that_cannot_ask_answers_nothing_from_what_the_workers_sh
         with pytest.raises(SourcesUnconfirmed):
             engine.execute_engine_sync(bound, authorization=auth)
         # Its own pools move with its own model alone.
-        assert _asked(state, STOCK, []) is not None
+        assert auth.sources_read is not None
+        auth.sources_read.refuse_moved(auth.sources)
 
 
 def test_a_stored_view_is_refused_for_a_change_of_what_its_rows_come_from() -> None:
