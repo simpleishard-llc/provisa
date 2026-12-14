@@ -908,6 +908,9 @@ export function TourProvider({ children }: { children: ReactNode }) {
           ...stepCopyParams(step.key),
         };
         const clear = step.clearOf ? keepClearOf(step.clearOf, abort.signal) : null;
+        // The card stays up until the next step's is. A second click on it is the same Next: taken
+        // again, it would shut the role picker before the role it opened it for was picked.
+        let left = false;
         const popover: DriverPopover = {
           title: t(`tour.steps.${step.key}.title`, copy),
           description: step.image
@@ -926,6 +929,8 @@ export function TourProvider({ children }: { children: ReactNode }) {
             : t("tour.nav.next", { current: counted.indexOf(i) + 1, total: counted.length }),
           prevBtnText: t("tour.nav.back"),
           onNextClick: () => {
+            if (left) return;
+            left = true;
             clickIfPresent(step.clickAfterNext);
             const advance = () => {
               if (isLast) endTour("completed");
@@ -941,10 +946,15 @@ export function TourProvider({ children }: { children: ReactNode }) {
                 option.click();
                 advance();
               },
-              () => setStatus({ kind: "stuck", step: i }),
+              () => {
+                // Abandoned because the step was left or run again, whose own card follows.
+                if (!cancelled) setStatus({ kind: "stuck", step: i });
+              },
             );
           },
           onPrevClick: () => {
+            if (left) return;
+            left = true;
             clickIfPresent(step.clickAfterNext);
             setActiveStep(steps[pos - 1]);
           },

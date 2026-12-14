@@ -1234,6 +1234,7 @@ async def destroy_org(org_id: str) -> None:  # REQ-1300, REQ-1312, REQ-2006
     """Remove an org whole: every environment's region stores, its control-plane rows, its schemas,
     role and ACL, and its cached runtimes. The caller has decided it goes -- delete_org after its
     confirmation, the demo sandbox reaper after the sandbox's idle expiry."""
+    from provisa.api.demo_sandbox import record_ended
     from provisa.core.env_store import list_envs
     from provisa.core.environments import PROD
     from provisa.core.org_provisioning import deprovision_org
@@ -1291,6 +1292,8 @@ async def destroy_org(org_id: str) -> None:  # REQ-1300, REQ-1312, REQ-2006
         await conn.execute_core(
             _delete(personal_access_tokens).where(personal_access_tokens.c.org_id == org_id)
         )
+        # REQ-2006: what its address is answered from once it is gone.
+        await record_ended(conn, org_id)
         await conn.execute_core(_delete(demo_sandboxes).where(demo_sandboxes.c.org_id == org_id))
         await conn.execute_core(_delete(orgs).where(orgs.c.id == org_id))
     # Evict the cached runtime once the registry rows are gone, so an in-flight request cannot
