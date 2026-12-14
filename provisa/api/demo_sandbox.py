@@ -582,15 +582,22 @@ async def _build_in_its_process(
     """Open sandbox ``org_id`` under process-per-sandbox (REQ-2006, amended 2026-11-30), in its
     template's process: the sandbox's DuckDB file is written here from the template's data and
     closed (every copy_schema closes the files it opened), and only then is the sandbox's own
-    process started, which builds its runtime and finishes the open. A DuckDB file is never open in
-    two processes at the same time. Its visitor's token, from its own process."""
+    process asked to build its runtime and finish the open. A DuckDB file is never open in two
+    processes at the same time. Its own process starts while its file is written: a starting
+    process reads nothing of its sandbox but the demo it was opened from, and started after the
+    file it added its whole start to every open. Its visitor's token, from its own process."""
     from provisa.api import sandbox_process
+    from provisa.core.connection_loop import run_on_own_thread
 
     sandbox_process.require_own_process(demo.template_org)
-    built = await _prepare(demo, org_id, person, environments_rows=True)
+    # On a thread of its own: the file's copy holds this one.
+    starting = run_on_own_thread(
+        partial(sandbox_process.start, org_id, demo.name), name=f"demo-sandbox-start-{org_id}"
+    )
     try:
+        built = await _prepare(demo, org_id, person, environments_rows=True)
         async with _stage(org_id, demo.name, _OWN_PROCESS):
-            started = await sandbox_process.start(org_id, demo.name)
+            started = await asyncio.wrap_future(starting)
         async with _stage(org_id, demo.name, _FINISH):
             answer = await sandbox_process.call(
                 started.port,
@@ -609,6 +616,11 @@ async def _build_in_its_process(
     except BaseException:
         # Its process goes before its folder and file do (the open's reap).
         await sandbox_process.stop(org_id)
+        # Stopped before the supervisor had read the ask to start it, it would start after: asked
+        # to stop again once that ask is answered.
+        (answered,) = await asyncio.gather(asyncio.wrap_future(starting), return_exceptions=True)
+        if not isinstance(answered, BaseException):
+            await sandbox_process.stop(org_id)
         raise
     # Handed to its own process: what this template's process kept for it while it prepared it
     # (its rendering, its scoped tables) is never read here again, and held it grew with every
