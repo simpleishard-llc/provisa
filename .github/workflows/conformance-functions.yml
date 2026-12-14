@@ -61,6 +61,11 @@ on:
         type: choice
         default: free
         options: [free, warehouse, all]
+      statement_values_only:
+        description: "Only run statements with values (REQ-913) on the legs function_legs.yaml names for it: no function is measured and nothing is merged"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -96,6 +101,7 @@ jobs:
         id: plan
         run: |
           .venv/bin/python scripts/conformance/function_legs.py plan --lanes "${{ inputs.lanes || 'free' }}" \
+            ${{ inputs.statement_values_only && '--statement-values-only' || '' }} \
             | tee -a "$GITHUB_OUTPUT"
 
   probe:
@@ -214,6 +220,14 @@ jobs:
             echo "CONFORMANCE_PG_HOST=$(hostname -I | cut -d' ' -f1)" >> "$GITHUB_ENV"
           fi
 
+      # REQ-913: the engines whose SQLAlchemy dialect no integration lane installs run the URL
+      # engines' statements with values here, before anything else uses the engine.
+      - name: Run statements with values
+        id: values
+        if: matrix.statement-values
+        timeout-minutes: 15
+        run: .venv/bin/python scripts/conformance/statement_values.py --engine "$PROVISA_ENGINE"
+
       # The Trino leg alone mounts the pinned plugin jars, so it primes them itself: a cache hit,
       # or one fetch from Maven Central, checksum-verified (.github/actions/trino-plugins). The
       # stack script below fetches nothing.
@@ -299,6 +313,7 @@ jobs:
 
       - name: Seed the table column calls read
         id: seed
+        if: ${{ !inputs.statement_values_only }}
         run: |
           .venv/bin/python scripts/conformance/function_support.py seed-columns \
             --pg "host=$CONFORMANCE_PG_HOST port=$CONFORMANCE_PG_PORT dbname=$CONFORMANCE_PG_DATABASE user=$CONFORMANCE_PG_USER password=$CONFORMANCE_PG_PASSWORD" \
@@ -306,6 +321,7 @@ jobs:
 
       - name: Start the Provisa instance
         id: start
+        if: ${{ !inputs.statement_values_only }}
         uses: ./.github/actions/conformance-instance
         with:
           extra-tables: ${{ runner.temp }}/function-columns.yaml
@@ -316,6 +332,7 @@ jobs:
       # the runner gives up on mid-step leaves no artifact, and its log is then the only record.
       - name: Measure every pg_catalog function
         id: measure
+        if: ${{ !inputs.statement_values_only }}
         timeout-minutes: 110
         run: |
           mkdir -p "$RUNNER_TEMP/report"
@@ -396,7 +413,7 @@ jobs:
   merge:
     name: results by engine
     needs: [plan, probe]
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && !inputs.statement_values_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
