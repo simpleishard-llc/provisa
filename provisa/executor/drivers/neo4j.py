@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import CYPHER, BoundStatement
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
@@ -49,7 +50,7 @@ class Neo4jDriver(DirectDriver):
         user: str,
         password: str,
         min_pool: int = 1,  # pyright: ignore[reportUnusedParameter]
-        max_pool: int = 5,  # pyright: ignore[reportUnusedParameter]
+        max_pool: int = SOURCE_POOL_MAX,  # pyright: ignore[reportUnusedParameter]
     ) -> None:
         # No persistent connection: each execute() opens its own short-lived HTTP request, same as
         # the materialize path's api_source caller — there is no native connection/pool to hold.

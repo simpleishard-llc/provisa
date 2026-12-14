@@ -31,6 +31,11 @@ from provisa.core import request_deadline
 
 C = TypeVar("C")
 
+#: The most connections a source's pool opens in each worker when the source sets no ``pool_max``
+#: (REQ-1882, amended 2026-12-14: five held one worker to about 4.7 of PostgreSQL's CPUs). The one
+#: definition; provisa/core/schema.sql repeats it (tests/unit/test_source_pool_default.py).
+SOURCE_POOL_MAX = 10
+
 
 class PoolTimeout(RuntimeError):
     """No pooled connection was returned within the pool's wait bound."""

@@ -4444,6 +4444,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         database=input.database,
                         user=input.username,
                         password=resolve_secrets(password_ref, credential=True),
+                        min_size=model.pool_min,  # REQ-1882: the sizes set on the source
+                        max_size=model.pool_max,
                         # The connection extras the standard arguments cannot carry (an Exasol
                         # certificate pin, a warehouse's account/http_path), as create_source's
                         # pool and the boot pool pass them: without them an edited source dialled

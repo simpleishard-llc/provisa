@@ -44,6 +44,7 @@ from pyathena.converter import _to_binary, _to_datetime_with_tz  # pyright: igno
 from pyathena.error import OperationalError
 from pyathena.model import AthenaQueryExecution
 
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 from provisa.executor.drivers.arrow_result import source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
@@ -195,7 +196,7 @@ class AthenaDriver(DirectDriver):
         user: str,
         password: str,
         min_pool: int = 1,  # pyright: ignore[reportUnusedParameter]
-        max_pool: int = 5,  # pyright: ignore[reportUnusedParameter]
+        max_pool: int = SOURCE_POOL_MAX,  # pyright: ignore[reportUnusedParameter]
     ) -> None:
         region = self._extra.get("region")
         if not region:

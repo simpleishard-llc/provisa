@@ -25,6 +25,7 @@ import threading
 from typing import Any
 
 from provisa.core import request_deadline
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.drivers.base import DirectResultStream
 from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
 from provisa.executor.result import QueryResult
@@ -73,7 +74,7 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
         user: str,
         password: str,
         min_pool: int = 1,
-        max_pool: int = 5,
+        max_pool: int = SOURCE_POOL_MAX,
     ) -> None:
         # The URL names the host, port and database; the source's own user and password are set
         # on it. ``host``/``port``/``database`` are the standard fields, which this type leaves

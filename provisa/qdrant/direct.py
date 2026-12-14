@@ -46,6 +46,7 @@ from typing import Any
 
 from sqlglot import exp
 
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import TREE, BoundStatement
 from provisa.compiler.governed_relation import inline
 from provisa.executor.drivers.base import DirectDriver
@@ -568,7 +569,7 @@ class QdrantDriver(DirectDriver):  # REQ-2000
         user: str,
         password: str,
         min_pool: int = 1,
-        max_pool: int = 5,
+        max_pool: int = SOURCE_POOL_MAX,
     ) -> None:
         if not host.startswith(("https://", "http://")):
             raise ValueError(f"Qdrant source {self._source_id!r}: the host is the instance's URL")
