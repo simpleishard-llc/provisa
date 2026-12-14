@@ -124,6 +124,11 @@ def holders(target: Any, depth: int = 16, ignore: tuple[Any, ...] = ()) -> list[
     return chain if rooted else [*chain, *_held_unseen(walked)]
 
 
+#: How many objects the collector is asked about in one call. It compares every reference of the heap
+#: with each object asked about, so past about this many one pass over the heap here is quicker.
+_ASKED_AT_ONCE = 100
+
+
 def _walk(
     target: Any, depth: int, ignore: tuple[Any, ...]
 ) -> tuple[list[Any], dict[int, int], bool]:
@@ -134,7 +139,8 @@ def _walk(
     place = {id(target): 0}
     front: list[Any] = [target]
     for _ in range(depth):
-        referrers = gc.get_referrers(*front)
+        # Every object, for a wide front: the loop below passes over the ones that hold none of it.
+        referrers = gc.get_referrers(*front) if len(front) <= _ASKED_AT_ONCE else gc.get_objects()
         own = {id(walked), id(front), id(referrers), id(place), id(held_by), id(ignore)}
         own.update(map(id, ignore))
         begun = len(walked)

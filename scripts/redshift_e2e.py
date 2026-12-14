@@ -16,7 +16,8 @@ Playwright-side `engine-swap.spec.ts` reboot harness needs exactly that (provisi
 `beforeAll`, register against it, survive a real backend kill+restart, tear down in `afterAll`).
 Rather than reimplementing namespace/workgroup/security-group provisioning a second time, this
 reuses `redshift_cluster.py`'s own module-level functions directly (`_session`, `_password`,
-`reap_orphans`, `_wait_available`, `_wait_tcp_ready`, `_delete_workgroup`, `_delete_namespace`) —
+`reap_orphans`, `_wait_available`, `open_rule`, `close_rules`, `_wait_tcp_ready`,
+`_delete_workgroup`, `_delete_namespace`) —
 the only new code here is the CLI plumbing and the state file that lets `up` and `down` be two
 separate process invocations from a shell/Node caller instead of one Python generator's two halves.
 
@@ -24,6 +25,7 @@ separate process invocations from a shell/Node caller instead of one Python gene
                                            # {"host": ..., "port": ..., "database": ..., ...} JSON,
                                            # writes the same plus resource names to the state file
     python3 scripts/redshift_e2e.py down  # reads the state file, deletes workgroup+namespace
+                                           # and this run's inbound rule
 
 State file location: $REDSHIFT_E2E_STATE_FILE, default /tmp/redshift_e2e_state.json. `down` is a
 no-op (not an error) if the state file is missing — makes it always safe to call from a test's
@@ -53,7 +55,10 @@ from tests.integration.redshift_cluster import (  # noqa: E402
     _wait_available,
     _wait_tcp_ready,
     _egress_ip,
+    close_rules,
+    open_rule,
     reap_orphans,
+    rule_holder,
 )
 
 _STATE_FILE = Path(os.environ.get("REDSHIFT_E2E_STATE_FILE", "/tmp/redshift_e2e_state.json"))
@@ -149,29 +154,23 @@ def _up() -> None:
     port = int(wg["endpoint"]["port"])
 
     my_ip = _egress_ip()
-    for group_id in wg["securityGroupIds"]:
-        print(f"== authorizing {my_ip}/32 -> {group_id}:{port} ==", file=sys.stderr, flush=True)
-        try:
-            ec2.authorize_security_group_ingress(
-                GroupId=group_id,
-                IpPermissions=[
-                    {
-                        "IpProtocol": "tcp",
-                        "FromPort": port,
-                        "ToPort": port,
-                        "IpRanges": [{"CidrIp": f"{my_ip}/32", "Description": "provisa-e2e"}],
-                    }
-                ],
-            )
-        except Exception as exc:
-            if "InvalidPermission.Duplicate" not in str(exc):
-                raise
+    group_ids = wg["securityGroupIds"]
+    holder = rule_holder(stamp)
+    try:
+        for group_id in group_ids:
+            open_rule(ec2, group_id, port, f"{my_ip}/32", holder, now=datetime.now(timezone.utc))
 
-    print(f"== waiting for TCP reachability at {endpoint}:{port} ==", file=sys.stderr, flush=True)
-    _wait_tcp_ready(endpoint, port)
+        print(
+            f"== waiting for TCP reachability at {endpoint}:{port} ==", file=sys.stderr, flush=True
+        )
+        _wait_tcp_ready(endpoint, port)
 
-    print("== seeding public.provisa_widgets_e2e ==", file=sys.stderr, flush=True)
-    _seed(endpoint, port, _DB, _ADMIN_USER, password)
+        print("== seeding public.provisa_widgets_e2e ==", file=sys.stderr, flush=True)
+        _seed(endpoint, port, _DB, _ADMIN_USER, password)
+    except BaseException:
+        # No state file yet, so `down` would not know of this rule.
+        close_rules(ec2, group_ids, port, holder, now=datetime.now(timezone.utc))
+        raise
 
     state = {
         "namespace": namespace,
@@ -181,6 +180,8 @@ def _up() -> None:
         "database": _DB,
         "user": _ADMIN_USER,
         "password": password,
+        "security_groups": group_ids,
+        "rule_holder": holder,
     }
     _STATE_FILE.write_text(json.dumps(state))
     print(json.dumps(state))
@@ -196,8 +197,19 @@ def _down() -> None:
     print(
         f"== deleting {state['workgroup']} / {state['namespace']} ==", file=sys.stderr, flush=True
     )
-    _delete_workgroup(rss, state["workgroup"])
-    _delete_namespace(rss, state["namespace"])
+    try:
+        close_rules(
+            session.client("ec2"),
+            state["security_groups"],
+            state["port"],
+            state["rule_holder"],
+            now=datetime.now(timezone.utc),
+        )
+    finally:
+        # The cluster bills, so it goes whatever became of the rule. The state file stays until
+        # both are gone: `down` can be run again.
+        _delete_workgroup(rss, state["workgroup"])
+        _delete_namespace(rss, state["namespace"])
     _STATE_FILE.unlink(missing_ok=True)
     print("== redshift teardown done ==", file=sys.stderr, flush=True)
 

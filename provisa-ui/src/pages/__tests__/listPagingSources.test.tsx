@@ -38,6 +38,7 @@ const SOURCES: Source[] = Array.from({ length: COUNT }, (_, i) => ({
   sentinelPath: null,
   downloadFrom: null,
   freshnessGate: false,
+  approvalHook: false,
   maxLiveConcurrency: null,
   gqlNamingConvention: null,
   path: null,

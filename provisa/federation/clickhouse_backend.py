@@ -16,7 +16,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
-from provisa.federation.clickhouse_runtime import TYPED_PARAMETERS, ClickHouseFederationRuntime
+from provisa.federation.clickhouse_runtime import (
+    TYPED_PARAMETERS,
+    ClickHouseFederationRuntime,
+    attach_errors,
+)
 from provisa.federation.native_backend import NativeEngineBackend
 
 if TYPE_CHECKING:
@@ -29,6 +33,8 @@ class ClickHouseBackend(NativeEngineBackend):
     chdb (``chdb://`` / default) per the configured engine URL."""
 
     bind_style = TYPED_PARAMETERS
+    # One source whose attach fails leaves its own tables unread, never another's statement.
+    _attach_errors = (*attach_errors(), *NativeEngineBackend._attach_errors)
     # REQ-913: the runtime is handed the statement, and writes chdb's zone into it from its tree.
     runtime_reads_tree = True
 

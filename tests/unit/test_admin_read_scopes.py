@@ -73,6 +73,7 @@ _SOURCE = {
     "replicate": None,
     "region": None,
     "withdrawn": False,  # REQ-1921
+    "approval_hook": False,  # REQ-204: NOT NULL DEFAULT false, so a stored source always carries it
     # REQ-2262: the column is NOT NULL DEFAULT '{}', so a stored source always carries it.
     "setup_outcomes": {"tables": "registered", "relationships": None, "query": None},
     "path": "/data",

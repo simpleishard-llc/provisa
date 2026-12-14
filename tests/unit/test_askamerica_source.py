@@ -1531,6 +1531,8 @@ def test_a_single_schema_sibling_attaches_on_postgres_exactly_as_before(endpoint
             'IMPORT FOREIGN SCHEMA "my_src" FROM SERVER "fdw_pgwire_my_src" INTO "fdw_pgwire_my_src"',
         ],
         "local_schema": "fdw_pgwire_my_src",
+        "server": "fdw_pgwire_my_src",
+        "endpoint": "127.0.0.1:5440",
     }
 
 
