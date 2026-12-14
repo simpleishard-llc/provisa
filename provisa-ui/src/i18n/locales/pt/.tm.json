@@ -12429,5 +12429,8 @@
   "pt/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "pt/yourData.json::yourData.rest": "REST",
   "pt/yourData.json::yourData.sql": "SQL",
-  "pt/yourData.json::yourData.title": "Your data"
+  "pt/yourData.json::yourData.title": "Your data",
+  "pt/sandboxOverPage.json::sandboxOverPage.title": "This sandbox has ended or is open in another tab",
+  "pt/sandboxOverPage.json::sandboxOverPage.body": "You can open the demo again in a new sandbox.",
+  "pt/sandboxOverPage.json::sandboxOverPage.openAgain": "Open the demo again"
 }

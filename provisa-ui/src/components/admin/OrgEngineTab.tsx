@@ -21,6 +21,7 @@ import {
   type OrgEngineSave,
   type OrgEngineState,
 } from "../../api/admin";
+import { useAuth } from "../../context/AuthContext";
 import { FieldGroup, FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import { RegionEngineTabs } from "./RegionEngineTabs";
 import { useRegionEngines } from "./useRegionEngines";
@@ -133,6 +134,7 @@ function LaneFacts({ state }: { state: OrgEngineState }) {
 // there, so this page is a tab per region, as Admin > Federation is; with none, the lane as before.
 export function OrgEngineTab() {
   const { t } = useTranslation();
+  const { billing } = useAuth();
   const regions = useRegionEngines();
   if (regions.status === "error") return <Alert color="red">{regions.text}</Alert>;
   if (regions.status === "loading") return <Text>{t("orgEngineTab.loading")}</Text>;
@@ -140,7 +142,9 @@ export function OrgEngineTab() {
   return (
     <Stack gap="md">
       <RegionEngineTabs grant={regions.grant} save={regions.save} sandbox={regions.sandbox} />
-      <RegionPlanChangeLink />
+      {/* The plan is read from the commercial plugin's route, which answers 404 where there is no
+          billing; a demo's visitor has no plan to change. */}
+      {billing && !regions.sandbox && <RegionPlanChangeLink />}
     </Stack>
   );
 }

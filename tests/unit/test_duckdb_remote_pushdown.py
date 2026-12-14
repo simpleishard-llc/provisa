@@ -62,3 +62,27 @@ def test_a_large_constant_list_is_planned_promptly_with_the_control_plane_attach
     assert rows == [(4501500,)]
     # 0.03 s planned as 1.5.5 did; with remote_pushdown, seconds.
     assert took < 2.0, took
+
+
+def test_arms_that_join_one_table_by_different_columns_each_answer_their_own_rows():
+    """DuckDB 2.0.0's common_subplan optimizer reads the two arms below as one shared subplan and
+    answers (1, 1) three times and (1, 3) once, where each arm answers each pair once (#418)."""
+    con = engine_memory.connect()
+    try:
+        for statement in (
+            "CREATE TABLE m (p INTEGER, f INTEGER, g INTEGER)",
+            "INSERT INTO m VALUES (10, 1, 3), (10, 3, 1)",
+            "CREATE TABLE v (id INTEGER)",
+            "INSERT INTO v VALUES (1), (2), (3)",
+            "CREATE TABLE papers (id INTEGER)",
+            "INSERT INTO papers VALUES (10)",
+        ):
+            con.execute(statement)
+        arm = (
+            "SELECT p.id, v.id, y.{} FROM v JOIN m x ON v.id = x.f "
+            "JOIN papers p ON x.p = p.id JOIN m y ON p.id = y.p"
+        )
+        rows = con.execute(f"{arm.format('f')} UNION ALL {arm.format('g')}").fetchall()
+    finally:
+        con.close()
+    assert sorted(rows) == sorted([(10, a, b) for a in (1, 3) for b in (1, 3)] * 2)
