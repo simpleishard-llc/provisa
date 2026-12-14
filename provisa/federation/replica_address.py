@@ -133,7 +133,7 @@ def view_table_name(schema_name: str, table_name: str) -> str:
     its schema and name joined, by the rules a replica is named by (:func:`replica_table_name`).
     Ended in a digest of the two kept apart where the joined name could be read as another
     schema and name (``a__b`` + ``c``, ``a`` + ``b__c``), so no two views share a table."""
-    joined = f"{schema_name}__{table_name}"
+    joined = f"{schema_name}__{table_name}"  # naming-ok: a stored table's name, as a replica's is
     name = f"mv_{joined}".lower()
     separators = sum(joined.startswith("__", at) for at in range(len(joined)))
     apart = "\x00".join((schema_name, table_name))

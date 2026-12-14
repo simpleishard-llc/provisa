@@ -105,12 +105,12 @@ def test_the_window_is_read_in_the_views_own_zone(at):
 def test_a_view_outside_its_window_answers_none_of_a_users_reads_in_another_statements_place(at):
     at(5)
     mvs = [
-        SimpleNamespace(id="view-views.view_daily_sales"),
-        SimpleNamespace(id="view-views.view_other"),
+        SimpleNamespace(id="view-sales.view_daily_sales"),
+        SimpleNamespace(id="view-sales.view_other"),
     ]
     state = _state(_VIEW, {**_VIEW, "id": 8, "table_name": "view_other", "off_peak_window": None})
     with audit_identity_scope("ada", "http"):
-        assert [m.id for m in lw.readable_now(mvs, state)] == ["view-views.view_other"]
+        assert [m.id for m in lw.readable_now(mvs, state)] == ["view-sales.view_other"]
     assert lw.readable_now(mvs, state) == mvs  # Provisa's own statement may be answered from it
 
 

@@ -129,7 +129,7 @@ for (const { locale, skipped } of [
       }, testInfo) => {
         await openCachePage(page, width);
         await page.getByTestId("cache-tab-materialized").click({ timeout: 90_000 });
-        await expect(page.getByTestId("mv-refresh-btn-view-support_load")).toBeVisible();
+        await expect(page.getByTestId("mv-refresh-btn-view-views.support_load")).toBeVisible();
         await testInfo.attach(`cache-materialized-${locale}-${width}.png`, {
           body: await page.screenshot(),
           contentType: "image/png",

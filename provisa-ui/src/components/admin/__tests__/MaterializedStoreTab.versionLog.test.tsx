@@ -86,8 +86,8 @@ describe("a table's version log in the materialized store", () => {
   it("leaves every other view as it was", () => {
     render(<MaterializedStoreTab />);
     const view = screen.getByText("daily_totals").closest("tr") as HTMLElement;
-    expect(within(view).getByTestId("mv-toggle-btn-view-daily_totals")).toBeInTheDocument();
-    expect(within(view).queryByTestId("mv-full-capture-btn-view-daily_totals")).toBeNull();
-    expect(within(view).queryByTestId("mv-log-settings-btn-view-daily_totals")).toBeNull();
+    expect(within(view).getByTestId("mv-toggle-btn-view-views.daily_totals")).toBeInTheDocument();
+    expect(within(view).queryByTestId("mv-full-capture-btn-view-views.daily_totals")).toBeNull();
+    expect(within(view).queryByTestId("mv-log-settings-btn-view-views.daily_totals")).toBeNull();
   });
 });
