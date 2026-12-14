@@ -102,6 +102,10 @@ SANDBOX_REGIONS_DEMOS = _pairs("PROVISA_SANDBOX_REGIONS_DEMOS")
 #: The API paths a demo sandbox is opened by (provisa/api/demo_sandbox_router.py): a visitor's,
 #: with no sign-in, and a signed-in person's own.
 DEMO_OPEN_PREFIXES = ("public/demos/", "sandboxes/")
+#: What a sandbox's address is asked whether or not the sandbox is still there. The deployment's API
+#: answers it from the control plane: sent to the sandbox's own process, as every other request on
+#: that address is, it would start one for a sandbox that has ended (REQ-2006).
+SANDBOX_ADDRESS_PREFIX = "public/sandboxes/"
 
 
 async def _sandbox_starting(instance: str, base: str) -> Response:
@@ -268,6 +272,8 @@ def forget_child(base: str) -> None:
 async def resolve_api_base(full_path: str, headers: Mapping[str, str]) -> str:
     """:func:`api_base_for`, with each sandbox-tier org reached at its own process when the
     sandbox machine runs a supervisor (REQ-2006, amended 2026-11-30)."""
+    if full_path.startswith(SANDBOX_ADDRESS_PREFIX):
+        return API_BASE_URL
     if SANDBOX_SUPERVISOR_URL is None:
         return api_base_for(full_path, headers)
     from provisa.security.sni import org_from_host
@@ -296,7 +302,7 @@ def api_base_for(full_path: str, headers: Mapping[str, str]) -> str:
     """The API process that serves this request: the sandbox tier for a sandbox-tier org (named by
     the Host subdomain, or by ``x-org-provisa`` on the control-plane host, as the API binds it --
     REQ-1276) and for opening a demo; the deployment's API for everything else."""
-    if SANDBOX_API_URL is None:
+    if SANDBOX_API_URL is None or full_path.startswith(SANDBOX_ADDRESS_PREFIX):
         return API_BASE_URL
     from provisa.api.sandbox_tier import is_sandbox_tier_org
     from provisa.security.sni import org_from_host

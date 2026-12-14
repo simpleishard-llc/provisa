@@ -156,8 +156,8 @@ _PG_NUMERIC = "numeric"
 def natively_nested(native_type: str | None) -> TypeGuard[str]:
     """Whether a column whose recorded native type is ``native_type`` is natively an array, a
     struct or a map (REQ-1965). A native type is recorded only for such a column, for a character
-    column (REQ-1961, VARCHAR AND CHAR KEEP THEIR TYPE), or for a numeric whose size was measured
-    or that is a domain's (REQ-826), which are none of them; a column with none recorded is none
+    column (REQ-1961, VARCHAR AND CHAR KEEP THEIR TYPE), or for a numeric whose size was measured,
+    then declared as it stands, or that is a domain's (REQ-826), which are none of them; a column with none recorded is none
     of them either. A named composite is recorded by its name, which states no shape, so what is
     neither a character type nor a numeric is nested."""
     if not native_type:

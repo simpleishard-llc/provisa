@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+from collections import Counter
 from types import SimpleNamespace
 
 import duckdb
@@ -46,7 +47,6 @@ from provisa.gql.assembler import assemble_rows, take_cut
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
-from provisa.gql.translator_types import CypherTranslateError
 from provisa.mv.bitemporal import request_as_of
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.sparql_query.compiler import compile_sparql
@@ -576,13 +576,64 @@ def test_a_construct_of_several_triples_answers_each_over_both_relationships():
     assert len({t for t in terms if str(t[1]) == _MOVES}) == 3
 
 
-def test_a_construct_over_two_hops_of_several_relationships_is_refused_by_name():
-    """Their combinations are not all read, so it is refused rather than answered in part."""
-    with pytest.raises(CypherTranslateError, match="more than one hop"):
-        _moves_model(True, True).lowered(
-            f"CONSTRUCT {{ ?s <{_MOVES}> ?o, ?w }} "
+#: Each edge of the model's two relationships, by which of them go through the junction.
+_MOVED = {
+    (False, False): [
+        (8001, 7001),
+        (8002, 7003),
+        (8003, 7001),
+        (8001, 7002),
+        (8002, 7003),
+        (8003, 7002),
+    ],
+    (True, True): [(8001, 7001), (8002, 7003), (8001, 7002), (8002, 7003)],
+    (True, False): [(8001, 7001), (8002, 7003), (8001, 7002), (8002, 7003), (8003, 7002)],
+    (False, True): [(8001, 7001), (8002, 7003), (8003, 7001), (8001, 7002), (8002, 7003)],
+}
+
+
+def _end(iri: object) -> int:
+    """The key of the order or the customer an IRI names."""
+    return int(str(iri).rsplit("/")[-1])
+
+
+@pytest.mark.parametrize("ways", _MOVED)
+def test_a_select_over_one_and_two_hops_answers_every_combination_of_relationships(ways):
+    """Issues #417 and #418: a SELECT answers each edge of each relationship once, and two hops
+    each pair of them."""
+    model = _moves_model(*ways)
+    edges = _MOVED[ways]
+    one = asyncio.run(model.run(f"SELECT ?s ?o WHERE {{ ?s a <{ORDER}> ; <{_MOVES}> ?o }}"))
+    assert Counter(
+        (_end(rdf_term(r["s"], BASE)), _end(rdf_term(r["o"], BASE))) for r in one
+    ) == Counter(edges)
+    two = asyncio.run(
+        model.run(f"SELECT ?s ?o ?w WHERE {{ ?s a <{ORDER}> ; <{_MOVES}> ?o . ?s <{_MOVES}> ?w }}")
+    )
+    assert Counter(
+        (_end(rdf_term(r["s"], BASE)), _end(rdf_term(r["o"], BASE)), _end(rdf_term(r["w"], BASE)))
+        for r in two
+    ) == Counter((s, o, w) for s, o in edges for t, w in edges if s == t)
+
+
+@pytest.mark.parametrize("ways", _MOVED)
+def test_a_construct_over_two_hops_answers_every_combination_of_relationships(ways):
+    """Issue #418: the pairs both of whose hops use the second relationship are read too, so a
+    triple between a pair's two ends is answered for each of them."""
+    model = _moves_model(*ways)
+    beside = f"{BASE}/vocab/beside"
+    rows = asyncio.run(
+        model.run(
+            f"CONSTRUCT {{ ?s <{_MOVES}> ?o . ?o <{beside}> ?w }} "
             f"WHERE {{ ?s a <{ORDER}> ; <{_MOVES}> ?o . ?s <{_MOVES}> ?w }}"
         )
+    )
+    terms = {tuple(str(rdf_term(r[k], BASE)) for k in ("s", "p", "o")) for r in rows}
+    pairs = {(_end(s), _end(o)) for s, p, o in terms if p == beside}
+    edges = _MOVED[ways]
+    assert pairs == {(o, w) for s, o in edges for t, w in edges if s == t}
+    moved = {(_end(s), _end(o)) for s, p, o in terms if p == _MOVES}
+    assert moved == set(edges)
 
 
 STATUSES = 3

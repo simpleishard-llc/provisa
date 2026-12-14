@@ -86,16 +86,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Times from the last green Unit Tests run on main
+      - name: Times from the newest green Unit Tests run
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow unit-tests.yml --branch main --status success --limit 1 --json databaseId -q '.[0].databaseId')
-          [ -n "$run" ] || { echo "::error::no successful Unit Tests run on main to take the times from"; exit 1; }
-          echo "times from run $run"
-          gh run download "$run" -R "$GITHUB_REPOSITORY" --pattern 'unit-junit-*' --dir junit
-          python3 scripts/ci/unit_shard.py timings unit-seconds.json junit/*/unit-junit.xml
+        run: scripts/ci/unit_seconds.sh unit-seconds.json
 
       - uses: actions/upload-artifact@v4
         with:
@@ -114,7 +108,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@v4
 

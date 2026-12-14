@@ -25,6 +25,10 @@ export interface ColumnForm {
   /** REQ-2000: the registered model a vector column is an embedding of. */
   embeddingModel?: string | null;
   dataType: string;
+  /** REQ-826: dataType while its size was measured from the data and not declared; else null. */
+  measuredType?: string | null;
+  /** REQ-826: the measured size is declared as it stands when the table is registered. */
+  declareSize?: boolean;
   /** REQ-2171: the subtype of dataType the column registers as; cleared when the type changes. */
   subtype?: string | null;
   isPrimaryKey: boolean;

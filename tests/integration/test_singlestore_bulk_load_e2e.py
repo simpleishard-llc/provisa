@@ -233,3 +233,57 @@ def test_replica_build_target_streams_load_data_and_swaps():
         assert got[2] == {"name": "", "payload": None}
     finally:
         _drop(runtime._sa, table, target._build)
+
+
+async def test_engine_runs_a_statement_with_its_values(monkeypatch):
+    """REQ-913: SingleStore as the engine: a statement its backend writes runs with its values, one
+    used twice and written before the other, beside strings holding the driver's own markers."""
+    from provisa.federation.engine import build_engine
+    from provisa.federation.native_backend import runtime_args
+
+    monkeypatch.setenv("PROVISA_ENGINE_URL", _dsn())
+    backend = build_engine("singlestore").backend
+    runtime = backend._new_runtime()
+    db_name, table = os.environ["SINGLESTORE_DATABASE"], "__provisa_ss_engine_values_e2e"
+    source = f'FROM "{db_name}"."{table}"'
+    statements = [
+        (
+            f'SELECT "id" {source} WHERE "name" = $2 AND "id" > $1 AND "name" <> \'$2 ? %s :1\' '
+            'AND "name" LIKE \'%w%\' AND "name" = $2',
+            [1, "owl"],
+            [2],
+        ),
+        (f'SELECT "id" {source} WHERE "name" LIKE \'%w%\' ORDER BY "id"', [], [1, 2, 3]),
+    ]
+    _drop(runtime._sa, table)
+    try:
+        await runtime.land_table(
+            schema=db_name,
+            table=table,
+            columns=[("id", "integer"), ("name", "varchar")],
+            rows=[
+                {"id": 1, "name": "owl"},
+                {"id": 2, "name": "owl"},
+                {"id": 3, "name": "newt"},
+                {"id": 4, "name": "cat"},
+            ],
+            shape="replace",
+        )
+        got = []
+        for sql, values, _ids in statements:
+            for terminal in ("run", "run_sync"):
+                # Each failure is kept beside the others: one run says what every terminal does.
+                try:
+                    call = runtime_args(
+                        backend.bound_physical(backend.lower_physical(sql, generated=False), values)
+                    )
+                    result = (
+                        await runtime.run(*call) if terminal == "run" else runtime.run_sync(*call)
+                    )
+                    got.append([int(r[0]) for r in result.rows])
+                except Exception as exc:  # noqa: BLE001 -- compared below, never dropped
+                    got.append(f"{type(exc).__name__}: {str(exc)[:200]}")
+        assert got == [ids for _sql, _values, ids in statements for _ in range(2)]
+    finally:
+        _drop(runtime._sa, table)
+        runtime.close()

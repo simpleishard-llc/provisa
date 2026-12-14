@@ -223,6 +223,7 @@ describe("the Convert to API button", () => {
     sampleSize: 100,
     setSampleSize: noop,
     roles: ["analyst"],
+    allRoles: null,
     setRole: noop,
     asOf: null,
     setAsOf: noop,
