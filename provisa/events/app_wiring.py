@@ -89,11 +89,17 @@ async def _reconcile_mv_store_schemas(
     from sqlalchemy.exc import SQLAlchemyError
 
     from provisa.mv.store_shape import view_key
+    from provisa.reference_library.domain_tables import REFRESH_SIGNAL
 
     for mv in mvs:
         key = view_node(mv)
         cols = mv_cols.get(key)
         if not cols:
+            continue
+        if mv.freshness_mode == REFRESH_SIGNAL:
+            # REQ-2282: a domain's library table is made by its one full build
+            # (domain_tables.first_builds), which takes a table that is there as built. Made here,
+            # empty, it was never filled.
             continue
         if getattr(mv, "bitemporal", None) is not None:
             # REQ-1162: bitemporal MVs manage their own store schema (sys cols included) via

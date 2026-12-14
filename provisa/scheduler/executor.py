@@ -43,11 +43,12 @@ if TYPE_CHECKING:
 #                    background work builds, so capacity grows with nodes. One job per org
 #                    (``replica:builds:org_<id>``); the per-node, per-engine and per-replica locks
 #                    are what keep builds single, not the scheduler's holder.
+#   source_indexes — reads the indexes THIS process states its nested reads by (REQ-2404).
 #   live_<query> — a live poll (REQ-286): it feeds THIS process's SSE subscribers, held on this
 #                  worker's connections. One job per org and governance key. A live Kafka
 #                  output's poll (``livekafka_<query>``) is the deployment's: it publishes once,
 #                  from the holder.
-PER_WORKER_JOB_IDS = frozenset({"egress_drain", "engine_watch", "replica:builds"})
+PER_WORKER_JOB_IDS = frozenset({"egress_drain", "engine_watch", "replica:builds", "source_indexes"})
 LIVE_POLL_PREFIX = "live_"
 
 # Jobs that build into, or serve from, the stores of the node's region (REQ-1922): the event loop's

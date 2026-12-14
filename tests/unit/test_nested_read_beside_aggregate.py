@@ -33,7 +33,6 @@ from provisa.compiler.stage2 import GovernanceContext, governed_tree
 from provisa.executor import json_encoders as je
 from provisa.executor.drivers import postgresql as pgd
 from provisa.security.masking import MaskingRule, MaskType
-from provisa.transpiler.transpile import transpile
 from tests import city_rows
 from tests.nested_forms import city
 
@@ -122,10 +121,14 @@ def postgres(_city_on_postgres):
     return _reader(_city_on_postgres, city_rows.on_postgres)
 
 
+@pytest.fixture(scope="module")
+def unindexed(_city_on_postgres):
+    return _reader(_city_on_postgres, city_rows.unindexed)
+
+
 def _on_the_engine(tree: exp.Expr) -> str:
     """As the PostgreSQL engine is sent it: each row the compiler's JSON object."""
-    sql = tree.sql("postgres")
-    return transpile(sql, "postgres", generated=True, json_build_object=True, engine_kind="pg")
+    return city_rows.on_postgres(tree, product="pg")
 
 
 @pytest.fixture(scope="module")
@@ -181,7 +184,7 @@ def _nodes(answer: dict) -> list[dict]:
     return sorted(answer["nodes"], key=lambda n: n["id"])
 
 
-ENGINES = ["postgres", "engine", "duck"]
+ENGINES = ["postgres", "unindexed", "engine", "duck"]
 ROLES = ["open", "narrowed"]
 _LIST = "trips(order_by: [{id: asc}]) { id }"
 

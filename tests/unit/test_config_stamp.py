@@ -76,6 +76,7 @@ _TENANT_KINDS = {
     config_stamp.BUILD,
     config_stamp.SETTINGS,
     config_stamp.REPLICA,
+    config_stamp.INDEXES,
     config_stamp.ACCESS,
 }
 

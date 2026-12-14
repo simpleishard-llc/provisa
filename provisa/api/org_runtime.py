@@ -44,7 +44,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, ClassVar
 
 from provisa.api import json_forms
 from provisa.api.errors import SourceBeingRebuilt
-from provisa.api.governed_model import GovernedModel, ModelPart, with_person
+from provisa.api.governed_model import SAVED_AT_ONCE, GovernedModel, ModelPart, with_person
 from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart, set_part
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.entitlements.lists import HeldEntitlements, HeldList, IdpLists
@@ -53,6 +53,7 @@ from provisa.core import identity_caches, model_epochs, request_deadline
 from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.env_classes import BINDING_COLUMN, SYNTHETIC
 from provisa.core.environments import PROD
+from provisa.core.source_indexes import SourceIndexes
 from provisa.executor.pool import SourcePool
 from provisa.federation.registered_tables_cache import RegisteredTablesCache
 from provisa.federation.replica_address import ReplicaRoutes, off_source
@@ -95,7 +96,7 @@ def runtime_key(org_id: str, env: str | None = None) -> str:
 
 #: What a request or a listing fills in from the model, which changes no plan.
 _DECIDES_NO_PLAN = frozenset(
-    {"grpc_descriptor", "json_form_change", "mcp_catalog_index", "source_rows"}
+    {"grpc_descriptor", "index_stamp", "json_form_change", "mcp_catalog_index", "source_rows"}
 )
 
 
@@ -352,6 +353,10 @@ class OrgRuntime:
     # REQ-2320: each natively nested column whose type at its source is no longer the one it was
     # registered with, as last found (api/column_drift.py). The build marks them.
     column_drift: "Drifts" = field(default_factory=dict)
+    # REQ-2404: which columns of the tables are indexed, as last read (core/source_indexes.py), and
+    # the ``indexes`` stamp the copies' part was read at.
+    source_indexes: SourceIndexes = field(default_factory=SourceIndexes)
+    index_stamp: int | None = None
 
     # What a request is governed by: one object of one build, replaced by one assignment
     # (:meth:`publish_model`). Each part is read and written under its own name below.
@@ -400,6 +405,7 @@ class OrgRuntime:
     source_approval_hooks = ModelPart[dict[str, bool]]()
     replica_stamp = ModelPart[int | None]()
     read_at = ModelPart[int | None]()
+    saved_at = ModelPart[dict[str, int]]()
     source_moves = ModelPart[dict[str, int]]()
     api_sources = ModelPart[dict[str, Any]]()
     api_endpoints = ModelPart[dict[tuple[str, str], Any]]()
@@ -550,6 +556,12 @@ class OrgRuntime:
         with self._saving:
             build.saved.clear()
             build.saved_people.clear()
+            for part in SAVED_AT_ONCE:
+                # What it reads from here on is as new as its own stamp, and as every save so far.
+                build.model.saved_at[part] = max(
+                    0 if build.model.read_at is None else build.model.read_at,
+                    self.served_model.saved_at.get(part, 0),
+                )
 
     def set_by_build(self, part: str, value: Any) -> None:
         """Set ``value``, a part of SAVED_AT_ONCE as the work building a model read it, on that
@@ -569,28 +581,74 @@ class OrgRuntime:
                 for person, lists in build.saved_people.items():
                     value = with_person(value, person, lists)
             setattr(self.served_model, part, value)
+        self._as_new_as(self.served_model, build.model)
         if self.served and build.rights_read:
             model_epochs.moved()
 
-    def save_part(self, part: str, value: Any) -> None:
-        """Put ``value``, a part of SAVED_AT_ONCE a save read again whole, in the model in force."""
-        with self._saving:
-            setattr(self.served_model, part, value)
-            for build in self._unpublished:
-                build.saved[part] = value
-                if part == "idp_entitlements":
-                    build.saved_people.clear()  # in ``value``
+    @staticmethod
+    def _as_new_as(model: GovernedModel, other: GovernedModel) -> None:
+        """``model`` now holds each part of SAVED_AT_ONCE as new as the newer of the two has it."""
+        for part, stamp in other.saved_at.items():
+            model.saved_at[part] = max(stamp, model.saved_at.get(part, 0))
 
-    def save_idp_lists(self, person: str, lists: IdpLists | None) -> None:
-        """Put the lists ``person``'s identity provider sends (None: none any more) in the model in
-        force, and no one else's: a build may have read another person's newer than it has them."""
+    def _newer_than(self, parts: Iterable[str], read_at: int, after: int | None) -> int | None:
+        """Called under ``_saving``: the ``build`` stamp one of ``parts`` is as new as, in the model
+        in force or as a build read it, when rows read at ``read_at`` may be older; None when they
+        are not. ``after``: the one a save was told of before it read these rows, which they are
+        then as new as whatever stamp they were read at."""
+        models = (self.served_model, *(build.model for build in self._unpublished))
+        newest = max(model.saved_at.get(part, 0) for model in models for part in parts)
+        return None if read_at >= newest or newest == after else newest
+
+    def save_part(self, part: str, value: Any) -> None:
+        """Put ``value``, a part of SAVED_AT_ONCE, in the model in force, whatever is there
+        (:class:`ModelPart`)."""
         with self._saving:
+            self._put_part(part, value)
+
+    def _put_part(self, part: str, value: Any) -> None:
+        setattr(self.served_model, part, value)
+        for build in self._unpublished:
+            build.saved[part] = value
+            if part == "idp_entitlements":
+                build.saved_people.clear()  # in ``value``
+
+    def save_read(
+        self, values: dict[str, Any], read_at: int, after: int | None = None
+    ) -> int | None:
+        """Put ``values``, parts of SAVED_AT_ONCE by name, in the model in force: a save read them
+        again whole, after the ``build`` stamp ``read_at``. When the model in force, or a build, has
+        one of them newer, nothing is put and that stamp is returned: the save reads them again
+        (``governed_model.save_parts``) and says so in ``after``."""
+        with self._saving:
+            newer = self._newer_than(values, read_at, after)
+            if newer is not None:
+                return newer
+            for part, value in values.items():
+                self._put_part(part, value)
+                self.served_model.saved_at[part] = read_at
+        if self.served:
+            model_epochs.moved()
+        return None
+
+    def save_idp_lists(
+        self, person: str, lists: IdpLists | None, read_at: int, after: int | None = None
+    ) -> int | None:
+        """Put the lists ``person``'s identity provider sends (None: none any more) in the model in
+        force, and no one else's: a build may have read another person's newer than it has them.
+        Read at ``read_at``, dropped and answered as :meth:`save_read` does."""
+        with self._saving:
+            newer = self._newer_than(("idp_entitlements",), read_at, after)
+            if newer is not None:
+                return newer
             served = self.served_model
             served.idp_entitlements = with_person(served.idp_entitlements, person, lists)
+            served.saved_at["idp_entitlements"] = read_at
             for build in self._unpublished:
                 build.saved_people[person] = lists
         if self.served:
             model_epochs.moved()
+        return None
 
     def publish_model(self) -> None:
         """Put the model this work builds in force: one assignment, with what saves put in force
@@ -604,6 +662,7 @@ class OrgRuntime:
                 setattr(model, part, value)
             for person, lists in build.saved_people.items():
                 model.idp_entitlements = with_person(model.idp_entitlements, person, lists)
+            self._as_new_as(model, self.served_model)
             in_force = self.served_model.replica_routes
             if build.routes_beside is not None:
                 read_at, routes = build.routes_beside

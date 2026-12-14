@@ -369,7 +369,7 @@ async def _record_idp_entitlements(  # REQ-2219
     if _recorded_idp_lists.get(key) != lists:
         async with db_pool.acquire() as conn:
             await store.mirror_idp(conn, identity.user_id, lists)
-        save_idp_lists(state, identity.user_id, lists)
+            await save_idp_lists(conn, state, identity.user_id)
         _recorded_idp_lists[key] = lists
         changed = True
     if await _attach_pending_entitlements(db_pool, identity, lists):
@@ -400,6 +400,7 @@ async def _attach_pending_entitlements(db_pool, identity: AuthIdentity, lists) -
     REQ-1261: only an address the identity's provider verified is matched. A grant waiting on an
     address stays waiting for a sign-in that proves it. Returns whether a grant attached."""
     from provisa.api.app import state
+    from provisa.api.governed_model import save_parts
     from provisa.core.org_membership import record_admin_action
     from provisa.core.request_context import current_env, current_org, require_current_org
     from provisa.entitlements import pending, store
@@ -420,7 +421,7 @@ async def _attach_pending_entitlements(db_pool, identity: AuthIdentity, lists) -
             outcomes = await pending.attach(conn, identity.user_id, email, lists)
         attached = any(outcome == pending.ATTACHED for _grant, outcome in outcomes)
         if attached:
-            state.held_entitlements = await store.load_held(conn)
+            await save_parts(conn, state, held_entitlements=store.load_held)
     # The pool resolves to the bound org's model store, so the entries are that org's.
     org_id = require_current_org()
     for grant, outcome in outcomes:
