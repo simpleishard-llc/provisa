@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hmac
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -110,29 +111,51 @@ def _supervisor_client() -> httpx.AsyncClient:
     )
 
 
-async def start(org_id: str, demo: str) -> int:
+@dataclass(frozen=True)
+class Started:
+    """A sandbox's own process, ready: its port, and how it and its demo's template's process came
+    up (sandbox_supervisor.Supervisor.start_record: ``waited_s``, ``start_s``, ``ready_at``)."""
+
+    port: int
+    start: dict[str, float]
+    template_start: dict[str, float]
+
+
+async def start(org_id: str, demo: str) -> Started:
     """Ask the supervisor for sandbox ``org_id``'s own process, started when it has none and
-    answered once it is ready; its port. ``demo``: the demo it is opened from, so the supervisor
+    answered once it is ready. ``demo``: the demo it is opened from, so the supervisor
     keeps that demo's template's process while the sandbox is open (REQ-2006, amended
     2026-12-08)."""
     async with _supervisor_client() as client:
         answer = await client.put(f"/children/{org_id}", params={"demo": demo})
     if answer.status_code != 200:
         raise _refusal(f"the sandbox supervisor, starting {org_id}'s process,", answer)
-    return int(answer.json()["port"])
+    body = answer.json()
+    return Started(int(body["port"]), body["start"], body["template_start"])
 
 
 async def queue_place(org_id: str) -> dict[str, int | None] | None:
     """``org_id``'s process's place in the supervisor's start queue (``position``,
     ``estimated_seconds``) while it waits to start; None when it is starting, ready, or not yet
     asked for (the supervisor holds no process for it). Starts nothing."""
+    return await _waits(org_id, "queued")
+
+
+async def template_turn(template_org: str) -> dict[str, int | None] | None:
+    """Demo template ``template_org``'s place among those waiting for their turn to be prepared
+    (sandbox_template_order.TemplateOrder.place); None when it does not wait for one."""
+    return await _waits(template_org, "turn")
+
+
+async def _waits(org_id: str, line: str) -> dict[str, int | None] | None:
+    """``org_id``'s place in the supervisor's ``line``, as its process is now."""
     async with _supervisor_client() as client:
         answer = await client.get(f"/children/{org_id}")
     if answer.status_code == 404 and answer.json().get("code") == "sandbox.no_process":
         return None
     if answer.status_code != 200:
         raise _refusal(f"the sandbox supervisor, asked for {org_id}'s process,", answer)
-    return answer.json()["queued"]
+    return answer.json()[line]
 
 
 async def stop(org_id: str) -> None:
@@ -196,22 +219,24 @@ def demo_body(demo: Any) -> dict[str, Any]:
 @router.post(OPEN_PATH)
 async def open_here(request: Request) -> dict[str, Any]:
     """Finish the open of the sandbox this process was started for: its DuckDB file was written and
-    closed by its template's process a moment ago. Its visitor's token, None for a named sandbox."""
-    from provisa.api.demo_sandbox import finish_in_own_process
+    closed by its template's process a moment ago. Its visitor's token, None for a named sandbox,
+    and its stages here with the seconds each took, for the open's one line in the log."""
+    from provisa.api.demo_sandbox import OpenTimes, finish_in_own_process
 
     if not supervised():
         raise ApiError(404, "sandbox.not_found", "Not found")
     _require_key(request)
     body = await request.json()
     require_own_process(body["org_id"])
-    token = await finish_in_own_process(
-        _demo_of(body),
-        body["org_id"],
-        body["person"],
-        body["kind"],
-        body["carried"],
-    )
-    return {"token": token}
+    with OpenTimes() as times:
+        token = await finish_in_own_process(
+            _demo_of(body),
+            body["org_id"],
+            body["person"],
+            body["kind"],
+            body["carried"],
+        )
+    return {"token": token, "stages": times.stages}
 
 
 @router.post(WARM_PATH)

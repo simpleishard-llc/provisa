@@ -56,6 +56,9 @@ DEMO_NAME = "worldcup"
 TEMPLATE = template_org_id(DEMO_NAME)
 SANDBOX = "sbx0123456789ab"
 PORT = 8123
+#: How the template's process and the sandbox's came up, as the supervisor says it.
+TEMPLATE_START = {"waited_s": 1.5, "start_s": 41.0, "ready_at": 1_790_000_000.0}
+SANDBOX_START = {"waited_s": 0.0, "start_s": 38.0, "ready_at": 1_790_000_050.0}
 KEY = "the-supervisors-key"
 
 
@@ -174,7 +177,7 @@ def tier(monkeypatch, tmp_path):
             events.append(("process started", org_id))
         else:
             events.append(("process asked for", org_id))
-        return PORT
+        return sandbox_process.Started(PORT, SANDBOX_START, TEMPLATE_START)
 
     async def _call(port, path, body):
         # The sandbox's own process serves it: its PROVISA_SANDBOX_ORG is the sandbox's.
@@ -366,6 +369,27 @@ async def test_the_visitors_token_reaches_the_visitor_through_the_templates_proc
         DEMO_NAME,
         {"Authorization": "Bearer pat-of-the-visitor"},
     )
+
+
+@pytest.mark.asyncio
+async def test_an_open_says_in_one_line_the_time_of_each_stage_in_every_process(tier, caplog):
+    """REQ-2006: how long a demo took to open is read from one line of the server's log: its
+    template's process, every stage in it, the sandbox's own process and every stage there."""
+    caplog.set_level("WARNING", logger="provisa.api.demo_sandbox")
+    await demo_sandbox.open_sandbox(DEMO_NAME, kind=demo_sandbox.VISITOR)
+    (line,) = [m for m in caplog.messages if f"{SANDBOX} of {DEMO_NAME} opened in " in m]
+    said = [
+        "its template's process ready ",
+        "(waited 1.5s to start, started in 41.0s)",
+        "its demo's readiness ",
+        "a place ",
+        "its own process ",
+        "(waited 0.0s to start, started in 38.0s)",
+        "its open, in its own process ",
+        "(the refreshes that built its views' history ",
+    ]
+    at = [line.find(part) for part in said]
+    assert -1 not in at and at == sorted(at), line
 
 
 @pytest.mark.asyncio

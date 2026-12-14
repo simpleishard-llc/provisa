@@ -37,10 +37,12 @@ import asyncio
 import concurrent.futures
 import contextlib
 import logging
+import contextvars
 from functools import partial
 import threading
 import time
 import shutil
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -110,6 +112,65 @@ def _open_ends() -> None:
     used()
 
 
+class OpenTimes:
+    """The seconds each stage of one open took, in this process, kept while the open is under way
+    (:func:`_stage`): said in one line when it ends (:func:`open_sandbox`)."""
+
+    def __init__(self) -> None:
+        self.began = time.monotonic()
+        #: Each outermost stage and its seconds, in the order they ended.
+        self.stages: list[tuple[str, float]] = []
+        #: What a stage's seconds went on, by the stage.
+        self.spent: dict[str, str] = {}
+        #: What the demo's readiness was waited on, in seconds.
+        self.waits: dict[str, float] = {}
+        #: How the template's process came up, as its supervisor says it (sandbox_process.Started).
+        self.template_start: dict[str, float] | None = None
+        self.depth = 0
+
+    def __enter__(self) -> OpenTimes:
+        self._token = _times.set(self)
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        _times.reset(self._token)
+
+    def own_process(self, started: Any) -> None:
+        """The supervisor has answered with the sandbox's own process (sandbox_process.Started)."""
+        self.template_start = started.template_start
+        self.spent[_OWN_PROCESS] = _came_up(started.start)
+
+    def line(self) -> str:
+        """``<total>s: <stage> <seconds>s (<on what>), ...``, led by how the template's process
+        came up, before the open reached it."""
+        total = time.monotonic() - self.began
+        parts = []
+        if (up := self.template_start) is not None:
+            before = time.time() - total - up["ready_at"]
+            parts.append(f"its template's process ready {before:.1f}s before ({_came_up(up)})")
+        spent = self.spent | ({_READINESS: _seconds(self.waits.items())} if self.waits else {})
+        for name, seconds in self.stages:
+            parts.append(f"{name} {seconds:.1f}s" + (f" ({spent[name]})" if name in spent else ""))
+        return f"{total:.1f}s: " + ", ".join(parts)
+
+
+def _seconds(parts: Iterable[tuple[str, float]]) -> str:
+    return ", ".join(f"{name} {seconds:.1f}s" for name, seconds in parts)
+
+
+def _came_up(start: dict[str, float]) -> str:
+    return f"waited {start['waited_s']:.1f}s to start, started in {start['start_s']:.1f}s"
+
+
+_times: contextvars.ContextVar[OpenTimes | None] = contextvars.ContextVar(
+    "demo_open_times", default=None
+)
+#: The stages :class:`OpenTimes` says more of than their seconds.
+_READINESS = "its demo's readiness"
+_OWN_PROCESS = "its own process"
+_FINISH = "its open, in its own process"
+
+
 @contextlib.asynccontextmanager
 async def _stage(org_id: str, demo: str, name: str):
     """One stage of opening sandbox ``org_id`` of ``demo``, named as it starts and timed as it ends.
@@ -117,12 +178,18 @@ async def _stage(org_id: str, demo: str, name: str):
     that stalls is named by its last stage started and not ended."""
     started = time.monotonic()
     log.warning("demo sandbox %s of %s: %s ...", org_id, demo, name)
+    times = _times.get()
+    if times is not None:
+        times.depth += 1
     try:
         yield
     finally:
-        log.warning(
-            "demo sandbox %s of %s: %s took %.1fs", org_id, demo, name, time.monotonic() - started
-        )
+        took = time.monotonic() - started
+        log.warning("demo sandbox %s of %s: %s took %.1fs", org_id, demo, name, took)
+        if times is not None:
+            times.depth -= 1
+            if times.depth == 0:
+                times.stages.append((name, round(took, 1)))
 
 
 @dataclass(frozen=True)
@@ -201,6 +268,22 @@ async def _template_ready(demo: PublishedDemo) -> None:
             f"{demo.title} is still being prepared; try again shortly",
             demo=demo.name,
         )
+
+
+async def _turn_place(demo: PublishedDemo) -> dict[str, int | None] | None:
+    """Where ``demo``'s template waits for its turn to be prepared, so its visitor is told it waits
+    and is not left to think it is starting (REQ-2006): among the tier's templates, which its
+    supervisor keeps in order when it runs one (sandbox_template_order), else this process. None
+    when it does not wait for a turn."""
+    from provisa.api.demo_templates import template_builds
+
+    if template_builds.state_of(demo.name) != "queued":
+        return None
+    if not supervised():
+        return template_builds.place(demo.name)
+    from provisa.api import sandbox_process
+
+    return await sandbox_process.template_turn(demo.template_org)
 
 
 async def _open_count(conn: Any) -> int:
@@ -289,27 +372,39 @@ async def _ready_demo(name: str, org_id: str) -> PublishedDemo:
         except ApiError as refused:
             if refused.code != "sandbox.demo_not_ready":
                 raise
-            waited = {"its stores": 0.0, "its template": 0.0}
+            waited = {"its stores": 0.0, "its template": 0.0, "its turn": 0.0}
             try:
                 while True:
                     demo = published_demo(name)
                     _refuse_failed_stores(demo)
                     _refuse_failed_template(demo)
-                    building = template_builds.state_of(name) in ("queued", "building")
-                    if demo.stores_ready and not building:
+                    template = template_builds.state_of(name)
+                    if demo.stores_ready and template not in ("queued", "building"):
                         break
                     if time.monotonic() >= deadline:
+                        if (place := await _turn_place(demo)) is not None:
+                            # The same refusal, with its place in line.
+                            refused.params.update(place)
                         raise
+                    if not demo.stores_ready:
+                        on = "its stores"
+                    else:
+                        on = "its turn" if template == "queued" else "its template"
+                    asked = time.monotonic()
                     await asyncio.sleep(_OPEN_POLL_S)
-                    waited["its template" if demo.stores_ready else "its stores"] += _OPEN_POLL_S
+                    waited[on] += time.monotonic() - asked
             finally:
                 log.warning(
-                    "demo sandbox %s of %s: waited %.0fs for its stores, %.0fs for its template",
+                    "demo sandbox %s of %s: waited %.0fs for its stores, %.0fs for its template, "
+                    "%.0fs for its turn",
                     org_id,
                     name,
-                    waited["its stores"],
-                    waited["its template"],
+                    *waited.values(),
                 )
+                times = _times.get()
+                if times is not None:
+                    for on, seconds in waited.items():
+                        times.waits[on] = times.waits.get(on, 0.0) + seconds
             if time.monotonic() >= deadline:
                 raise
 
@@ -319,8 +414,10 @@ async def demo_status(name: str, ticket: str | None = None) -> dict:
     its template's place in the tier's builds (demo_templates.TemplateBuilds.state_of) and the cap
     less the sandboxes open. Read only: it opens nothing, builds nothing, follows no newer version
     and marks no sandbox in use. An unknown or unpublished demo, and one that failed, is refused by
-    name. With the ``ticket`` an open under way was sent with, ``queued``: its sandbox's place in
-    the start queue while it waits for a start (:func:`_queue_place`)."""
+    name. ``queued``: where the visitor waits in line, None when they do not: the demo's template's
+    place while it waits for its turn to be prepared (:func:`_turn_place`), or, with the ``ticket``
+    an open under way was sent with, its sandbox's place in the start queue while it waits for a
+    start (:func:`_queue_place`)."""
     from provisa.api.admin.orgs_router import _admin_pool
     from provisa.api.demo_templates import refuse_not_prepared, template_builds
 
@@ -341,7 +438,7 @@ async def demo_status(name: str, ticket: str | None = None) -> dict:
         "ready": state == "ready",
         "state": state,
         "places_free": max(cap - open_now, 0),
-        "queued": await _queue_place(ticket),
+        "queued": await _turn_place(demo) or await _queue_place(ticket),
     }
 
 
@@ -408,18 +505,27 @@ async def open_sandbox(
     org_id = new_sandbox_org_id()
     if ticket is not None:
         _ticketed[ticket] = org_id
-    try:
-        with an_open():
-            return await _open(name, org_id, kind=kind, user_id=user_id)
-    finally:
-        if ticket is not None:
-            _ticketed.pop(ticket, None)
+    # One line for each open, whatever became of it, with the time of each of its stages.
+    with OpenTimes() as times:
+        ended = "not opened"
+        try:
+            with an_open():
+                opened = await _open(name, org_id, kind=kind, user_id=user_id)
+            ended = "opened"
+            return opened
+        except ApiError as refused:
+            ended = f"not opened ({refused.code})"
+            raise
+        finally:
+            log.warning("demo sandbox %s of %s %s in %s", org_id, name, ended, times.line())
+            if ticket is not None:
+                _ticketed.pop(ticket, None)
 
 
 async def _open(name: str, org_id: str, *, kind: str, user_id: str | None) -> OpenedSandbox:
     from provisa.api.admin.orgs_router import _admin_pool
 
-    async with _stage(org_id, name, "its demo's readiness"):
+    async with _stage(org_id, name, _READINESS):
         demo = await _ready_demo(name, org_id)
     admin = _admin_pool()
     person = user_id if user_id is not None else visitor_user_id(org_id)
@@ -458,7 +564,6 @@ async def _open(name: str, org_id: str, *, kind: str, user_id: str | None) -> Op
         log.exception("demo sandbox %s of %s could not be opened; removing it", org_id, demo.name)
         await reap(org_id)
         raise
-    log.info("demo sandbox %s of %s opened (%s)", org_id, demo.name, kind)
     return OpenedSandbox(org_id=org_id, demo=demo.name, user_id=person, token=token)
 
 
@@ -484,11 +589,11 @@ async def _build_in_its_process(
     sandbox_process.require_own_process(demo.template_org)
     built = await _prepare(demo, org_id, person, environments_rows=True)
     try:
-        async with _stage(org_id, demo.name, "its own process"):
-            port = await sandbox_process.start(org_id, demo.name)
-        async with _stage(org_id, demo.name, "its open, in its own process"):
+        async with _stage(org_id, demo.name, _OWN_PROCESS):
+            started = await sandbox_process.start(org_id, demo.name)
+        async with _stage(org_id, demo.name, _FINISH):
             answer = await sandbox_process.call(
-                port,
+                started.port,
                 sandbox_process.OPEN_PATH,
                 {
                     "org_id": org_id,
@@ -498,6 +603,9 @@ async def _build_in_its_process(
                     "carried": [build["mv_id"] for build in built],
                 },
             )
+        if (times := _times.get()) is not None:
+            times.own_process(started)
+            times.spent[_FINISH] = _seconds(answer["stages"])
     except BaseException:
         # Its process goes before its folder and file do (the open's reap).
         await sandbox_process.stop(org_id)
@@ -713,9 +821,9 @@ async def warm(app: Any, opened: OpenedSandbox, headers: dict[str, str]) -> None
     if not supervised():
         demo_warmup.warm_tour(app, opened.org_id, opened.demo, headers)
         return
-    port = await sandbox_process.start(opened.org_id, opened.demo)
+    started = await sandbox_process.start(opened.org_id, opened.demo)
     await sandbox_process.call(
-        port,
+        started.port,
         sandbox_process.WARM_PATH,
         {"org_id": opened.org_id, "demo": opened.demo, "headers": headers},
     )

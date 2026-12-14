@@ -1256,6 +1256,16 @@ class TemplateBuilds:
         with self._lock:
             return any(demo.name == name for demo, _build in self._waiting)
 
+    def place(self, name: str) -> dict[str, int | None] | None:
+        """Where demo ``name``'s template waits to be taken (``position``, 1 is next), with no
+        estimate of how long: this queue keeps no history of its builds; None when it does not
+        wait."""
+        with self._lock:
+            names = [demo.name for demo, _build in self._waiting]
+            if name not in names:
+                return None
+            return {"position": 1 + names.index(name), "estimated_seconds": None}
+
     def prefer(self, name: str) -> bool:
         """A visitor asks for demo ``name``: it goes ahead of every demo not asked for, behind
         the default demo and the ones asked for before it -- when it is still waiting, or when it

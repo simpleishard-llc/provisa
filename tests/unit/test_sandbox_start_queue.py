@@ -374,5 +374,45 @@ async def test_the_http_surface_says_a_childs_place_and_starts_nothing(tmp_path)
             await asyncio.gather(first, second)
             done = (await client.get(f"/children/{S2}")).json()
             assert (done["ready"], done["queued"]) == (True, None)
+            # How it came up goes with its port: what a sandbox's open says of its own process.
+            asked = (await client.put(f"/children/{S2}")).json()
+            assert asked["port"] == done["port"] and "template_start" not in asked
+            assert asked["start"]["waited_s"] >= 0.5  # behind the first, which took a second
+            assert asked["start"]["start_s"] >= 0.2 and asked["start"]["ready_at"] > 0
     finally:
         await supervisor.stop_all()
+
+
+async def test_the_http_surface_says_a_templates_place_among_those_waiting_for_their_turn(
+    tmp_path,
+):
+    """REQ-2006: a template's process that is up but waits for its turn to be prepared says its
+    place (``turn``), which its visitor is told; a sandbox's has no such line."""
+    from types import SimpleNamespace
+
+    place = {"position": 2, "estimated_seconds": 60}
+
+    class _Order:
+        def place(self, name: str) -> dict | None:
+            return place if f"sbxtpl{name}" == T1 else None
+
+        def prefer(self, name: str) -> None:
+            pass
+
+        async def run(self) -> None:
+            await asyncio.sleep(3600)
+
+    async def tier():
+        return _Order(), SimpleNamespace(run=_Order().run)
+
+    supervisor = _supervisor(
+        tmp_path, _Recorder(), starts_at_once=2, delays={T1: "0", T2: "0", S1: "0"}
+    )
+    app = sandbox_supervisor.build_app(supervisor, tier)  # type: ignore[arg-type]
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://sup") as client:
+            for org in (T1, T2, S1):
+                assert (await client.put(f"/children/{org}")).status_code == 200
+            turns = [(await client.get(f"/children/{org}")).json()["turn"] for org in (T1, T2, S1)]
+            assert turns == [place, None, None]

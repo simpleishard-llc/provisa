@@ -115,7 +115,6 @@ import asyncio
 import collections
 import contextlib
 import logging
-import math
 import os
 import secrets
 import shutil
@@ -136,7 +135,12 @@ from datetime import UTC, date, datetime, timedelta
 
 from provisa.core.org_ids import TEMPLATE_PREFIX, is_org_id, is_sandbox_tier_org, is_template_org
 from provisa.core.sandbox_pg_budget import BUDGET_ENV, CHILD_POOL_ENV, child_pool
-from provisa.sandbox_template_order import TemplateOrder
+from provisa.sandbox_template_order import (
+    LINE_HISTORY,
+    TemplateOrder,
+    average_of,
+    place_in_line,
+)
 
 log = logging.getLogger(__name__)
 
@@ -176,12 +180,6 @@ PGWIRE_RANGE_ENV = "PROVISA_SANDBOX_PGWIRE_PORTS"
 #: :data:`STARTS_CPUS`.
 STARTS_ENV = "PROVISA_SANDBOX_STARTS_AT_ONCE"
 STARTS_CPUS = "cpus"
-
-#: The recent starts (a child's process start to its ``/live`` answering) a queued child's wait is
-#: estimated from (:meth:`Supervisor.queue_place`), and the fewest that make an estimate: fewer,
-#: and a waiting visitor is told their place in line alone.
-START_HISTORY = 20
-START_HISTORY_MIN = 3
 
 #: The glibc malloc arenas a child may keep (``MALLOC_ARENA_MAX``): see :meth:`Supervisor._spawn`.
 CHILD_MALLOC_ARENAS = 2
@@ -232,6 +230,11 @@ class Child:
     #: How long its last start took, from its process's start to its ``/live`` answering, in
     #: seconds; None until a start of it has been ready.
     start_s: float | None = None
+    #: When it was queued to start (monotonic seconds), how long its last start waited in the start
+    #: queue, in seconds, and when it last became ready (wall-clock seconds).
+    queued_at: float = 0.0
+    waited_s: float | None = None
+    ready_at: float | None = None
     #: Whether it holds one of the starts at once (:meth:`Supervisor._start_queued`).
     starting: bool = False
     #: Each start of its process: a start's readiness watch releases its own start only.
@@ -305,8 +308,9 @@ class Supervisor:
         self._queue: dict[str, Child] = {}
         self._starting: set[str] = set()
         self._queued = 0
-        #: The last :data:`START_HISTORY` starts' durations, start to ready, in seconds.
-        self._start_times: collections.deque[float] = collections.deque(maxlen=START_HISTORY)
+        #: The last :data:`LINE_HISTORY` starts' durations (a child's process start to its
+        #: ``/live`` answering), in seconds: a queued child's wait is estimated from them.
+        self._start_times: collections.deque[float] = collections.deque(maxlen=LINE_HISTORY)
         self._lock = asyncio.Lock()
         self._clock = clock
         #: When this supervisor started, the tier's start: wall-clock seconds.
@@ -349,11 +353,9 @@ class Supervisor:
         return set(self._starting)
 
     def average_start_s(self) -> float | None:
-        """The mean of the recent starts' durations, start to ready; None while fewer than
-        :data:`START_HISTORY_MIN` have been seen."""
-        if len(self._start_times) < START_HISTORY_MIN:
-            return None
-        return sum(self._start_times) / len(self._start_times)
+        """The mean of the recent starts' durations, start to ready; None while there are too few
+        (sandbox_template_order.LINE_HISTORY_MIN)."""
+        return average_of(self._start_times)
 
     def queue_place(self, org: str) -> dict[str, int | None] | None:
         """``org``'s place in the start queue while its child waits to start, else None: its
@@ -366,11 +368,7 @@ class Supervisor:
             return None
         rank = _start_rank(child)
         position = 1 + sum(1 for c in self._queue.values() if _start_rank(c) < rank)
-        average = self.average_start_s()
-        estimate = (
-            None if average is None else round(math.ceil(position / self._starts_at_once) * average)
-        )
-        return {"position": position, "estimated_seconds": estimate}
+        return place_in_line(position, self._starts_at_once, self._start_times)
 
     def child_state(self, org: str) -> dict | None:
         """``org``'s child -- its port, pid, readiness and place in the start queue -- or None
@@ -384,6 +382,18 @@ class Supervisor:
             "pid": child.pid,
             "ready": child.ready.is_set(),
             "queued": self.queue_place(org),
+        }
+
+    def start_record(self, org: str) -> dict[str, float | None] | None:
+        """How ``org``'s running process came up: how long it waited in the start queue, how long
+        its start took, and when it was ready (wall-clock seconds); None when it has none."""
+        child = self._children.get(org)
+        if child is None:
+            return None
+        return {
+            "waited_s": child.waited_s,
+            "start_s": child.start_s,
+            "ready_at": child.ready_at,
         }
 
     async def ensure(self, org: str, *, background: bool = False, demo: str | None = None) -> Child:
@@ -431,6 +441,7 @@ class Supervisor:
         """Queue ``child`` to start. Caller holds the lock."""
         self._queued += 1
         child.queued = self._queued
+        child.queued_at = time.monotonic()
         child.started_at = None
         self._queue[child.org] = child
 
@@ -650,6 +661,7 @@ class Supervisor:
         child.ready.clear()
         child.generation += 1
         child.started_at = time.monotonic()
+        child.waited_s = child.started_at - child.queued_at
         child.process = await asyncio.create_subprocess_exec(
             *self._command(child.org, child.port), env=env
         )
@@ -680,6 +692,13 @@ class Supervisor:
                     if generation == child.generation and child.started_at is not None:
                         child.start_s = time.monotonic() - child.started_at
                         self._start_times.append(child.start_s)
+                        child.ready_at = self._clock()
+                        log.warning(
+                            "sandbox process for %s ready: waited %.1fs to start, started in %.1fs",
+                            child.org,
+                            child.waited_s,
+                            child.start_s,
+                        )
                     child.ready.set()
                     child.failures = 0
                     return
@@ -1092,23 +1111,35 @@ def build_app(supervisor: Supervisor, tier: Tier | None = None) -> Starlette:
 
     async def ensure(request: Request) -> Response:
         org = request.path_params["org"]
+        demo = request.query_params.get("demo")
         order = made.get("order")
         if order is not None and is_template_org(org):
             # A visitor's request reaches the demo's template: it is prepared next among those
             # waiting (its process, started now, waits for its turn).
             order.prefer(org[len(TEMPLATE_PREFIX) :])
         try:
-            child = await supervisor.ensure(org, demo=request.query_params.get("demo"))
+            child = await supervisor.ensure(org, demo=demo)
             supervisor.note_use(org)
         except SupervisorError as exc:
             return JSONResponse(
                 {"detail": str(exc), "code": exc.code, "params": {"org": org}},
                 status_code=exc.status,
             )
-        return JSONResponse({"org": org, "port": child.port, "pid": child.pid})
+        answer = {
+            "org": org,
+            "port": child.port,
+            "pid": child.pid,
+            "start": supervisor.start_record(org),
+        }
+        if demo is not None:
+            # REQ-2006: a sandbox's open logs how its demo's template's process came up too.
+            answer["template_start"] = supervisor.start_record(f"{TEMPLATE_PREFIX}{demo}")
+        return JSONResponse(answer)
 
     async def child(request: Request) -> Response:
-        """An org's child as it is now, its place in the start queue among it; starts nothing."""
+        """An org's child as it is now, its place in the start queue among it and, a demo's
+        template waiting for its turn to be prepared, its place in that line (``turn``); starts
+        nothing."""
         org = request.path_params["org"]
         state = supervisor.child_state(org)
         if state is None:
@@ -1120,7 +1151,11 @@ def build_app(supervisor: Supervisor, tier: Tier | None = None) -> Starlette:
                 },
                 status_code=404,
             )
-        return JSONResponse(state)
+        order = made.get("order")
+        turn = None
+        if order is not None and is_template_org(org):
+            turn = order.place(org[len(TEMPLATE_PREFIX) :])
+        return JSONResponse({**state, "turn": turn})
 
     async def discard(request: Request) -> Response:
         org = request.path_params["org"]
