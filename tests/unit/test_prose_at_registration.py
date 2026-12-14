@@ -178,6 +178,7 @@ def test_a_type_that_declares_fewer_than_200_characters_is_not_ticked():
     for column in (
         _text("notes", "varchar(199)"),
         _text("notes", "text", native_type="varchar(40)"),
+        _text("notes", "varchar", length=40),  # its source lists the type's name alone
     ):
         assert judge_column(column, NOTES, catalogue()).reason == SHORT_TYPE
     for column in (_text("notes", "varchar(200)"), _text("notes", native_type="varchar(200)")):
