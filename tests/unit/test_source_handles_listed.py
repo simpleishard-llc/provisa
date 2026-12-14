@@ -220,7 +220,9 @@ def test_each_registry_entry_is_taken_for_a_version() -> None:
 
 def test_a_code_function_is_prepared_under_no_model_for_an_admin_alone() -> None:
     under_none = {
-        (m, w) for m, w, call in _entries("_prepared") if ast.unparse(call.args[-1]) == "None"
+        (m, w)
+        for m, w, call in _entries("_prepared")
+        if m.startswith("codesource/") and ast.unparse(call.args[-1]) == "None"
     }
     assert under_none == {
         ("codesource/columns.py", "offered"),

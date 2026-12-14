@@ -178,6 +178,7 @@ def model_builds(monkeypatch, rebuild_recorder):
                     },
                     read={k: stamps[k] for k in (config_stamp.MODEL, config_stamp.BUILD)},
                 )
+        runtime.publish_model()  # what is set from here on is the model in force's
         runtime.model_stamp = stamps[config_stamp.MODEL]
         runtime.build_stamp = stamps[config_stamp.BUILD]
         after = build_after_answer.Pass(
