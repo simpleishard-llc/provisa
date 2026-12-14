@@ -161,6 +161,12 @@ describe("saving a source sends its Cache TTL with the source", () => {
           JSON.stringify({ cache_ttl_required: mail, sentinel_path: !mail, tables_land: mail }),
         );
       }
+      // The registrations a GraphQL source's form is filled from before it can be saved.
+      if (asked.includes("/admin/sources/graphql-remote")) {
+        return new Response(
+          JSON.stringify([{ source_id: "spacex", namespace: "sx", cache_ttl: 300, auth: null }]),
+        );
+      }
       return new Response(JSON.stringify({ configured: true, organisation_mailboxes: true }));
     });
   });
