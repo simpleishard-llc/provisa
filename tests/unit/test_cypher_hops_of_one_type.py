@@ -19,13 +19,13 @@ from __future__ import annotations
 
 from collections import Counter
 
-import duckdb
 import pytest
 import sqlglot
 
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_gen import SchemaInput
+from provisa.core import engine_memory
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.assembler import assemble_rows
 from provisa.gql.graph_rewriter import apply_graph_rewrites
@@ -127,7 +127,7 @@ def _label_map(columns: tuple[str, ...]) -> CypherLabelMap:
 
 @pytest.fixture(scope="module")
 def con():
-    con = duckdb.connect()
+    con = engine_memory.connect()
     con.execute("ATTACH ':memory:' AS pg")
     con.execute("CREATE SCHEMA pg.public")
     for table_id, (name, cols) in COLUMNS.items():
