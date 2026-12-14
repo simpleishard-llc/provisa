@@ -35,6 +35,7 @@ from sqlglot import exp
 from fastapi import HTTPException
 
 from provisa.api.errors import ApiError
+from provisa.api.org_runtime import refuse_moved
 from provisa.core.host_code import refuse_host_code
 from provisa.executor.declared_rows import Answer, returned_table_types, written_rows
 from provisa.grpc_remote.executor import open_channel
@@ -907,6 +908,8 @@ async def dispatch_function(  # REQ-885, REQ-886
         correlation_id=corr,
         sink=trace_sink or getattr(state, "udf_trace_sink", None),
     ) as trace:
+        if fn.get("source_id"):  # a command of no source names none
+            refuse_moved(state, [fn["source_id"]])  # REQ-1914
         answer = await executor(fn, args, state, payload, session)
         rows = _answered_rows(fn, answer, state, role_id)
         _fill_trace_output(trace, rows)

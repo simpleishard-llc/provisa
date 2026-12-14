@@ -141,6 +141,7 @@
       "unknown_command": "不明なコマンド「{{name}}」です",
       "write_not_admitted": "ロール '{{role}}' はこの書き込みを実行できません。書き込みには、書き込み権限、書き込む各列への書き込みアクセス、およびロールの行フィルターが許可する行が必要です。",
       "write_not_supported": "'{{table}}' は {{operation}} を受け付けません: そのソースでは実行できません",
+      "source_being_rebuilt": "ソース '{{source}}' が変更され、モデルを再構築しています: しばらくしてからもう一度お試しください",
       "source_unbound": "ソース '{{source}}' は環境 '{{env}}' に接続がありません: バインドするか、親から再コピーしてください",
       "system_catalog_unavailable": "エンジンのカタログ '{{catalog}}' を登録中です。しばらくしてからもう一度お試しください。",
       "domain_not_accessible": "ロール「{{role_id}}」はドメイン「{{domain}}」にアクセスできません",
@@ -503,7 +504,6 @@
       "registry_field_required": "ソース '{{source}}': スキーマレジストリ認証 '{{method}}' には {{field}} が必要です",
       "registry_path_not_absolute": "ソース '{{source}}': {{field}} は絶対パスである必要があります（指定値: '{{path}}'）",
       "column_scope_invalid": "列「{{column}}」のスコープは「{{scope}}」です。列のスコープは {{scopes}} のいずれかです",
-      "declared_size_missing": "列 '{{column}}': サイズを宣言するには、精度とスケールを持つ数値型が必要です",
       "column_alias_taken": "テーブル '{{table}}' の列 {{columns}} はすべて別名 '{{alias}}' を持っています。列の別名はテーブル内で一意です",
       "column_field_name_taken": "テーブル '{{table}}' の列 {{columns}} はすべて GraphQL フィールド '{{field}}' になります。いずれかに固有の別名を付けてください",
       "microsoft_365_invalid": "Microsoft 365 ソース {{source}}: {{error}}",
@@ -596,7 +596,8 @@
       "numeric_size_invalid": "列 {{table}}.{{column}} は「{{declared}}」と宣言されていますが、これは数値列に指定できるサイズではありません。精度は 1～76、位取りは 0 から精度までです。",
       "role_request_approved": "ロール {{role}} を {{user}} に承認しました",
       "column_request_approved": "{{domain}} で {{roles}} に読み取りを付与しました",
-      "relationship_same_entity_unpaired": "リレーションシップ '{{relationship}}' は同一エンティティとして指定できません: 列は順番に対応付けられますが、{{source}} の {{source_columns}} と {{target}} の {{target_columns}} は列数が異なります"
+      "relationship_same_entity_unpaired": "リレーションシップ '{{relationship}}' は同一エンティティとして指定できません: 列は順番に対応付けられますが、{{source}} の {{source_columns}} と {{target}} の {{target_columns}} は列数が異なります",
+      "declared_size_missing": "列 '{{column}}': サイズを宣言するには、精度とスケールを持つ数値型が必要です"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",
