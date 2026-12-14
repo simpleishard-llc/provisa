@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Kenneth Stott
+// Canary: b2835293-4c5f-404a-ad35-edf403a1f6d5
 //
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
@@ -12,27 +13,19 @@
 // The two CLI bridges (scripts/redshift_e2e.py, scripts/synapse_e2e.py) are stood in for by a
 // script of this test's own: no cloud is reached.
 
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Run } from "../../e2e/paid-clusters";
 
-const stub = vi.hoisted(() => ({ script: "", ran: [] as string[][] }));
-
-vi.mock("node:child_process", async (original) => {
-  const actual = await original<typeof import("node:child_process")>();
-  return {
-    ...actual,
-    execFileSync: (
-      _python: string,
-      args: string[],
-      options: import("node:child_process").ExecFileSyncOptions,
-    ) => {
-      stub.ran.push(args);
-      return actual.execFileSync(process.execPath, ["-e", stub.script], options);
-    },
-  };
-});
+// Handed to every call below: the real scripts make paid clusters wherever credentials are held.
+const stub = { script: "", ran: [] as string[][] };
+const run: Run = (_python, args, options) => {
+  stub.ran.push(args);
+  return execFileSync(process.execPath, ["-e", stub.script], options);
+};
 
 const CASES = [
   {
@@ -57,7 +50,7 @@ const CASES = [
   },
 ] as const;
 
-describe.each(CASES)("provision$name", ({ name, script, stateVar, state, standing }) => {
+describe.each(CASES)("the $name bridge", ({ name, script, stateVar, state, standing }) => {
   let dir: string;
   let stateFile: string;
   let provision: (cmd: "up" | "down") => unknown;
@@ -69,7 +62,8 @@ describe.each(CASES)("provision$name", ({ name, script, stateVar, state, standin
     stub.ran.length = 0;
     vi.resetModules();
     const module = await import("../../e2e/paid-clusters");
-    provision = name === "Redshift" ? module.provisionRedshift : module.provisionSynapse;
+    const real = name === "Redshift" ? module.provisionRedshift : module.provisionSynapse;
+    provision = (cmd) => real(cmd, run);
   });
 
   afterEach(() => {
