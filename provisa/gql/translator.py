@@ -1444,6 +1444,32 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             result = exp.Union(this=result, expression=branch, distinct=distinct)
         return result
 
+    def _construct_branches(self) -> None:
+        """REQ-2165 (#416): the branches a CONSTRUCT's pattern is read by, one per further
+        relationship of a hop's type. A branch whose relationship goes through no junction leaves
+        out the one the hop's first relationship joins, whose rows are not its edges."""
+        read = {id(steps) for _, _, steps, _ in self._extra_path_branches}
+        branches = [b for b in self._branch_rel_steps if id(b[0]) in read]
+        if len({hop for _, hop, _ in branches}) > 1:
+            raise CypherTranslateError(
+                "A CONSTRUCT whose pattern follows more than one hop of a type that several "
+                "relationships have is not supported; write one CONSTRUCT per hop"
+            )
+        junction_of_first = {
+            id(steps): self._rel_step_endpoints[hop][6][0]
+            for steps, hop, edge in branches
+            if edge[6] is None and self._rel_step_endpoints[hop][6] is not None
+        }
+        self._extra_path_branches = [
+            (
+                source,
+                [j for j in joins if j["table"].alias_or_name != junction_of_first.get(id(steps))],
+                steps,
+                types,
+            )
+            for source, joins, steps, types in self._extra_path_branches
+        ]
+
     def _construct_union(
         self,
         from_clause: "exp.Expression | None",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -1451,16 +1477,18 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         where_expr: "exp.Expression | None",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         selects: list[list["exp.Expr"]],
     ) -> "exp.Select | exp.Union":
-        """REQ-2135: a CONSTRUCT's triples, one select per template triple, put together with
+        """REQ-2135: a CONSTRUCT's triples, one select per template triple and per branch of the
+        pattern (a hop several relationships serve is read once by each), put together with
         UNION ALL: the graph is a set, and its writer keeps each triple once."""
         result: exp.Select | exp.Union | None = None
         for select_exprs in selects:
-            query = self._build_main_query(
+            query: exp.Select | exp.Union = self._build_main_query(
                 from_clause.copy() if from_clause is not None else None,
                 [{**j, "table": j["table"].copy(), "on": j["on"].copy()} for j in joins],
                 where_expr.copy() if where_expr is not None else None,
                 select_exprs,
             )
+            query = self._apply_extra_branches(query, select_exprs, where_expr, joins)
             result = (
                 query
                 if result is None
@@ -1591,10 +1619,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         )
 
         if self._ast.construct is not None:
-            if self._extra_path_branches:
-                raise CypherTranslateError("A CONSTRUCT's pattern has no several-path branch")
             if not all(is_all for _, is_all in self._ast.union_parts):
                 raise CypherTranslateError("A CONSTRUCT's parts are put together with UNION ALL")
+            self._construct_branches()
             result: exp.Select | exp.Union = self._construct_union(
                 from_clause, joins, where_expr, selects
             )

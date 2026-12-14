@@ -36,15 +36,29 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Generic, TypeVar, overload
 
 from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart
+from provisa.federation.replica_address import ReplicaRoutes
 
 if TYPE_CHECKING:
     from provisa.api.org_runtime import OrgRuntime
     from provisa.compiler.names_table import NamesTable
     from provisa.compiler.sql_gen import CompilationContext
+    from provisa.entitlements.lists import HeldEntitlements, HeldList, IdpLists
 
 
 #: One number per model made in this process, whichever org's.
 _SERIALS = itertools.count(1)
+
+#: The parts a save on this worker also sets on the model in force, at once, as it writes what they
+#: hold: one put there after a build read them stands over what it read (``OrgRuntime.save_part``).
+SAVED_AT_ONCE = frozenset(
+    {
+        "user_attributes",
+        "held_entitlements",
+        "role_owner_rows",
+        "idp_entitlements",
+        "data_product_refs",
+    }
+)
 
 
 @dataclass(eq=False)
@@ -141,6 +155,43 @@ class GovernedModel:
     approval_hook_config: Any = None
     table_approval_hooks: dict[int, bool] = field(default_factory=dict)
     source_approval_hooks: dict[str, bool] = field(default_factory=dict)
+    # REQ-1912: the tables served from a replica on the bound engine, by the name a lowered
+    # statement gives them. A table's reads leave its synthetic copy for its source (REQ-1939) with
+    # the masks of the same change. Empty until the first rebuild: no table is registered yet, so
+    # none is served from a replica.
+    replica_routes: ReplicaRoutes = field(default_factory=ReplicaRoutes)
+    # REQ-826: the state store's ``replica`` stamp ``replica_routes`` was published at (read
+    # before the registry was). The stamp moves when a busy table is promoted or demoted and
+    # when a promoted table's first replica completes; the watcher then republishes the routes
+    # (``replica_routes.generation`` moves only when they differ).
+    replica_stamp: int | None = None
+    # REQ-1914: the ``build`` stamp this model was read at, taken before its rows were. None until
+    # the first build, and for a model copied from another environment's.
+    read_at: int | None = None
+    # REQ-1491, REQ-1942: the ids of this environment's sources that have no connection (binding
+    # ``unbound``). A statement naming one is refused before it is routed: the engine is shared by
+    # the org's environments and still holds the attach prod made of the same source, so "no pool"
+    # alone does not keep the read from prod's data. Always empty for prod.
+    unbound_sources: frozenset[str] = frozenset()
+    # REQ-1529: source_id → the environment whose binding supplied that source's connection values:
+    # this environment, for each source it bound itself. Empty for prod: prod branches from
+    # nothing, so every binding it has is its own. Read by the write path.
+    source_binding_env: dict[str, str] = field(default_factory=dict)
+    # REQ-1382: user id -> the attributes the org records for that member.
+    user_attributes: dict[str, dict[str, str]] = field(default_factory=dict)
+    # REQ-2219: user id -> the entitlement lists Provisa holds for that member.
+    held_entitlements: dict[str, "HeldEntitlements"] = field(default_factory=dict)
+    # REQ-2219 (amended 2026-11-23): role id -> the rows an Owner or Steward field wrote on the
+    # role, which every person acting as it holds as well.
+    role_owner_rows: dict[str, tuple["HeldList", ...]] = field(default_factory=dict)
+    # REQ-2219: user id -> the lists their identity provider last sent, per role and kind.
+    idp_entitlements: dict[str, dict[str, dict[str, tuple[str, ...]]]] = field(default_factory=dict)
+    # REQ-2219: the data products (id, domain id) a list can name.
+    data_product_refs: tuple[tuple[str, str], ...] = ()
+    # REQ-2219, OWNER KINDS: (name, domain ids) of every glossary term and the id of every
+    # judgment basis, which a term_owner or judgment_basis_owner list can name.
+    glossary_term_refs: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    judgment_basis_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         # Names this model in the key of everything kept that was decided under it
@@ -171,6 +222,23 @@ def model_in_force(state: Any) -> Any:
     return state._active_runtime().model if hasattr(type(state), "_active_runtime") else state
 
 
+def save_idp_lists(state: Any, person: str, lists: "IdpLists | None") -> None:
+    """Put in force the lists ``person``'s identity provider sends (None: none any more), and no
+    one else's. A state that routes nothing (one made for one org) holds them itself."""
+    if hasattr(type(state), "_active_runtime"):
+        state._active_runtime().save_idp_lists(person, lists)
+    else:
+        state.idp_entitlements = with_person(state.idp_entitlements, person, lists)
+
+
+def with_person(
+    held: "dict[str, IdpLists]", person: str, lists: "IdpLists | None"
+) -> "dict[str, IdpLists]":
+    """``held`` with ``person``'s lists replaced, or ended (None)."""
+    others = {p: kept for p, kept in held.items() if p != person}
+    return others if lists is None else {**others, person: lists}
+
+
 @contextmanager
 def governed_on(state: Any, surface: RoleSurface, role_id: str) -> Iterator[None]:
     """Do this work on the model ``surface`` was built for: every part read from ``state`` in it
@@ -195,7 +263,8 @@ _T = TypeVar("_T")
 class ModelPart(Generic[_T]):
     """One part of a runtime's governed model, read and written on the runtime under its name: of
     the model in force, or, for the work building one, of the model it builds
-    (``OrgRuntime.model``)."""
+    (``OrgRuntime.model``). A part of SAVED_AT_ONCE set by any other work is a save: it goes to the
+    model in force, whichever that work reads."""
 
     def __set_name__(self, owner: type, name: str) -> None:
         self._name = name
@@ -212,4 +281,8 @@ class ModelPart(Generic[_T]):
         return getattr(runtime.model, self._name)
 
     def __set__(self, runtime: "OrgRuntime", value: _T) -> None:
-        setattr(runtime.model, self._name, value)
+        if self._name in SAVED_AT_ONCE:
+            put = runtime.set_by_build if runtime.builds_here else runtime.save_part
+            put(self._name, value)
+        else:
+            setattr(runtime.model, self._name, value)

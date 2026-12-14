@@ -926,6 +926,22 @@ running_sinks = Table(
     Column("last_seen", DateTime(timezone=True), nullable=False),
 )
 
+# REQ-1900: the PLATFORM STATE STORE's open MCP sessions (provisa/core/platform_state/mcp_sessions.py).
+# A client's requests reach any worker of any node, so what a session holds is here and not in the
+# worker that opened it. Per deployment; never an org's model.
+mcp_sessions = Table(
+    "mcp_sessions",
+    metadata,
+    Column("session_id", Text, primary_key=True),
+    # Who opened it: only that principal's requests are served in it. NULL for a local client,
+    # which presents no credential.
+    Column("user_id", Text, nullable=True),
+    Column("tool_groups", JSON, nullable=False),  # REQ-2246: the groups the session added
+    Column("log_level", Text, nullable=True),  # NULL until the client sets one
+    Column("license_noticed", Boolean, nullable=False),  # REQ-1137: sent once in a session
+    Column("last_used", DateTime(timezone=True), nullable=False, index=True),
+)
+
 # The PLATFORM STATE STORE's record of each coordinator's system catalogs
 # (provisa/core/platform_state/catalogs.py): the hash of the spec a catalog was last created
 # from, by coordinator address and catalog name. Trino cannot read a catalog's properties back,
@@ -1128,6 +1144,7 @@ REGISTRY_TABLES = [
     cluster_nodes,
     engine_system_catalogs,
     running_sinks,
+    mcp_sessions,
 ]
 
 

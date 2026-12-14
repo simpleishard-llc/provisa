@@ -231,6 +231,7 @@ def _lateral_join(
     array_types: dict[int, dict[str, str]] | None = None,
     postgraphile_tables: frozenset[int] = frozenset(),
     where_values: dict[int, dict[str, WhereValues]] | None = None,
+    virtual_columns: dict[int, dict[str, str]] | None = None,
 ) -> exp.Join:
     """The lateral join reading a relationship field's rows, ordered only where its order_by
     chooses them (a limit, an offset, a distinct_on): the statement's ORDER BY is what the joined
@@ -241,7 +242,7 @@ def _lateral_join(
     ``column_types`` types the where's comparison values (``sql_where._compile_where``), and
     ``array_types`` its typed array columns' (REQ-2398), ``postgraphile_tables`` the tables whose
     filter combines by PostGraphile's names (REQ-2398), ``where_values`` its enum columns' values
-    (REQ-221).
+    (REQ-221), ``virtual_columns`` what each table's ``_name_`` and ``_domain_`` hold.
     ``hop`` is a junction-backed relationship's two hops (REQ-1586): the target's rows are those
     its junction rows correlated with the source name, read with the junction beside them, so
     every column of the target is read under the join's alias."""
@@ -288,7 +289,7 @@ def _lateral_join(
             args["where"],
             collector,
             join_alias if related else qualifier,
-            None,
+            virtual_columns.get(_tid) if virtual_columns is not None else None,
             _tid,
             exposed_to_physical,
             relationships if related else None,
@@ -653,7 +654,7 @@ def grouped_read(
             args["where"],
             collector,
             target_alias,
-            None,
+            ctx.virtual_columns.get(join_meta.target.table_id),
             join_meta.target.table_id,
             ctx.exposed_to_physical,
             relationships if related else None,
@@ -887,6 +888,7 @@ def _collect_nested_columns(
                     ctx.array_columns,
                     ctx.postgraphile_tables,
                     ctx.where_values,
+                    ctx.virtual_columns,
                 )
                 join_clauses.append(lateral)
             elif _use_agg and nested_sel.selection_set:

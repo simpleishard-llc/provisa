@@ -486,6 +486,14 @@ _TWICE = {
     "order_by: {id: asc}) { id } b: trips(where: {zone: {_neq: $v}}, order_by: {id: asc}) { id } }",
     "beside a nested list": "{ trips(where: {COLUMN: {_eq: $v}}, order_by: {id: asc}) "
     "{ id alike(where: {zone: {_neq: $v}}) { id distance } } }",
+    "in a nested list": "{ trips(order_by: {id: asc}) { id alike(where: "
+    "{_or: [{zone: {_eq: $v}}, {COLUMN: {_eq: $v}}]}, order_by: {id: asc}) { id distance } } }",
+    "in a list nested in a nested list": "{ trips(order_by: {id: asc}) { id alike(order_by: "
+    "{id: asc}) { id alike(where: {COLUMN: {_eq: $v}}, order_by: {id: asc}) { id } } } }",
+    "in a nested list's relationship": "{ trips(order_by: {id: asc}) { id alike(where: "
+    "{alike: {COLUMN: {_eq: $v}}}, order_by: {id: asc}) { id } } }",
+    "in a list nested in an aggregate's rows": "{ trips_aggregate { nodes "
+    "{ id alike(where: {COLUMN: {_eq: $v}}, order_by: {id: asc}) { id } } } }",
 }
 
 
@@ -522,6 +530,26 @@ def test_a_value_the_compiler_read_is_not_another_requests(server, form, role, c
             assert rows(query, {"v": value}, **how) == right, (value, how)
     assert _state(server)["served"] > served, "the adapter answered none of them"
     assert any(right != answers[0] for right in answers), "no value changed the answer"
+
+
+@pytest.mark.parametrize("written", ["in the query", "in a variable"])
+@pytest.mark.parametrize("column", ["_name_", "_domain_"])
+def test_a_nested_list_is_filtered_by_its_tables_virtual_columns(server, column, written):
+    """REQ-2174: a nested list's where compares the name and the domain of the list's own table,
+    which no source has a column for, as a root field's where does."""
+    [held] = json.loads(_ask(server, "{ trips(limit: 1) { %s } }" % column).body)["data"]["trips"]
+    for compared, value, kept in (
+        ("_eq", held[column], True),
+        ("_eq", "x", False),
+        ("_neq", held[column], False),
+        ("_neq", "x", True),
+    ):
+        given = "$v" if written == "in a variable" else json.dumps(value)
+        head = "query($v: String!) " if written == "in a variable" else ""
+        query = head + "{ trips(order_by: {id: asc}) { id alike(where: {%s: {%s: %s}}) { id } } }"
+        variables = {"v": value} if written == "in a variable" else None
+        rows = _is_kept_as_pythons(server, query % (column, compared, given), variables)["trips"]
+        assert rows == [{"id": n, "alike": [{"id": n}] if kept else []} for n in (1, 2, 3)]
 
 
 def test_a_kept_read_is_the_roles_own(server):

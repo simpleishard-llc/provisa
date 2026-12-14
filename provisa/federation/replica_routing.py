@@ -395,16 +395,83 @@ def _unavailable(registry: _Registry) -> dict[int, str]:
     """REQ-1942: the tables of a source bound to a synthetic store that the store holds no
     generated copy of -- an API table that needs a required parameter, with no declared profile
     -- and why a read of each is refused. Nothing calls the API it was read from."""
-    from provisa.synthetic.env_model import unavailable_reason
-
     return {
-        reg["id"]: unavailable_reason(
-            reg["table_name"],
-            [c["column_name"] for c in reg["columns"] if c["native_filter_type"] is not None],
-        )
+        reg["id"]: _why_unavailable(reg)
         for reg in registry.registered
         if reg["source_id"] in registry.bound and reg["id"] not in registry.synthetic
     }
+
+
+def _why_unavailable(reg: dict) -> str:
+    from provisa.synthetic.env_model import unavailable_reason
+
+    return unavailable_reason(
+        reg["table_name"],
+        [c["column_name"] for c in reg["columns"] if c["native_filter_type"] is not None],
+    )
+
+
+def _floor_of_copy(reg: dict, dataset: str) -> tuple[str, str]:
+    """REQ-1939: never read live -- its reads are its synthetic copy, through the engine."""
+    return (reg["source_id"], f"synthetic dataset {dataset!r}")
+
+
+def _routes_to_copies(
+    state: Any, tables: list[dict], synthetic: dict[int, tuple[str, str]], read_catalog: str | None
+) -> dict[TableKey, ReplicaRoute]:
+    """REQ-1939: each of ``tables`` read from its copy in its synthetic dataset's schema."""
+    from provisa.federation.replica_address import replica_table_name
+
+    engine = state.federation_engine.engine
+    physical = getattr(state, "kafka_table_physical", None) or {}
+    routes: dict[TableKey, ReplicaRoute] = {}
+    for reg in tables:
+        source_id, schema_name, table_name = _replica_key(reg)
+        dataset, store_schema = synthetic[reg["id"]]
+        route = ReplicaRoute(
+            source_id=source_id,
+            table_name=table_name,
+            target=(
+                read_catalog,
+                store_schema,
+                replica_table_name(source_id, schema_name, table_name),
+            ),
+            dataset=dataset,
+        )
+        name = physical_table_name(physical, source_id, table_name)
+        keys = engine_table_keys(engine, state.source_catalogs[source_id], schema_name, name)
+        routes.update(dict.fromkeys(keys, route))
+    return routes
+
+
+async def taken_off_source(
+    state: Any, conn: Any, tables: list[dict], in_force: ReplicaRoutes
+) -> ReplicaRoutes:
+    """The part of :func:`replica_routes` that the stored model takes off its source and
+    ``in_force`` does not, of ``tables`` (the registered tables of the model in force): those now
+    read from a synthetic copy (REQ-1939) and those now refused (REQ-1942). What a schema build
+    puts in force before it takes down the pool of any source; it reads no registry."""
+    from provisa.synthetic.datasets import generated_tables, synthetic_sources
+
+    synthetic = await generated_tables(conn)
+    bound = await synthetic_sources(conn)
+    copied = [t for t in tables if t["id"] in synthetic and t["id"] not in in_force.synthetic]
+    routes: dict[TableKey, ReplicaRoute] = {}
+    if copied:
+        # Naming the store's catalog may open the store: off the event loop (REQ-1882).
+        backend = state.federation_engine.engine.backend
+        read_catalog = await asyncio.to_thread(backend.replica_read_catalog, state)
+        routes = _routes_to_copies(state, copied, synthetic, read_catalog)
+    return ReplicaRoutes(
+        routes=routes,
+        floored={t["id"]: _floor_of_copy(t, synthetic[t["id"]][0]) for t in copied},
+        synthetic={t["id"]: synthetic[t["id"]][0] for t in copied},
+        unavailable={
+            t["id"]: _why_unavailable(t)
+            for t in tables
+            if t["source_id"] in bound and t["id"] not in synthetic
+        },
+    )
 
 
 def _floored(registry: _Registry) -> dict[int, tuple[str, str]]:
@@ -416,8 +483,7 @@ def _floored(registry: _Registry) -> dict[int, tuple[str, str]]:
         if src is None:
             continue
         if reg["id"] in synthetic:
-            # REQ-1939: never read live -- its reads are its synthetic copy, through the engine.
-            floored[reg["id"]] = (src.id, f"synthetic dataset {synthetic[reg['id']][0]!r}")
+            floored[reg["id"]] = _floor_of_copy(reg, synthetic[reg["id"]][0])
             continue
         if not owns_replica(src):
             continue
@@ -648,26 +714,12 @@ async def replica_routes(state: Any) -> ReplicaRoutes:
                 ambiguous[key] = (routes.pop(key).source_id, src.id)
             else:
                 routes[key] = route
-    # REQ-1939: each table of a generated synthetic dataset reads its copy in the dataset's schema.
-    from provisa.federation.replica_address import replica_table_name
-
-    for reg in registry.registered:
-        found = registry.synthetic.get(reg["id"])
-        src = registry.sources.get(reg["source_id"])
-        if found is None or src is None:
-            continue
-        name = physical_table_name(physical, reg["source_id"], reg["table_name"])
-        target = (
-            read_catalog,
-            found[1],
-            replica_table_name(src.id, reg["schema_name"], reg["table_name"]),
-        )
-        for key in engine_table_keys(
-            engine, state.source_catalogs[src.id], reg["schema_name"], name
-        ):
-            routes[key] = ReplicaRoute(
-                source_id=src.id, table_name=reg["table_name"], target=target
-            )
+    copied = [
+        reg
+        for reg in registry.registered
+        if reg["id"] in registry.synthetic and reg["source_id"] in registry.sources
+    ]
+    routes.update(_routes_to_copies(state, copied, registry.synthetic, read_catalog))
     if entity_tables:
         routes.update(entity_routes(engine, backend, state, read_catalog=read_catalog))
     return ReplicaRoutes(
@@ -682,7 +734,7 @@ async def replica_routes(state: Any) -> ReplicaRoutes:
         serving=registry.serving,
         kept_for_good=registry.kept_for_good,
         kept_sources=registry.kept_sources,
-        synthetic={tid: found[0] for tid, found in registry.synthetic.items()},
+        synthetic={reg["id"]: registry.synthetic[reg["id"]][0] for reg in copied},
         unavailable=_unavailable(registry),
         # The backend's own record, by reference: a later reconcile is seen without republishing.
         unreconciled=backend.unreconciled,

@@ -29,17 +29,16 @@ from provisa.core.settings_catalog_responses import EXACT_DECIMALS, exact_decima
 
 def renew_stale_surfaces(runtime: Any) -> bool:
     """Replace each of ``runtime``'s role surfaces built under another value than the one in
-    force, or not built yet, by an unbuilt one; whether any was. Those of the model a build makes
-    meanwhile too, and first: read before the model in force, it is there, or is that model."""
+    force, or not built yet, by an unbuilt one; whether any was. Those of each model a build makes
+    meanwhile too."""
     from provisa.api.role_surface import renew_surfaces
 
     exact = exact_decimals()
-    models = [m for m in (runtime.next_model, runtime.served_model) if m is not None]
     renewed = [
         renew_surfaces(
             model, lambda built: built.context is None or built.context.exact_decimals == exact
         )
-        for model in models
+        for model in runtime.every_model()
     ]
     return any(renewed)
 
