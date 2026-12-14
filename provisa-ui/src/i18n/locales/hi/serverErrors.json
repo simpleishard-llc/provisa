@@ -591,6 +591,7 @@
       "table_not_in_graphql": "{{table}} किसी भी रोल के कंपाइल किए गए GraphQL स्कीमा में उपलब्ध नहीं है",
       "table_not_in_cypher": "{{table}} कंपाइल किए गए Cypher ग्राफ़ स्कीमा में उपलब्ध नहीं है",
       "relationship_column_not_registered": "संबंध '{{relationship}}' ऐसे कॉलम पर जुड़ता है जो तालिका '{{table}}' में पंजीकृत नहीं है: {{columns}}। पहले तालिका में कॉलम पंजीकृत करें।",
+      "key_column_unsized": "तालिका '{{table}}' की कुंजी ऐसे संख्यात्मक कॉलम पर है जिसमें परिशुद्धता और स्केल नहीं है: {{columns}}। कॉलम को आकार दें।",
       "role_request_approved": "{{user}} के लिए रोल {{role}} स्वीकृत",
       "column_request_approved": "{{domain}} में {{roles}} को पढ़ने की अनुमति दी गई",
       "relationship_same_entity_unpaired": "संबंध '{{relationship}}' को एक ही इकाई के रूप में चिह्नित नहीं किया जा सकता: कॉलम क्रम से जोड़े जाते हैं, और {{source}} के {{source_columns}} तथा {{target}} के {{target_columns}} में कॉलमों की संख्या समान नहीं है"

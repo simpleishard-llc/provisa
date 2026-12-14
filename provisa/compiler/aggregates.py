@@ -37,6 +37,7 @@ from provisa.compiler.sql_nodes import (
 )
 from provisa.compiler.sql_nodes import col as _col
 from provisa.compiler.sql_types import (
+    BuiltJson,
     ColumnRef,
     CompilationContext,
     CompiledQuery,
@@ -230,7 +231,6 @@ def _nodes_column(
     reads), or None when ``nodes`` is not selected. One statement: the rows are never read again
     beside it, nor joined back to the groups (REQ-196)."""
     from provisa.compiler.sql_selection import (
-        JsonPaths,
         empty_list_if_none,
         grouped_read,
         holds_decimals,
@@ -256,7 +256,7 @@ def _nodes_column(
 
     pairs: list[exp.JSONKeyValue] = []
     joins: list[exp.Join] = []
-    json_paths = JsonPaths()
+    built = BuiltJson()
     for node_sel in nodes_sel.selection_set.selections:
         if not isinstance(node_sel, FieldNode):
             continue
@@ -283,18 +283,18 @@ def _nodes_column(
                 alias_counter,
                 sources,
                 variables,
-                json_paths=json_paths,
+                built=built,
                 key_prefix=f"{key}.",
                 collector=collector,
             )
             joins.append(read_join)
-            json_paths.text.add(key)
+            built.text.add(key)
             pairs.append(key_value(key, json_expr))
         else:
             phys = ctx.exposed_to_physical.get((table.table_id, sel_name), sel_name)
-            value = json_member(ctx, table, phys, _col(phys, root_alias))
+            value = json_member(ctx, table, phys, _col(phys, root_alias), built)
             if holds_decimals(ctx, table.table_id, phys):
-                json_paths.decimals.add(key)
+                built.decimals.add(key)
             pairs.append(key_value(key, value))
     if not pairs:
         return None
@@ -307,9 +307,7 @@ def _nodes_column(
         nested_in=None,
         cardinality="one-to-many",
         is_agg=True,
-        json=True,
-        json_text=frozenset(json_paths.text),
-        json_decimals=frozenset(json_paths.decimals),
+        **built.stated(),
     )
     return as_(empty_list_if_none(objects), nodes_key), column, root_alias, joins, sources
 

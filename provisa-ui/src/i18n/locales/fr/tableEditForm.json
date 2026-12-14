@@ -189,6 +189,7 @@
     "numericPrecision": "Précision",
     "numericScale": "Échelle",
     "numericSizeNone": "Sans taille : lu comme un nombre approché",
+    "numericSizeKey": "Une colonne de clé doit avoir une taille : indiquez sa précision et son échelle",
     "numericSizeExact": "Exact : lu avec ces chiffres",
     "numericSizeInvalid": "La précision va de 1 à {{max}} ; l'échelle de 0 à la précision",
     "sqlAliasHeader": "Alias SQL",

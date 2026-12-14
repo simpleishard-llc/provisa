@@ -31,7 +31,6 @@ of the encoder is :class:`EncoderFailed`, a 500 naming its cause.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from typing import Any, TypeVar
@@ -39,6 +38,7 @@ from typing import Any, TypeVar
 from provisa.compiler.sql_types import ColumnRef
 from provisa.executor.result import is_arrow
 from provisa.core.json_refusal import JsonResponseRefused, JsonValueRefused
+from provisa.transpiler.json_member import DIGITS, FORMS
 
 _T = TypeVar("_T")
 
@@ -83,10 +83,37 @@ def _encoded(call: Callable[[], _T]) -> _T:
             return call()
 
 
-def plan_tuples(columns: list[ColumnRef]) -> list[tuple]:
+def written_by(plan: Any, result: Any = None) -> str | None:  # noqa: ANN401 — _Plan, QueryResult
+    """The dialect ``plan``'s statement wrote its rows in, as ``plan_tuples`` takes it; None for a
+    ``result`` the response cache served, which another route may have written. No ``result``: the
+    rows are read of the source or the engine as they are written."""
+    if plan.cache_hit is not None or (result is not None and result.cache_entry is not None):
+        return None
+    return plan.dialect
+
+
+def _as_written(column: ColumnRef, written_by: str | None) -> bool | None:
+    """``plan_tuples``' ``built`` of ``column``."""
+    if column.built is None or written_by not in FORMS:
+        return None
+    if column.json_decimals and DIGITS in FORMS[written_by]:
+        return None
+    return column.built == "checked"
+
+
+def plan_tuples(columns: list[ColumnRef], written_by: str | None = None) -> list[tuple]:
     """``(field_name, nested_in, cardinality, is_agg, json, json_text, integer, number, row_id,
-    exact_decimals, json_decimals)`` per column: everything of it that shapes the bytes written, so
-    an answer kept beside these is never given for a column written another way."""
+    exact_decimals, json_decimals, built)`` per column: everything of it that shapes the bytes
+    written, so an answer kept beside these is never given for a column written another way.
+
+    ``written_by`` is the dialect of the statement the rows are of. JSON that statement builds
+    (``ColumnRef.built``) is the answer's as it is in each dialect of ``json_member.FORMS``, which
+    spells every value as the answer does, so it is written as its bytes: no parse, no tree, no
+    second write (REQ-2404). ``built`` is then whether it is first looked through for what only a
+    stored value brings. Any other dialect's, and that of a caller that reaches into the value or
+    does not know the dialect (None), is parsed: ``built`` is None. So is one holding a decimal the
+    answer writes as a number (``json_decimals``, REQ-2171) where the dialect hands over its digits
+    as a string (``json_member.DIGITS``)."""
     return [
         (
             c.field_name,
@@ -100,6 +127,7 @@ def plan_tuples(columns: list[ColumnRef]) -> list[tuple]:
             c.row_id,
             c.exact_decimals,
             sorted(c.json_decimals),
+            _as_written(c, written_by),
         )
         for c in columns
     ]
@@ -225,45 +253,50 @@ class FieldAnswer:
 
 
 def graphql_field(
-    batches: Any, columns: list[ColumnRef], result_limit: int | None = None
+    batches: Any,
+    columns: list[ColumnRef],
+    result_limit: int | None = None,
+    written_by: str | None = None,
 ) -> FieldAnswer:
-    """A GraphQL root field's rows (REQ-047..REQ-050: one-to-many lists, many-to-one objects)."""
+    """A GraphQL root field's rows (REQ-047..REQ-050: one-to-many lists, many-to-one objects);
+    ``written_by`` as ``plan_tuples`` takes it."""
+    plan = plan_tuples(columns, written_by)
     body, rows, joined, truncated = _encoded(
-        lambda: _encoders().graphql.encode_field(batches, plan_tuples(columns), result_limit)
+        lambda: _encoders().graphql.encode_field(batches, plan, result_limit)
     )
     return FieldAnswer(body, rows, joined, truncated)
 
 
-def single_row_body(body: bytes) -> bytes:  # REQ-194
+def single_row_body(answer: FieldAnswer) -> bytes:  # REQ-194
     """A Hasura ``_by_pk`` read's answer from its rows' JSON list: its one row, or null when no
     row has the key. A key names at most one row, so two rows are an error, never a pick."""
-    from provisa.api.json_response import dumps
-    from provisa.executor.serialize import JsonNumber
-
-    # Each number is kept as the text the encoder wrote it as (REQ-1867).
-    rows = json.loads(body, parse_float=JsonNumber)
-    if len(rows) > 1:
-        raise ValueError(f"a primary key named {len(rows)} rows; a key names at most one")
-    return dumps(rows[0]) if rows else b"null"
+    if answer.rows is None or answer.rows > 1:
+        raise ValueError(f"a primary key named {answer.rows} rows; a key names at most one")
+    return answer.body[1:-1] if answer.rows else b"null"
 
 
-def graphql_aggregate(batches: Any, columns: list[ColumnRef], agg_alias: str) -> bytes:
+def graphql_aggregate(
+    batches: Any, columns: list[ColumnRef], agg_alias: str, written_by: str | None = None
+) -> bytes:
     """A GraphQL aggregate root field's answer (REQ-196, REQ-197): its aggregates under
-    ``agg_alias`` and its nodes, when selected."""
-    return _encoded(
-        lambda: _encoders().graphql.encode_aggregate(batches, plan_tuples(columns), agg_alias)
-    )
+    ``agg_alias`` and its nodes, when selected; ``written_by`` as ``plan_tuples`` takes it."""
+    plan = plan_tuples(columns, written_by)
+    return _encoded(lambda: _encoders().graphql.encode_aggregate(batches, plan, agg_alias))
 
 
 # ------------------------------------------------------------------ REST
 
 
 def rest(
-    batches: Any, columns: list[ColumnRef], agg_alias: str | None = None
+    batches: Any,
+    columns: list[ColumnRef],
+    agg_alias: str | None = None,
+    written_by: str | None = None,
 ) -> tuple[bytes, list[str]]:
     """The REST table endpoint's ``{"data": rows}`` (a read or a group-by), or ``{"data":
-    aggregate}``; and the truncated to-one paths."""
-    return _encoded(lambda: _encoders().rest.encode(batches, plan_tuples(columns), agg_alias))
+    aggregate}``; and the truncated to-one paths. ``written_by`` as ``plan_tuples`` takes it."""
+    plan = plan_tuples(columns, written_by)
+    return _encoded(lambda: _encoders().rest.encode(batches, plan, agg_alias))
 
 
 def rest_csv(batches: Any, columns: list[ColumnRef]) -> tuple[bytes, list[str]]:

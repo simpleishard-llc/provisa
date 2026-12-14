@@ -93,7 +93,7 @@ _EITHER = pytest.mark.parametrize("exact", [False, True], ids=["numbers", "exact
 @_EITHER
 def test_on_trino(trino_conn, exact):
     run = _runner(trino_conn, _TYPES, _ROWS)
-    said = differences(list(_TYPES), run, exact_decimals=exact)
+    said = differences(list(_TYPES), run, exact_decimals=exact, written_by="trino")
     assert not said, "\n".join(said)
 
 
@@ -110,7 +110,7 @@ def test_a_decimal_is_its_digits_as_the_setting_writes_them(trino_conn, place, e
         6: "1.0000000000",
         7: None,
     }
-    read = decimal_texts("amount", _runner(trino_conn, _TYPES, _ROWS), place, exact)
+    read = decimal_texts("amount", _runner(trino_conn, _TYPES, _ROWS), place, exact, "trino")
     kind = str if exact else float
     assert read == {i: None if d is None else (kind, d) for i, d in digits.items()}
 
@@ -123,8 +123,11 @@ def test_a_year_outside_four_digits_reads_as_postgresqls_json(trino_conn, place)
         "DATE '+10000-01-01', TIMESTAMP '+10000-01-01 00:00:00'",
     ]
     run = _runner(trino_conn, types, rows)
-    assert nested_values("d", run, place) == {1: "0044-03-15 BC", 2: "10000-01-01"}
-    assert nested_values("ts", run, place) == {
+    assert nested_values("d", run, place, written_by="trino") == {
+        1: "0044-03-15 BC",
+        2: "10000-01-01",
+    }
+    assert nested_values("ts", run, place, written_by="trino") == {
         1: "0044-03-15T01:02:03.5 BC",
         2: "10000-01-01T00:00:00",
     }
@@ -139,7 +142,7 @@ def test_a_zoned_time_has_its_offsets_minutes(trino_conn, place):
         "NULL",
     ]
     run = _runner(trino_conn, {"ttz": "time(6) with time zone"}, rows)
-    assert nested_values("ttz", run, place) == {
+    assert nested_values("ttz", run, place, written_by="trino") == {
         1: "03:04:05.5+02:00",
         2: "03:04:05-03:30",
         3: "23:59:59.12+00:00",
@@ -156,4 +159,4 @@ def test_a_masked_column_reads_null(trino_conn, column):
         masked = f"(SELECT 1 AS id, 1 AS parent_id, NULL AS {column})"
         return inner(root, sql.replace('"public"."vals"', masked))
 
-    assert nested_values(column, run) == {1: None}
+    assert nested_values(column, run, written_by="trino") == {1: None}

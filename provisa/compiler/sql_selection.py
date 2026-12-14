@@ -22,7 +22,7 @@ used to write, so governance sees the same statement.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import sqlglot.expressions as exp
 from graphql import (
@@ -33,6 +33,7 @@ from provisa.compiler.params import ParamCollector
 from provisa.core.numeric_type import numeric_size
 from provisa.core.source_type_descriptor import types_with
 from provisa.compiler.sql_types import (
+    BuiltJson,
     ColumnRef,
     CompilationContext,
     JoinMeta,
@@ -73,12 +74,9 @@ from provisa.compiler.sql_where import (
     _VIRTUAL_COLS,
     _order_items,
     _compile_where,
-    _explicit_limit,
     _extract_non_negative_int,
     _field_args,
     field_arg,
-    _below_takes_lateral_args,
-    _grouped_read_refuses,
     _has_lateral_force_args,
     _joins_row_level_to_one,
     RelationshipConditions,
@@ -360,7 +358,7 @@ def _build_rel_json_kv(
     sources: StatementSources,
     variables: dict | None,
     joins: list[exp.Join],
-    json_paths: JsonPaths | None = None,
+    built: BuiltJson | None = None,
     key_prefix: str = "",
     *,
     collector: ParamCollector,
@@ -370,9 +368,10 @@ def _build_rel_json_kv(
     Returns (pairs, alias_counter). A nested relationship is its own grouped read
     (``grouped_read``), left-joined to ``table_alias``'s rows by appending to ``joins``; its value is
     the read's column. SQL-standard json_object, which sqlglot transpiles to the engine.
-    ``json_paths`` collects the key paths (under ``key_prefix``) whose value is JSON an engine
-    may embed as text: a nested relationship, a declared object -- each always an object, an
-    array or null, so a string there is the engine's text of one (REQ-1867, ColumnRef.json_text).
+    ``built`` collects what the object holds, and the key paths (under ``key_prefix``) whose value
+    is JSON an engine may embed as text: a nested relationship, a declared object -- each always an
+    object, an array or null, so a string there is the engine's text of one (REQ-1867,
+    ColumnRef.json_text).
     A json or jsonb column is not among them: the engine embeds it as the JSON it is, a JSON
     string included.
     """
@@ -406,43 +405,53 @@ def _build_rel_json_kv(
                 alias_counter,
                 sources,
                 variables,
-                json_paths=json_paths,
+                built=built,
                 key_prefix=f"{key_prefix}{key}.",
                 collector=collector,
             )
             joins.append(sub_join)
-            if json_paths is not None:
-                json_paths.text.add(f"{key_prefix}{key}")
+            if built is not None:
+                built.text.add(f"{key_prefix}{key}")
             kv_pairs.append(key_value(key, sub_value))
         else:
             if sel.selection_set and (table_meta.table_id, name) in ctx.gql_json_columns:
                 sub_kv = _extract_json_blob_kv(sel.selection_set.selections, col(name, table_alias))
                 if sub_kv:
                     kv_pairs.append(key_value(key, json_object(sub_kv)))
-                    if json_paths is not None:
-                        json_paths.text.add(f"{key_prefix}{key}")
+                    if built is not None:
+                        built.text.add(f"{key_prefix}{key}")
+                        built.checked = True
             elif name == "__typename":  # the object's GraphQL type, not a column
                 kv_pairs.append(key_value(key, str_value(type_name)))
             else:
                 phys_col = ctx.exposed_to_physical.get((table_meta.table_id, name), name)
                 sql_col = ctx.physical_to_sql.get((table_meta.table_id, phys_col), phys_col)
-                value = json_member(ctx, table_meta, phys_col, col(sql_col, table_alias))
-                if json_paths is not None and holds_decimals(ctx, table_meta.table_id, phys_col):
-                    json_paths.decimals.add(f"{key_prefix}{key}")
+                value = json_member(ctx, table_meta, phys_col, col(sql_col, table_alias), built)
+                if built is not None and holds_decimals(ctx, table_meta.table_id, phys_col):
+                    built.decimals.add(f"{key_prefix}{key}")
                 kv_pairs.append(key_value(key, value))
 
     return kv_pairs, alias_counter
 
 
 def json_member(
-    ctx: CompilationContext, table: TableMeta, physical: str, column: exp.Column
+    ctx: CompilationContext,
+    table: TableMeta,
+    physical: str,
+    column: exp.Column,
+    built: BuiltJson | None = None,
 ) -> exp.Expr:
     """``column``, which reads ``table``'s registered ``physical``, as a JSON object's value:
     marked with its type where the engine is to spell it as the top level does
     (``transpiler.json_member``: a decimal, a date, a timestamp, binary, a float ...), so it reads
-    alike at every depth and on every engine (REQ-1867, REQ-2171)."""
+    alike at every depth and on every engine (REQ-1867, REQ-2171). ``built`` is told its type."""
+    data_type = registered_type(ctx, table.table_id, physical)
+    if built is not None:
+        built.member(data_type)
     array = ctx.array_columns.get(table.table_id, {}).get(physical)
     if array is not None:
+        if built is not None and holds_decimals(ctx, table.table_id, physical):
+            built.parsed = True
         kind = array_kind(array, exact=ctx.exact_decimals)
         return column if kind is None else member_marker(column, kind)
     named = (table.schema_name.lower(), table.table_name.lower())
@@ -450,19 +459,10 @@ def json_member(
     subtype = ctx.subtype_columns.get(named, {}).get(name) or ctx.read_columns.get(named, {}).get(
         name
     )
-    kind = member_kind(registered_type(ctx, table.table_id, physical), subtype)
+    kind = member_kind(data_type, subtype)
     if kind == "numeric" and not ctx.exact_decimals:
         kind = DIGITS  # REQ-2171: the number of its digits, which PostgreSQL writes unformatted
     return column if kind is None else member_marker(column, kind)
-
-
-@dataclass
-class JsonPaths:
-    """The key paths inside a relationship's JSON value that the encoder reads by what was put there
-    (ColumnRef.json_text, ColumnRef.json_decimals), collected as the value is compiled."""
-
-    text: set[str] = field(default_factory=set)
-    decimals: set[str] = field(default_factory=set)
 
 
 def holds_decimals(ctx: CompilationContext, table_id: int, physical: str) -> bool:
@@ -498,6 +498,8 @@ READ_VALUE = "_value"
 #: derived table of those numbered rows.
 READ_ROW = "_row"
 READ_ROWS = "_rows"
+#: A row's place among its key's rows of one distinct_on value: the first is the one kept.
+READ_FIRST = "_first"
 
 
 def empty_list_if_none(value: exp.Expr) -> exp.Coalesce:
@@ -514,6 +516,81 @@ def when_joined(node: exp.Expr, joined: exp.Expr | None) -> exp.Expr:
     return exp.Case(ifs=[exp.If(this=joined.copy(), true=node)])
 
 
+def _distinct_columns(
+    args: dict, join_meta: JoinMeta, alias: str, ctx: CompilationContext
+) -> list[exp.Expr]:
+    """The columns a relationship field's distinct_on names, read under ``alias``."""
+    given = args.get("distinct_on")
+    if given is None:
+        return []
+    names = [given] if isinstance(given, str) else given
+    table_id = join_meta.target.table_id
+    return [col(ctx.exposed_to_physical.get((table_id, n), n), alias) for n in names]
+
+
+def _distinct_numbers(
+    partition: list[exp.Expr], distinct: list[exp.Expr], order: list[exp.Ordered]
+) -> list[exp.Expr]:
+    """The numbers of a read that keeps one row per value of ``distinct`` (PostgreSQL's DISTINCT
+    ON): each row's place among its key's rows of one value, in ``order`` (``_first``), and the
+    value's place among its key's values (``_row``), which the leading terms of ``order`` sort.
+    Those must be the distinct columns, as PostgreSQL requires of a DISTINCT ON."""
+    named = {c.sql() for c in distinct}
+    leading = order[: len(named)]
+    sorted_by = {o.this.sql() for o in leading}
+    if not sorted_by <= named or (len(order) > len(leading) and sorted_by != named):
+        raise ValueError("distinct_on columns must be the first columns of order_by")
+    leading = [
+        *leading,
+        *(
+            exp.Ordered(this=c.copy(), desc=False, nulls_first=False)
+            for c in distinct
+            if c.sql() not in sorted_by
+        ),
+    ]
+
+    def ranked(function: exp.Expr, by: list[exp.Expr], terms: list[exp.Ordered]) -> exp.Window:
+        held = exp.Order(expressions=[t.copy() for t in terms])
+        return exp.Window(
+            this=function, partition_by=[b.copy() for b in by], order=held, over="OVER"
+        )
+
+    return [
+        as_(ranked(exp.DenseRank(), partition, leading), READ_ROW),
+        as_(ranked(exp.RowNumber(), [*partition, *distinct], order or leading), READ_FIRST),
+    ]
+
+
+def _kept_rows(
+    args: dict, join_meta: JoinMeta, collector: ParamCollector, *, to_one: bool
+) -> list[exp.Expr]:
+    """What a read keeps of each key's numbered rows: the field's limit (or the relationship's
+    default), its offset and its distinct_on. A to-one keeps one row. The values of a field that
+    chooses its rows by more than a limit are bound, as a paged list's change with each read."""
+    chosen = {"order_by", "offset", "distinct_on"} & args.keys()
+
+    def value(name: str) -> exp.Expr:
+        number = _extract_non_negative_int(args[name], name)
+        return param(collector, number) if chosen else exp.Literal.number(number)
+
+    kept: list[exp.Expr] = []
+    offset = value("offset") if "offset" in args else None
+    place: exp.Expr = col(READ_ROW)
+    if offset is not None:
+        place = exp.Sub(this=place, expression=offset)
+    if to_one:
+        kept.append(exp.EQ(this=place, expression=exp.Literal.number(1)))
+    elif "limit" in args:
+        kept.append(exp.LTE(this=place, expression=value("limit")))
+    elif join_meta.default_limit is not None:
+        kept.append(exp.LTE(this=place, expression=exp.Literal.number(join_meta.default_limit)))
+    if offset is not None and not to_one:
+        kept.append(exp.GT(this=col(READ_ROW), expression=offset.copy()))
+    if "distinct_on" in args:
+        kept.append(exp.EQ(this=col(READ_FIRST), expression=exp.Literal.number(1)))
+    return kept
+
+
 def grouped_read(
     sel: FieldNode,
     join_meta: JoinMeta,
@@ -526,7 +603,7 @@ def grouped_read(
     alias_counter: int,
     sources: StatementSources,
     variables: dict | None,
-    json_paths: JsonPaths | None = None,
+    built: BuiltJson | None = None,
     key_prefix: str = "",
     *,
     collector: ParamCollector,
@@ -544,6 +621,11 @@ def grouped_read(
         limit or the relationship's default), the first ``n`` of each key's rows (ROW_NUMBER),
         as LIMIT n took them. A key with no rows is no row of the read: the field is [].
 
+    An order_by numbers each key's rows in its order, and the list is aggregated in that of the
+    numbers (REQ-2404); an offset keeps the numbers past it; a distinct_on keeps the first row of
+    each value (``_distinct_numbers``). So a list is one value of its parent's row whatever it
+    takes, and the lists of one parent never multiply one another's rows.
+
     The governed WHERE of the target moves with the read, as it governs every table reference.
     A junction-backed relationship (REQ-1586) reads its target beside its junction, keyed by the
     junction's source columns. Nested relationships are reads of their own, joined inside this
@@ -560,7 +642,8 @@ def grouped_read(
     # applied it; the target's columns are read under its alias (beside the junction and the
     # reads nested in it), and a relationship's condition is an EXISTS correlated with them.
     kept = None
-    args = _field_args(sel, variables)
+    # An argument given null is one not given.
+    args = {k: v for k, v in _field_args(sel, variables).items() if v is not None}
     if "where" in args:
         relationships = RelationshipConditions(
             ctx, join_meta.target.type_name, use_catalog, sources
@@ -591,7 +674,7 @@ def grouped_read(
         sources,
         variables,
         inner_joins,
-        json_paths=json_paths,
+        built=built,
         key_prefix=key_prefix,
         collector=collector,
     )
@@ -616,35 +699,48 @@ def grouped_read(
             **parts,  # pyright: ignore[reportArgumentType]
         )
 
+    order = list(joined_order(sel, join_meta, target_alias, variables, ctx))
+    distinct = _distinct_columns(args, join_meta, target_alias, ctx)
+
     def numbered() -> exp.Select:
-        number = exp.Window(this=exp.RowNumber(), partition_by=partition(), over="OVER")
-        return rows_of([*keyed(), as_(jbo, READ_VALUE), as_(number, READ_ROW)])
+        if distinct:
+            numbers = _distinct_numbers(partition(), distinct, order)
+        else:
+            held = exp.Order(expressions=[o.copy() for o in order]) if order else None
+            numbers = [
+                as_(
+                    exp.Window(
+                        this=exp.RowNumber(), partition_by=partition(), order=held, over="OVER"
+                    ),
+                    READ_ROW,
+                )
+            ]
+        return rows_of([*keyed(), as_(jbo, READ_VALUE), *numbers])
 
     cardinality = join_meta.cardinality
-    if cardinality in ("many-to-one", "one-to-one"):
+    to_one = cardinality in ("many-to-one", "one-to-one")
+    if not to_one and cardinality != "one-to-many":
+        raise ValueError(f"unhandled relationship cardinality {cardinality!r}")
+    kept_rows = _kept_rows(args, join_meta, collector, to_one=to_one)
+    if to_one:
         read = select(
             [*key_columns(), col(READ_VALUE)],
             subquery(numbered(), READ_ROWS),
-            where=exp.EQ(this=col(READ_ROW), expression=exp.Literal.number(1)),
+            where=all_of(kept_rows),
         )
-    elif cardinality == "one-to-many":
-        limit = _explicit_limit(sel, variables) or join_meta.default_limit
-        if limit is None:
-            read = rows_of(
-                [*keyed(), as_(exp.JSONArrayAgg(this=jbo), READ_VALUE)], group=partition()
-            )
-        else:
-            read = select(
-                [
-                    *key_columns(),
-                    as_(exp.JSONArrayAgg(this=col(READ_VALUE, READ_ROWS)), READ_VALUE),
-                ],
-                subquery(numbered(), READ_ROWS),
-                where=exp.LTE(this=col(READ_ROW), expression=exp.Literal.number(limit)),
-                group=key_columns(),
-            )
+    elif kept_rows or order or distinct:
+        listed: exp.Expr = col(READ_VALUE, READ_ROWS)
+        if order or distinct:
+            place = exp.Ordered(this=col(READ_ROW, READ_ROWS), desc=False, nulls_first=False)
+            listed = exp.Order(this=listed, expressions=[place])
+        read = select(
+            [*key_columns(), as_(exp.JSONArrayAgg(this=listed), READ_VALUE)],
+            subquery(numbered(), READ_ROWS),
+            where=all_of(kept_rows) if kept_rows else None,
+            group=key_columns(),
+        )
     else:
-        raise ValueError(f"unhandled relationship cardinality {cardinality!r}")
+        read = rows_of([*keyed(), as_(exp.JSONArrayAgg(this=jbo), READ_VALUE)], group=partition())
     read_alias = f"{target_alias}_read"
     on = all_of(
         [
@@ -768,18 +864,9 @@ def _collect_nested_columns(
             )
             nested_key = nested_sel.alias.value if nested_sel.alias else nested_name
             lateral: exp.Join | None = None
-            _below = _below_takes_lateral_args(nested_sel, ctx, nested_join_meta.target.type_name)
-            _use_agg = (
-                not flat
-                and not _grouped_read_refuses(nested_sel)
-                and not _below
-                and not _joins_row_level_to_one(nested_sel, nested_join_meta, ctx)
-            )
+            _use_agg = not flat and not _joins_row_level_to_one(nested_sel, nested_join_meta, ctx)
             if (
-                nested_join_meta.default_limit is not None
-                or _has_lateral_force_args(nested_sel)
-                # A to-many field whose descendants are joined is joined as they are.
-                or (_below and nested_join_meta.cardinality == "one-to-many")
+                nested_join_meta.default_limit is not None or _has_lateral_force_args(nested_sel)
             ) and not _use_agg:
                 # Each lateral join repeats its parent's rows: the root is limited before it.
                 has_lateral = True
@@ -805,7 +892,7 @@ def _collect_nested_columns(
             elif _use_agg and nested_sel.selection_set:
                 # One JSON value for the field, as at the root: a grouped read nesting its own
                 # relationships at any depth (#286, #362).
-                _json_paths = JsonPaths()
+                _built = BuiltJson()
                 json_expr, read_join, alias_counter = grouped_read(
                     nested_sel,
                     nested_join_meta,
@@ -818,7 +905,7 @@ def _collect_nested_columns(
                     alias_counter,
                     sources,
                     variables,
-                    json_paths=_json_paths,
+                    built=_built,
                     collector=collector,
                 )
                 join_clauses.append(read_join)
@@ -834,9 +921,7 @@ def _collect_nested_columns(
                         field_name=nested_key,
                         nested_in=nesting_path,
                         cardinality=cardinality,
-                        json=True,
-                        json_text=frozenset(_json_paths.text),
-                        json_decimals=frozenset(_json_paths.decimals),
+                        **_built.stated(),
                     )
                 )
             else:

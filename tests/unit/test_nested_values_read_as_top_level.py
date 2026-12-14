@@ -106,7 +106,7 @@ def postgres(embedded_postgres):
             return je._encoders().RowBatches([cur.fetchall()], types)
         return je.result_batches(_Result([raw]))
 
-    yield SimpleNamespace(con=con, run=run)
+    yield SimpleNamespace(con=con, run=run, dialect="postgres")
     con.close()
     with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as admin:
         admin.execute(pgsql.SQL("DROP DATABASE {}").format(pgsql.Identifier(name)))
@@ -152,7 +152,7 @@ def duck():
     def run(root, sql):
         return je.arrow_batches(con.sql(transpile_to_duckdb(sql, generated=True)).to_arrow_reader())
 
-    yield SimpleNamespace(con=con, run=run)
+    yield SimpleNamespace(con=con, run=run, dialect="duckdb")
     con.close()
 
 
@@ -208,7 +208,7 @@ def clickhouse():
     def run(root, sql):
         return je.result_batches(runtime.run_sync(ch(sql, generated=True)))
 
-    yield SimpleNamespace(run=run)
+    yield SimpleNamespace(run=run, dialect="clickhouse")
     does("DROP TABLE IF EXISTS public.vals")
 
 
@@ -222,7 +222,8 @@ def test_on_postgresql_read_directly(postgres, exact):
 def test_on_duckdb(duck, exact):
     # ttz: the top level reads a timetz as PostgreSQL's text of it (+02) on an engine and as the
     # encoder writes one (+02:00) on PostgreSQL read directly; the nested form is the second.
-    said = differences([c for c in COLUMNS if c != "ttz"], duck.run, exact_decimals=exact)
+    columns = [c for c in COLUMNS if c != "ttz"]
+    said = differences(columns, duck.run, exact_decimals=exact, written_by="duckdb")
     assert not said, "\n".join(said)
 
 
@@ -247,7 +248,8 @@ _DIGITS = {
 def test_a_decimal_is_its_digits_as_the_setting_writes_them(request, engine, column, place, exact):
     """REQ-2171 (JSON FORM SETTINGS): off, the JSON number of PostgreSQL's digits, the zeros of its
     scale kept and no exponent; on, the string of them. At the top level and nested alike."""
-    read = decimal_texts(column, request.getfixturevalue(engine).run, place, exact)
+    held = request.getfixturevalue(engine)
+    read = decimal_texts(column, held.run, place, exact, held.dialect)
     for i, digits in _DIGITS[column].items():
         assert read[i] == (None if digits is None else (str if exact else float, digits)), i
 
@@ -273,7 +275,8 @@ def test_postgresql_formats_no_decimal_where_exact_decimals_are_off(postgres):
         )
         for exact in (False, True)
     }
-    unformatted = """JSON_BUILD_OBJECT('price', "t1"."price", 'amount', "t1"."amount")"""
+    # The row PostgreSQL writes as JSON under its columns' names (REQ-2404).
+    unformatted = 'SELECT "t1"."price" AS "price", "t1"."amount" AS "amount" FROM'
     assert unformatted in sent[False]
     assert unformatted not in sent[True]
 
@@ -281,7 +284,8 @@ def test_postgresql_formats_no_decimal_where_exact_decimals_are_off(postgres):
 @pytest.mark.parametrize("place", list(PLACES))
 @pytest.mark.parametrize("engine", ["postgres", "duck"])
 def test_a_zoned_time_has_its_offsets_minutes(request, engine, place):
-    read = nested_values("ttz", request.getfixturevalue(engine).run, place)
+    held = request.getfixturevalue(engine)
+    read = nested_values("ttz", held.run, place, written_by=held.dialect)
     assert {i: read[i] for i in range(1, 8)} == {
         1: "03:04:05+02:00",
         2: "03:04:05.5-03:30",
@@ -311,22 +315,23 @@ _CH_ALONE = {
 
 @_EITHER
 def test_on_clickhouse(clickhouse, exact):
-    said = differences(
-        [c for c in _CH_TYPES if c not in _CH_ALONE], clickhouse.run, exact_decimals=exact
-    )
+    columns = [c for c in _CH_TYPES if c not in _CH_ALONE]
+    said = differences(columns, clickhouse.run, exact_decimals=exact, written_by="clickhouse")
     assert not said, "\n".join(said)
 
 
 @pytest.mark.parametrize("place", list(PLACES))
 @pytest.mark.parametrize("column", list(_CH_ALONE))
 def test_the_nested_form_on_clickhouse(clickhouse, column, place):
-    assert nested_values(column, clickhouse.run, place) == _CH_ALONE[column]
+    read = nested_values(column, clickhouse.run, place, written_by="clickhouse")
+    assert read == _CH_ALONE[column]
 
 
 @pytest.mark.parametrize("engine", ["postgres", "duck", "clickhouse"])
 def test_a_real_reads_its_own_digits(request, engine):
     """As PostgreSQL's JSON writes it, not the digits of the double it widens to."""
-    read = nested_values("r", request.getfixturevalue(engine).run)
+    held = request.getfixturevalue(engine)
+    read = nested_values("r", held.run, written_by=held.dialect)
     assert {i: read[i] for i in range(1, 8)} == {
         1: 0.1,
         2: 16777216,
@@ -375,7 +380,7 @@ def test_a_year_outside_four_digits_reads_as_postgresqls_json(request, engine, p
         "(2, 2, '10000-01-01', '10000-01-01 00:00:00', '10000-01-01 00:00:00.1+00')",
     )
     for column, read in _PAST.items():
-        assert nested_values(column, run, place) == read
+        assert nested_values(column, run, place, written_by=held.dialect) == read
 
 
 @pytest.mark.parametrize("engine", ["postgres", "duck"])
@@ -384,7 +389,7 @@ def test_a_masked_column_reads_null(request, engine, column):
     """A mask gives an untyped NULL in the column's place (REQ-2131): each form takes it."""
     held = request.getfixturevalue(engine)
     run = _over(held.con, held.run, f"AS SELECT 1 AS id, 1 AS parent_id, NULL AS {column}", "")
-    assert nested_values(column, run) == {1: None}
+    assert nested_values(column, run, written_by=held.dialect) == {1: None}
 
 
 @pytest.mark.parametrize("column", [c for c in COLUMNS if c != "js"])
@@ -393,7 +398,7 @@ def test_a_masked_column_reads_null_on_clickhouse(clickhouse, column):
         masked = f"(SELECT 1 AS id, 1 AS parent_id, NULL AS {column})"
         return clickhouse.run(root, sql.replace('"public"."vals"', masked))
 
-    assert nested_values(column, run) == {1: None}
+    assert nested_values(column, run, written_by="clickhouse") == {1: None}
 
 
 def test_the_form_is_the_output_values_alone():

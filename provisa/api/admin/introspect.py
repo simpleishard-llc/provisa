@@ -96,7 +96,8 @@ _PG_COLUMN_TYPES_SQL = (
 # The other kinds that speak the wire protocol list only information_schema's own columns; an
 # array's element is read from udt_name (``_int4``).
 _PG_WIRE_COLUMN_TYPES_SQL = (
-    "SELECT column_name, data_type, udt_name, NULL, NULL FROM information_schema.columns "
+    "SELECT column_name, data_type, udt_name, NULL, NULL, numeric_precision, numeric_scale "
+    "FROM information_schema.columns "
     "WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position"
 )
 # Redshift is a Postgres 8.0 fork — same wire protocol and catalog shape as _PG_SYSTEM_SCHEMAS,
@@ -1700,6 +1701,23 @@ def _pg_column_typing(
     return ColumnTyping(to_ir(data_type))
 
 
+def _pg_wire_column_typing(
+    kind: str,
+    data_type: str,
+    udt_name: str,
+    formatted: str | None,
+    typtype: str | None,
+    precision: int | None,
+    scale: int | None,
+) -> "ColumnTyping":
+    """What a column of a kind listed by information_schema alone registers as: its numeric's size
+    is beside its type (REQ-826: a size the source declares is never lost)."""
+    sized = sized_decimal(data_type, precision, scale)
+    return _pg_column_typing(
+        kind, data_type, udt_name, formatted if sized == data_type else sized, typtype
+    )
+
+
 # REQ-2167: an unsized PostgreSQL numeric registers with a precision of 38 -- the widest every
 # engine holds exactly -- and the largest scale its values have, read from at most this many rows.
 _NUMERIC_PRECISION = 38
@@ -1751,7 +1769,12 @@ async def native_column_typings(  # REQ-1965
         result = await pool.execute(
             source_id, catalog_read(pool, source_id, pieces, [schema_name, table_name])
         )
-        typings = [(row[0], _pg_column_typing(kind, *row[1:5])) for row in result.rows]
+        typings = [
+            (row[0], _pg_column_typing(kind, *row[1:5]))
+            if kind in _PG_CATALOG_KINDS
+            else (row[0], _pg_wire_column_typing(kind, *row[1:7]))
+            for row in result.rows
+        ]
         return [
             (name, await _sized_numeric(pool, source_id, schema_name, table_name, name))
             if typing.data_type == "numeric"
@@ -1764,6 +1787,26 @@ async def native_column_typings(  # REQ-1965
     if listed is None:
         return None
     return [(name, column_typing(native, kind)) for name, native in listed]
+
+
+def sized_decimal(data_type: str, precision: int | None, scale: int | None) -> str:
+    """A column's type as one spelling where its catalog reports a decimal's size beside its name
+    (REQ-826: a size the source declares is never lost on the way to registration). One reported
+    with no scale declares no size: SAP HANA's DECIMAL with neither is floating, its LENGTH 34."""
+    from provisa.core.numeric_type import DECIMAL_NAMES
+
+    if data_type.lower() not in DECIMAL_NAMES or precision is None or scale is None:
+        return data_type
+    return f"{data_type}({precision},{scale})"
+
+
+def _bigquery_spelling(data_type: str) -> str:
+    """A BigQuery column's type with the size it declares: a NUMERIC with no parameters IS
+    NUMERIC(38, 9), and a sized BIGNUMERIC is a decimal of that size. A BIGNUMERIC with no
+    parameters holds part of a 77th digit, which no decimal declares, so it stays unsized."""
+    if data_type == "NUMERIC":
+        return "NUMERIC(38, 9)"
+    return data_type.removeprefix("BIG") if data_type.startswith("BIGNUMERIC(") else data_type
 
 
 def _oracle_spelling(data_type: str, precision: int | None, scale: int | None) -> str:
@@ -1857,12 +1900,17 @@ async def native_columns(  # REQ-1732
             catalog_read(
                 pool,
                 source_id,
-                "SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE "
+                "SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE "
+                "FROM INFORMATION_SCHEMA.COLUMNS WHERE "
                 "TABLE_SCHEMA = $1 AND TABLE_NAME = $2 ORDER BY ORDINAL_POSITION",
                 [schema_name, table_name],
             ),
         )
-        return [(row[0], to_ir(row[1], "sqlserver")) for row in result.rows]
+        listed = [(row[0], row[1], sized_decimal(*row[1:4])) for row in result.rows]
+        return [
+            (name, to_ir(reported, "sqlserver") if sized == reported else sized)
+            for name, reported, sized in listed
+        ]
     if t == "oracle":
         # Same gap, Oracle's own catalog view (no information_schema) — ALL_TAB_COLUMNS mirrors
         # native_tables_rdbms's ALL_TABLES/ALL_TAB_COMMENTS pairing above.
@@ -1888,12 +1936,12 @@ async def native_columns(  # REQ-1732
             catalog_read(
                 pool,
                 source_id,
-                "SELECT COLUMN_NAME, DATA_TYPE_NAME FROM SYS.TABLE_COLUMNS WHERE "
+                "SELECT COLUMN_NAME, DATA_TYPE_NAME, LENGTH, SCALE FROM SYS.TABLE_COLUMNS WHERE "
                 "SCHEMA_NAME = $1 AND TABLE_NAME = $2 ORDER BY POSITION",
                 [schema_name, table_name],
             ),
         )
-        return [(row[0], row[1]) for row in result.rows]
+        return [(row[0], sized_decimal(*row[1:4])) for row in result.rows]
     if t == "duckdb":
         # REQ-1749: contrary to this docstring's original claim, a duckdb-type source registered
         # under the DuckDB ENGINE itself has the same pre-registration gap as trino above — the
@@ -1921,24 +1969,26 @@ async def native_columns(  # REQ-1732
             catalog_read(
                 pool,
                 source_id,
-                "SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS WHERE "
+                "SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE "
+                "FROM information_schema.COLUMNS WHERE "
                 "TABLE_SCHEMA = $1 AND TABLE_NAME = $2 ORDER BY ORDINAL_POSITION",
                 [schema_name, table_name],
             ),
         )
-        return [(row[0], row[1]) for row in result.rows]
+        return [(row[0], sized_decimal(*row[1:4])) for row in result.rows]
     if t == "snowflake":
         result = await pool.execute(
             source_id,
             catalog_read(
                 pool,
                 source_id,
-                "SELECT column_name, data_type FROM information_schema.columns "
+                "SELECT column_name, data_type, numeric_precision, numeric_scale "
+                "FROM information_schema.columns "
                 "WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position",
                 [schema_name, table_name],
             ),
         )
-        return [(row[0], row[1]) for row in result.rows]
+        return [(row[0], sized_decimal(*row[1:4])) for row in result.rows]
     if t == "databricks":
         if config_conn is None:
             return None
@@ -1946,14 +1996,15 @@ async def native_columns(  # REQ-1732
         if not catalog:
             return None
         listing = _qualified(
-            "SELECT column_name, data_type FROM information_schema.columns "
+            "SELECT column_name, data_type, numeric_precision, numeric_scale "
+            "FROM information_schema.columns "
             "WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position",
             catalog,
         )
         result = await pool.execute(
             source_id, catalog_read(pool, source_id, listing, [schema_name, table_name])
         )
-        return [(row[0], row[1]) for row in result.rows]
+        return [(row[0], sized_decimal(*row[1:4])) for row in result.rows]
     if t == "bigquery":
         if config_conn is None:
             return None
@@ -1967,7 +2018,7 @@ async def native_columns(  # REQ-1732
             schema_name,
         )
         result = await pool.execute(source_id, catalog_read(pool, source_id, listing, [table_name]))
-        return [(row[0], row[1]) for row in result.rows]
+        return [(row[0], _bigquery_spelling(row[1])) for row in result.rows]
     if t == "hiveserver2":
         # REQ-1731 gap: see _native_tables_rdbms's hiveserver2 branch — same missing-dispatch
         # symptom, for columns. `DESCRIBE <schema>.<table>` is Hive's own catalog command (no
@@ -2005,12 +2056,13 @@ async def native_columns(  # REQ-1732
             catalog_read(
                 pool,
                 source_id,
-                "SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE "
+                "SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE "
+                "FROM INFORMATION_SCHEMA.COLUMNS WHERE "
                 "TABLE_SCHEMA = $1 AND TABLE_NAME = $2 ORDER BY ORDINAL_POSITION",
                 [schema_name, table_name],
             ),
         )
-        return [(row[0], row[1]) for row in result.rows]
+        return [(row[0], sized_decimal(*row[1:4])) for row in result.rows]
     return None
 
 

@@ -833,6 +833,7 @@ async def _execute_one_field(  # REQ-027, REQ-028, REQ-029, REQ-137, REQ-140, RE
         graphql_aggregate,
         result_batches,
         single_row_body,
+        written_by,
     )
 
     from provisa.pgwire._pipeline import _govern_and_route_compiled
@@ -882,7 +883,12 @@ async def _execute_one_field(  # REQ-027, REQ-028, REQ-029, REQ-137, REQ-140, RE
         raised_before = raised()
         if compiled.is_aggregate:
             # REQ-196: an aggregate's answer is a map ({aggregate, nodes}), not rows.
-            body = graphql_aggregate(result_batches(result), compiled.columns, compiled.agg_alias)
+            body = graphql_aggregate(
+                result_batches(result),
+                compiled.columns,
+                compiled.agg_alias,
+                written_by(plan, result),
+            )
             answer = FieldAnswer(body, None, {}, [])
         else:
             answer = _format_response(
@@ -891,11 +897,12 @@ async def _execute_one_field(  # REQ-027, REQ-028, REQ-029, REQ-137, REQ-140, RE
                 root_field,
                 output_format,
                 result_limit=compiled.result_limit,
+                written_by=written_by(plan, result),
             )
             if compiled.single_row and isinstance(answer, FieldAnswer):
                 # REQ-194: a Hasura _by_pk read answers its row, or null.
                 answer = FieldAnswer(
-                    single_row_body(answer.body), answer.rows, answer.joined, answer.truncated
+                    single_row_body(answer), answer.rows, answer.joined, answer.truncated
                 )
         if encoded_field is not None and entry is not None and isinstance(answer, FieldAnswer):
             await encoded.keep(
@@ -1023,6 +1030,7 @@ class _StreamedField:
             graphql_aggregate,
             graphql_field,
             single_row_body,
+            written_by,
         )
         from provisa.pgwire._pipeline import open_plan_rows
 
@@ -1045,12 +1053,16 @@ class _StreamedField:
                 raise
             raise answered from exc
         if compiled.is_aggregate:
-            body = graphql_aggregate(batches, compiled.columns, compiled.agg_alias)
+            body = graphql_aggregate(
+                batches, compiled.columns, compiled.agg_alias, written_by(self.plan)
+            )
             self.recorded(0, None, [])
             return ValueRoot(compiled.root_field, body)
-        answer = graphql_field(batches, compiled.columns, compiled.result_limit)
+        answer = graphql_field(
+            batches, compiled.columns, compiled.result_limit, written_by(self.plan)
+        )
         self.recorded(answer.rows or 0, answer.joined, answer.truncated)
-        return ValueRoot(compiled.root_field, single_row_body(answer.body))
+        return ValueRoot(compiled.root_field, single_row_body(answer))
 
     async def rows(self) -> Any:  # noqa: ANN401 — AsyncIterator[bytes]
         """A list root's rows as part entries, written by the field writer batch by batch as the
@@ -1058,12 +1070,12 @@ class _StreamedField:
         request's (:class:`~provisa.cache.parts.Unanswered`): its status and error are a buffered
         answer's."""
         from provisa.cache.parts import Unanswered
-        from provisa.executor.json_encoders import _encoded, _encoders, plan_tuples
+        from provisa.executor.json_encoders import _encoded, _encoders, plan_tuples, written_by
         from provisa.pgwire._pipeline import open_plan_rows
 
         compiled = self.compiled
         writer = _encoders().graphql.open_field(
-            plan_tuples(compiled.columns), compiled.result_limit
+            plan_tuples(compiled.columns, written_by(self.plan)), compiled.result_limit
         )
         row_batches = _encoders().RowBatches
 

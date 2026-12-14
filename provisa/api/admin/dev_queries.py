@@ -187,7 +187,11 @@ def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
             compiled.sql,
             decision.dialect,
             generated=True,
-            engine_kind=direct_engine_kind(decision.dialect),  # REQ-2236
+            engine_kind=direct_engine_kind(  # REQ-2236
+                decision.dialect, state.source_types.get(decision.source_id)
+            ),
+            # As the source is sent it (pgwire._pipeline).
+            json_build_object=decision.dialect == "postgres",
         )
         if decision.route == Route.DIRECT and decision.dialect
         else None
