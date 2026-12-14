@@ -346,7 +346,11 @@ async def test_a_tables_parameter_is_not_tagged(control_plane):
     table = _table("get_invoices", ["id", "footer"], "openapi")
     table.columns.append(
         Column(
-            name="description", data_type="text", visible_to=[], native_filter_type="query_param"
+            name="_nf_description",
+            data_type="text",
+            visible_to=[],
+            native_filter_type="query_param",
+            native_filter_required=False,
         )
     )
     async with control_plane.org().acquire() as conn:

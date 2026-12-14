@@ -270,14 +270,14 @@ ANY_TABLE = "*"
 
 
 def declared_prose(
-    table: object, prose: Mapping[str, tuple[str, ...]], kind: str | None
+    table: Any, prose: Mapping[str, tuple[str, ...]], kind: str | None
 ) -> SuppliedTags:
     """REQ-2282: ``natural_language`` on each column of ``table`` (a Table being registered) that
     its application declares prose. ``prose`` names the application's fields, as the application
     spells them, by what its tables are told apart by (a table's name, an API's row type), and
     under :data:`ANY_TABLE` those of every table; ``kind`` is which one ``table`` is, None for one
     the application does not name. A column is a field by its name under the naming authority
-    (``bodyText`` is ``body_text``); a table's parameter is no field of its rows."""
+    (``bodyText`` is ``body_text``); a table's parameter, named ``_nf_<name>``, is none."""
     from provisa.compiler.naming import apply_sql_name
 
     fields = (*prose.get(ANY_TABLE, ()), *(prose.get(kind, ()) if kind is not None else ()))
@@ -285,11 +285,7 @@ def declared_prose(
     return on_columns(
         table,
         PROSE_TAG,
-        [
-            c.name
-            for c in getattr(table, "columns", [])
-            if getattr(c, "native_filter_type", None) is None and apply_sql_name(c.name) in wanted
-        ],
+        [c.name for c in table.columns if apply_sql_name(c.name) in wanted],
     )
 
 
