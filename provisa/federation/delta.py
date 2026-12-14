@@ -252,6 +252,12 @@ async def apply_sql_delta(
                 lambda keys: remove_keys(conn, tbl, pk_columns, keys),
                 what=f"{table.schema_name}.{table.table_name}",
             )
+    marked = [event.row for event in events if event.operation == "delete"]
+    if marked:
+        # REQ-2282: the copy no longer holds them, so nothing read from it names them.
+        from provisa.vector.text_runtime import rows_changed
+
+        await rows_changed(state, (source.id, table.schema_name, table.table_name), marked)
     return len(rows) + gone, advance_cursor(rows, wm, cursor)
 
 

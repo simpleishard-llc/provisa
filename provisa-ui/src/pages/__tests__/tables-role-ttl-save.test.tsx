@@ -11,7 +11,7 @@
 // REQ-1907: saving the table edit form persists the Role TTL list through updateTableRoleTtl
 // (full replace), and an invalid row blocks the whole save before any mutation runs.
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import type { RegisteredTable, RoleTtl } from "../../types/admin";
@@ -170,6 +170,8 @@ const ROLES = [
   { id: "trader", capabilities: [], domainAccess: ["*"] },
 ];
 const ok = { success: true, message: "" };
+// The page awaits its refetches after a save, as Apollo's answer.
+const refetch = vi.fn(async () => ({ data: undefined }));
 const updateTable = vi.fn();
 const updateTableNaming = vi.fn();
 const updateTableCache = vi.fn();
@@ -185,11 +187,11 @@ vi.mock("../../hooks/useAdminOpsQueries", async (importOriginal) => ({
 
 vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../hooks/useAdminQueries")>()),
-  useTables: () => ({ tables: TABLES, loading: false, refetch: vi.fn() }),
-  useTableDetails: () => ({ tables: TABLES, loading: false, refetch: vi.fn() }),
-  useSources: () => ({ sources: SOURCES, loading: false, refetch: vi.fn() }),
-  useDomains: () => ({ domains: DOMAINS, loading: false, refetch: vi.fn() }),
-  useRoles: () => ({ roles: ROLES, loading: false, refetch: vi.fn() }),
+  useTables: () => ({ tables: TABLES, loading: false, refetch }),
+  useTableDetails: () => ({ tables: TABLES, loading: false, refetch }),
+  useSources: () => ({ sources: SOURCES, loading: false, refetch }),
+  useDomains: () => ({ domains: DOMAINS, loading: false, refetch }),
+  useRoles: () => ({ roles: ROLES, loading: false, refetch }),
   useDataProducts: () => ({ dataProducts: [], loading: false, refetch: vi.fn() }),
   useAllRelationships: () => ({ relationships: [], loading: false, refetch: vi.fn() }),
   useAvailableColumnsMetadataLazy: () => ({
@@ -206,10 +208,20 @@ vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
   useUpdateTableLoadProtection: () => ({ updateTableLoadProtection, loading: false }),
 }));
 
+import { fetchSettings } from "../../api/admin";
+import { PageErrorBoundary } from "../../components/PageErrorBoundary";
 import { TablesPage } from "../TablesPage";
 
+function renderPage() {
+  render(
+    <PageErrorBoundary>
+      <TablesPage />
+    </PageErrorBoundary>,
+  );
+}
+
 async function openEditor(name = "orders") {
-  render(<TablesPage />);
+  renderPage();
   const row = (await screen.findByText(name)).closest("tr") as HTMLElement;
   await userEvent.click(row.querySelector("td:not(.list-select)") as HTMLElement);
   await userEvent.click(await screen.findByTestId("table-read-view-edit"));
@@ -325,4 +337,34 @@ describe("TablesPage — Role TTL save (REQ-1907)", () => {
       expect(updateTable).not.toHaveBeenCalled();
     },
   );
+});
+
+// The page shows a table's TTL from the settings' default, so a read that fails is shown in the
+// page's place (PageErrorBoundary), never taken for that default.
+describe("TablesPage — a failed settings read", () => {
+  beforeEach(() => {
+    updateTable.mockReset();
+    updateTable.mockResolvedValue(ok);
+    // React and the boundary both log the error the page throws.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => vi.mocked(console.error).mockRestore());
+
+  it("is shown when the page opens", async () => {
+    vi.mocked(fetchSettings).mockRejectedValueOnce(new Error("Settings fetch failed (500)"));
+    renderPage();
+    expect(await screen.findByTestId("page-error-message")).toHaveTextContent(
+      "Settings fetch failed (500)",
+    );
+  });
+
+  it("is shown when the page reads again after a save", async () => {
+    await openEditor();
+    vi.mocked(fetchSettings).mockRejectedValueOnce(new Error("Settings fetch failed (500)"));
+    await userEvent.click(screen.getByTestId("table-edit-save"));
+    expect(await screen.findByTestId("page-error-message")).toHaveTextContent(
+      "Settings fetch failed (500)",
+    );
+    expect(updateTable).toHaveBeenCalled();
+  });
 });

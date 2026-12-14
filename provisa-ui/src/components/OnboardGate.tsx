@@ -16,10 +16,14 @@ import { Box, Button, Group, Stack, Text, Title } from "@mantine/core";
 import { useAuth } from "../context/AuthContext";
 import { fetchBootstrapStatus } from "../api/admin";
 import { visitorActive } from "../lib/browserStorage";
+import { isOrgSubdomainHost } from "../lib/authHost";
+import { redirectToControlPlaneLogin } from "../lib/crossSubdomainAuth";
+import { demoOfRefusedVisit, visitedOrg } from "../lib/sandboxOver";
 import { endSession } from "../lib/session";
 import { storedToken } from "../lib/sessionToken";
 import { PageLoading } from "./PageLoading";
 import { JoinNotice } from "./JoinNotice";
+import { SandboxOverPage } from "../pages/demos/SandboxOverPage";
 
 const OnboardOrgPage = lazyPage(() =>
   import("../pages/OnboardOrgPage").then((m) => ({ default: m.OnboardOrgPage })),
@@ -72,13 +76,49 @@ export function OnboardGate({
   // authenticate or create an account. The old panel stranded them and told them to ask an
   // administrator who, on a deployment whose admin slot is still unclaimed, does not exist.
   const credentialRejected = unresolved && !serverFailed;
+  // REQ-1289: on an org's own address a 403 is about the org, not the credential: the account is
+  // signed in and is not a member. Ending the session there sent it to sign in again, to the same
+  // 403, without end. The control plane's sign-in page, where the account is known, says so and
+  // offers what it can do (InviteArrival). A live demo's visitor has no login there (REQ-2006).
+  const refusedByOrg =
+    credentialRejected && identityErrorStatus === 403 && isOrgSubdomainHost() && !visitorActive();
+  // REQ-2006: a live demo's visitor whose token is refused has a sandbox that is over, and is told
+  // so: they have no account to sign in with. The visit ends when they open the demo again.
+  // Its org is read as the gate mounts: AuthContext drops the stored one once /auth/me refuses it.
+  const [visited] = useState(visitedOrg);
+  const [overDemo, setOverDemo] = useState<string | null>(null);
+  const [overError, setOverError] = useState<string | null>(null);
   useEffect(() => {
     if (!credentialRejected) return;
+    if (refusedByOrg) {
+      redirectToControlPlaneLogin();
+      return;
+    }
+    if (visitorActive()) {
+      let cancelled = false;
+      demoOfRefusedVisit(visited)
+        .then(async (demo) => {
+          if (cancelled) return;
+          if (demo !== null) {
+            setOverDemo(demo);
+            return;
+          }
+          // No visitor's sandbox the server knows of: the visit is none, and ends.
+          await endSession();
+          onSessionExpired();
+        })
+        .catch((e: unknown) => {
+          if (!cancelled) setOverError(e instanceof Error ? e.message : String(e));
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
     // REQ-1326: this ends the session, so it clears what a sign-out clears. Dropping the token
     // alone left provisa_org/provisa_role and the persisted Apollo snapshot for the next identity,
     // and a live Firebase session minting the refused bearer again (endSession).
     void endSession().then(onSessionExpired);
-  }, [credentialRejected, onSessionExpired]);
+  }, [credentialRejected, refusedByOrg, visited, onSessionExpired]);
 
   // REQ-1292: an unclaimed platform-admin slot outranks org onboarding. A browser that still holds
   // a valid credential would otherwise skip the sign-in page entirely — the only place the
@@ -114,14 +154,20 @@ export function OnboardGate({
     void endSession().then(onSessionExpired);
   }, [firstLoginPending, onSessionExpired]);
 
-  if (slotError) {
+  if (credentialRejected && overDemo !== null) return <SandboxOverPage demo={overDemo} />;
+  const retry = () => {
+    setOverError(null);
+    void refresh();
+  };
+  const unavailable = slotError ?? (credentialRejected ? overError : null);
+  if (unavailable) {
     return (
       <Box maw={480} mx="auto" my={80} data-testid="identity-unavailable">
         <Stack gap="md">
           <Title order={2}>{t("onboardGate.unavailableTitle")}</Title>
-          <Text c="dimmed">{slotError}</Text>
+          <Text c="dimmed">{unavailable}</Text>
           <Group>
-            <Button data-testid="identity-unavailable-retry" onClick={() => void refresh()}>
+            <Button data-testid="identity-unavailable-retry" onClick={retry}>
               {t("onboardGate.retry")}
             </Button>
           </Group>
@@ -145,7 +191,8 @@ export function OnboardGate({
     );
   }
   if (unresolved) {
-    // The effect above has already cleared the token and asked App to re-render the sign-in page;
+    // The effect above has already cleared the token and asked App to re-render the sign-in page, or
+    // is leaving for the control plane;
     // render nothing rather than flashing a panel the user cannot act on.
     return null;
   }

@@ -102,6 +102,7 @@ describe("proposals table", () => {
         tableDomainById={{ 10: "sales", 20: "sales" }}
         tableNameById={{ 10: "orders", 20: "customers" }}
         tableColumnsById={{ 10: ["id", "customer_id"], 20: ["id", "name"] }}
+        tables={[]}
         newRun={null}
       />,
     );
@@ -140,6 +141,7 @@ describe("a junction suggestion", () => {
         tableDomainById={{ 10: "shelter", 20: "shelter", 30: "shelter" }}
         tableNameById={{ 10: "employees", 20: "animal_breeds", 30: "assignments" }}
         tableColumnsById={{ 10: ["id"], 20: ["name"], 30: ["employee_id", "breed_name"] }}
+        tables={[]}
         newRun={null}
       />,
     );
@@ -207,6 +209,7 @@ describe("the Rel type column", () => {
         tableDomainById={{ 10: "sales", 20: "sales", 30: "sales" }}
         tableNameById={{ 10: "orders", 20: "customers", 30: "order_customers" }}
         tableColumnsById={{ 10: ["id"], 20: ["id"], 30: ["order_id", "customer_id"] }}
+        tables={[]}
         newRun={null}
       />,
     );

@@ -158,6 +158,7 @@ def _make_app_state_with_orders():
     state.source_types = {"test-pg": "postgresql"}
     state.source_dialects = {"test-pg": "postgres"}
     from provisa.executor.result import QueryResult
+    from provisa.transpiler.bind_style import PYFORMAT
 
     _pool = MagicMock()
     _pool.has = MagicMock(return_value=True)
@@ -169,6 +170,7 @@ def _make_app_state_with_orders():
     # The stand-in answers ``execute`` only: it holds no server-side cursor, so a streamed read
     # (REQ-2399, open_plan_rows) is answered by the pipeline terminal through ``execute``.
     _pool.supports_stream = MagicMock(return_value=False)
+    _pool.bind_style = MagicMock(return_value=PYFORMAT)  # REQ-913: the postgresql driver's
     state.source_pools = _pool
     state.engine_conn = None
     from tests.helpers import serve_surfaces, stub_materialization_noop

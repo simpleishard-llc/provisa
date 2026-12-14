@@ -38,7 +38,9 @@ _COLUMNS = [("id", "integer"), ("amount", "numeric(18,2)"), ("ratio", "numeric")
 
 
 def _model(columns=_COLUMNS) -> tuple[Any, Any]:
+    # Its digits are a string where exact decimals are on (REQ-2171).
     si = SchemaInput(
+        exact_decimals=True,
         tables=[
             {
                 "id": 1,
@@ -48,6 +50,7 @@ def _model(columns=_COLUMNS) -> tuple[Any, Any]:
                 "table_name": "ledger",
                 "columns": [{"column_name": c, "visible_to": ["admin"]} for c, _t in columns],
                 "enable_aggregates": True,
+                "enable_group_by": True,
                 "write_ops": [],
                 "write_returns_rows": False,
                 "write_refused_forms": [],
@@ -154,13 +157,18 @@ def test_digits_that_are_not_a_number_are_refused():
         _compiled(f'{{ {root}(where: {{amount: {{gt: "ten"}}}}) {{ id }} }}')
 
 
-def test_sum_and_avg_still_aggregate_a_sized_numeric_and_min_max_are_its_digits():
+def test_sum_min_and_max_of_a_sized_numeric_are_its_digits_and_avg_a_number():
+    """REQ-1961 (amended 2026-12-11): a sum of a sized numeric is exact and carried as the column
+    is; avg, stddev and variance are numbers."""
     schema, _ = _model()
     agg_fields = schema.type_map[f"{_row_type(schema).name}AggregateFields"].fields
     sum_fields = _unwrap(agg_fields["sum"].type).fields
-    avg_fields = _unwrap(agg_fields["avg"].type).fields
-    assert _unwrap(sum_fields["amount"].type) is GraphQLFloat
-    assert _unwrap(avg_fields["amount"].type) is GraphQLFloat
+    assert _unwrap(sum_fields["amount"].type) is GraphQLString
+    assert _unwrap(sum_fields["ratio"].type) is GraphQLFloat
+    assert _unwrap(sum_fields["id"].type) is GraphQLFloat
+    for computed in ("avg", "stddev", "variance"):
+        computed_fields = _unwrap(agg_fields[computed].type).fields
+        assert _unwrap(computed_fields["amount"].type) is GraphQLFloat, computed
     assert _unwrap(_unwrap(agg_fields["min"].type).fields["amount"].type) is GraphQLString
     assert _unwrap(_unwrap(agg_fields["max"].type).fields["ratio"].type) is GraphQLFloat
     root = _root_field(schema, "ledgeraggregate")
@@ -225,13 +233,37 @@ def test_bolt_sends_a_decimal_as_the_string_of_its_exact_digits():
     assert unpack(pack(0.5)) == 0.5  # an unsized numeric arrives as a float and stays one
 
 
-def test_a_having_on_the_max_of_a_sized_numeric_binds_a_decimal():
+def test_a_having_on_a_sum_of_a_sized_numeric_takes_its_exact_digits():
+    """REQ-1961 (amended 2026-12-11): the sum's filter is the one a max's is; an average's is a
+    Float's."""
+    schema, _ = _model()
+    having = schema.type_map[f"{_row_type(schema).name}HavingExp"].fields
+
+    def _filter(function: str, column: str) -> str:
+        return _unwrap(_unwrap(having[function].type).fields[column].type).name
+
+    assert _filter("sum", "amount") == _filter("max", "amount") == "DecimalFilter"
+    assert _filter("sum", "ratio") == _filter("sum", "id") == "FloatFilter"
+    assert _filter("avg", "amount") == "FloatFilter"
+
+    root = _root_field(schema, "ledgergroupby")
+    by = _unwrap(_unwrap(schema.query_type.fields[root].args["by"].type).of_type)
+    key = next(name for name in by.values if name.lower() == "id")
+    sql, params = _compiled(
+        f'{{ {root}(by: [{key}], having: {{sum: {{amount: {{gt: "9007199254740993.01"}}}}}}) '
+        "{ groupKey aggregate { sum { amount } } } }"
+    )
+    assert 'HAVING SUM("amount") > $1' in sql
+    assert params == [Decimal("9007199254740993.01")]
+
+
+def test_a_having_on_the_sum_or_max_of_a_sized_numeric_binds_a_decimal():
     from provisa.compiler.aggregates import _compile_having
     from provisa.compiler.params import ParamCollector
 
     collector = ParamCollector()
     having = _compile_having(
-        {"max": {"amount": {"gt": "9.75"}}, "sum": {"amount": {"gt": 20.5}}},
+        {"max": {"amount": {"gt": "9.75"}}, "sum": {"amount": {"gt": "20.5"}}},
         collector,
         1,
         {},
@@ -239,7 +271,7 @@ def test_a_having_on_the_max_of_a_sized_numeric_binds_a_decimal():
     )
     assert having is not None
     assert having.sql(dialect="postgres") == 'MAX("amount") > $1 AND SUM("amount") > $2'
-    assert collector.params == [Decimal("9.75"), 20.5]
+    assert collector.params == [Decimal("9.75"), Decimal("20.5")]
 
 
 def test_a_sized_numeric_parameter_stays_a_double_as_its_graphql_argument_is_a_float():
@@ -266,6 +298,7 @@ def test_a_bolt_row_keeps_a_decimal_for_its_exact_digits_and_cypher_http_writes_
     assert to_serializable(row) == {"amount": "12.50", "ratio": 0.5}
 
 
+@pytest.mark.usefixtures("exact_decimals")
 def test_cypher_over_http_writes_a_sized_numeric_as_its_exact_digits():
     """The rows the Cypher HTTP routes (cypher_router, neo4j_compat_router, Flight's Cypher
     stream, NL) take from to_serializable, encoded by the app's JSON response: a scalar decimal
@@ -293,6 +326,7 @@ def test_cypher_over_http_writes_a_sized_numeric_as_its_exact_digits():
     assert body[0]["o"]["properties"] == {"amount": "12.50"}
 
 
+@pytest.mark.usefixtures("exact_decimals")
 def test_the_neo4j_query_api_writes_a_node_property_decimal_as_its_exact_digits():
     from provisa.api.json_response import AppJSONResponse
     from provisa.api.rest import neo4j_compat_router
@@ -304,12 +338,11 @@ def test_the_neo4j_query_api_writes_a_node_property_decimal_as_its_exact_digits(
     assert orjson.loads(AppJSONResponse(value).body)["properties"] == {"amount": "12.50"}
 
 
+@pytest.mark.usefixtures("exact_decimals")
 def test_an_nl_job_stores_a_sized_numeric_as_its_exact_digits():
-    import json
+    from provisa.api.json_response import dumps
 
-    from provisa.nl.job import _json_default
-
-    assert json.loads(json.dumps({"a": Decimal("12.50")}, default=_json_default)) == {"a": "12.50"}
+    assert orjson.loads(dumps({"a": Decimal("12.50")})) == {"a": "12.50"}
 
 
 def test_a_cypher_float_literal_is_a_double_so_a_json_surface_writes_a_float():

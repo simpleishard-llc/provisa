@@ -151,6 +151,7 @@ def test_gleifs_parents_state_child_of_edges_between_customers():
         **rel,
         "table_id": tables[rel["source_table_id"]],
         "target_table_id": tables[rel["target_table_id"]],
+        "via_table_id": None,
     }
     [d] = derive(
         [row],

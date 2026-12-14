@@ -47,10 +47,11 @@ from graphql import (
 )
 
 from provisa.compiler import hasura_dialect, names_table
-from provisa.compiler.params import ParamCollector
+from provisa.compiler.params import ParamCollector, value_as_given, whole_number
 from provisa.core.source_type_descriptor import types_with
 
 from provisa.compiler.sql_types import (
+    BuiltJson,
     ColumnRef,
     CompilationContext,
     CompiledQuery,
@@ -71,8 +72,6 @@ from provisa.compiler.sql_where import (
     _VIRTUAL_COLS,
     _extract_value,
     _has_joins,
-    _below_takes_lateral_args,
-    _grouped_read_refuses,
     _has_lateral_force_args,
     _joins_row_level_to_one,
 )
@@ -89,6 +88,8 @@ from provisa.compiler.sql_selection import (
     grouped_read,
     identify_rows,
     join_sides,
+    joined_order,
+    json_decimals,
     left_join,
     param,
     relation,
@@ -177,7 +178,9 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
     # A where stating a relationship's condition correlates an EXISTS with the rows (REQ-2136).
     use_aliases = _has_joins(field_node, ctx, table.type_name) or any(
         arg.name.value == "where"
-        and where_names_relationship(_extract_value(arg.value, variables), ctx, table.type_name)
+        and where_names_relationship(
+            _extract_value(arg.value, variables, value_as_given), ctx, table.type_name
+        )
         for arg in field_node.arguments or ()
     )
     root_alias: str | None = "t0" if use_aliases else None
@@ -250,18 +253,9 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                 else exp.EQ(this=tgt_expr.copy(), expression=src_expr.copy())
             )
             lateral: exp.Join | None = None
-            _below = _below_takes_lateral_args(sel, ctx, join_meta.target.type_name)
-            _use_agg = (
-                not flat
-                and not _grouped_read_refuses(sel)
-                and not _below
-                and not _joins_row_level_to_one(sel, join_meta, ctx)
-            )
+            _use_agg = not flat and not _joins_row_level_to_one(sel, join_meta, ctx)
             if (
-                join_meta.default_limit is not None
-                or _has_lateral_force_args(sel)
-                # A to-many field whose descendants are joined is joined as they are.
-                or (_below and join_meta.cardinality == "one-to-many")
+                join_meta.default_limit is not None or _has_lateral_force_args(sel)
             ) and not _use_agg:
                 # A lateral join repeats each root row once per joined row, so the root's own
                 # WHERE, ORDER BY and LIMIT are applied to the root rows before it.
@@ -281,6 +275,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     ctx.array_columns,
                     ctx.postgraphile_tables,
                     ctx.where_values,
+                    ctx.virtual_columns,
                 )
                 join_clauses.append(lateral)
                 if sel.selection_set:
@@ -290,6 +285,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                             join_alias,
                             join_meta.cardinality,
                             lateral,
+                            joined_order(sel, join_meta, join_alias, variables, ctx),
                         )
                     )
                     alias_counter, _child_lateral = _collect_nested_columns(
@@ -316,7 +312,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     has_lateral_ops_joins |= _child_lateral
             elif _use_agg and sel.selection_set:
                 _rel_key = sel.alias.value if sel.alias else sel_name
-                _json_text: set[str] = set()
+                _built = BuiltJson()
                 json_expr, read_join, alias_counter = grouped_read(
                     sel,
                     join_meta,
@@ -329,7 +325,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     alias_counter,
                     sources,
                     variables,
-                    json_text=_json_text,
+                    built=_built,
                     collector=collector,
                 )
                 join_clauses.append(read_join)
@@ -342,8 +338,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                         nested_in=None,
                         cardinality=join_meta.cardinality,
                         is_agg=True,
-                        json=True,
-                        json_text=frozenset(_json_text),
+                        **_built.stated(),
                     )
                 )
             else:
@@ -361,6 +356,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                             join_alias,
                             join_meta.cardinality,
                             lateral,
+                            joined_order(sel, join_meta, join_alias, variables, ctx),
                         )
                     )
                     alias_counter, _child_lateral = _collect_nested_columns(
@@ -431,6 +427,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     field_name=gql_field_name,
                     nested_in=None,
                     json=(table.table_id, phys_name.lower()) in ctx.json_columns,
+                    json_decimals=json_decimals(ctx, table.table_id, phys_name),
                     integer=(table.table_id, phys_name.lower()) in ctx.integer_columns,
                     number=(table.table_id, phys_name.lower()) in ctx.number_columns,
                     data_type=registered_type(ctx, table.table_id, phys_name),
@@ -511,6 +508,8 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
     # they came from by those rows' numbers, never by their values.
     numbered = row_ids and not flat and bool(joined_fields)
     reads_base = has_lateral_ops_joins or numbered
+    # #406: each ordered list's own terms, a list's before those of the lists nested in it.
+    nested_order = [term for f in joined_fields for term in f.order]
     if reads_base:
         # A join repeats each root row once per joined row: the root rows are chosen first --
         # filtered, made distinct, ordered and limited in a subquery -- and only those are
@@ -531,13 +530,20 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
         if base_limit is not None:
             base.set("limit", exp.Limit(expression=exp.Literal.number(base_limit)))
         if "offset" in args:
-            base.set("offset", exp.Offset(expression=param(collector, int(args["offset"]))))
+            base.set(
+                "offset", exp.Offset(expression=param(collector, whole_number(args["offset"])))
+            )
         if numbered:
             assert root_alias is not None  # a joined field reads the root under its alias
+            number = f"{ROW_ID}_{root_alias}"
             base = select(
-                [exp.Star(), as_(row_number(), f"{ROW_ID}_{root_alias}")],
+                [exp.Star(), as_(row_number(order if nested_order else None), number)],
                 subquery(base, root_alias),
             )
+            if nested_order:
+                # #406: the roots are numbered in their order and joined in that of their numbers,
+                # so PostgreSQL sorts the rows of one root at a time, by their own terms alone.
+                base.set("order", exp.Order(expressions=[_ordered(col(number), desc=False)]))
         from_node = (
             subquery(base, root_alias) if root_alias is not None else exp.Subquery(this=base)
         )
@@ -557,6 +563,8 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             )
         )
         root_key.append(col(root_number, root_alias))
+        if nested_order:
+            order, root_key = [], root_key[-1:]  # the number is the root's place in the order
 
     statement = select(select_parts, from_node, joins=join_clauses)
 
@@ -579,6 +587,10 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                 for pk in ctx.pk_columns[table.table_id]
             ]
         order = _then_by_root_key(order, root_key)
+    elif distinct and reads_base:
+        # The rows are the answer, each root one of the distinct values.
+        order = _then_by_root_key(order, distinct)
+    order += nested_order
     if order:
         statement.set("order", exp.Order(expressions=order))
 
@@ -590,9 +602,13 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
         # configured default_row_limit. (The lateral-ops base guard above is a
         # Cartesian-explosion guard, not the governance cap, and is kept.)
         if "limit" in args:
-            statement.set("limit", exp.Limit(expression=param(collector, int(args["limit"]))))
+            statement.set(
+                "limit", exp.Limit(expression=param(collector, whole_number(args["limit"])))
+            )
         if "offset" in args:
-            statement.set("offset", exp.Offset(expression=param(collector, int(args["offset"]))))
+            statement.set(
+                "offset", exp.Offset(expression=param(collector, whole_number(args["offset"])))
+            )
 
     return compiled_statement(
         statement,
@@ -702,6 +718,7 @@ def _compile_connection_field(  # REQ-218
                 sel_name,
                 None,
                 json=(table.table_id, phys_name.lower()) in ctx.json_columns,
+                json_decimals=json_decimals(ctx, table.table_id, phys_name),
                 integer=(table.table_id, phys_name.lower()) in ctx.integer_columns,
                 number=(table.table_id, phys_name.lower()) in ctx.number_columns,
                 data_type=registered_type(ctx, table.table_id, phys_name),
@@ -882,7 +899,7 @@ def compile_query(  # REQ-007, REQ-009, REQ-010, REQ-011, REQ-262, REQ-263, REQ-
                 if isinstance(vd, VariableDefinitionNode) and vd.default_value is not None:
                     var_name = vd.variable.name.value
                     if variables is None or var_name not in variables:
-                        defaults[var_name] = _extract_value(vd.default_value, None)
+                        defaults[var_name] = _extract_value(vd.default_value, None, value_as_given)
             if defaults:
                 effective_variables = {**(variables or {}), **defaults}
         variables = effective_variables
@@ -947,4 +964,12 @@ def compile_query(  # REQ-007, REQ-009, REQ-010, REQ-011, REQ-262, REQ-263, REQ-
                     span.set_attribute("db.statement", compiled.sql[:1000])
                 results.append(compiled)
 
-    return results
+    if not ctx.exact_decimals:
+        return results
+    return [_with_exact_decimals(compiled) for compiled in results]  # REQ-2171
+
+
+def _with_exact_decimals(compiled: CompiledQuery) -> CompiledQuery:
+    """``compiled`` with each column's decimal written as the string of its exact digits."""
+    columns = [dataclasses.replace(c, exact_decimals=True) for c in compiled.columns]
+    return dataclasses.replace(compiled, columns=columns)

@@ -15,6 +15,7 @@
 //! mirror keeps psycopg's rows.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::ffi::{c_int, c_void};
 
 use ops_pgexec::libpq::Libpq;
@@ -164,20 +165,37 @@ impl PgRead {
     /// The results the compiled execute made (REQ-2404), for a caller with no Python: `zone` and
     /// `kinds` as `PgBatches` has them. The caller keeps `results` alive for as long as this and
     /// the cells read from it are used.
-    pub fn of(results: &[RawResult], zone: Option<&str>, kinds: Vec<i64>) -> Result<PgRead, String> {
+    pub fn of<'a>(
+        results: impl Iterator<Item = &'a RawResult>,
+        zone: Option<&str>,
+        kinds: Vec<i64>,
+    ) -> Result<PgRead, String> {
         Ok(PgRead {
             libpq: ops_pgexec::libpq::libpq()?,
-            results: results.iter().map(|r| Ptr(r.as_ptr())).collect(),
+            results: results.map(|r| Ptr(r.as_ptr())).collect(),
             aware: Aware::of(zone),
             kinds,
         })
     }
 }
 
-/// A cell PostgreSQL's text alone cannot give (a numeric NaN or infinity, a date Python's calendar
-/// cannot hold), read as the row reader reads the Python value psycopg loads: the one place the
-/// reader takes the GIL, and only for such a cell.
+thread_local!(static WITHOUT_PYTHON: Cell<bool> = const { Cell::new(false) });
+
+/// `f`, where such a cell is refused instead (REQ-2404: the caller never takes the GIL).
+pub fn without_python<T>(f: impl FnOnce() -> T) -> T {
+    let outer = WITHOUT_PYTHON.replace(true);
+    let out = f();
+    WITHOUT_PYTHON.set(outer);
+    out
+}
+
+/// A cell PostgreSQL's text alone cannot give (a numeric NaN or infinity), read as the row reader
+/// reads the Python value psycopg loads: the one place the reader takes the GIL, and
+/// only for such a cell.
 fn through_python(f: impl for<'py> FnOnce(Python<'py>, &Cells<'py>) -> PyResult<P<'static>>) -> Res<P<'static>> {
+    if WITHOUT_PYTHON.get() {
+        return Err(refused("a value only Python reads"));
+    }
     Python::with_gil(|py| {
         let cells = Cells::new(py)?;
         f(py, &cells)
@@ -417,12 +435,6 @@ fn uuid(text: &[u8]) -> Res<[u8; 16]> {
     Ok(out)
 }
 
-/// A date or timestamp's text Python's calendar cannot hold: BC, or past year 9999
-/// (postgresql._past_python_calendar).
-fn past_calendar(text: &[u8]) -> bool {
-    text.ends_with(b" BC") || text.iter().position(|b| *b == b' ').unwrap_or(text.len()) > 10
-}
-
 fn infinity(text: &[u8]) -> i8 {
     match text {
         b"infinity" => 1,
@@ -438,12 +450,22 @@ fn digits(t: &[u8]) -> Res<i64> {
     Ok(t.iter().fold(0i64, |a, b| a * 10 + (b - b'0') as i64))
 }
 
-/// `YYYY-MM-DD` as days from 1970-01-01.
-fn ymd(t: &[u8]) -> Res<i64> {
-    if t.len() != 10 || t[4] != b'-' || t[7] != b'-' {
+/// A date's or timestamp's text without its era, and whether that is BC, which ends the text.
+fn era(text: &[u8]) -> (&[u8], bool) {
+    match text.strip_suffix(b" BC") {
+        Some(t) => (t, true),
+        None => (text, false),
+    }
+}
+
+/// `YYYY-MM-DD`, its year of four digits or more, as days from 1970-01-01.
+fn ymd(t: &[u8], bc: bool) -> Res<i64> {
+    let y = t.len().saturating_sub(6);
+    if !(4..=9).contains(&y) || t[y] != b'-' || t[y + 3] != b'-' {
         return Err(refused("not PostgreSQL's ISO text of a date"));
     }
-    Ok(days(digits(&t[0..4])? as i32, digits(&t[5..7])? as u8, digits(&t[8..10])? as u8))
+    let year = digits(&t[..y])? as i32;
+    Ok(days(if bc { 1 - year } else { year }, digits(&t[y + 1..y + 3])? as u8, digits(&t[y + 4..])? as u8))
 }
 
 fn date(text: &[u8]) -> Res<P<'static>> {
@@ -451,11 +473,8 @@ fn date(text: &[u8]) -> Res<P<'static>> {
     if sign != 0 {
         return Ok(P::InfDate(sign));
     }
-    if past_calendar(text) {
-        let t = ascii(text)?;
-        return through_python(|py, cells| cells.read(&cells.calendar_text_of(py, t)?, None));
-    }
-    Ok(P::Date(ymd(text)? as i32))
+    let (text, bc) = era(text);
+    Ok(P::Date(ymd(text, bc)?))
 }
 
 /// `HH:MM:SS[.ffffff]` as microseconds into the day.
@@ -523,15 +542,12 @@ fn timestamp(text: &[u8], aware: Option<Aware>) -> Res<P<'static>> {
     if sign != 0 {
         return Ok(P::InfDt(sign, aware.is_some()));
     }
-    if past_calendar(text) {
-        let t = ascii(text)?;
-        return through_python(|py, cells| cells.read(&cells.calendar_text_of(py, t)?, None));
-    }
-    if text.len() < 19 || text[10] != b' ' {
+    let (text, bc) = era(text);
+    let Some(gap) = text.iter().position(|b| *b == b' ') else {
         return Err(refused("not PostgreSQL's ISO text of a timestamp"));
-    }
-    let day = ymd(&text[0..10])?;
-    let rest = &text[11..];
+    };
+    let day = ymd(&text[..gap], bc)?;
+    let rest = &text[gap + 1..];
     let (clock_text, off_text) = match aware {
         None => (rest, None),
         Some(_) => match rest.iter().rposition(|b| *b == b'+' || *b == b'-') {
@@ -539,7 +555,7 @@ fn timestamp(text: &[u8], aware: Option<Aware>) -> Res<P<'static>> {
             None => return Err(refused("a timestamptz's text has no offset")),
         },
     };
-    let local_us = day * DAY_US + clock(clock_text)?;
+    let local_us = day as i128 * DAY_US as i128 + clock(clock_text)? as i128;
     Ok(match (aware, off_text) {
         (None, _) => P::Dt(Dt {
             local_us,
@@ -555,7 +571,7 @@ fn timestamp(text: &[u8], aware: Option<Aware>) -> Res<P<'static>> {
             })
         }
         (Some(Aware::Utc), Some(o)) => {
-            let off = offset(o)? as i64;
+            let off = offset(o)? as i128;
             P::Dt(Dt {
                 local_us: local_us - off * 1_000_000,
                 offset: Some(0),
@@ -564,6 +580,19 @@ fn timestamp(text: &[u8], aware: Option<Aware>) -> Res<P<'static>> {
         }
         (Some(_), None) => unreachable!("an aware timestamp's offset was found above"),
     })
+}
+
+/// The value of a date or timestamp a row holds as PostgreSQL's text (ir_types.CalendarText), by
+/// what the text has: a time of day, then an offset.
+pub(crate) fn calendar_text(text: &[u8]) -> Res<P<'static>> {
+    let (said, _) = era(text);
+    match said.iter().position(|b| *b == b' ') {
+        None => date(text),
+        Some(gap) => {
+            let zoned = said[gap..].iter().any(|b| *b == b'+' || *b == b'-');
+            timestamp(text, zoned.then_some(Aware::Session(None)))
+        }
+    }
 }
 
 // ---------------------------------------------------------------- the types read since REQ-2403

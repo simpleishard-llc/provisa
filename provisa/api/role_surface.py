@@ -46,7 +46,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable, Iterator, MutableMapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -61,6 +61,11 @@ class RoleSurface:
     rls: Any = None  # compiler.rls.RLSContext
     table_path_map: Any = None  # {gql field name -> {schema_name, table_name, domain_id}}
     proto: Any = None  # the role's .proto text
+    # The governed model the surface was built for (api/governed_model.py): its masks, tables and
+    # roles are the ones a request holding this surface is governed by, whatever is in force by
+    # then. None for a surface no build made (a steward's preview, whose state is its own): it is
+    # governed by the state it is read with.
+    model: Any = field(default=None, compare=False, repr=False)  # governed_model.GovernedModel
 
 
 class RoleSurfaceUnbuilt(RuntimeError):
@@ -76,15 +81,19 @@ class LazySurface:
     many requests ask at once. A failed build is held too, and raised to every reader; a build a
     request's deadline cut short is not held, and the next reader builds again."""
 
-    __slots__ = ("_build", "_failure", "_lock", "_reads", "_surface", "role_id")
+    __slots__ = ("_build", "_failure", "_lock", "_reads", "_renew", "_surface", "role_id")
 
     def __init__(
         self,
         role_id: str,
         build: Callable[[], RoleSurface],
         reads: Callable[[], RoleSurface] | None = None,
+        renew: Callable[[], LazySurface] | None = None,
     ) -> None:
         self.role_id = role_id
+        # A surface of the same inputs not built yet, for a setting a surface is built under
+        # (:func:`renew_surfaces`); None for one that rests on no such setting.
+        self._renew = renew
         self._build = build
         # The parts saying what the role reads -- its context and row filters -- without its
         # schema and proto (:meth:`reading`); None when only the whole surface can be built.
@@ -164,6 +173,24 @@ def role_surface(state: Any, role_id: str) -> RoleSurface | None:
     return resolved(state.surfaces.get(role_id))
 
 
+def governed_by(held: RoleSurface | LazySurface, model: Any) -> RoleSurface | LazySurface:
+    """``held`` as a surface of ``model``: an environment serving another's surfaces governs them
+    by its own masks. A lazy one stays unbuilt, and is renewed as the one it serves is."""
+    return (
+        _governed_lazy(held, model) if isinstance(held, LazySurface) else replace(held, model=model)
+    )
+
+
+def _governed_lazy(held: LazySurface, model: Any) -> LazySurface:
+    renew = held._renew
+    return LazySurface(
+        held.role_id,
+        lambda: replace(held.resolve(), model=model),
+        lambda: replace(held.reading(), model=model),
+        None if renew is None else lambda: _governed_lazy(renew(), model),
+    )
+
+
 # Installs are rare (a build, a meta-role's first use) and come from more than one lock's
 # holders; this serializes the read-copy-replace below so none is lost.
 _INSTALL = threading.Lock()
@@ -180,6 +207,24 @@ def install_surface(holder: Any, role_id: str, surface: RoleSurface | LazySurfac
         else:
             surfaces[role_id] = surface
         holder.surfaces = surfaces
+
+
+def renew_surfaces(holder: Any, holds: Callable[[RoleSurface], bool]) -> bool:
+    """Replace each lazy surface of ``holder`` by an unbuilt one of the same inputs, but one built
+    already that ``holds`` what it is served under now; whether any was replaced (REQ-2171)."""
+    with _INSTALL:
+        surfaces = dict(holder.surfaces)
+        renewed = False
+        for role_id, held in surfaces.items():
+            if not isinstance(held, LazySurface) or held._renew is None:
+                continue
+            if held._surface is not None and holds(held._surface):
+                continue
+            surfaces[role_id] = held._renew()
+            renewed = True
+        if renewed:
+            holder.surfaces = surfaces
+    return renewed
 
 
 class SurfacePart(MutableMapping):

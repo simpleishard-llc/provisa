@@ -373,6 +373,10 @@ def _ids(model, duck, where: str) -> list[int]:
         ('{name: {niregex: "^B"}}', [1, 3]),
         ("{id: {nin: [1, 2]}}", [3, 4]),
         ("{id: {nin: []}}", [1, 2, 3, 4]),
+        ("{name: {in: []}}", []),  # #412
+        ("{_not: {name: {in: []}}}", [1, 2, 3, 4]),
+        ('{_or: [{name: {in: []}}, {name: {eq: "apple"}}]}', [1]),
+        ("{name: {eq: null}}", []),
         ("{doc: {contains: {a: 1}}}", [1]),
         ("{doc: {contained_in: {a: 2, b: 5}}}", [2]),
         ('{doc: {has_key: "a"}}', [1, 2]),
@@ -395,6 +399,65 @@ def _ids(model, duck, where: str) -> list[int]:
 )
 def test_each_operator_answers_on_duckdb_as_postgresql_does(model, duck, where, expected):
     assert _ids(model, duck, where) == expected
+
+
+@pytest.mark.parametrize("op", ["contains", "contained_in", "eq"])
+def test_a_null_in_a_json_value_is_the_json_null(model, duck, op):
+    """#413: as a variable's is."""
+    duck.execute("BEGIN")
+    try:
+        duck.execute("INSERT INTO pg.public.items VALUES (5, NULL, '{\"a\":null}', NULL, NULL)")
+        assert _ids(model, duck, f"{{doc: {{{op}: {{a: null}}}}}}") == [5]
+    finally:
+        duck.execute("ROLLBACK")
+
+
+@pytest.mark.parametrize("engine", ["postgres", "trino", "snowflake", "bigquery", "tsql", "oracle"])
+@pytest.mark.parametrize("op", ["in", "nin"])
+def test_a_comparison_with_no_value_is_no_empty_list_on_any_engine(model, op, engine):
+    """#412: IN () is no engine's SQL."""
+    _schema, ctx, gov, _tables = model
+    compiled = _compiled(model, f"{{id: {{{op}: []}}}}")
+    sql = transpile(
+        lower_to_catalog_physical(apply_governance(compiled.sql, gov), ctx), engine, generated=True
+    )
+    assert " IN " not in sql, sql
+    assert compiled.params == []
+
+
+@pytest.mark.parametrize(
+    ("column", "op"),
+    [
+        ("id", "in"),
+        ("id", "nin"),
+        ("id", "is_null"),
+        ("name", "nregex"),
+        ("name", "nsimilar"),
+        ("doc", "has_key"),
+        ("doc", "has_keys_any"),
+    ],
+)
+def test_a_null_no_comparison_can_take_is_refused_by_name(model, column, op):
+    """#413: read as a list, a flag, a pattern or a key, a null would keep rows nobody asked for."""
+    with pytest.raises(ValueError, match=f"operator '{op}' takes no null"):
+        _compiled(model, f"{{{column}: {{{op}: null}}}}")
+
+
+@pytest.mark.parametrize("op", ["eq", "neq", "like", "nlike", "ilike", "nilike"])
+def test_a_virtual_column_compared_with_null_keeps_no_row(op):
+    from provisa.compiler.sql_where import _compile_virtual_col_filter
+
+    # Unknown, as a column's comparison with null is: its NOT keeps no row either.
+    (held,) = _compile_virtual_col_filter("None", {op: None})
+    assert held.sql("postgres") == "'None' = NULL"
+
+
+@pytest.mark.parametrize("op", ["in", "nin"])
+def test_a_virtual_column_takes_no_null_for_a_list(op):
+    from provisa.compiler.sql_where import _compile_virtual_col_filter
+
+    with pytest.raises(ValueError, match=f"operator '{op}' takes no null"):
+        _compile_virtual_col_filter("items", {op: None})
 
 
 @pytest.mark.parametrize(
@@ -427,12 +490,13 @@ def test_an_arrays_equality_takes_each_engines_grid_form(model, op, name):
 
 
 def test_an_arrays_equality_takes_a_list(model):
+    """A null is no list; a single value is the list of it (test_graphql_single_value_lists)."""
     from provisa.compiler.params import ParamCollector
     from provisa.compiler.sql_nodes import col
     from provisa.compiler.sql_where import _compile_column_filter
 
     with pytest.raises(ValueError, match="'eq' on an array column takes a list"):
-        _compile_column_filter(col("scores", "t0"), {"eq": 1}, ParamCollector(), "json", "INT[]")
+        _compile_column_filter(col("scores", "t0"), {"eq": None}, ParamCollector(), "json", "INT[]")
 
 
 # --- an array of an enum or a composite (REQ-2398) --------------------------------------------

@@ -19,6 +19,7 @@ NoopCacheStore: used when Redis is not configured (caching disabled).
 from __future__ import annotations
 
 import logging
+import math
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -41,6 +42,16 @@ _ENCODED = ":enc"
 _PARTS = ":parts"
 # The marker of a GraphQL answer part's own key (REQ-2399, ``cache.parts``).
 _PART_KEY = ":answer-part:"
+
+
+def reading_s() -> int:
+    """Seconds a kept GraphQL answer's parts outlive the entry that named them (REQ-2399): the most
+    a request may take. One that found the entry a moment before it went (its time was up, its
+    table changed, or another answer took its place) reads the answer it began to send whole; no
+    later request finds it."""
+    from provisa.core.limits import request_timeout_for
+
+    return math.ceil(request_timeout_for("graphql"))
 
 
 @dataclass(frozen=True)
@@ -195,6 +206,11 @@ class RedisCacheStore(CacheStore):  # REQ-230, REQ-231
         """The Redis key of ``key`` in ``tenant_id``'s prefix: where an entry, or a GraphQL
         answer part (REQ-2399, ``cache.parts``), is held."""
         return self._prefixed_key(key, tenant_id)
+
+    @property
+    def url(self) -> str | None:
+        """The Redis it is kept in; None when that is embedded in this process (REQ-829)."""
+        return self._redis_url
 
     async def client(self) -> Any:
         """The connected Redis client GraphQL answer parts are written to and read from
@@ -363,14 +379,20 @@ class RedisCacheStore(CacheStore):  # REQ-230, REQ-231
         scoped = f"{place}:m*"
         entries = [k async for k in self._redis.scan_iter(match=self.PREFIX + scoped)]
         index = [k async for k in self._redis.scan_iter(match=self.TABLE_PREFIX + scoped)]
-        if entries or index:
-            await self._redis.delete(*entries, *index)
-        # REQ-2399: a GraphQL answer's parts and their list are of its entry, not entries.
+        # REQ-2399: a GraphQL answer's parts and their list are of its entry, not entries. With it
+        # gone no request finds the parts, and they go once none can still be reading them.
+        parts = [k for k in entries if _PART_KEY.encode() in k]
+        gone = [*set(entries).difference(parts), *index]
+        pipe = self._redis.pipeline()
+        if gone:
+            pipe.delete(*gone)
+        for part in parts:
+            pipe.expire(part, reading_s())
+        await pipe.execute()
         return sum(
             1
-            for k in entries
+            for k in set(entries).difference(parts)
             if not k.endswith((b":meta", _ENCODED.encode(), _PARTS.encode()))
-            and _PART_KEY.encode() not in k
         )
 
     async def invalidate_by_table(
@@ -386,7 +408,8 @@ class RedisCacheStore(CacheStore):  # REQ-230, REQ-231
             return 0
         prefix = self._prefixed_key("", tenant_id)
         entries = [prefix + (ck.decode() if isinstance(ck, bytes) else ck) for ck in cache_keys]
-        # REQ-2399: a kept GraphQL answer lists its parts beside its entry; they go with it.
+        # REQ-2399: a kept GraphQL answer lists its parts beside its entry. With it gone no request
+        # finds them, and they go once none can still be reading them.
         listed = self._redis.pipeline()
         for entry in entries:
             listed.smembers(entry + _PARTS)
@@ -397,8 +420,8 @@ class RedisCacheStore(CacheStore):  # REQ-230, REQ-231
             pipe.delete(entry + ":meta")
             pipe.delete(entry + _ENCODED)  # REQ-1867: dropped with their entry
             pipe.delete(entry + _PARTS)
-        if parts:
-            pipe.delete(*parts)
+        for part in parts:
+            pipe.expire(part, reading_s())
         pipe.delete(tkey)
         await pipe.execute()
         return len(cache_keys)

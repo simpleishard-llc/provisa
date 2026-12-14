@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterable, Iterator
 from provisa.processors.contract import Schema, TransportAdapter, validate_rows
 from provisa.processors.framing import ndjson_decode, ndjson_encode
 from provisa.processors.shell import ProcessorError
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 # A poster sends the NDJSON request body to the endpoint and returns the raw NDJSON response body.
 Poster = Callable[[str, bytes], bytes]
@@ -31,7 +32,7 @@ def _default_poster(url: str, body: bytes) -> bytes:
     import urllib.request
 
     if not url.startswith(("http://", "https://")):
-        raise ProcessorError(f"HTTP processor URL must be http(s): {url!r}")
+        raise ProcessorError(f"HTTP processor URL must be http(s): {shown_address(url)!r}")
     req = urllib.request.Request(  # noqa: S310 - scheme validated above
         url, data=body, method="POST", headers={"Content-Type": "application/x-ndjson"}
     )
@@ -39,7 +40,7 @@ def _default_poster(url: str, body: bytes) -> bytes:
         with urllib.request.urlopen(req, timeout=30) as resp:  # nosec B310 - scheme validated
             return resp.read()
     except OSError as exc:
-        raise ProcessorError(f"HTTP processor {url!r} failed: {exc}") from exc
+        raise ProcessorError(f"HTTP processor {shown_address(url)!r} failed: {exc}") from exc
 
 
 class HttpAdapter(TransportAdapter):  # REQ-940

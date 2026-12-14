@@ -188,6 +188,15 @@ def _result_of(stmt, empty):
     ):
         definition = MagicMock()
         definition.one.return_value = SimpleNamespace(view_sql=None, domain_id="default")
+        definition.fetchone.return_value = SimpleNamespace(
+            view_sql=None,
+            source_definition=None,
+            source_id="s1",
+            domain_id="default",
+            table_name="orders",
+            alias=None,
+            unique_constraints=[],
+        )
         return definition
     if "registered_tables.technical_removed" in str(stmt):
         # the saved table's own row: the save just wrote it, so the ontology question

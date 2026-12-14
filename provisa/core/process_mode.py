@@ -46,6 +46,10 @@ def mode() -> str:
     return _mode
 
 
+def is_coordinator() -> bool:
+    return _mode == COORDINATOR
+
+
 class CoordinatorServesNoData(RuntimeError):
     """A data request reached a coordinator (REQ-1916), which serves none."""
 

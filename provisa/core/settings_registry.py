@@ -41,7 +41,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from provisa.core import deployment_settings
+from provisa.core import deployment_settings, model_epochs
 from provisa.core.request_context import acting_org_overrides
 
 if TYPE_CHECKING:
@@ -59,6 +59,7 @@ CARDS = (
     "network",
     "cache",
     "redirect",
+    "responses",
     "telemetry",
     "mcp",
     "provisioning",
@@ -227,6 +228,7 @@ def bind_config(config: dict[str, Any]) -> None:
     """Name the parsed config file this process runs on (the API layer does this at config load)."""
     global _config
     _config = config
+    model_epochs.moved()  # REQ-2404
 
 
 # --- parsing --------------------------------------------------------------------------------------

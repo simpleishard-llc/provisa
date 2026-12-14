@@ -16,6 +16,7 @@ reads or writes by a dialect's name goes through Provisa's subclasses, and sqlgl
 are never changed. The parsers are provisa.transpiler.sqlglot_ext's (compiled with sqlglot on its
 compiled build); the generators are subclasses here, as Provisa makes generator subclasses of its
 own at run time (bind_style, federation.sql_nodes), which the compiled build allows for generators.
+The tokenizer is here too: sqlglot's Tokenizer stays interpreted on its compiled build.
 
 Imported by provisa.transpiler, after semantic_dialect has filled sqlglot's shared tables."""
 
@@ -32,6 +33,7 @@ from sqlglot.dialects.oracle import Oracle as _Oracle
 from sqlglot.dialects.postgres import Postgres as _Postgres
 from sqlglot.dialects.redshift import Redshift as _Redshift
 from sqlglot.dialects.risingwave import RisingWave as _RisingWave
+from sqlglot.tokenizer_core import TokenizerCore
 
 from provisa.transpiler import oracle_dialect, sqlglot_ext
 from provisa.transpiler.pg_syntax import quoted_call_sql
@@ -52,8 +54,50 @@ class ProvisaPostgresGenerator(_Postgres.Generator):  # type: ignore[name-define
     anonymous_sql = _make_anonymous_sql(_Postgres.Generator)
 
 
+class ProvisaPostgresTokenizer(_Postgres.Tokenizer):  # type: ignore[name-defined,misc]
+    """PostgreSQL's tokenizer on :class:`sqlglot_ext.ProvisaPostgresTokenizerCore`."""
+
+    def _init_core(self) -> TokenizerCore:
+        # sqlglot's Tokenizer._init_core, the core built as Provisa's subclass.
+        return sqlglot_ext.ProvisaPostgresTokenizerCore(
+            single_tokens=self.SINGLE_TOKENS,
+            keywords=self.KEYWORDS,
+            quotes=self._QUOTES,
+            format_strings=self._FORMAT_STRINGS,
+            identifiers=self._IDENTIFIERS,
+            comments=self._COMMENTS,
+            string_escapes=self._STRING_ESCAPES,
+            byte_string_escapes=self._BYTE_STRING_ESCAPES,
+            identifier_escapes=self._IDENTIFIER_ESCAPES,
+            commands=self.COMMANDS,
+            command_prefix_tokens=self.COMMAND_PREFIX_TOKENS,
+            nested_comments=self.NESTED_COMMENTS,
+            dash_comment_requires_boundary=self.DASH_COMMENT_REQUIRES_BOUNDARY,
+            comments_terminate_at_newline_only=self.COMMENTS_TERMINATE_AT_NEWLINE_ONLY,
+            hint_start=self.HINT_START,
+            tokens_preceding_hint=self.TOKENS_PRECEDING_HINT,
+            has_bit_strings=bool(self.BIT_STRINGS),
+            has_hex_strings=bool(self.HEX_STRINGS),
+            numeric_literals=self.NUMERIC_LITERALS,
+            var_single_tokens=self.VAR_SINGLE_TOKENS,
+            string_escapes_allowed_in_raw_strings=self.STRING_ESCAPES_ALLOWED_IN_RAW_STRINGS,
+            heredoc_tag_is_identifier=self.HEREDOC_TAG_IS_IDENTIFIER,
+            heredoc_string_alternative=self.HEREDOC_STRING_ALTERNATIVE,
+            keyword_trie=self._KEYWORD_TRIE,
+            numbers_can_be_underscore_separated=self.dialect.NUMBERS_CAN_BE_UNDERSCORE_SEPARATED,
+            numbers_can_have_decimals=self.NUMBERS_CAN_HAVE_DECIMALS,
+            identifiers_can_start_with_digit=self.dialect.IDENTIFIERS_CAN_START_WITH_DIGIT,
+            unescaped_sequences=self.dialect.UNESCAPED_SEQUENCES,
+            numeric_escapes=self.NUMERIC_ESCAPES,
+            drop_unknown_escapes=self.DROP_UNKNOWN_ESCAPES,
+            numeric_escapes_are_bytes=self.NUMERIC_ESCAPES_ARE_BYTES,
+            byte_strings_are_bytes=self.dialect.BYTE_STRING_IS_BYTES_TYPE,
+            lone_surrogate_replacement=self.LONE_SURROGATE_REPLACEMENT,
+        )
+
+
 class Postgres(_Postgres):
-    Tokenizer = sqlglot_ext.ProvisaPostgresTokenizer
+    Tokenizer = ProvisaPostgresTokenizer
     Parser = sqlglot_ext.ProvisaPostgresParser
     Generator = ProvisaPostgresGenerator
 

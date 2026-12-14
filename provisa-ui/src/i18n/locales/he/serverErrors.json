@@ -141,6 +141,7 @@
       "unknown_command": "פקודה לא מוכרת '{{name}}'",
       "write_not_admitted": "התפקיד '{{role}}' אינו רשאי לבצע כתיבה זו: כתיבה דורשת את הרשאת הכתיבה, גישת כתיבה לכל עמודה שנכתבת, ושורות שמסנן השורות של התפקיד מתיר.",
       "write_not_supported": "'{{table}}' אינה מקבלת {{operation}}: המקור שלה אינו יכול לבצע זאת",
+      "source_being_rebuilt": "המקור '{{source}}' השתנה והמודל נבנה מחדש איתו: יש לנסות שוב בעוד רגע",
       "source_unbound": "למקור '{{source}}' אין חיבור בסביבה '{{env}}': יש לקשר אותו או להעתיק אותו מחדש מסביבת האב",
       "system_catalog_unavailable": "הקטלוג '{{catalog}}' של המנוע נמצא בתהליך רישום. יש לנסות שוב בעוד רגע.",
       "domain_not_accessible": "לתפקיד '{{role_id}}' אין גישה לתחום '{{domain}}'",
@@ -335,6 +336,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} היא תצוגת קטלוג של תחום meta ולא ניתן לקרוא אותה בהוראה אחת יחד עם טבלה של מקור נתונים: קראו אותן בשתי הוראות.",
+      "engine_starting": "מנוע השאילתות {{engine}} עדיין עולה, והשאילתה הזו זקוקה לו. נסה שוב בקרוב.",
       "function_unsupported": "ל-{{function}}() אין מקבילה ב-{{dialect}}."
     },
     "replication": {
@@ -590,8 +592,12 @@
       "table_not_in_graphql": "{{table}} אינה חשופה בסכמת GraphQL המהודרת של אף תפקיד",
       "table_not_in_cypher": "{{table}} אינה חשופה בסכמת הגרף Cypher המהודרת",
       "relationship_column_not_registered": "הקשר '{{relationship}}' מצטרף על עמודה שאינה רשומה בטבלה '{{table}}': {{columns}}. יש לרשום תחילה את העמודה בטבלה.",
+      "key_column_unsized": "לטבלה '{{table}}' יש מפתח על עמודה מספרית ללא דיוק וקנה מידה: {{columns}}. יש להגדיר גודל לעמודה.",
+      "numeric_size_invalid": "העמודה {{table}}.{{column}} מוצהרת כ-'{{declared}}', גודל שעמודה מספרית אינה יכולה לקבל: הדיוק הוא בין 1 ל-76, וקנה המידה הוא בין 0 לדיוק.",
       "role_request_approved": "התפקיד {{role}} אושר עבור {{user}}",
-      "column_request_approved": "קריאה הוענקה ל-{{roles}} ב-{{domain}}"
+      "column_request_approved": "קריאה הוענקה ל-{{roles}} ב-{{domain}}",
+      "relationship_same_entity_unpaired": "לא ניתן לסמן את הקשר '{{relationship}}' כאותה ישות: העמודות מותאמות לפי הסדר, ומספר העמודות {{source_columns}} של {{source}} שונה ממספר העמודות {{target_columns}} של {{target}}",
+      "declared_size_missing": "עמודה '{{column}}': כדי להצהיר על הגודל שלה נדרש טיפוס מספרי עם דיוק ומספר ספרות אחרי הנקודה"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",
@@ -871,7 +877,11 @@
       "name_taken_unscoped": "מונח בשם '{{name}}' כבר קיים ללא תחום, ולכן הוא חל על כל תחום. בחר שם אחר.",
       "column_covered": "העמודה {{column}} כבר מעגנת מונח, ולכן לא נוצרת טיוטה מהתיאור שלה.",
       "column_excluded": "העמודה {{column}} מתויגת כטכנית או כלא ממודלת, ולכן אין לה מונח.",
-      "column_undescribed": "לעמודה {{column}} אין תיאור שממנו אפשר ליצור טיוטת מונח."
+      "column_undescribed": "לעמודה {{column}} אין תיאור שממנו אפשר ליצור טיוטת מונח.",
+      "edge_set_empty": "אין קשת מונח מוצעת לקבלה.",
+      "edge_set_changed": "קשתות המונח המוצעות השתנו מאז התצוגה המקדימה. הציגו אותה שוב.",
+      "edge_set_not_found": "הקבלה המרוכזת הזו אינה קיימת עוד.",
+      "edge_set_undone": "הקבלה המרוכזת הזו כבר בוטלה."
     },
     "table": {
       "requires_parameters": "לא ניתן לספור או ליצור פרופיל לטבלה {{table}}: היא דורשת את {{parameters}}. תנו ערך לכל אחד מהם כדי לקרוא את השורות שלה."
@@ -1087,6 +1097,13 @@
       "columns_gone": "העמודה {{columns}} אינה עוד בתחום זה.",
       "sensitive_columns": "העמודה {{columns}} רגישה; הענקתה דורשת את הזכות לנתונים רגישים ב-{{domain}}.",
       "decider_unknown": "ההחלטה אינה מציינת מי קיבל אותה."
+    },
+    "text_embedding": {
+      "not_found": "לעמודה '{{column}}' אין תג natural_language",
+      "paused": "ההטמעה של {{column}} מושהית: חדשו אותה כדי להריץ",
+      "run_started": "ההטמעה של {{column}} התחילה",
+      "was_paused": "ההטמעה של {{column}} הושהתה",
+      "was_resumed": "ההטמעה של {{column}} חודשה"
     }
   }
 }

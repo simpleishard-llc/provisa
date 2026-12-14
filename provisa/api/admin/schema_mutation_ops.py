@@ -44,6 +44,7 @@ from provisa.api.admin._table_ops import _build_columns_for_input, column_field_
 from provisa.security.masking import MaskConstantNotText, MaskUnreachable
 from provisa.api.admin._live_mappers import table_model_from_input as _table_model_from_input
 from provisa.api.admin._retired_objects import retired_name_result
+from provisa.core.repositories.key_size import KeyColumnUnsized, require_relationship_keys_sized
 from provisa.core.repositories.retirement import RetiredNameTaken
 from provisa.api.admin._table_settings import (
     TableSaveRefused,
@@ -85,6 +86,13 @@ def column_not_registered_result(absent: "ColumnNotRegistered") -> MutationResul
     )
 
 
+def key_column_unsized_result(unsized: KeyColumnUnsized) -> MutationResult:  # REQ-826
+    """The refusal of a key on a numeric column that declares no size, by name."""
+    return MutationResult(
+        success=False, message=str(unsized), code=unsized.code, params=unsized.params
+    )
+
+
 async def _apply_mv_relationship_gate(
     info: StrawberryInfo, input: TableInput, *, approved: bool = False
 ) -> MutationResult | None:  # REQ-1140, REQ-1327
@@ -99,7 +107,8 @@ async def _apply_mv_relationship_gate(
       creation request, and block publication (returns the queued result). Re-executing the queued
       view request after the relationships are approved re-runs this gate, which now passes.
     A missing relationship on a column its table does not have registered is refused by name, as
-    saving it would be (REQ-2400): nothing is created or queued. So is a join on an unqualified
+    saving it would be (REQ-2400): nothing is created or queued. So is one keyed on a numeric
+    column that declares no size (REQ-826), and a join on an unqualified
     column that more than one of the sources in scope has, or none.
     """
     if not (input.view_sql and input.materialize):
@@ -154,8 +163,18 @@ async def _apply_mv_relationship_gate(
         try:
             for rel in made:
                 await relationship_repo.require_registered_columns(conn, rel)
+            for m in decision.missing:
+                await require_relationship_keys_sized(
+                    conn,
+                    (
+                        (m.left_table_id, (m.dep.left_column,)),
+                        (m.right_table_id, (m.dep.right_column,)),
+                    ),
+                )
         except relationship_repo.ColumnNotRegistered as absent:
             return column_not_registered_result(absent)
+        except KeyColumnUnsized as unsized:
+            return key_column_unsized_result(unsized)
 
         if has_capability(info, "create_relationship"):
             # Trusted author: auto-create + approve each missing relationship (a row IS approval).
@@ -401,8 +420,14 @@ async def register_table(
         input.source_id,
         input.domain_id,
     )
+    from provisa.api.admin._left_out import null_setting, register_left_out
     from provisa.api.admin._table_ops import land_transform_view
+    from provisa.api.admin._table_settings import null_refused
 
+    _null = null_setting(input)
+    if _null is not None:
+        return null_refused(_null)
+    register_left_out(input)
     land_transform_view(input)  # REQ-2131
     # REQ-1531/REQ-433: a registration names its domain, on every path; refused before anything else.
     _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias)
@@ -913,6 +938,8 @@ async def register_table(
                             },
                         )
                     )
+                except KeyColumnUnsized as _key:  # REQ-826: a key column declares its size
+                    raise TableSaveRefused(key_column_unsized_result(_key))
                 except table_repo.ColumnDropRefused as _drop:
                     # REQ-1918: a column something still refers to is not dropped.
                     raise TableSaveRefused(await column_drop_refusal(info, _conn, _drop))
@@ -1035,6 +1062,7 @@ async def register_table(
             _effective_view_sql,
             input.mv_refresh_interval,
             input.change_signal,
+            schema_name=model.schema_name,
             consistency=input.mv_consistency,  # REQ-879
             preprocess=input.mv_preprocess,  # REQ-957
             hold_on_failing_checks=input.mv_hold_on_failing_checks,  # REQ-2133
@@ -1090,7 +1118,12 @@ async def register_table(
     if _effective_view_sql and input.materialize:
         from provisa.api.admin.schema_common import activate_view_mv
 
-        await activate_view_mv(input.table_name)
+        await activate_view_mv(model.schema_name, input.table_name)
+    # REQ-2282: text a source's registration tagged is embedded from now on, in the background.
+    from provisa.api.app import state as _text_state
+    from provisa.vector.text_runtime import table_registered
+
+    await table_registered(_text_state, pool, table_id)
     from provisa.dq.scan import reschedule_org_checkers
 
     await reschedule_org_checkers()  # REQ-1443: a checker table scans from now on

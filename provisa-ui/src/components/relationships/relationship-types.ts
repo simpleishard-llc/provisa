@@ -33,6 +33,28 @@ export function keyColumns(stored: string): string[] {
     .filter((k) => k !== "");
 }
 
+/** The column of an end that takes one, a function's or a code resolver's: a composite key's
+ *  columns are none of them it. */
+export function oneColumn(stored: string): string {
+  return keyColumns(stored).length > 1 ? "" : stored;
+}
+
+/** How many columns each end of a relationship names. */
+export type UnpairedKeys = { source: number; target: number };
+
+/** The two ends' lengths when a form joins two tables by keys that do not pair: the columns pair
+ *  in order, so each end names as many as the other. Null when they pair, when an end is not
+ *  picked yet, and through a junction, where each end pairs with its own junction key
+ *  (REQ-1586). */
+export function unpairedKeys(
+  form: Pick<RelForm, "targetType" | "sourceColumn" | "targetColumn" | "viaTable">,
+): UnpairedKeys | null {
+  if (form.targetType !== "table" || form.viaTable) return null;
+  const source = keyColumns(form.sourceColumn).length;
+  const target = keyColumns(form.targetColumn).length;
+  return source > 0 && target > 0 && source !== target ? { source, target } : null;
+}
+
 export interface Candidate {
   id: number;
   source_table_id: number;
@@ -56,6 +78,10 @@ export function candidateName(c: Candidate, tableNameById: Record<string, string
   const tgtTable = tableNameById[c.target_table_id] ?? String(c.target_table_id);
   return c.suggested_name || `${srcTable}-${c.source_column}-to-${tgtTable}`;
 }
+
+/** REQ-826: the sized types given for key columns that declare none, by table (tableRef), then
+ *  column. */
+export type KeySizes = Record<string, Record<string, string>>;
 
 export const EMPTY_FORM = {
   id: "",
@@ -89,6 +115,7 @@ export const EMPTY_FORM = {
   viaTypeColumn: "",
   viaTypeValue: "",
   viaLabelSource: "",
+  keySizes: {} as KeySizes,
   // REQ-2099: the target's parameters this edge feeds, each from a source column.
   parameters: [] as RelationshipParameter[],
   // REQ-2249: a code resolver relating the two tables, and its columns carrying each one's key.

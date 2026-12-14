@@ -1814,13 +1814,14 @@ class ProvisaFlightServer(
         """Execute the query ticket under the role's own ``max_flight_streams`` gate, if any."""
         if limiter and cap:
             key = f"rl:flight:{role_id}"
-            ok = run_on_connection_loop(limiter.acquire(key, cap))
-            if not ok:
-                raise _flight_error("max concurrent Arrow Flight streams reached")
-            try:
+            # REQ-1905: counted and uncounted where the request's deadline does not interrupt.
+            with request_deadline.holding(
+                lambda: run_on_connection_loop(limiter.acquire(key, cap)),
+                lambda: run_on_connection_loop(limiter.release(key)),
+            ) as ok:
+                if not ok:
+                    raise _flight_error("max concurrent Arrow Flight streams reached")
                 return self._execute_query(request)
-            finally:
-                run_on_connection_loop(limiter.release(key))
         return self._execute_query(request)
 
     def list_actions(
@@ -1990,7 +1991,8 @@ class ProvisaFlightServer(
             raise _flight_error(f"No schema for role {role_id!r}")
 
         schema = cast("GraphQLSchema", surface.schema)
-        ctx = surface.context
+        # Arrow, not JSON: a relationship's JSON text holds a decimal's exact digits (REQ-2171).
+        ctx = surface.context.with_exact_decimals()
         rls = surface.rls
         role = self._state.roles.get(role_id)
 
@@ -2047,10 +2049,9 @@ class ProvisaFlightServer(
         params_obj = request.get("params") or {}
         params: dict[str, object] = params_obj if isinstance(params_obj, dict) else {}
 
-        if role_id not in self._state.contexts:
+        ctx = self._state.contexts.get(role_id)
+        if ctx is None:
             raise _flight_error(f"No schema for role {role_id!r}")
-
-        ctx = self._state.contexts[role_id]
 
         # REQ-1877: a statement this role already translated under this schema generation is not
         # parsed or translated again — only its values are bound.
@@ -2064,6 +2065,7 @@ class ProvisaFlightServer(
         kept = TranslationRequest(
             self._state,
             role_id,
+            context=ctx,
             surface="flight",
             domain_access=None,
             cypher=query_text,
@@ -2078,6 +2080,7 @@ class ProvisaFlightServer(
             label_map = kept_label_map(
                 self._state,
                 role_id,
+                context=ctx,
                 domain_access=_role_domain_access,
                 cross_domain=False,
                 business_view=False,
@@ -2410,6 +2413,7 @@ class ProvisaFlightServer(
         flight.RecordBatchStream | flight.GeneratorStream
     ):  # REQ-267, REQ-266  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """Execute SQL through the shared governance pipeline and return Arrow record batches."""
+        from provisa.compiler.result_shape import RegisteredType
         from provisa.compiler.sql_gen import ColumnRef
         from provisa.executor.result import QueryResult
         from provisa.pgwire._pipeline import (
@@ -2455,7 +2459,16 @@ class ProvisaFlightServer(
                 ColumnRef(field_name=c, column=c, alias=None, nested_in=None)
                 for c in result.column_names
             ]
-            table = rows_to_arrow_table(result.rows, columns, result_types=result.column_types)
+            # REQ-1159, REQ-1961: a column the command declares is read as its declared type, with
+            # or without rows, so the rows arrive with the schema the call is described by.
+            table = rows_to_arrow_table(
+                result.rows,
+                columns,
+                shape=None
+                if result.contract is None
+                else [(name, RegisteredType(declared)) for name, declared in result.contract],
+                result_types=result.column_types,
+            )
             return self._license_stream(table, role_id)  # REQ-1137
 
         plan = result

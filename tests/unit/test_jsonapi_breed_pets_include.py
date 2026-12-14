@@ -20,7 +20,6 @@ pets one-to-many, and pets declares no primary key, so each pet is ``<breed name
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import httpx
@@ -34,6 +33,7 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from tests.role_state import with_surfaces
+from tests.helpers import stand_in_plan
 
 _EXPLORER_ROLES = (
     "analyst,data_product_owner,data_steward,developer,dq_reader,dq_steward,modeler,org_admin,"
@@ -162,8 +162,8 @@ def client(monkeypatch):
     """
     from fastapi import FastAPI
 
-    from provisa.api.jsonapi.generator import _get_scalar_fields, create_jsonapi_router
-    from provisa.api.jsonapi.naming import scalar_name_maps
+    from provisa.api.jsonapi.generator import create_jsonapi_router
+    from provisa.api.jsonapi.naming import column_fields, scalar_name_maps
     from provisa.auth.middleware import AuthMiddleware
     from provisa.executor import json_encoders
 
@@ -173,8 +173,8 @@ def client(monkeypatch):
     ctx = build_context(si)
 
     real = json_encoders.jsonapi
-    root, _ = scalar_name_maps(ctx, 2, _get_scalar_fields(schema, "s__animalBreeds"))
-    _, child = scalar_name_maps(ctx, 1, _get_scalar_fields(schema, "s__pets"))
+    root, _ = scalar_name_maps(ctx, 2, column_fields(schema, "s__animalBreeds"))
+    _, child = scalar_name_maps(ctx, 1, column_fields(schema, "s__pets"))
 
     def encode(_engine_batches, columns, *args, **kwargs):
         return real(_batches(columns, _BREEDS, root, child), columns, *args, **kwargs)
@@ -216,13 +216,13 @@ def client(monkeypatch):
         sdl_joins,
     ):
         sql, _ = entry_parts(statement)
-        return SimpleNamespace(_is_count="COUNT(*)" in sql)
+        return stand_in_plan(sql=sql)
 
     async def _fake_execute(plan, state):
         result = MagicMock()
         result.redirect = None
         result.cache_entry = None
-        result.rows = [[len(_BREEDS)]] if plan._is_count else [[]]
+        result.rows = [[len(_BREEDS)]] if "COUNT(*)" in plan.sql else [[]]
         return result
 
     monkeypatch.setattr("provisa.pgwire._pipeline._govern_and_route_compiled", _fake_govern)

@@ -1,11 +1,25 @@
-// provisa._encoders.audit: what Python hands the audit queue.
+// provisa._encoders.audit: the queue as provisa/audit/writer.py uses it.
+//
+// A record is an `AuditRecord`, which the queue keeps and never reads. The GIL is held to hand one
+// in and to hand a batch out; every wait is without it.
 
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
 
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
-use crate::Limits;
+use crate::{Bounded, Haste, Limits, Queue, Record, Refused};
+
+pyo3::create_exception!(
+    provisa._encoders.audit,
+    AuditQueueFull,
+    PyRuntimeError,
+    "The audit queue stayed full for the request's whole remaining deadline."
+);
+
+/// How often a wait on Python's behalf looks for a signal, so that Ctrl-C ends it.
+const SIGNALS: Duration = Duration::from_millis(100);
 
 /// The queue's bounds, writer.py's constants.
 #[pyclass(name = "Limits", module = "provisa._encoders.audit", frozen, eq)]
@@ -39,8 +53,192 @@ impl PyLimits {
     }
 }
 
+/// What a request adds to a record made before its outcome was known.
+#[pyclass(name = "Event", module = "provisa._encoders.audit", frozen)]
+pub struct PyEvent(crate::Event);
+
+#[pymethods]
+impl PyEvent {
+    #[new]
+    #[pyo3(signature = (*, user_id, status_code, duration_ms, logged_at, trace_id, row_count, region=None, cache_age=None))]
+    fn new(
+        user_id: &str,
+        status_code: u16,
+        duration_ms: u64,
+        logged_at: SystemTime,
+        trace_id: Option<&str>,
+        row_count: Option<u64>,
+        region: Option<&str>,
+        cache_age: Option<u64>,
+    ) -> Self {
+        Self(crate::Event {
+            user_id: user_id.into(),
+            status: status_code,
+            duration_ms,
+            logged_at,
+            trace_id: trace_id.map(Into::into),
+            rows: row_count,
+            region: region.map(Into::into),
+            cache_age,
+        })
+    }
+}
+
+/// The `AuditRecord` a request without Python would have made: `constant.with_event(...)`.
+fn joined<'py>(py: Python<'py>, constant: &Py<PyAny>, event: &crate::Event) -> PyResult<Bound<'py, PyAny>> {
+    constant.bind(py).call_method1(
+        "with_event",
+        (
+            &*event.user_id,
+            event.status,
+            event.duration_ms,
+            event.logged_at,
+            event.trace_id.as_deref(),
+            event.rows,
+            event.region.as_deref(),
+            event.cache_age,
+        ),
+    )
+}
+
+/// The queue between this process's requests and its one writer thread. `0` is what an adapter
+/// with no GIL enqueues to.
+#[pyclass(name = "Queue", module = "provisa._encoders.audit", frozen)]
+pub struct PyQueue(pub Arc<Bounded<Py<PyAny>>>);
+
+#[pymethods]
+impl PyQueue {
+    #[new]
+    fn new(limits: &PyLimits) -> Self {
+        Self(Arc::new(Bounded::new(limits.0)))
+    }
+
+    /// Called by the thread that drains, before it does: the queue accepts records from now on.
+    /// False when it was closed first.
+    fn open(&self) -> bool {
+        self.0.open()
+    }
+
+    #[getter]
+    fn is_open(&self) -> bool {
+        self.0.is_open()
+    }
+
+    /// Accepts `record` now. False when the queue is full; RuntimeError when nothing drains it.
+    /// With `event`, the record is the constant part the event completes. `wake`: `Haste`.
+    #[pyo3(signature = (record, event=None, *, wake=true))]
+    fn try_enqueue(&self, record: Py<PyAny>, event: Option<&PyEvent>, wake: bool) -> PyResult<bool> {
+        match self.0.try_enqueue(of(record, event), haste(wake)) {
+            Ok(()) => Ok(true),
+            Err(refused) => match refused.1 {
+                Refused::Full { .. } => Ok(false),
+                Refused::NotRunning => Err(not_running()),
+            },
+        }
+    }
+
+    /// Accepts `record`, waiting for room up to `wait_s` (None: the limit for a caller with no
+    /// deadline), then raises `AuditQueueFull`.
+    #[pyo3(signature = (record, event, wait_s, *, wake=true))]
+    fn enqueue(
+        &self,
+        py: Python<'_>,
+        record: Py<PyAny>,
+        event: Option<&PyEvent>,
+        wait_s: Option<f64>,
+        wake: bool,
+    ) -> PyResult<()> {
+        let waited = match wait_s {
+            Some(given) => seconds("wait_s", given)?,
+            None => self.0.limits().no_deadline_wait,
+        };
+        let until = Instant::now() + waited;
+        let mut record = of(record, event);
+        loop {
+            let turn = until.min(Instant::now() + SIGNALS);
+            match py.allow_threads(|| self.0.offer(record, haste(wake), turn)) {
+                Ok(()) => return Ok(()),
+                Err(refused) => match *refused {
+                    (_, Refused::NotRunning) => return Err(not_running()),
+                    (_, Refused::Full { capacity, .. }) if Instant::now() >= until => {
+                        return Err(AuditQueueFull::new_err(Refused::Full { capacity, waited }.to_string()));
+                    }
+                    (back, Refused::Full { .. }) => record = back,
+                },
+            }
+            py.check_signals()?;
+        }
+    }
+
+    /// The writer's: up to `most` records in the order accepted, waiting `idle_s` for the first.
+    fn drain<'py>(&self, py: Python<'py>, most: usize, idle_s: f64) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        let idle = seconds("idle_s", idle_s)?;
+        py.allow_threads(|| self.0.drain(most, idle))
+            .into_iter()
+            .map(|record| match record {
+                Record::Whole(whole) => Ok(whole.into_bound(py)),
+                Record::Parts(constant, event) => joined(py, &constant, &event),
+            })
+            .collect()
+    }
+
+    /// The writer's: `n` drained records are dealt with.
+    fn settle(&self, n: u64) {
+        self.0.settle(n);
+    }
+
+    /// The records accepted and not yet settled.
+    #[getter]
+    fn pending(&self) -> u64 {
+        self.0.progress().pending()
+    }
+
+    /// Waits until every record accepted before the call is settled. False on timeout.
+    fn flush(&self, py: Python<'_>, timeout_s: f64) -> PyResult<bool> {
+        let until = Instant::now() + seconds("timeout_s", timeout_s)?;
+        let target = self.0.progress().accepted;
+        loop {
+            let turn = until.min(Instant::now() + SIGNALS);
+            if py.allow_threads(|| self.0.settled_to(target, turn)) {
+                return Ok(true);
+            }
+            if Instant::now() >= until {
+                return Ok(false);
+            }
+            py.check_signals()?;
+        }
+    }
+
+    /// Accepts no more, and refuses the callers a full queue holds. What is queued is still drained.
+    fn close(&self) {
+        self.0.close();
+    }
+}
+
+fn of(record: Py<PyAny>, event: Option<&PyEvent>) -> Record<Py<PyAny>> {
+    match event {
+        None => Record::Whole(record),
+        Some(event) => Record::Parts(Arc::new(record), event.0.clone()),
+    }
+}
+
+pub fn haste(wake: bool) -> Haste {
+    if wake {
+        Haste::Wake
+    } else {
+        Haste::None
+    }
+}
+
+fn not_running() -> PyErr {
+    PyRuntimeError::new_err(Refused::NotRunning.to_string())
+}
+
 pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>> {
     let m = PyModule::new(py, name)?;
     m.add_class::<PyLimits>()?;
+    m.add_class::<PyEvent>()?;
+    m.add_class::<PyQueue>()?;
+    m.add("AuditQueueFull", py.get_type::<AuditQueueFull>())?;
     Ok(m)
 }

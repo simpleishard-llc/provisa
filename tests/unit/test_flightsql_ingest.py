@@ -29,6 +29,7 @@ import pytest
 from provisa.api.flight import flightsql_catalog
 from provisa.api.flight.server import ProvisaFlightServer
 from provisa.executor.result import QueryResult
+from tests.helpers import stand_in_plan
 
 
 class _State:
@@ -61,10 +62,10 @@ def served(monkeypatch):
         return body()
 
     async def _govern(statement, role_id, state, **kwargs):  # noqa: ARG001  # the pipeline's signature
-        return types.SimpleNamespace(sql=statement.text, role=role_id)
+        return stand_in_plan(sql=statement.text, role_id=role_id)
 
     async def _execute(plan, state):  # noqa: ARG001  # the pipeline's signature
-        ran.append((plan.sql, plan.role))
+        ran.append((plan.sql, plan.role_id))
         rows = plan.sql.partition("VALUES")[2].count("),") + 1
         return QueryResult(rows=[], column_names=[], rowcount=rows)
 

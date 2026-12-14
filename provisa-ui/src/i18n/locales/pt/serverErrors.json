@@ -141,6 +141,7 @@
       "unknown_command": "Comando desconhecido '{{name}}'",
       "write_not_admitted": "O papel '{{role}}' não pode fazer esta escrita: uma escrita exige o direito de escrita, acesso de escrita a cada coluna escrita e linhas que o filtro de linhas do papel admita.",
       "write_not_supported": "'{{table}}' não aceita {{operation}}: sua origem não consegue executá-lo",
+      "source_being_rebuilt": "A origem '{{source}}' mudou e o modelo está sendo reconstruído com ela: tente novamente em instantes",
       "source_unbound": "A origem '{{source}}' não tem conexão no ambiente '{{env}}': vincule-a ou copie-a novamente do ambiente pai",
       "system_catalog_unavailable": "O catálogo '{{catalog}}' do mecanismo está sendo registrado. Tente novamente em instantes.",
       "domain_not_accessible": "A função '{{role_id}}' não tem acesso ao domínio '{{domain}}'",
@@ -335,6 +336,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} é uma exibição de catálogo do domínio meta e não pode ser lida em uma instrução junto com uma tabela de uma fonte de dados: leia-as em duas instruções.",
+      "engine_starting": "O mecanismo de consulta {{engine}} ainda está iniciando e esta consulta precisa dele. Tente novamente em breve.",
       "function_unsupported": "{{function}}() não tem equivalente em {{dialect}}."
     },
     "replication": {
@@ -590,8 +592,12 @@
       "table_not_in_graphql": "{{table}} não está exposta no esquema GraphQL compilado de nenhuma função",
       "table_not_in_cypher": "{{table}} não está exposta no esquema de grafo Cypher compilado",
       "relationship_column_not_registered": "O relacionamento '{{relationship}}' se une por uma coluna não registrada na tabela '{{table}}': {{columns}}. Registre primeiro a coluna na tabela.",
+      "key_column_unsized": "A tabela '{{table}}' tem uma chave em uma coluna numérica sem precisão nem escala: {{columns}}. Defina um tamanho para a coluna.",
+      "numeric_size_invalid": "A coluna {{table}}.{{column}} está declarada como '{{declared}}', um tamanho que uma coluna numérica não pode ter: a precisão vai de 1 a 76 e a escala, de 0 até a precisão.",
       "role_request_approved": "Papel {{role}} aprovado para {{user}}",
-      "column_request_approved": "Leitura concedida a {{roles}} em {{domain}}"
+      "column_request_approved": "Leitura concedida a {{roles}} em {{domain}}",
+      "relationship_same_entity_unpaired": "A relação '{{relationship}}' não pode ser marcada como a mesma entidade: as colunas são emparelhadas por ordem, e {{source_columns}} de {{source}} e {{target_columns}} de {{target}} não são o mesmo número de colunas",
+      "declared_size_missing": "Coluna '{{column}}': para declarar o tamanho é necessário um tipo numérico com precisão e escala"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",
@@ -871,7 +877,11 @@
       "name_taken_unscoped": "Já existe um termo chamado '{{name}}' sem domínio, portanto ele alcança todos os domínios. Escolha outro nome.",
       "column_covered": "A coluna {{column}} já ancora um termo, portanto nenhum rascunho é criado a partir da sua descrição.",
       "column_excluded": "A coluna {{column}} está marcada como técnica ou não modelada, portanto não tem termo.",
-      "column_undescribed": "A coluna {{column}} não tem descrição a partir da qual rascunhar um termo."
+      "column_undescribed": "A coluna {{column}} não tem descrição a partir da qual rascunhar um termo.",
+      "edge_set_empty": "Não há aresta de termo sugerida para aceitar.",
+      "edge_set_changed": "As arestas de termo sugeridas mudaram desde a prévia. Visualize a prévia novamente.",
+      "edge_set_not_found": "Essa aceitação em lote não existe mais.",
+      "edge_set_undone": "Essa aceitação em lote já foi desfeita."
     },
     "table": {
       "requires_parameters": "A tabela {{table}} não pode ser contada nem perfilada: exige {{parameters}}. Dê um valor a cada um para ler as suas linhas."
@@ -1087,6 +1097,13 @@
       "columns_gone": "A coluna {{columns}} não está mais neste domínio.",
       "sensitive_columns": "A coluna {{columns}} é sensível; concedê-la exige o direito a dados sensíveis em {{domain}}.",
       "decider_unknown": "A decisão não indica quem a tomou."
+    },
+    "text_embedding": {
+      "not_found": "A coluna '{{column}}' não está marcada com natural_language",
+      "paused": "O embedding de {{column}} está em pausa: retome-o para executá-lo",
+      "run_started": "O embedding de {{column}} foi iniciado",
+      "was_paused": "O embedding de {{column}} foi pausado",
+      "was_resumed": "O embedding de {{column}} foi retomado"
     }
   }
 }

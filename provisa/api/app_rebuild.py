@@ -26,7 +26,10 @@ from provisa.core.schema_org import registered_tables as _registered_tables_t
 from provisa.core.schema_org import table_columns as _table_columns_t
 from provisa.api.startup_resilience import tolerate_startup_failure
 from provisa.core.models import DERIVED_SOURCE_ID
+from provisa.core.view_builds import view_build_id
 from provisa.compiler.view_expand import view_key
+from provisa.federation.replica_address import view_table_name
+from provisa.mv.view_read import build_of
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -269,7 +272,7 @@ async def _register_user_views_in_state(
                 _mv_table = store_table(
                     _tgt_cat,
                     _tgt_schema,
-                    f"mv_{_vr['table_name']}",
+                    view_table_name(_vr["schema_name"], _vr["table_name"]),
                     catalog_qualified=state.federation_engine.engine.catalog_qualified,
                 )
                 _view_map[_key] = view_read(_mv_table, _bt_spec).sql(dialect="postgres")
@@ -298,7 +301,7 @@ async def _register_user_views_in_state(
                 _stored = stored_table_ref(
                     _tgt_cat,
                     _tgt_schema,
-                    f"mv_{_vr['table_name']}",
+                    view_table_name(_vr["schema_name"], _vr["table_name"]),
                     catalog_qualified=state.federation_engine.engine.catalog_qualified,
                 )
                 _vr["materialize"] = True  # landed, declared or not
@@ -313,7 +316,7 @@ async def _register_user_views_in_state(
                 from provisa.mv.readable_inputs import read_table_names
                 from provisa.core.change_signal import resolve, to_freshness_mode  # REQ-932
 
-                _mv_id = f"view-{_vr['table_name']}"
+                _mv_id = view_build_id(_vr["schema_name"], _vr["table_name"])
                 # REQ-932: derive the refresh gate from change_signal. A __derived__ view has no
                 # backing source, so resolve falls to the global default. Push signals return None
                 # (event-driven, no poll gate) → keep the ttl default until CDC-apply landing exists.
@@ -347,13 +350,14 @@ async def _register_user_views_in_state(
                             target_catalog_qualified=(
                                 state.federation_engine.engine.catalog_qualified
                             ),
-                            target_table=f"mv_{_vr['table_name']}",
+                            target_table=view_table_name(_vr["schema_name"], _vr["table_name"]),
                             refresh_interval=int(_vr.get("mv_refresh_interval") or _mv_default_ttl),
                             # REQ-1921: a withdrawn view's build is kept, unscheduled.
                             enabled=not _vr["withdrawn"],
                             sql=_semantic_sql,
                             semantic_sql=_semantic_sql,  # REQ-1921/1922
                             region=_vr.get("region"),  # REQ-1921
+                            view_schema=_vr["schema_name"],
                             view_table=_vr["table_name"],  # REQ-1918: the view it builds
                             read_tables=read_table_names(_semantic_sql, state.tracked_functions),
                             expose_in_sdl=False,
@@ -388,6 +392,12 @@ async def _register_user_views_in_state(
                             f"view {_mv_id} is registered but no model-wide view context exists to "
                             "lower its SQL against"
                         )
+                    if not _existing.holds(_key, _semantic_sql):
+                        # Its rows were built for this view as it was defined before: they answer
+                        # it only once it is built again, whatever its inputs' version says.
+                        _existing.last_input_token = None
+                        if _existing.status == MVStatus.FRESH:
+                            _existing.status = MVStatus.STALE
                     _existing.semantic_sql = _semantic_sql  # REQ-1921/1922
                     _existing.sql = _semantic_sql
                     lower_mv_to_physical(_existing, state.view_context)
@@ -423,15 +433,19 @@ async def _register_user_views_in_state(
             _key = view_key(_vr["schema_name"], _vr["table_name"])
             _view_map.pop(_key, None)
             _bt_reads.pop(_key, None)
-            if not _vr.get("materialize") and state.mv_registry.get(f"view-{_vr['table_name']}"):
-                state.mv_registry.unregister(f"view-{_vr['table_name']}")
+            if not _vr.get("materialize") and build_of(_key, state) is not None:
+                state.mv_registry.unregister(view_build_id(_vr["schema_name"], _vr["table_name"]))
         # REQ-1918: a view's read and its build are parts of it. A view deleted leaves neither,
         # and one no longer materialized leaves no build -- a build left reading a view that is
         # gone would fail the org's event wiring on every later change.
         _views = {view_key(_vr["schema_name"], _vr["table_name"]) for _vr in _view_rows}
-        _built = {_vr["table_name"] for _vr in _view_rows if _vr.get("materialize")}
+        _built = {
+            view_key(_vr["schema_name"], _vr["table_name"])
+            for _vr in _view_rows
+            if _vr.get("materialize")
+        }
         for _mv in state.mv_registry.all():
-            if _mv.view_table is not None and _mv.view_table not in _built:
+            if _mv.view is not None and _mv.view not in _built:
                 state.mv_registry.unregister(_mv.id)
         for _name in [n for n in _view_map if n not in _views]:
             _view_map.pop(_name)
@@ -529,8 +543,62 @@ async def _serve_glob_tables(state, source, specs: list[dict]) -> None:
     )
 
 
+def lower_view_sql(state: Any) -> None:
+    """Lower every view's SQL of the model being built against the model-wide context the build
+    made for exactly this (api/app_loaders.py) -- never a role's -- before the model is in force:
+    a request reads a view under the masks of the build that gave it its SQL."""
+    if not state.contexts:
+        return
+    ctx = _view_context(state)
+    # REQ-1163: a bitemporal view's entry is already a PHYSICAL reconstruction over its append
+    # log (view_read over the mv target) — do NOT re-qualify it, or the semantic→physical
+    # rewrite mangles the fully-qualified store ref (drops the schema). Only the ordinary
+    # semantic view SQL needs compiling.
+    # REQ-2131: a view applying a column transform reads its stored table, already physical.
+    physical = {*state.bitemporal_view_reads, *state.stored_view_reads}
+    state.view_sql_map = {
+        name: sql if name in physical else compile_view_sql_to_physical(sql, ctx)
+        for name, sql in state.view_sql_map.items()
+    }
+    _restate_definitions(state)
+
+
+def _restate_definitions(state: Any) -> None:
+    """Each view's build holds its definition as this model gives it, down through every view it
+    reads (:func:`view_read.defined_through`): rows built from another are stale, though the view's
+    own SQL is as it was."""
+    from provisa.mv.models import MVStatus
+    from provisa.mv.view_read import defined_through
+
+    builds = [mv for mv in state.mv_registry.all() if mv.view is not None and mv.semantic_sql]
+    through = defined_through(builds, state)
+    for mv in builds:
+        before, mv.through = mv.through, through[mv.view]
+        # Read after it is set: a refresh that ends meanwhile marks its rows by the definition it
+        # started with (MVRegistry.mark_refreshed), so one of the two sees the change.
+        if mv.status != MVStatus.FRESH:
+            continue
+        if mv.built is None and before is None:
+            # REQ-2006: rows carried in with the view, fresh as of its registration: they are of
+            # the definition this first model gives it.
+            mv.built = mv.definition
+        if mv.built != mv.definition:
+            mv.last_input_token = None
+            mv.status = MVStatus.STALE
+
+
+def _view_context(state: Any) -> Any:
+    if state.view_context is None:
+        raise RuntimeError(
+            "the schema build compiled role contexts but no model-wide view context: view SQL "
+            "cannot be lowered"
+        )
+    return state.view_context
+
+
 async def _finalize_rebuild_state(_rebuild_log: logging.Logger) -> None:
-    """Reconcile live engine (REQ-565) and compile view SQLs after a schema rebuild."""
+    """Reconcile live engine (REQ-565) and compile the materialized views' SQL after a schema
+    rebuild."""
     from provisa.api.app import state
 
     if state.config is not None:
@@ -543,32 +611,9 @@ async def _finalize_rebuild_state(_rebuild_log: logging.Logger) -> None:
             async with state.model_db.acquire() as _lc:
                 await _reconcile_live_engine(_lc)
 
-    # Lower every view's SQL (inline and materialized) against the model-wide context the build
-    # made for exactly this (api/app_loaders.py) — never a role's.
+    # Lower every materialized view's SQL against the same model-wide context (lower_view_sql).
     if state.contexts:
-        ctx = state.view_context
-        if ctx is None:
-            raise RuntimeError(
-                "the schema build compiled role contexts but no model-wide view context: view SQL "
-                "cannot be lowered"
-            )
-        if state.view_sql_map:
-            # REQ-1163: a bitemporal view's entry is already a PHYSICAL reconstruction over its append
-            # log (view_read over the mv target) — do NOT re-qualify it, or the semantic→physical
-            # rewrite mangles the fully-qualified store ref (drops the schema). Only the ordinary
-            # semantic view SQL needs compiling.
-            _bt_views = getattr(state, "bitemporal_view_reads", {})
-            # REQ-2131: a view applying a column transform reads its stored table, already physical.
-            _stored_views = getattr(state, "stored_view_reads", set())
-            state.view_sql_map = {
-                name: (
-                    sql
-                    if name in _bt_views or name in _stored_views
-                    else compile_view_sql_to_physical(sql, ctx)
-                )
-                for name, sql in state.view_sql_map.items()
-            }
-        compile_registry_mvs_to_physical(state.mv_registry, ctx)
+        compile_registry_mvs_to_physical(state.mv_registry, _view_context(state))
         # A view over a command call reads the tables the call is given (REQ-2249). The commands
         # are loaded after the views are registered, so what each view reads is taken again here.
         from provisa.mv.readable_inputs import read_table_names

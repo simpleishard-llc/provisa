@@ -24,6 +24,7 @@ import asyncio
 import threading
 from typing import Any
 
+from provisa.core import request_deadline
 from provisa.executor.drivers.base import DirectResultStream
 from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
 from provisa.executor.result import QueryResult
@@ -234,22 +235,56 @@ def _jdbc_columns(md: Any, schema: str, table: str) -> list[tuple[str, str]]:
     out = []
     try:
         while rs.next():
-            out.append((str(rs.getString("COLUMN_NAME")), str(rs.getString("TYPE_NAME"))))
+            spelled = _jdbc_spelling(
+                str(rs.getString("TYPE_NAME")),
+                int(rs.getInt("COLUMN_SIZE")),
+                int(rs.getInt("DECIMAL_DIGITS")),
+            )
+            out.append((str(rs.getString("COLUMN_NAME")), spelled))
     finally:
         rs.close()
     return out
 
 
+def _jdbc_spelling(type_name: str, size: int, digits: int) -> str:
+    """A column's type as one spelling: JDBC metadata reports a decimal's size beside its name
+    (REQ-826: a size the source declares is never lost). A driver reports one with no size as a
+    size no decimal has (Oracle's NUMBER: 0 and -127; PostgreSQL's numeric: 131089 and 0)."""
+    from provisa.core.numeric_type import DECIMAL_NAMES, NumericSizeInvalid, require_numeric_size
+
+    if type_name.lower() not in DECIMAL_NAMES:
+        return type_name
+    try:
+        precision, scale = require_numeric_size(size, digits)
+    except NumericSizeInvalid:
+        return type_name  # the driver's report that the column declares no size
+    return f"{type_name}({precision},{scale})"
+
+
 class JdbcResultStream(DirectResultStream):  # REQ-2191, REQ-1190
     """One statement's result read a batch at a time from the JDBC cursor; the connection is held
-    for the statement until the stream is read to its end or closed."""
+    for the statement until the stream is read to its end, closed or dropped. Taking it (waiting at
+    most what is left of the request's budget, and no longer once its client has gone) and giving it
+    back are sections the deadline does not interrupt (REQ-1905): left held, it would
+    block every later statement of the source."""
+
+    _lock: threading.Lock | None = None
+    _cursor: Any = None
 
     def __init__(self, conn: Any, lock: threading.Lock, args: tuple) -> None:
         self.column_types = None
-        lock.acquire()
-        self._lock: threading.Lock | None = lock
-        self._cursor: Any = conn.cursor()
+        budget = request_deadline.remaining()
+        shield = request_deadline.shielded()
         try:
+            with shield.lock:
+                shield.settle()
+                if not request_deadline.take_turn(lock, budget):
+                    raise TimeoutError(
+                        "the source's JDBC connection stayed busy with another statement for the "
+                        f"rest of this request's budget ({budget:.1f}s)"
+                    )
+                self._lock = lock
+            self._cursor = conn.cursor()
             self._cursor.execute(*args)
             description = self._cursor.description
             self.column_names = [d[0] for d in description] if description else []
@@ -260,14 +295,21 @@ class JdbcResultStream(DirectResultStream):  # REQ-2191, REQ-1190
             raise
 
     def _release(self) -> None:
-        cursor, self._cursor = self._cursor, None
-        lock, self._lock = self._lock, None
-        try:
-            if cursor is not None:
-                cursor.close()
-        finally:
-            if lock is not None:
-                lock.release()
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            cursor, self._cursor = self._cursor, None
+            lock, self._lock = self._lock, None
+            try:
+                if cursor is not None:
+                    cursor.close()
+            finally:
+                if lock is not None:
+                    lock.release()
+
+    def __del__(self) -> None:
+        # A request ended between this stream's opening and its reader's hold of it drops it here.
+        self._release()
 
     async def fetch(self, size: int) -> list[tuple]:
         if self._cursor is None:

@@ -394,6 +394,38 @@ def test_the_model_presents_the_fixture_under_the_names_postgresql_gives_it(tmp_
     assert cfg.sources[0].port == 55432
 
 
+def test_an_unsized_numeric_of_the_fixture_is_sized_by_registrations_own_sampling(monkeypatch):
+    # REQ-2167, REQ-826: registration's real sampling runs here, only the connection stands in, so
+    # a change to what it takes fails here and not at the boot of every conformance job.
+    m = _load("pgwire_catalog_types")
+    read: list[str] = []
+
+    class _Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc) -> None:
+            return None
+
+        def execute(self, text: str, parameters: object = None):
+            read.append(text)
+            return self
+
+        def fetchall(self) -> list[tuple[int]]:
+            return [(4,)]
+
+    monkeypatch.setattr(m.psycopg, "connect", lambda *_a, **_k: _Conn())
+    registered = {name: typing for name, _, typing in m.registrable_columns("dbname=unused")}
+    # The size was measured, not declared: the native type is the bare numeric PostgreSQL declares.
+    assert registered["c_numeric"] == {
+        "data_type": "numeric(38,4)",
+        "native_type": "numeric",
+        "native_platform": "postgresql",
+    }
+    assert registered["c_numeric_10_2"] == {"data_type": "numeric(10,2)"}
+    assert len(read) == 1 and "c_numeric" in read[0]
+
+
 class _Probe:
     """A server answering the catalog function probe: each function either answers or refuses."""
 

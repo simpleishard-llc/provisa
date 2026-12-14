@@ -16,9 +16,11 @@ the table's domain schema, holding one row per row of the table: its row key, it
 of the text it was made from, the model that made it and when. The table's own source and column
 list are never changed.
 
-A refresh (:mod:`provisa.vector.text_refresh`) embeds only what changed: a row whose text hash
-differs from the stored one, or a new row; a row gone from the table leaves the companion. A text
-the model's service refuses is kept in ``embeddings.refused`` with the reason, and is not sent
+A refresh (:mod:`provisa.vector.text_refresh`) reads the rows that are new or changed and embeds
+those whose text hash differs from the stored one. ``embeddings.following`` holds how far it has
+read each column (the greatest change time), how its edits are followed, and what its last cleanup
+of the deleted rows did; ``embeddings.changed`` holds the row keys change events named since. A
+text the model's service refuses is kept in ``embeddings.refused`` with the reason, and is not sent
 again until the text or the model changes. ``embeddings.progress`` holds each column's number of
 texts as its last refresh counted them, so how much of it is embedded can be read while one runs
 (:func:`progress`).
@@ -28,21 +30,29 @@ the model by any route -- the tag removed, the table deleted -- is dropped by th
 reconciliation, as removing the tag drops it at once.
 
 Statements are built as PostgreSQL-dialect SQLGlot trees (REQ-913); the :class:`Store` lowers
-each tree to its own dialect with no text read.
+each tree to its own dialect with no text read. The vectors are no part of a statement where the
+store's engine takes a batch as Arrow or a bulk load (``Store.takes_arrow``, REQ-990): they are
+handed over as one Arrow batch. On any other engine they are written into an INSERT, off the event
+loop (REQ-2404).
 """
 
 # Requirements: REQ-427, REQ-428, REQ-2282
 
 from __future__ import annotations
 
+import asyncio
 import json
 from array import array
-from collections.abc import Iterable, Sequence
+from collections.abc import AsyncIterator, Iterable, Sequence
 from dataclasses import dataclass
+from itertools import accumulate
 from datetime import datetime
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from sqlglot import exp
+
+if TYPE_CHECKING:
+    import pyarrow as pa
 
 #: The companion table's columns, in order.
 COMPANION_COLUMNS: tuple[tuple[str, exp.DataType], ...] = (
@@ -56,6 +66,14 @@ COMPANION_COLUMNS: tuple[tuple[str, exp.DataType], ...] = (
     ("text_hash", exp.DataType(this=exp.DType.TEXT)),
     ("model", exp.DataType(this=exp.DType.TEXT)),
     ("embedded_at", exp.DataType(this=exp.DType.TIMESTAMP)),
+)
+#: Their IR types (``core.ir_types``), as a batch of them is loaded.
+COMPANION_IR: tuple[tuple[str, str], ...] = (
+    ("row_key", "text"),
+    ("vector", "vector"),
+    ("text_hash", "text"),
+    ("model", "text"),
+    ("embedded_at", "timestamp"),
 )
 #: Where the manifest of every companion table stands in the store.
 MANIFEST_SCHEMA = "embeddings"
@@ -89,8 +107,43 @@ PROGRESS_COLUMNS: tuple[tuple[str, exp.DataType], ...] = (
     ("started_at", exp.DataType(this=exp.DType.TIMESTAMP)),
     ("finished_at", exp.DataType(this=exp.DType.TIMESTAMP)),
 )
+#: The row keys a table's change events named and no refresh has read since: ``noted`` is the batch
+#: that named one last.
+CHANGED_TABLE = "changed"
+CHANGED_COLUMNS: tuple[tuple[str, exp.DataType], ...] = (
+    *_COLUMN_OF,
+    ("row_key", exp.DataType(this=exp.DType.TEXT)),
+    ("noted", exp.DataType(this=exp.DType.TEXT)),
+)
+#: How each column's rows are followed (:class:`Following`).
+FOLLOWING_TABLE = "following"
+FOLLOWING_COLUMNS: tuple[tuple[str, exp.DataType], ...] = (
+    *_COLUMN_OF,
+    ("edits", exp.DataType(this=exp.DType.TEXT)),
+    ("change_time", exp.DataType(this=exp.DType.TEXT)),
+    ("read_to", exp.DataType(this=exp.DType.TEXT)),
+    ("checked_at", exp.DataType(this=exp.DType.TIMESTAMP)),
+    ("cleaned_at", exp.DataType(this=exp.DType.TIMESTAMP)),
+    ("cleaned", exp.DataType(this=exp.DType.BIGINT)),
+    ("not_cleaned", exp.DataType(this=exp.DType.TEXT)),
+)
+
+#: How a column's edits are followed (``Following.edits``). By change events; by the table's
+#: change time; by the fingerprint each library section is stored with; or not until a full check:
+#: the table has none of these, or the column tagged ``nl_timestamp`` was since given a type that
+#: holds no date and time.
+BY_EVENTS = "events"
+BY_TIME = "change_time"
+BY_FINGERPRINT = "fingerprint"
+NOT_FOLLOWED = "not_followed"
+NOT_FOLLOWED_RETYPED = "not_followed_change_time_retyped"
+#: Those whose edits wait for a full check.
+UNFOLLOWED = frozenset({NOT_FOLLOWED, NOT_FOLLOWED_RETYPED})
+
 #: Rows per INSERT statement, and row keys per condition.
 _INSERT_BATCH = 200
+#: Row keys read from a companion in one statement.
+KEY_ROWS = 50_000
 #: Vector elements per INSERT statement: an engine limits a statement's length (Trino, by its
 #: ``query.max-length``, to 1,000,000 characters), and an element is written in 20 or fewer.
 _INSERT_ELEMENTS = 40_000
@@ -98,12 +151,22 @@ _INSERT_ELEMENTS = 40_000
 
 class Store(Protocol):
     """The materialization store the companions are written to: each table and schema as the
-    store names it, as a node; each statement a PostgreSQL-dialect tree it lowers (REQ-913)."""
+    store names it, as a node; each statement a PostgreSQL-dialect tree it lowers (REQ-913).
+    ``takes_arrow``: whether it takes rows as an Arrow batch (:meth:`load`)."""
 
+    @property
+    def takes_arrow(self) -> bool: ...
     def table(self, schema_name: str, table_name: str) -> exp.Table: ...
     def schema(self, schema_name: str) -> exp.Table: ...
     async def run(self, statement: exp.Expr) -> None: ...
     async def read(self, statement: exp.Expr) -> list[tuple]: ...
+    async def load(
+        self,
+        schema_name: str,
+        table_name: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None: ...
 
 
 def companion_name(table_name: str, column_name: str) -> str:
@@ -141,18 +204,38 @@ class KeyedText:
 
 
 @dataclass(frozen=True)
+class Following:  # REQ-2282
+    """How a column's rows are followed: how its ``edits`` are (:data:`BY_EVENTS` and the rest);
+    the column its change time is read from, or was before it was retyped; ``read_to``, the
+    greatest change time read; when every text was last read (``checked_at``); when its deleted
+    rows' embeddings were last removed and how many (``cleaned_at``, ``cleaned``), and why a later
+    cleanup removed none (``not_cleaned``, in words)."""
+
+    edits: str
+    change_time: str | None
+    read_to: str | None
+    checked_at: datetime | str
+    cleaned_at: datetime | str | None = None
+    cleaned: int = 0
+    not_cleaned: str | None = None
+
+
+@dataclass(frozen=True)
 class Progress:  # REQ-2282
     """How much of a column is embedded: its ``texts`` as its last refresh counted them, those
-    embedded by ``model``, those its service refused, and when that refresh started and ended
-    (``finished_at`` None while it runs, or where it stopped short)."""
+    embedded by ``model`` (``made`` of them by that refresh), those its service refused, and when
+    that refresh started and ended in UTC (``finished_at`` None while it runs, or where it stopped
+    short); and how its rows are followed (None until every text was read once)."""
 
     companion: Companion
     texts: int
     embedded: int
+    made: int
     refused: int
     model: str
     started_at: datetime
     finished_at: datetime | None
+    following: Following | None
 
 
 def row_key(values: Sequence[object]) -> str:
@@ -183,12 +266,42 @@ def _text(value: str) -> exp.Literal:
 
 def _vector(vector: Sequence[float]) -> exp.Cast:
     """``CAST(ARRAY[...] AS REAL[])``, each number in the nine digits that tell one REAL from the
-    next: a model's answer may carry seventeen."""
+    next: a model's answer may carry seventeen. The numbers are one node, spelled alike in every
+    dialect: a node each made every step of the lowering walk all of a batch's (REQ-2404)."""
+    numbers = ", ".join(repr(float(f"{v:.9g}")) for v in array("f", vector))
     return exp.Cast(
-        this=exp.Array(
-            expressions=[exp.Literal.number(repr(float(f"{v:.9g}"))) for v in array("f", vector)]
-        ),
-        to=COMPANION_COLUMNS[1][1].copy(),
+        this=exp.Array(expressions=[exp.var(numbers)]), to=COMPANION_COLUMNS[1][1].copy()
+    )
+
+
+def _vector_column(made: Sequence[tuple[str, str, list[float]]]) -> pa.Array:
+    """The vectors of ``made`` as one Arrow column. Each is packed on its own: Arrow reads a whole
+    batch's lists in one call that lets no other thread run, the event loop's included."""
+    import pyarrow as pa
+
+    packed = [array("f", vector) for _, _, vector in made]
+    offsets = pa.array(list(accumulate((len(p) for p in packed), initial=0)), pa.int32())
+    numbers = b"".join(packed)
+    values = pa.Array.from_buffers(
+        pa.float32(), len(numbers) // array("f").itemsize, [None, pa.py_buffer(numbers)]
+    )
+    return pa.ListArray.from_arrays(offsets, values)
+
+
+def _batch(made: Sequence[tuple[str, str, list[float]]], model_id: str, now: str) -> pa.RecordBatch:
+    """``made``, the vectors ``model_id`` made at ``now``, as the companion's columns."""
+    import pyarrow as pa
+
+    stamp = datetime.fromisoformat(now)
+    return pa.RecordBatch.from_arrays(
+        [
+            pa.array([k for k, _, _ in made], pa.string()),
+            _vector_column(made),
+            pa.array([h for _, h, _ in made], pa.string()),
+            pa.array([model_id] * len(made), pa.string()),
+            pa.array([stamp] * len(made), pa.timestamp("us")),
+        ],
+        names=[name for name, _ in COMPANION_IR],
     )
 
 
@@ -228,6 +341,8 @@ async def _prepare_manifest(store: Store) -> exp.Table:
     for name, columns in (
         (REFUSED_TABLE, REFUSED_COLUMNS),
         (PROGRESS_TABLE, PROGRESS_COLUMNS),
+        (CHANGED_TABLE, CHANGED_COLUMNS),
+        (FOLLOWING_TABLE, FOLLOWING_COLUMNS),
         (MANIFEST_TABLE, MANIFEST_COLUMNS),
     ):
         await store.run(_create(store.table(MANIFEST_SCHEMA, name), columns))
@@ -272,7 +387,8 @@ async def drop(store: Store, companion: Companion) -> None:  # REQ-2282
             tables=[store.table(companion.schema_name, companion.name)], kind="TABLE", exists=True
         )
     )
-    for table in (_refused(store), _progress(store), manifest):
+    recorded = (_refused(store), _progress(store), _changed(store), _following(store))
+    for table in (*recorded, manifest):
         await store.run(_delete(table, _column_match(companion)))
 
 
@@ -313,6 +429,14 @@ def _progress(store: Store) -> exp.Table:
     return store.table(MANIFEST_SCHEMA, PROGRESS_TABLE)
 
 
+def _changed(store: Store) -> exp.Table:
+    return store.table(MANIFEST_SCHEMA, CHANGED_TABLE)
+
+
+def _following(store: Store) -> exp.Table:
+    return store.table(MANIFEST_SCHEMA, FOLLOWING_TABLE)
+
+
 def _in(column: str, values: Iterable[str]) -> exp.In:
     return exp.In(this=exp.column(column), expressions=[_text(v) for v in values])
 
@@ -321,8 +445,15 @@ def _not_model(model_id: str) -> exp.NEQ:
     return exp.NEQ(this=exp.column("model"), expression=_text(model_id))
 
 
-def _instant(text: str) -> exp.Cast:
-    return exp.Cast(this=_text(text), to=exp.DataType(this=exp.DType.TIMESTAMP))
+def _instant(at: datetime | str | None) -> exp.Cast:
+    value = exp.Null() if at is None else _text(str(at))
+    return exp.Cast(this=value, to=exp.DataType(this=exp.DType.TIMESTAMP))
+
+
+def _text_or_null(value: str | None) -> exp.Expr:
+    if value is not None:
+        return _text(value)
+    return exp.Cast(this=exp.Null(), to=exp.DataType(this=exp.DType.TEXT))
 
 
 async def _count(store: Store, table: exp.Table, where: exp.Expr) -> int:
@@ -364,6 +495,12 @@ async def refused_hashes(
     return {str(r[0]): str(r[1]) for r in rows}
 
 
+def _reals(numbers: Iterable[float]) -> list[float]:
+    """``numbers``, a stored vector as its store's client answers it, as the REALs the column holds:
+    one client answers a REAL's exact value, another the shortest digits that name it."""
+    return list(array("f", numbers))
+
+
 async def vectors_by_hash(
     store: Store, companion: Companion, model_id: str, hashes: Sequence[str]
 ) -> dict[str, list[float]]:  # REQ-2282
@@ -373,7 +510,7 @@ async def vectors_by_hash(
         .from_(_rows(store, companion))
         .where(_equal("model", model_id), _in("text_hash", hashes))
     )
-    return {str(r[0]): [float(v) for v in r[1]] for r in rows}
+    return {str(r[0]): _reals(r[1]) for r in rows}
 
 
 async def vectors(store: Store, companion: Companion, model_id: str) -> dict[str, list[float]]:
@@ -384,7 +521,7 @@ async def vectors(store: Store, companion: Companion, model_id: str) -> dict[str
         .from_(store.table(companion.schema_name, companion.name))
         .where(_equal("model", model_id))
     )
-    return {str(r[0]): [float(v) for v in r[1]] for r in rows}
+    return {str(r[0]): _reals(r[1]) for r in rows}
 
 
 async def models_of(store: Store, companion: Companion) -> set[str]:
@@ -428,20 +565,39 @@ async def write(  # REQ-2282
     holds (``held``) and those recorded as refused (``held_refused``)."""
     await remove(store, companion, held=held, held_refused=held_refused)
     made, refused = batch.made, batch.refused
-    width = max((len(vector) for _, _, vector in made), default=1)
-    step = max(1, min(_INSERT_BATCH, _INSERT_ELEMENTS // width))
-    for i in range(0, len(made), step):
-        rows: list[list[exp.Expr]] = [
-            [_text(k), _vector(vector), _text(h), _text(model_id), _instant(now)]
-            for k, h, vector in made[i : i + step]
-        ]
-        await store.run(_insert(_rows(store, companion), COMPANION_COLUMNS, rows))
+    if made and store.takes_arrow:
+        rows_made = await asyncio.to_thread(_batch, made, model_id, now)
+        await store.load(companion.schema_name, companion.name, COMPANION_IR, rows_made)
+    elif made:
+        await _insert_made(store, companion, model_id, made, now)
     for i in range(0, len(refused), _INSERT_BATCH):
         rows = [
             [*_column_values(companion), _text(k), _text(h), _text(model_id), _text(reason)]
             for k, h, reason in refused[i : i + _INSERT_BATCH]
         ]
         await store.run(_insert(_refused(store), REFUSED_COLUMNS, rows))
+
+
+async def _insert_made(
+    store: Store,
+    companion: Companion,
+    model_id: str,
+    made: Sequence[tuple[str, str, list[float]]],
+    now: str,
+) -> None:
+    """``made`` written as INSERT statements, for a store that takes no batch."""
+
+    def statement(part: Sequence[tuple[str, str, list[float]]]) -> exp.Insert:
+        rows: list[list[exp.Expr]] = [
+            [_text(k), _vector(vector), _text(h), _text(model_id), _instant(now)]
+            for k, h, vector in part
+        ]
+        return _insert(_rows(store, companion), COMPANION_COLUMNS, rows)
+
+    width = max((len(vector) for _, _, vector in made), default=1)
+    step = max(1, min(_INSERT_BATCH, _INSERT_ELEMENTS // width))
+    for i in range(0, len(made), step):
+        await store.run(await asyncio.to_thread(statement, made[i : i + step]))
 
 
 async def remove(
@@ -460,14 +616,116 @@ def _column_values(companion: Companion) -> list[exp.Expr]:
     return [_text(companion.domain_id), _text(companion.table_name), _text(companion.column_name)]
 
 
-async def row_keys(store: Store, companion: Companion) -> tuple[list[str], list[str]]:
-    """The row keys ``companion`` holds a vector for, and those whose text was refused."""
+async def _key_pages(
+    store: Store, table: exp.Table, where: exp.Expr | None
+) -> AsyncIterator[list[str]]:
+    last: str | None = None
     key = exp.column("row_key")
-    made = await store.read(exp.select(key).from_(_rows(store, companion)))
-    refused = await store.read(
-        exp.select(key.copy()).from_(_refused(store)).where(_column_match(companion))
+    while True:
+        read = exp.select(key.copy()).from_(table.copy())
+        if where is not None:
+            read = read.where(where.copy())
+        if last is not None:
+            read = read.where(exp.GT(this=key.copy(), expression=_text(last)))
+        rows = await store.read(read.order_by(key.copy()).limit(KEY_ROWS))
+        yield [str(r[0]) for r in rows]
+        if len(rows) < KEY_ROWS:
+            return
+        last = str(rows[-1][0])
+
+
+async def row_keys(store: Store, companion: Companion) -> AsyncIterator[list[str]]:  # REQ-2282
+    """The row keys ``companion`` holds, in pages: those with a vector, then those refused."""
+    async for page in _key_pages(store, _rows(store, companion), None):
+        yield page
+    async for page in _key_pages(store, _refused(store), _column_match(companion)):
+        yield page
+
+
+async def row_count(store: Store, companion: Companion) -> int:
+    """How many rows ``companion`` holds, embedded or refused, whichever model made them."""
+    counted = exp.select(exp.Count(this=exp.Star())).from_(_rows(store, companion))
+    made = int((await store.read(counted))[0][0])
+    return made + await _count(store, _refused(store), _column_match(companion))
+
+
+async def note_changed(  # REQ-2282
+    store: Store, companion: Companion, keys: Sequence[str], *, noted: str
+) -> None:
+    """Note that the rows ``keys`` were added, changed or deleted, as the batch ``noted``: the
+    next refresh reads them. A key noted before is noted once, by the later batch."""
+    await store.run(_create_schema(store.schema(MANIFEST_SCHEMA)))
+    await store.run(_create(_changed(store), CHANGED_COLUMNS))
+    for i in range(0, len(keys), _INSERT_BATCH):
+        part = keys[i : i + _INSERT_BATCH]
+        await store.run(
+            _delete(_changed(store), exp.and_(_column_match(companion), _in("row_key", part)))
+        )
+        rows: list[list[exp.Expr]] = [
+            [*_column_values(companion), _text(k), _text(noted)] for k in part
+        ]
+        await store.run(_insert(_changed(store), CHANGED_COLUMNS, rows))
+
+
+async def changed_keys(store: Store, companion: Companion) -> dict[str, list[str]]:  # REQ-2282
+    """The row keys noted since the last refresh, by the batch that noted each."""
+    rows = await store.read(
+        exp.select(exp.column("noted"), exp.column("row_key"))
+        .from_(_changed(store))
+        .where(_column_match(companion))
     )
-    return [str(r[0]) for r in made], [str(r[0]) for r in refused]
+    noted: dict[str, list[str]] = {}
+    for batch, key in rows:
+        noted.setdefault(str(batch), []).append(str(key))
+    return noted
+
+
+async def clear_changed(store: Store, companion: Companion, batches: Sequence[str]) -> None:
+    """Forget the keys ``batches`` noted. One a later batch noted again stays."""
+    for i in range(0, len(batches), _INSERT_BATCH):
+        read = _in("noted", batches[i : i + _INSERT_BATCH])
+        await store.run(_delete(_changed(store), exp.and_(_column_match(companion), read)))
+
+
+async def following(store: Store) -> dict[tuple[str, str, str], Following]:  # REQ-2282
+    """How each column's rows are followed, by domain, table and column name; a column whose
+    texts were never all read is absent."""
+    rows = await store.read(
+        exp.select(*(exp.column(n) for n, _ in FOLLOWING_COLUMNS)).from_(_following(store))
+    )
+    return {
+        (str(r[0]), str(r[1]), str(r[2])): Following(
+            edits=str(r[3]),
+            change_time=r[4],
+            read_to=r[5],
+            checked_at=r[6],
+            cleaned_at=r[7],
+            cleaned=int(r[8]),
+            not_cleaned=r[9],
+        )
+        for r in rows
+    }
+
+
+async def forget_following(store: Store, companion: Companion) -> None:
+    """Every text of ``companion``'s column is to be read again."""
+    await store.run(_delete(_following(store), _column_match(companion)))
+
+
+async def record_following(store: Store, companion: Companion, now: Following) -> None:
+    """Record how ``companion``'s rows are followed, in place of what was recorded."""
+    await forget_following(store, companion)
+    row = [
+        *_column_values(companion),
+        _text(now.edits),
+        _text_or_null(now.change_time),
+        _text_or_null(now.read_to),
+        _instant(now.checked_at),
+        _instant(now.cleaned_at),
+        exp.Literal.number(now.cleaned),
+        _text_or_null(now.not_cleaned),
+    ]
+    await store.run(_insert(_following(store), FOLLOWING_COLUMNS, [row]))
 
 
 async def counts(store: Store, companion: Companion, model_id: str) -> tuple[int, int]:  # REQ-2282
@@ -491,36 +749,59 @@ async def record_progress(  # REQ-2282
     """Record the refresh of ``companion`` by ``model_id`` over ``texts``, in place of the one
     before: when it started, and when it ended (None: it runs)."""
     await store.run(_delete(_progress(store), _column_match(companion)))
-    ended = (
-        exp.Cast(this=exp.Null(), to=exp.DataType(this=exp.DType.TIMESTAMP))
-        if finished_at is None
-        else _instant(finished_at)
-    )
     row = [
         *_column_values(companion),
         exp.Literal.number(texts),
         _text(model_id),
         _instant(started_at),
-        ended,
+        _instant(finished_at),
     ]
     await store.run(_insert(_progress(store), PROGRESS_COLUMNS, [row]))
 
 
-async def progress(store: Store) -> list[Progress]:  # REQ-2282
-    """How much of each ``natural_language`` column is embedded, in manifest order; a column no
-    refresh has reached is absent."""
-    held = {(c.domain_id, c.table_name, c.column_name): c for c in await declared(store)}
+async def _made_since(store: Store, companion: Companion, model_id: str, since: datetime) -> int:
+    """How many of ``companion``'s rows ``model_id`` embedded from ``since`` on."""
+    recent = exp.GTE(
+        this=exp.column("embedded_at"), expression=_instant(since.strftime("%Y-%m-%d %H:%M:%S"))
+    )
+    return await _count(store, _rows(store, companion), exp.and_(_equal("model", model_id), recent))
+
+
+async def progress(  # REQ-2282
+    store: Store, *, only: Iterable[Companion] | None = None
+) -> list[Progress]:
+    """How much of each ``natural_language`` column (of ``only``, when given) is embedded, in
+    manifest order; a column no refresh has reached is absent."""
+    wanted = None if only is None else set(only)
+    held = {
+        (c.domain_id, c.table_name, c.column_name): c
+        for c in await declared(store)
+        if wanted is None or c in wanted
+    }
     rows = await store.read(
         exp.select(*(exp.column(n) for n, _ in PROGRESS_COLUMNS)).from_(_progress(store))
     )
     recorded = {(str(r[0]), str(r[1]), str(r[2])): r[3:] for r in rows}
+    followed = await following(store)
     out = []
     for name, companion in held.items():
         if name not in recorded:
             continue
         texts, model, started_at, finished_at = recorded[name]
         embedded, refused = await counts(store, companion, str(model))
+        made = await _made_since(store, companion, str(model), started_at)
         out.append(
-            Progress(companion, int(texts), embedded, refused, str(model), started_at, finished_at)
+            Progress(
+                companion=companion,
+                texts=int(texts),
+                # The embeddings of rows deleted since the last cleanup are of no text counted.
+                embedded=min(embedded, int(texts)),
+                made=made,
+                refused=refused,
+                model=str(model),
+                started_at=started_at,
+                finished_at=finished_at,
+                following=followed.get(name),
+            )
         )
     return out

@@ -54,6 +54,7 @@ import yaml
 
 from provisa.api.errors import ApiError
 from provisa.api.sandbox_tier import TEMPLATE_PREFIX, is_template_org, template_org_id
+from provisa.core import request_deadline
 from provisa.core.connection_loop import CrossLoopLock, run_on_own_thread
 
 # reference-convention: REQ-1858 -- a demo config's path to its own directory, not a secret
@@ -391,14 +392,41 @@ def template_seed(org_id: str) -> Any:  # a ProvisaConfig
     return _demo_config(org_id, demo.directory, store_namespaces(demo.directory))
 
 
-def _demo_config(org_id: str, directory: Path, stores: dict[str, str]) -> Any:
+#: Where an exported template's configuration says the demo's files are (:func:`portable_seed`): no
+#: directory of any machine's.
+PORTABLE_DIRECTORY = "/demo-directory"
+
+
+def portable_seed(org_id: str, directory: Path) -> Any:  # a ProvisaConfig
+    """The configuration of the demo at ``directory`` as its template ``org_id`` is exported
+    (REQ-2006): naming no machine, so an export carries no address of the one it was built on. Its
+    stores are where the configuration's own defaults say, its files under
+    :data:`PORTABLE_DIRECTORY`; only the names of its data in the shared stores are kept, which
+    come from the demo's version and are the same on every node (scripts/demo_stores.py)."""
+    from provisa.core.demo_bundles import store_namespaces, stores_env
+
+    where = stores_env(directory)
+    return _demo_config(
+        org_id,
+        directory,
+        {name: where[name] for name in store_namespaces(directory)},
+        files_at=PORTABLE_DIRECTORY,
+    )
+
+
+def _demo_config(
+    org_id: str, directory: Path, stores: dict[str, str], *, files_at: str | None = None
+) -> Any:
     """The demo's configuration at ``directory`` for the template org ``org_id``, its stores'
-    ``${env:NAME}`` references taken from ``stores``."""
+    ``${env:NAME}`` references taken from ``stores``; ``files_at`` is the directory written in for
+    the demo's own, when it is not ``directory``."""
     from provisa.core.config_loader import parse_config_dict, read_config_with_includes
     from provisa.core.demo_secrets import resolving
 
     raw = _with_stores(
-        _with_directory(read_config_with_includes(directory / "config.yaml"), str(directory)),
+        _with_directory(
+            read_config_with_includes(directory / "config.yaml"), files_at or str(directory)
+        ),
         stores,
     )
     # REQ-2095: the secrets it names, from its own secrets.yaml, wherever it is parsed.
@@ -833,12 +861,7 @@ def start_building_ahead(pool) -> bool:
     which lands every template itself; whether it started."""
     from provisa.core.connection_loop import spawn_background
 
-    if (
-        seeding_release()
-        or from_image()
-        or not bundled_demos()
-        or not _ahead_running.acquire(blocking=False)
-    ):
+    if seeding_release() or from_image() or not bundled_demos():
         return False
 
     async def _run() -> None:
@@ -847,7 +870,14 @@ def start_building_ahead(pool) -> bool:
         finally:
             _ahead_running.release()
 
-    _build_tasks.add(spawn_background(_run(), name="demo-templates-ahead"))
+    # REQ-1905: taken and handed to the pass in one section the request's deadline does not
+    # interrupt: left held, the tier would count as at work for good and build nothing more.
+    shield = request_deadline.shielded()
+    with shield.lock:
+        shield.settle()
+        if not _ahead_running.acquire(blocking=False):
+            return False
+        _build_tasks.add(spawn_background(_run(), name="demo-templates-ahead"))
     return True
 
 
@@ -1677,6 +1707,7 @@ async def serve_ready(name: str) -> None:
     if from_image():
         # Imported at the start from the demo image, or refused by name: nothing is built here.
         refuse_not_prepared(name)
+        await settle_template(name)
         return
     ready = image_version(name)
     if ready is None or not stores_up(name):
@@ -1707,6 +1738,41 @@ async def serve_ready(name: str) -> None:
         # _queue_template replaces a template built from another version.
         await _queue_template(_admin_pool(), published_demo(name))
         _start_builds()
+
+
+async def settle_template(name: str) -> None:
+    """Before a sandbox is copied from demo ``name``'s imported template, its sources are where
+    this node runs them (REQ-2006; provisa.api.demo_addresses): the image's template names no
+    machine, and a store started again may be at another port. The node starts the stores after the
+    tier, so this is asked at each open, not at the import; one whose addresses are this node's
+    already is left as it is."""
+    from provisa.api.admin.orgs_router import _admin_pool, _pool
+    from provisa.api.app import state
+    from provisa.api.demo_addresses import settle
+    from provisa.api.demo_replicas import store_identity
+    from provisa.core import org_files
+    from provisa.core.demo_bundles import stores_up
+
+    if not stores_up(name):
+        raise ApiError(
+            503,
+            "sandbox.demo_not_ready",
+            f"The {name} demo is still being prepared; try again shortly",
+            demo=name,
+        )
+    org_id = template_org_id(name)
+    async with _following.setdefault(name, CrossLoopLock()):
+        seed = template_seed(org_id)
+        if await settle(
+            _admin_pool(),
+            _pool(),
+            org_id,
+            org_files.folder(org_id),
+            seed,
+            store=store_identity(org_id),
+        ):
+            # A runtime built on the addresses before is not read again.
+            state.org_registry.invalidate_org(org_id)
 
 
 def prepared_templates() -> Path | None:
@@ -2059,15 +2125,37 @@ async def _prepare(demo: PublishedDemo, build: bool) -> bool:
         reset_current_org(token)
     from provisa.api.demo_region_seed import (
         regional,
+        here,
+        land_for_visitor,
+        replicas_read_from,
         seeding_node_addresses,
         unanswered_regions,
         views_built_here,
         views_kept_here,
         views_kept_here_ids,
         views_waiting_here,
+        visitor_region,
     )
 
     if exporting and regional():
+        # REQ-1921, REQ-2006: the replicas the visitor's region reads of what this region keeps,
+        # which this region alone builds: no node of it runs where the demo is served.
+        token = set_current_org(org_id)
+        try:
+            unbuilt = await land_for_visitor(
+                rt.tenant_db,
+                org_id,
+                demo.name,
+                replicas_read_from(template_seed(org_id), here(), visitor_region(demo.directory)),
+                poll_s=_LANDED_POLL_S,
+            )
+        finally:
+            reset_current_org(token)
+        if unbuilt:
+            reason = f"replicas its visitors' region reads failed to land: {'; '.join(unbuilt)}"
+            log.error("demo template %s: %s", demo.name, reason)
+            _seeding_failures[demo.name] = reason
+            return False
         # REQ-2068: a region's seed carries its views too; no node of it builds them after. Each
         # is built from the replicas that have now landed: one built before then (as the node
         # started, from replicas not yet there) would be carried as it read them, short.

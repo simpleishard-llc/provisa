@@ -17,7 +17,14 @@ from __future__ import annotations
 import logging
 import time
 
-from provisa.mv.models import MVDefinition, MVStatus, definitions_generation, next_generation
+from provisa.core import model_epochs
+from provisa.mv.models import (
+    Definition,
+    MVDefinition,
+    MVStatus,
+    definitions_generation,
+    next_generation,
+)
 
 log = logging.getLogger(__name__)
 
@@ -86,11 +93,15 @@ class MVRegistry:  # REQ-133, REQ-135, REQ-158, REQ-159, REQ-160
             mv.row_count = build["row_count"]
             mv.last_error = None
         self._mvs[self._key(mv.id)] = mv
-        self._membership = next_generation()
+        self._moved()
 
     def unregister(self, mv_id: str) -> None:  # REQ-234
         self._mvs.pop(self._key(mv_id), None)
+        self._moved()
+
+    def _moved(self) -> None:
         self._membership = next_generation()
+        model_epochs.moved()  # REQ-2404
 
     def get(self, mv_id: str) -> MVDefinition | None:  # REQ-543
         return self._mvs.get(self._key(mv_id))
@@ -143,15 +154,31 @@ class MVRegistry:  # REQ-133, REQ-135, REQ-158, REQ-159, REQ-160
         if mv:
             mv.status = MVStatus.REFRESHING
 
-    def mark_refreshed(self, mv_id: str, row_count: int | None) -> None:  # REQ-543
+    def mark_refreshed(
+        self, mv_id: str, row_count: int | None, built: Definition
+    ) -> bool:  # REQ-543
         """Fresh as of now, holding ``row_count`` rows -- None when the refresh that made it current
-        does not know its whole count (a delta applied, a bitemporal version sealed)."""
+        does not know its whole count (a delta applied, a bitemporal version sealed) -- built from
+        ``built``, the definition the refresh started with. Stale when the view is defined
+        otherwise by now: its rows answer it once it is built again. Whether it is fresh."""
         mv = self._mvs.get(self._key(mv_id))
-        if mv:
-            mv.status = MVStatus.FRESH
-            mv.last_refresh_at = time.time()
-            mv.row_count = row_count
-            mv.last_error = None
+        if mv is None:
+            return False
+        mv.row_count = row_count
+        return self._mark_built(mv, built)
+
+    @staticmethod
+    def _mark_built(mv: MVDefinition, built: Definition) -> bool:
+        mv.built = built
+        mv.last_refresh_at = time.time()
+        mv.last_error = None
+        mv.status = MVStatus.FRESH
+        # Compared after it is marked: a model build on another thread states the definition and
+        # then reads the status (app_rebuild), so one of the two sees the change.
+        if mv.built_for_another:
+            mv.status = MVStatus.STALE
+            return False
+        return True
 
     def mark_refresh_failed(self, mv_id: str, error: str) -> None:  # REQ-543
         mv = self._mvs.get(self._key(mv_id))
@@ -159,17 +186,16 @@ class MVRegistry:  # REQ-133, REQ-135, REQ-158, REQ-159, REQ-160
             mv.status = MVStatus.STALE
             mv.last_error = error
 
-    def mark_unchanged(self, mv_id: str) -> None:  # REQ-881
+    def mark_unchanged(self, mv_id: str, built: Definition) -> None:  # REQ-881
         """Probe found sources unchanged: reset the TTL and stay FRESH without rebuilding.
+        ``built``: the definition its rows are of, as :meth:`mark_refreshed` is given it.
 
         Keeps the existing materialized rows/row_count and last_input_token; only the refresh
         clock advances so the next probe waits a full interval (ttl_probe) or continues (probe).
         """
         mv = self._mvs.get(self._key(mv_id))
         if mv:
-            mv.status = MVStatus.FRESH
-            mv.last_refresh_at = time.time()
-            mv.last_error = None
+            self._mark_built(mv, built)
 
     def all(self) -> list[MVDefinition]:  # REQ-543
         return self._snapshot()

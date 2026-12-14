@@ -109,9 +109,12 @@ class Issuer:
         self._server.server_close()
 
 
-def boot_server(issuer: Issuer | None = None) -> WorkerBoot:
+def boot_server(
+    issuer: Issuer | None = None, *, engine: str = "duckdb", env: dict[str, str] | None = None
+) -> WorkerBoot:
     """A started multi-tenant server: on the ``basic`` provider, or, given ``issuer``, signing
-    people in with its tokens (the ``oidc`` provider). The caller owns ``cleanup()``."""
+    people in with its tokens (the ``oidc`` provider). ``engine`` and ``env`` are the launch's
+    (:class:`WorkerBoot`). The caller owns ``cleanup()``."""
     sign_in_with: dict[str, Any] = (
         {"provider": "basic"}
         if issuer is None
@@ -138,7 +141,8 @@ def boot_server(issuer: Issuer | None = None) -> WorkerBoot:
                 "superuser": {"username": _BREAK_GLASS[0], "password": _BREAK_GLASS[1]},
             },
         },
-        env={"PROVISA_REDIRECT_ENABLED": "false"},
+        engine=engine,
+        env={"PROVISA_REDIRECT_ENABLED": "false", **(env or {})},
     )
     boot.create_database()
     boot.start()

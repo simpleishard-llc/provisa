@@ -616,6 +616,7 @@ _CREATE_ONLY = {
     ),
     "synthetic_source_bindings": "source_id previous",
     "table_columns": "id table_id column_name visible_to",
+    "term_edge_change_sets": "id mappings made_by made_at undone_by undone_at tenant_id",
     "table_meta_links": "source_table_id target_table_id",
     "table_write_grants": (
         "id table_id role_id operation columns rows_expr check_expr presets tenant_id"
@@ -634,6 +635,9 @@ _CREATE_ONLY = {
         "description created_at updated_at"
     ),
     "trigger_runs": "trigger_id ran_at outcome error fired_by",
+    "text_embedding_runs": (
+        "table_id column_name paused requested_at finished_at added changed removed error"
+    ),
     "object_owners": "object_kind object_id principal_kind principal named holds",
     "product_suggestion_tables": "suggestion_id table_id",
     "product_suggestions": "id domain_id suggested_by reason recipients created_at",

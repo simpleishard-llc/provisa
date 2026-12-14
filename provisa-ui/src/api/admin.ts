@@ -625,6 +625,8 @@ export interface TableMetadata {
 export interface ColumnMetadata {
   name: string;
   dataType: string;
+  /** REQ-826: dataType while its size was measured from the data and not declared; else null. */
+  measuredType?: string | null;
   /** REQ-2171: the subtype the column registers as; dataType is its base. */
   subtype?: string | null;
   comment: string | null;
@@ -2888,6 +2890,8 @@ export interface InviteInfo {
   org_name: string;
   role_id: string | null;
   valid: boolean;
+  /** REQ-2006: the demo whose sandbox it opens with no account; null, an account redeems it. */
+  demo: string | null;
 }
 
 export async function fetchInvites(): Promise<OrgInvite[]> {
@@ -2925,13 +2929,22 @@ export async function revokeInvite(token: string): Promise<void> {
   if (!res.ok) throw httpError("revokeInvite", res.status);
 }
 
+/** What the server answers for an invitation nobody can redeem any more: unknown, spent, expired. */
+const DEAD_INVITE_CODES = new Set([
+  "auth.invite_not_found",
+  "auth.invite_already_used",
+  "auth.invite_expired",
+]);
+
 export async function fetchInviteInfo(token: string): Promise<InviteInfo> {
   // Use public endpoint that's not behind auth middleware — invites must be
   // fetchable before login, when there's no bearer token.
   const res = await fetch(`/public/invite-info/${token}`);
   if (!res.ok) {
     const data = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(serverMessage(data, requestFailed("fetchInviteInfo", res.status)));
+    const message = serverMessage(data, requestFailed("fetchInviteInfo", res.status));
+    if (DEAD_INVITE_CODES.has(data.code)) throw new InviteRefusedError(message);
+    throw new Error(message);
   }
   return res.json();
 }
@@ -2964,9 +2977,12 @@ export async function fetchMyInvites(): Promise<PendingInvite[]> {
  * drops it; any other failure leaves it held for a retry.
  */
 export class InviteRefusedError extends Error {
-  constructor(message: string) {
+  /** REQ-1308: refused because this account issued it, not because the link is spent. */
+  readonly selfIssued: boolean;
+  constructor(message: string, selfIssued = false) {
     super(message);
     this.name = "InviteRefusedError";
+    this.selfIssued = selfIssued;
   }
 }
 
@@ -2983,6 +2999,9 @@ export async function redeemInvite(
     const message = serverMessage(data, requestFailed("Redeem invite", res.status));
     if (res.status === 400 && data.code === "auth.invalid_invite_token") {
       throw new InviteRefusedError(message);
+    }
+    if (res.status === 403 && data.code === "auth.self_invite_redemption") {
+      throw new InviteRefusedError(message, true);
     }
     throw new Error(message);
   }

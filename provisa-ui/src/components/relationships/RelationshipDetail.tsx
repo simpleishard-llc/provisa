@@ -20,7 +20,9 @@ import { Select } from "../Select";
 import { Pencil, ArrowLeftRight } from "lucide-react";
 import { RELATION_KINDS, type Relationship, type ListedTable } from "../../types/admin";
 import type { TrackedFunction } from "../../api/actions";
-import { kindLabel, tableRef, type RelForm } from "./relationship-types";
+import { kindLabel, oneColumn, tableRef, unpairedKeys, type RelForm } from "./relationship-types";
+import { KeyColumnsSelect } from "./KeyColumnsSelect";
+import { KeyColumnSizes } from "./KeyColumnSizes";
 import { domainToSqlName } from "../../naming";
 import { RelationshipRead } from "./RelationshipRead";
 import { JunctionPanel } from "./JunctionPanel";
@@ -110,6 +112,12 @@ export function RelationshipDetail({
     queryRef === null && missingKey !== "" && lookedUp?.key === missingKey ? lookedUp : null;
   // REQ-2249: one of a code resolver set's objects is changed and retired with the set.
   const set = r.codeResolver ?? null;
+  const unpaired = editingRel === null ? null : unpairedKeys(editingRel);
+  const columnsOf = (table: string) =>
+    (tables.find((t2) => tableRef(t2) === table)?.columns ?? []).map((c) => ({
+      value: c.columnName,
+      label: c.columnName,
+    }));
 
   return (
     <>
@@ -260,6 +268,7 @@ export function RelationshipDetail({
                           ...editingRel,
                           sourceDomain: v ?? "",
                           sourceTableId: "",
+                          sourceColumn: "",
                         })
                       }
                       allowDeselect={false}
@@ -277,25 +286,41 @@ export function RelationshipDetail({
                       })),
                     ]}
                     value={editingRel.sourceTableId}
-                    onChange={(v) => setEditingRel({ ...editingRel, sourceTableId: v ?? "" })}
+                    onChange={(v) =>
+                      setEditingRel({ ...editingRel, sourceTableId: v ?? "", sourceColumn: "" })
+                    }
                     allowDeselect={false}
                   />
                 </FormField>
-                <FormField size="medium">
-                  <Select
+                {editingRel.targetType === "table" ? (
+                  <KeyColumnsSelect
                     label={t("relationshipRow.columnLabel")}
-                    data={[
-                      { value: "", label: t("relationshipRow.selectPlaceholder") },
-                      ...(
-                        tables.find((t2) => tableRef(t2) === editingRel.sourceTableId)?.columns ??
-                        []
-                      ).map((c) => ({ value: c.columnName, label: c.columnName })),
-                    ]}
+                    columns={columnsOf(editingRel.sourceTableId)}
                     value={editingRel.sourceColumn}
-                    onChange={(v) => setEditingRel({ ...editingRel, sourceColumn: v ?? "" })}
-                    allowDeselect={false}
+                    onChange={(v) => setEditingRel({ ...editingRel, sourceColumn: v })}
+                    testId="rel-edit-source-column"
                   />
-                </FormField>
+                ) : (
+                  <FormField size="medium">
+                    <Select
+                      label={t("relationshipRow.columnLabel")}
+                      data={[
+                        { value: "", label: t("relationshipRow.selectPlaceholder") },
+                        ...columnsOf(editingRel.sourceTableId),
+                      ]}
+                      value={editingRel.sourceColumn}
+                      onChange={(v) => setEditingRel({ ...editingRel, sourceColumn: v ?? "" })}
+                      allowDeselect={false}
+                      data-testid="rel-edit-source-column"
+                    />
+                  </FormField>
+                )}
+                <KeyColumnSizes
+                  tables={tables}
+                  end={{ table: editingRel.sourceTableId, columns: editingRel.sourceColumn }}
+                  sizes={editingRel.keySizes}
+                  onChange={(keySizes) => setEditingRel({ ...editingRel, keySizes })}
+                />
               </FormLayout>
             );
           })()}
@@ -316,6 +341,7 @@ export function RelationshipDetail({
                   setEditingRel({
                     ...editingRel,
                     targetType: (v ?? "table") as "table" | "function",
+                    sourceColumn: oneColumn(editingRel.sourceColumn),
                     targetTableId: "",
                     targetColumn: "",
                     targetFunctionName: "",
@@ -349,6 +375,7 @@ export function RelationshipDetail({
                               ...editingRel,
                               targetDomain: v ?? "",
                               targetTableId: "",
+                              targetColumn: "",
                             })
                           }
                           allowDeselect={false}
@@ -366,25 +393,26 @@ export function RelationshipDetail({
                           })),
                         ]}
                         value={editingRel.targetTableId}
-                        onChange={(v) => setEditingRel({ ...editingRel, targetTableId: v ?? "" })}
+                        onChange={(v) =>
+                          setEditingRel({ ...editingRel, targetTableId: v ?? "", targetColumn: "" })
+                        }
                         allowDeselect={false}
                       />
                     </FormField>
-                    <FormField size="medium">
-                      <Select
-                        label={t("relationshipRow.columnLabel")}
-                        data={[
-                          { value: "", label: t("relationshipRow.selectPlaceholder") },
-                          ...(
-                            tables.find((t2) => tableRef(t2) === editingRel.targetTableId)
-                              ?.columns ?? []
-                          ).map((c) => ({ value: c.columnName, label: c.columnName })),
-                        ]}
-                        value={editingRel.targetColumn}
-                        onChange={(v) => setEditingRel({ ...editingRel, targetColumn: v ?? "" })}
-                        allowDeselect={false}
-                      />
-                    </FormField>
+                    <KeyColumnsSelect
+                      label={t("relationshipRow.columnLabel")}
+                      columns={columnsOf(editingRel.targetTableId)}
+                      value={editingRel.targetColumn}
+                      onChange={(v) => setEditingRel({ ...editingRel, targetColumn: v })}
+                      unpaired={unpaired}
+                      testId="rel-edit-target-column"
+                    />
+                    <KeyColumnSizes
+                      tables={tables}
+                      end={{ table: editingRel.targetTableId, columns: editingRel.targetColumn }}
+                      sizes={editingRel.keySizes}
+                      onChange={(keySizes) => setEditingRel({ ...editingRel, keySizes })}
+                    />
                   </>
                 );
               })()
@@ -415,7 +443,11 @@ export function RelationshipDetail({
           </FormLayout>
           {/* REQ-2371: the steward's pick confirms the kind; until one is picked the Select shows
               the suggested kind, and a save keeps it as suggested. */}
-          <FormField size="medium" help={t("relationshipRow.relationKindHint")} docs="ontology/#relationship-kinds">
+          <FormField
+            size="medium"
+            help={t("relationshipRow.relationKindHint")}
+            docs="ontology/#relationship-kinds"
+          >
             <Select
               label={t("relationshipRow.relationKind")}
               data={RELATION_KINDS.map((k) => ({
@@ -537,6 +569,7 @@ export function RelationshipDetail({
             onSave={onEditSave}
             saving={!!saving}
             onCancel={() => setEditingRel(null)}
+            saveProps={{ "data-testid": "rel-edit-save", disabled: unpaired !== null }}
           />
         </FormLayout>
       )}

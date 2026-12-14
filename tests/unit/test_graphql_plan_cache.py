@@ -26,6 +26,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from provisa.api.role_surface import role_surface
 from provisa.api.data.graphql_plan import GraphQLPlan, PlanRequest
 from provisa.pgwire import governed_plan
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
@@ -47,7 +48,7 @@ def _cq(
 
 _ROLE = {"id": "analyst"}
 _SCHEMA = object()
-_CTX = SimpleNamespace()
+_CTX = SimpleNamespace(exact_decimals=False)
 _RLS = object()
 _DIRECTIVES = QueryDirectives()
 
@@ -74,10 +75,12 @@ def _state(**over) -> SimpleNamespace:
 def _request(state, **over) -> PlanRequest:
     kwargs = dict(
         role_id="analyst",
+        surface=role_surface(state, "analyst"),
         schema=_SCHEMA,
         query="{ orders { orderId } }",
         variables=None,
         eligible=True,
+        exact_decimals=False,
     )
     kwargs.update(over)
     return PlanRequest(state, **kwargs)
@@ -257,8 +260,9 @@ def streamed_by_field(monkeypatch) -> None:
     monkeypatch.setattr(endpoint, "_streamed_answer", _streamed)
 
 
-def _endpoint_harness(monkeypatch, *, approval_hook=None):
-    """graphql_endpoint over a stand-in state, with every compile stage counted."""
+def _endpoint_harness(monkeypatch, *, approval_hook=None, exception_handlers=None):
+    """graphql_endpoint over a stand-in state, with every compile stage counted.
+    ``exception_handlers``: those of the app serving the request; None: an app with none."""
     import asyncio
 
     from fastapi.responses import JSONResponse
@@ -328,7 +332,9 @@ def _endpoint_harness(monkeypatch, *, approval_hook=None):
 
     def call(query="{ orders { orderId } }", variables=None, request_headers=None, **headers):
         raw = SimpleNamespace(
-            state=SimpleNamespace(role="analyst", tenant_id=None), headers=request_headers or {}
+            state=SimpleNamespace(role="analyst", tenant_id=None),
+            headers=request_headers or {},
+            app=SimpleNamespace(exception_handlers=exception_handlers or {}),
         )
         req = endpoint.GraphQLRequest(query=query, variables=variables)
         defaults = dict(

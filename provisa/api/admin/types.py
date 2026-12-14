@@ -869,6 +869,9 @@ class TableColumnType:  # REQ-040, REQ-041, REQ-393, REQ-399
     computed_gql_alias: str  # REQ-1634: this column's field name in the compiled GraphQL schema
     description: str | None
     data_type: str | None = None
+    # REQ-826: data_type while its size is one measured from the values and not declared, which
+    # ColumnInput.declareSize declares as it stands; null for any other column.
+    measured_type: str | None = None
     # REQ-2171: the subtype the column was registered as; data_type is its base.
     subtype: str | None = None
     native_filter_type: str | None = None
@@ -1092,6 +1095,14 @@ class AvailableColumnType:  # REQ-533
     element_type: strawberry.Private[str | None] = None
     native_type: strawberry.Private[str | None] = None
     native_platform: strawberry.Private[str | None] = None
+
+    @strawberry.field
+    def measured_type(self) -> str | None:
+        """data_type when its size was measured from the values and not declared (REQ-826), which
+        ColumnInput.declareSize declares as it stands; null for any other column."""
+        from provisa.core.ir_types import measured_type
+
+        return measured_type(self.data_type, self.native_type)
 
 
 @strawberry.type
@@ -1505,45 +1516,65 @@ class TechnicalScopeType:  # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS)
     removed_table_ids: list[int]
 
 
+#: The field metadata naming what a registration gives a setting it leaves out.
+REGISTERS_AS = "registers_as"
+
+
+def _kept_when_left_out(registers_as: Any = None, takes: Any = None) -> Any:
+    """A setting of a table or column save that may be left out (REQ-1320): an update then keeps
+    what the table has, and a registration gives it ``registers_as`` (a value, or a list's factory).
+    Null clears a setting that can have none; ``takes`` is the nullable type of one that cannot,
+    so that leaving it out can be told from a value, and null is refused by name.
+    ``_left_out.py`` fills in both before anything reads the input."""
+    given: dict[str, Any] = {"metadata": {REGISTERS_AS: registers_as}}
+    if takes is not None:
+        given["graphql_type"] = takes
+    return strawberry.field(default=strawberry.UNSET, **given)
+
+
 @strawberry.input
 class ColumnInput:  # REQ-040, REQ-041, REQ-393, REQ-399
     name: str
     visible_to: list[str]
-    masks: list[MaskEntryInput] = strawberry.field(default_factory=list)  # REQ-2059
-    alias: str | None = None
-    description: str | None = None
+    masks: list[MaskEntryInput] = _kept_when_left_out(list, list[MaskEntryInput] | None)  # REQ-2059
+    alias: str | None = _kept_when_left_out()
+    description: str | None = _kept_when_left_out()
     # Canonical IR data-type (REQ-846) a steward assigned during schema discovery. Authoritative for
     # a manually-defined column (a non-SQL source the engine can't introspect); the landing write
     # face maps IR → the store's physical type. Null when the type is filled by introspection.
-    data_type: str | None = None
+    data_type: str | None = _kept_when_left_out()
+    # REQ-826 (A MEASURED SIZE CAN BE DECLARED): declares the size data_type gives as it stands,
+    # though it was measured. Left out or false, a measured size stays measured: saving the
+    # column unchanged does not declare it. A size other than the measured one declares itself.
+    declare_size: bool = False
     # REQ-2171: the subtype of data_type the column registers as, when it has one.
-    subtype: str | None = None
+    subtype: str | None = _kept_when_left_out()
     # REQ-1739: dot-notation JSON extraction path (e.g. "payload.order_id") for an `ingest` push
     # source's per-column mapping. Mirrors the core Column model's own `path` field
     # (provisa/core/models.py) and provisa/ingest/router.py's `_extract_row`, which already reads
     # it — this input type just never carried it, so the Sources UI had no way to set it.
-    path: str | None = None
-    native_filter_type: str | None = None
+    path: str | None = _kept_when_left_out()
+    native_filter_type: str | None = _kept_when_left_out()
     # Whether the source requires a value for this parameter; None where it is not recorded.
-    native_filter_required: bool | None = None
+    native_filter_required: bool | None = _kept_when_left_out()
     # REQ-1986: a steward made the parameter required for the table.
-    required_by_steward: bool = False
+    required_by_steward: bool = _kept_when_left_out(False, bool | None)
     # REQ-421, REQ-2000: the column is an embedding of this registered model. The form carries
     # both, so an edit keeps or changes them.
-    embedding: bool = False
-    embedding_model: str | None = None
-    is_primary_key: bool = False
-    is_foreign_key: bool = False
-    is_alternate_key: bool = False
-    scope: str = "domain"
+    embedding: bool = _kept_when_left_out(False, bool | None)
+    embedding_model: str | None = _kept_when_left_out()
+    is_primary_key: bool = _kept_when_left_out(False, bool | None)
+    is_foreign_key: bool = _kept_when_left_out(False, bool | None)
+    is_alternate_key: bool = _kept_when_left_out(False, bool | None)
+    scope: str = _kept_when_left_out("domain", str | None)
     # REQ-1908: the source stores this temporal column as an epoch number in this unit
     # ("s" | "ms" | "us"). Mirrors the core Column model's epoch_unit.
-    epoch_unit: str | None = None
+    epoch_unit: str | None = _kept_when_left_out()
     # REQ-1494: the column's kind of fake as declared, and whether it is stable.
-    fake: str | None = None
-    fake_stable: bool = False
+    fake: str | None = _kept_when_left_out()
+    fake_stable: bool = _kept_when_left_out(False, bool | None)
     # REQ-1494, REQ-1939: the column's synthetic rule, laid over its fake for generation only.
-    synthetic_rule: str | None = None
+    synthetic_rule: str | None = _kept_when_left_out()
     # REQ-2094: the reason, purpose, bases and review-by date given for the fake and rule.
     fake_why: JsonScalar | None = None
     # REQ-1923 (amended 2026-12-12): on a table's first registration, the tags to apply of those
@@ -1620,16 +1651,16 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     # REQ-318: the table's paging (the steward's, from what the source suggested); null declares
     # none. Left out, a registration declares none and an update keeps the stored paging.
     pagination: PagingInput | None = strawberry.UNSET
-    alias: str | None = None
-    description: str | None = None
-    watermark_column: str | None = None
-    unique_constraints: list[UniqueConstraintInput] = strawberry.field(
-        default_factory=list
+    alias: str | None = _kept_when_left_out()
+    description: str | None = _kept_when_left_out()
+    watermark_column: str | None = _kept_when_left_out()
+    unique_constraints: list[UniqueConstraintInput] = _kept_when_left_out(
+        list, list[UniqueConstraintInput] | None
     )  # REQ-1093
     # REQ-2378: the table's computed columns, checked against its columns when it is saved. Left
     # out, a registration declares none and an update keeps the stored ones; [] clears them.
     computed_columns: list[ComputedColumnInput] | None = strawberry.UNSET
-    view_sql: str | None = None
+    view_sql: str | None = _kept_when_left_out()
     # REQ-1921: the region the table's data lives in. Left out, a new table starts in its
     # source's region, else the connected one (a view: the connected one); null = no region.
     # On updateTable a region given moves the table (residency judged as setTableRegion judges
@@ -1638,74 +1669,112 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     # REQ-1443: the data-quality contract (soda contract / GX suite) this table's rows are the scan
     # results of. The contract names what it scans, so the observed target is DERIVED from it
     # (REQ-939) and the results columns are replaced by the shipped schema at load.
-    dq_contract: str | None = None
+    dq_contract: str | None = _kept_when_left_out()
     # REQ-1934: the Data Profiler source this table joins; None leaves (or keeps it out of) any.
-    profiler_source_id: str | None = None
+    profiler_source_id: str | None = _kept_when_left_out()
     # REQ-1670: the Cypher that produces a neo4j table's rows; required under a neo4j source.
-    query_template: str | None = None
+    query_template: str | None = _kept_when_left_out()
     # REQ-788: a files source table read as ONE logical table over the files this glob matches
     # under the source's path; source_file_column names an optional column carrying each row's
     # file path. None = a single-file table.
-    file_glob: str | None = None
-    source_file_column: str | None = None
+    file_glob: str | None = _kept_when_left_out()
+    source_file_column: str | None = _kept_when_left_out()
     # REQ-1954: a ServiceNow table's import set: the staging table of the transform map its inserts
     # go through. None: its inserts are written to the table directly.
-    import_set: str | None = None
+    import_set: str | None = _kept_when_left_out()
     # REQ-2061: the arguments its source takes, fixed by name for every read. Nullable, default
     # null: a JSON scalar's `{}` default cannot be printed as a GraphQL default value.
-    arguments: JsonScalar | None = None
+    arguments: JsonScalar | None = _kept_when_left_out()
     # REQ-2062: a SQL predicate over the table's own columns, applied when its replica lands.
-    landing_filter: str | None = None
+    landing_filter: str | None = _kept_when_left_out()
     # REQ-2224: what a read does with nothing landed (None: the request timeout applies).
-    read_wait: int | None = None
+    read_wait: int | None = _kept_when_left_out()
     # REQ-1318: declarative metric-composed view definition; mutually exclusive with view_sql.
     # The server generates (and regenerates on metric change) the view SELECT from this spec.
-    view_metrics: ViewMetricsInput | None = None
-    load_protected: bool | None = None  # REQ-1141: NULL = inherit source load protection
-    off_peak_window: str | None = None  # REQ-1141: per-table "HH:MM-HH:MM" window override
-    off_peak_tz: str | None = None  # REQ-1141: per-table window zone override
-    change_signal: str | None = None  # REQ-929: override source change signal; None = inherit
+    view_metrics: ViewMetricsInput | None = _kept_when_left_out()
+    load_protected: bool | None = (
+        _kept_when_left_out()
+    )  # REQ-1141: NULL = inherit source load protection
+    off_peak_window: str | None = (
+        _kept_when_left_out()
+    )  # REQ-1141: per-table "HH:MM-HH:MM" window override
+    off_peak_tz: str | None = _kept_when_left_out()  # REQ-1141: per-table window zone override
+    change_signal: str | None = (
+        _kept_when_left_out()
+    )  # REQ-929: override source change signal; None = inherit
     # REQ-1907: the table's own landing Cache TTL; null: none of its own (the source's applies).
     # Left out, a registration has none and an update keeps the stored one.
     cache_ttl: int | None = strawberry.UNSET
     # REQ-1865: replicated row by row, fetched by primary key as statements name the rows. Left
     # out, a registration is not and an update keeps what the table has.
     row_materialize: bool | None = strawberry.UNSET
-    probe_query: str | None = None  # REQ-929: source-native freshness probe
-    probe_type: str | None = None  # REQ-982: input-probe method; None = resolve per source class
-    materialize: bool = False
-    mv_refresh_interval: int = 300
-    mv_debounce_quiet: float = 0.0  # REQ-963: seconds of quiet before firing; 0 = real-time
-    mv_debounce_max_delay: float = 5.0  # REQ-963: staleness cap under continuous churn
-    push_debounce_quiet: float = 0.0  # REQ-1733: kafka/websocket CDC landing debounce
-    push_debounce_max_delay: float = 5.0  # REQ-1733: staleness cap under continuous message churn
-    mv_consistency: str = (
-        "shared"  # REQ-879: shared (fleet-coordinated) | distributed (per-instance)
-    )
-    mv_preprocess: str | None = None  # REQ-957: inline preprocess(rows, ctx) hook source
-    mv_hold_on_failing_checks: bool = False  # REQ-2133: built-in preflight on failing checks
+    probe_query: str | None = _kept_when_left_out()  # REQ-929: source-native freshness probe
+    probe_type: str | None = (
+        _kept_when_left_out()
+    )  # REQ-982: input-probe method; None = resolve per source class
+    materialize: bool = _kept_when_left_out(False, bool | None)
+    mv_refresh_interval: int = _kept_when_left_out(300, int | None)
+    mv_debounce_quiet: float = _kept_when_left_out(
+        0.0, float | None
+    )  # REQ-963: seconds of quiet before firing; 0 = real-time
+    mv_debounce_max_delay: float = _kept_when_left_out(
+        5.0, float | None
+    )  # REQ-963: staleness cap under continuous churn
+    push_debounce_quiet: float = _kept_when_left_out(
+        0.0, float | None
+    )  # REQ-1733: kafka/websocket CDC landing debounce
+    push_debounce_max_delay: float = _kept_when_left_out(
+        5.0, float | None
+    )  # REQ-1733: staleness cap under continuous message churn
+    mv_consistency: str = _kept_when_left_out(
+        "shared", str | None
+    )  # REQ-879: shared (fleet-coordinated) | distributed (per-instance)
+    mv_preprocess: str | None = (
+        _kept_when_left_out()
+    )  # REQ-957: inline preprocess(rows, ctx) hook source
+    mv_hold_on_failing_checks: bool = _kept_when_left_out(
+        False, bool | None
+    )  # REQ-2133: built-in preflight on failing checks
     # REQ-2109: the bitemporal declaration, all three or none.
-    business_key: list[str] = strawberry.field(default_factory=list)
-    valid_time: str | None = None
-    recorded_time: str | None = None
-    mv_persist: str = "replace"  # REQ-965: replace | append | upsert
-    mv_primary_key: list[str] = strawberry.field(default_factory=list)  # REQ-970: row identity
-    mv_incremental: bool = False  # REQ-969: incremental maintenance
+    business_key: list[str] = _kept_when_left_out(list, list[str] | None)
+    valid_time: str | None = _kept_when_left_out()
+    recorded_time: str | None = _kept_when_left_out()
+    mv_persist: str = _kept_when_left_out(
+        "replace", str | None
+    )  # REQ-965: replace | append | upsert
+    mv_primary_key: list[str] = _kept_when_left_out(list, list[str] | None)  # REQ-970: row identity
+    mv_incremental: bool = _kept_when_left_out(
+        False, bool | None
+    )  # REQ-969: incremental maintenance
     mv_rebuild_every: int | None = (
-        None  # REQ-2249: whole rebuild interval of a view kept by @change
-    )
-    mv_calendar: str | None = None  # REQ-962: periodic-snapshot calendar (None = not periodic)
-    mv_grain: str | None = None  # REQ-962/1168: nesting grain ("daily".."annual") or "3WE"/"LFR"
-    mv_allowed_lateness: float = 0.0  # REQ-961: seal-deadline slack (s)
-    mv_expected_events: list[str] | None = None  # REQ-961: preflight freshness contract
-    mv_business_day_grain: bool = False  # REQ-962: gate windows to business days
-    modeling_role: str | None = None  # REQ-1320: "dimension" | "fact" | None
-    modeling_history: str | None = None  # REQ-1320: "scd2" | "snapshot" | None
-    enable_aggregates: bool = True  # REQ-2400: on by default for a registered table
-    enable_group_by: bool = False
+        _kept_when_left_out()
+    )  # REQ-2249: whole rebuild interval of a view kept by @change
+    mv_calendar: str | None = (
+        _kept_when_left_out()
+    )  # REQ-962: periodic-snapshot calendar (None = not periodic)
+    mv_grain: str | None = (
+        _kept_when_left_out()
+    )  # REQ-962/1168: nesting grain ("daily".."annual") or "3WE"/"LFR"
+    mv_allowed_lateness: float = _kept_when_left_out(
+        0.0, float | None
+    )  # REQ-961: seal-deadline slack (s)
+    mv_expected_events: list[str] | None = (
+        _kept_when_left_out()
+    )  # REQ-961: preflight freshness contract
+    mv_business_day_grain: bool = _kept_when_left_out(
+        False, bool | None
+    )  # REQ-962: gate windows to business days
+    modeling_role: str | None = _kept_when_left_out()  # REQ-1320: "dimension" | "fact" | None
+    modeling_history: str | None = _kept_when_left_out()  # REQ-1320: "scd2" | "snapshot" | None
+    enable_aggregates: bool = _kept_when_left_out(
+        True, bool | None
+    )  # REQ-2400: on by default for a registered table
+    enable_group_by: bool = _kept_when_left_out(False, bool | None)
     discover: bool = False  # REQ-252: infer columns from the live NoSQL source at registration
-    live: LiveDeliveryConfigInput | None = None  # REQ-565: live delivery config
-    delta: DeltaConfigInput | None = None  # REQ-874: incremental-reload declaration
+    live: LiveDeliveryConfigInput | None = _kept_when_left_out()  # REQ-565: live delivery config
+    delta: DeltaConfigInput | None = (
+        _kept_when_left_out()
+    )  # REQ-874: incremental-reload declaration
     # REQ-2109 (settled): the settings that also have mutations of their own travel with the table,
     # so one registerTable / updateTable applies all of them in one control-plane transaction and a
     # refusal of any one leaves nothing saved. Left out (UNSET), a registration takes a new table's
@@ -2449,6 +2518,37 @@ class ScheduledTaskType:  # REQ-533, REQ-2054
     last_error: str | None
     last_fired_by: str | None
     next_run_at: str | None  # a schedule's next firing; None for one on a table
+
+
+@strawberry.type
+class TextEmbeddingType(ClientText):  # REQ-2282
+    """The embedding of one ``natural_language`` column: how far it has got, and how its last
+    refresh ended."""
+
+    table_id: int
+    domain_id: str
+    table_name: str
+    column_name: str
+    # no_key (its table declares no key, so it cannot be embedded) | waiting (never run) |
+    # requested | running | paused | failed | finished
+    state: str
+    # Its texts, as its last refresh counted them: those embedded and those the service refused.
+    # None before its first.
+    texts: int | None
+    embedded: int | None
+    refused: int | None
+    per_second: float | None  # texts embedded a second by the refresh under way, or by the last
+    seconds_left: int | None  # of a refresh under way, at that rate
+    # When its last refresh finished, and how many rows it added, changed and removed.
+    finished_at: str | None
+    added: int | None
+    changed: int | None
+    removed: int | None
+    model: str | None
+    service: str | None  # the model's provider
+    service_host: str | None  # its address, where it is the org's own; told to who manages it
+    error: str | None  # why its last refresh stopped short
+    can_manage: bool  # the caller may run, pause and resume it
 
 
 @strawberry.enum

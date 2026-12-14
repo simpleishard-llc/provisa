@@ -57,9 +57,7 @@
     "editViewDefinitionTitle": "Editar definição da exibição",
     "modelingRole": {
       "fact": "fato",
-      "dimension": "dimensão",
-      "impliedFactTitle": "Fato implícito: Habilitar agregados está ativado para esta tabela",
-      "impliedDimensionTitle": "Dimensão implícita: Habilitar Group By está ativado para esta tabela"
+      "dimension": "dimensão"
     },
     "derived": "derivada",
     "endpointUnread": "Não foi possível ler o documento de API da sua origem",

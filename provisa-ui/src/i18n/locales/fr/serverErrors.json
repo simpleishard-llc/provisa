@@ -141,6 +141,7 @@
       "unknown_command": "Commande « {{name}} » inconnue",
       "write_not_admitted": "Le rôle '{{role}}' ne peut pas effectuer cette écriture : une écriture exige le droit d'écriture, l'accès en écriture à chaque colonne écrite et des lignes admises par le filtre de lignes du rôle.",
       "write_not_supported": "'{{table}}' n'accepte pas {{operation}} : sa source ne peut pas l'exécuter",
+      "source_being_rebuilt": "La source '{{source}}' a changé et le modèle est en cours de reconstruction avec elle : réessayez dans un instant",
       "source_unbound": "La source '{{source}}' n'a pas de connexion dans l'environnement '{{env}}' : liez-la ou recopiez-la depuis l'environnement parent",
       "system_catalog_unavailable": "Le catalogue '{{catalog}}' du moteur est en cours d'enregistrement. Réessayez dans un instant.",
       "domain_not_accessible": "Le rôle '{{role_id}}' n'a pas accès au domaine '{{domain}}'",
@@ -335,6 +336,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} est une vue de catalogue du domaine meta et ne peut pas être lue dans une même instruction avec une table d'une source de données : lisez-les en deux instructions.",
+      "engine_starting": "Le moteur de requêtes {{engine}} est encore en cours de démarrage et cette requête en a besoin. Réessayez sous peu.",
       "function_unsupported": "{{function}}() n'a pas d'équivalent sur {{dialect}}."
     },
     "replication": {
@@ -590,8 +592,12 @@
       "table_not_in_graphql": "{{table}} n'est exposée dans le schéma GraphQL compilé d'aucun rôle",
       "table_not_in_cypher": "{{table}} n'est pas exposée dans le schéma de graphe Cypher compilé",
       "relationship_column_not_registered": "La relation « {{relationship}} » joint sur une colonne non enregistrée dans la table « {{table}} » : {{columns}}. Enregistrez d'abord la colonne dans la table.",
+      "key_column_unsized": "La table « {{table}} » a une clé sur une colonne numérique sans précision ni échelle : {{columns}}. Donnez une taille à la colonne.",
+      "numeric_size_invalid": "La colonne {{table}}.{{column}} est déclarée « {{declared}} », une taille impossible pour une colonne numérique : la précision va de 1 à 76 et l'échelle de 0 à la précision.",
       "role_request_approved": "Rôle {{role}} approuvé pour {{user}}",
-      "column_request_approved": "Lecture accordée à {{roles}} dans {{domain}}"
+      "column_request_approved": "Lecture accordée à {{roles}} dans {{domain}}",
+      "relationship_same_entity_unpaired": "La relation '{{relationship}}' ne peut pas être marquée comme même entité : ses colonnes sont appariées dans l'ordre, et {{source_columns}} de {{source}} et {{target_columns}} de {{target}} ne comptent pas le même nombre de colonnes",
+      "declared_size_missing": "Colonne '{{column}}' : déclarer sa taille exige un type numérique avec une précision et une échelle"
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",
@@ -871,7 +877,11 @@
       "name_taken_unscoped": "Un terme nommé '{{name}}' existe déjà sans domaine et couvre donc tous les domaines. Choisissez un autre nom.",
       "column_covered": "La colonne {{column}} ancre déjà un terme : aucun brouillon n'est créé à partir de sa description.",
       "column_excluded": "La colonne {{column}} est étiquetée technique ou non modélisée : elle n'a pas de terme.",
-      "column_undescribed": "La colonne {{column}} n'a pas de description à partir de laquelle rédiger un terme."
+      "column_undescribed": "La colonne {{column}} n'a pas de description à partir de laquelle rédiger un terme.",
+      "edge_set_empty": "Il n'y a aucune arête de terme suggérée à accepter.",
+      "edge_set_changed": "Les arêtes de terme suggérées ont changé depuis l'aperçu. Affichez de nouveau l'aperçu.",
+      "edge_set_not_found": "Cette acceptation groupée n'existe plus.",
+      "edge_set_undone": "Cette acceptation groupée est déjà annulée."
     },
     "table": {
       "requires_parameters": "La table {{table}} ne peut être ni comptée ni profilée : elle exige {{parameters}}. Donnez une valeur à chacun pour lire ses lignes."
@@ -1087,6 +1097,13 @@
       "columns_gone": "La colonne {{columns}} n'est plus dans ce domaine.",
       "sensitive_columns": "La colonne {{columns}} est sensible ; l'accorder exige le droit sur les données sensibles dans {{domain}}.",
       "decider_unknown": "La décision n'indique pas qui l'a prise."
+    },
+    "text_embedding": {
+      "not_found": "La colonne '{{column}}' n'est pas étiquetée natural_language",
+      "paused": "L'embedding de {{column}} est en pause : reprenez-le pour l'exécuter",
+      "run_started": "L'embedding de {{column}} a été lancé",
+      "was_paused": "L'embedding de {{column}} a été mis en pause",
+      "was_resumed": "L'embedding de {{column}} a été repris"
     }
   }
 }

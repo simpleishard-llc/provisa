@@ -84,6 +84,7 @@ from provisa.gql.expr_ast import (
     TypedLiteral,
     Unary,
     Variable,
+    walk,
 )
 from provisa.gql.ir import (
     AltPath,
@@ -136,6 +137,7 @@ from provisa.sparql_query.vocabulary import (
 
 _ORDER_PREFIX = "__ord"
 _ORDER_LANES = ("k", "n", "t")  # the kind, number and text an ORDER BY over a variable predicate
+_TEMPLATE_PREFIX = "__t"  # a CONSTRUCT's solutions: a variable its template names
 _GROUP_PREFIX = "__g"  # an aggregate over a variable predicate: a part's key
 _INPUT_PREFIX = "__a"  # ...and an aggregate's input
 
@@ -298,6 +300,9 @@ class _Group:
     same: list[tuple[str, str]] = field(default_factory=list)
     #: The commands its SERVICE clauses call (REQ-2402): each column binds its variable.
     calls: list[CommandCall] = field(default_factory=list)
+    #: An EXISTS, NOT EXISTS or MINUS pattern: a condition the asker wrote, so what it needs of a
+    #: masked column is refused as any other condition on it is (REQ-531).
+    asked: bool = False
 
     def columns(self) -> set[str]:
         """The variables its commands' columns bind."""
@@ -435,6 +440,7 @@ def _one_pattern(p: CompValue, what: str) -> _Group:
     if len(groups) != 1:
         raise SparqlRefused(f"A {what} holding a UNION is not supported")
     _no_calls(groups[0], what)
+    groups[0].asked = True
     return groups[0]
 
 
@@ -1500,10 +1506,10 @@ class _Lowering:
         bound = bindings.get(var)
         if bound is None:
             bindings[var] = (value, datatype)
-            return [IsNull(value, negated=True)]
+            return [IsNull(value, negated=True, implied=True)]
         if var in self._columns:
             return [
-                IsNull(value, negated=True),
+                IsNull(value, negated=True, implied=True),
                 self._joined_column(var, value, datatype, bindings),
             ]
         if isinstance(bound[0], IriConst):
@@ -1644,6 +1650,10 @@ class _Lowering:
             finally:
                 self._placed = placed
             where = step.where.expression if step.where is not None else None
+            if opt.asked and where is not None:
+                for e in walk(where):
+                    if isinstance(e, IsNull):
+                        e.implied = False
             if step.matches:
                 out.append(SubqueryExpr("EXISTS", _exists_body(step.matches, where)))
             elif where is not None:
@@ -2669,14 +2679,22 @@ class _Lowering:
     def _order_lanes(self, e: Any, bindings, labels) -> list[CypherExpr]:
         """An ORDER BY over a variable predicate's variables as what every part can sort by, each
         part of another kind: its kind (unbound, then IRIs, then numbers and other literals, as
-        SPARQL 1.1 15.1 has it), its number and its text."""
+        SPARQL 1.1 15.1 has it), its number and its text. A value of any kind may be unbound in
+        a row: an OPTIONAL that matched nothing, an expression in error."""
+
+        def kind(value: CypherExpr, bound_kind: int) -> CypherExpr:
+            unbound = IsNull(copy.deepcopy(value), negated=False, implied=True)
+            return Case(
+                None, [(unbound, Literal(0, "number"))], default=Literal(bound_kind, "number")
+            )
+
         no_number = FunctionCall("toFloat", [Literal(None, "null")])
         no_text = FunctionCall("toString", [Literal(None, "null")])
         if isinstance(e, RdfVariable):
             var = str(e)
             if var in labels:
                 key = FunctionCall("toString", [self._key_of(var, labels)])
-                return [Literal(1, "number"), no_number, key]
+                return [kind(key, 1), no_number, key]
             bound = bindings.get(var)
             if bound is None:
                 return [Literal(0, "number"), no_number, no_text]
@@ -2684,8 +2702,8 @@ class _Lowering:
                 return [Literal(1, "number"), no_number, Literal(bound[0].iri, "string")]
         value = self.expr(e, bindings, labels)
         if self._is_numeric(e, bindings):
-            return [Literal(2, "number"), FunctionCall("toFloat", [value]), no_text]
-        return [Literal(3, "number"), no_number, FunctionCall("toString", [value])]
+            return [kind(value, 2), FunctionCall("toFloat", [value]), no_text]
+        return [kind(value, 3), no_number, FunctionCall("toString", [value])]
 
     def _order_value(self, e: Any, bindings, labels) -> CypherExpr:
         """What ORDER BY sorts on: a subject by its key, which is what its IRI differs by."""
@@ -2724,7 +2742,7 @@ class _Lowering:
         # A pipeline holds UNWINDs too, as the Cypher parser's does (an untyped list there).
         pipeline: list = list(steps)
         ast = CypherAST(pipeline=pipeline, return_clause=None, order_by=[], skip=None, limit=None)
-        if form == "CONSTRUCT":
+        if form == "CONSTRUCT" and not _chooses_solutions(mods):
             ast.construct = [
                 TripleTemplate(
                     *(  # type: ignore[arg-type]
@@ -2738,7 +2756,14 @@ class _Lowering:
         if form == "ASK":
             ast.return_clause = ReturnClause([ReturnItem(Literal(1, "number"), "ask", name="ask")])
             return ast
-        items = [ReturnItem(self._term(v, bindings, labels), v, name=v) for v in mods["project"]]
+        answered = (
+            [(f"{_TEMPLATE_PREFIX}{i}", v) for i, v in enumerate(_template_variables(template))]
+            if form == "CONSTRUCT"
+            else [(v, v) for v in mods["project"]]
+        )
+        items = [
+            ReturnItem(self._term(v, bindings, labels), name, name=name) for name, v in answered
+        ]
         for i, cond in enumerate(mods.get("order", [])):
             if i in mods.get("lanes", ()):
                 lanes = self._order_lanes(cond.expr, bindings, labels)
@@ -2750,6 +2775,8 @@ class _Lowering:
                     self._order_value(cond.expr, bindings, labels), f"{_ORDER_PREFIX}{i}", name=""
                 )
             )
+        if not items:  # a CONSTRUCT whose template names no variable: one row per solution
+            items.append(ReturnItem(Literal(1, "number"), "one", name="one"))
         ast.return_clause = ReturnClause(
             items, distinct=bool(mods.get("distinct")), group_by=group_keys, having=having
         )
@@ -2887,6 +2914,31 @@ class _Lowering:
             parts=rows,
         )
 
+    def construct_over(self, solutions: CypherAST, template: list[tuple[Any, Any, Any]]):
+        """The CONSTRUCT whose solutions are the rows of ``solutions``, its ORDER BY, LIMIT and
+        OFFSET applied (:meth:`statement`): SPARQL 1.1 (16.2) instantiates the template with the
+        solutions its modifiers leave."""
+        columns = {
+            v: Variable(f"{_TEMPLATE_PREFIX}{i}")
+            for i, v in enumerate(_template_variables(template))
+        }
+        return CypherAST(
+            pipeline=[],
+            return_clause=None,
+            order_by=[],
+            skip=None,
+            limit=None,
+            construct=[
+                TripleTemplate(
+                    *(  # type: ignore[arg-type]
+                        self._template_term(x, lambda v: Term(columns[v])) for x in triple
+                    )
+                )
+                for triple in template
+            ],
+            parts=solutions,
+        )
+
     def _lower_optionals(
         self,
         group: _Group,
@@ -3001,6 +3053,16 @@ def compile_where(
     return _compile_algebra("SELECT", algebra, vocab, lm)
 
 
+def _template_variables(template: list[tuple[Any, Any, Any]]) -> list[str]:
+    """A CONSTRUCT template's variables, each once, in the order written."""
+    return list(dict.fromkeys(str(x) for triple in template for x in triple if _is_var(x)))
+
+
+def _chooses_solutions(mods: dict) -> bool:
+    """Whether the query orders its solutions or answers only some of them."""
+    return bool(mods.get("order")) or any(mods.get(m) is not None for m in ("limit", "offset"))
+
+
 def _compile_algebra(
     form: str, algebra: CompValue, vocab: Vocabulary, lm: Any, columns: list[str] | None = None
 ) -> CompiledSparql:
@@ -3085,8 +3147,13 @@ def _compile_algebra(
         assert aggregation is not None
         head = lowering.aggregate_over(head, aggregation, inputs, mods)
         mods["lanes"] = set()
+    # SPARQL 1.1, 15.1: an unbound value sorts before every bound one, so last descending.
     head.order_by = [
-        OrderItem(Variable(name), "DESC" if c.order == "DESC" else "ASC")
+        OrderItem(
+            Variable(name),
+            "DESC" if c.order == "DESC" else "ASC",
+            nulls_first=c.order != "DESC",
+        )
         for i, c in enumerate(mods.get("order", []))
         for name in (
             [f"{_ORDER_PREFIX}{i}{lane}" for lane in _ORDER_LANES]
@@ -3097,4 +3164,7 @@ def _compile_algebra(
     head.skip = mods.get("offset")
     head.limit = 1 if form == "ASK" else mods.get("limit")
     head.modifiers_of_whole = True
+    if form == "CONSTRUCT" and _chooses_solutions(mods):
+        assert template is not None
+        head = lowering.construct_over(head, template)
     return CompiledSparql(form, head, variables)

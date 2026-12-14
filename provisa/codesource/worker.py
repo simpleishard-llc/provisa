@@ -81,12 +81,20 @@ A call blocks its request's thread, as every driver call does (REQ-1882), and is
 the request's deadline (:func:`provisa.core.request_deadline.cancel_on_deadline`): the host is
 told to stop the call, and the waiting thread is released at once. A crash fails every call in
 flight, naming the source and the export; the next call starts a new process.
+
+A pool that lets a worker go (its source edited, deleted or pinned; the idle sweep) retires it
+(:meth:`Worker.retire`): the calls it is serving finish on it, and a call made on it afterwards, by a
+caller handed it before, runs on the worker that replaced it. Only a shutdown stops a worker under
+its calls.
 """
 
 # Requirements: REQ-1984, REQ-1993, REQ-1882, REQ-2104, REQ-2267
 from __future__ import annotations
 
 import collections
+import contextlib
+import functools
+import inspect
 import itertools
 import json
 import os
@@ -446,6 +454,30 @@ class _Lane:
         self.conn.close()
 
 
+def _on_live_worker[**P, R](call: Callable[P, R]) -> Callable[P, R]:
+    """A :class:`Worker`'s call, held from its start to its end on a worker the pool still keeps:
+    the one it is made on, or the one that replaced it (:meth:`Worker.held`)."""
+    # A method's own signature is kept for its callers; its first argument is the worker.
+    made: Any = call
+    if inspect.isgeneratorfunction(call):
+
+        @functools.wraps(call)
+        def streamed(self: Worker, *args: Any, **kwargs: Any) -> Any:
+            with self.held() as worker:
+                yield from made(worker, *args, **kwargs)
+
+        wrapped: Any = streamed
+    else:
+
+        @functools.wraps(call)
+        def answered(self: Worker, *args: Any, **kwargs: Any) -> Any:
+            with self.held() as worker:
+                return made(worker, *args, **kwargs)
+
+        wrapped = answered
+    return wrapped
+
+
 class Worker:
     """One running host process and its socket."""
 
@@ -466,6 +498,12 @@ class Worker:
         self.exports: list[str] = []
         #: When a call last ended, or the pool last handed the worker out (:meth:`idle_since`).
         self._last_used = time.monotonic()
+        #: The calls held on it (:meth:`held`), and whether the pool has let it go; under _leases.
+        self._held = 0
+        self._retired = False
+        #: The worker the pool has in its place once it is retired, started when there is none:
+        #: set by the pool. A worker no pool keeps is never retired.
+        self.successor: Callable[[], Worker] | None = None
 
     # -- lifecycle ------------------------------------------------------------------------------
 
@@ -572,12 +610,54 @@ class Worker:
         self._last_used = time.monotonic()
 
     def idle_since(self) -> float | None:
-        """When the worker was last used (``time.monotonic``), or None while a connection is
-        leased: a worker serving a call, or answering a ping, is not idle."""
+        """When the worker was last used (``time.monotonic``), or None while a call is held on it
+        or a connection is leased: a worker serving a call, or answering a ping, is not idle."""
         with self._leases:
-            if len(self._idle) < len(self._lanes):
+            if self._held or len(self._idle) < len(self._lanes):
                 return None
         return self._last_used
+
+    @contextlib.contextmanager
+    def held(self) -> Iterator[Worker]:
+        """The worker a call runs on, not stopped until the call leaves it: this one, or, once the
+        pool has retired it, the one that replaced it."""
+        worker = self
+        while True:
+            # REQ-1905: a worker counted as held and never let go would never be stopped.
+            with request_deadline.holding(worker._hold, worker._release) as held:
+                if held:
+                    yield worker
+                    return
+            assert worker.successor is not None  # the pool retires only a worker it keeps
+            worker = worker.successor()
+
+    def _hold(self) -> bool:
+        with self._leases:
+            if self._retired:
+                return False
+            self._held += 1
+            return True
+
+    def _release(self) -> None:
+        with self._leases:
+            self._held -= 1
+            last = self._retired and not self._held
+        if last:
+            # On a thread of its own: a stop waits for the host to exit, which the call's answer
+            # does not, and for the connections' readers, one of which may be releasing this (a
+            # call left unfinished is closed wherever it is collected).
+            threading.Thread(
+                target=self.stop, name=f"code-worker-stop-{self.source_id}", daemon=True
+            ).start()
+
+    def retire(self) -> None:
+        """The pool keeps the worker no more: stopped now when no call is held on it, else as the
+        last one leaves. No later call runs on it (:meth:`held`)."""
+        with self._leases:
+            self._retired = True
+            unused = not self._held
+        if unused:
+            self.stop()
 
     def stop(self) -> None:
         """End the host: its sockets are closed (the host exits when one closes), then the
@@ -753,6 +833,7 @@ class Worker:
             for ipc in batches:
                 yield rows_of(ipc)
 
+    @_on_live_worker
     def batches(
         self,
         export: str,
@@ -805,6 +886,7 @@ class Worker:
                         pass  # the worker has ended: there is no call left to stop
                 self._close(lane, call_id)
 
+    @_on_live_worker
     def rows_each(
         self,
         export: str,
@@ -864,6 +946,7 @@ class Worker:
                         pass  # the worker has ended: there is no call left to stop
                 self._close(lane, call_id)
 
+    @_on_live_worker
     def command(
         self,
         export: str,
@@ -898,6 +981,7 @@ class Worker:
             finally:
                 self._close(lane, call_id)
 
+    @_on_live_worker
     def columns(
         self, export: str, columns: Sequence[list], names: Sequence[str], *, schema: str
     ) -> list[dict]:
@@ -926,6 +1010,7 @@ class Worker:
             finally:
                 self._close(lane, call_id)
 
+    @_on_live_worker
     def preflight(
         self,
         source: str,
@@ -1171,6 +1256,8 @@ class WorkerPool:
         self._workers: dict[tuple[str | None, str, str, int], Worker] = {}
         #: REQ-2098: a remote host's failed dials: (count, next try, why).
         self._failures: dict[tuple[str | None, str, str, int], tuple[int, float, str]] = {}
+        #: Workers let go whose calls may still be running: a shutdown stops them too.
+        self._retiring: list[Worker] = []
         self._lock = threading.Lock()
         self._reaper: threading.Thread | None = None
 
@@ -1204,10 +1291,16 @@ class WorkerPool:
                 since = worker.idle_since()
                 if since is not None and at - since >= limit_s:
                     idle.append(key)
-            workers = [self._workers.pop(k) for k in idle]
+            workers = [self._let_go(k) for k in idle]
         for worker in workers:
-            worker.stop()
+            worker.retire()
         return len(workers)
+
+    def _let_go(self, key: tuple[str | None, str, str, int]) -> Worker:
+        """The worker under ``key``, kept no more: the caller retires it. Under the lock."""
+        worker = self._workers.pop(key)
+        self._retiring = [w for w in self._retiring if w.alive()] + [worker]
+        return worker
 
     def get(
         self,
@@ -1229,6 +1322,9 @@ class WorkerPool:
             if worker is not None:
                 worker.stop()
             worker = Worker(source_id, content_hash, command())
+            worker.successor = lambda: self.get(
+                source_id, content_hash, command, org=org, slot=slot
+            )
             worker.start()
             return self._held(key, worker)
 
@@ -1260,6 +1356,7 @@ class WorkerPool:
                     f"{failed[2]} (next try in {failed[1] - time.monotonic():.0f}s)",
                 )
             worker = make()
+            worker.successor = lambda: self.remote(source_id, content_hash, org, make, slot=slot)
             try:
                 worker.start()
             except WorkerFailed as exc:
@@ -1295,19 +1392,22 @@ class WorkerPool:
         return {"connected": False}
 
     def stop_source(self, source_id: str) -> None:
-        """Stop every worker of ``source_id``: its source was edited or deleted."""
+        """Let every worker of ``source_id`` go: its source was edited or deleted. Each stops now,
+        or once the calls it is serving have ended (:meth:`Worker.retire`)."""
         with self._lock:
             ending = [k for k in self._workers if k[1] == source_id]
             for key in [k for k in self._failures if k[1] == source_id]:
                 del self._failures[key]
-            workers = [self._workers.pop(k) for k in ending]
+            workers = [self._let_go(k) for k in ending]
         for worker in workers:
-            worker.stop()
+            worker.retire()
 
     def stop_all(self) -> None:
+        """Stop every worker at once, whatever it is serving: the process is shutting down."""
         with self._lock:
-            workers = list(self._workers.values())
+            workers = [*self._workers.values(), *self._retiring]
             self._workers.clear()
+            self._retiring = []
         for worker in workers:
             worker.stop()
 

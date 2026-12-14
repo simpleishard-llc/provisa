@@ -37,10 +37,15 @@ async def _get_pool() -> "Database":
 
 
 def _build_column_models(columns: list) -> list:
+    from provisa.api.admin._left_out import register_column_left_out
     from provisa.api.admin.types import mask_entries_of
     from provisa.core.models import Column as ColumnModel
     from provisa.core.models import MaskEntry
 
+    for column in columns:
+        # One found at its source states only what was found, and takes a new column's settings
+        # for the rest.
+        register_column_left_out(column)
     return [
         ColumnModel(
             name=c.name,
@@ -49,6 +54,7 @@ def _build_column_models(columns: list) -> list:
             alias=c.alias,
             description=c.description,
             data_type=getattr(c, "data_type", None),
+            declare_size=c.declare_size,  # REQ-826
             subtype=getattr(c, "subtype", None),  # REQ-2171
             path=getattr(c, "path", None),
             native_filter_type=c.native_filter_type,
@@ -516,8 +522,13 @@ async def _build_columns_for_input(pool, input) -> "tuple[list, MutationResult |
 
     Returns (columns, None) on success or ([], MutationResult) on discovery failure.
     """
+    from provisa.api.admin._left_out import register_left_out
     from provisa.api.admin.types import MutationResult
+    from provisa.core.numeric_type import DeclaredSizeMissing, require_size_given
 
+    # An update has given each setting it leaves out the stored one by here (keep_left_out); what
+    # is still left out is a registration's.
+    register_left_out(input)
     # REQ-1959: a column's scope decides who is served it, so a value that is not a scope is
     # refused by name before anything is built from it.
     for _column in input.columns:
@@ -534,6 +545,16 @@ async def _build_columns_for_input(pool, input) -> "tuple[list, MutationResult |
                     "scopes": ", ".join(COLUMN_SCOPES),
                 },
             )
+        if _column.declare_size:  # REQ-826
+            try:
+                require_size_given(_column.name, _column.data_type)
+            except DeclaredSizeMissing as missing:
+                return [], MutationResult(
+                    success=False,
+                    message=str(missing),
+                    code="schema.declared_size_missing",
+                    params={"column": missing.column},
+                )
     columns = _build_column_models(input.columns)
     if input.view_sql and input.business_key:
         # REQ-2064: a bitemporal view answers each version's times beside its own columns.

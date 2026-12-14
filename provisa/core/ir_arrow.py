@@ -26,7 +26,8 @@ import ipaddress
 import json
 import math
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from decimal import Decimal, localcontext
 from typing import Any
@@ -36,6 +37,8 @@ import pyarrow as pa
 from dateutil.relativedelta import relativedelta
 
 from provisa.core.ir_types import (
+    CalendarText,
+    calendar_text,
     infinite_date,
     infinite_timestamp,
     infinity_of,
@@ -95,8 +98,9 @@ def arrow_schema(columns: list[tuple[str, str]], *, decimal: DecimalOf | None = 
 
 def arrow_value(value: Any, ir_type: str, *, decimal: DecimalOf | None = None) -> Any:
     """A row value as its column's Arrow type accepts it: JSON as its text; ``numeric`` as a
-    Decimal for a decimal column, else as its text; ISO-8601 text in a date or timestamp column
-    as that date or (UTC) timestamp."""
+    Decimal for a decimal column, else as its text; a Decimal, or a number's text, in a float
+    column as the nearest float (a decimal with no declared size lands as a double, REQ-826);
+    ISO-8601 text in a date or timestamp column as that date or (UTC) timestamp."""
     if value is None:
         return None
     canonical = to_ir(ir_type)
@@ -104,6 +108,8 @@ def arrow_value(value: Any, ir_type: str, *, decimal: DecimalOf | None = None) -
         return json.dumps(value)
     if canonical == "numeric":
         return Decimal(str(value)) if decimal is not None else str(value)
+    if canonical in ("float", "double") and isinstance(value, (Decimal, str)):
+        return float(value)
     if canonical == "interval" and isinstance(value, (timedelta, relativedelta)):
         months, days, micros = interval_parts(value)
         return f"{months} months {days} days {micros} microseconds"
@@ -498,6 +504,9 @@ def _text(value: Any, kind: str) -> Any:
         return [None if v is None else _text(v, "") for v in value]
     if isinstance(value, Decimal):
         return _numeric_text(value)
+    sign = infinity_of(value)
+    if sign:
+        return "infinity" if sign > 0 else "-infinity"
     if isinstance(value, time) and value.tzinfo is not None:
         return _timetz_text(value)
     if isinstance(value, (time, datetime)) and value.tzinfo is None:
@@ -505,6 +514,91 @@ def _text(value: Any, kind: str) -> Any:
     if isinstance(value, _ADDRESSES):
         return _address_text(value, kind)
     return str(value)
+
+
+#: How PostgreSQL's end of the day, 24:00:00, begins: a row holds it as its text.
+_END_OF_DAY = "24:"
+
+
+@dataclass(frozen=True)
+class HeldTemporal:  # REQ-1908
+    """What reads a date, time or timestamp column :func:`row_batch` held as PostgreSQL's text back
+    into the values it was given: its ``kind`` (date, time, timestamp or timestamptz) and, where
+    they all were in one region, that ``zone``."""
+
+    kind: str
+    zone: str | None = None
+
+    def value(self, held: Any) -> Any:
+        """The value ``held`` is the text of, a list's each."""
+        if held is None:
+            return None
+        if isinstance(held, list):
+            return [self.value(v) for v in held]
+        if self.kind == "time":
+            return held if held.startswith(_END_OF_DAY) else time.fromisoformat(held)
+        if held in ("infinity", "-infinity"):
+            sign = -1 if held[0] == "-" else 1
+            if self.kind == "date":
+                return infinite_date(sign)
+            return infinite_timestamp(sign, aware=self.kind == "timestamptz")
+        if held.endswith(" BC") or held.index("-") > 4:
+            return calendar_text(held)
+        if self.kind == "date":
+            return date.fromisoformat(held)
+        value = datetime.fromisoformat(held)
+        if self.zone is None:
+            return value
+        said = value.replace(tzinfo=ZoneInfo(self.zone))
+        # An hour a change of clocks repeats: the text's offset says which of the two it is.
+        return said if said.utcoffset() == value.utcoffset() else said.replace(fold=1)
+
+
+def held_temporal(column: pa.Array, values: Sequence[Any]) -> HeldTemporal | None:
+    """How ``column``, :func:`row_batch`'s of ``values``, reads back where it holds dates, times
+    or timestamps as text: a column of them with one Python's calendar cannot hold (BC, past year
+    9999), times at differing offsets, an array with an infinity. None for any other column."""
+    held = column.type
+    while pa.types.is_list(held):
+        held = held.value_type
+    if not pa.types.is_string(held):
+        return None
+    kinds: set[str] = set()
+    zones: set[str | None] = set()
+    for value in _leaves(values):
+        kind = _temporal_kind(value)
+        if kind is None:
+            return None
+        kinds.add(kind)
+        if isinstance(value, datetime) and not infinity_of(value):
+            zones.add(value.tzinfo.key if isinstance(value.tzinfo, ZoneInfo) else None)
+    if len(kinds) != 1:
+        return None
+    return HeldTemporal(kinds.pop(), zones.pop() if len(zones) == 1 else None)
+
+
+def _leaves(values: Iterable[Any]) -> Iterator[Any]:
+    for value in values:
+        if isinstance(value, list):
+            yield from _leaves(value)
+        elif value is not None:
+            yield value
+
+
+def _temporal_kind(value: Any) -> str | None:
+    if isinstance(value, CalendarText):
+        if " " not in value.removesuffix(" BC"):
+            return "date"
+        # The clock is followed by an offset only in a timestamptz.
+        clock = value.removesuffix(" BC").split(" ")[1]
+        return "timestamptz" if "+" in clock or "-" in clock else "timestamp"
+    if isinstance(value, datetime):
+        return "timestamp" if value.tzinfo is None else "timestamptz"
+    if isinstance(value, date):
+        return "date"
+    if isinstance(value, str):
+        return "time" if value.startswith(_END_OF_DAY) else None
+    return "time" if isinstance(value, time) else None
 
 
 def text_of(value: Any, declared: str | None) -> Any:  # REQ-2195

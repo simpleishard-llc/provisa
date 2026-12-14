@@ -57,10 +57,16 @@ def nullable(schema: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def float_array_of(type_name: str) -> ArrayType | None:
-    """The float array the IR type ``type_name`` spells, or None when it spells none."""
+def float_array_of(type_name: str, *, exact_decimals: bool) -> ArrayType | None:
+    """The float array the IR type ``type_name`` spells, or None when it spells none. Where
+    ``exact_decimals`` is off a decimal is written as a number too, its NaN and infinities as the
+    same strings (REQ-2171, JSON FORM SETTINGS): an array of them is one."""
     typed = array_of(type_name)
-    return typed if typed is not None and typed.element in FLOAT_TYPES else None
+    if typed is None:
+        return None
+    if typed.element in FLOAT_TYPES:
+        return typed
+    return None if exact_decimals or not _is_numeric(typed.element) else typed
 
 
 def float_array_schema(array: ArrayType) -> dict[str, Any]:
@@ -79,7 +85,7 @@ def float_array_fields(ctx: Any, table_id: int) -> dict[str, ArrayType]:
     return {
         ctx.physical_to_gql[(table_id, physical)]: array
         for physical, ir_type in ctx.array_columns[table_id].items()
-        if (array := float_array_of(ir_type)) is not None
+        if (array := float_array_of(ir_type, exact_decimals=ctx.exact_decimals)) is not None
     }
 
 
@@ -89,12 +95,13 @@ def _is_numeric(data_type: str) -> bool:
     return to_ir(data_type) == "numeric" and subtype_of(data_type) is None
 
 
-def _served_as_float(data_type: str) -> bool:
-    """Whether a value of the IR type ``data_type`` is written as floating point: a float or double,
-    or a numeric with no size (REQ-1961), whose NaN and infinities are the same strings."""
+def _served_as_float(data_type: str, *, exact_decimals: bool) -> bool:
+    """Whether a value of the IR type ``data_type`` is written as a number whose NaN and infinities
+    are the same strings: a float or double, a numeric with no size (REQ-1961), and where
+    ``exact_decimals`` is off a sized one (REQ-2171, JSON FORM SETTINGS)."""
     if to_ir(data_type) in FLOAT_TYPES:
         return True
-    return _is_numeric(data_type) and numeric_size(data_type) is None
+    return _is_numeric(data_type) and (not exact_decimals or numeric_size(data_type) is None)
 
 
 def _fields_of(ctx: Any, table_id: int, of_type: Callable[[str], bool]) -> frozenset[str]:
@@ -110,18 +117,34 @@ def _fields_of(ctx: Any, table_id: int, of_type: Callable[[str], bool]) -> froze
 
 def float_fields(ctx: Any, table_id: int) -> frozenset[str]:
     """The GraphQL fields of table ``table_id`` written as floating point, so a float special too
-    (REQ-2171): a float, a double, an unsized numeric."""
-    return _fields_of(ctx, table_id, _served_as_float)
+    (REQ-2171): a float, a double, an unsized numeric, and a sized one where ``exact_decimals`` is
+    off."""
+    return _fields_of(
+        ctx, table_id, lambda t: _served_as_float(t, exact_decimals=ctx.exact_decimals)
+    )
 
 
 def float_aggregate_fields(ctx: Any, table_id: int) -> frozenset[str]:
-    """The GraphQL fields of table ``table_id`` whose sum, average, deviation and variance may be a
-    float special (REQ-2171): those of :func:`float_fields`, and a sized numeric, which holds a
-    NaN."""
-    return _fields_of(ctx, table_id, lambda t: _served_as_float(t) or _is_numeric(t))
+    """The GraphQL fields of table ``table_id`` whose average, deviation and variance may be a float
+    special (REQ-2171), and whose sum may unless it is exact (:func:`exact_numeric_fields`): those
+    of :func:`float_fields`, and a sized numeric, which holds a NaN."""
+    return _fields_of(
+        ctx,
+        table_id,
+        lambda t: _served_as_float(t, exact_decimals=ctx.exact_decimals) or _is_numeric(t),
+    )
 
 
-def _command_table_id(cf: CommandField, ctx: Any) -> int | None:
+def exact_numeric_fields(ctx: Any, table_id: int) -> frozenset[str]:
+    """The GraphQL fields of table ``table_id`` that are sized numerics, whose sum is written as
+    the column is: the string of its exact digits (REQ-1961). None where ``exact_decimals`` is off
+    (REQ-2171): the sum is a number, as the column is."""
+    if not ctx.exact_decimals:
+        return frozenset()
+    return _fields_of(ctx, table_id, lambda t: _is_numeric(t) and numeric_size(t) is not None)
+
+
+def command_table_id(cf: CommandField, ctx: Any) -> int | None:
     """The registered table whose rows the command returns, None for rows of its own."""
     row_type = cf.row_type
     if row_type is None:
@@ -142,21 +165,25 @@ def command_float_fields(cf: CommandField, ctx: Any) -> frozenset[str]:
     """The floats among a command's row fields (REQ-2171), from its column types: the registered
     table's whose rows it returns, else its declared output columns' (REQ-1159). The GraphQL
     schema does not say: money is a GraphQL Float as well."""
-    table_id = _command_table_id(cf, ctx)
+    table_id = command_table_id(cf, ctx)
     if table_id is not None:
         return float_fields(ctx, table_id)
-    return frozenset(queried_name(c) for c in _output_columns(cf) if _served_as_float(c["type"]))
+    return frozenset(
+        queried_name(c)
+        for c in _output_columns(cf)
+        if _served_as_float(c["type"], exact_decimals=ctx.exact_decimals)
+    )
 
 
 def command_float_arrays(cf: CommandField, ctx: Any) -> dict[str, ArrayType]:
     """The float arrays among a command's row fields (REQ-2171), from its column types, as
     :func:`command_float_fields` reads them. The GraphQL schema does not say: it declares a float
     array's element, and any array a command declares, a String."""
-    table_id = _command_table_id(cf, ctx)
+    table_id = command_table_id(cf, ctx)
     if table_id is not None:
         return float_array_fields(ctx, table_id)
     return {
         queried_name(c): array
         for c in _output_columns(cf)
-        if (array := float_array_of(c["type"])) is not None
+        if (array := float_array_of(c["type"], exact_decimals=ctx.exact_decimals)) is not None
     }

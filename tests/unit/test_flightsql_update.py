@@ -26,6 +26,7 @@ import pytest
 
 from provisa.api.flight.server import ProvisaFlightServer
 from provisa.executor.result import QueryResult
+from tests.helpers import stand_in_plan
 
 
 class _State:
@@ -54,7 +55,7 @@ def served(monkeypatch):
         governed.append((sql, role_id))
         if sql.startswith("SELECT"):
             return QueryResult(rows=[(1,), (2,)], column_names=["n"])  # a registered function's
-        return types.SimpleNamespace(sql=sql)
+        return stand_in_plan(sql=sql)
 
     async def _describe(statement, role_id, *, as_of=None):  # noqa: ARG001  # pgwire's signature
         return types.SimpleNamespace(shape=None, governed=None)  # a write has no result columns

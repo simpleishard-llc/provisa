@@ -141,6 +141,7 @@
       "unknown_command": "未知命令 '{{name}}'",
       "write_not_admitted": "角色 '{{role}}' 不能执行此写入：写入需要写入权限、对所写每一列的写入权限，以及该角色的行过滤器允许的行。",
       "write_not_supported": "'{{table}}' 不接受 {{operation}}：其数据源无法执行",
+      "source_being_rebuilt": "源 '{{source}}' 已更改，正在据此重建模型：请稍后重试",
       "source_unbound": "源 '{{source}}' 在环境 '{{env}}' 中没有连接：请绑定它，或从父环境重新复制",
       "system_catalog_unavailable": "引擎的目录 '{{catalog}}' 正在注册。请稍后重试。",
       "domain_not_accessible": "角色 '{{role_id}}' 无法访问域 '{{domain}}'",
@@ -335,6 +336,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} 是 meta 域的目录视图,不能与数据源的表在同一条语句中读取:请用两条语句分别读取。",
+      "engine_starting": "查询引擎 {{engine}} 仍在启动,而此查询需要它。请稍后重试。",
       "function_unsupported": "{{function}}() 在 {{dialect}} 上没有对应形式。"
     },
     "replication": {
@@ -590,8 +592,12 @@
       "table_not_in_graphql": "{{table}} 未在任何角色的已编译 GraphQL 架构中公开",
       "table_not_in_cypher": "{{table}} 未在已编译的 Cypher 图架构中公开",
       "relationship_column_not_registered": "关系 '{{relationship}}' 通过未在表 '{{table}}' 中注册的列进行连接：{{columns}}。请先在该表中注册该列。",
+      "key_column_unsized": "表 '{{table}}' 的键使用了没有精度和小数位数的数值列：{{columns}}。请为该列指定大小。",
+      "numeric_size_invalid": "列 {{table}}.{{column}} 声明为 '{{declared}}'，数值列不能使用该大小：精度为 1 到 76，小数位数为 0 到精度值。",
       "role_request_approved": "已为 {{user}} 批准角色 {{role}}",
-      "column_request_approved": "已在 {{domain}} 中授予 {{roles}} 读取权限"
+      "column_request_approved": "已在 {{domain}} 中授予 {{roles}} 读取权限",
+      "relationship_same_entity_unpaired": "关系 '{{relationship}}' 不能标记为同一实体：列按顺序配对，而 {{source}} 的 {{source_columns}} 与 {{target}} 的 {{target_columns}} 列数不同",
+      "declared_size_missing": "列“{{column}}”：声明其大小需要带有精度和小数位数的数值类型"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",
@@ -871,7 +877,11 @@
       "name_taken_unscoped": "已存在名为“{{name}}”且无域的术语，因此它适用于所有域。请选择其他名称。",
       "column_covered": "列 {{column}} 已关联到一个术语，因此不会根据其描述创建草稿。",
       "column_excluded": "列 {{column}} 被标记为技术或不建模，因此不拥有术语。",
-      "column_undescribed": "列 {{column}} 没有可用于起草术语的描述。"
+      "column_undescribed": "列 {{column}} 没有可用于起草术语的描述。",
+      "edge_set_empty": "没有可接受的建议术语边。",
+      "edge_set_changed": "预览之后建议的术语边已更改。请重新预览。",
+      "edge_set_not_found": "该批量接受已不存在。",
+      "edge_set_undone": "该批量接受已撤消。"
     },
     "table": {
       "requires_parameters": "无法对表 {{table}} 计数或生成概要：它需要 {{parameters}}。请为每个参数提供值以读取其行。"
@@ -1087,6 +1097,13 @@
       "columns_gone": "列 {{columns}} 已不在此域中。",
       "sensitive_columns": "列 {{columns}} 为敏感列；授予它需要 {{domain}} 中的敏感数据权限。",
       "decider_unknown": "该决定未注明由谁作出。"
+    },
+    "text_embedding": {
+      "not_found": "列 '{{column}}' 没有 natural_language 标签",
+      "paused": "{{column}} 的嵌入已暂停：请恢复后再运行",
+      "run_started": "已启动 {{column}} 的嵌入",
+      "was_paused": "已暂停 {{column}} 的嵌入",
+      "was_resumed": "已恢复 {{column}} 的嵌入"
     }
   }
 }

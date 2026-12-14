@@ -35,7 +35,7 @@ import zipfile
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, ClassVar
+from typing import Any
 
 import duckdb
 import sqlglot.expressions as exp
@@ -46,6 +46,7 @@ from provisa.core import engine_memory
 from provisa.federation.connector import Connector
 from provisa.federation.engine import build_duckdb_engine
 from provisa.transpiler import bind_style
+from provisa.transpiler.sqlglot_nodes import LoadExtension
 
 _log = logging.getLogger(__name__)
 
@@ -450,13 +451,6 @@ def _snowflake_driver() -> dict[str, str]:
 
 #: The process environment an extension is loaded with, by extension.
 _EXTENSION_ENV: dict[str, Callable[[], dict[str, str]]] = {"snowflake": _snowflake_driver}
-
-
-class LoadExtension(exp.Expression):
-    """DuckDB's ``LOAD <extension> [FROM <repository>]`` (``this`` and ``repository``, identifier
-    nodes), which SQLGlot reads only as a Command."""
-
-    arg_types: ClassVar[dict[str, bool]] = {"this": True, "repository": False}
 
 
 def _load_extension_sql(self: Any, node: LoadExtension) -> str:  # noqa: ANN401 -- the generator

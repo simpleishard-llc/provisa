@@ -19,6 +19,12 @@ node of that region runs: what it keeps is landed once, by the bundle build.
 - A template is landed from those seeds, each region's into that region's store.
 - A sandbox copies its template's, region by region, within each region's store.
 
+A table homed in one region is read from another through a replica that reading region has of its
+own, kept in the home region's store and built by the home region's coordinator alone (REQ-1921).
+On the tier no such coordinator runs, so a headless region's seeding node builds, beside its own
+replicas, the one the visitor's region reads of every table it keeps (:func:`land_for_visitor`),
+and a bundle whose seed lacks one is refused when its template is landed (:func:`adopt_seed`).
+
 The region this node serves records its replicas as built for its own store, from its own model
 (as a template of the single-region tier does, demo_replicas). Another region's record is carried
 as that region wrote it: no node of it runs to build anything again, and a read here asks only
@@ -31,11 +37,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from collections.abc import Awaitable, Callable
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 #: Where the bundle carries each region's seed, under the demo's ``seeded`` directory.
 REGIONS_DIR = "regions"
@@ -272,15 +281,26 @@ async def _write_records(
                 await conn.execute_core_many(insert(mv_build_state), views)
 
 
+def _tables_own(rows: list[dict]) -> list[dict]:
+    """Of a region's replica records, each table's own replica: not one another region reads of it
+    (REQ-1921), which a table may have beside its own."""
+    from provisa.federation.replica_state import _row_key, calling_region
+
+    return [r for r in rows if calling_region(_row_key(r)) is None]
+
+
 async def _as_built_here(
     template_org: str, org_id: str, rows: list[dict], store: RegionStore, *, bound: bool = False
 ) -> list[dict]:
     """``rows`` -- records of replicas of this node's region -- as built for ``org_id``'s own
     replicas store there, from the template's model at ``org_id``'s address (demo_replicas).
     ``bound``: within the template's own runtime build, with it bound (adopt_seed), its model is
-    read as it is -- asking for that runtime there would wait on the build that is asking."""
+    read as it is -- asking for that runtime there would wait on the build that is asking. Each
+    table's own replica alone: one another region reads of it has no reader, no node of that
+    region running here."""
     from provisa.api.demo_replicas import _as_built, _bound_definitions, _key, definitions
 
+    rows = _tables_own(rows)
     keys = [_key(row) for row in rows]
     defined = await (
         _bound_definitions(template_org, keys, org_id)
@@ -308,6 +328,91 @@ def seed_dir(demo_directory: Path, region: str) -> Path:
     from provisa.api.demo_replicas import SEED_DIR
 
     return demo_directory / SEED_DIR / REGIONS_DIR / region
+
+
+def visitor_region(demo_directory: Path) -> str:
+    """The region a regions demo's visitors are served in (its demo.yaml's ``regions.visitor``):
+    the one region a tier node runs for it."""
+    import yaml
+
+    return yaml.safe_load((demo_directory / "demo.yaml").read_text())["regions"]["visitor"]
+
+
+def replicas_read_from(config: Any, home: str, reader: str) -> list[Any]:
+    """The replicas region ``reader`` reads of a demo's tables homed in region ``home`` (REQ-1921):
+    one, by its key, of each table there whose reads are served from a replica
+    (demo_templates.replicated_tables). None for a region reading what it keeps itself."""
+    from provisa.api.demo_templates import replicated_tables
+    from provisa.federation.replica_state import replica_key
+
+    if home == reader:
+        return []
+    return [
+        replica_key(t.source_id, t.schema_name, t.table_name, for_region=reader)
+        for t in replicated_tables(config)
+        if t.region == home
+    ]
+
+
+async def land_for_visitor(
+    db: Any, org_id: str, demo: str, keys: list[Any], *, poll_s: float
+) -> list[str]:
+    """Have each replica of ``keys`` (:func:`replicas_read_from`) built in this node's region, the
+    tables' home: requested in its state ``db`` as a read from the visitor's region requests it,
+    and waited for. The builds that failed, each with its error; empty once every one is built.
+    Run with ``org_id`` bound, its own replicas landed."""
+    from provisa.federation import replica_builds, replica_state
+
+    async with db.acquire() as conn:
+        for key in keys:
+            record = await replica_state.read(conn, key)
+            if record is None or not record.exists:
+                await replica_state.request_build(conn, key, replica_state.REASON_READ)
+    replica_builds.kick(org_id)
+    said = None
+    while True:
+        async with db.acquire() as conn:
+            records = {key: await replica_state.read(conn, key) for key in keys}
+        failed = [
+            f"{'.'.join(key)}: {r.last_error}"
+            for key, r in records.items()
+            if r is not None and r.build_state == replica_state.FAILED
+        ]
+        if failed:
+            return failed
+        waiting = "; ".join(
+            f"{'.'.join(key)}: {'no build recorded' if r is None else r.build_state}"
+            for key, r in records.items()
+            if r is None or not r.exists
+        )
+        if not waiting:
+            return []
+        if waiting != said:
+            said = waiting
+            log.warning(
+                "demo template %s: waiting on the replicas its visitors' region reads: %s",
+                demo,
+                waiting,
+            )
+        await asyncio.sleep(poll_s)
+
+
+def require_carried(demo: str, region: str, keys: list[Any], rows: list[dict]) -> None:
+    """Refuse by name a bundle whose seed of ``region`` lacks a replica this node's region reads
+    there (``keys``, :func:`replicas_read_from`): ``rows`` is that seed's record. No node of
+    ``region`` runs to build it, so every read of its table would wait for nothing until it timed
+    out (cloud.provisa.dev's retail, 2026-12-13: its bundle was built before regions had replicas
+    of their own)."""
+    from provisa.federation.replica_state import _row_key
+
+    carried = {_row_key(row) for row in rows}
+    missing = [".".join(key) for key in keys if key not in carried]
+    if missing:
+        raise RuntimeError(
+            f"the {demo} demo's bundle carries no replica for region {here()} of these tables kept "
+            f"in region {region}, and no node of {region} runs here to build one: "
+            f"{', '.join(missing)}; the bundle must be built again"
+        )
 
 
 async def export_seed(template_org: str, demo_directory: Path) -> None:
@@ -409,6 +514,8 @@ async def adopt_seed(template_org: str, demo_directory: Path) -> bool:
     """Land the template from its bundle's region seeds, each into its region's stores, and record
     each region's builds: this node's as built for its own store, another's as it wrote them.
     Whether the bundle carries any."""
+    from provisa.api.demo_templates import demo_of_template, template_seed
+
     stores = {s.region: s for s in await org_region_stores(template_org)}
     adopted = False
     for region, store in stores.items():
@@ -418,6 +525,12 @@ async def adopt_seed(template_org: str, demo_directory: Path) -> bool:
             continue
         adopted = True
         record = json.loads(record_path.read_text())
+        require_carried(
+            demo_of_template(template_org).name,
+            region,
+            replicas_read_from(template_seed(template_org), region, here()),
+            record["replicas"],
+        )
         dsn = f"duckdb:///{directory / _STORE}"
         await asyncio.to_thread(
             copy_tables, dsn, _REPLICAS, store.replicas_url, replicas_schema(template_org, region)
@@ -464,12 +577,13 @@ async def landed_elsewhere(template_org: str, demo_directory: Path) -> bool:
 
 async def landing_here(template_org: str) -> dict[str, str]:
     """Each of the template's recorded replicas' landing in this node's region's store
-    (demo_replicas.landing)."""
+    (demo_replicas.landing): each table's own, by its name, never one another region reads."""
     from provisa.api.demo_replicas import landing, store_identity
     from provisa.federation.replica_address import replica_table_name
 
     [store] = [s for s in await org_region_stores(template_org) if s.region == here()]
-    rows, _views = await _records(state_db(template_org, store))
+    recorded, _views = await _records(state_db(template_org, store))
+    rows = _tables_own(recorded)
     names = [replica_table_name(r["source_id"], r["schema_name"], r["table_name"]) for r in rows]
     held = await asyncio.to_thread(
         held_rows, store.replicas_url, replicas_schema(template_org, store.region), names
@@ -543,11 +657,11 @@ def views_kept_here_ids(config: Any) -> list[str]:
     """The materialized views this node's region keeps, by MV id: each built once its region's
     replicas have landed, whether a replica build fans out to it or not (a view whose inputs are
     all read in place has none; a periodic one waits for its next boundary)."""
-    from provisa.api.demo_replicas import view_mv_id
     from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.core.view_builds import view_build_id
 
     return [
-        view_mv_id(f"mv_{t.table_name}")
+        view_build_id(t.schema_name, t.table_name)
         for t in config.tables
         if t.source_id == DERIVED_SOURCE_ID and t.materialize and t.region == here()
     ]

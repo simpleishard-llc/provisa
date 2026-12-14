@@ -15,7 +15,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 from typing import TYPE_CHECKING, AsyncGenerator, cast
@@ -33,6 +32,7 @@ from graphql.language import print_ast
 from provisa.api.data.stream_end import graphql_stream_error, new_subscription_id
 from provisa.core.operator_floor import OperatorFloorError
 from provisa.api.engine_error_names import client_text, client_value
+from provisa.api.json_response import dumps, loads
 
 log = logging.getLogger(__name__)
 
@@ -244,7 +244,7 @@ async def handle_subscription_sse(  # REQ-219, REQ-258, REQ-260, REQ-282
             # Initial result
             try:
                 data = await _run_query()
-                yield f"data: {json.dumps(data)}\n\n"
+                yield f"data: {dumps(data).decode()}\n\n"
             except Exception as exc:
                 yield graphql_stream_error(exc, subscription_id, f"initial query of {table_name}")
                 return
@@ -338,7 +338,7 @@ async def handle_subscription_sse(  # REQ-219, REQ-258, REQ-260, REQ-282
                         break
                     try:
                         data = await _run_query()
-                        yield f"data: {json.dumps(data)}\n\n"
+                        yield f"data: {dumps(data).decode()}\n\n"
                     except Exception as exc:
                         # One change's read failed; the stream goes on to the next change.
                         yield graphql_stream_error(
@@ -398,8 +398,8 @@ async def _answer(query_text: str, schema, ctx, state, variables, role, role_id:
     if isinstance(result, JSONResponse):
         body = result.body
         if isinstance(body, memoryview):
-            return json.loads(bytes(body))
-        return json.loads(body)
+            return loads(bytes(body))
+        return loads(body)
     return result  # type: ignore[return-value]
 
 
@@ -448,7 +448,7 @@ def _hasura_stream_sse(  # REQ-194
             # REQ-812: the owner losing its role ends the stream with a last frame saying so.
             batches = stream_batches(req, run, idle)
             async for frame in bounded_by_owner(batches, lambda: ensure_held(state, owner)):
-                yield f"data: {json.dumps(frame)}\n\n"
+                yield f"data: {dumps(frame).decode()}\n\n"
         except Exception as exc:
             yield graphql_stream_error(exc, subscription_id, f"stream of {table_meta.table_name}")
 
@@ -473,7 +473,7 @@ def _error_stream(messages: list[str]) -> StreamingResponse:
     payload = {"errors": client_value([{"message": m} for m in messages])}
 
     async def _gen() -> AsyncGenerator[str, None]:
-        yield f"data: {json.dumps(payload)}\n\n"
+        yield f"data: {dumps(payload).decode()}\n\n"
 
     return StreamingResponse(
         _gen(),

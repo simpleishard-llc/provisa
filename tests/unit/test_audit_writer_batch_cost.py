@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 
 from provisa.audit.writer import AuditRecord, AuditWriter
 from provisa.encryption import NullEncryption
+from tests.frozen_heap import heap_frozen_as_a_ready_worker_freezes_it
 
 RECORDS = 1_000
 PER_BATCH = 10
@@ -85,12 +86,13 @@ def test_a_thousand_audit_records_land_at_a_bounded_cpu_cost_each(control_plane)
         # Warm: the first batch opens the pool's connection and compiles the statement.
         writer.enqueue(_record(0, db, platform))
         assert writer.flush(10.0), writer.status()
-        cpu = time.process_time()
-        for start in range(0, RECORDS, PER_BATCH):
-            for n in range(start, start + PER_BATCH):
-                writer.enqueue(_record(n + 1, db, platform))
-            assert writer.flush(10.0), writer.status()
-        per_record_us = (time.process_time() - cpu) / RECORDS * 1e6
+        with heap_frozen_as_a_ready_worker_freezes_it():
+            cpu = time.process_time()
+            for start in range(0, RECORDS, PER_BATCH):
+                for n in range(start, start + PER_BATCH):
+                    writer.enqueue(_record(n + 1, db, platform))
+                assert writer.flush(10.0), writer.status()
+            per_record_us = (time.process_time() - cpu) / RECORDS * 1e6
     finally:
         writer.close(10.0)
 

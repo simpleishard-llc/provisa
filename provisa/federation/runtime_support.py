@@ -257,10 +257,14 @@ def cast_arrow_column(column: Any, target: Any, name: str) -> Any:  # REQ-1961
     """An Arrow column as ``target``, the type its column is registered with, by Arrow's own
     safe cast: a cast that would change a value (an integer past the registered width, a
     timestamp finer than the registered unit, a decimal past its scale) is refused naming the
-    column (:class:`ColumnTypeMismatch`), never truncated."""
+    column (:class:`ColumnTypeMismatch`), never truncated. A decimal read as a float is the
+    nearest one to its digits, as a source's own cast gives it: Arrow's cast of a decimal to a
+    float is often one unit off, so it is cast by way of its text."""
     import pyarrow as pa
 
     try:
+        if pa.types.is_decimal(column.type) and pa.types.is_floating(target):
+            column = column.cast(pa.string())
         return column.cast(target)
     except (pa.ArrowInvalid, pa.ArrowNotImplementedError) as mismatch:
         raise ColumnTypeMismatch(name, target, column.type) from mismatch

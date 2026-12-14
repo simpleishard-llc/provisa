@@ -21,8 +21,6 @@ from types import SimpleNamespace
 
 import duckdb
 import pytest
-import sqlglot
-import sqlglot.expressions as exp
 from graphql import parse, validate
 
 from provisa.api._meta_seed import meta_relationship_seed_rows
@@ -37,16 +35,10 @@ from provisa.cypher.sql_to_cypher import semantic_sql_to_cypher
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap, JunctionMapping, RelationshipMapping
 from provisa.gql.translator import cypher_to_sql
+from provisa.transpiler.transpile import transpile_to_duckdb
 from tests.unit.test_cypher_junction_relationships import _term_node
 from tests.unit.test_sql_gen import _build_schema_and_ctx
 from tests.unit.test_where_relationships import RELATIONSHIPS
-
-
-def _duckdb(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
-    # DuckDB names Postgres's json_agg json_group_array.
-    if isinstance(node, exp.JSONArrayAgg):
-        return exp.Anonymous(this="json_group_array", expressions=[node.this])
-    return node
 
 
 def _value(v):
@@ -72,7 +64,7 @@ def _decoded(x):
 
 
 def _rows(con, sql: str) -> list[str]:
-    duck = sqlglot.parse_one(sql, read="postgres").transform(_duckdb).sql(dialect="duckdb")
+    duck = transpile_to_duckdb(sql, generated=True)
     return sorted(
         json.dumps([_value(x) for x in row], default=str) for row in con.execute(duck).fetchall()
     )
@@ -553,11 +545,18 @@ def test_a_join_with_no_cypher_form_is_not_returned_unbound(meta):
 )
 def test_a_to_many_field_s_order_and_limit_are_each_parent_s(model, con, query):
     cypher = _same_rows(model, con, query)
-    assert "CALL {" in cypher and "LIMIT 1\n}" in cypher, cypher
+    # One list per customer, its pick inside it: no customer is repeated for its orders.
+    (collected,) = [line for line in cypher.splitlines() if "COLLECT {" in line]
+    assert "ORDER BY b." in collected and " LIMIT 1 }" in collected, cypher
 
 
-def test_a_root_read_ordered_by_its_root_key_orders_its_cypher_by_it(model):
-    # REQ-2399: a read that can repeat a root is ordered by its root key, and so is its Cypher.
+@pytest.mark.parametrize(
+    "flat, ordered", [(True, "a.name DESC, a.id, b_id"), (False, "a.name DESC")]
+)
+def test_a_root_read_ordered_by_its_root_key_orders_its_cypher_by_it(model, flat, ordered):
+    # REQ-2399: a read that can repeat a root (one of joined rows) is ordered by its root key, and
+    # so is its Cypher; each root's joined rows then follow the nested list's own order_by (#406).
+    # A read of one list per root repeats none, and takes the root's own order alone (REQ-2404).
     schema, ctx, lm = model
     (root,) = compile_query(
         parse(
@@ -565,6 +564,7 @@ def test_a_root_read_ordered_by_its_root_key_orders_its_cypher_by_it(model):
             "orders(order_by: { id: asc }, limit: 1) { id } } }"
         ),
         ctx,
+        flat=flat,
         row_ids=False,
     )
     cypher = semantic_sql_to_cypher(
@@ -574,7 +574,7 @@ def test_a_root_read_ordered_by_its_root_key_orders_its_cypher_by_it(model):
         override_limit=root.result_limit,
         params=root.params,
     )
-    assert cypher is not None and "ORDER BY a.name DESC, a.id" in cypher.splitlines(), cypher
+    assert cypher is not None and f"ORDER BY {ordered}" in cypher.splitlines(), cypher
 
 
 @pytest.mark.parametrize(

@@ -8,13 +8,20 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Checkbox, Text, TextInput } from "@mantine/core";
-import { DataMultiSelect as MultiSelect, Select } from "../Select";
+import { Select } from "../Select";
 import type { ListedTable } from "../../types/admin";
 import type { TrackedFunction } from "../../api/actions";
-import { isCodeResolver, keyColumns, tableRef, type RelForm } from "./relationship-types";
+import {
+  isCodeResolver,
+  oneColumn,
+  tableRef,
+  unpairedKeys,
+  type RelForm,
+} from "./relationship-types";
+import { KeyColumnsSelect } from "./KeyColumnsSelect";
+import { KeyColumnSizes } from "./KeyColumnSizes";
 import { FormChecks, FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
 import { ResolverIncrementalFields } from "./ResolverIncrementalFields";
 
@@ -30,47 +37,6 @@ interface AddRelationshipFormProps {
   changingResolver?: boolean;
   onSave: () => void;
   onCancel: () => void;
-}
-
-/** The columns one table joins by, in the order they pair with the other table's: several for a
- * composite key (REQ-1586). The list closes on each pick, as a single select's does. */
-function KeyColumnsSelect({
-  label,
-  columns,
-  value,
-  onChange,
-  error,
-  testId,
-}: {
-  label: string;
-  columns: { value: string; label: string }[];
-  /** The columns as the form declares them, separated by commas. */
-  value: string;
-  onChange: (value: string) => void;
-  error?: string;
-  testId: string;
-}) {
-  const { t } = useTranslation();
-  const [opened, setOpened] = useState(false);
-  const selected = keyColumns(value);
-  return (
-    <FormField size="medium">
-      <MultiSelect
-        label={label}
-        placeholder={selected.length === 0 ? t("addRelationshipForm.selectPlaceholder") : undefined}
-        data={columns}
-        value={selected}
-        onChange={(v) => onChange(v.join(","))}
-        dropdownOpened={opened}
-        onDropdownOpen={() => setOpened(true)}
-        onDropdownClose={() => setOpened(false)}
-        onOptionSubmit={() => setOpened(false)}
-        searchable
-        error={error}
-        data-testid={testId}
-      />
-    </FormField>
-  );
 }
 
 /**
@@ -98,14 +64,7 @@ export function AddRelationshipForm({
   const targetColumnOptions = (
     tables.find((tbl) => tableRef(tbl) === form.targetTableId)?.columns ?? []
   ).map((c) => ({ value: c.columnName, label: c.columnName }));
-  // Two tables join by paired columns, so each names as many as the other.
-  const sourceKey = keyColumns(form.sourceColumn);
-  const targetKey = keyColumns(form.targetColumn);
-  const unpaired =
-    form.targetType === "table" &&
-    sourceKey.length > 0 &&
-    targetKey.length > 0 &&
-    sourceKey.length !== targetKey.length;
+  const unpaired = unpairedKeys(form);
   const functionOptions = functions.map((f) => ({ value: f.name, label: f.name }));
   const resolverOptions = functions
     .filter(isCodeResolver)
@@ -159,6 +118,12 @@ export function AddRelationshipForm({
             />
           </FormField>
         )}
+        <KeyColumnSizes
+          tables={tables}
+          end={{ table: form.sourceTableId, columns: form.sourceColumn }}
+          sizes={form.keySizes}
+          onChange={(keySizes) => setForm({ ...form, keySizes })}
+        />
         <FormField size="medium">
           <Select
             label={t("addRelationshipForm.targetTypeLabel")}
@@ -175,7 +140,7 @@ export function AddRelationshipForm({
                 ...form,
                 targetType: (v ?? "table") as RelForm["targetType"],
                 // A function and a code resolver read one source column.
-                sourceColumn: sourceKey.length > 1 ? "" : form.sourceColumn,
+                sourceColumn: oneColumn(form.sourceColumn),
                 targetTableId: "",
                 targetColumn: "",
                 targetFunctionName: "",
@@ -210,6 +175,12 @@ export function AddRelationshipForm({
                 data-testid="rel-form-target-column"
               />
             </FormField>
+            <KeyColumnSizes
+              tables={tables}
+              end={{ table: form.targetTableId, columns: form.targetColumn }}
+              sizes={form.keySizes}
+              onChange={(keySizes) => setForm({ ...form, keySizes })}
+            />
             <FormField
               size="medium"
               docs="code-sources/#code-resolvers"
@@ -266,15 +237,14 @@ export function AddRelationshipForm({
               columns={targetColumnOptions}
               value={form.targetColumn}
               onChange={(v) => setForm({ ...form, targetColumn: v })}
-              error={
-                unpaired
-                  ? t("addRelationshipForm.columnsUnpaired", {
-                      source: sourceKey.length,
-                      target: targetKey.length,
-                    })
-                  : undefined
-              }
+              unpaired={unpaired}
               testId="rel-form-target-column"
+            />
+            <KeyColumnSizes
+              tables={tables}
+              end={{ table: form.targetTableId, columns: form.targetColumn }}
+              sizes={form.keySizes}
+              onChange={(keySizes) => setForm({ ...form, keySizes })}
             />
           </>
         ) : (
@@ -347,7 +317,7 @@ export function AddRelationshipForm({
           onSave={onSave}
           saving={saving === "new"}
           onCancel={onCancel}
-          saveProps={{ "data-testid": "rel-form-save", disabled: unpaired }}
+          saveProps={{ "data-testid": "rel-form-save", disabled: unpaired !== null }}
         />
       </FormLayout>
     </div>

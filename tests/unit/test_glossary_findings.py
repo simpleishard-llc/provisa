@@ -19,6 +19,7 @@ from sqlalchemy import select
 
 from provisa.api.admin import glossary_router
 from provisa.core import glossary_findings
+from provisa.core.models import Column, Table
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import table as table_repo
 from provisa.core.schema_org import registered_tables, relationships, tag_assignments
@@ -151,6 +152,80 @@ async def test_unlinked_tables_names_each_relationship_it_needs(control_plane, m
                 "target_column": "id",
             }
         ]
+
+
+def _composite(name: str, *key: str) -> Table:
+    """A table whose primary key is ``key``, declared in that order."""
+    return Table(
+        source_id="__derived__",
+        domain_id="sales",
+        schema_name="s",
+        table_name=name,
+        columns=[
+            *(Column(name=c, data_type="integer", visible_to=[], is_primary_key=True) for c in key),
+            Column(name="note", data_type="text", visible_to=[]),
+        ],
+        view_sql="SELECT 1",
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("anchor", "other", "source_column", "target_column"),
+    [
+        # Named differently: paired in the order each key is declared, though the names sort apart.
+        (("zone", "code"), ("area", "number"), "zone,code", "area,number"),
+        # The same names in another order: each column is paired with its namesake.
+        (("zone", "code"), ("code", "zone"), "zone,code", "zone,code"),
+        # One name in common is no pairing by name: both keep their declared order.
+        (("zone", "code"), ("area", "code"), "zone,code", "area,code"),
+    ],
+)
+async def test_unlinked_tables_pairs_composite_keys_column_to_column(
+    control_plane, monkeypatch, anchor, other, source_column, target_column
+):
+    """REQ-2141: the pair to declare joins two composite keys as they correspond."""
+    async with _surface(control_plane, monkeypatch) as (db, ids, _notified):
+        async with db.acquire() as conn:
+            for name, key in (("plots", anchor), ("sites", other)):
+                await table_repo.upsert(conn, _composite(name, *key))
+                ids[name] = (
+                    await conn.execute_core(
+                        select(registered_tables.c.id).where(registered_tables.c.table_name == name)
+                    )
+                ).scalar_one()
+        for name in ("plots", "sites"):
+            await _ground(ids["party"], ids[name])
+        [finding] = (await _found("unlinked_tables"))[ids["party"]]
+        [pair] = finding["params"]["pairs"]
+        assert (pair["source"], pair["target"]) == ("sales.plots", "sales.sites")
+        assert (pair["source_column"], pair["target_column"]) == (source_column, target_column)
+
+
+@pytest.mark.asyncio
+async def test_a_views_key_keeps_the_order_of_the_key_it_projects(control_plane, monkeypatch):
+    """REQ-2141: a view projecting a composite key has that key's declared order, whatever order
+    its own columns are in."""
+    async with _surface(control_plane, monkeypatch) as (db, _ids, _notified):
+        async with db.acquire() as conn:
+            await table_repo.upsert(conn, _composite("plots", "zone", "code"))
+            view = _composite("plot_codes").model_copy(
+                update={
+                    "columns": [
+                        Column(name=c, data_type="integer", visible_to=[]) for c in ("ref", "area")
+                    ],
+                    "view_sql": 'SELECT "code" AS "ref", "zone" AS "area" FROM "sales"."plots"',
+                }
+            )
+            await table_repo.upsert(conn, view)
+            table_id = (
+                await conn.execute_core(
+                    select(registered_tables.c.id).where(
+                        registered_tables.c.table_name == "plot_codes"
+                    )
+                )
+            ).scalar_one()
+            assert await glossary_repo.ordered_table_key(conn, table_id) == ["area", "ref"]
 
 
 @pytest.mark.asyncio

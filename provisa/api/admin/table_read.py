@@ -162,7 +162,9 @@ def _surface_with(state: Any, role_id: str, withdrawn: list[dict]) -> RoleSurfac
     ctx = build_context(schema_input_with_withdrawn(state, state.roles[role_id], withdrawn))
     ctx.refusal = surface.context.refusal
     ctx.kept = dict(surface.context.kept)
-    return replace(surface, context=ctx)
+    # Governed by the preview's own state, whose tables hold the withdrawn ones; not by the model
+    # the published surface was built for.
+    return replace(surface, context=ctx, model=None)
 
 
 def _meta_surface_with(state: Any, meta_id: str, withdrawn: list[dict]) -> RoleSurface:
@@ -218,12 +220,14 @@ def _view_body(state: Any, table: dict) -> str | None:
     if not table.get("view_sql"):
         return None
     from provisa.api.app_rebuild import compile_view_sql_to_physical
+    from provisa.compiler.view_expand import view_key
+    from provisa.mv.view_read import build_of
 
     # Physical, as every published view's entry is (app_rebuild): the engine is handed the
     # tables' own addresses, not their model names.
     body = compile_view_sql_to_physical(table["view_sql"].rstrip().rstrip(";"), state.view_context)
     # A withdrawn view is materialized exactly when its build is registered (app_rebuild).
-    mv = state.mv_registry.get(f"view-{table['table_name']}")
+    mv = build_of(view_key(table["schema_name"], table["table_name"]), state)
     if mv is None:
         return body
     from provisa.core.connection_loop import spawn_background

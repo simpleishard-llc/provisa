@@ -26,6 +26,8 @@ class Style:
     it has not."""
 
     def __new__(cls, name: str) -> Style: ...
+    @staticmethod
+    def names() -> list[str]: ...
     @property
     def name(self) -> str: ...
     @property
@@ -74,3 +76,11 @@ class Template:
         """As :meth:`Written.bind`, for a request's variables and its caller's session values.
         None when the binder cannot say (a variable missing, or not of its declared type), and
         the request is Python's."""
+
+def postgres_wire(
+    values: tuple[object, ...],
+) -> tuple[list[bytes | None], list[int], list[int]] | None:
+    """What the compiled execute sends PostgreSQL for ``values``, as ``pgexec.Session.run`` takes
+    it: each value's bytes, its type and its format (1 is binary), the same psycopg gives it on a
+    UTF-8 connection. None for a value psycopg refuses or the binder does not hold, and the
+    request is Python's."""

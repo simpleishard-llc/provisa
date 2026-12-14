@@ -2,7 +2,8 @@
 //
 // What a credential proves (`Claims`) is separate from what its holder may do (`Principal`): the
 // first is a function of the token, the rules and the clock; the second is the control plane's and
-// is resolved by Python. Nothing here reads a database, takes the GIL or logs a credential.
+// is resolved by Python and kept here (`Principals`) for as long as the control plane says nothing
+// it rests on has moved. Nothing here takes the GIL or logs a credential.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -10,10 +11,12 @@ use std::sync::Arc;
 
 mod check;
 mod json;
+mod principals;
 #[cfg(feature = "python")]
 pub mod python;
 
 pub use check::Checker;
+pub use principals::{Candidate, Key as PrincipalKey, Planes, Principals, Reading, Unread};
 
 /// Seconds since the Unix epoch, as a JWT's `exp`, `nbf` and `iat` count them.
 pub type UnixSeconds = i64;
@@ -268,11 +271,29 @@ pub enum SessionValue {
 /// Every version a resolved principal depends on. Any difference ends it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AccessStamp {
-    /// `Rules::generation`: the provider's configuration and keys.
+    pub grants: Grants,
+    pub serving: Serving,
+}
+
+/// The control plane's `access` stamps, each advanced by the write it records, in its transaction
+/// (provisa/core/config_stamp.py). Read on every request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Grants {
+    /// Memberships, accounts, access tokens and the administrator slot.
+    pub platform: u64,
+    /// The role grants and role definitions of the deployment's own org, where platform rights are
+    /// granted.
+    pub home: u64,
+    /// Those of the org the request acts in.
+    pub org: u64,
+}
+
+/// What this process serves with, known to it without a read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Serving {
+    /// The authentication configuration's generation.
     pub rules: u64,
-    /// The control plane's version of role grants, memberships, accounts and access tokens.
-    pub grants: u64,
-    /// The model version, whose role definitions say what each role id may do.
+    /// The model stamp the org's runtime was loaded at.
     pub model: u64,
 }
 
@@ -287,10 +308,15 @@ impl Principal {
 mod tests {
     use super::*;
 
+    const GRANTS: Grants = Grants {
+        platform: 1,
+        home: 2,
+        org: 3,
+    };
+    const SERVING: Serving = Serving { rules: 4, model: 5 };
     const STAMP: AccessStamp = AccessStamp {
-        rules: 1,
-        grants: 2,
-        model: 3,
+        grants: GRANTS,
+        serving: SERVING,
     };
 
     fn principal(valid_until: Option<UnixSeconds>) -> Principal {
@@ -307,10 +333,14 @@ mod tests {
     #[test]
     fn a_principal_ends_with_any_version_it_rests_on() {
         assert!(principal(None).in_force(STAMP, 10));
+        let grants = |grants| AccessStamp { grants, ..STAMP };
+        let serving = |serving| AccessStamp { serving, ..STAMP };
         for moved in [
-            AccessStamp { rules: 9, ..STAMP },
-            AccessStamp { grants: 9, ..STAMP },
-            AccessStamp { model: 9, ..STAMP },
+            grants(Grants { platform: 9, ..GRANTS }),
+            grants(Grants { home: 9, ..GRANTS }),
+            grants(Grants { org: 9, ..GRANTS }),
+            serving(Serving { rules: 9, ..SERVING }),
+            serving(Serving { model: 9, ..SERVING }),
         ] {
             assert!(!principal(None).in_force(moved, 10), "{moved:?}");
         }

@@ -24,7 +24,7 @@ from graphql import FieldNode  # noqa: F401
 
 from provisa.compiler import names_table
 from provisa.compiler import sql_where as _sw
-from provisa.compiler.params import ParamCollector  # noqa: F401
+from provisa.compiler.params import ParamCollector, whole_number  # noqa: F401
 from provisa.compiler.sql_nodes import (
     all_of,
     as_,
@@ -37,6 +37,7 @@ from provisa.compiler.sql_nodes import (
 )
 from provisa.compiler.sql_nodes import col as _col
 from provisa.compiler.sql_types import (
+    BuiltJson,
     ColumnRef,
     CompilationContext,
     CompiledQuery,
@@ -44,6 +45,7 @@ from provisa.compiler.sql_types import (
     TableMeta,
     registered_type,
 )
+from provisa.core.numeric_type import numeric_size
 
 
 def _collect_requested_agg_funcs(
@@ -154,6 +156,10 @@ def _result_type(func_name: str, table_id: int, phys: str, ctx: CompilationConte
     return registered_type(ctx, table_id, phys) if func_name in _SAME_TYPE else None
 
 
+#: The functions whose result is computed, a number on every engine and declared a Float, whatever
+#: column they read (REQ-1961).
+_COMPUTED = frozenset({"avg", "stddev", "variance"})
+
 #: Each aggregate function a field selects, as its node.
 _AGG_FUNCS: dict[str, type[exp.AggFunc]] = {
     "sum": exp.Sum,
@@ -197,6 +203,7 @@ def _build_agg_func_parts(
                 field_name=field_name,
                 nested_in=f"{agg_key}.{fn_key}",
                 integer=_integer_result(func_name, table_id, phys, ctx),
+                number=func_name in _COMPUTED,
                 data_type=_result_type(func_name, table_id, phys, ctx),
             )
         )
@@ -223,7 +230,12 @@ def _nodes_column(
     ColumnRef, the alias the table is read under and the reads joined to it, the tables it
     reads), or None when ``nodes`` is not selected. One statement: the rows are never read again
     beside it, nor joined back to the groups (REQ-196)."""
-    from provisa.compiler.sql_selection import empty_list_if_none, grouped_read, json_member
+    from provisa.compiler.sql_selection import (
+        empty_list_if_none,
+        grouped_read,
+        holds_decimals,
+        json_member,
+    )
 
     assert field_node.selection_set is not None
     nodes_sel: FieldNode | None = None
@@ -244,7 +256,7 @@ def _nodes_column(
 
     pairs: list[exp.JSONKeyValue] = []
     joins: list[exp.Join] = []
-    json_text: set[str] = set()
+    built = BuiltJson()
     for node_sel in nodes_sel.selection_set.selections:
         if not isinstance(node_sel, FieldNode):
             continue
@@ -271,16 +283,18 @@ def _nodes_column(
                 alias_counter,
                 sources,
                 variables,
-                json_text=json_text,
+                built=built,
                 key_prefix=f"{key}.",
                 collector=collector,
             )
             joins.append(read_join)
-            json_text.add(key)
+            built.text.add(key)
             pairs.append(key_value(key, json_expr))
         else:
             phys = ctx.exposed_to_physical.get((table.table_id, sel_name), sel_name)
-            value = json_member(ctx, table, phys, _col(phys, root_alias))
+            value = json_member(ctx, table, phys, _col(phys, root_alias), built)
+            if holds_decimals(ctx, table.table_id, phys):
+                built.decimals.add(key)
             pairs.append(key_value(key, value))
     if not pairs:
         return None
@@ -293,8 +307,7 @@ def _nodes_column(
         nested_in=None,
         cardinality="one-to-many",
         is_agg=True,
-        json=True,
-        json_text=frozenset(json_text),
+        **built.stated(),
     )
     return as_(empty_list_if_none(objects), nodes_key), column, root_alias, joins, sources
 
@@ -318,8 +331,8 @@ def _compile_having(
     column_types: dict[str, str] | None = None,
 ) -> exp.Expr | None:  # REQ-913
     """Compile a HavingExp input object to a HAVING condition, None for none. ``column_types`` is the table's
-    registered type by physical column: a min or max of a sized numeric is compared as the number
-    it is (REQ-1961).
+    registered type by physical column: a sum, min or max of a sized numeric is compared as the
+    number its digits are (REQ-1961).
 
     Maps aggregate function expressions:
       count: {gt: 3}         → COUNT(*) > $N
@@ -337,8 +350,13 @@ def _compile_having(
                     else col_name
                 )
                 aggregate = _HAVING_FUNCS[key](this=_col(phys))
-                # MIN/MAX are the column's type; SUM/AVG/STDDEV/VARIANCE compare as a Float.
-                kept = (column_types or {}).get(phys) if key in ("min", "max") else None
+                # MIN/MAX are the column's type, and so is the SUM of a sized numeric; any other
+                # SUM, and AVG/STDDEV/VARIANCE, compare as a Float.
+                declared = (column_types or {}).get(phys)
+                exact = key in ("min", "max") or (
+                    key == "sum" and numeric_size(declared) is not None
+                )
+                kept = declared if exact else None
                 parts.extend(_sw._compile_column_filter(aggregate, col_filter, collector, kept))
     return all_of(parts) if parts else None
 
@@ -549,6 +567,7 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
                     field_name=col_aliases.get(func_name, {}).get(col_name, col_name),
                     nested_in=f"aggregate.{func_name}",
                     integer=_integer_result(func_name, table.table_id, phys, ctx),
+                    number=func_name in _COMPUTED,
                     data_type=_result_type(func_name, table.table_id, phys, ctx),
                 )
             )
@@ -602,8 +621,8 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
             order_by_val, by_cols, table.table_id, ctx.exposed_to_physical
         )
 
-    limit = param(collector, int(args["limit"])) if "limit" in args else None
-    offset = param(collector, int(args["offset"])) if "offset" in args else None
+    limit = param(collector, whole_number(args["limit"])) if "limit" in args else None
+    offset = param(collector, whole_number(args["offset"])) if "offset" in args else None
 
     tree = select(
         select_parts,

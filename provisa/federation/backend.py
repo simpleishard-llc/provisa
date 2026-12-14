@@ -26,6 +26,7 @@ from provisa.core.read_refusal import ReadRefused
 from provisa.core.session_time_zone import carrying_zone
 import asyncio
 import logging
+import re
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
@@ -34,6 +35,7 @@ from provisa.transpiler.bind_style import DIALECT, BindStyle, BoundStatement
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
+    import pyarrow as pa
     import sqlglot.expressions as exp
 
     from provisa.executor.result import QueryResult, ResultStream
@@ -42,6 +44,43 @@ if TYPE_CHECKING:
     from provisa.federation.replica_address import ReplicaAddress
 
 _log = logging.getLogger(__name__)
+
+
+#: Where a driver's error names what it dialled: DuckDB's ``at "<conninfo>"``, and a password
+#: wherever one is written. Source configuration, left out of what a reader is told.
+_DIALLED = re.compile(r' at "[^"]*\bhost=[^"]*"')
+_PASSWORD = re.compile(r"(?i)\b(password|pwd)\s*=\s*('(?:[^'\\]|\\.)*'|[^\s;,]+)")
+
+
+class SourceNotAttached(RuntimeError):
+    """A statement reads a table the engine could not attach: the table, its source and why, in
+    place of the engine's own "table does not exist", which says none of them."""
+
+    def __init__(self, engine: str, source_id: str, table: str, cause: str) -> None:
+        self.source_id = source_id
+        self.table = table
+        said = _DIALLED.sub("", _PASSWORD.sub(r"\1=...", cause)).strip()
+        super().__init__(
+            f"table {table!r} of source {source_id!r} could not be attached to the {engine} "
+            f"engine: {said}"
+        )
+
+
+def names_read(tree: exp.Expr) -> set[tuple[str, str, str]]:
+    """The (catalog, schema, table) of every table a lowered statement names."""
+    import sqlglot.expressions as exp
+
+    return {(t.catalog, t.db, t.name) for t in tree.find_all(exp.Table)}
+
+
+def reads_table(named: set[tuple[str, str, str]], catalog: str, schema: str, table: str) -> bool:
+    """Whether a statement that names ``named`` (:func:`names_read`) reads ``schema.table`` of the
+    source whose catalog is ``catalog``."""
+    from provisa.compiler.naming import live_view_schema
+
+    # An engine whose SQL names no catalog reads a live view under the folded schema.
+    folded = ("", live_view_schema(catalog, schema), table)
+    return (catalog, schema, table) in named or folded in named
 
 
 class RegionStoreUnreachable(RuntimeError):
@@ -167,7 +206,9 @@ class EngineBackend:
         return written(tree, self.dialect)
 
     #: How the engine's driver takes a statement's values (REQ-913): a native runtime binds each
-    #: parameter as its dialect writes it, the values a list.
+    #: parameter as its dialect writes it, the values a list. An engine whose driver takes them
+    #: another way names its own style (ClickHouse, Snowflake, BigQuery, Databricks, Fabric and
+    #: Synapse, a URL engine).
     bind_style: BindStyle = DIALECT
 
     def bound_physical(
@@ -501,6 +542,25 @@ class EngineBackend:
             match_floor=match_floor,
             shape=shape,
         )
+
+    @property
+    def takes_arrow(self) -> bool:
+        """Whether rows are appended to this engine's store as an Arrow batch or a bulk load
+        (:meth:`append_arrow`, REQ-990). An engine that answers False is written through its SQL."""
+        return False
+
+    async def append_arrow(
+        self,
+        state: Any,
+        *,
+        schema: str,
+        table: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:  # REQ-990, REQ-2404
+        """Append ``batch`` to the standing store table ``schema.table``, no value of it written
+        into a statement. ``columns``: its (name, IR type) pairs, in order."""
+        raise NotImplementedError(f"the {self.engine.name} engine takes no Arrow batch")
 
     async def apply_cdc_events(
         self,
@@ -1042,6 +1102,31 @@ class EngineBackend:
 
     # -- execution -------------------------------------------------------------
 
+    def _serve_code_sources(self, state: Any, statement: BoundStatement) -> None:
+        """REQ-2267: start again the sidecar of each dev-mode code source ``statement`` reads
+        whose sidecar ended on its own. The engine's catalog of it stands, so nothing attaches the
+        source again, and the read would find nothing listening. Blocks until each listens;
+        :class:`SourceNotAttached`, naming why, for one that cannot be started."""
+        from provisa.federation.codehost_connectors import ended_sidecars, restart_sidecar
+        from provisa.federation.pgwire_replica import ServerNotServing
+
+        down = ended_sidecars()
+        if not down or statement.lowered is None:
+            return
+        named = names_read(statement.lowered)
+        for row in state.tables:
+            source_id, schema, table = row["source_id"], row["schema_name"], row["table_name"]
+            if source_id not in down or not reads_table(
+                named, state.source_catalogs[source_id], schema, table
+            ):
+                continue
+            try:
+                restart_sidecar(source_id)
+            except ServerNotServing as exc:
+                raise SourceNotAttached(
+                    self.engine.name, source_id, f"{schema}.{table}", str(exc)
+                ) from exc
+
     async def execute(
         self,
         state: Any,
@@ -1104,6 +1189,31 @@ class TrinoBackend(EngineBackend):
     reads_other_regions = True  # REQ-1922: a catalog of that region's store
     computes_fakes = True  # REQ-1494: the provisa-functions plugin
     starts_apart = True  # REQ-1448, REQ-2073: the coordinator is a process of its own
+    #: REQ-2073: the coordinator start the records of what was issued belong to; None before one
+    #: is seen, and on a provisioned shard, whose new coordinator is told by ``provision``.
+    _start_seen: str | None = None
+
+    @property
+    def takes_arrow(self) -> bool:
+        """Trino itself takes rows only as SQL, but its store is written beside it, through the
+        store's own connection (:meth:`land_source_table`): a PostgreSQL one takes a COPY."""
+        from sqlalchemy import make_url
+
+        return make_url(self.engine.materialize_store()).get_backend_name() == "postgresql"
+
+    async def append_arrow(
+        self,
+        state: Any,
+        *,
+        schema: str,
+        table: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:  # REQ-990, REQ-2404
+        del state, columns
+        from provisa.federation.replica_target import copy_batch
+
+        await asyncio.to_thread(copy_batch, self.engine.materialize_store(), schema, table, batch)
 
     def session_rows(self, state: Any) -> Any:
         """REQ-2176: Trino's session tables are in its PostgreSQL materialization store, written
@@ -1145,9 +1255,17 @@ class TrinoBackend(EngineBackend):
         )
         return RoutinesHead(this=tree)
 
+    def _on_new_coordinator(self) -> None:  # REQ-2073
+        """Start the record of what was issued afresh: the store catalogs and the region's ops
+        views are held in the memory of the coordinator they were issued to, and another one has
+        none of them. The records are replaced, not emptied, so a registration under way on the
+        coordinator that went is not taken for one on the coordinator that came."""
+        self.__dict__["_store_catalogs"] = {}
+        self.__dict__["_region_ops_defined"] = set()
+
     def _store_catalog_named(self, state: Any, name: str, dsn: str) -> str:
-        """Register (once per process) and return the catalog Trino reads the store ``dsn`` under
-        (REQ-1048, REQ-1922): an org's own store, or another region's replicas store."""
+        """Register (once per coordinator and process) and return the catalog Trino reads the store
+        ``dsn`` under (REQ-1048, REQ-1922): an org's own store, or another region's replicas store."""
         import re
 
         from provisa.core.trino_system_catalogs import (
@@ -1162,6 +1280,10 @@ class TrinoBackend(EngineBackend):
             return name
         with self._provisioning_conn(state) as conn:
             if conn is None:
+                if self._shard_down(state):
+                    # The name only: the runtime is built again once its shard serves, and that
+                    # build registers it (REQ-1619).
+                    return name
                 raise RuntimeError(
                     f"no Trino terminal to register store catalog {name!r} on; the engine is "
                     "not bound"
@@ -1181,8 +1303,8 @@ class TrinoBackend(EngineBackend):
     def attach_region_read(
         self, state: Any, region: Any, schema: str, table: str, build: object
     ) -> None:
-        """REQ-1922: the catalog of that region's store, registered once per process (it reads
-        the store's tables as they are, so a rebuild needs nothing more)."""
+        """REQ-1922: the catalog of that region's store, registered once per coordinator and
+        process (it reads the store's tables as they are, so a rebuild needs nothing more)."""
         import trino.exceptions
 
         del schema, table, build
@@ -1197,7 +1319,7 @@ class TrinoBackend(EngineBackend):
         """REQ-1922: in a region, the ops views over its own record and state. Trino reads each of
         the region's stores through a catalog of its own (``_store_catalog_named``) and defines the
         views in a memory catalog of their own, over those and ``provisa_admin``, once per org and
-        definition in this process -- as it registers a store's catalog once. The memory catalog is
+        definition on a coordinator -- as it registers a store's catalog once. The memory catalog is
         created only if absent: every process of the deployment defines its orgs' views in it."""
         from provisa.api.region_ops_views import (
             CATALOG,
@@ -1371,7 +1493,12 @@ class TrinoBackend(EngineBackend):
     def provision(self, state: Any, ops_views: list) -> None:
         from provisa.federation import trino_lifecycle
 
+        # What a wake restores the terminal on is a new coordinator (engine_wake).
+        self._on_new_coordinator()
         trino_lifecycle.provision(state, ops_views)
+        # The deployment org's own store (its region's, REQ-1922): a tenant's runtime is built again
+        # after a wake and asks for its catalog then, the deployment org's is not.
+        self.materialize_store_target(state, state.org_id)
 
     def connect_terminal(self, state: Any) -> None:  # REQ-1900
         from provisa.federation import trino_lifecycle
@@ -1397,9 +1524,15 @@ class TrinoBackend(EngineBackend):
         from provisa.core import settings_registry
         from provisa.federation import trino_lifecycle
 
-        return trino_lifecycle.coordinator_start(
+        start = trino_lifecycle.coordinator_start(
             state.engine_conn_kwargs, settings_registry.value("engine.ready_timeout"), fresh=fresh
         )
+        # REQ-2073: every build and query asks this first, so a build that is the first to see a
+        # restart issues its catalogs to the coordinator it is stamped with.
+        if start != self._start_seen:
+            self._on_new_coordinator()
+            self._start_seen = start
+        return start
 
     def answering_start(self, state: Any) -> str | None:  # REQ-1900
         import httpx
@@ -1426,6 +1559,8 @@ class TrinoBackend(EngineBackend):
     def classify_error(self, exc: Exception) -> str | None:
         from provisa.federation import trino_lifecycle
 
+        if isinstance(exc, SourceNotAttached):
+            return "connection"
         return trino_lifecycle.classify_error(exc)
 
     def write_config(self, state: Any, config_path: str) -> None:
@@ -1554,6 +1689,24 @@ class TrinoBackend(EngineBackend):
 
     # -- source lifecycle ------------------------------------------------------
 
+    @staticmethod
+    def _shard_down(state: Any) -> bool:  # REQ-1619
+        """Whether this terminal's coordinator is a shard the cluster last reported not serving."""
+        from provisa.federation import k8s_provisioner as k8s
+
+        if not k8s.provisioning_available():
+            return False
+        from provisa.federation.engine_wake import active_shard, boot_shard
+
+        # None: a coordinator this control plane does not operate. An org without an engine of its
+        # own dispatches through the shared terminal, which is the control plane's own shard's.
+        shard = active_shard(state)
+        if shard is None:
+            return False
+        if state.active_isolated_org is None:
+            shard = boot_shard()
+        return k8s.recorded_shard_address(shard) is None
+
     @contextmanager
     def _provisioning_conn(self, state: Any):
         """The connection catalog DDL is issued on, honoring the wake-on-traffic contract.
@@ -1563,8 +1716,14 @@ class TrinoBackend(EngineBackend):
         gating it on ``engine_conn`` alone made registration a silent no-op, so the org's catalogs
         were never issued onto its own coordinator and every query failed CATALOG_NOT_FOUND.
         Connect from the stored kwargs (waking the cluster) and close that connection after.
-        Yields ``None`` only when the terminal has NEITHER a connection nor kwargs.
+        Yields ``None`` when the terminal has NEITHER a connection nor kwargs, and on a
+        provisioned shard that is not serving (REQ-1619): a connection left from before it went
+        dials an address nothing answers on, and the wake that brings it back reissues every
+        catalog (engine_wake.restore_shared_terminal, the org runtime's rebuild).
         """
+        if self._shard_down(state):
+            yield None
+            return
         conn = state.engine_conn
         if conn is not None:
             yield conn
@@ -1721,6 +1880,8 @@ class TrinoBackend(EngineBackend):
         del fresh  # every statement through the proxy runs in a session of its own
         transport = self._flight_transport(state)
         context = self._flight_context(state, session_hints, conn_kwargs)
+        # to_thread carries the bound org: a sidecar's start blocks, off the event loop.
+        await asyncio.to_thread(self._serve_code_sources, state, statement)
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(
             None,
@@ -1746,6 +1907,7 @@ class TrinoBackend(EngineBackend):
         reads rows has each batch turned into them as it pulls it."""
         from provisa.executor.trino_flight import execute_trino_flight_sync
 
+        self._serve_code_sources(state, statement)
         return execute_trino_flight_sync(
             self._flight_transport(state),
             statement,
@@ -1851,6 +2013,7 @@ class TrinoBackend(EngineBackend):
     def execute_arrow(self, state: Any, statement: BoundStatement):
         from provisa.executor.trino_flight import execute_trino_flight_arrow
 
+        self._serve_code_sources(state, statement)
         return execute_trino_flight_arrow(
             self._flight_transport(state),
             statement,
@@ -1860,6 +2023,7 @@ class TrinoBackend(EngineBackend):
     def execute_stream(self, state: Any, statement: BoundStatement):
         from provisa.executor.trino_flight import execute_trino_flight_stream
 
+        self._serve_code_sources(state, statement)
         return execute_trino_flight_stream(
             self._flight_transport(state),
             statement,

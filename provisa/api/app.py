@@ -35,7 +35,7 @@ from starlette.requests import HTTPConnection
 from provisa.api.engine_error_names import client_text
 from provisa.federation.colocation import colocation_key
 from provisa.federation.registry_view import read_registry
-from provisa.core import model_change, registry_generation
+from provisa.core import model_change, model_epochs, registry_generation
 from provisa.core.config_location import config_path_str
 from provisa.core.connection_loop import (
     CrossLoopLock,
@@ -45,6 +45,7 @@ from provisa.core.connection_loop import (
 )
 from provisa.api.role_surface import LazySurface, RoleSurface
 from provisa.api import build_after_answer, column_drift, rebuild_trace
+from provisa.api import json_forms as _json_forms  # noqa: F401 -- applies its settings' changes
 from provisa.api.data.endpoint import router as data_router
 from provisa.api.data.redirect_file import router as redirect_file_router
 from provisa.api.data.signal import router as signal_router
@@ -73,10 +74,13 @@ from provisa.api.app_loaders import (
     _load_openapi_specs,
     _load_tracked_functions_and_webhooks,
     _process_kafka_sources,
+    _deploy_approval_hook,
     _setup_approval_hook,
+    hooked_tables,
 )
 from provisa.api.app_rebuild import (
     _finalize_rebuild_state,
+    lower_view_sql,
     _register_user_views_in_state,
 )
 from provisa.api.app_schema_build import (
@@ -172,6 +176,25 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+#: The deployment's own attributes that a kept read rests on (provisa/core/model_epochs.py).
+_DECIDES_A_PLAN = frozenset(
+    {
+        "admin_db",
+        "auth_config",
+        "auth_reconfig_generation",
+        "engine_session_hints",
+        "hot_manager",
+        "multitenancy",
+        "rate_limiter",
+        "schema_boot_id",
+        "schema_version",
+        "security_high",
+        "server_cfg",
+        "server_limits",
+    }
+)
+
+
 class AppState:
     """Shared application state populated at startup."""
 
@@ -203,9 +226,7 @@ class AppState:
     schema_version: int = (
         0  # bumped on every _rebuild_schemas; used by clients for cache invalidation
     )
-    schema_boot_id: str = (
-        ""  # random UUID set at startup; combined with schema_version for cache keys
-    )
+    _boot_id: str = ""  # random UUID set at startup; read through schema_boot_id
     # The DEPLOYMENT's default response TTL (cache.default_ttl in the config file). An org may
     # narrow it; the routed `response_cache_default_ttl` property below resolves the org's value
     # over this one. Assigned by _load_and_build, never read directly by the query path.
@@ -241,8 +262,6 @@ class AppState:
     # long-running Flight scans. Distinct from max_flight_streams (REQ-369, per-role fairness
     # among Flight callers only). Computed once at startup; see build_rate_limiter call site.
     flight_global_cap: int | None = None
-    approval_hook: Any | None = None  # REQ-247: ApprovalHook instance (None = disabled)
-    approval_hook_config: Any | None = None  # REQ-247: ApprovalHookConfig
     hot_manager: HotTableManager | None = None
     _hot_refresh_task: LongLived | None = None
     _replica_hot_task: LongLived | None = None  # REQ-826: the Hot promotion evaluation
@@ -297,6 +316,11 @@ class AppState:
     # changes made SINCE startup, not derived entities that were never in the file (REQ-164).
     config_boot_snapshot: str | None = None
     otel_snapshot_retention_hours: int | None = None  # Iceberg snapshot expiry hours
+
+    def __setattr__(self, name: str, value: object) -> None:  # object-ok: any attribute's value
+        object.__setattr__(self, name, value)
+        if name in _DECIDES_A_PLAN:  # REQ-2404; an org's own are its runtime's to say
+            model_epochs.moved()
 
     def __init__(self) -> None:
         # REQ-1266: per-request multi-org data plane. The routed maps below (source
@@ -698,12 +722,46 @@ class AppState:
         self._active_runtime().kafka_table_physical = value
 
     @property
-    def table_approval_hooks(self) -> dict[int, bool]:
+    def schema_boot_id(self) -> str:
+        """What the key of a kept decision names beside ``schema_version``: this process's start
+        and the governed model this work reads. A request a rebuild overtakes still reads the
+        model it began on (``governed_model.governed_on``), so what it keeps is kept as that
+        model's, never as the one's in force by then."""
+        return self.model_id(self._active_runtime())
+
+    @schema_boot_id.setter
+    def schema_boot_id(self, value: str) -> None:
+        self._boot_id = value
+
+    def model_id(self, runtime: OrgRuntime) -> str:
+        """``schema_boot_id`` of ``runtime``, the bound org's, already resolved."""
+        return f"{self._boot_id}.{runtime.model.serial}"
+
+    @property
+    def approval_hook(self) -> Any | None:
+        """REQ-247: the ApprovalHook of the bound org's model (None = disabled)."""
+        return self._active_runtime().approval_hook
+
+    @approval_hook.setter
+    def approval_hook(self, value: Any | None) -> None:
+        self._active_runtime().approval_hook = value
+
+    @property
+    def approval_hook_config(self) -> Any | None:
+        """REQ-247: the ApprovalHookConfig ``approval_hook`` was made from."""
+        return self._active_runtime().approval_hook_config
+
+    @approval_hook_config.setter
+    def approval_hook_config(self, value: Any | None) -> None:
+        self._active_runtime().approval_hook_config = value
+
+    @property
+    def table_approval_hooks(self) -> dict[str, bool]:
         """REQ-247: table id → its approval-hook flag."""
         return self._active_runtime().table_approval_hooks
 
     @table_approval_hooks.setter
-    def table_approval_hooks(self, value: dict[int, bool]) -> None:
+    def table_approval_hooks(self, value: dict[str, bool]) -> None:
         self._active_runtime().table_approval_hooks = value
 
     @property
@@ -1732,7 +1790,7 @@ async def _load_and_build(
     # provisioner reads it from the ready pod), so nothing below may ask for it before the wake.
     # On any deployment that does not provision engines — desktop, self-hosted, tests — there is
     # no wake and the engine is addressed as configured.
-    from provisa.federation.engine_wake import boot_shard, start_boot_wake
+    from provisa.federation.engine_wake import boot_shard, defer_to_engine, start_boot_wake
     from provisa.federation.k8s_provisioner import provisioning_available
 
     # REQ-1619: set where the boot has no coordinator address, and read by every boot step below
@@ -1983,7 +2041,8 @@ async def _load_and_build(
         state.config = config
         # REQ-147: the Kafka sources the store holds — their topics' windows and discriminators,
         # and the engine's Kafka catalogs.
-        _process_kafka_sources(raw_config, register_catalogs=apply)
+        # REQ-1619: with no coordinator yet, restore_shared_terminal issues the catalogs.
+        _process_kafka_sources(raw_config, register_catalogs=apply and not engine_deferred)
         _populate_source_catalog_names(config)
         # Every launch reissues the engine catalog of each source the store holds: an engine's
         # catalogs do not outlive it (REQ-1900). REQ-1619: with no coordinator they are reissued
@@ -2013,7 +2072,9 @@ async def _load_and_build(
 
     _kept_at_boot = await _kept_sources(state)  # REQ-2031: no pool, no credential
     # REQ-1921: a withdrawn source is attached by no engine and given no pool.
-    _kept_at_boot |= await _withdrawn_sources(state)
+    _withdrawn_at_boot = await _withdrawn_sources(state)
+    state._active_runtime().kept_unconnected = set(_kept_at_boot - _withdrawn_at_boot)
+    _kept_at_boot |= _withdrawn_at_boot
     await _build_source_pools_and_enums(
         config.model_copy(
             update={"sources": [s for s in config.sources if s.id not in _kept_at_boot]}
@@ -2128,11 +2189,21 @@ async def _load_and_build(
     # Initialize hot tables (Phase AD6)
     from provisa.cache.hot_tables import init_hot_tables
 
-    hot_mgr = await init_hot_tables(
-        raw_config, state.federation_engine, state.tables, state.api_endpoints, state.api_sources
-    )
-    if hot_mgr is not None:
-        state.hot_manager = hot_mgr
+    async def _load_hot_tables() -> None:
+        hot_mgr = await init_hot_tables(
+            raw_config,
+            state.federation_engine,
+            state.tables,
+            state.api_endpoints,
+            state.api_sources,
+        )
+        if hot_mgr is not None:
+            state.hot_manager = hot_mgr
+
+    # REQ-1619: a hot table is read through the engine, so a deferred boot loads them once it
+    # serves; until then every read of one goes to its source.
+    if not defer_to_engine("hot tables", _load_hot_tables):
+        await _load_hot_tables()
 
     _mark("hot_tables")
 
@@ -2877,25 +2948,27 @@ async def _build_org_runtime(
     # coordinator as holding catalogs that were issued to the one it replaced.
     from provisa.federation.engine_wake import generation as _engine_generation
 
-    # REQ-1448: every use of a shard's address is preceded by a wake, and this build has two —
-    # _seed_built_in_sources below resolves the engine endpoint to write it into the org's built-in
-    # source rows, and the catalog statements dial it. The address is recorded only between a wake
-    # and the next idle-to-zero, so an org built after the shared lane was released — the first
-    # sign-in of a session — resolves nothing unless the shard comes back first. Boot does exactly
-    # this for the default org (_load_and_build); nothing else covers an org built later. The wake
-    # precedes the generation sample below so the runtime is stamped with the coordinator that
-    # actually receives its catalogs. An org on its own coordinator (REQ-1412/1418) is not served
-    # by a shard this control plane operates, so there is nothing here to wake.
+    # REQ-1448: an org on a shard this control plane operates is built against a coordinator that is
+    # serving: _seed_built_in_sources below resolves the engine endpoint to write it into the org's
+    # built-in source rows, and the catalog statements dial it. REQ-1619: the build never waits for
+    # one. A cold shard is minutes of node provision, or never comes when the cluster has no
+    # capacity, and this build is behind a sign-in, every page of the org, and the start itself
+    # (the sandbox org's administrators are seated through it) -- none of which read the engine.
+    # With no shard serving the build is deferred as the boot's is (_load_and_build): the engine
+    # steps below are skipped, the generation is left unstamped, and the runtime is built again
+    # with its catalogs once the engine serves (engine_wake.finish_deferred_build), or by the first
+    # query, which waits for the wake. An org on its own coordinator (REQ-1412/1418) is not served
+    # by a shard this control plane operates, so there is nothing here to ask about.
     effective_shard = shard
+    engine_deferred = False
     if external_engine is None and engine_url is None:
         from provisa.federation.k8s_provisioner import provisioning_available
 
         if provisioning_available():
             from provisa.federation.engine_wake import (
                 boot_shard,
-                ensure_shard_awake,
-                isolated_wake_size,
-                restore_shared_terminal,
+                restore_replaced_terminal,
+                shard_serves,
             )
 
             if isolated_engine:
@@ -2906,35 +2979,33 @@ async def _build_org_runtime(
                 from provisa.federation.k8s_provisioner import isolated_shard
 
                 effective_shard = isolated_shard(org_id)
-                await ensure_shard_awake(
-                    effective_shard,
-                    lane="isolated",
-                    size=await isolated_wake_size(state, org_id),
-                )
+                engine_deferred = not await shard_serves(effective_shard)
             else:
-                await ensure_shard_awake(shard or boot_shard())
-            # REQ-1448: the wake brought a NEW coordinator up, and this build's own CREATE CATALOG
-            # statements go out over the SHARED terminal — which is still connected to the pod that
-            # was released while the lane sat idle. ensure_engine_awake restores it, but that runs
-            # at _execute_plan, after this build; without the restore here the build itself dials
-            # the released pod IP and every source registration times out before any query is ever
-            # dispatched. The terminal belongs to the control plane's own shard, so that is the
-            # generation to compare. The default org owns the terminal and is stamped by boot, so
+                # The shared terminal, which this build's statements go out over, is the control
+                # plane's own shard's.
+                engine_deferred = not (
+                    await shard_serves(shard or boot_shard()) and await shard_serves(boot_shard())
+                )
+            # REQ-1448: a shard that went and came back is a NEW coordinator, and this build's own
+            # CREATE CATALOG statements go out over the SHARED terminal — which is still connected
+            # to the pod that was released while the lane sat idle. ensure_engine_awake restores it,
+            # but that runs at _execute_plan, after this build; without the restore here the build
+            # itself dials the released pod IP and every source registration times out before any
+            # query is ever dispatched. The default org owns the terminal and is stamped by boot, so
             # it is not restored from inside its own rebuild.
-            boot = boot_shard()
-            default_rt = state.org_registry.get(state.org_id)
             if (
                 # REQ-1510: an isolated org issues its catalogs over its OWN terminal, so the shared
                 # one is neither used by this build nor restored by it.
                 not isolated_engine
+                and not engine_deferred
                 and org_id != state.org_id
-                and default_rt is not None
-                and default_rt.engine_generation != _engine_generation(boot)
+                and state.org_registry.get(state.org_id) is not None
             ):
-                await restore_shared_terminal(state, boot, _engine_generation(boot))
+                await restore_replaced_terminal(state)
 
     rt.shard = effective_shard
-    rt.engine_generation = _engine_generation(effective_shard)
+    if not engine_deferred:
+        rt.engine_generation = _engine_generation(effective_shard)
     # REQ-1048: recorded before anything below can materialize, since materialize_store() reads it
     # off the bound runtime to decide whose disk the org's bytes land on.
     rt.storage_url = storage_url
@@ -3025,7 +3096,8 @@ async def _build_org_runtime(
                 # REQ-1048: the org's own store, whoever the engine's first user is.
                 rt.federation_engine.engine.pin_materialize_store(storage_url)
             rt.federation_engine.engine.temp_org = org_id
-            rt.federation_engine.bind_terminal()
+            if not engine_deferred:
+                rt.federation_engine.bind_terminal()
         from provisa.federation.k8s_provisioner import provisioning_available as _provisions
 
         if not _provisions():
@@ -3079,6 +3151,7 @@ async def _build_org_runtime(
             env=env,
             cloned=model_cloned,
             provisioned=provisioned,
+            engine_addressable=not engine_deferred,
         )
         clock.mark("its built-in sources")
         state.source_dsns["provisa-admin"] = colocation_key(
@@ -3174,19 +3247,24 @@ async def _build_org_runtime(
                 # REQ-2031: a source all of whose tables never expire and have landed is never
                 # contacted: no engine catalog, no pool, no credential.
                 # REQ-1921: nor a withdrawn source: no engine attaches it, it has no pool.
-                uncontacted = unbound | await kept_sources(state) | await _withdrawn_sources(state)
-                async with bound_to_request_org():
-                    failed_catalogs = await attach_store_sources(
-                        org_config.model_copy(
-                            update={
-                                "sources": [
-                                    s for s in org_config.sources if s.id not in uncontacted
-                                ]
-                            }
-                        ),
-                        state.federation_engine,
-                        catalog_names=rt.source_catalogs,
-                    )
+                kept = await kept_sources(state)
+                unserved = unbound | await _withdrawn_sources(state)
+                rt.kept_unconnected = set(kept - unserved)
+                uncontacted = unserved | kept
+                failed_catalogs = []
+                if not engine_deferred:
+                    async with bound_to_request_org():
+                        failed_catalogs = await attach_store_sources(
+                            org_config.model_copy(
+                                update={
+                                    "sources": [
+                                        s for s in org_config.sources if s.id not in uncontacted
+                                    ]
+                                }
+                            ),
+                            state.federation_engine,
+                            catalog_names=rt.source_catalogs,
+                        )
                 # REQ-1448: this build IS the repair a wake performs — a source whose catalog did not
                 # come back leaves the org dispatching at a coordinator that has never heard of it, and
                 # the next query answers a raw CATALOG_NOT_FOUND naming the source rather than the wake.
@@ -3315,6 +3393,10 @@ async def _build_org_runtime(
         reset_current_org(token)
     clock.mark("its wiring")
     state.org_registry.end_build(build, built=True)
+    if engine_deferred:
+        from provisa.federation.engine_wake import finish_deferred_build
+
+        finish_deferred_build(state, org_id, env)
     return rt
 
 
@@ -3325,8 +3407,16 @@ async def _build_org_runtime(
 # write behind it.
 _rebuild_locks: dict[str, CrossLoopLock] = {}
 _rebuild_locks_guard = threading.Lock()
-# The process's schema generation is bumped by rebuilds of different runtimes on different threads.
+# The process's schema generation is bumped by a JSON form setting's change (json_forms) and by rebuilds of different runtimes on different threads.
 _schema_version_guard = threading.Lock()
+
+
+def next_schema_version() -> None:
+    """Move the schema version: no plan kept before this call is used after it."""
+    with _schema_version_guard:
+        state.schema_version += 1
+
+
 _SLOW_REBUILD_S = 2.0
 
 
@@ -3436,8 +3526,11 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     # Install through app_loaders so the build stays the single writer of surfaces (REQ-213).
     from provisa.api.app_loaders import _install_cloned_surfaces
 
-    _install_cloned_surfaces(_rt, prod_rt.surfaces)
-    _rt.role_build_inputs = prod_rt.role_build_inputs
+    # One model of PROD's, taken once: what governs a request there is replaced whole by each of
+    # its builds, and read part by part across one the env would hold parts of two.
+    model = prod_rt.model
+    _install_cloned_surfaces(_rt, model.surfaces)
+    _rt.role_build_inputs = model.role_build_inputs
     # R508e (4fbab161ec): copy catalog/type/dialect maps so the federation layer can resolve
     # the catalogs PROD's compiled surfaces name (e.g. 'sales_pg') and '__derived__' has an
     # entry.  Without these the native backend raised "unknown catalog" (400) or
@@ -3446,57 +3539,57 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.source_catalogs = dict(prod_rt.source_catalogs)
     _rt.source_types = dict(prod_rt.source_types)
     _rt.source_dialects = dict(prod_rt.source_dialects)
-    _rt.tables = prod_rt.tables
-    _rt.relationships = prod_rt.relationships
-    _rt.roles = prod_rt.roles
-    _rt.role_chains = prod_rt.role_chains
+    _rt.tables = model.tables
+    _rt.relationships = model.relationships
+    _rt.roles = model.roles
+    _rt.role_chains = model.role_chains
     _rt.withdrawn_table_ids = prod_rt.withdrawn_table_ids
-    _rt.view_context = prod_rt.view_context
-    _rt.view_path_map = prod_rt.view_path_map
-    _rt.names_table = prod_rt.names_table
-    _rt.checked_targets = prod_rt.checked_targets
-    # view_sql_map is already physical SQL (compiled by _finalize_rebuild_state in PROD's build).
-    # Do NOT call _finalize_rebuild_state again — it would corrupt already-compiled physical SQL.
-    _rt.view_sql_map = prod_rt.view_sql_map
+    _rt.view_context = model.view_context
+    _rt.view_path_map = model.view_path_map
+    _rt.names_table = model.names_table
+    _rt.checked_targets = model.checked_targets
+    # view_sql_map is already physical SQL (lowered by lower_view_sql in PROD's build). Do NOT
+    # lower it again — that would corrupt already-compiled physical SQL.
+    _rt.view_sql_map = model.view_sql_map
     _rt.mv_registry = prod_rt.mv_registry
-    _rt.bitemporal_view_reads = prod_rt.bitemporal_view_reads
-    _rt.stored_view_reads = prod_rt.stored_view_reads
-    _rt.owned_view_reads = prod_rt.owned_view_reads  # REQ-2282
-    _rt.class_tables = prod_rt.class_tables
-    _rt.refused_classes = prod_rt.refused_classes
-    _rt.class_bodies = prod_rt.class_bodies
+    _rt.bitemporal_view_reads = model.bitemporal_view_reads
+    _rt.stored_view_reads = model.stored_view_reads
+    _rt.owned_view_reads = model.owned_view_reads  # REQ-2282
+    _rt.class_tables = model.class_tables
+    _rt.refused_classes = model.refused_classes
+    _rt.class_bodies = model.class_bodies
     _rt.table_cache = prod_rt.table_cache
     _rt.pg_notify_tables = prod_rt.pg_notify_tables
     _rt.table_watermarks = prod_rt.table_watermarks
-    _rt.user_attributes = prod_rt.user_attributes
+    _rt.user_attributes = model.user_attributes
     # masking_rules: for a plain clone (data_mode is not test_fake) PROD's rules are correct —
     # the clone has the same model, same masks, and no fake generators are needed.
     # REQ-2053 / REQ-1494: for a test_fake env PROD built with faking=False (data_mode=None),
-    # so prod_rt.masking_rules contains NO fake generators.  Copying them causes the env to
+    # so model.masking_rules contains NO fake generators.  Copying them causes the env to
     # return production rows.  Reload from this env's model DB with faking=True so every
     # column's declared fake() rule is activated.  measure_model populates the measured values
     # fake generators that need them (categories(), bool(), after/before with no distance) rely
     # on; called here because _rebuild_schemas_impl (which normally calls it) is bypassed for
     # cloned envs.
-    _rt.masking_rules = prod_rt.masking_rules
-    _rt.masked_columns = prod_rt.masked_columns
-    _rt.ruled_columns = prod_rt.ruled_columns  # REQ-2278
-    _rt.entity_link_inputs = prod_rt.entity_link_inputs  # REQ-2281
+    _rt.masking_rules = model.masking_rules
+    _rt.masked_columns = model.masked_columns
+    _rt.ruled_columns = model.ruled_columns  # REQ-2278
+    _rt.entity_link_inputs = model.entity_link_inputs  # REQ-2281
     if _rt.data_mode == TEST_FAKE:
         async with state.model_db.acquire() as conn:
             await _load_masking_rules(
                 conn,
                 prod_rt.schema_build_cache.get("column_types", {}),
-                list(prod_rt.roles.values()),
-                prod_rt.role_chains,
+                list(model.roles.values()),
+                model.role_chains,
             )
         from provisa.fakes.measured import measure_model as _measure_model
 
         await _measure_model(state)
-    _rt.tracked_functions = prod_rt.tracked_functions
-    _rt.tracked_webhooks = prod_rt.tracked_webhooks
-    _rt.column_transforms = prod_rt.column_transforms
-    _rt.undefined_commands = prod_rt.undefined_commands
+    _rt.tracked_functions = model.tracked_functions
+    _rt.tracked_webhooks = model.tracked_webhooks
+    _rt.column_transforms = model.column_transforms
+    _rt.undefined_commands = model.undefined_commands
     # REQ-1942, REQ-2006: rebuild replica_routes for this env rather than copying PROD's.
     # PROD's routes floor a replicate=0 source (e.g. demo's zoo-db with replicate: 0, always
     # replicate) to mat_store; the cloned env's store is the synthetic dataset, not the
@@ -3505,12 +3598,14 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     from provisa.federation.replica_routing import replica_routes as _build_replica_routes
 
     _rt.replica_routes = await _build_replica_routes(state)
-    _rt.metrics = prod_rt.metrics
+    _rt.metrics = model.metrics
     _rt.schema_build_cache = prod_rt.schema_build_cache
     _rt.api_sources = prod_rt.api_sources
     _rt.api_endpoints = prod_rt.api_endpoints
-    _rt.table_approval_hooks = prod_rt.table_approval_hooks
-    _rt.source_approval_hooks = prod_rt.source_approval_hooks
+    _rt.approval_hook = model.approval_hook
+    _rt.approval_hook_config = model.approval_hook_config
+    _rt.table_approval_hooks = model.table_approval_hooks
+    _rt.source_approval_hooks = model.source_approval_hooks
     _rt.pg_enum_types = prod_rt.pg_enum_types
     _rt.pg_source_enums = prod_rt.pg_source_enums
     _rt.pg_enums_by_source = prod_rt.pg_enums_by_source
@@ -3544,8 +3639,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.build_stamp = _stamps[_config_stamp.BUILD]
 
     # --- Schema versioning ---
-    with _schema_version_guard:
-        state.schema_version += 1
+    next_schema_version()
 
     # --- DB writes ---
     # persist_field_numbers and write_lineage_edges are written per-env; names_table (PROD-only,
@@ -3629,7 +3723,13 @@ async def _rebuild_schemas(
             # landed tables' reconcile and the routes it publishes alike.
             from provisa.federation.replica_routing import one_model_read
 
-            with model_row_rules.unnarrowed(), one_model_read(), rebuild_trace.building(record):
+            with (
+                model_row_rules.unnarrowed(),
+                one_model_read(),
+                rebuild_trace.building(record),
+                # What a request is governed by is built aside and put in force whole.
+                state._active_runtime().building(),
+            ):
                 await _rebuild_schemas_impl(raw_config, announce=announce, converge=converge)
     finally:
         # One line per build, with its phases, cause, stamps and counts; a slow one at WARNING,
@@ -3745,6 +3845,7 @@ async def _rebuild_schemas_impl(
         },
         read={kind: _stamps[kind] for kind in (_config_stamp.MODEL, _config_stamp.BUILD)},
     )
+    _stamped_runtime.read_at = _stamps[_config_stamp.BUILD]
 
     _build.phase(rebuild_trace.STORE_CONFIG)
     # REQ-1919: the process's configuration follows the default org's model store — the file's
@@ -3757,7 +3858,14 @@ async def _rebuild_schemas_impl(
         from provisa.core.secrets_store import bound_to_request_org
 
         async with state.model_db.acquire() as _cfg_conn, bound_to_request_org():
-            state.config = await store_config(state.raw_config, cast("Connection", _cfg_conn))
+            # A reload of the settings may set newer ones while this waits on the store: what was
+            # read for the older ones is dropped, and the store read again for those.
+            while True:
+                _settings = state.raw_config
+                _config = await store_config(_settings, cast("Connection", _cfg_conn))
+                if state.raw_config is _settings:
+                    state.config = _config
+                    break
 
     _build.phase(rebuild_trace.REMOTE_SOURCES)
     kafka_physical = getattr(state, "kafka_table_physical", {})
@@ -3822,6 +3930,9 @@ async def _rebuild_schemas_impl(
         # steward's preview (admin/table_read.py).
         withdrawn_tables = await _fetch_tables(_pg, withdrawn=True)
         withdrawn_relationships = await _fetch_relationships(_pg, withdrawn=True)
+        # REQ-204, REQ-247: read from this build's own rows, before the tables it generates join
+        # them. A withdrawn table's too: its steward's preview reads it (REQ-1921).
+        _hooked_tables = hooked_tables([*tables, *withdrawn_tables])
         _assert_domain_table_unique(tables)
         relationships = await _fetch_relationships(_pg)
 
@@ -3997,15 +4108,10 @@ async def _rebuild_schemas_impl(
                     k: expand_scope(v) if isinstance(v, str) and "${scope:" in v else v
                     for k, v in _src_dict.items()
                 }
-        if _env != PROD:
-            from provisa.core.env_classes import BINDING_COLUMN, OWN
-
-            state.source_binding_env = {
-                sid: _env for sid, row in sources.items() if row[BINDING_COLUMN] == OWN
-            }
         # Publish the full DB source map so NativeEngineBackend._attach_registered can attach
-        # dynamically registered sources that are not in state.config (YAML-loaded only).
-        state.runtime_sources = _connection_rows
+        # dynamically registered sources that are not in state.config (YAML-loaded only). From here
+        # to the swap, a source whose connection these rows change is refused to every request.
+        _stamped_runtime.take_source_rows(_connection_rows)
         # REQ-1914: this worker's per-source state follows the rows — a source another worker
         # registered, changed or deleted gets its pool, dialect and catalog name here.
         from provisa.api.model_reload import reconcile_sources
@@ -4106,9 +4212,9 @@ async def _rebuild_schemas_impl(
         # source landed via TrinoPgBackedConnector) would otherwise have no relation for
         # introspect_tables to read, and _build_visible_tables silently drops every table it can't
         # find column metadata for. DDL only, best-effort like the other two call sites.
-        # REQ-1912: which tables are read from their replica, and where — published before the
-        # reconcile and before any statement is lowered against this registry; the replicas its
-        # config declares the rows of land first (REQ-2089).
+        # REQ-1912: which tables are read from their replica, and where — a part of the model
+        # being built, read before the reconcile and before any statement is lowered against this
+        # registry; the replicas its config declares the rows of land first (REQ-2089).
         from provisa.api.model_reload import publish_routes_over_declared_rows
 
         await publish_routes_over_declared_rows(_stamped_runtime)
@@ -4174,6 +4280,7 @@ async def _rebuild_schemas_impl(
         # without a read (provisa.auth.attributes).
         from provisa.core.repositories import user_attribute as _attr_repo
 
+        _stamped_runtime.reads_saved_parts()
         state.user_attributes = await _attr_repo.org_by_user(conn)
         # REQ-2219: what Provisa holds of its members' entitlements, and the products, glossary
         # terms and judgment bases a list can name, so a request's mask reads nothing.
@@ -4347,9 +4454,6 @@ async def _rebuild_schemas_impl(
     # REQ-2125: the checker targets a request reads (a grant, a product's promised checks) are
     # this build's, published with its names table; the stored copy is the after-answer pass's.
     state.checked_targets = _checked
-    # REQ-247: the ABAC approval hook and its scopes, from this build's config and contexts. Built
-    # here, not at app creation, where the config is not loaded yet (issue #344).
-    _setup_approval_hook(state)
 
     _build.phase(rebuild_trace.FIELD_NUMBERS)
     # REQ-1903: stored before the answer, so a wire field's number is the same after a restart.
@@ -4357,6 +4461,44 @@ async def _rebuild_schemas_impl(
         await persist_field_numbers(conn, _field_numbers)
 
     _build.phase(rebuild_trace.PUBLISH)
+    # REQ-263, REQ-264, REQ-265: publish filtered table+column dicts for raw-SQL governance
+    # (pgwire / Flight SQL / airport). build_governance_context reads state.tables to derive
+    # visible_columns and all_columns; without this assignment the list is always empty and
+    # column visibility + masking are silently skipped on every raw-SQL transport.
+    state.tables = tables
+    # REQ-1132: publish the resolved relationship registry alongside tables so the raw-SQL
+    # governance path can compute 1-hop meta row scoping.
+    state.relationships = relationships
+    # REQ-1317: publish the DB-backed metric registry alongside tables so the raw-SQL
+    # path can expand `metrics.<name>` queries into governed aggregates (loaded above,
+    # same registry the admin surfaces read — runtime-registered metrics included).
+    state.metrics = {m.name: m for m in _metric_models}
+    # REQ-247: the ABAC approval hook and its scopes, from the loaded config and this build's rows. Built
+    # here, not at app creation, where the config is not loaded yet (issue #344), and with the
+    # model they approve the reads of. The hook is every org's: from reading the config to the hook
+    # being in force on all of them no other build puts one in force, so none is of an older config.
+    from provisa.core import request_deadline
+    from provisa.core.limits import longest_request_timeout
+    from provisa.security.meta_role import publish_with_meta_roles
+
+    lower_view_sql(state)
+    # Read before the lock is taken: just after a settings change it is a read of the store.
+    _longest_request_s = longest_request_timeout()
+    _shield = request_deadline.shielded()
+    with state.org_registry.approval_hook_lock:
+        _setup_approval_hook(state, _hooked_tables, sources)
+        # REQ-1905: a request may be what builds (a configuration upload). Its deadline does not
+        # land between its model being in force and that model's hook being on every org.
+        with _shield.lock:
+            _shield.settle()
+            # REQ-1914: every part a request is governed by -- roles, surfaces, masks, tables, the
+            # registries above -- is in force from here, in one assignment: until it, each request
+            # was governed by the model before, whole.
+            publish_with_meta_roles(
+                state, _stamped_runtime, {r["id"] for r in roles}, _longest_request_s
+            )
+            _deploy_approval_hook(state)
+
     # REQ-2176: a graph session whose principal's rights this build changed (a grant of one of
     # its roles) is ended.
     from datetime import UTC as _UTC, datetime as _datetime
@@ -4365,22 +4507,10 @@ async def _rebuild_schemas_impl(
 
     await _sweep_graph_sessions(state, _datetime.now(_UTC))
 
-    # REQ-263, REQ-264, REQ-265: publish filtered table+column dicts for raw-SQL governance
-    # (pgwire / Flight SQL / airport). build_governance_context reads state.tables to derive
-    # visible_columns and all_columns; without this assignment the list is always empty and
-    # column visibility + masking are silently skipped on every raw-SQL transport.
-    state.tables = tables
     # REQ-2100: the identity a built code host accepts, where the engine attaching it reads it.
     from provisa.codesource.attach import prepare as _prepare_code_hosts
 
     await _prepare_code_hosts(state)
-    # REQ-1132: publish the resolved relationship registry alongside tables so the raw-SQL
-    # governance path can compute 1-hop meta row scoping.
-    state.relationships = relationships
-    # REQ-1317: publish the DB-backed metric registry alongside tables so the raw-SQL
-    # path can expand `metrics.<name>` queries into governed aggregates (loaded above,
-    # same registry the admin surfaces read — runtime-registered metrics included).
-    state.metrics = {m.name: m for m in _metric_models}
 
     # REQ-1921: no reader is answered from a table or view that has been withdrawn since the last
     # build: its cached responses go. Entries are kept by place, not by table, so the place is
@@ -4406,8 +4536,7 @@ async def _rebuild_schemas_impl(
         ),
         "metrics": _metric_dicts,  # REQ-1319
     }
-    with _schema_version_guard:
-        state.schema_version += 1
+    next_schema_version()
     _stamped_runtime.model_stamp = _stamps[_config_stamp.MODEL]  # REQ-1914
     _stamped_runtime.build_stamp = _stamps[_config_stamp.BUILD]
     # REQ-194: the names the prod build's clash policy derived are frozen as aliases before the
@@ -5043,6 +5172,10 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     # are cancelled through the driver) before the server's own shutdown waits for them.
     from provisa.core.request_deadline import expire_on_stop_signals
 
+    # REQ-2404: reads may be kept for the compiled HTTP GraphQL adapter once the model is served.
+    from provisa.api import http_graphql
+
+    await http_graphql.start(state)
     with expire_on_stop_signals():
         yield
 
@@ -5051,6 +5184,7 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     if state._http_listener is not None:
         await state._http_listener.stop()
         state._http_listener = None
+    await http_graphql.stop()  # REQ-2404: before the pools its reads use are closed
 
     if _launch is not None and state.admin_db is not None:
         from provisa.core.boot_lock import unregister_worker
@@ -5301,7 +5435,7 @@ async def _stop_long_lived(handle: Any, timeout: float = 10.0) -> None:
 
 def create_app() -> FastAPI:
     """Create the FastAPI application."""
-    from fastapi.middleware.cors import CORSMiddleware
+    from provisa.api.middleware.cors import POLICY, CORSMiddleware
     from provisa.api.json_response import AppJSONResponse
     from provisa.api.admin.graphql_router import AdminGraphQLRouter
 
@@ -5986,6 +6120,7 @@ def create_app() -> FastAPI:
         from sqlalchemy import select
 
         from provisa.api.errors import ApiError
+        from provisa.api.sandbox_org import demo_opened_by
         from provisa.core.schema_admin import org_invites, orgs
         import datetime
         from datetime import timezone
@@ -6030,6 +6165,8 @@ def create_app() -> FastAPI:
             "org_name": row["org_name"],
             "role_id": row["role_id"],
             "valid": True,
+            # REQ-2006: the demo whose sandbox it opens with no account; null, an account redeems it.
+            "demo": demo_opened_by(row["token"]),
         }
 
     # Conditionally add auth middleware and routes
@@ -6183,10 +6320,12 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(settings_catalog_router)
+    from provisa.api.demo_sandbox_router import address_router as sandbox_address_router
     from provisa.api.demo_sandbox_router import named_router as named_sandbox_router
     from provisa.api.demo_sandbox_router import router as demo_sandbox_router  # REQ-2006
 
     app.include_router(demo_sandbox_router)
+    app.include_router(sandbox_address_router)
     app.include_router(named_sandbox_router)
     # REQ-2006 (amended 2026-11-30): a sandbox's open finished in its own process.
     from provisa.api.sandbox_process import router as sandbox_process_router
@@ -6249,6 +6388,11 @@ def create_app() -> FastAPI:
     from provisa.api.admin.glossary_router import router as glossary_router  # REQ-1387
 
     app.include_router(glossary_router)
+    from provisa.api.admin.term_edge_sets_router import (  # REQ-2281
+        router as term_edge_sets_router,
+    )
+
+    app.include_router(term_edge_sets_router)
     from provisa.api.admin.entities_router import router as entities_router  # REQ-2281
 
     app.include_router(entities_router)
@@ -6597,15 +6741,9 @@ def create_app() -> FastAPI:
     # cross-origin, with its bearer. Outermost, so a browser's preflight (which carries no token) is
     # answered before auth asks for one, and every answer -- a gate's refusal, auth's 401 -- carries
     # the headers the UI needs to read it.
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    app.add_middleware(CORSMiddleware, **POLICY)
 
-    # REQ-2404: for tests and the benchmark until the compiled HTTP GraphQL adapter lands.
+    # REQ-2404: the compiled listener takes the public socket, and answers the reads kept for it.
     from provisa.api.http_listener import serve_behind_compiled_listener
 
     serve_behind_compiled_listener(app)

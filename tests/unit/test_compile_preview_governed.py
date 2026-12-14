@@ -103,7 +103,9 @@ async def _shown(monkeypatch) -> str:
 
     ctx, state = _state()
     monkeypatch.setattr(app_mod, "state", state, raising=False)
-    shown, _mv = await _apply_pipeline_transforms(_compiled(), ctx, "analyst", [], state)
+    shown, _mv = await _apply_pipeline_transforms(
+        _compiled(), state.surfaces["analyst"], "analyst", [], state
+    )
     return shown.sql
 
 
@@ -124,7 +126,9 @@ async def test_the_preview_carries_the_governed_tree_beside_its_text(monkeypatch
 
     ctx, state = _state()
     monkeypatch.setattr(app_mod, "state", state, raising=False)
-    shown, _mv = await _apply_pipeline_transforms(_compiled(), ctx, "analyst", [], state)
+    shown, _mv = await _apply_pipeline_transforms(
+        _compiled(), state.surfaces["analyst"], "analyst", [], state
+    )
     tree = shown.statement_tree
     assert tree is not None
     assert tree.sql(dialect="postgres") == shown.sql

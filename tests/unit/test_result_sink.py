@@ -131,11 +131,11 @@ def test_snowflake_unloads_through_its_storage_integration_never_with_credential
     statement = _bound("snowflake", lambda t: result_sink.snowflake_copy(t, TARGET, config), [7])
     assert statement.text == (
         "COPY INTO 's3://provisa-results/results/default/abc123/' FROM "
-        """(SELECT "id" FROM "t" WHERE "id" > $1 AND "tag" = '$1') """
+        """(SELECT "id" FROM "t" WHERE "id" > %(p1)s AND "tag" = '$1') """
         'STORAGE_INTEGRATION = "provisa""results" '
         "FILE_FORMAT = (TYPE = PARQUET) HEADER = TRUE"
     )
-    assert statement.parameters == [7]
+    assert statement.parameters == {"p1": 7}
     assert "SK" not in statement.text and "CREDENTIALS" not in statement.text
 
 
@@ -149,7 +149,7 @@ def test_databricks_overwrites_the_results_directory_and_counts_what_it_wrote():
     statement = _bound("databricks", lambda t: result_sink.databricks_insert(t, TARGET), [7])
     assert statement.text == (
         "INSERT OVERWRITE DIRECTORY 's3://provisa-results/results/default/abc123/' USING PARQUET "
-        "SELECT id FROM t WHERE id > ${1} AND tag = '$1'"
+        "SELECT id FROM t WHERE id > ? AND tag = '$1'"
     )
     assert statement.parameters == [7]
     assert result_sink.databricks_count(TARGET) == (
@@ -295,10 +295,10 @@ def test_snowflakes_ctas_redirect_runs_its_unload_with_the_querys_values(redirec
     ((sql, params),) = runtime.ran
     assert sql == (
         "COPY INTO 's3://provisa-results/results/default/abc123/' FROM "
-        """(SELECT "id" FROM "t" WHERE "id" > $1 AND "tag" = '$1') """
+        """(SELECT "id" FROM "t" WHERE "id" > %(p1)s AND "tag" = '$1') """
         'STORAGE_INTEGRATION = "provisa_results" FILE_FORMAT = (TYPE = PARQUET) HEADER = TRUE'
     )
-    assert params == [7]
+    assert params == {"p1": 7}
     assert out == {"s3_prefix": TARGET.s3_prefix, "row_count": 3}
 
 
@@ -308,7 +308,7 @@ def test_databricks_ctas_redirect_runs_its_insert_with_the_querys_values(redirec
     (insert, count) = runtime.ran
     assert insert == (
         "INSERT OVERWRITE DIRECTORY 's3://provisa-results/results/default/abc123/' USING PARQUET "
-        "SELECT id FROM t WHERE id > ${1} AND tag = '$1'",
+        "SELECT id FROM t WHERE id > ? AND tag = '$1'",
         [7],
     )
     assert count == (result_sink.databricks_count(TARGET), None)

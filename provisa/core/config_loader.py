@@ -53,6 +53,7 @@ from provisa.core.nested_columns import settle_declared_columns
 from provisa.core.secrets import resolve_secrets
 from provisa.core import source_type_descriptor as std
 from provisa.security.rights import SYSTEM_ROLE_IDS
+from provisa.core.repositories.key_size import KeyColumnUnsized
 from provisa.core.repositories import (
     source as source_repo,
     domain as domain_repo,
@@ -1487,7 +1488,8 @@ async def _upsert_relationships(
     remote source's registration brings later in the same boot -- is left for that registration's
     retry (:func:`register_waiting_relationships`); the caller that passes it retries. One on a
     column such a table, registered by an earlier boot, came without is left out and its source
-    named in the log (REQ-2400). Every other failure fails the load, naming the relationship."""
+    named in the log (REQ-2400), as is one keyed on a numeric column that such a table declares no
+    size for (REQ-826). Every other failure fails the load, naming the relationship."""
     declared = declared_table_names(config)
     for rel in config.relationships:
         try:
@@ -1496,6 +1498,11 @@ async def _upsert_relationships(
             if not defer_unregistered or absent.table_name in declared:
                 raise
             log.error("source %r: %s", absent.source_id, absent)
+            continue
+        except KeyColumnUnsized as unsized:  # REQ-826: left out on the same terms
+            if not defer_unregistered or unsized.table_name in declared:
+                raise
+            log.error("source %r: relationship %r: %s", unsized.source_id, rel.id, unsized)
             continue
         if waiting is not None and not defer_unregistered:
             raise ValueError(
@@ -1524,8 +1531,8 @@ async def upsert_declared_relationship(
         if exc.table_name not in declared:
             return exc.table_name
         raise ValueError(f"relationship {rel.id!r}: {exc}") from exc
-    except rel_repo.ColumnNotRegistered:
-        raise  # names the relationship itself
+    except (rel_repo.ColumnNotRegistered, KeyColumnUnsized):
+        raise  # each names the table and the column itself, and has its own code
     except ValueError as exc:
         raise ValueError(f"relationship {rel.id!r}: {exc}") from exc
     return None
@@ -1549,6 +1556,9 @@ async def register_waiting_relationships(
             table_name = await upsert_declared_relationship(conn, rel, declared)
         except rel_repo.ColumnNotRegistered as absent:
             log.error("source %r: %s", absent.source_id, absent)
+            continue
+        except KeyColumnUnsized as unsized:  # REQ-826
+            log.error("source %r: relationship %r: %s", unsized.source_id, rel.id, unsized)
             continue
         if table_name is not None:
             waiting.append((rel.id, table_name))

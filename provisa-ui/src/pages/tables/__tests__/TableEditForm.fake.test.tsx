@@ -300,9 +300,8 @@ describe("TableEditForm — a column's test data (REQ-1494)", () => {
     expect(faked).toMatchObject({ fake: "email()", fakeStable: true, syntheticRule: "bool(.5)" });
     const [plain] = buildTableUpdateInput(makeTable({ columns: [{ ...EMAIL, fake: "  " }] }))
       .columns as Record<string, unknown>[];
-    expect(plain.fake).toBeUndefined();
-    expect(plain.fakeStable).toBeUndefined();
-    expect(plain.syntheticRule).toBeUndefined();
+    // Sent, so the save clears a stored one: left out, the save would keep it (REQ-1320).
+    expect(plain).toMatchObject({ fake: null, fakeStable: false, syntheticRule: null });
   });
 
   it("fills from profile only the columns that declare nothing, and names unmatched pii", async () => {

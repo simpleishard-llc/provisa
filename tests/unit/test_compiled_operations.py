@@ -33,7 +33,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 OPS = REPO / "rust" / "ops"
 STUBS = REPO / "provisa" / "_encoders"
-OPERATIONS = ("token", "plans", "bind", "pgexec", "audit", "listener")
+OPERATIONS = ("token", "plans", "bind", "pgexec", "audit", "redis", "http_graphql", "listener")
 
 
 def _toml(path: Path) -> dict:
@@ -67,7 +67,17 @@ def test_an_operation_cannot_take_the_gil_outside_its_python_module(name):
     """The crate's core builds without pyo3: only src/python.rs, behind the feature, names it."""
     cargo = _toml(OPS / name / "Cargo.toml")
     assert cargo["dependencies"]["pyo3"]["optional"] is True
-    assert cargo["features"] == {"python": ["dep:pyo3"]}
+    # An operation whose classes take another's (a session) has that one's classes with it.
+    used = [dep for dep in cargo["dependencies"] if dep.startswith("ops_")]
+    optional = {"dep:pyo3", *(f"{dep}/python" for dep in used)}
+    # The encoders link Python whoever uses them: only this feature brings them.
+    encoder = cargo["dependencies"].get("json_encoder")
+    if encoder is not None:
+        assert encoder["optional"] is True
+        optional.add("dep:json_encoder")
+    assert set(cargo["features"]) == {"python"}
+    assert "dep:pyo3" in cargo["features"]["python"]
+    assert set(cargo["features"]["python"]) <= optional
     for path in (OPS / name / "src").rglob("*.rs"):
         if path.name != "python.rs":
             assert "pyo3" not in path.read_text(), path
@@ -211,7 +221,7 @@ def test_bind_names_every_style_the_transpiler_has_as_it_describes_it():
 
     styles = [v for v in vars(bind_style).values() if isinstance(v, bind_style.BindStyle)]
     styles += [bind_style.clickhouse_typed(str), bind_style.trino_execute_immediate(str)]
-    assert len({s.name for s in styles}) == 15
+    assert sorted(s.name for s in styles) == sorted(bind.Style.names())
     for style in styles:
         compiled = bind.Style(style.name)
         assert compiled.name == style.name
@@ -219,6 +229,17 @@ def test_bind_names_every_style_the_transpiler_has_as_it_describes_it():
         assert compiled.writes_values is style.writes_values, style.name
     with pytest.raises(ValueError, match="not a bind style"):
         bind.Style("ansi")
+
+
+def test_the_databricks_style_binds_each_value_in_the_texts_order():
+    """REQ-913: the connector takes a value per ``?``. A statement written without that order
+    would send the values by number, and is not made."""
+    from provisa._encoders import bind
+
+    written = bind.Written(["a = ? AND b > ? AND e = ?"], [], "databricks", 2, order=[1, 0, 1])
+    assert written.bind((7, "x")) == ("a = ? AND b > ? AND e = ?", ("x", 7, "x"))
+    with pytest.raises(ValueError, match="positional style has an order"):
+        bind.Written(["a = ?"], [], "databricks", 1)
 
 
 def test_epochs_differ_when_any_version_does():
@@ -252,9 +273,9 @@ def test_the_audit_queue_takes_the_writers_bounds():
 def test_a_connections_facts():
     from provisa._encoders import pgexec
 
-    facts = pgexec.Facts("pg", raw_readable=True, prepares=False)
-    assert facts == pgexec.Facts("pg", raw_readable=True, prepares=False)
-    assert facts != pgexec.Facts("pg", raw_readable=True, prepares=True)
+    facts = pgexec.Facts("pg", raw_readable=True, zone=None, prepares=False)
+    assert facts == pgexec.Facts("pg", raw_readable=True, zone=None, prepares=False)
+    assert facts != pgexec.Facts("pg", raw_readable=True, zone=None, prepares=True)
 
 
 # ── the crates' own tests ─────────────────────────────────────────────────────

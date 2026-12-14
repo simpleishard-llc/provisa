@@ -34,9 +34,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlglot import exp
 
@@ -72,6 +72,7 @@ from provisa.entities.sql_tree import (
     ordered,
     select,
 )
+from provisa.entities.attribute_checks import CheckState
 from provisa.entities.plans import (
     DeclaredEdges,
     DocumentTexts,
@@ -79,6 +80,7 @@ from provisa.entities.plans import (
     EntityPlan,
     GroundedColumn,
     ListedTable,
+    LookedUpTable,
 )
 from provisa.entities.references import Link, link_of, reference_links
 from provisa.entities.weights import NameWeight
@@ -98,11 +100,17 @@ from provisa.entities.served import (
     values_table,
 )
 
+if TYPE_CHECKING:
+    import pyarrow as pa
+
 #: A domain's change signal: the input token of its grounded tables (or, for its edges, of its
 #: declared tables: each names its source_id, schema_name and table_name), or None when a table
 #: has none.
 Signals = Callable[
-    [str, "list[GroundedColumn | ListedTable] | list[DeclaredEdges | DocumentTexts]"],
+    [
+        str,
+        "list[GroundedColumn | ListedTable | LookedUpTable] | list[DeclaredEdges | DocumentTexts]",
+    ],
     Awaitable["str | None"],
 ]
 
@@ -197,6 +205,15 @@ class EntityStore(Protocol):
     async def prepare(self) -> None: ...
     async def run(self, statement: exp.Expr) -> None: ...
     async def read(self, statement: exp.Expr) -> list[tuple]: ...
+    @property
+    def takes_arrow(self) -> bool: ...
+    async def load(
+        self,
+        schema_name: str,
+        table_name: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None: ...
     async def write(
         self,
         table: ServedTable,
@@ -264,8 +281,28 @@ class EngineStore(_Addressed):
         await self.run(exp.Create(this=schema, kind="SCHEMA", exists=True))
 
     async def run(self, statement: exp.Expr) -> None:
-        """``statement``, a PostgreSQL-dialect tree, lowered with no text read (REQ-913)."""
-        await run_as_system(self._runtime, self._runtime.engine_physical(statement), self._reason)
+        """``statement``, a PostgreSQL-dialect tree, lowered with no text read (REQ-913), off the
+        event loop: one may hold a batch of rows (REQ-2404)."""
+        physical = await asyncio.to_thread(self._runtime.engine_physical, statement)
+        await run_as_system(self._runtime, physical, self._reason)
+
+    @property
+    def takes_arrow(self) -> bool:
+        """Whether the engine's store takes rows as an Arrow batch (REQ-990)."""
+        return self._runtime.takes_arrow
+
+    async def load(
+        self,
+        schema_name: str,
+        table_name: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:
+        """Append ``batch`` to the store table ``schema_name.table_name`` (REQ-990)."""
+        address = self._address(schema_name, table_name)
+        await self._runtime.append_arrow(
+            schema=address.schema, table=address.table, columns=columns, batch=batch
+        )
 
     async def read(self, statement: exp.Expr) -> list[tuple]:
         result = await run_as_system(
@@ -346,8 +383,24 @@ class BrokerStore(_Addressed):
         await self.run(exp.Create(this=schema, kind="SCHEMA", exists=True))
 
     async def run(self, statement: exp.Expr) -> None:
-        """``statement``, a PostgreSQL-dialect tree, written as DuckDB SQL with no text read."""
-        await asyncio.to_thread(self._broker.execute, self._duckdb(statement))
+        """``statement``, a PostgreSQL-dialect tree, written as DuckDB SQL with no text read, off
+        the event loop."""
+        await asyncio.to_thread(lambda: self._broker.execute(self._duckdb(statement)))
+
+    #: DuckDB reads an Arrow batch itself (REQ-990).
+    takes_arrow = True
+
+    async def load(
+        self,
+        schema_name: str,
+        table_name: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:
+        """Append ``batch`` to the store table ``schema_name.table_name`` (REQ-990)."""
+        del columns
+        address = self._address(schema_name, table_name)
+        await asyncio.to_thread(self._broker.append_arrow, address.schema, address.table, batch)
 
     async def read(self, statement: exp.Expr) -> list[tuple]:
         return [
@@ -431,6 +484,9 @@ class ScanBook:
     edges: ScanStatus = NEVER
     edge_tokens: dict[str, str] = field(default_factory=dict)
     edge_fed: set[str] = field(default_factory=set)
+    #: REQ-2281 (amended 2026-12-03, ONE-TO-ONE CHECK IS INCREMENTAL): what the data check of each
+    #: relationship feeding attributes last found.
+    checks: dict[tuple, CheckState] = field(default_factory=dict)
 
     def status(self, entity_name: str) -> ScanStatus:
         return self.statuses.get(entity_name, NEVER)
@@ -629,7 +685,9 @@ async def _replace_outdated_edges(store: EntityStore, tables: Iterable[ServedTab
 def _edge_fingerprint(plan: EdgePlan, domain_id: str) -> str:
     """What the domain's edge observations are built from, besides its sources' rows."""
     mine = [d.source for d in plan.declared if d.domain_id == domain_id]
-    ends = sorted({s.end_entity for s in mine})
+    ends = sorted(
+        {s.end_entity for s in mine} | {s.row_entity for s in mine if s.junction is not None}
+    )
     parts = (
         sorted(repr(s) for s in mine),
         [repr(plan.entities[e]) for e in ends if e in plan.entities],

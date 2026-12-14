@@ -28,6 +28,7 @@ from unittest.mock import patch
 import pytest
 
 from tests.sql_text import entry_statement
+from provisa.api.role_surface import role_surface
 from provisa.compiler.directives import CacheHint
 from provisa.compiler.rls import RLSContext
 from provisa.transpiler.router import Route
@@ -301,10 +302,12 @@ async def test_graphql_text_is_validated_once_whatever_its_variables(monkeypatch
         request = PlanRequest(
             state,
             role_id="analyst",
+            surface=role_surface(state, "analyst"),
             schema=schema,
             query=text,
             variables=variables,
             eligible=True,
+            exact_decimals=False,
         )
         return request.document(schema, text, ctx, _counted)
 

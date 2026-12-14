@@ -29,6 +29,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from provisa.api.role_surface import role_surface
 from provisa._encoders import plans
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.directives import NO_CACHE_HINT, QueryDirectives
@@ -72,7 +73,8 @@ def _state(**over) -> RoleState:
 
 
 def _slot(state, *body, stage="sql", role="analyst", anchors=()) -> PlanSlot:
-    return PlanSlot(state, stage, role, *(body or (_SQL,)), extra_anchors=anchors)
+    held = (role_surface(state, role),)
+    return PlanSlot(state, stage, role, *(body or (_SQL,)), held=held, extra_anchors=anchors)
 
 
 # -- what ends a kept plan ------------------------------------------------------------------------
@@ -343,10 +345,12 @@ def test_simultaneous_first_graphql_requests_parse_and_compile_once():
         asked = PlanRequest(
             state,
             role_id="analyst",
+            surface=role_surface(state, "analyst"),
             schema=schema,
             query="{ orders { id } }",
             variables=None,
             eligible=True,
+            exact_decimals=False,
         )
         assert asked.cached() is None
         document = asked.document(schema, "{ orders { id } }", None, parse)
@@ -438,11 +442,13 @@ def test_each_waiter_keeps_its_own_deadline():
             lambda: planned_now(_slot(state), unasked_now),
         ):
             began = time.monotonic()
-            with pytest.raises(TimeoutError, match="exceeded its 0.2s request timeout"):
-                with request_deadline.bound(
-                    request_deadline.Deadline(0.2, transport="pgwire", setting="limits.x")
-                ):
-                    wait()
+            deadline = request_deadline.Deadline(0.2, transport="pgwire", setting="limits.x")
+            try:
+                with pytest.raises(TimeoutError, match="exceeded its 0.2s request timeout"):
+                    with request_deadline.bound(deadline):
+                        wait()
+            finally:
+                deadline.stop()  # bound() leaves it live: its owner ends it
             assert time.monotonic() - began < 5
     finally:
         let.set()

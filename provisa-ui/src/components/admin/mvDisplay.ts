@@ -10,10 +10,10 @@
 
 /**
  * Display name for a materialized view. The registry id is the internal
- * `view-<alias>` (built in schema_common._sync_view_mv); users named it `<alias>`,
- * so strip the `view-` prefix for the Materialized Store table. The raw id is still
- * used for the Refresh/Disable action handlers.
+ * `view-<schema>.<alias>` (core/view_builds.py); users named it `<alias>`, so strip the
+ * rest for the Materialized Store table. The table it is stored in, beside it, tells two
+ * views of one name apart. The raw id is still used for the Refresh/Disable action handlers.
  */
 export function displayMvName(mvId: string): string {
-  return mvId.replace(/^view-/, "");
+  return mvId.replace(/^view-[^.]*\./, "");
 }

@@ -20,7 +20,7 @@ import pytest
 
 from provisa.executor import json_encoders as je
 from provisa.transpiler.transpile import transpile_to_trino
-from tests.nested_values import PLACES, differences, nested_values
+from tests.nested_values import PLACES, decimal_texts, differences, nested_values
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_trino]
 
@@ -86,9 +86,33 @@ def _runner(conn, types: dict[str, str], rows: list[str]):
     return run
 
 
-def test_on_trino(trino_conn):
-    said = differences(list(_TYPES), _runner(trino_conn, _TYPES, _ROWS))
+#: Exact decimals off, which is the default, and on (REQ-2171, JSON FORM SETTINGS).
+_EITHER = pytest.mark.parametrize("exact", [False, True], ids=["numbers", "exact decimals"])
+
+
+@_EITHER
+def test_on_trino(trino_conn, exact):
+    run = _runner(trino_conn, _TYPES, _ROWS)
+    said = differences(list(_TYPES), run, exact_decimals=exact, written_by="trino")
     assert not said, "\n".join(said)
+
+
+@_EITHER
+@pytest.mark.parametrize("place", [None, *PLACES])
+def test_a_decimal_is_its_digits_as_the_setting_writes_them(trino_conn, place, exact):
+    """Off, the JSON number of PostgreSQL's digits; on, the string of them."""
+    digits = {
+        1: "12.5000000000",
+        2: "1234567890123456789012345678.0123456789",
+        3: "0.0000000000",
+        4: "0.0000000010",
+        5: "-1.0000000000",
+        6: "1.0000000000",
+        7: None,
+    }
+    read = decimal_texts("amount", _runner(trino_conn, _TYPES, _ROWS), place, exact, "trino")
+    kind = str if exact else float
+    assert read == {i: None if d is None else (kind, d) for i, d in digits.items()}
 
 
 @pytest.mark.parametrize("place", list(PLACES))
@@ -99,8 +123,11 @@ def test_a_year_outside_four_digits_reads_as_postgresqls_json(trino_conn, place)
         "DATE '+10000-01-01', TIMESTAMP '+10000-01-01 00:00:00'",
     ]
     run = _runner(trino_conn, types, rows)
-    assert nested_values("d", run, place) == {1: "0044-03-15 BC", 2: "10000-01-01"}
-    assert nested_values("ts", run, place) == {
+    assert nested_values("d", run, place, written_by="trino") == {
+        1: "0044-03-15 BC",
+        2: "10000-01-01",
+    }
+    assert nested_values("ts", run, place, written_by="trino") == {
         1: "0044-03-15T01:02:03.5 BC",
         2: "10000-01-01T00:00:00",
     }
@@ -115,7 +142,7 @@ def test_a_zoned_time_has_its_offsets_minutes(trino_conn, place):
         "NULL",
     ]
     run = _runner(trino_conn, {"ttz": "time(6) with time zone"}, rows)
-    assert nested_values("ttz", run, place) == {
+    assert nested_values("ttz", run, place, written_by="trino") == {
         1: "03:04:05.5+02:00",
         2: "03:04:05-03:30",
         3: "23:59:59.12+00:00",
@@ -132,4 +159,55 @@ def test_a_masked_column_reads_null(trino_conn, column):
         masked = f"(SELECT 1 AS id, 1 AS parent_id, NULL AS {column})"
         return inner(root, sql.replace('"public"."vals"', masked))
 
-    assert nested_values(column, run) == {1: None}
+    assert nested_values(column, run, written_by="trino") == {1: None}
+
+
+@pytest.mark.parametrize(
+    "kind, held",
+    [
+        (
+            "interval day to second",
+            {
+                "INTERVAL '3 04:05:06.500' DAY TO SECOND": "P3DT4H5M6.5S",
+                "INTERVAL '-3 04:05:06' DAY TO SECOND": "-P3DT4H5M6S",
+                "INTERVAL '36' HOUR": "P1DT12H",
+                "INTERVAL '0' SECOND": "PT0S",
+                "INTERVAL '10' MINUTE": "PT10M",
+                "INTERVAL '10 00:00:30.010' DAY TO SECOND": "P10DT30.01S",
+                "INTERVAL '-0.001' SECOND": "-PT0.001S",
+                "INTERVAL '100' DAY": "P100D",
+                "NULL": None,
+            },
+        ),
+        (
+            "interval year to month",
+            {
+                "INTERVAL '1-2' YEAR TO MONTH": "P1Y2M",
+                "INTERVAL '-1-2' YEAR TO MONTH": "-P1Y2M",
+                "INTERVAL '10' YEAR": "P10Y",
+                "INTERVAL '-10' MONTH": "-P10M",
+                "INTERVAL '0' MONTH": "PT0S",
+                "NULL": None,
+            },
+        ),
+        # An engine that holds a source's interval as its text answers that text.
+        ("varchar", {"'1 year 2 mons'": "1 year 2 mons", "''": "", "NULL": None}),
+    ],
+)
+def test_an_interval_is_its_duration(trino_conn, kind, held):
+    run = _runner(trino_conn, {"iv": kind}, list(held))
+    said = differences(["iv"], run, written_by="trino")
+    assert not said, "\n".join(said)
+    for place in PLACES:
+        read = nested_values("iv", run, place, written_by="trino")
+        assert read == dict(enumerate(held.values(), 1)), place
+
+
+def test_a_masked_interval_reads_null(trino_conn):
+    inner = _runner(trino_conn, {}, [])
+
+    def run(root, sql):
+        masked = "(SELECT 1 AS id, 1 AS parent_id, NULL AS iv)"
+        return inner(root, sql.replace('"public"."vals"', masked))
+
+    assert nested_values("iv", run, written_by="trino") == {1: None}

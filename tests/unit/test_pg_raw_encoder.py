@@ -16,6 +16,7 @@ rows psycopg loads (with the driver's own loaders) gave. A row consumer still ge
 
 from __future__ import annotations
 
+import json
 import uuid
 
 import psycopg
@@ -66,7 +67,7 @@ def conn(embedded_postgres):
 
 def _held(con: psycopg.Connection) -> pgd._Held:
     """``con`` as the driver holds one it lends."""
-    facts = pgexec.Facts("test", raw_readable=True, prepares=True)
+    facts = pgexec.Facts("test", raw_readable=True, zone=None, prepares=True)
     return pgd._Held(pgexec.Lender(1, 1), con, pgexec.Session(con.pgconn, facts, 100), {})
 
 
@@ -92,6 +93,23 @@ def test_the_libpq_read_answers_as_the_rows_did(conn, zone):
     assert type(from_libpq).__name__ == "PgBatches"
     columns = _columns(cur)
     assert je.graphql_field(from_libpq, columns).body == je.graphql_field(from_rows, columns).body
+
+
+@pytest.mark.parametrize("zone", ["UTC", "America/New_York", "+05:30"])
+def test_the_libpq_read_writes_a_date_as_postgresqls_json(conn, zone):
+    """A date, timestamp and timestamptz of any year, whatever the session's zone, is what
+    PostgreSQL's own JSON writes of it in a UTC session (REQ-1908, REQ-2171)."""
+    con, table = conn
+    con.execute("SET TimeZone = 'UTC'")
+    cur = con.cursor()
+    cur.execute(f"SELECT json_build_object('d', d, 'ts', ts, 'tz', tz) FROM {table}")
+    expected = [json.loads(row[0]) for row in cur.fetchall()]
+    con.execute(f"SET TimeZone = '{zone}'")
+    cur.execute(f"SELECT d, ts, tz FROM {table}")
+    raw = pgd._raw_rows(con, cur.pgresult)
+    assert raw is not None
+    body = je.graphql_field(je.result_batches(_Result([raw])), _columns(cur)).body
+    assert json.loads(body) == expected
 
 
 def test_the_encoder_makes_no_python_row(conn):

@@ -1370,6 +1370,19 @@ DO $$ BEGIN
         CHECK (status IN ('proposed', 'confirmed', 'rejected'));
 END $$;
 
+-- REQ-2281 (amended 2026-12-03, BULK ACCEPT UNDOES AS ONE): each bulk accept of the term edges
+-- uncovered table relationships suggest, recorded as one change set and undone as one. mappings:
+-- [{edge: [from term, to term, type], was: proposed or null (no edge stood), relationships}].
+CREATE TABLE IF NOT EXISTS term_edge_change_sets (
+    id        SERIAL PRIMARY KEY,
+    mappings  JSONB NOT NULL,
+    made_by   TEXT,
+    made_at   TIMESTAMPTZ NOT NULL,
+    undone_by TEXT,
+    undone_at TIMESTAMPTZ,
+    tenant_id UUID
+);
+
 -- REQ-1591: a term's DECLARED domains. A rooted term's domains are derived from its refs'
 -- tables and nothing is written here while it holds a ref; rows appear for two reasons only:
 -- an abstract term, which holds no refs to derive from and declares its scope on creation,
@@ -3158,6 +3171,21 @@ CREATE TABLE IF NOT EXISTS trigger_runs (
     outcome    TEXT NOT NULL,  -- succeeded | refused | failed
     error      TEXT,
     fired_by   TEXT            -- the table and event that fired it; NULL for a schedule
+);
+
+-- REQ-2282: the embedding of each natural_language column as a job (see schema_org.py).
+-- Mirrors provisa.core.schema_org.text_embedding_runs.
+CREATE TABLE IF NOT EXISTS text_embedding_runs (
+    table_id     BIGINT NOT NULL,
+    column_name  TEXT NOT NULL,
+    paused       BOOLEAN NOT NULL,
+    requested_at TIMESTAMPTZ,
+    finished_at  TIMESTAMPTZ,
+    added        BIGINT,
+    changed      BIGINT,
+    removed      BIGINT,
+    error        TEXT,
+    PRIMARY KEY (table_id, column_name)
 );
 
 -- REQ-1926: state -- the store schema each session holds its temporary tables in, with the last

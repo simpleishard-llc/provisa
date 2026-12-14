@@ -8,26 +8,40 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Waiting out a repository that rate-limits a download (HTTP 429 or 503).
+"""Waiting out a repository that refuses a download for now: one that rate-limits (HTTP 429 or 503),
+and one that answers 404 for a file it has published.
 
-Standard library only, so the CI scripts that fetch a pinned artifact share it with the runtime
-fetch. A refused attempt is waited out for the server's Retry-After (delay-seconds or an HTTP date);
-a refusal that names no usable wait (Maven Central sends 429 without one) is retried after a
-jittered exponential backoff (REQ-1989, amended 2026-11-24: "A download refused with HTTP 429 is
-retried with backoff, then fails by name"). Either way at most MAX_RETRIES retries and
-MAX_TOTAL_WAIT seconds in all; past either, RateLimited names the URL and the status.
+Imports nothing that loads the application, so the CI scripts that fetch a pinned artifact share it
+with the runtime fetch. A refused attempt is waited out for the server's Retry-After (delay-seconds
+or an HTTP date); a refusal that names no usable wait (Maven Central sends 429 without one) is
+retried after a jittered exponential backoff (REQ-1989, amended 2026-11-24: "A download refused with
+HTTP 429 is retried with backoff, then fails by name"). Either way at most MAX_RETRIES retries and
+MAX_TOTAL_WAIT seconds in all; past either, RateLimited (NotServed for a 404) names the URL and the
+status. The URL may be a private mirror's with a password in it, so it is always named without one
+(REQ-1575).
+
+A published Maven Central file is never withdrawn, so a 404 for a pinned one is the repository's
+fault and passes: run 49200873062 was answered 404 for the GovData jar at 02:58 UTC and run
+49202662241 was given it at 03:13. A caller whose file is pinned by version and SHA-256 waits on
+PUBLISHED_RETRY_STATUSES; any other caller reads a 404 as the answer it is.
 """
 
 from __future__ import annotations
 
 import math
 import random
+import sys
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from http import HTTPStatus
+
+from provisa.api.admin.secret_redaction import redact_url_password
 
 #: Statuses a repository answers while asking the client to come back later.
 RETRY_STATUSES = frozenset({429, 503})
+#: Those, and the 404 a repository answers for a moment about a file known to be published in it.
+PUBLISHED_RETRY_STATUSES = RETRY_STATUSES | {HTTPStatus.NOT_FOUND}
 MAX_RETRIES = 6
 MAX_TOTAL_WAIT = 600.0
 #: The backoff for a refusal without Retry-After (REQ-1989): BACKOFF_BASE * 2**retry seconds, at
@@ -40,8 +54,16 @@ BACKOFF_BASE = 10.0
 BACKOFF_CAP = 120.0
 
 
-class RateLimited(Exception):
+class RepositoryRefused(Exception):
+    """The repository still refused the request once the waits were spent."""
+
+
+class RateLimited(RepositoryRefused):
     """The repository kept rate-limiting the request, or named no wait to honour."""
+
+
+class NotServed(RepositoryRefused):
+    """The repository kept answering 404 for a published file."""
 
 
 def retry_after(value: str | None) -> int | None:
@@ -64,7 +86,7 @@ def retry_after(value: str | None) -> int | None:
 
 
 class RateLimitWaiter:
-    """One download's retry budget: call wait on each 429/503, then send the request again."""
+    """One download's retry budget: call wait on each refusal, then send the request again."""
 
     def __init__(
         self,
@@ -94,11 +116,23 @@ class RateLimitWaiter:
             else f"no Retry-After ({header!r}), backoff {seconds:.1f}s"
         )
         if self.retries >= self.max_retries or self.waited + seconds > self.max_total_wait:
-            raise RateLimited(
-                f"{self.url}: HTTP {status}, the repository is rate-limiting; still refused after "
-                f"{self.retries} retries and {self.waited:.0f}s ({asked}, "
+            refused, why = (
+                (NotServed, "the repository does not serve this published file")
+                if status == HTTPStatus.NOT_FOUND
+                else (RateLimited, "the repository is rate-limiting")
+            )
+            raise refused(
+                f"{redact_url_password(self.url)}: HTTP {status}, {why}; "
+                f"still refused after {self.retries} retries and {self.waited:.0f}s ({asked}, "
                 f"limit {self.max_retries} retries / {self.max_total_wait:.0f}s)"
             )
+        # The waits add up to minutes: say so, or an install looks stopped.
+        print(
+            f"{redact_url_password(self.url)}: HTTP {status}; "
+            f"retry {self.retries + 1} of {self.max_retries} in {seconds:.0f}s",
+            file=sys.stderr,
+            flush=True,
+        )
         time.sleep(seconds)
         self.retries += 1
         self.waited += seconds

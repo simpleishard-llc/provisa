@@ -23,7 +23,7 @@ import { TablesPage } from "../pages/TablesPage";
 
 vi.mock("../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/admin")>()),
-  fetchSettings: vi.fn().mockResolvedValue({}),
+  fetchSettings: vi.fn().mockResolvedValue({ naming: { use_domains: true } }),
   fetchMe: vi.fn().mockRejectedValue(new Error("no identity in this test")),
 }));
 

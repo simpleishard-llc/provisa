@@ -213,7 +213,7 @@ Cada atualização de uma visão materializada registra de que foi construída: 
 ```sql
 SELECT refreshed_at, definition_version, input_version, input_version_kind
 FROM "ops"."mv_refresh_lineage"
-WHERE mv_id = 'view-view_exposure'
+WHERE mv_id = 'view-views.view_exposure'
 ORDER BY refreshed_at
 ```
 

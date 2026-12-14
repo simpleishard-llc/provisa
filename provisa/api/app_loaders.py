@@ -428,6 +428,20 @@ def _populate_source_catalog_names(
             state.source_allowed_domains[src.id] = list(src.allowed_domains)
 
 
+def takes_pool(source: Source) -> bool:
+    """Whether ``source`` is given a direct connection pool: a type with a driver, unless it is
+    reached only through the engine's attach (a flat file and a code source are virtual and have
+    a driver all the same)."""
+    from provisa.compiler.sql_rewrite import FLAT_NAMESPACE_SOURCES
+    from provisa.executor.drivers.registry import has_driver
+    from provisa.transpiler.router import CODE_SOURCES, VIRTUAL_SOURCES
+
+    kind = source.type.value
+    return has_driver(kind) and (
+        kind not in VIRTUAL_SOURCES or kind in FLAT_NAMESPACE_SOURCES or kind in CODE_SOURCES
+    )
+
+
 async def _build_source_pools_and_enums(
     config: ProvisaConfig, extra_sources: list[Source] | None = None
 ) -> None:  # REQ-012, REQ-221, REQ-1730
@@ -444,8 +458,7 @@ async def _build_source_pools_and_enums(
     """
     from provisa.api.app import state
     from provisa.api.data.pgwire_write import start_write_server
-    from provisa.executor.drivers.registry import has_driver
-    from provisa.transpiler.router import CODE_SOURCES, VIRTUAL_SOURCES
+    from provisa.transpiler.router import CODE_SOURCES
     from provisa.compiler.sql_rewrite import FLAT_NAMESPACE_SOURCES
     from provisa.core.secrets_store import bound_to_request_org
 
@@ -474,11 +487,7 @@ async def _build_source_pools_and_enums(
             # every engine; started now (in the background) so it is listening before a write.
             start_write_server(src)
             _is_flat_file = src.type.value in FLAT_NAMESPACE_SOURCES
-            if has_driver(src.type.value) and (
-                src.type.value not in VIRTUAL_SOURCES
-                or _is_flat_file
-                or src.type.value in CODE_SOURCES  # REQ-2100
-            ):
+            if takes_pool(src):
                 resolved_pw = resolve_secrets(src.password, credential=True)
                 resolved_host = (
                     ""
@@ -2001,18 +2010,20 @@ def _install_cloned_surfaces(runtime: Any, prod_surfaces: dict) -> None:
 
     Called by ``_install_cloned_env_schema`` for a sandbox env whose model is identical to its
     PROD's: installs each role surface from PROD through ``install_surface`` so the build stays
-    the single writer of surfaces (architecture guard: test_role_surface.py).
+    the single writer of surfaces (architecture guard: test_role_surface.py). Each is governed by
+    the env's own model: a Test (fake) env's masks are not PROD's.
     """
-    from provisa.api.role_surface import install_surface
+    from provisa.api.role_surface import governed_by, install_surface
 
     for role_id, surface in prod_surfaces.items():
-        install_surface(runtime, role_id, surface)
+        install_surface(runtime, role_id, governed_by(surface, runtime.model))
 
 
 def schema_input_for(
     state: Any, role: dict, tables: list[dict], metrics: list[dict]
 ) -> SchemaInput:
     """The schema input for ``role`` from this generation's build inputs (state.role_build_inputs)."""
+    from provisa.core.settings_catalog_responses import exact_decimals
     from provisa.api.region_ops_views import table_catalogs as region_table_catalogs
     from provisa.federation.strategy import row_level_tables
     from provisa.mv.time_travel import relation_kinds
@@ -2046,6 +2057,7 @@ def schema_input_for(
         columns_outside_relation=inputs["columns_outside_relation"],
         masked_columns=columns_masked_for(state.masking_rules, role["id"]),  # REQ-2131
         metrics=metrics,  # REQ-1319
+        exact_decimals=exact_decimals(),  # REQ-2171
     )
 
 
@@ -2084,8 +2096,14 @@ def register_role_surface(state: Any, role: dict, rls: Any) -> None:
 
     runtime = state._active_runtime()
     inputs = state.role_build_inputs  # this generation's (OrgRuntime.role_build_inputs)
-    parts = _RoleParts(state, runtime, inputs, role, rls)
-    install_surface(runtime, role["id"], LazySurface(role["id"], parts.surface, parts.reading))
+    model = runtime.model
+
+    def unbuilt() -> LazySurface:
+        with runtime.reading(model):  # renewed by other work, it is still this model's
+            parts = _RoleParts(state, runtime, inputs, role, rls)
+        return LazySurface(role["id"], parts.surface, parts.reading, unbuilt)
+
+    install_surface(runtime, role["id"], unbuilt())
 
 
 class _RoleParts:
@@ -2096,6 +2114,7 @@ class _RoleParts:
     def __init__(self, state: Any, runtime: Any, inputs: dict, role: dict, rls: Any) -> None:
         self._state = state
         self._runtime = runtime
+        self._model = runtime.model  # the one this role is registered in
         self._inputs = inputs
         self._role = role
         self._rls = rls
@@ -2112,7 +2131,7 @@ class _RoleParts:
             from provisa.compiler.naming import conventions_held
 
             state, runtime, inputs, role = self._state, self._runtime, self._inputs, self._role
-            with serving(runtime), conventions_held():
+            with serving(runtime), runtime.reading(self._model), conventions_held():
                 # REQ-870: a role holding only command_execution reads nothing: its schema is
                 # its commands.
                 reads = reads_data(role.get("capabilities"))
@@ -2133,7 +2152,9 @@ class _RoleParts:
         """The role's context and row filters: no schema, path map or proto is built."""
         from provisa.api.role_surface import RoleSurface
 
-        return RoleSurface(context=self._schema_input_and_context()[1], rls=self._rls)
+        return RoleSurface(
+            context=self._schema_input_and_context()[1], rls=self._rls, model=self._model
+        )
 
     def surface(self) -> Any:
         """The role's surface, every part built before any of it is served."""
@@ -2145,7 +2166,7 @@ class _RoleParts:
         from provisa.grpc.proto_gen import generate_proto
 
         si, ctx = self._schema_input_and_context()
-        with serving(self._runtime), conventions_held():
+        with serving(self._runtime), self._runtime.reading(self._model), conventions_held():
             # REQ-2403: kept on the context, so no request to a built role derives its names table,
             # at boot or after a live rebuild.
             context_names(ctx)
@@ -2161,6 +2182,7 @@ class _RoleParts:
                 rls=self._rls,
                 table_path_map=build_table_path_map(si, found=found),
                 proto=generate_proto(si, field_numbers=self._inputs["field_numbers"], found=found),
+                model=self._model,
             )
 
 
@@ -2487,46 +2509,69 @@ def _build_and_register_schemas(  # REQ-016, REQ-021, REQ-038, REQ-041, REQ-221,
     return checker_contract_targets(state, tables)
 
 
-def _setup_approval_hook(st: AppState) -> None:
-    """REQ-247: build the ABAC approval hook + scope dicts from the loaded config.
+def hooked_tables(tables: list[dict]) -> dict[str, bool]:  # REQ-204, REQ-247
+    """The tables the approval hook is asked for, by id as the hook is told it: of ``tables``
+    (``fetch_tables`` rows, one org's environment's own), those flagged and those of a flagged
+    source. A flag that cannot be read fails the build, naming it: taken as unset, the table would
+    be read without the hook being asked."""
+    hooked: dict[str, bool] = {}
+    for t in tables:
+        name = f"{t['domain_id']}.{t['table_name']}"
+        flags = {
+            f"approval_hook of table {name!r}": t["approval_hook"],
+            f"approval_hook of source {t['source_id']!r} of table {name!r}": t[
+                "source_approval_hook"
+            ],
+        }
+        unread = [flag for flag, held in flags.items() if held is None]
+        if unread:
+            raise RuntimeError(f"cannot build the model: {' and '.join(unread)} is not recorded")
+        if any(flags.values()):
+            hooked[str(t["id"])] = True
+    return hooked
 
-    Called by every schema build (boot, reload, org build), after the compilation contexts exist:
-    the per-table flags resolve through them. An unconfigured hook leaves the hook disabled and
-    the scopes empty; a hook whose config is unchanged is kept, with its channel and breaker."""
+
+def _setup_approval_hook(st: AppState, hooked: dict[str, bool], sources: dict[str, dict]) -> None:
+    """REQ-247: build the ABAC approval hook from the loaded config, and record what it is asked
+    for in the model being built: ``hooked``, its tables (:func:`hooked_tables`), and the flagged
+    of ``sources``, its source rows by id. The hook is the deployment's; the flags are the org's
+    environment's own, and are never read from the config, which holds one org's model.
+
+    Called by every schema build (boot, reload, org build). They are parts of the model being
+    built, in force with the rest of it: the caller holds the registry's ``approval_hook_lock``
+    from here until :func:`_deploy_approval_hook` returns. An unconfigured hook leaves the hook
+    disabled; the flags are recorded all the same, because the build of another org puts a hook
+    configured later in force on this one. A hook whose config is unchanged, whichever org's build
+    made it, is kept, with its channel and breaker."""
     from provisa.auth.approval_hook import create_hook, load_approval_hook_config
 
     config = st.config
     if config is None:
         raise RuntimeError("approval hook setup needs the loaded config (issue #344)")
+    st.table_approval_hooks = hooked
+    st.source_approval_hooks = {sid: True for sid, row in sources.items() if row["approval_hook"]}
     hook_cfg = load_approval_hook_config(config.auth.approval_hook)
     if hook_cfg is None:
         st.approval_hook_config = None
         st.approval_hook = None
-        st.source_approval_hooks = {}
-        st.table_approval_hooks = {}
         return
 
-    if hook_cfg != st.approval_hook_config or st.approval_hook is None:
-        st.approval_hook = create_hook(hook_cfg)
+    made = [rt.approval_hook for rt in _hooked_runtimes(st) if rt.approval_hook_config == hook_cfg]
+    st.approval_hook = made[0] if made else create_hook(hook_cfg)
     st.approval_hook_config = hook_cfg
-    st.source_approval_hooks = {
-        s.id: True for s in config.sources if getattr(s, "approval_hook", False)
-    }
 
-    # Resolve per-table flags to table_ids via the compilation contexts.
-    name_to_id: dict[tuple[str, str, str], int] = {}
-    # The model-wide context: every table, with no role's surface built to read it.
-    model = st.view_context
-    for meta in model.tables.values() if model is not None else []:
-        name_to_id[(meta.domain_id, meta.schema_name, meta.table_name)] = meta.table_id
-    table_hooks: dict[int, bool] = {}
-    for t in config.tables:
-        if not getattr(t, "approval_hook", False):
-            continue
-        key = (t.domain_id, t.schema_name, t.table_name)
-        if key in name_to_id:
-            table_hooks[name_to_id[key]] = True
-    st.table_approval_hooks = table_hooks
+
+def _hooked_runtimes(st: AppState) -> list[OrgRuntime]:
+    return [rt for rt in st.org_registry.runtimes() if rt.approval_hook is not None]
+
+
+def _deploy_approval_hook(st: AppState) -> None:
+    """The hook of the model just put in force, on every other org's: it is the deployment's
+    (``auth.approval_hook``), so a change of it holds for every org at once, as the build of one
+    reads it, and for a runtime still being built once it is registered. Which of an org's tables
+    and sources it is asked for is that org's own build's."""
+    built = st._active_runtime()
+    st.org_registry.deploy_approval_hook(built.approval_hook, built.approval_hook_config)
 
 
 # Maps original table name → view name (or itself if no view needed).

@@ -1,0 +1,447 @@
+// The queue: one lock, held only to move a record in or a batch out. Nothing of Python's is read,
+// made or dropped under it, so a caller holding the GIL never waits on a thread that wants it.
+
+use std::collections::VecDeque;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use crate::{Haste, Limits, Progress, Queue, Record, Refused};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// Made, with no thread reading it yet.
+    New,
+    Open,
+    /// For good: the writer is stopping or its thread has ended.
+    Closed,
+}
+
+struct State<C> {
+    records: VecDeque<Record<C>>,
+    phase: Phase,
+    progress: Progress,
+    /// The number of records the writer sleeps until; None while it is not sleeping. A caller
+    /// wakes it at that number alone, so a batch costs two wake-ups whatever its size, and one of
+    /// `Haste::None` at a whole batch alone.
+    wanted: Option<usize>,
+    /// Callers held by a full queue.
+    held: usize,
+}
+
+pub struct Bounded<C> {
+    limits: Limits,
+    state: Mutex<State<C>>,
+    /// The writer: the records it sleeps for have come, or the queue has closed.
+    arrived: Condvar,
+    /// Held callers: there is room, or the queue has closed.
+    room: Condvar,
+    /// `flush`: more records are settled.
+    settled: Condvar,
+}
+
+/// Waits on `on` until `until`.
+fn wait<'a, T>(on: &Condvar, state: MutexGuard<'a, T>, until: Instant) -> MutexGuard<'a, T> {
+    let left = until.saturating_duration_since(Instant::now());
+    on.wait_timeout(state, left).unwrap_or_else(PoisonError::into_inner).0
+}
+
+impl<C> Bounded<C> {
+    /// A queue no thread reads yet: it refuses every record until `open`.
+    pub fn new(limits: Limits) -> Self {
+        Self {
+            limits,
+            state: Mutex::new(State {
+                records: VecDeque::new(),
+                phase: Phase::New,
+                progress: Progress::default(),
+                wanted: None,
+                held: 0,
+            }),
+            arrived: Condvar::new(),
+            room: Condvar::new(),
+            settled: Condvar::new(),
+        }
+    }
+
+    pub fn limits(&self) -> Limits {
+        self.limits
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State<C>> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Accepts records from now on. Called by the thread that drains them, so that a queue is open
+    /// only while one does. False when the queue was closed first.
+    pub fn open(&self) -> bool {
+        let mut state = self.lock();
+        if state.phase == Phase::New {
+            state.phase = Phase::Open;
+        }
+        state.phase == Phase::Open
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.lock().phase == Phase::Open
+    }
+
+    /// Accepts the record, waiting for room no later than `until`; else gives it back.
+    pub fn offer(&self, record: Record<C>, haste: Haste, until: Instant) -> Result<(), Box<(Record<C>, Refused)>> {
+        let mut waited_from = None;
+        let mut state = self.lock();
+        loop {
+            if state.phase != Phase::Open {
+                return Err(Box::new((record, Refused::NotRunning)));
+            }
+            if state.records.len() < self.limits.capacity {
+                break;
+            }
+            // Read only for a queue that is full: the rest pay no clock.
+            let now = Instant::now();
+            let from = *waited_from.get_or_insert(now);
+            if now >= until {
+                let refused = Refused::Full {
+                    capacity: self.limits.capacity,
+                    waited: now - from,
+                };
+                return Err(Box::new((record, refused)));
+            }
+            state.held += 1;
+            state = wait(&self.room, state, until);
+            state.held -= 1;
+        }
+        state.records.push_back(record);
+        state.progress.accepted += 1;
+        let enough = |wanted: usize| match haste {
+            Haste::Wake => wanted,
+            Haste::None => self.limits.batch.min(self.limits.capacity),
+        };
+        let wake = state.wanted.is_some_and(|wanted| state.records.len() >= enough(wanted));
+        if wake {
+            state.wanted = None;
+        }
+        drop(state);
+        if wake {
+            self.arrived.notify_one();
+        }
+        Ok(())
+    }
+
+    /// Waits until `target` records are settled; false at `until`.
+    pub fn settled_to(&self, target: u64, until: Instant) -> bool {
+        let mut state = self.lock();
+        while state.progress.settled < target {
+            if Instant::now() >= until {
+                return false;
+            }
+            state = wait(&self.settled, state, until);
+        }
+        true
+    }
+
+    /// Sleeps until `wanted` records are queued, the queue closes, or `until`.
+    fn await_records<'a>(
+        &'a self,
+        mut state: MutexGuard<'a, State<C>>,
+        wanted: usize,
+        until: Instant,
+    ) -> MutexGuard<'a, State<C>> {
+        while state.phase != Phase::Closed && state.records.len() < wanted && Instant::now() < until {
+            state.wanted = Some(wanted);
+            state = wait(&self.arrived, state, until);
+        }
+        state.wanted = None;
+        state
+    }
+}
+
+impl<C: Send + Sync> Queue<C> for Bounded<C> {
+    fn enqueue(&self, record: Record<C>, haste: Haste, deadline: Option<Instant>) -> Result<(), Refused> {
+        let until = deadline.unwrap_or_else(|| Instant::now() + self.limits.no_deadline_wait);
+        self.offer(record, haste, until).map_err(|refused| refused.1)
+    }
+
+    fn try_enqueue(&self, record: Record<C>, haste: Haste) -> Result<(), Box<(Record<C>, Refused)>> {
+        self.offer(record, haste, Instant::now())
+    }
+
+    fn drain(&self, most: usize, idle: Duration) -> Vec<Record<C>> {
+        let most = most.min(self.limits.batch);
+        let mut state = self.lock();
+        if state.records.is_empty() {
+            state = self.await_records(state, 1, Instant::now() + idle);
+            if state.records.is_empty() {
+                return Vec::new();
+            }
+        }
+        // The batch's window opens at its first record. A full queue ends it: callers are held.
+        let full = most.min(self.limits.capacity);
+        state = self.await_records(state, full, Instant::now() + self.limits.batch_wait);
+        let taken = state.records.len().min(most);
+        let batch: Vec<_> = state.records.drain(..taken).collect();
+        let held = state.held > 0;
+        drop(state);
+        if held {
+            self.room.notify_all();
+        }
+        batch
+    }
+
+    fn settle(&self, n: u64) {
+        self.lock().progress.settled += n;
+        self.settled.notify_all();
+    }
+
+    fn progress(&self) -> Progress {
+        self.lock().progress
+    }
+
+    fn flush(&self, until: Instant) -> bool {
+        let target = self.lock().progress.accepted;
+        self.settled_to(target, until)
+    }
+
+    fn close(&self) {
+        self.lock().phase = Phase::Closed;
+        self.arrived.notify_all();
+        self.room.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::SystemTime;
+
+    use super::*;
+    use crate::Event;
+
+    const SOON: Duration = Duration::from_millis(20);
+    const LONG: Duration = Duration::from_secs(20);
+
+    fn queue(capacity: usize, batch: usize, batch_wait: Duration) -> Arc<Bounded<usize>> {
+        let queue = Bounded::new(Limits {
+            capacity,
+            batch,
+            batch_wait,
+            no_deadline_wait: SOON,
+        });
+        assert!(queue.open());
+        Arc::new(queue)
+    }
+
+    fn event(rows: u64) -> Event {
+        Event {
+            user_id: "alice".into(),
+            status: 200,
+            duration_ms: 1,
+            logged_at: SystemTime::UNIX_EPOCH,
+            trace_id: None,
+            rows: Some(rows),
+            region: None,
+            cache_age: None,
+        }
+    }
+
+    /// What each record was numbered, whichever kind it is.
+    fn numbers(batch: &[Record<usize>]) -> Vec<usize> {
+        let number = |record: &Record<usize>| match record {
+            Record::Whole(n) => *n,
+            Record::Parts(_, event) => event.rows.unwrap() as usize,
+        };
+        batch.iter().map(number).collect()
+    }
+
+    #[test]
+    fn both_kinds_leave_in_the_order_they_came_a_batch_at_a_time() {
+        let queue = queue(10, 3, Duration::ZERO);
+        let constant = Arc::new(99);
+        for n in 0..5 {
+            let record = if n % 2 == 0 {
+                Record::Whole(n)
+            } else {
+                Record::Parts(Arc::clone(&constant), event(n as u64))
+            };
+            queue.try_enqueue(record, Haste::Wake).unwrap();
+        }
+        assert_eq!(numbers(&queue.drain(2, SOON)), [0, 1]);
+        assert_eq!(numbers(&queue.drain(10, SOON)), [2, 3, 4]); // no more than a batch
+        assert!(queue.drain(10, SOON).is_empty());
+        assert_eq!(Arc::strong_count(&constant), 1);
+    }
+
+    #[test]
+    fn a_queue_accepts_only_between_open_and_close() {
+        let queue = Bounded::new(queue(1, 1, SOON).limits());
+        assert_eq!(queue.enqueue(Record::Whole(1), Haste::Wake, None), Err(Refused::NotRunning));
+        assert!(queue.open() && queue.is_open());
+        queue.enqueue(Record::Whole(2), Haste::Wake, None).unwrap();
+        queue.close();
+        let (back, refused) = *queue.try_enqueue(Record::Whole(3), Haste::Wake).unwrap_err();
+        assert_eq!((numbers(&[back]), refused), (vec![3], Refused::NotRunning));
+        assert!(!queue.open());
+        assert_eq!(numbers(&queue.drain(1, LONG)), [2]);
+        assert_eq!(queue.progress().accepted, 1);
+    }
+
+    #[test]
+    fn a_full_queue_holds_its_caller_and_then_gives_the_record_back() {
+        let queue = queue(1, 1, SOON);
+        queue.try_enqueue(Record::Whole(1), Haste::Wake).unwrap();
+        let (back, refused) = *queue.try_enqueue(Record::Whole(2), Haste::Wake).unwrap_err();
+        assert_eq!(numbers(&[back]), [2]);
+        assert!(matches!(refused, Refused::Full { capacity: 1, .. }));
+        let from = Instant::now();
+        assert!(matches!(
+            queue.enqueue(Record::Whole(2), Haste::Wake, None),
+            Err(Refused::Full { capacity: 1, waited }) if waited >= SOON
+        ));
+        assert!(from.elapsed() >= SOON);
+        assert_eq!(queue.progress().pending(), 1);
+    }
+
+    #[test]
+    fn a_held_caller_is_let_in_by_a_drain_and_refused_by_a_close() {
+        let queue = queue(1, 1, SOON);
+        queue.try_enqueue(Record::Whole(1), Haste::Wake).unwrap();
+        let hold = |n| {
+            let queue = Arc::clone(&queue);
+            thread::spawn(move || queue.enqueue(Record::Whole(n), Haste::Wake, Some(Instant::now() + LONG)))
+        };
+        let first = hold(2);
+        while queue.lock().held == 0 {
+            thread::yield_now();
+        }
+        assert_eq!(numbers(&queue.drain(1, LONG)), [1]);
+        first.join().unwrap().unwrap();
+        let second = hold(3);
+        while queue.lock().held == 0 {
+            thread::yield_now();
+        }
+        queue.close();
+        assert_eq!(second.join().unwrap(), Err(Refused::NotRunning));
+        assert_eq!(numbers(&queue.drain(1, LONG)), [2]);
+    }
+
+    #[test]
+    fn a_batch_ends_when_it_is_full_when_the_queue_is_and_when_it_closes() {
+        for (capacity, batch) in [(10, 3), (3, 10)] {
+            let queue = queue(capacity, batch, LONG);
+            let drained = {
+                let queue = Arc::clone(&queue);
+                thread::spawn(move || queue.drain(100, LONG))
+            };
+            for n in 0..3 {
+                queue.try_enqueue(Record::Whole(n), Haste::Wake).unwrap();
+            }
+            assert_eq!(numbers(&drained.join().unwrap()), [0, 1, 2]);
+        }
+        let queue = queue(10, 10, LONG);
+        queue.try_enqueue(Record::Whole(7), Haste::Wake).unwrap();
+        let drained = {
+            let queue = Arc::clone(&queue);
+            thread::spawn(move || queue.drain(100, LONG))
+        };
+        while queue.lock().wanted.is_none() {
+            thread::yield_now();
+        }
+        queue.close();
+        assert_eq!(numbers(&drained.join().unwrap()), [7]);
+    }
+
+    #[test]
+    fn a_record_in_no_haste_leaves_the_writer_asleep() {
+        let queue = queue(10, 3, Duration::ZERO);
+        let draining = || {
+            let drained = {
+                let queue = Arc::clone(&queue);
+                thread::spawn(move || queue.drain(100, LONG))
+            };
+            while queue.lock().wanted.is_none() {
+                thread::yield_now();
+            }
+            drained
+        };
+        // It leaves with the next that wakes the writer.
+        let drained = draining();
+        queue.try_enqueue(Record::Whole(1), Haste::None).unwrap();
+        assert_eq!(queue.lock().wanted, Some(1));
+        queue.try_enqueue(Record::Whole(2), Haste::Wake).unwrap();
+        assert_eq!(numbers(&drained.join().unwrap()), [1, 2]);
+        // A batch of them does not wait.
+        let drained = draining();
+        for n in 3..6 {
+            queue.try_enqueue(Record::Whole(n), Haste::None).unwrap();
+        }
+        assert_eq!(numbers(&drained.join().unwrap()), [3, 4, 5]);
+        // Nor does one wait longer than the writer sleeps.
+        queue.try_enqueue(Record::Whole(6), Haste::None).unwrap();
+        assert_eq!(numbers(&queue.drain(100, SOON)), [6]);
+    }
+
+    #[test]
+    fn flush_waits_for_what_was_accepted_before_it() {
+        let queue = queue(10, 10, Duration::ZERO);
+        assert!(queue.flush(Instant::now()));
+        queue.try_enqueue(Record::Whole(1), Haste::Wake).unwrap();
+        assert!(!queue.flush(Instant::now() + SOON));
+        let writer = {
+            let queue = Arc::clone(&queue);
+            thread::spawn(move || queue.settle(queue.drain(10, LONG).len() as u64))
+        };
+        assert!(queue.flush(Instant::now() + LONG));
+        writer.join().unwrap();
+        assert_eq!(queue.progress().pending(), 0);
+    }
+
+    /// Callers on many threads, a queue that is often full, and a close in the middle: each record
+    /// accepted is drained once, each caller's in its order, and each one refused is not drained.
+    #[test]
+    fn concurrent_callers_lose_nothing_and_repeat_nothing() {
+        const CALLERS: usize = 8;
+        const EACH: usize = 5_000;
+        let queue = queue(64, 32, Duration::from_micros(50));
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let callers: Vec<_> = (0..CALLERS)
+            .map(|caller| {
+                let (queue, accepted) = (Arc::clone(&queue), Arc::clone(&accepted));
+                thread::spawn(move || {
+                    for n in 0..EACH {
+                        match queue.enqueue(Record::Whole(caller * EACH + n), Haste::Wake, Some(Instant::now() + LONG)) {
+                            Ok(()) => accepted.fetch_add(1, Ordering::Relaxed),
+                            Err(refused) => {
+                                assert_eq!(refused, Refused::NotRunning);
+                                return n;
+                            }
+                        };
+                    }
+                    EACH
+                })
+            })
+            .collect();
+        let mut drained = Vec::new();
+        while drained.len() < CALLERS * EACH / 2 {
+            drained.extend(numbers(&queue.drain(100, LONG)));
+        }
+        queue.close();
+        loop {
+            let rest = queue.drain(100, LONG);
+            if rest.is_empty() {
+                break;
+            }
+            drained.extend(numbers(&rest));
+        }
+        for (caller, thread) in callers.into_iter().enumerate() {
+            let own: Vec<_> = drained
+                .iter()
+                .filter(|n| **n / EACH == caller)
+                .map(|n| n % EACH)
+                .collect();
+            assert_eq!(own, (0..thread.join().unwrap()).collect::<Vec<_>>());
+        }
+        assert_eq!(drained.len(), accepted.load(Ordering::Relaxed));
+        assert_eq!(queue.progress().accepted, drained.len() as u64);
+    }
+}

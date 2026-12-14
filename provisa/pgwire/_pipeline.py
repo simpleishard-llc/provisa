@@ -42,7 +42,9 @@ import sqlglot
 from provisa.federation.execution_auth import plan_authorization
 from provisa.federation.model_answers import answers_in_force, holds_no_rows_aside, wakes_engine
 
+from provisa.api.org_runtime import sources_read as _sources_read
 from provisa.audit.pipeline import PendingAudit
+from provisa.core import handed_failure
 from provisa.core.session_time_zone import zone_cache_key
 from provisa.executor.result import ArrowResult, QueryResult
 from provisa.otel_compat import get_tracer as _get_tracer
@@ -60,6 +62,7 @@ from provisa.pgwire.governed_plan import (
 )
 
 if TYPE_CHECKING:
+    from provisa.api.org_runtime import SourcesRead
     from provisa.compiler.directives import CacheHint
     from provisa.compiler.params import EntryStatement
     from provisa.pgwire.client_statement import ClientStatement
@@ -140,6 +143,10 @@ class _Plan:
     source_id: str | None  # the DIRECT route's source; None on the engine's
     dialect: str
     exec_params: list | None = field(default=None)
+    # REQ-2404: the product the statement is written for, where several share ``dialect``
+    # (``direct_engine_kind``, :func:`_engine_product`): its JSON forms can be its own
+    # (``json_member.PRODUCT_FORMS``). None where the dialect is one product's.
+    product: str | None = None
     # REQ-913: the governed statement ``sql`` was written from, on a DIRECT plan: what the
     # terminal's own checks read (refuse_client_settings, refuse_server_reads), never ``sql``.
     governed_tree: Any = field(default=None, repr=False)
@@ -372,6 +379,19 @@ class _Plan:
     # source's EXPLAIN is written as a tree around the bound statement (REQ-913,
     # ``bind_style.explained``; ``sql`` already carries its render).
     direct_explain: bool | None = field(default=None)
+    # REQ-2404: whether governance wrote the caller's own session values into the statement, so
+    # it is this caller's alone and no read kept for the role.
+    reads_session: bool = field(default=False)
+    # REQ-1914: the sources as the model this plan is governed by was read with them
+    # (``org_runtime.SourcesRead``). None for a plan minted under no model.
+    sources_read: "SourcesRead | None" = field(default_factory=_sources_read, repr=False)
+
+    def refuse_moved(self) -> None:
+        """Refuse the plan when a source it reads has changed its connection since its model was
+        read (REQ-1914): when planned, and again as each of its statements is sent. An answer from
+        the response cache reads no source."""
+        if self.sources_read is not None and self.cache_hit is None:
+            self.sources_read.refuse_moved(self.sources)
 
     def bound_statement(
         self, pools: Any, values: list | None = None
@@ -381,6 +401,7 @@ class _Plan:
         (``SourcePool.bind_style``)."""
         assert self.direct is not None, "a DIRECT plan without its lowered statement"
         assert self.source_id is not None  # a DIRECT plan names its source
+        self.refuse_moved()
         given = self.exec_params if values is None else values
         style = pools.bind_style(self.source_id)
         analyze = self.direct_explain
@@ -413,6 +434,7 @@ def engine_statement(
     ``values``, none when neither gives any): written from ``physical_tree`` for the engine's
     driver at execute time (``EngineRuntime.bound``), inside its EXPLAIN when the plan
     explains."""
+    plan.refuse_moved()
     given = plan.exec_params if values is None else values
     if given is None:
         given = []
@@ -549,6 +571,10 @@ async def _optimize_and_route(
     from provisa.fakes.read_sql import reads_fakes
     from provisa.transpiler.router import Route, RouteDecision, decide_route
 
+    # REQ-1914: before the stages below read any source for the statement.
+    _read = _sources_read()
+    if _read is not None and _read.moved:
+        _read.refuse_moved(extract_sources(governed_tree, gov_ctx, ctx))
     # REQ-1942: a table a Test (synthetic) environment holds no generated copy of is refused as
     # that, first -- before the API stage, which would ask its source (a synthetic environment
     # calls no source API) or refuse it for a parameter no value could make readable (REQ-1986).
@@ -564,7 +590,10 @@ async def _optimize_and_route(
     # governance: the role's row filters and masks are part of what it answers.
     _view = _view_answering(exec_tree, ctx, state, is_mutation=is_mutation, building=building)
     if _view is not None:
+        from provisa.compiler.sql_rewrite import answered_reads_stand
+
         exec_tree = _view.tree
+        answered_reads_stand(exec_tree, ctx)
     # ``extra_selections``: the fields a GraphQL query reads of a graphql_remote table beyond its
     # columns (``CompiledQuery.gql_remote_extra_selections``), fetched with it.
     _rewrites, _values_ctes, _dropped = await _materialize_api_to_engine_cache(
@@ -1981,7 +2010,8 @@ def _sql_pre_key(
     from provisa.pgwire import request_prekey
     from provisa.security.rights import effective_domain_access_role
 
-    if role_surface(state, role_id) is None or temp_tables.action_of(sql) is not None:
+    surface = role_surface(state, role_id)
+    if surface is None or temp_tables.action_of(sql) is not None:
         return None
     _session_vars = (
         session_vars
@@ -1998,6 +2028,7 @@ def _sql_pre_key(
         as_of or "",
         list(wire_formats) if wire_formats is not None else None,
         current_catalog_request.get() is not None,
+        held=(surface,),
     )
 
 
@@ -2243,6 +2274,8 @@ class _Governed:
     stages_columns: bool
     # The schema generation it was governed under; a rebuild since then makes it stale.
     schema_generation: tuple[Any, Any]
+    # The surface it was governed on, whose model it is routed on (RoleSurface.model).
+    surface: Any
     # Governed-provenance: minted by govern_statement, verified by route_governed.
     stamp: str
     # When it reads each relation that keeps versions: the times its references' arguments said,
@@ -2339,6 +2372,7 @@ async def govern_statement(
     other check is. Stated by the product's own call site, as a GraphQL-built statement states
     ``sdl_joins``; no surface that carries a caller's SQL passes it."""
     from provisa.api.app import state
+    from provisa.api.governed_model import governed_on
 
     from provisa.audit.pipeline import write_denial
 
@@ -2349,7 +2383,36 @@ async def govern_statement(
         # REQ-1386: a refusal is auditable evidence — policy_denials reports on it.
         await write_denial(sql, role_id, None, None, state)
         raise PermissionError(f"No schema for role {role_id!r}")
+    # The rest of what governs it -- masks, tables, views, metrics, roles -- is that surface's
+    # model's, and what is kept of it is kept as that model's (REQ-1877): a rebuild may end at
+    # any await below.
+    with governed_on(state, surface, role_id):
+        return await _govern_on_surface(
+            sql,
+            role_id,
+            state,
+            surface,
+            session_vars=session_vars,
+            product_statement=product_statement,
+            as_of=as_of,
+            relation_argument=relation_argument,
+            parsed=parsed,
+        )
 
+
+async def _govern_on_surface(
+    sql: str,
+    role_id: str,
+    state: Any,
+    surface: Any,
+    *,
+    session_vars: dict[str, str] | None,
+    product_statement: bool,
+    as_of: str | None,
+    relation_argument: bool,
+    parsed: Callable[[], Any] | None,
+) -> _Governed:
+    """:func:`govern_statement` on ``surface``, the one it took, in the work bound to its model."""
     # REQ-1910: request entry on the raw-SQL path — the governance stage is traced at the level
     # the operator's windows and the statement's own `-- @provisa trace=debug` hint resolve to.
     from provisa.compiler.directives import cache_hint_for
@@ -2403,6 +2466,7 @@ async def govern_statement(
             # A request-level as-of decides which bitemporal views keep their reference.
             *([("provisa.as_of", as_of)] if as_of else []),
         ],
+        held=(surface,),
     )
     # REQ-2066: a stored view a user's read names, outside its read window -- judged per call on the
     # statement as written: a kept plan outlives the window, and governance expands the view.
@@ -2459,6 +2523,7 @@ async def _govern_anew(
     import sqlglot.expressions as exp
 
     from provisa.audit.pipeline import write_denial
+    from provisa.compiler.cte_utils import names_a_cte_in_scope
     from provisa.compiler.params import extract_params_comment, extract_relationship_guard_comment
     from provisa.compiler.sql_validator import (
         as_postgres,
@@ -2649,9 +2714,6 @@ async def _govern_anew(
                 # Read as validate_sql reads it: ``explode`` is no unnest (client_table_function).
                 # Each tree is read, never changed.
                 parsed_tree = _judged
-                _statement_ctes = (
-                    {c.alias for c in parsed_tree.find_all(exp.CTE)} if _table_functions else set()
-                )
                 # REQ-2249: a code command a view's definition calls reads its table arguments.
                 _read = [*parsed_tree.find_all(exp.Table)]
                 _read += view_command_inputs(parsed_tree, _view_commands)
@@ -2660,9 +2722,7 @@ async def _govern_anew(
                         continue  # REQ-2167: no relation; what it reads is the statement's own
                     if view_command(tbl, _view_commands) is not None:
                         continue  # REQ-2249: its table arguments are read in its place
-                    if client_table_function(tbl, _table_functions) or (
-                        not tbl.db and tbl.name in _statement_ctes
-                    ):
+                    if client_table_function(tbl, _table_functions) or names_a_cte_in_scope(tbl):
                         continue
                     tbl_name = tbl.name
                     tbl_db = tbl.db
@@ -2831,6 +2891,7 @@ async def _govern_anew(
         settings_read=_settings_read(governed_statement, governed_semantic),
         stages_columns=_staging,
         schema_generation=(state.schema_boot_id, state.schema_version),
+        surface=surface,
         stamp=_mint_stamp(),
         memo=_memo,
         as_of=as_of,
@@ -2872,10 +2933,13 @@ async def _bound_to_session(
 async def _route_bounded(governed: "_Governed", **how: Any) -> _Plan:
     """:func:`route_governed`, the plan carrying the row limit the statement was bounded at
     (REQ-1949). An EXPLAIN of the statement is no read of its rows and carries none."""
+    from provisa.api.app import state
     from provisa.api.data.materialization import statement_scratch
+    from provisa.api.governed_model import governed_on
 
-    with statement_scratch() as scratch:
+    with statement_scratch() as scratch, governed_on(state, governed.surface, governed.role_id):
         plan = await route_governed(governed, **how)
+        plan.refuse_moved()  # a kept route is decided without reading the sources again
     plan.scratch = tuple(scratch)
     if how.get("explain") is None:
         plan.row_limit = governed.gov_ctx.row_limit
@@ -3023,6 +3087,12 @@ class _StagedRead:  # REQ-2131
     as_of: str | None
 
 
+def _engine_product(state: Any) -> str | None:
+    """``_Plan.product`` of a statement the engine runs: PostgreSQL's dialect is several products'."""
+    engine = state.federation_engine
+    return engine.engine.backend.engine_kind if engine.dialect == "postgres" else None
+
+
 def _staged_plan(
     governed: "_Governed", staged: Any, *, params: list | None, as_of: str | None, audit: Any
 ) -> "_Plan":
@@ -3110,6 +3180,7 @@ async def _run_staged(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2131
         )
         part = await route_governed(governed, params=given or None, as_of=run.as_of)
         part.audit = None  # the statement's one record is its own
+        part.sources_read = plan.sources_read
         return (await _execute_plan_bound(part, state)).materialize()
 
     landed: list[str] = []
@@ -4126,6 +4197,7 @@ async def route_governed(
         # A view the statement does not reference is answered by none of the view stages: they
         # change only a reference to a view (read_views_at, answered_views).
         if _view_map and _kept_refs_view(governed.memo, governed.tree, _view_map, gov_ctx):
+            from provisa.compiler.sql_rewrite import refuse_brought_in
             from provisa.mv.view_read import answered_views, read_views_at
 
             if _qualified is _kept:
@@ -4140,6 +4212,7 @@ async def route_governed(
             # newly-introduced semantic refs to catalog-physical (same pass the outer SQL
             # went through before routing).
             _qualified = lowered_to_catalog_physical(_view_tree, ctx)
+            refuse_brought_in(_qualified, ctx)  # REQ-039: the tables the views' SQL reads
         # REQ-2109: a table updated in place is read from its version log under as_of.
         from provisa.mv.bitemporal_capture import read_logs
         from provisa.mv.time_travel import as_travel, read_snapshots
@@ -4188,6 +4261,7 @@ async def route_governed(
             ),
             source_id=None,
             dialect=state.federation_engine.dialect,
+            product=_engine_product(state),
             exec_params=exec_params,
             physical_sql=physical_sql,
             physical_tree=physical_tree,
@@ -4278,7 +4352,7 @@ async def route_governed(
                 # REQ-2236: Db2 and SAP HANA write by their operands' registered types.
                 column_types=direct_column_types(state, _direct_sid, dialect),
                 # REQ-2236: the product a dialect two products share is written for.
-                engine_kind=direct_engine_kind(dialect),
+                engine_kind=direct_engine_kind(dialect, state.source_types.get(_direct_sid)),
                 generated=False,  # REQ-2236: SQL a client wrote
                 # As a source of PostgreSQL's dialect is sent it (direct_physical).
                 json_build_object=dialect == "postgres",
@@ -4326,6 +4400,7 @@ async def route_governed(
             ),
             source_id=_direct_sid,
             dialect=dialect,
+            product=direct_engine_kind(dialect, state.source_types.get(_direct_sid)),
             exec_params=exec_params,
             catalog_settings=_catalog_settings(gov_ctx, ctx, state, _direct_sid, _table_ids),
             semantic_sql=_metric_semantic_sql,  # REQ-1322
@@ -5850,6 +5925,8 @@ class PlanRows:  # REQ-2399
     column_names: list[str]
     column_types: list[str] | None
     batches: AsyncIterator[list[tuple]]
+    # DirectResultStream.libpq_columns, on the DIRECT route.
+    libpq_columns: list[tuple[int, int]] | None = None
 
 
 async def govern_graphql_stream(  # REQ-2399, REQ-1224
@@ -5987,6 +6064,7 @@ async def _direct_plan_rows(plan: _Plan, state: Any) -> PlanRows:
 
     permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
     try:
+        handed_failure.raise_for_read()  # REQ-2404
         cursor = await state.source_pools.open_stream(
             plan.source_id, plan.bound_statement(state.source_pools)
         )
@@ -6010,7 +6088,10 @@ async def _direct_plan_rows(plan: _Plan, state: Any) -> PlanRows:
             permits.release()
 
     return PlanRows(
-        list(cursor.column_names), cursor.column_types, _drained(plan, state, _fetched(), _close)
+        list(cursor.column_names),
+        cursor.column_types,
+        _drained(plan, state, _fetched(), _close),
+        cursor.libpq_columns,
     )
 
 
@@ -6108,6 +6189,7 @@ def _kept_write(governed: Any) -> Any:
 async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027, REQ-028
     from provisa.transpiler.router import Route
 
+    plan.refuse_moved()
     if plan.kept is not None:
         # REQ-1942: a Reversible environment's mutation, kept in its change log.
         from provisa.pgwire.kept_mutations import keep
@@ -6671,6 +6753,8 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     :func:`route_governed`."""
     if state is None:
         from provisa.api.app import state  # type: ignore[assignment]
+    from provisa.api.governed_model import governed_on
+    from provisa.audit.pipeline import write_denial
     from provisa.core.statement_warnings import collecting
     from provisa.pgwire import request_prekey
 
@@ -6683,18 +6767,20 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     # response cache by its pre-key, never governed or routed again. A request whose API tables
     # are filled per call (API arguments, graphql_remote selections) is not pre-keyed.
     pending = None
+    surface = _compiled_surface(state, role_id)
     if (
-        serve_cached
+        surface is not None
+        and serve_cached
         and cache_hint.opt_in
         and deliver is None
         and explain is None
         and api_args is None
         and extra_selections is None
         and (compiled is None or not (compiled.api_args or compiled.gql_remote_extra_selections))
-        and role_id in state.contexts
     ):
         pending = _compiled_pre_key(
             state,
+            surface,
             sql,
             role_id,
             exec_params,
@@ -6703,6 +6789,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
             steward_hint,
             session_props,
             sdl_joins,
+            statement.implied,
         )
         # REQ-2066: judged per call on the statement as written.
         from provisa.mv.load_window import refuse_named_outside_window
@@ -6724,30 +6811,47 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
             compiled = prepared
             api_args = prepared.api_args or None
             extra_selections = prepared.gql_remote_extra_selections or None
-        plan = await _govern_and_route_compiled_planned(
-            statement,
-            role_id,
-            state=state,
-            api_args=api_args,
-            deliver=deliver,
-            buffered=buffered,
-            cache_hint=cache_hint,
-            serve_cached=serve_cached,
-            as_of=as_of,
-            steward_hint=steward_hint,
-            session_props=session_props,
-            columns=[c.column for c in compiled.columns] if compiled is not None else None,
-            api_compiled=compiled,
-            extra_selections=extra_selections,
-            sdl_joins=sdl_joins,
-            explain=explain,
-        )
+        # ONE snapshot of the role's surface for this statement, as on the raw-SQL stage: what it
+        # is governed, approved and routed on is that surface's model, whatever is in force by then.
+        surface = _compiled_surface(state, role_id)
+        if surface is None:
+            await write_denial(sql, role_id, None, None, state)  # REQ-1386: policy_denials
+            raise PermissionError(f"No schema for role {role_id!r}")
+        with governed_on(state, surface, role_id):
+            plan = await _govern_and_route_compiled_planned(
+                statement,
+                role_id,
+                state=state,
+                surface=surface,
+                api_args=api_args,
+                deliver=deliver,
+                buffered=buffered,
+                cache_hint=cache_hint,
+                serve_cached=serve_cached,
+                as_of=as_of,
+                steward_hint=steward_hint,
+                session_props=session_props,
+                columns=[c.column for c in compiled.columns] if compiled is not None else None,
+                api_compiled=compiled,
+                extra_selections=extra_selections,
+                sdl_joins=sdl_joins,
+                explain=explain,
+            )
+            plan.refuse_moved()  # a kept route is decided without reading the sources again
     plan.warnings = list(found)
     return await _attach_live_caps(await _attach_tier_caps(plan, state), state)
 
 
+def _compiled_surface(state: Any, role_id: str) -> Any:
+    """The surface a compiled statement of ``role_id`` is governed on, taken now, or None for a
+    role that is served no data."""
+    surface = role_surface(state, role_id)
+    return None if surface is None or surface.context is None else surface
+
+
 def _compiled_pre_key(
     state: Any,
+    surface: Any,
     sql: str,
     role_id: str,
     exec_params: list | None,
@@ -6756,6 +6860,7 @@ def _compiled_pre_key(
     steward_hint: str | None,
     session_props: dict[str, str] | None,
     sdl_joins: bool,
+    implied: bool,
 ) -> Any:
     """The pre-key of a compiled request (``request_prekey``): the compiled statement the surface
     produced from its request text through its own text-only kept plan (Cypher's kept
@@ -6775,6 +6880,8 @@ def _compiled_pre_key(
         steward_hint or "",
         sorted((session_props or {}).items()),
         sdl_joins,
+        implied,
+        held=(surface,),
     )
 
 
@@ -6782,7 +6889,8 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     statement: EntryStatement,
     role_id: str,
     *,
-    state: Any | None = None,
+    state: Any,
+    surface: Any,
     api_args: dict | None = None,
     deliver: Delivery | None = None,
     buffered: bool = False,
@@ -6798,19 +6906,15 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     explain: bool | None = None,
 ) -> _Plan:
     """Governance + routing for already-physical SQL. ``statement`` and ``sdl_joins``: see
-    :func:`_govern_and_route_compiled`; ``statement.text`` is its key.
+    :func:`_govern_and_route_compiled`; ``statement.text`` is its key. ``surface``: the role's,
+    as that function took it, in the work bound to its model.
 
     Used by the compiled transport paths after language-specific compilation. ``columns``: the
     output columns the compiler named, which the approval hook is told of (REQ-203)."""
-    if state is None:
-        from provisa.api.app import state  # type: ignore[assignment]
-    from provisa.audit.pipeline import begin_audit, write_denial
+    from provisa.audit.pipeline import begin_audit
 
     sql = statement.text
     exec_params = statement.exec_params
-    if role_id not in state.contexts:
-        await write_denial(sql, role_id, None, None, state)  # REQ-1386: policy_denials
-        raise PermissionError(f"No schema for role {role_id!r}")
 
     from provisa.compiler import temp_tables
     from provisa.compiler.write_admission import is_write
@@ -6837,8 +6941,10 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
         role_id,
         sql,
         sdl_joins,
+        statement.implied,  # as validated: the text does not say it (EntryStatement)
         as_of or "",
         temp_tables.plan_key(),
+        held=(surface,),
     )
     # REQ-2066: a stored view a user's read names, outside its read window -- judged per call on the
     # statement as written: a kept plan outlives the window, and governance expands the view.
@@ -6854,6 +6960,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                 statement,
                 role_id,
                 state,
+                surface,
                 _session_vars(),
                 sdl_joins=sdl_joins,
                 as_of=as_of,
@@ -6868,6 +6975,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
 
         # REQ-2404: one statement's simultaneous first requests govern it once.
         _governed = await planned(_slot, _build)
+        _reads_session = bool(_governed.settings_read)
         if not _own:
             _governed = await for_session(_slot, _governed, _session_vars, _compiled_for_session)
     sql, _compiled_tree, gov_ctx = _governed.sql, _governed.parsed, _governed.gov_ctx
@@ -6917,7 +7025,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
         from provisa.pgwire import request_prekey
 
         _result_shape = _kept_result_shape(
-            _memo, _governed_tree, gov_ctx.table_map, state.contexts[role_id], state
+            _memo, _governed_tree, gov_ctx.table_map, surface.context, state
         )
         # The approval hook is asked per call (REQ-203): while one is set, no pre-key records.
         _pending = request_prekey.take()
@@ -6972,7 +7080,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
             sql,
             role_id,
             state,
-            ctx=state.contexts[role_id],
+            ctx=surface.context,
             gov_ctx=gov_ctx,
             governed_sql=governed_sql,
             governed_tree=_governed_tree,
@@ -6998,6 +7106,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
             explain=explain,
         )
     plan.scratch = tuple(_scratch)
+    plan.reads_session = _reads_session
     if explain is None:  # an EXPLAIN of the statement is no read of its rows and carries none
         plan.row_limit = gov_ctx.row_limit  # REQ-1949
         plan.list_limit = gov_ctx.list_limit  # REQ-005
@@ -7147,6 +7256,7 @@ async def _govern_compiled(
     statement: EntryStatement,
     role_id: str,
     state: Any,
+    surface: Any,
     session_vars: dict[str, str],
     *,
     sdl_joins: bool,
@@ -7155,7 +7265,8 @@ async def _govern_compiled(
     """The value-independent half of the compiled stage: metric expansion, write admission,
     validation, governance. ``statement`` and ``sdl_joins``: see
     :func:`_govern_and_route_compiled` -- the statement as its surface built it, with its bound
-    values beside it (REQ-913), governed in place of any parse of text.
+    values beside it (REQ-913), governed in place of any parse of text. ``surface``: the role's,
+    whose context, row filters and model it is governed by.
 
     ``session_vars``: the caller's session variables, which a write is admitted on. The governed
     statement still names those it reads (``settings_read``), as one kept for every caller of the
@@ -7220,11 +7331,8 @@ async def _govern_compiled(
 
     from provisa.security.rights import require_role
 
-    from provisa.api.role_surface import built_surface
     from provisa.pgwire.governed_plan import role_governance
 
-    # One snapshot: context and row filters of one build.
-    surface = built_surface(state.surfaces[role_id])
     ctx = surface.context
 
     gov_ctx = role_governance(state, surface, role_id)
@@ -7579,6 +7687,7 @@ async def _route_compiled(
     # A view the statement does not reference is answered by none of the view stages: they change
     # only a reference to a view (read_views_at, answered_views).
     if _view_map and _kept_refs_view(memo, governed_tree, _view_map, gov_ctx):
+        from provisa.compiler.sql_rewrite import refuse_brought_in
         from provisa.mv.view_read import answered_views, read_views_at
 
         _exec_tree = _exec_tree.copy()
@@ -7588,6 +7697,7 @@ async def _route_compiled(
         # request's).
         _exec_tree = read_views_at(_exec_tree, state, travel)
         _exec_tree = answered_views(_exec_tree, _view_map, state, as_of=travel.default)
+        refuse_brought_in(_exec_tree, ctx)  # REQ-039: the tables the views' SQL reads
     # REQ-2109: a table updated in place is read from its version log at its reference's time.
     from provisa.mv.bitemporal_capture import read_logs
     from provisa.mv.time_travel import as_travel, read_history, read_snapshots
@@ -7856,6 +7966,7 @@ async def _route_compiled(
             result_shape=_kept_result_shape(memo, governed_tree, gov_ctx.table_map, ctx, state),
             source_id=None,
             dialect=state.federation_engine.dialect,
+            product=_engine_product(state),
             exec_params=exec_params,
             exec_sql=_exec_sql,
             physical_sql=physical_sql,
@@ -7941,7 +8052,7 @@ async def _route_compiled(
                 # REQ-2236: Db2 and SAP HANA write by their operands' registered types.
                 column_types=direct_column_types(state, _direct_sid, dialect),
                 # REQ-2236: the product a dialect two products share is written for.
-                engine_kind=direct_engine_kind(dialect),
+                engine_kind=direct_engine_kind(dialect, state.source_types.get(_direct_sid)),
                 # REQ-2236: the compiled path's statement is Provisa's own, from a graph IR.
                 generated=True,
                 # As a source of PostgreSQL's dialect is sent it (direct_physical).
@@ -7974,6 +8085,7 @@ async def _route_compiled(
             exec_sql=physical_sql,
             source_id=_direct_sid,
             dialect=dialect,
+            product=direct_engine_kind(dialect, state.source_types.get(_direct_sid)),
             exec_params=exec_params,
             auto_deliver=auto_deliver,  # REQ-1224: probed at the terminal
             engine_landing=_engine_landing if _probe_direct else None,
@@ -8217,7 +8329,7 @@ async def describe_pgwire_statement(  # REQ-589
     handed the reading of its tree as written (see :func:`govern_statement`)."""
     from provisa.api.app import state
     from provisa.pgwire.ext_surfaces import rewrite_surface_operators
-    from provisa.pgwire.function_call import detect_sql_function_call
+    from provisa.pgwire.function_call import standalone_call
     from provisa.compiler.parameter_types import parameter_types
     from provisa.compiler.result_shape import derive_result_shape
 
@@ -8225,7 +8337,9 @@ async def describe_pgwire_statement(  # REQ-589
     # it reaches the pipeline as its text (ClientStatement.written).
     statement = rewrite_surface_operators(statement)
     sql = statement.text
-    call = detect_sql_function_call(statement, state, role_id)
+    # Its columns are the command's declared ones, whatever its arguments: those written $N have no
+    # value until the Bind.
+    call = standalone_call(statement, state, role_id)
     if call is not None:
         return _Described(_function_call_shape(call[0], state), None)
     from provisa.compiler import temp_tables

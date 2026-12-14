@@ -24,6 +24,7 @@ import pytest
 
 from tests.unit.test_far_end_refusal_surfaces import _http, _request, recorded
 from tests.unit.test_far_end_served import _ORDERS, _PRODUCTS, _ROLE, _surfaces
+from tests.helpers import stand_in_plan
 
 BASE = "https://data.example.com"
 _NAME = f"{BASE}/vocab/catalog/products#name"
@@ -85,6 +86,59 @@ async def test_cypher(served, statement, code, tables):
     assert (status, body["code"]) == (403, "cypher.access_violations")
     assert {v["code"] for v in body["violations"]} == {code}
     _assert_denied(served, statement, tables)
+
+
+@pytest.mark.parametrize(
+    ("statement", "block", "tables"),
+    [
+        (_HIDDEN, "CALL { MATCH (p:Products) RETURN p } RETURN p", [_PRODUCTS]),
+        (
+            _UNRELATED,
+            "CALL { MATCH (o:Orders), (p:Products) RETURN o.id, p.name } RETURN 1 AS one",
+            _BOTH,
+        ),
+    ],
+    ids=["hidden column", "unrelated tables"],
+)
+async def test_cypher_independent_call_is_refused_as_the_read_on_its_own(
+    served, statement, block, tables
+):
+    alone = await _http(statement)
+    assert alone[0] == 403
+    served.records.clear()
+    assert await _http(block) == alone
+    _assert_denied(served, block, tables)
+
+
+async def test_cypher_a_later_independent_call_refused_is_the_one_denial(served, monkeypatch):
+    """The blocks before it are answered: a governed plan each, run by the one terminal."""
+    from provisa.executor.result import QueryResult
+    from provisa.pgwire import _pipeline
+
+    ran: list[str] = []
+
+    async def _planned(statement: Any, _role_id: str, **_route: Any) -> Any:
+        ran.append(statement.tree.sql(dialect="postgres"))
+        return stand_in_plan(physical_sql="SELECT 1", exec_sql=None, result_shape=None)
+
+    async def _executed(_plan: Any, _state: Any) -> QueryResult:
+        return QueryResult(rows=[(len(ran),)], column_names=["a" if len(ran) == 1 else "b"])
+
+    monkeypatch.setattr(_pipeline, "_govern_and_route_compiled", _planned)
+    monkeypatch.setattr(_pipeline, "_execute_plan", _executed)
+    monkeypatch.setattr(_pipeline, "require_governed_plan", lambda _plan: None)
+    first = "CALL { MATCH (o:Orders) RETURN o.id AS a }"
+    allowed = f"{first} CALL {{ MATCH (p:Products) RETURN p.name AS b }} RETURN a, b"
+    status, body = await _http(allowed)
+    assert (status, body["columns"], body["rows"]) == (200, ["a", "b"], [{"a": 1, "b": 2}])
+    assert len(ran) == 2 and served.records == []
+
+    ran.clear()
+    refused = f"{first} CALL {{ MATCH (p:Products) RETURN p AS b }} RETURN a, b"
+    status, body = await _http(refused)
+    assert (status, body["code"]) == (403, "cypher.access_violations")
+    assert len(ran) == 1, "the refused block reached the pipeline"
+    _assert_denied(served, refused, [_PRODUCTS])
 
 
 async def test_cypher_refused_again_is_recorded_again(served):

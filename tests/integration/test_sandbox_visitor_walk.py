@@ -317,7 +317,8 @@ def _view_status(tier, token: dict[str, str], view: str) -> str | None:
     assert listed.status_code == 200 and not listed.json().get("errors"), listed.text
     table = view.split(".")[-1].strip('"')
     return next(
-        (m["status"] for m in listed.json()["data"]["mvList"] if m["id"] == f"view-{table}"), None
+        (m["status"] for m in listed.json()["data"]["mvList"] if m["id"] == f"view-views.{table}"),
+        None,
     )
 
 

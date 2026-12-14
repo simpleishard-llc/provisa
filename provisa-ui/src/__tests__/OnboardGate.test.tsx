@@ -62,12 +62,23 @@ vi.mock("../lib/firebase", () => ({
   signOutFirebase: vi.fn().mockResolvedValue(undefined),
   currentFirebaseToken: vi.fn().mockResolvedValue(null),
 }));
+const controlPlane = vi.hoisted(() => ({ login: vi.fn() }));
+vi.mock("../lib/crossSubdomainAuth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/crossSubdomainAuth")>()),
+  redirectToControlPlaneLogin: controlPlane.login,
+}));
+const { fetchSandboxAddress } = vi.hoisted(() => ({ fetchSandboxAddress: vi.fn() }));
+vi.mock("../api/demoSandbox", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/demoSandbox")>()),
+  fetchSandboxAddress,
+}));
 vi.mock("../pages/OnboardOrgPage", () => ({
   OnboardOrgPage: () => <div data-testid="onboard-org-page" />,
 }));
 
 import { AuthMeError, fetchBootstrapStatus, fetchMe } from "../api/admin";
 import { signOutFirebase } from "../lib/firebase";
+import { declareBaseDomain } from "./declaredBaseDomain";
 import { noteOrgSelectionRefusal, orgSelectionRequired } from "../lib/orgSelection";
 const mockSignOutFirebase = vi.mocked(signOutFirebase);
 const mockFetchMe = vi.mocked(fetchMe);
@@ -463,8 +474,40 @@ describe("a live demo's visitor", () => {
     expect(mockBootstrapStatus).not.toHaveBeenCalled();
   });
 
-  it("ends the visit when its token is refused, leaving the browser's login as it was", async () => {
-    // A sandbox past its inactivity period: its token is gone, and this still applies.
+  it("is told its sandbox is over when its token is refused, and is not sent to sign in", async () => {
+    // A sandbox past its inactivity period: it is deleted, and its token with it.
+    const onSessionExpired = vi.fn();
+    localStorage.setItem("provisa_token", "login-token");
+    visit();
+    mockFetchMe.mockRejectedValue(new AuthMeError(401));
+    fetchSandboxAddress.mockResolvedValue({ demo: "retail", ended: true });
+    mockSignOutFirebase.mockClear();
+
+    renderGate(onSessionExpired);
+
+    expect(await screen.findByTestId("sandbox-over-open")).toBeInTheDocument();
+    expect(fetchSandboxAddress).toHaveBeenCalledWith("sbx0123456789ab");
+    expect(onSessionExpired).not.toHaveBeenCalled();
+    expect(localStorage.getItem("provisa_token")).toBe("login-token");
+    expect(mockSignOutFirebase).not.toHaveBeenCalled();
+  });
+
+  it("is told when what its sandbox was could not be asked, and may ask again", async () => {
+    const onSessionExpired = vi.fn();
+    visit();
+    mockFetchMe.mockRejectedValue(new AuthMeError(401));
+    fetchSandboxAddress.mockRejectedValueOnce(new Error("fetchSandboxAddress failed (503)"));
+    fetchSandboxAddress.mockResolvedValue({ demo: "retail", ended: true });
+
+    renderGate(onSessionExpired);
+
+    (await screen.findByTestId("identity-unavailable-retry")).click();
+    expect(await screen.findByTestId("sandbox-over-open")).toBeInTheDocument();
+    expect(onSessionExpired).not.toHaveBeenCalled();
+  });
+
+  it("ends the visit when its token is refused and no sandbox was its, leaving the browser's login as it was", async () => {
+    fetchSandboxAddress.mockResolvedValue({ demo: null, ended: false });
     const onSessionExpired = vi.fn();
     localStorage.setItem("provisa_token", "login-token");
     visit();
@@ -490,5 +533,44 @@ describe("a live demo's visitor", () => {
 
     await waitFor(() => expect(onSessionExpired).toHaveBeenCalled());
     expect(localStorage.getItem("provisa_token")).toBeNull();
+  });
+});
+
+// Reported on cloud.provisa.dev 2026-12-13: an account refused by an org it is not a member of had
+// its session ended, signed in again, and was refused again. The control plane's sign-in page says
+// who is signed in and what they can do (components/InviteArrival), so the session is left alone.
+describe("REQ-1289 on an org's own address", () => {
+  const dom = (globalThis as unknown as { jsdom: { reconfigure(o: { url: string }): void } }).jsdom;
+  const startUrl = window.location.href;
+
+  beforeEach(() => {
+    controlPlane.login.mockReset();
+    mockSignOutFirebase.mockClear();
+    declareBaseDomain("provisa.dev");
+    dom.reconfigure({ url: "https://acme.provisa.dev/query" });
+    localStorage.setItem("provisa_token", "t");
+  });
+  afterEach(() => {
+    declareBaseDomain(null);
+    dom.reconfigure({ url: startUrl });
+    localStorage.clear();
+  });
+
+  it("sends a signed-in account that is not a member to the control plane, still signed in", async () => {
+    const onSessionExpired = vi.fn();
+    mockFetchMe.mockRejectedValue(new AuthMeError(403));
+    renderGate(onSessionExpired);
+    await waitFor(() => expect(controlPlane.login).toHaveBeenCalledTimes(1));
+    expect(onSessionExpired).not.toHaveBeenCalled();
+    expect(mockSignOutFirebase).not.toHaveBeenCalled();
+    expect(localStorage.getItem("provisa_token")).toBe("t");
+  });
+
+  it("still ends a session the server does not accept (401)", async () => {
+    const onSessionExpired = vi.fn();
+    mockFetchMe.mockRejectedValue(new AuthMeError(401));
+    renderGate(onSessionExpired);
+    await waitFor(() => expect(onSessionExpired).toHaveBeenCalled());
+    expect(controlPlane.login).not.toHaveBeenCalled();
   });
 });
