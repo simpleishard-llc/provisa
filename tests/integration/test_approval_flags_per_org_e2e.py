@@ -14,8 +14,9 @@ REQ-247), on a started multi-tenant server.
 The policy, a webhook this test serves, denies whatever it is asked, so a covered read is refused
 and every other returns the source's rows. Each read is made over every protocol that serves a
 multi-tenant deployment, each naming the org as docs/security.md ("Naming the org") has it, and the
-policy is asked as the person who reads ("Who is asked as"). The Airport service names no org and
-serves none (REQ-1120).
+policy is asked as the person who reads ("Who is asked as"). Airport and the standard Flight
+SQL commands name no org and are refused on a multi-tenant deployment; Arrow Flight reads by a
+ticket that names one (REQ-1266).
 
 Two orgs: the deployment's own flags nothing, and ``acme`` is given a configuration flagging a table
 and a source of its own. The orgs of one deployment share its engine, which a native one is for a
@@ -69,6 +70,8 @@ _SHARED_CONFIG = Path(__file__).parents[1] / "fixtures" / "two_org_trino_config.
 #: No store of its own, as the harness gives a native engine: Trino reads replicas from the control
 #: plane's database.
 _NO_STORE = {"PROVISA_MATERIALIZE_URL": ""}
+#: What a SPARQL subject's IRI starts with.
+_PUBLIC_URL = {"PROVISA_PUBLIC_URL": "http://policy.test"}
 
 
 class _Policy:
@@ -118,7 +121,6 @@ class _Deployment:
         self.carol = tenancy.sign_in(boot, "carol")
         #: session token -> the username it signed in, and the user id the policy is asked as.
         self.people = {self.founder: ("founder", founder), self.carol: ("carol", carol)}
-        self._issued: dict[tuple[str, str], str] = {}
         self.configure(set(), boot.org_id)
 
     def create_acme(self) -> None:
@@ -143,22 +145,6 @@ class _Deployment:
             assert time.monotonic() < deadline, record
             time.sleep(1)
         assert record["provisioning_state"] == "ready", record
-
-    def access_token(self, token: str, org: str) -> str:
-        """A personal access token of ``token``'s person for ``org``, which it names itself: how a
-        Flight SQL driver, which has no place for an org, reads a multi-tenant deployment."""
-        if (token, org) not in self._issued:
-            status, text = self.http(
-                "POST",
-                "/auth/tokens",
-                token=token,
-                org=org,
-                role=_ROLE,
-                body={"name": "flight-sql", "scopes": [_ROLE]},
-            )
-            assert status == 200, tenancy.said(self.boot, "issue a token", status, text)
-            self._issued[token, org] = json.loads(text)["token"]
-        return self._issued[token, org]
 
     def http(
         self,
@@ -399,26 +385,6 @@ def _flight(at: _Deployment, table: str, token: str, org: str, env: str | None) 
         client.close()
 
 
-def _flight_sql(at: _Deployment, table: str, token: str, org: str, env: str | None) -> set:
-    import adbc_driver_flightsql.dbapi as flight_sql
-
-    del env
-    header = "adbc.flight.sql.rpc.call_header."
-    with (
-        flight_sql.connect(
-            f"grpc://127.0.0.1:{at.boot.ports['flight']}",
-            db_kwargs={
-                f"{header}authorization": f"Bearer {at.access_token(token, org)}",
-                f"{header}x-provisa-role": _ROLE,
-            },
-            autocommit=True,
-        ) as conn,
-        conn.cursor() as cursor,
-    ):
-        cursor.execute(f"SELECT id FROM sales.{table}")
-        return set(cursor.fetch_arrow_table().column("id").to_pylist())
-
-
 def _grpc(at: _Deployment, table: str, token: str, org: str, env: str | None) -> set:
     import grpc
     from google.protobuf.message_factory import GetMessageClass
@@ -489,7 +455,6 @@ _READS = {
     "pgwire": _pgwire,
     "bolt": _bolt,
     "flight": _flight,
-    "flight_sql": _flight_sql,
     "grpc": _grpc,
     "mcp": _mcp,
 }
@@ -534,9 +499,9 @@ def coordinator():
 
 
 @contextmanager
-def _deployment(**launch) -> Iterator[_Deployment]:
+def _deployment(engine: str = "duckdb", env: dict[str, str] | None = None) -> Iterator[_Deployment]:
     policy = _Policy()
-    boot = tenancy.boot_server(**launch)
+    boot = tenancy.boot_server(engine=engine, env={**_PUBLIC_URL, **(env or {})})
     try:
         engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
         with engine.connect() as conn:
@@ -577,14 +542,18 @@ def test_another_orgs_unflagged_tables_of_the_same_names_are_not(two_orgs, read)
     assert two_orgs.refused(_READS[read], two_orgs.boot.org_id) == set()
 
 
-@pytest.mark.parametrize("read", list(_READS))
-def test_a_changed_flag_is_in_force_when_its_configuration_is_applied(two_orgs, read):
+def test_a_changed_flag_is_in_force_when_its_configuration_is_applied(two_orgs):
+    """On every protocol, from the first read after it."""
+
+    def refused() -> dict[str, set]:
+        return {name: two_orgs.refused(read, _ORG) for name, read in _READS.items()}
+
     two_orgs.configure({"notes"}, _ORG)
     try:
-        assert two_orgs.refused(_READS[read], _ORG) == {"notes"}
+        assert refused() == {name: {"notes"} for name in _READS}
     finally:
         two_orgs.configure({"orders", "web-pg"}, _ORG)
-    assert two_orgs.refused(_READS[read], _ORG) == {"orders", "visits"}
+    assert refused() == {name: {"orders", "visits"} for name in _READS}
 
 
 @pytest.mark.parametrize("read", list(_ENV_READS))
