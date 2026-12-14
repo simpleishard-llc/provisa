@@ -8,15 +8,13 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""scripts/ci/fetch_govdata_jar.py waits out a Maven 429 for its Retry-After, and a 404 for the
-published jar, and fails naming the URL and the status when the repository keeps refusing. A jar
-already there, as the Actions cache restores it, is checked and not asked for again. The tests' own
-pinned jars (tests/maven_jars.py) are fetched by the same function."""
+"""tests/maven_jars.py waits out a Maven 429 for its Retry-After, and a 404 for the published jar,
+and fails naming the URL and the status when the repository keeps refusing. A jar already there, as
+the Actions cache restores it, is checked and not asked for again."""
 
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -30,15 +28,9 @@ from tests import maven_jars
 
 pytestmark = pytest.mark.unit
 
-_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "ci" / "fetch_govdata_jar.py"
 _JAR = b"jar-bytes"
-
-
-def _script():
-    spec = importlib.util.spec_from_file_location("fetch_govdata_jar", _SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+_NAME = "pinned-0.131.1.jar"
+_PATH = f"/pinned/0.131.1/{_NAME}"
 
 
 def _serve(refusals: int, status: int = 429):
@@ -76,12 +68,10 @@ def served(monkeypatch):
     def _make(refusals: int, status: int = 429):
         server, state = _serve(refusals, status)
         made.append(server)
-        module = _script()
-        monkeypatch.setattr(
-            module.trino_plugins, "_TRINO_PLUGIN_MAVEN", f"http://127.0.0.1:{server.server_port}"
-        )
-        monkeypatch.setattr(module, "SHA256", hashlib.sha256(_JAR).hexdigest())
-        return module, state, slept
+        url = f"http://127.0.0.1:{server.server_port}{_PATH}"
+        pinned = maven_jars.PinnedJar(url, hashlib.sha256(_JAR).hexdigest())
+        monkeypatch.setattr(maven_jars, "JARS", (pinned,))
+        return state, slept
 
     yield _make
     for server in made:
@@ -90,75 +80,78 @@ def served(monkeypatch):
 
 
 def test_429_then_200_downloads_after_the_retry_after(tmp_path, served):
-    module, state, slept = served(2)
-    assert module.main(str(tmp_path / "govdata.jar")) == 0
-    assert (tmp_path / "govdata.jar").read_bytes() == _JAR
+    state, slept = served(2)
+    assert maven_jars.main([str(tmp_path)]) == 0
+    assert (tmp_path / _NAME).read_bytes() == _JAR
     assert slept == [2, 2] and state["hits"] == 3
 
 
 def test_exhausted_retries_fail_naming_url_status_and_rate_limiting(tmp_path, served, capsys):
-    module, _state, slept = served(100)
-    assert module.main(str(tmp_path / "govdata.jar")) == 1
+    _state, slept = served(100)
+    assert maven_jars.main([str(tmp_path)]) == 1
     err = capsys.readouterr().err
-    assert "govdata-0.131.1.jar" in err and "HTTP 429" in err and "rate-limiting" in err
+    assert _NAME in err and "HTTP 429" in err and "rate-limiting" in err
     assert len(slept) == rate_limit.MAX_RETRIES
 
 
 def test_a_404_for_the_published_jar_is_waited_out(tmp_path, served):
     """Run 49200873062 was answered 404 at 02:58 UTC, run 49202662241 was given the jar at 03:13."""
-    module, state, slept = served(2, 404)
-    assert module.main(str(tmp_path / "govdata.jar")) == 0
-    assert (tmp_path / "govdata.jar").read_bytes() == _JAR
+    state, slept = served(2, 404)
+    assert maven_jars.main([str(tmp_path)]) == 0
+    assert (tmp_path / _NAME).read_bytes() == _JAR
     assert len(slept) == 2 and state["hits"] == 3
 
 
 def test_a_404_that_never_clears_fails_naming_the_address_after_the_bounded_waits(
     tmp_path, served, capsys
 ):
-    module, state, slept = served(100, 404)
-    assert module.main(str(tmp_path / "govdata.jar")) == 1
+    state, slept = served(100, 404)
+    assert maven_jars.main([str(tmp_path)]) == 1
     err = capsys.readouterr().err
-    assert "/govdata/0.131.1/govdata-0.131.1.jar: HTTP 404" in err and "rate-limiting" not in err
+    assert f"{_PATH}: HTTP 404" in err and "rate-limiting" not in err
     assert len(slept) == rate_limit.MAX_RETRIES and state["hits"] == rate_limit.MAX_RETRIES + 1
     assert sum(slept) <= rate_limit.MAX_TOTAL_WAIT
     assert list(tmp_path.iterdir()) == []
 
 
 def test_a_403_is_not_waited_on(tmp_path, served, capsys):
-    module, state, slept = served(100, 403)
-    assert module.main(str(tmp_path / "govdata.jar")) == 1
+    state, slept = served(100, 403)
+    assert maven_jars.main([str(tmp_path)]) == 1
     assert "HTTP 403" in capsys.readouterr().err
     assert state["hits"] == 1 and slept == []
 
 
 def test_the_restored_jar_is_checked_and_not_fetched(tmp_path, served):
-    module, state, _slept = served(0)
-    dest = tmp_path / "govdata.jar"
+    state, _slept = served(0)
+    dest = tmp_path / _NAME
     dest.write_bytes(_JAR)
-    assert module.main(str(dest)) == 0
+    assert maven_jars.main([str(tmp_path)]) == 0
     assert state["hits"] == 0
 
 
 def test_a_restored_jar_with_other_bytes_is_refused_by_name(tmp_path, served, capsys):
-    module, state, _slept = served(0)
-    dest = tmp_path / "govdata.jar"
+    state, _slept = served(0)
+    dest = tmp_path / _NAME
     dest.write_bytes(b"other bytes")
-    assert module.main(str(dest)) == 1
+    assert maven_jars.main([str(tmp_path)]) == 1
     err = capsys.readouterr().err
     assert str(dest) in err and hashlib.sha256(_JAR).hexdigest() in err
     assert state["hits"] == 0
 
 
 def test_a_download_with_other_bytes_is_refused_and_leaves_no_jar(tmp_path, served, monkeypatch):
-    module, _state, _slept = served(0)
-    monkeypatch.setattr(module, "SHA256", "0" * 64)
-    assert module.main(str(tmp_path / "govdata.jar")) == 1
+    served(0)
+    [pinned] = maven_jars.JARS
+    monkeypatch.setattr(maven_jars, "JARS", (maven_jars.PinnedJar(pinned.url, "0" * 64),))
+    assert maven_jars.main([str(tmp_path)]) == 1
     assert list(tmp_path.iterdir()) == []
 
 
-def test_the_cache_key_is_the_pinned_sum():
-    module = _script()
-    assert module.key() == f"maven-jars-govdata-{module.SHA256}"
+def test_the_cache_key_is_made_of_the_pinned_sums_alone(monkeypatch):
+    before = maven_jars.key()
+    moved = tuple(maven_jars.PinnedJar(f"{j.url}.moved", j.sha256) for j in maven_jars.JARS)
+    monkeypatch.setattr(maven_jars, "JARS", moved)
+    assert maven_jars.key() == before
 
 
 def test_the_suites_cache_key_moves_with_any_jars_sum(monkeypatch):

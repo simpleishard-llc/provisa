@@ -707,16 +707,6 @@ jobs:
           uv run python -c \
             "import os; from tests.integration.snowflake_warehouse import set_auto_suspend as a; print('the Snowflake warehouse suspends after', a(os.environ['SNOWFLAKE_WAREHOUSE'], 60), 'idle seconds')"
 
-      # Maven Central's location is the pin in tests/trino_plugins.py; the script adds the jar's
-      # version and SHA-256 (maintainer 2026-12-01: runtime assets come from registries). Kept in
-      # the Actions cache under that sum, and checked against it in every run.
-      - name: GovData engine jar (io.simpleishard:govdata)
-        uses: ./.github/actions/maven-jars
-        with:
-          phase: keep
-          script: scripts/ci/fetch_govdata_jar.py
-          path: lib/calcite-govdata-all.jar
-
       - name: Azure CLI login (Synapse provisioning)
         run: az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID" --output none
 
