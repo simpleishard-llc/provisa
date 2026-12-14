@@ -186,6 +186,28 @@ def test_the_statement_is_written_for_each_drivers_bind_style(
     assert bound.args(style) == (text, bound.parameters)
 
 
+@pytest.mark.parametrize(
+    ("said", "written"),
+    [
+        ("a = ANY($1)", "(a IN UNNEST(@p1))"),
+        ("a <> ALL($1)", "(NOT a IN UNNEST(@p1))"),
+        ("a <> ALL($1) IS NULL", "(NOT a IN UNNEST(@p1)) IS NULL"),
+        ("a = ANY($1::text[])", "(a IN UNNEST(CAST(@p1 AS ARRAY<STRING>)))"),
+        ("a <> ALL(ARRAY['x', 'y'])", "(NOT a IN UNNEST(['x', 'y']))"),
+        ("$1 = ANY(tags)", "CASE WHEN NOT tags IS NULL THEN @p1 IN UNNEST(tags) END"),
+        # A set of rows is no list, and neither is any other comparison a membership.
+        ("a = ANY(SELECT b FROM u)", "a = ANY (SELECT b FROM u)"),
+        ("a > ANY($1)", "a > ANY(@p1)"),
+    ],
+)
+def test_bigquery_reads_a_list_as_the_membership_it_has(said: str, written: str) -> None:
+    """REQ-913: BigQuery has no ``= ANY(list)`` or ``<> ALL(list)``, only ``IN UNNEST``, which
+    reads a null list as an empty one: where the list is computed, a null one answers null, as
+    PostgreSQL does."""
+    bound = _bound("bigquery", bind_style.BIGQUERY, [["x"]], f"SELECT 1 FROM t WHERE {said}")
+    assert bound.text == f"SELECT 1 FROM t WHERE {written}"
+
+
 def test_positional_values_follow_the_written_text() -> None:
     # The WITH clause is written ahead of the body the generator writes first.
     bound = _bound("trino", bind_style.QMARK, VALUES)

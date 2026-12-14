@@ -179,6 +179,65 @@ def test_bigquery_hands_the_executor_its_arrow_table():
     _assert_rows(result)
 
 
+@pytest.mark.parametrize("terminal", ["execute", "open_stream"])
+def test_bigquery_sends_a_null_and_a_list_with_the_type_the_statement_gives_them(terminal: str):
+    """REQ-913: the direct driver types a value that names no type as the engine does, by a dry
+    run sent no value, and sends a list as an array."""
+    from google.cloud import bigquery
+
+    from provisa.executor.drivers.bigquery import BigQueryDriver
+    from provisa.transpiler.bind_style import BIGQUERY, BoundStatement
+
+    sent: list[tuple[bool, list[dict]]] = []
+
+    def query(sql, job_config):
+        del sql
+        dry = bool(job_config.dry_run)
+        sent.append((dry, [p.to_api_repr() for p in job_config.query_parameters]))
+        if dry:
+            return SimpleNamespace(
+                undeclared_query_parameters=[
+                    bigquery.ArrayQueryParameter("p1", "STRING", []),
+                    bigquery.ScalarQueryParameter("p2", "DATE", None),
+                    bigquery.ArrayQueryParameter("p3", "INT64", []),
+                ]
+            )
+        result = SimpleNamespace(schema=[])
+        return SimpleNamespace(to_arrow=lambda: _TABLE, result=lambda: result)
+
+    driver = BigQueryDriver()
+    driver._client = SimpleNamespace(query=query)
+    statement = BoundStatement("SELECT @p1, @p2, @p3", (["a", None], None, []), BIGQUERY)
+
+    async def run() -> None:
+        read = await getattr(driver, terminal)(statement)
+        if terminal == "open_stream":
+            await read.fetch(1)
+
+    asyncio.run(run())
+
+    def listed(name: str, item: str, values: list) -> dict:
+        return {
+            "name": name,
+            "parameterType": {"type": "ARRAY", "arrayType": {"type": item}},
+            "parameterValue": {"arrayValues": [{"value": v} for v in values]},
+        }
+
+    null_date = {
+        "name": "p2",
+        "parameterType": {"type": "DATE"},
+        "parameterValue": {"value": None},
+    }
+    assert sent[0] == (True, [])
+    ((dry, values),) = sent[1:]
+    assert not dry
+    assert sorted(values, key=lambda p: p["name"]) == [
+        listed("p1", "STRING", ["a", None]),
+        null_date,
+        listed("p3", "INT64", []),
+    ]
+
+
 # -- the DIRECT terminal -------------------------------------------------------------------------
 
 
