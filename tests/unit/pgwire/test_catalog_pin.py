@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import pytest
 
-from provisa.pgwire.catalog_route import CatalogRequest, address
+from provisa.pgwire.catalog_route import CatalogRequest, address, addressed_statement
 from provisa.pgwire.client_statement import ClientStatement
 from provisa.transpiler.metadata_facts import catalog_facts
 
@@ -140,7 +140,7 @@ def test_a_read_of_what_every_table_shares_needs_no_pin():
     ),
 )
 def test_a_join_says_which_kind_of_pg_class_row_it_reads(sql, condition):
-    assert condition in address(ClientStatement(sql), _REQUEST)[0].replace('"', "")
+    assert condition in addressed_statement(ClientStatement(sql), _REQUEST).replace('"', "")
 
 
 @pytest.mark.parametrize(
@@ -153,4 +153,4 @@ def test_a_join_says_which_kind_of_pg_class_row_it_reads(sql, condition):
     ),
 )
 def test_a_join_that_binds_no_pg_class_row_says_nothing_of_its_kind(sql):
-    assert "relkind" not in address(ClientStatement(sql), _REQUEST)[0]
+    assert "relkind" not in addressed_statement(ClientStatement(sql), _REQUEST)

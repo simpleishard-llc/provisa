@@ -85,6 +85,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from provisa._encoders import plans
+from provisa.compiler.governed_relation import reserved_names_written
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
@@ -239,6 +240,8 @@ def compiled_query_cache_key(
             person_id or "",
             "g1" if bypass_relationship_guard else "g0",
             judged_shape_digest(judged, constants),
+            # REQ-266: a name Provisa marked as its own is allowed where the same text is refused.
+            *reserved_names_written(judged),
         ]
     )
 
