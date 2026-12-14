@@ -60,7 +60,7 @@ def instance(tmp_path_factory) -> Iterator[Instance]:
         "description": "Reads the pet store's domain alone.",
         "capabilities": [*analyst["capabilities"], "catalog_read"],
         "domain_access": ["pet-store"],
-        "parents": analyst["parents"],
+        "parents": ["developer"],  # the standard role that brings catalog_read
     }
     path.write_text(yaml.safe_dump({"includes": [str(shipped)], "roles": [store_only]}))
     mp = MonkeyPatch()
