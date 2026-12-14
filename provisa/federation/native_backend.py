@@ -1495,6 +1495,13 @@ class NativeEngineBackend(EngineBackend):
 
         return arrow_batches_from_rows(rt.run_sync(*call))
 
+    def execute_read(self, state: Any, statement: BoundStatement, *, kept: bool) -> ResultStream:
+        call = self._runtime_call(statement)
+        rt = self._reading(state, statement)
+        if not kept and hasattr(rt, "run_arrow_read"):  # its Arrow is another driver's
+            return rt.run_arrow_read(*call)
+        return rt.run_sync(*call)
+
     # -- cache terminal (materialization store) --------------------------------
 
     @contextmanager

@@ -1386,7 +1386,7 @@ Todos los orígenes comparten un conjunto común de campos.
 | `path` | No | `null` | Ruta de archivo o URI en la nube para orígenes basados en archivo y de objeto/lake |
 | `base_url` | No | `null` | URL base para orígenes OpenAPI |
 | `pool_min` | No | `1` | Tamaño mínimo del pool de conexiones |
-| `pool_max` | No | `5` | Tamaño máximo del pool de conexiones |
+| `pool_max` | No | `10` | Máximo de conexiones que cada proceso worker abre con este origen; consulte [Conexiones a un origen](how-to-scale.md#connections-to-a-source) |
 | `use_pgbouncer` | No | `false` | Enruta las conexiones a través de PgBouncer |
 | `pgbouncer_port` | No | `6432` | Puerto de PgBouncer |
 | `cache_enabled` | No | `true` | Habilita el almacenamiento en caché de respuestas de API |

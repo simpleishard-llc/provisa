@@ -934,6 +934,12 @@
           "off": "Desativar os decimais exatos envia cada decimal como número. Os dígitos enviados continuam exatos, mas um cliente que lê números como double, como o JavaScript, arredonda depois de cerca de 15 dígitos."
         }
       }
+    },
+    "search": {
+      "text_time_limit": {
+        "label": "Limite de tempo da pesquisa de texto",
+        "help": "Quanto tempo uma pesquisa de texto por SQL ou MCP pode levar para dar sua única resposta classificada. Um banco de dados que não tiver respondido até lá é indicado como não pesquisado. A página de pesquisa mostra os resultados de cada banco de dados assim que ele termina e não usa este limite."
+      }
     }
   }
 }

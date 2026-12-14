@@ -934,6 +934,12 @@
           "off": "Turning exact decimals off sends every decimal as a number. The digits sent are still exact, but a client that reads numbers as doubles, as JavaScript does, rounds past about 15 digits."
         }
       }
+    },
+    "search": {
+      "text_time_limit": {
+        "label": "Text search time limit",
+        "help": "How long a text search over SQL or MCP may take to give its one ranked answer. A database that has not answered by then is named as not searched. The Search page shows each database's results as it finishes and does not use this limit."
+      }
     }
   }
 }

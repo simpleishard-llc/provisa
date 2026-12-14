@@ -18,6 +18,7 @@ import { writeGrantInputs } from "../../hooks/useWriteGrants";
 import type { MutationResult, RegisteredTable } from "../../types/admin";
 import { buildTableUpdateInput } from "./helpers";
 import { declaredPaging, pagingInput } from "./paging";
+import { registeredText } from "./proseColumns";
 import { registeredTable } from "./registeredTable";
 import type { Registration } from "./draftTable";
 
@@ -39,7 +40,10 @@ export function registrationInput(
     // REQ-2000: a vector whose model was not named is not registered, as it was offered.
     ...buildTableUpdateInput({
       ...draft,
-      columns: draft.columns.filter((c) => vectorOf(c.path) === null || Boolean(c.embeddingModel)),
+      columns: registeredText(
+        draft.columns.filter((c) => vectorOf(c.path) === null || Boolean(c.embeddingModel)),
+        registration.textProposal ?? null,
+      ),
     }),
     // REQ-2307: a version says what an update read; a new table has none.
     version: undefined,

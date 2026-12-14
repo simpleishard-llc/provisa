@@ -1403,7 +1403,7 @@ Toutes les sources partagent un jeu commun de champs.
 | `path` | Non | `null` | Chemin de fichier ou URI cloud pour les sources fondées sur des fichiers et les sources objet/lac |
 | `base_url` | Non | `null` | URL de base pour les sources OpenAPI |
 | `pool_min` | Non | `1` | Taille minimale du pool de connexions |
-| `pool_max` | Non | `5` | Taille maximale du pool de connexions |
+| `pool_max` | Non | `10` | Maximum de connexions que chaque processus worker ouvre vers cette source ; voir [Connexions à une source](how-to-scale.md#connections-to-a-source) |
 | `use_pgbouncer` | Non | `false` | Router les connexions à travers PgBouncer |
 | `pgbouncer_port` | Non | `6432` | Port PgBouncer |
 | `cache_enabled` | Non | `true` | Activer la mise en cache des réponses d'API |

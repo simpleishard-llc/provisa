@@ -934,6 +934,12 @@
           "off": "Wenn Sie exakte Dezimalzahlen ausschalten, wird jede Dezimalzahl als Zahl gesendet. Die gesendeten Ziffern sind weiterhin exakt, aber ein Client, der Zahlen als Double liest, wie JavaScript, rundet ab etwa 15 Ziffern."
         }
       }
+    },
+    "search": {
+      "text_time_limit": {
+        "label": "Zeitlimit der Textsuche",
+        "help": "Wie lange eine Textsuche über SQL oder MCP für ihre eine, nach Rang geordnete Antwort brauchen darf. Eine Datenbank, die bis dahin nicht geantwortet hat, wird als nicht durchsucht genannt. Die Suchseite zeigt die Ergebnisse jeder Datenbank, sobald sie fertig ist, und verwendet dieses Limit nicht."
+      }
     }
   }
 }

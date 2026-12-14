@@ -92,7 +92,7 @@ provisa run [--demo] [--host HOST] [--api-port PORT] [--ui-port PORT]
 | `--no-browser` | disattivato | Salta l'apertura di un browser quando la UI è pronta; stampa comunque l'URL |
 | `--reset` | disattivato | Elimina e ricostruisce lo store del control plane embedded prima di avviarsi; usalo dopo un aggiornamento di Provisa se l'avvio segnala una discrepanza di schema |
 | `--data-dir` | `~/.provisa/native` | Directory che contiene il cluster PostgreSQL embedded e la cache delle estensioni DuckDB |
-| `--mode` | `every` | Modalità di processo: `every` serve richieste ed esegue il lavoro in background; `query` serve solo richieste; `coordinator` esegue solo il lavoro in background. Vedere [How to Scale](how-to-scale.md) |
+| `--mode` | `every` | Modalità di processo: `every` serve richieste ed esegue il lavoro in background; `query` serve solo richieste; `coordinator` esegue solo il lavoro in background. Vedere [Come scalare](how-to-scale.md) |
 | `--region` | _(nessuno)_ | La regione della piattaforma che questo nodo serve. Obbligatorio quando la piattaforma dichiara regioni; rifiutato quando non ne dichiara. Si imposta con `PROVISA_REGION` |
 
 ### Variabili d'ambiente {: #environment-variables }

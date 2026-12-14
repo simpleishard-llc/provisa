@@ -519,11 +519,8 @@ async def invoke_command(
     (``None`` when the command declares no column contract). The admin test call reports it."""
     fn = state.tracked_functions.get(name)
     if fn:
-        role = admit_command(fn, state, role_id, name)
+        args = await _approved(name, fn, args, state, role_id)
         assert role_id is not None
-        args = _with_defaults(fn, args)  # REQ-2168: an omitted argument takes its default
-        if fn.get("requires_approval"):
-            await _require_approval(fn, args, state, role_id, role)
         if fn.get("impl_kind") == "statement":
             rows = await _run_recorded(fn, args, state, role_id)  # REQ-2001
             return await _answered(rows, fn, role_id, state)
@@ -546,6 +543,36 @@ async def invoke_command(
         # environment; the call is refused saying why, on every surface.
         raise ApiError(409, "functions.not_defined_synthetic", reason, name=name)
     raise unknown_command(name)
+
+
+async def _approved(name: str, fn: dict, args: dict, state, role_id: str | None) -> dict:
+    """A call of command ``fn`` admitted for ``role_id``, and approved where it needs approval: its
+    arguments, an omitted one taking its default (REQ-2168)."""
+    role = admit_command(fn, state, role_id, name)
+    args = _with_defaults(fn, args)
+    if fn.get("requires_approval"):
+        await _require_approval(fn, args, state, role_id, role)
+    return args
+
+
+async def admitted_call(name: str, given: dict, state, role_id: str) -> tuple[dict, dict]:
+    """A call of the built-in command ``name`` that its own surface runs part by part (REQ-2282, a
+    search streamed by source): admitted, its named arguments bound and read as their declared
+    types, approved and recorded as :func:`invoke_command` does, and not run. The command and its
+    arguments; each part's rows pass :func:`answered_rows`."""
+    bound = bind_named_args(name, given, state, role_id)
+    fn = state.tracked_functions[name]
+    declared = [a for a in fn.get("arguments") or [] if a.get("name")]
+    bound = _of_declared_types(name, declared, bound)
+    args = await _approved(name, fn, bound, state, role_id)
+    _record_call(name, args, state, role_id)
+    return fn, args
+
+
+async def answered_rows(rows: list[dict], fn: dict, role_id: str, state) -> list[dict]:
+    """``rows`` of a call :func:`admitted_call` opened, as the role may see them."""
+    governed, _enforcement = await _answered(rows, fn, role_id, state)
+    return governed
 
 
 async def _answered(
@@ -646,6 +673,7 @@ async def _require_approval(fn: dict, args: dict, state, role_id: str | None, ro
     """REQ-1924: a command that needs approval runs only when the deployment's approval hook
     (REQ-203) approves the call -- who calls it, as which role, with what arguments. A
     deployment with no hook cannot approve one, so the call is refused."""
+    from provisa.audit.context import asking_user
     from provisa.auth.approval_hook import ApprovalRequest
     from provisa.core.request_context import session_vars_for
 
@@ -659,7 +687,7 @@ async def _require_approval(fn: dict, args: dict, state, role_id: str | None, ro
         )
     verdict = await hook.evaluate(
         ApprovalRequest(
-            user=role_id or "",
+            user=asking_user(),
             roles=[role_id] if role_id else [],
             tables=[],
             columns=[],
@@ -669,11 +697,14 @@ async def _require_approval(fn: dict, args: dict, state, role_id: str | None, ro
             arguments=args,
         )
     )
-    if not verdict.approved:
+    reason = None if verdict.approved else str(verdict.reason)
+    if verdict.approved and verdict.additional_filter is not None:
+        reason = "its filter cannot be applied to a command, which reads no table"
+    if reason is not None:
         raise ApiError(
             403,
             "functions.approval_denied",
-            f"Approval denied for {fn['name']!r}: {verdict.reason}",
+            f"Approval denied for {fn['name']!r}: {reason}",
             name=fn["name"],
-            reason=str(verdict.reason),
+            reason=reason,
         )

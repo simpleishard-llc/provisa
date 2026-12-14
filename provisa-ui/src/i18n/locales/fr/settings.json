@@ -934,6 +934,12 @@
           "off": "Désactiver les décimaux exacts envoie chaque décimal sous forme de nombre. Les chiffres envoyés restent exacts, mais un client qui lit les nombres en double précision, comme JavaScript, arrondit au-delà d'environ 15 chiffres."
         }
       }
+    },
+    "search": {
+      "text_time_limit": {
+        "label": "Limite de temps de la recherche de texte",
+        "help": "Durée maximale d'une recherche de texte par SQL ou MCP pour donner son unique réponse classée. Une base de données qui n'a pas répondu d'ici là est signalée comme non interrogée. La page de recherche affiche les résultats de chaque base de données dès qu'elle a terminé et n'utilise pas cette limite."
+      }
     }
   }
 }

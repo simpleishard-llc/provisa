@@ -149,7 +149,7 @@ def test_an_infinite_interval_keeps_its_fields(text: str):
     """PostgreSQL 17's interval infinities, which the embedded 16 cannot write, read by the
     engine's reader of interval_out's text."""
     from provisa.core.ir_types import interval_parts
-    from provisa.federation.pg_runtime import _interval
+    from provisa.federation.psycopg2_reads import _interval
     from provisa.transpiler.pg_type_literals import interval_fields, interval_text
 
     fields = interval_parts(_interval(text, None))
@@ -159,7 +159,7 @@ def test_an_infinite_interval_keeps_its_fields(text: str):
 def test_an_interval_in_another_style_is_refused():
     import psycopg2
 
-    from provisa.federation.pg_runtime import _interval
+    from provisa.federation.psycopg2_reads import _interval
 
     with pytest.raises(psycopg2.DataError, match="can't read interval '\\+0-3'"):
         _interval("+0-3", None)

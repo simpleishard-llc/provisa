@@ -13,11 +13,13 @@
 
 HTTP, gRPC, Flight and MCP authenticate each call. A pgwire or Bolt connection signs in once and
 lives for hours, so it keeps a :class:`Standing`: the access stamps as they were BEFORE its
-credential was checked, and the moment the first grant or token it rests on ends by itself. Before
+credential was checked, when that credential ends, and when the first grant it rests on does. Before
 each statement :meth:`Standing.holds` compares them with the worker's readings in memory
 (``provisa/auth/access_watch.py``). When one differs the connection resolves what it signed in with
 again (:func:`again`): unchanged, it goes on; holding other roles, it acts as those; with the
-account, token, membership or role gone, it ends.
+account, token, membership or role gone, it ends. Once the credential's own end has passed it ends
+too, naming the expiry (:class:`SignInExpired`), as a transport that checks the credential on each
+request refuses it then.
 
 A statement already running finishes under the rights it began with. What only an external identity
 provider knows (an account disabled there, a role claim changed there) moves no stamp here and is
@@ -28,13 +30,16 @@ read at the next sign-in."""
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 import sqlalchemy.exc as sa_exc
 
 from provisa.auth import access_watch
+from provisa.core import request_deadline
 from provisa.core.database import PoolBusy
+from provisa.core.request_context import reset_current_org, set_current_org
 
 if TYPE_CHECKING:
     from provisa._encoders.token import Reading
@@ -44,25 +49,68 @@ if TYPE_CHECKING:
 #: The providers whose accounts are Provisa's own: a write here ends one.
 _OWN_ACCOUNTS = frozenset({"basic", "simple"})
 
+#: The longest a statement waits for this worker to load a model another process changed.
+_LOAD_WAIT_S = 5.0
+
 
 class SignInEnded(PermissionError):
     """What a connection signed in with no longer signs in, or holds no role it acts as. Says
     nothing of why: the client is told no more than any refused caller."""
 
-    def __init__(self) -> None:
+    sqlstate = "42501"
+
+    def __init__(self, message: str | None = None) -> None:
         from provisa.security.role_probe import NOT_PERMITTED
 
-        super().__init__(NOT_PERMITTED)
+        super().__init__(NOT_PERMITTED if message is None else message)
+
+
+class SignInExpired(SignInEnded):
+    """The credential a connection signed in with has passed its own end."""
+
+    sqlstate = "28000"
+
+    def __init__(self) -> None:
+        super().__init__("the credential this connection signed in with has expired; sign in again")
 
 
 class Standing:
-    """One sign-in's access stamps and its own end."""
+    """One sign-in's own end. All there is to a sign-in where no control plane is bound: nothing
+    then records a grant, membership, account or token, so none can change."""
+
+    def __init__(self) -> None:
+        self._credential_ends: int | None = None
+
+    def presented(self, identity: AuthIdentity) -> None:
+        """The credential the connection signed in with: called once it is checked."""
+        self._credential_ends = identity.credential_ends
+
+    def in_org(self, org_id: str) -> None:
+        """The roles are read in ``org_id``: called before they are."""
+
+    def until(self, sign_in: SignIn) -> None:
+        """What the roles read came to."""
+
+    def holds(self) -> bool:
+        """Whether nothing it rests on changed. :class:`SignInExpired` once its credential ended;
+        :class:`access_watch.Unconfirmed` when this worker cannot say."""
+        self._unexpired(int(time.time()))
+        return True
+
+    def _unexpired(self, now: int) -> None:
+        if self._credential_ends is not None and now >= self._credential_ends:
+            raise SignInExpired
+
+
+class _Watched(Standing):
+    """One sign-in's access stamps too."""
 
     def __init__(self, state: Any) -> None:
         """Read before the credential is checked: a write made meanwhile then differs from it.
         :class:`access_watch.Unconfirmed` when the stamps cannot be read."""
         from provisa.auth.held_assignments import root_org_id
 
+        super().__init__()
         self._state = state
         self._watch = access_watch.of(state)
         self._home = root_org_id(state)
@@ -73,34 +121,28 @@ class Standing:
         self._ends: int | None = None
 
     def in_org(self, org_id: str) -> None:
-        """The roles are read in ``org_id``: called before they are."""
         self._planes = self._watch.planes(self._home, org_id)
         self._org = self._watch.reading(self._planes).org
 
-    def until(self, sign_in: SignIn, identity: AuthIdentity) -> None:
-        """The end no write announces: the first of the grants' and a personal access token's."""
-        ends = [] if sign_in.ends is None else [int(sign_in.ends.timestamp())]
-        if identity.credential == "pat":
-            assert identity.proven_until is not None  # auth.pat says when each token ends
-            ends.append(identity.proven_until)
-        self._ends = min(ends) if ends else None
+    def until(self, sign_in: SignIn) -> None:
+        # No write announces the end of a grant given for a time.
+        self._ends = None if sign_in.ends is None else int(sign_in.ends.timestamp())
 
     def holds(self) -> bool:
-        """Whether nothing it rests on changed. :class:`access_watch.Unconfirmed` when this worker
-        cannot say."""
+        super().holds()
         now: Reading = self._watch.reading(self._planes)
+        # By whichever clock is later, as a kept principal's end is judged.
+        self._unexpired(now.at)
         return (
             (now.platform, now.home, now.org) == (self._platform, self._at_home, self._org)
             and self._state.auth_reconfig_generation == self._rules
-            # By whichever clock is later, as a kept principal's end is judged.
             and (self._ends is None or max(now.at, int(time.time())) < self._ends)
         )
 
 
-def begin(state: Any) -> Standing | None:
-    """The standing of a connection about to sign in. None with no control plane bound: nothing
-    then records a grant, membership, account or token, so none can change."""
-    return None if state.admin_db is None else Standing(state)
+def begin(state: Any) -> Standing:
+    """The standing of a connection about to sign in."""
+    return Standing() if state.admin_db is None else _Watched(state)
 
 
 @dataclass(frozen=True)
@@ -109,7 +151,7 @@ class Renewed:
 
     standing: Standing
     identity: AuthIdentity
-    sign_in: SignIn
+    sign_in: SignIn | None  # None: it has opened no org yet, so no role of it was read
 
 
 async def again(
@@ -139,18 +181,19 @@ async def _resolved(
     transport: str,
 ) -> Renewed:
     """Resolve the sign-in ``identity`` came of as it stands now, for a connection bound to
-    ``org_id`` (None: to no org yet) whose roles are read in ``roles_in`` (None: the
-    deployment's). :class:`SignInEnded` when it stands no more."""
+    ``org_id`` (None: to no org yet) whose roles are read in ``roles_in`` (None: in no org yet, and
+    none is read). :class:`SignInEnded` when it stands no more."""
     from provisa.api.org_resolve import OrgResolutionError, resolve_session_org
     from provisa.auth.held_assignments import may_act_cross_org, sign_in
     from provisa.security import role_probe
 
-    standing = Standing(state)
+    standing = _Watched(state)
     if roles_in is not None:
         standing.in_org(roles_in)
     if state.auth_config is None:
         raise SignInEnded  # the deployment no longer signs anyone in
     identity = await _identity_now(state, identity)
+    standing.presented(identity)
     if org_id is not None and state.multitenancy:
         try:
             await resolve_session_org(
@@ -164,12 +207,34 @@ async def _resolved(
             raise SignInEnded from gone
     if await role_probe.suspended(identity, org_id, transport):  # REQ-2076
         raise SignInEnded
+    if roles_in is None:
+        return Renewed(standing, identity, None)
     try:
         holds = await sign_in(state, identity, roles_in)
     except PermissionError as gone:
         raise SignInEnded from gone
-    standing.until(holds, identity)
+    standing.until(holds)
+    await _loaded(state, roles_in, holds.may_name)
     return Renewed(standing, identity, holds)
+
+
+async def _loaded(state: Any, org_id: str, roles: Iterable[str]) -> None:
+    """Have this worker hold ``roles``, held in ``org_id``, as the model stored now defines them:
+    one made by another process since the last load is no role that is gone. One the model does not
+    define is left to the caller. :class:`access_watch.Unconfirmed` while the model is not loaded."""
+    from provisa.api.model_reload import catch_up_within
+
+    token = set_current_org(org_id)
+    try:
+        if all(role in state.roles for role in roles):
+            return
+    finally:
+        reset_current_org(token)
+    runtime = state.org_registry.get(org_id)
+    left = request_deadline.remaining()
+    wait = _LOAD_WAIT_S if left is None else min(left, _LOAD_WAIT_S)
+    if runtime is None or not await catch_up_within(runtime, wait):
+        raise access_watch.Unconfirmed
 
 
 async def _identity_now(state: Any, identity: AuthIdentity) -> AuthIdentity:
@@ -182,6 +247,8 @@ async def _identity_now(state: Any, identity: AuthIdentity) -> AuthIdentity:
         try:
             return await PersonalAccessTokenStore(state.admin_db).by_hash(identity.credential_id)
         except TokenRefused as gone:
+            if gone.reason == "expired":
+                raise SignInExpired from gone
             raise SignInEnded from gone
     from provisa.auth.wiring import build_auth_provider
 
@@ -189,7 +256,9 @@ async def _identity_now(state: Any, identity: AuthIdentity) -> AuthIdentity:
     if provider.provider_name not in _OWN_ACCOUNTS:
         return identity
     try:
-        return await provider.reread(identity)
+        now = await provider.reread(identity)
     except ValueError as gone:
         # A provider raises ValueError for an account that no longer signs in, as sign-in does.
         raise SignInEnded from gone
+    # The account is read again, not the credential: that ends when it did.
+    return replace(now, credential_ends=identity.credential_ends)

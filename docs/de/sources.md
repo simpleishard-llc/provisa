@@ -1405,7 +1405,7 @@ Alle Quellen teilen eine gemeinsame Menge von Feldern.
 | `path` | Nein | `null` | Dateipfad oder Cloud-URI für dateibasierte und Objekt-/Lake-Quellen |
 | `base_url` | Nein | `null` | Basis-URL für OpenAPI-Quellen |
 | `pool_min` | Nein | `1` | Minimale Connection-Pool-Größe |
-| `pool_max` | Nein | `5` | Maximale Connection-Pool-Größe |
+| `pool_max` | Nein | `10` | Höchstzahl der Verbindungen, die jeder Worker-Prozess zu dieser Quelle öffnet; siehe [Verbindungen zu einer Quelle](how-to-scale.md#connections-to-a-source) |
 | `use_pgbouncer` | Nein | `false` | Verbindungen über PgBouncer routen |
 | `pgbouncer_port` | Nein | `6432` | PgBouncer-Port |
 | `cache_enabled` | Nein | `true` | API-Response-Caching aktivieren |

@@ -144,8 +144,8 @@ def _gov() -> GovernanceContext:
 
 
 _GOVERNED = (
-    'SELECT o.id, o.email FROM (SELECT "o"."id" AS "id", \'***\' AS "email" '
-    'FROM sales.orders AS "o" WHERE "o"."region" = \'east\') AS o'
+    'SELECT o.id, o.email FROM (SELECT "_provisa_source"."id" AS "id", \'***\' AS "email" '
+    'FROM sales.orders AS "_provisa_source" WHERE "_provisa_source"."region" = \'east\') AS o'
 )
 
 

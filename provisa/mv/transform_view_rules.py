@@ -381,10 +381,13 @@ def tables_read(
     table_map: Mapping[str, int],
     views: Mapping[str, str],
     commands: Mapping[str, dict],
+    owned: Collection[str] = (),
 ) -> set[int]:
     """Every registered table ``definition`` reads, anywhere in it, through the other ``views``
     it reads (each view's own table among them: its rules hold on its rows) and as the tables a
-    code command it calls is given (REQ-2249)."""
+    code command it calls is given (REQ-2249). A view among ``owned`` is its own table alone: what
+    it reads is the system's (REQ-2282). A CTE is none of them, whatever it is named."""
+    from provisa.compiler.cte_utils import physical_tables  # noqa: PLC0415
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
     from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
 
@@ -395,7 +398,7 @@ def tables_read(
     found: set[int] = set()
     pending, seen = [definition], set()
     while pending:
-        tables = list(parsed_view(pending.pop()).find_all(exp.Table))
+        tables = physical_tables(parsed_view(pending.pop()))
         while tables:
             table = tables.pop()
             if (command := _command_of(table, lowered)) is not None:
@@ -403,7 +406,8 @@ def tables_read(
             elif (view := view_of(table, views, names)) is not None:
                 if view not in seen:
                     seen.add(view)
-                    pending.append(views[view])
+                    if view not in owned:
+                        pending.append(views[view])
                     if (own := table_map.get(view)) is not None:
                         found.add(own)
             elif (table_id := table_id_of(table, table_map)) is not None:
@@ -750,7 +754,9 @@ async def views_to_rebuild(state: Any) -> list["MVDefinition"]:
     is built with the rules in force by its first build."""
     from provisa.compiler.stage2 import context_table_map  # noqa: PLC0415
     from provisa.federation.replica_converge import builds_here  # noqa: PLC0415
+    from provisa.mv.view_inputs import model_definition  # noqa: PLC0415
     from provisa.mv.view_read import build_of  # noqa: PLC0415
+    from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
     stored_reads = getattr(state, "stored_view_reads", None) or set()
     if not stored_reads:
@@ -764,7 +770,10 @@ async def views_to_rebuild(state: Any) -> list["MVDefinition"]:
             raise RuntimeError(f"stored view {view!r} has no definition registered")
         if not mv.enabled or not builds_here(mv.region):
             continue
-        kept = kept_inputs(mv.semantic_sql, table_map, rules_of)
+        definition = model_definition(
+            view, mv.semantic_sql, state.view_context, view_commands(state)
+        )
+        kept = kept_inputs(definition, table_map, rules_of)
         needed = frozenset(rule_input(alias, column) for alias, _, column in kept)
         held = await stored_rule_inputs(mv, state)
         if held is not None and held != needed:

@@ -1400,7 +1400,7 @@ sources:
 | `path` | לא | `null` | נתיב קובץ או URI ענן עבור מקורות מבוססי-קובץ ו-object/lake |
 | `base_url` | לא | `null` | כתובת URL בסיסית עבור מקורות OpenAPI |
 | `pool_min` | לא | `1` | גודל מינימלי של pool חיבורים |
-| `pool_max` | לא | `5` | גודל מקסימלי של pool חיבורים |
+| `pool_max` | לא | `10` | המספר המרבי של חיבורים שכל תהליך worker פותח למקור זה; ראו [חיבורים למקור](how-to-scale.md#connections-to-a-source) |
 | `use_pgbouncer` | לא | `false` | ניתוב חיבורים דרך PgBouncer |
 | `pgbouncer_port` | לא | `6432` | פורט PgBouncer |
 | `cache_enabled` | לא | `true` | הפעלת שמירה במטמון של תגובות API |

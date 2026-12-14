@@ -79,6 +79,7 @@ from provisa.federation.data_replicator import MAILBOXES_LEFT_OUT  # noqa: E402
 from provisa.microsoft365 import directory, loader, mail  # noqa: E402
 from provisa.microsoft365 import settings as m365  # noqa: E402
 from provisa.microsoft365.graph import BASE_URL, Graph, http_send  # noqa: E402
+from tests.workflow_log import masked  # noqa: E402
 
 #: How long one read may take before the test says the mail read is not a small one.
 _READ_SECONDS = 600
@@ -106,7 +107,7 @@ def token() -> directory.ClientToken:
 
 
 def _secrets(token: directory.ClientToken) -> tuple[str, str]:
-    return os.environ["M365_CLIENT_SECRET"], token()
+    return os.environ["M365_CLIENT_SECRET"], masked(token())
 
 
 def _read(

@@ -329,6 +329,8 @@ def with_values_ctes(
     rewritten = {key: e for key, e in entries.items() if e.column_names}
     if not rewritten:
         return tree
+    # The statement's own CTEs: one named as ours would be read for the table in its scope.
+    taken = {cte.alias.lower() for cte in tree.find_all(exp.CTE)}
     ctes: dict[str, str] = {}
     for tbl in list(tree.find_all(exp.Table)):
         key = read_key(tbl, rewritten)
@@ -336,7 +338,11 @@ def with_values_ctes(
             continue
         # Two tables of one name have a CTE each, the second and on told apart by a number.
         if key not in ctes:
-            ctes[key] = f"_hot_{tbl.name}" if key == tbl.name else f"_hot{len(ctes)}_{tbl.name}"
+            name = f"_hot_{tbl.name}" if key == tbl.name else f"_hot{len(ctes)}_{tbl.name}"
+            while name.lower() in taken:
+                name = f"_{name}"
+            taken.add(name.lower())
+            ctes[key] = name
         # Preserve the original table name as an alias when the ref is
         # unaliased, so column qualifiers (e.g. shelter__animalBreeds.name)
         # still resolve after the relation is renamed to the CTE.

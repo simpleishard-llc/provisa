@@ -792,7 +792,7 @@ The hook fires only when a query touches a scoped table or source, so every othe
 
 | Config | Effect |
 | -------- | -------- |
-| `auth.approval_hook.scope: all` | Every query triggers the hook |
+| `auth.approval_hook.scope: all` | Every registered table triggers the hook |
 | `sources[].approval_hook: true` | All tables on that source trigger the hook |
 | `tables[].approval_hook: true` | That table triggers the hook |
 
@@ -804,6 +804,12 @@ The flag of a table or a source is also set in the admin UI, as **Requires appro
 The table form says when its source's flag or `scope: all` already covers the table. Both forms say when no hook is configured. A flag set before then is kept, and applies once a hook is configured. The hook itself is set only in the configuration.
 
 A saved flag takes effect at once, as an applied configuration does, and is recorded in the change history. In the admin API it is `approvalHook` on `tables`, `sources`, `updateTable`, `createSource`, `updateSource` and `updateSourceAllowedDomains`; see [Admin GraphQL](admin-graphql.md). A save that leaves it out keeps the stored flag, and null is refused.
+
+A covered table triggers the hook on every protocol, for reads and writes, and when it is read through a view. Rows pushed to `POST /data/ingest/{source}/{table}` are asked for before any is written. A statement that reads no registered table, such as `SELECT 1`, is not asked for.
+
+While a hook is set, nothing Provisa keeps is answered without asking. A repeat of a prepared statement is asked for again, and so is a request whose answer is in the response cache. In an environment whose mutations are Reversible, a mutation is asked for once, as a `mutation`. The read of the rows it would change is part of it, holds the same added filter, and is not asked for again.
+
+Building a materialized view over a covered table is asked for as a `build`. Your policy must allow `build`. If it denies operations it does not know, those views stop being refreshed and are read through their definitions.
 
 ### Protocols
 
@@ -836,6 +842,7 @@ message ApprovalRequest {
 message ApprovalResponse {
   bool approved = 1;
   string reason = 2;
+  string additional_filter = 3;  // a condition on the rows; empty for none
 }
 ```
 
@@ -847,15 +854,62 @@ All three transports carry the same payload:
 
 | Field | Type | Description |
 | ------- | ------ | ------------- |
-| `user` | string | Authenticated user identity |
-| `roles` | string[] | User's Provisa roles |
-| `tables` | string[] | Table IDs referenced in the query |
-| `columns` | string[] | Columns selected in the query |
-| `operation` | string | `"query"` or `"mutation"`; `"command"` for a command call |
+| `user` | string | The authenticated user; `anonymous` where no sign-in is configured (pgwire and Bolt give the name the client sent), or a named system reader for the server's own work. Never empty. See [Who is asked as](#who-is-asked-as) |
+| `roles` | string[] | The Provisa role the request acts as |
+| `tables` | string[] | IDs of the tables the query reads or writes, including tables behind a view |
+| `columns` | string[] | Registered names of the columns the query reads or writes, including those used only in a filter or a sort |
+| `operation` | string | `"query"`, `"mutation"`, `"build"` for the build of a materialized view, or `"command"` for a command call |
 | `command` | string | The command's name for a command call; empty for a query |
 | `arguments` | object | The arguments a command is called with; empty for a query |
 
-The webhook and Unix socket transports exchange JSON, with `command` and `arguments` as keys. On gRPC the arguments travel as the JSON text `arguments_json`. Response must include `approved` (bool) and optionally `reason` (string).
+The webhook and Unix socket transports exchange JSON, with `command` and `arguments` as keys. On gRPC the arguments travel as the JSON text `arguments_json`. The response must include `approved` and may include `reason` (string) and `additional_filter` (string). Only the JSON boolean `true` approves. Any other value, such as `"true"` or `1`, is a denial that says so, whatever `fallback` is set to. A body that is not a JSON object is a denial too.
+
+A denied query is refused with 403 and the code `data.approval_denied`. The reason is in the message.
+
+### Who is asked as
+
+Rows are often read after the request that wanted them has ended. `user` is then the person the read is for:
+
+- Each poll of a live query asks as its subscriber. A person your policy denies after they subscribed is sent no more rows. Each poll is also in the query audit log under that person.
+- A mutation kept in a Reversible environment asks as the person who sent it.
+- Work a request leaves running in the background, such as a discovery run, asks as the person who started it.
+- A scheduled trigger asks as `scheduler:<trigger id>`, and the scheduled relationship checks as `scheduler:relationships:kind_checks`.
+
+A read made for no person is asked for under a fixed name, which your policy can allow or deny:
+
+| `user` | What is read |
+| -------- | -------- |
+| `system:view-refresh` | The rows a materialized view stores, for every reader. This holds even when a person's request started the refresh |
+| `system:build-check` | What a check of a build's rows asks Provisa's data-quality service |
+| `system:live-output` | Rows a live query sends to a configured Kafka topic |
+| `system:profiler` | A Data Profiler source's scheduled run |
+| `system:fake-checks` | The scheduled checks of what fake values disclose |
+| `system:model-build` | What a model build measures for columns masked with fake values |
+| `system:metadata-export` | Data-quality outcomes a scheduled publish sends to a data catalog |
+| `system:demo-data` | The profiles and generated rows of a demo |
+| `system:startup` | The read a worker makes before it reports ready |
+
+A policy that allows only users it knows must allow these names, or the work stops where the hook covers a table. A sign-in whose user name equals one of these names is judged as that name, so do not issue such a user name.
+
+Provisa never asks with an empty `user`. A read that names neither a person nor a system reader is refused and logged as an error, even if `fallback` is `allow`.
+
+### Added filters
+
+`additional_filter` is one SQL condition on a row, such as `region = 'east'`. Omit it, or send `null`, to add none.
+
+The condition holds on every covered table the statement reads or writes, in every branch, subquery and view, and it limits which rows a write may touch. Each part joined by `AND` is applied separately. To put a part on one table only, qualify its columns with the table's registered name, with or without its domain: `orders.region = 'east'` or `sales.orders.region = 'east'`. An alias the statement gives a table is not a name the filter can use.
+
+A table in a subquery of the filter is always the registered table of that name. A CTE or a temporary table the caller gives the same name is never read in its place. Write the domain, as in `sales.payments`, when two domains have a table of one name.
+
+The request is refused when the filter cannot hold:
+
+- A covered table in the statement lacks a column the filter reads, and the filter does not name its table. With `scope: all` a view is a covered table too.
+- The filter names a table the statement does not read.
+- A covered table is read through a view answered from its own stored rows: a bitemporal view, a view of a column transform or a code command, or a copy another region keeps. This applies even if the statement also reads the table directly.
+- The filter is not one condition: a statement, several statements, a value, an aggregate, or a condition with a parameter such as `$1`.
+- A subquery in the filter reads a name that no registered table has, or that more than one has.
+- A subquery in the filter reads the row outside it. `id IN (SELECT order_id FROM sales.payments)` works; `EXISTS (SELECT 1 FROM sales.payments p WHERE p.order_id = orders.id)` does not.
+- The request is a `build`, whose rows are stored for every reader, or a `command`.
 
 ### Command calls
 
@@ -863,7 +917,7 @@ A command with `requires_approval` set (the **Requires approval** switch on the 
 
 ```json
 {
-  "user": "analyst",
+  "user": "dana@example.com",
   "roles": ["analyst"],
   "tables": [],
   "columns": [],
@@ -876,7 +930,7 @@ A command with `requires_approval` set (the **Requires approval** switch on the 
 Two refusals, both 403:
 
 - `functions.approval_unavailable`: no hook is configured. Unlike a query, a command that needs approval is never let through without one.
-- `functions.approval_denied`: the hook answered `approved: false`. The reason is in the message.
+- `functions.approval_denied`: the hook did not approve, or it added a filter, which a command cannot hold. The reason is in the message.
 
 ### Timeout and Fallback
 
@@ -885,12 +939,14 @@ auth:
   approval_hook:
     type: grpc          # webhook | grpc | unix_socket
     url: "localhost:50051"
-    timeout_ms: 500     # default 5000
+    timeout_ms: 500     # default 500
     fallback: deny      # allow | deny — applied on timeout or error
-    scope: ""           # "" = use per-table/per-source flags; "all" = every query
+    scope: ""           # "" = use per-table/per-source flags; "all" = every registered table
 ```
 
-On timeout or transport error, the `fallback` policy applies. A circuit breaker (default: open after 5 consecutive failures, half-open after 30s) prevents cascading failures from a slow hook endpoint.
+On timeout or transport error, the `fallback` policy applies. The default timeout is 500 ms, so a hook that takes longer to answer has not answered. With `fallback: allow`, such a request then runs as if the hook had approved it, with no added filter, even if the hook would have denied it. Set `timeout_ms` above the slowest answer you expect, or keep `fallback: deny`.
+
+A circuit breaker keeps a slow hook endpoint from holding up every request. It opens after 5 consecutive failures, and the `fallback` policy answers while it is open. After 30 seconds one call is let through as a trial: if it succeeds the breaker closes, and if it fails the breaker opens for another 30 seconds.
 
 ### Configuration Example
 

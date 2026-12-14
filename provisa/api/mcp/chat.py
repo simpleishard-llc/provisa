@@ -576,7 +576,10 @@ _TOOLS: list[Any] = [
             "this result is what makes registration actually succeed — a guessed columns list "
             "gets refused by the server's own validation, every time. A "
             "column's supplied_tags are the tags its source gives it, which registering the table "
-            "applies; its suppliedTags in registerTable keeps only those it lists."
+            "applies; its suppliedTags in registerTable keeps only those it lists. A column's tags "
+            "in registerTable puts natural_language (its text is searched by meaning) or "
+            "nl_timestamp (the row's last-modified time) on it; the answer's text_proposal says "
+            "which columns of the registered table read as prose, and tags none of them."
         ),
         "input_schema": {
             "type": "object",

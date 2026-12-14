@@ -2536,7 +2536,6 @@ class ProvisaFlightServer(
                     # REQ-1190: a single-reachable-source scan streams via the source's server-side cursor,
                     # adapted to a lazy Arrow record-batch generator — never materialized on this transport
                     # (streaming-uniformity Defect 1). Mirrors the ENGINE streaming terminal above.
-                    from provisa.federation.runtime_support import arrow_batches_from_rows
                     from provisa.pgwire._pipeline import serve_stream_through_cache
 
                     # REQ-1897: a decoded HIT is served through the same rows->Arrow adapter the
@@ -2570,31 +2569,7 @@ class ProvisaFlightServer(
                             passthrough=None,
                             open_rows=_open_rows,
                         )
-                        # REQ-1961: each column is read as its registered type, from the
-                        # governed statement's result shape (kept with the statement).
-                        # REQ-2131: a column transform's answered batches are passed on as
-                        # each is answered, not gathered into larger record batches.
-                        from provisa.codesource.columns import BATCH
-                        from provisa.executor.result import ArrowStreamResult, is_arrow
-                        from provisa.federation.runtime_support import declared_arrow_stream
-
-                        if is_arrow(stream):
-                            # REQ-2194: a driver that fetches Arrow hands on its own record
-                            # batches, each registered column cast to its registered type and a
-                            # lossy cast refused naming the column -- never rebuilt from rows.
-                            arrow_schema, batch_gen = declared_arrow_stream(
-                                stream.schema
-                                if isinstance(stream, ArrowStreamResult)
-                                else stream.table.schema,
-                                stream.arrow_batches(),
-                                self._result_shape_of(plan),
-                            )
-                        else:
-                            arrow_schema, batch_gen = arrow_batches_from_rows(
-                                stream,
-                                shape=self._result_shape_of(plan),
-                                **({"batch_rows": BATCH} if plan.columns is not None else {}),
-                            )
+                        arrow_schema, batch_gen = self._as_declared_arrow(plan, stream)
                     except BaseException:
                         _release_slot()
                         raise
@@ -2649,25 +2624,28 @@ class ProvisaFlightServer(
         finally:
             release()
 
-    def _transformed_arrow(self, plan, arrow_schema, batch_gen):  # REQ-2131
-        """The engine's Arrow stream of a plan's column transform inputs, as the stream of its
-        answer: its rows through :func:`provisa.codesource.columns_fold.apply`, streamed, then
-        Arrow again, typed by the statement's result shape."""
+    def _as_declared_arrow(self, plan, stream) -> tuple[Any, Any]:  # REQ-1961
+        """A governed read's answer as ``(schema, record batches)``, each registered column as the
+        type the model declares for it (the statement's result shape, kept with the plan)."""
+        from provisa.cache.raw_sql import arrow_client_stream
         from provisa.codesource.columns import BATCH
-        from provisa.codesource.columns_fold import apply as apply_columns
-        from provisa.executor.result import StreamingQueryResult
-        from provisa.federation.runtime_support import arrow_batches_from_rows
-
-        def rows():
-            for batch in batch_gen:
-                yield list(zip(*(column.to_pylist() for column in batch.columns), strict=True))
-
-        read = StreamingQueryResult(rows(), list(arrow_schema.names))
-        answered = self._run_on_loop(apply_columns(read, plan.columns.calls, self._state))
-        # Each answered batch is its own record batch: passed on as it is answered.
-        return arrow_batches_from_rows(
-            answered, batch_rows=BATCH, shape=self._result_shape_of(plan)
+        from provisa.executor.result import is_arrow
+        from provisa.federation.runtime_support import (
+            arrow_batches_from_rows,
+            declared_arrow_stream,
         )
+
+        shape = self._result_shape_of(plan)
+        if is_arrow(stream):
+            # REQ-2194: the driver's or engine's own record batches, each registered column cast
+            # to its registered type and a lossy cast refused naming the column -- never rebuilt
+            # from rows.
+            schema, batches = arrow_client_stream(stream)
+            return declared_arrow_stream(schema, batches, shape)
+        # REQ-2131: a column transform's answered batches are passed on as each is answered, not
+        # gathered into larger record batches.
+        sized = {"batch_rows": BATCH} if plan.columns is not None else {}
+        return arrow_batches_from_rows(stream, shape=shape, **sized)
 
     def _engine_arrow_through_cache(self, plan, params: list):
         """The ENGINE route's Arrow terminal through the raw-SQL response cache (REQ-1897):
@@ -2680,7 +2658,11 @@ class ProvisaFlightServer(
         REQ-1214) drains the engine's LAZY record-batch terminal; each batch is forwarded as it
         arrives and the Arrow IPC entry is stored only when the stream drains within the bound —
         pyarrow pulls the batches after do_get returns, so a teed stream holds this RPC's loop
-        (REQ-1882) for the store the drain's end runs on it."""
+        (REQ-1882) for the store the drain's end runs on it. The entry is the engine's read as it
+        came, not the form streamed here, whose types hold less of it: every protocol's hit then
+        answers what its own miss would (REQ-1867)."""
+        from provisa.codesource.columns_fold import apply as apply_columns
+        from provisa.executor.result import StreamingQueryResult
         from provisa.pgwire._pipeline import check_response_cache_arrow, response_cache_tee
 
         async def _hit_or_prepare():
@@ -2705,40 +2687,47 @@ class ProvisaFlightServer(
         except BaseException:
             release()
             raise
+        closing: list[Callable[[], None]] = []
+
+        def _end() -> None:
+            """The read is over, at its last batch or before it: the engine's stream is closed
+            (nothing, once it has drained) and the permits and the slot are given back."""
+            try:
+                for close in closing:
+                    close()
+            finally:
+                permits.release()
+                release()
+
         try:
             from provisa.pgwire._pipeline import engine_statement
 
             engine = self._state.federation_engine
-            arrow_schema, batch_gen = engine.execute_engine_stream(
+            tee = response_cache_tee(plan, self._state, run=run_on_connection_loop)
+            stream = engine.execute_engine_read(
                 engine_statement(plan, engine, params),
+                kept=tee is not None,
                 authorization=plan_authorization(plan),
             )
+            if isinstance(stream, StreamingQueryResult):
+                closing.append(stream.close)
             if plan.columns is not None:
                 # REQ-2131: the engine reads the calls' input columns; each batch of 1000 rows goes
                 # through the source's workers as it arrives, and the answered rows stream on as
                 # Arrow typed as the statement's result (its outputs where the inputs were).
-                arrow_schema, batch_gen = self._transformed_arrow(plan, arrow_schema, batch_gen)
-            else:
-                # REQ-1961: registered columns are read as the model declares them.
-                from provisa.federation.runtime_support import declared_arrow_stream
-
-                arrow_schema, batch_gen = declared_arrow_stream(
-                    arrow_schema, batch_gen, self._result_shape_of(plan)
-                )
+                stream = self._run_on_loop(apply_columns(stream, plan.columns.calls, self._state))
+            if tee is not None:
+                stream = tee.rows(stream)
+            arrow_schema, batch_gen = self._as_declared_arrow(plan, permits.wrap_stream(stream))
         except RuntimeError as exc:
-            permits.release()
-            release()
+            _end()
             raise _flight_error(str(exc), exc) from exc
         except BaseException:
-            permits.release()
-            release()
+            _end()
             raise
-        if permits.count:  # an uncapped read keeps the engine's own stream object (and its close)
-            batch_gen = permits.guard(batch_gen)
-        batch_gen = SlotHeldBatches(release, batch_gen)
-        tee = response_cache_tee(plan, self._state, run=run_on_connection_loop)
+        batch_gen = SlotHeldBatches(_end, batch_gen)
         if tee is not None:
-            batch_gen = _hold_loop_for_stream(tee.arrow(arrow_schema, batch_gen))
+            batch_gen = _hold_loop_for_stream(batch_gen)
         return None, arrow_schema, batch_gen
 
     def _do_get_graphql(  # REQ-143, REQ-144, REQ-145, REQ-146

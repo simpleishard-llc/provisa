@@ -27,6 +27,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
+from provisa.audit.context import SystemReader, read_as
 from provisa.core.cron import cron_trigger
 from sqlalchemy import select
 
@@ -245,6 +246,7 @@ def profiler_job_id(source_id: str, org_id: str) -> str:
     return f"profiler:{source_id}:org_{org_id}"
 
 
+@read_as(SystemReader.PROFILER)  # REQ-203
 async def _scheduled_run(source_id: str, org_id: str) -> None:
     from provisa.api.app import state
     from provisa.core.request_context import reset_current_org, set_current_org

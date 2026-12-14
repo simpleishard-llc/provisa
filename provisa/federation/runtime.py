@@ -672,6 +672,17 @@ class EngineRuntime:  # REQ-825, REQ-840
         """REQ-1673: the tables of one schema of a source's database (see introspect_schemas)."""
         return self._backend.introspect_tables(self._state, source, schema_name)
 
+    def sample_attached(
+        self,
+        source: Any,
+        schema_name: str,
+        table_name: str,
+        read: "Callable[[exp.Table], exp.Select]",
+    ) -> list[tuple] | None:
+        """REQ-2282: the rows ``read`` takes of a table not registered yet, through an attach of
+        its source made for this one read. ``None`` = the engine has no such attach of it."""
+        return self._backend.sample_attached(self._state, source, schema_name, table_name, read)
+
     # -- source lifecycle (REQ-825/840): registration/analyze through the abstraction --------
 
     def register_source(
@@ -1093,6 +1104,25 @@ class EngineRuntime:  # REQ-825, REQ-840
         bound = self._statement(statement)
         verify_execution_authorization(authorization, bound)
         return self._backend.execute_stream(self._state, bound)
+
+    def execute_engine_read(
+        self,
+        statement: "exp.Expr | BoundStatement",
+        *,
+        kept: bool,
+        authorization: "ExecutionAuthorization | None" = None,
+    ) -> ResultStream:
+        """ENGINE terminal of a surface that streams Arrow and keeps the answer for the others
+        (Flight SQL, REQ-1867): as :meth:`execute_engine_stream`, but as the engine gave it,
+        before anything its Arrow clients' types would lose, with what builds its rows.
+        ``cache.raw_sql.arrow_client_stream`` gives an Arrow client's form of it. Rows, for an
+        engine that has no Arrow of its own. ``kept``: the response cache keeps the answer, so it
+        is read as every other protocol's miss is, by the driver that gives them their values.
+        ``authorization``: as :meth:`execute_engine`'s."""
+        self.require(EngineCapability.ARROW_STREAM)
+        bound = self._statement(statement)
+        verify_execution_authorization(authorization, bound)
+        return self._backend.execute_read(self._state, bound, kept=kept)
 
     async def execute(
         self,

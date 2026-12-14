@@ -50,7 +50,6 @@ from provisa._encoders.token import (
 )
 from provisa.auth import access_watch
 from provisa.auth.models import AuthIdentity, RoleAssignment
-from provisa.core import config_stamp
 from provisa.core.environments import PROD
 
 if TYPE_CHECKING:
@@ -186,8 +185,7 @@ class KeptPrincipals:
     async def _roles_current(self, org_id: str, stamp: int) -> bool:
         """Whether this process holds ``org_id``'s roles as of its access stamp ``stamp``, loading
         the model again when another process changed it."""
-        from provisa.api.model_reload import targets
-        from provisa.core import config_watch
+        from provisa.api.model_reload import catch_up
 
         runtime = self._state.org_registry.get(org_id)
         if runtime is None:
@@ -195,13 +193,8 @@ class KeptPrincipals:
         held = self._current.get(org_id)
         if held is not None and held[0]() is runtime and held[1] == stamp:
             return True
-        stored = (await config_stamp.read(runtime.model_db))[config_stamp.MODEL]
-        if runtime.model_stamp != stored:
-            await config_watch.check(
-                [t for t in targets() if t.db is runtime.model_db and t.kind == config_stamp.MODEL]
-            )
-        if runtime.model_stamp is None or runtime.model_stamp < stored:
-            return False  # the watcher's log says why it was not reloaded
+        if not await catch_up(runtime):
+            return False
         self._current[org_id] = (weakref.ref(runtime), stamp)
         return True
 

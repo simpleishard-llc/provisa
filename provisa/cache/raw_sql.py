@@ -17,7 +17,7 @@ zstd-compressed once the result is large, ``_COMPRESS_FROM``) of one of two expl
 
 * ``arrow`` — the result's record batches. A miss whose terminal had the engine's Arrow (the
   buffered chokepoint, pgwire's ENGINE sink, gRPC's stream, Flight SQL's Arrow terminal) keeps
-  those batches as they are (REQ-1867, amended 2026-11-23: never pickled or per-value encoded
+  those batches as they are, before the types its own client is streamed (REQ-1867, amended 2026-11-23: never pickled or per-value encoded
   Python rows); a miss whose terminal drained Python rows (a DIRECT stream, Flight's Cypher
   terminal) keeps them as the Arrow ``ir_arrow.row_batch`` holds them, which reads back the values
   it was given, a column Arrow does not read back so as ``held_values`` writes it. The engine's declared ``column_types`` travel in the schema metadata, and beside
@@ -87,6 +87,8 @@ _ORIGIN = b"provisa.cache.origin"
 _TYPES = b"provisa.cache.column_types"
 _NAMES = b"provisa.cache.column_names"
 _FORMATS = b"provisa.cache.wire_formats"
+# Rows-origin only: the type oid PostgreSQL gave each column, where it ran the statement (REQ-2190).
+_OIDS = b"provisa.cache.column_type_oids"
 # Rows-origin only: the columns that held a Decimal, which Flight reads as it reads a live row
 # stream's (runtime_support.arrow_array_for_rows) whatever form row_batch kept them in.
 _DECIMALS = b"provisa.cache.decimal_columns"
@@ -95,10 +97,10 @@ _DECIMALS = b"provisa.cache.decimal_columns"
 _VALUES = b"provisa.cache.held_columns"
 # Arrow-origin only: what builds the result's rows from its batches, as [name, arguments].
 _READER = b"provisa.cache.rows_reader"
-_OURS = frozenset({_KIND, _ORIGIN, _TYPES, _NAMES, _FORMATS, _DECIMALS, _VALUES, _READER})
+_OURS = frozenset({_KIND, _ORIGIN, _TYPES, _NAMES, _FORMATS, _DECIMALS, _VALUES, _READER, _OIDS})
 
 _Rows = Callable[[Any], list[tuple]]
-_Export = Callable[[pa.Schema, Iterator[pa.RecordBatch]], tuple[pa.Schema, Iterator[Any]]]
+_Export = Callable[[pa.Schema], tuple[pa.Schema, Callable[[Any], Any] | None]]
 
 # Every reader a driver or an engine builds the rows of its Arrow by (an Arrow result's
 # ``to_rows``), by the name an entry keeps: (its module, its function). A result read by any other
@@ -115,7 +117,7 @@ _READER_OF = {function: name for name, function in _READERS.items()}
 # The engines whose rows are read from another Arrow form than their Arrow clients are streamed:
 # what gives the batches the rows are read from in that form.
 _STREAMED_AS: dict[str, tuple[str, str]] = {
-    "duckdb-engine": ("provisa.executor.drivers.duckdb_arrow", "default_export"),
+    "duckdb-engine": ("provisa.executor.drivers.duckdb_arrow", "client_export"),
 }
 
 _DATAROW = "datarow"
@@ -142,9 +144,13 @@ class CacheEntry:
     wire_formats: list[int] | None = None
     decimal_columns: frozenset[int] = frozenset()
     held_columns: frozenset[int] = frozenset()
-    # [name, arguments] of the reader of the miss's rows (_READERS). None where the miss had no
-    # row result: a rows entry, and the batches Flight SQL streamed (``ResponseCacheTee.arrow``).
+    # [name, arguments] of the reader of the miss's rows (_READERS). None for a rows entry.
     rows_reader: tuple[str, dict[str, Any]] | None = None
+    column_type_oids: list[int] | None = None
+
+
+def _name_of(function: Any) -> str | None:  # noqa: ANN401 — a reader, or a test's own
+    return _READER_OF.get((function.__module__, function.__qualname__))
 
 
 def _reader_named(to_rows: _Rows) -> tuple[str, dict[str, Any]]:
@@ -154,7 +160,7 @@ def _reader_named(to_rows: _Rows) -> tuple[str, dict[str, Any]]:
     function: Any = to_rows
     if isinstance(function, functools.partial):
         bound, function = dict(function.keywords), function.func
-    name = _READER_OF.get((function.__module__, function.__qualname__))
+    name = _name_of(function)
     if name is None:
         raise ValueError(
             f"the response cache has no name for the reader {function.__module__}."
@@ -173,6 +179,49 @@ def _reader(kept: tuple[str, dict[str, Any]]) -> _Rows:
     name, bound = kept
     function = _named(_READERS[name])
     return functools.partial(function, **bound) if bound else function
+
+
+def streamed_form(
+    schema: pa.Schema, batches: Iterator[Any], reader: str | None
+) -> tuple[pa.Schema, Iterator[Any]]:
+    """``batches``, which the reader named ``reader`` builds rows from, in the form that engine's
+    Arrow clients are streamed (``_STREAMED_AS``): as they are, for every engine but those."""
+    if reader is None or reader not in _STREAMED_AS:
+        return schema, batches
+    export: _Export = _named(_STREAMED_AS[reader])
+    exported, convert = export(schema)
+    return exported, batches if convert is None else map(convert, batches)
+
+
+def arrow_client_stream(stream: ArrowResult | ArrowStreamResult) -> tuple[pa.Schema, Iterator[Any]]:
+    """An Arrow result's batches as an Arrow client (Flight SQL) is streamed them, the form a hit
+    on its entry is (:func:`entry_as_arrow`). A reader the cache has no name for is of no engine
+    streamed in another form than its own (``_STREAMED_AS`` names those), and nothing is kept here."""
+    to_rows = stream._to_rows
+    reader = _name_of(to_rows.func if isinstance(to_rows, functools.partial) else to_rows)
+    schema = stream.schema if isinstance(stream, ArrowStreamResult) else stream.table.schema
+    return streamed_form(schema, _of_schema(schema, stream.arrow_batches()), reader)
+
+
+def _of_schema(schema: pa.Schema, batches: Iterator[Any]) -> Iterator[Any]:
+    """``batches`` as an Arrow client takes them, all of the one schema it was told. ClickHouse's
+    text that is bytes in a later batch (``clickhouse_runtime.bytes_stream``) is refused naming its
+    column (``ColumnTypeMismatch``), where Flight would end the stream with no reason."""
+    from provisa.federation.runtime_support import cast_arrow_column
+
+    try:
+        for batch in batches:
+            if batch.schema.types != schema.types:
+                columns = [
+                    c if c.type == field.type else cast_arrow_column(c, field.type, field.name)
+                    for c, field in zip(batch.columns, schema, strict=True)
+                ]
+                batch = pa.RecordBatch.from_arrays(columns, schema=schema)
+            yield batch
+    finally:
+        close = getattr(batches, "close", None)
+        if close is not None:
+            close()
 
 
 def _encode(schema: pa.Schema, batches: Iterable[pa.RecordBatch], meta: dict[bytes, Any]) -> bytes:
@@ -203,6 +252,7 @@ def encode_arrow_entry(
     decimal_columns: Iterable[int] = (),
     held_columns: Iterable[int] = (),
     to_rows: _Rows | None = None,
+    column_type_oids: list[int] | None = None,
 ) -> bytes:
     """An ``arrow`` entry: ``batches`` as they are, in one Arrow IPC stream. ``to_rows`` is the
     Arrow result's own reader of its rows; None for batches that are no row result's."""
@@ -216,12 +266,16 @@ def encode_arrow_entry(
             _DECIMALS: sorted(decimal_columns),
             _VALUES: sorted(held_columns),
             _READER: None if to_rows is None else _reader_named(to_rows),
+            _OIDS: column_type_oids,
         },
     )
 
 
 def encode_rows_entry(
-    rows: list[tuple], column_names: list[str], column_types: list[str] | None
+    rows: list[tuple],
+    column_names: list[str],
+    column_types: list[str] | None,
+    column_type_oids: list[int] | None = None,
 ) -> bytes:
     """An ``arrow`` entry of a miss that drained Python rows: the rows as ``ir_arrow.row_batch``
     holds them, and a column it does not read back as it was given as ``held_values`` holds it."""
@@ -247,6 +301,7 @@ def encode_rows_entry(
         origin=ORIGIN_ROWS,
         decimal_columns=decimals,
         held_columns=held,
+        column_type_oids=column_type_oids,
     )
 
 
@@ -291,6 +346,7 @@ def decode_entry(data: bytes) -> CacheEntry:
         decimal_columns=frozenset(tag.get(_DECIMALS, ())),
         held_columns=frozenset(tag.get(_VALUES, ())),
         rows_reader=None if reader is None else (reader[0], reader[1]),
+        column_type_oids=tag.get(_OIDS),
     )
 
 
@@ -331,8 +387,8 @@ def entry_as_result(entry: CacheEntry) -> QueryResult:
     """An ``arrow`` entry as the result a live execution returns: Arrow, its stored batches handed
     to an Arrow encoder as they are (REQ-2194); rows are built only for a consumer of rows, by the
     reader the miss's were, under the types the miss had (none, for a driver that names none). An
-    entry holding a column as ``held_values`` does is the row result its miss was: an encoder of
-    its Arrow would write the held text, not the value's form (REQ-1908)."""
+    entry holding a column as ``held_values`` does, or its Decimals as text, is the row result its
+    miss was: an encoder of its Arrow would write the held text, not the value's form (REQ-1908)."""
     if entry.kind != KIND_ARROW:
         raise _decoded_only(entry.kind)
     from provisa.federation.runtime_support import arrow_type_name
@@ -341,21 +397,22 @@ def entry_as_result(entry: CacheEntry) -> QueryResult:
     if entry.rows_reader is not None:
         return ArrowResult(table, entry.column_types, to_rows=_reader(entry.rows_reader))
     held_text = [i for i in entry.decimal_columns if pa.types.is_string(table.schema.field(i).type)]
-    if entry.held_columns:
+    if entry.held_columns or held_text:
         return QueryResult(
             rows=_table_rows(table, held_text, entry.held_columns),
             column_names=list(table.column_names),
             column_types=entry.column_types,
+            column_type_oids=entry.column_type_oids,
         )
-    return ArrowResult(
+    result = ArrowResult(
         table,
         entry.column_types
         if entry.column_types is not None
         else [arrow_type_name(f.type) for f in table.schema],
-        to_rows=functools.partial(_table_rows, decimal_text=held_text)
-        if held_text
-        else _table_rows,
+        to_rows=_table_rows,
     )
+    result.column_type_oids = entry.column_type_oids
+    return result
 
 
 def entry_as_arrow(entry: CacheEntry, shape: list[tuple[str, str]] | None) -> pa.Table:
@@ -377,9 +434,8 @@ def entry_as_arrow(entry: CacheEntry, shape: list[tuple[str, str]] | None) -> pa
     table = entry.table
     if entry.origin == ORIGIN_ARROW:
         schema, batches = table.schema, iter(table.to_batches())
-        if entry.rows_reader is not None and entry.rows_reader[0] in _STREAMED_AS:
-            streamed_as: _Export = _named(_STREAMED_AS[entry.rows_reader[0]])
-            schema, batches = streamed_as(schema, batches)
+        if entry.rows_reader is not None:
+            schema, batches = streamed_form(schema, batches, entry.rows_reader[0])
         schema, batches = declared_arrow_stream(schema, batches, shape)
         return pa.Table.from_batches(list(batches), schema=schema)
     names = list(table.column_names)
@@ -409,7 +465,7 @@ def _flight_column(
     """One rows-entry column as Flight's live row stream types it (runtime_support's
     ``typed_arrow_array`` for a registered column, else ``arrow_array_for_rows``), by Arrow
     casts over the stored column. A decimal becomes floating point through its text, as
-    ``_as_double`` does (Arrow's direct cast is not correctly rounded)."""
+    ``_doubles`` does (Arrow's direct cast is not correctly rounded)."""
     from provisa.federation.runtime_support import (
         _DECLARED_DECIMAL,
         _UNSIZED_DECIMAL,
@@ -446,8 +502,7 @@ def _table_rows(
     decimal_text: Iterable[int] = (),
     held: Iterable[int] = (),
 ) -> list[tuple]:
-    """The rows of an entry that names no reader (Python rows kept as Arrow, or Flight SQL's
-    batches), each column's values as a live Arrow read gives them
+    """The rows of an entry that names no reader (Python rows kept as Arrow), each column's values as a live Arrow read gives them
     (ir_arrow.column_values, as stream_rows_from_arrow reads them): an interval as the IR
     interval, an infinite date or timestamp as the IR infinity -- so a hit answers as the miss
     did. ``decimal_text`` names the columns of a rows entry whose Decimals ``row_batch`` kept as
@@ -541,6 +596,7 @@ class ResponseCacheTee:
         a row result's rows built into Arrow once the stream has drained."""
         column_names = list(stream.column_names)
         column_types = stream.column_types
+        column_type_oids = stream.column_type_oids
         if is_arrow(stream):
             schema = stream.schema if isinstance(stream, ArrowStreamResult) else stream.table.schema
             to_rows = stream._to_rows
@@ -556,7 +612,7 @@ class ResponseCacheTee:
                 yield batch
             self._finished(
                 lambda kept: encode_rows_entry(
-                    [r for b in kept for r in b], column_names, column_types
+                    [r for b in kept for r in b], column_names, column_types, column_type_oids
                 )
             )
 
@@ -577,7 +633,9 @@ class ResponseCacheTee:
         rows = result.rows
         self._keep(rows, len(rows))
         self._finished(
-            lambda kept: encode_rows_entry(rows, list(result.column_names), result.column_types)
+            lambda kept: encode_rows_entry(
+                rows, list(result.column_names), result.column_types, result.column_type_oids
+            )
         )
 
     def datarows(self, stream: ResultStream, wire_formats: list[int]) -> ResultStream:
@@ -598,17 +656,12 @@ class ResponseCacheTee:
 
         return rewrapped(stream, _batches, on_release=_releaser(stream))
 
-    def arrow(self, schema: Any, batches: Iterable[Any]) -> Iterator[Any]:
-        """``batches`` (Arrow record batches) forwarded as they arrive and captured within the
-        bound (Flight SQL's Arrow terminal, typed as it serves them)."""
-        return self._arrow(schema, batches, None, None)
-
     def _arrow(
         self,
         schema: Any,
         batches: Iterable[Any],
         column_types: list[str] | None,
-        to_rows: _Rows | None,
+        to_rows: _Rows,
     ) -> Iterator[Any]:
         for batch in batches:
             self._keep(batch, batch.num_rows)

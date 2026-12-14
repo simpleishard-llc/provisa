@@ -36,6 +36,7 @@ from provisa.core.schema_org import mv_build_state
 from provisa.federation import replica_state
 from provisa.federation.engine import build_duckdb_engine, build_pg_engine
 from provisa.federation.replica_indexes import IndexSpec
+from provisa.federation.replica_address import ReplicaRoutes
 from provisa.federation.replica_target import PostgresIndexer
 from provisa.federation.runtime import EngineRuntime
 
@@ -341,7 +342,10 @@ async def test_an_engine_form_is_made_again_when_a_copy_s_indexes_change():
         return next(forms)
 
     state = SimpleNamespace(
-        federation_engine=object(), hot_tables=None, source_indexes=source_indexes.SourceIndexes()
+        federation_engine=object(),
+        hot_tables=None,
+        source_indexes=source_indexes.SourceIndexes(),
+        replica_routes=ReplicaRoutes(),
     )
 
     async def kept(turn: int) -> Any:

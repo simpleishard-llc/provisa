@@ -39,12 +39,14 @@ from typing import TYPE_CHECKING, Any, cast
 from provisa.api import rebuild_trace
 from provisa.core import (
     config_stamp,
+    config_watch,
     deployment_settings,
     domain_policy,
     model_change,
     source_indexes,
 )
 from provisa.core.config_watch import NOT_RELOADED, Target
+from provisa.core.connection_loop import spawn_background
 from provisa.core.environments import PROD
 from provisa.core.request_context import (
     reset_current_env,
@@ -663,6 +665,41 @@ async def _reload_operator_settings() -> None:
 
     await settings_registry.reload_and_apply()
     await load_deployment_rules()
+
+
+async def _stored_stamp(rt: "OrgRuntime") -> int:
+    assert rt.model_db is not None  # bound with the runtime
+    return (await config_stamp.read(rt.model_db))[config_stamp.MODEL]
+
+
+async def _load_again(rt: "OrgRuntime") -> None:
+    await config_watch.check(
+        [t for t in targets() if t.db is rt.model_db and t.kind == config_stamp.MODEL]
+    )
+
+
+def _holds_model(rt: "OrgRuntime", stored: int) -> bool:
+    # False after a load: the watcher's log says why it was not reloaded.
+    return rt.model_stamp is not None and rt.model_stamp >= stored
+
+
+async def catch_up(rt: "OrgRuntime") -> bool:
+    """Whether ``rt`` holds its plane's model as stored now, loading it again when another process
+    changed it."""
+    stored = await _stored_stamp(rt)
+    if rt.model_stamp != stored:
+        await _load_again(rt)
+    return _holds_model(rt, stored)
+
+
+async def catch_up_within(rt: "OrgRuntime", seconds: float) -> bool:
+    """:func:`catch_up` for a caller that waits no longer than ``seconds``: the load is a
+    background worker's, and goes on when the caller has left."""
+    stored = await _stored_stamp(rt)
+    if rt.model_stamp != stored:
+        loading = spawn_background(_load_again(rt), name="model-catch-up")
+        await asyncio.wait({asyncio.wrap_future(loading)}, timeout=seconds)
+    return _holds_model(rt, stored)
 
 
 def targets() -> list[Target]:

@@ -92,7 +92,7 @@ provisa run [--demo] [--host HOST] [--api-port PORT] [--ui-port PORT]
 | `--no-browser` | כבוי | דלג על פתיחת דפדפן כאשר ה-UI מוכן; עדיין מדפיס את ה-URL |
 | `--reset` | כבוי | מחק ובנה מחדש את חנות מאגר המודל המוטבעת לפני ההפעלה; השתמש לאחר שדרוג Provisa אם ההפעלה מדווחת על אי-התאמת סכמה |
 | `--data-dir` | `~/.provisa/native` | תיקייה המחזיקה את אשכול ה-PostgreSQL המוטבע ואת מטמון תוסף DuckDB |
-| `--mode` | `every` | מצב תהליך: `every` משרת בקשות ומריץ עבודת רקע; `query` משרת בקשות בלבד; `coordinator` מריץ עבודת רקע בלבד. ראו [How to Scale](how-to-scale.md) |
+| `--mode` | `every` | מצב תהליך: `every` משרת בקשות ומריץ עבודת רקע; `query` משרת בקשות בלבד; `coordinator` מריץ עבודת רקע בלבד. ראו [איך להרחיב](how-to-scale.md) |
 | `--region` | _(אין)_ | אזור הפלטפורמה שהצומת הזה משרת. נדרש כשהפלטפורמה מצהירה על אזורים; נדחה כשהיא אינה מצהירה על אף אחד. נקבע דרך `PROVISA_REGION` |
 
 ### משתני סביבה {: #environment-variables }
@@ -700,4 +700,4 @@ Maintenance notice: ON
 - [סביבות](environments.md): מודל הסביבה, סביבות מוגנות, מחזור חיי אישור פריסה
 - [ייצוא מטא-דאטה](metadata-export.md): ספקי קטלוג, הגדרות, ומה מכילה תמונת המצב
 - [פריסה](deployment.md): שכבת קונטיינר ופריסה בענן
-- [How to Scale](how-to-scale.md): מצבי תהליך, צמתי שאילתות, coordinators ואזורים
+- [איך להרחיב](how-to-scale.md): מצבי תהליך, צמתי שאילתות, coordinators ואזורים

@@ -60,7 +60,12 @@ from provisa.federation.duckdb_quoting import (
     table_node,
 )
 from provisa.federation.file_locks import ReadersWriterGate, ReadHold
-from provisa.executor.drivers.duckdb_arrow import LOSSLESS_ARROW, answered_batches, engine_rows
+from provisa.executor.drivers.duckdb_arrow import (
+    LOSSLESS_ARROW,
+    answered_batches,
+    client_export,
+    engine_rows,
+)
 from provisa.executor.result import ArrowResult, ArrowStreamResult, QueryResult, ResultStream
 from provisa.federation import store_writer
 from provisa.federation.engine import build_duckdb_engine
@@ -966,7 +971,9 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         """REQ-899: register a ClickHouse table for the query-time HTTP read. Loads httpfs, creates
         the source's http secret (credentials only there — never in a URL or a log line), and reads
         the table's (name, type) list from ClickHouse's system.columns over the same interface; a
-        table ClickHouse does not have raises here, at attach."""
+        table ClickHouse does not have raises here, at attach. The same read says what turns the
+        server's condition cache off (clickhouse_condition_cache); its every later read carries it."""
+        from provisa.executor.drivers.clickhouse_condition_cache import to_send
         from provisa.federation.clickhouse_http_scan import (
             ClickHouseRelation,
             columns_query,
@@ -982,12 +989,15 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             base_url,
             columns_query(source.schema_name, source.table_name),
             deadline_s=request_deadline.remaining(),
+            settings=(),  # system.columns only, and what the server knows is not known yet
         )
         cur = self._open_cursor(live_http=True)
         try:
             with request_deadline.cancel_on_deadline(cur.interrupt):
                 scan = exp.Anonymous(this="read_parquet", expressions=[literal_node(url)])
-                listing = exp.select("name", "type").from_(exp.Table(this=scan))
+                listing = exp.select(
+                    "name", "type", "cache_value", "cache_readonly", "version"
+                ).from_(exp.Table(this=scan))
                 rows = cur.execute(listing.sql("duckdb", normalize_functions=False)).fetchall()
         finally:
             self._close_cursor(cur)
@@ -997,11 +1007,14 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 f"{source.id!r}) does not exist or has no columns"
             )
         key = self._phys_key(source)  # REQ-1529: under the catalog of the environment served
+        _name, _type, held, readonly, version = rows[0]
+        sent = to_send(held, readonly=bool(readonly), version=version)
         relation = ClickHouseRelation(
             base_url=base_url,
             database=source.schema_name,
             table=source.table_name,
-            columns=tuple((str(n), str(t)) for n, t in rows),
+            columns=tuple((str(n), str(t)) for n, t, *_ in rows),
+            settings=tuple(sent.items()),
         )
         with self._ch_lock:
             self._ch_relations[key] = relation
@@ -1957,6 +1970,16 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         finally:
             self._close_cursor(cur)
 
+    def sample(self, source: Any, read: Callable[[exp.Table], exp.Select]) -> list[tuple]:
+        """REQ-2282: the rows ``read`` takes of the source's table, attached for the read."""
+        self.attach_source(source)
+        self._phys_name(source)  # the catalog and schema the physical table is named in
+        cur = self._open_cursor(live_http=False)
+        try:
+            return cur.execute(_duck_sql(read(self._phys_table(source)))).fetchall()
+        finally:
+            self._close_cursor(cur)
+
     # -- execution -------------------------------------------------------------
 
     async def run(self, statement: BoundStatement) -> QueryResult:
@@ -2107,7 +2130,10 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
 
     def run_arrow(self, statement: BoundStatement):
         """Execute dialect-DuckDB SQL and return a ``pyarrow.Table`` — DuckDB produces Arrow natively
-        (``to_arrow_table``), so no Python rows are materialized for the Flight transport."""
+        (``to_arrow_table``), so no Python rows are materialized for the Flight transport. Its types
+        are an Arrow client's (``duckdb_arrow.client_export``)."""
+        import pyarrow as pa
+
         with self._catalog_gate.read():
             duck_sql, params, live_http = self._prepared(
                 statement, deadline_s=request_deadline.remaining()
@@ -2118,11 +2144,16 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             cur = self._open_cursor(live_http=live_http, sql=duck_sql)
             try:
                 with request_deadline.cancel_on_deadline(cur.interrupt):
+                    cur.execute(LOSSLESS_ARROW)
                     with named_write_conflict():
                         rel = cur.sql(duck_sql, params=params)
-                    return rel.to_arrow_table()
+                    table = rel.to_arrow_table()
             finally:
                 self._close_cursor(cur)
+            schema, convert = client_export(table.schema)
+            if convert is None:
+                return table
+            return pa.Table.from_batches(map(convert, table.to_batches()), schema=schema)
 
     def run_arrow_stream(self, statement: BoundStatement):
         """Execute dialect-DuckDB SQL and return ``(schema, batch_generator)`` for lazy record-batch
@@ -2134,7 +2165,9 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         materializes — peak memory is bounded by one record batch, not the total result size. A
         private cursor (not the shared connection) keeps concurrent worker-thread streams from
         corrupting each other's fetch state; it is closed when the generator drains or the
-        consumer stops early."""
+        consumer stops early. The batches are in an Arrow client's types
+        (``duckdb_arrow.client_export``): DuckDB's own default export drops a TIMETZ's offset and
+        wraps a UHUGEINT."""
         # Held for the whole stream — same reason as run_sync: the batches are scanned on demand.
         with self._catalog_gate.read() as hold:
             duck_sql, params, live_http = self._prepared(
@@ -2142,11 +2175,12 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             )
             cur = self._open_cursor(live_http=live_http, sql=duck_sql)
             try:
+                cur.execute(LOSSLESS_ARROW)
                 with request_deadline.cancel_on_deadline(cur.interrupt):
                     with named_write_conflict():
                         rel = cur.sql(duck_sql, params=params)
                     reader = rel.to_arrow_reader(_ARROW_STREAM_BATCH_ROWS)
-                schema = reader.schema
+                schema, convert = client_export(reader.schema)
             except BaseException:
                 # No stream will own the cursor: it is closed here (REQ-1905).
                 self._close_cursor(cur)
@@ -2155,7 +2189,8 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
 
                 def _batches():
                     try:
-                        yield from stream.batches()
+                        for batch in stream.batches():
+                            yield batch if convert is None else convert(batch)
                     finally:
                         stream.end()
 

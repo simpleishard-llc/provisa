@@ -11,10 +11,31 @@
 """The source types the federation engine reaches that have no package of their own: its
 connectors' types, and the derived source's relations it computes (REQ-2251)."""
 
-# Requirements: REQ-2251
+# Requirements: REQ-2251, REQ-1946, REQ-1954, REQ-2069
 from __future__ import annotations
 
+from typing import Any
+
+from provisa.core.registration_tags import PROSE_TAG, SuppliedTags, on_columns
 from provisa.core.source_type_descriptor import SourceDescriptor
+from provisa.federation import servicenow
+from provisa.federation.jira import supplied_tags as jira_supplied_tags
+from provisa.federation.salesforce import prose_fields
+
+
+def _salesforce_tags(table: Any, manifest: Any) -> SuppliedTags:  # a Table; no code: None
+    """Salesforce's ``supplied_tags`` hook (REQ-1375, REQ-1946): the prose fields of the sObject
+    being registered, under the names its columns are served by. It stands here, not in
+    ``salesforce``: the models the compiler imports reach that module, and a tag's assignment
+    reaches the API."""
+    prose = prose_fields(table.table_name)
+    return on_columns(table, PROSE_TAG, [c.name for c in table.columns if c.name.lower() in prose])
+
+
+def _servicenow_tags(table: Any, manifest: Any) -> SuppliedTags:  # no code: manifest is None
+    """A ServiceNow table's prose columns are natural language (REQ-1954, REQ-2282)."""
+    return on_columns(table, PROSE_TAG, servicenow.prose_columns(table))
+
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
     SourceDescriptor(
@@ -73,6 +94,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         pgwire_replica=True,
         row_fetch_by_keys="provisa.federation.pgwire_replica:make_pgwire_keyed_loader",
         pgwire_server_written=True,
+        supplied_tags=_salesforce_tags,
     ),
     SourceDescriptor(
         "servicenow",
@@ -82,6 +104,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         row_fetch_by_keys="provisa.federation.pgwire_replica:make_pgwire_keyed_loader",
         pgwire_server_written=True,
         pgwire_server_returns_rows=True,
+        supplied_tags=_servicenow_tags,
     ),
     SourceDescriptor(
         "jira",
@@ -93,6 +116,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         pgwire_server_written=True,
         pgwire_server_returns_rows=True,
         takes_arguments=True,
+        supplied_tags=jira_supplied_tags,
     ),
     SourceDescriptor(
         "cloudops",

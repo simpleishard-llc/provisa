@@ -244,6 +244,7 @@ class PersonalAccessTokenStore:  # REQ-1263
                 .values(last_used_at=_utcnow())
             )
 
+        ends = None if row["expires_at"] is None else int(_as_aware(row["expires_at"]).timestamp())
         return AuthIdentity(
             user_id=row["user_id"],
             email=row["email"],
@@ -265,11 +266,8 @@ class PersonalAccessTokenStore:  # REQ-1263
             credential_env=None if is_demo_sandbox(row["org_id"]) else row["env_name"],
             credential="pat",
             credential_id=token_hash,
-            proven_until=(
-                NO_END
-                if row["expires_at"] is None
-                else int(_as_aware(row["expires_at"]).timestamp())
-            ),
+            proven_until=NO_END if ends is None else ends,
+            credential_ends=ends,
         )
 
     async def list_for_user(self, user_id: str, org_id: str) -> list[dict]:

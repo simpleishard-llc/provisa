@@ -934,6 +934,12 @@
           "off": "Als u exacte decimalen uitschakelt, wordt elke decimaal als getal verzonden. De verzonden cijfers zijn nog steeds exact, maar een client die getallen als double leest, zoals JavaScript, rondt af na ongeveer 15 cijfers."
         }
       }
+    },
+    "search": {
+      "text_time_limit": {
+        "label": "Tijdslimiet voor tekst zoeken",
+        "help": "Hoelang een tekstzoekopdracht via SQL of MCP mag duren om haar ene gerangschikte antwoord te geven. Een database die dan nog niet heeft geantwoord, wordt genoemd als niet doorzocht. De zoekpagina toont de resultaten van elke database zodra die klaar is en gebruikt deze limiet niet."
+      }
     }
   }
 }

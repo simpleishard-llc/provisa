@@ -158,7 +158,8 @@ async def test_flight_hit_streams_the_miss_ipc_byte_for_byte():
     batches = _engine_batches()
     tee = response_cache_tee(_plan(), state, run=None)
     assert tee is not None
-    served = list(tee.arrow(_SCHEMA, iter(batches)))
+    answer = ArrowStreamResult(_SCHEMA, iter(batches), to_rows=arrow_table_rows)
+    served = list(tee.rows(answer).arrow_batches())
     await tee.commit()
     miss_bytes = _ipc(_SCHEMA, served)
 
@@ -185,7 +186,7 @@ _ROW_BV = ["BIGINT", "DECIMAL", "TIMESTAMPTZ", "DATE", "INTERVAL", "BYTES", "INT
            "TEXT", "BOOL"]  # fmt: skip
 
 
-def _source_rows() -> list[tuple]:
+def _source_rows(second: str) -> list[tuple]:
     from dateutil.relativedelta import relativedelta
 
     from provisa.core.ir_types import infinite_date, infinite_timestamp
@@ -193,18 +194,21 @@ def _source_rows() -> list[tuple]:
     return [
         (1, Decimal("12.340"), dt.datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC), dt.date(2026, 1, 2),
          relativedelta(months=14, days=3, seconds=5), b"\x00\xff", [1, None, 3], "a", True),
-        (2, Decimal("-0.5"), infinite_timestamp(1, aware=True), infinite_date(-1),
+        (2, Decimal(second), infinite_timestamp(1, aware=True), infinite_date(-1),
          dt.timedelta(days=2), None, [], None, False),
         (3, None, None, None, None, b"", None, "z", None),
     ]  # fmt: skip
 
 
 @pytest.mark.asyncio
-async def test_a_row_stream_miss_and_its_arrow_hit_write_the_same_datarows():
+@pytest.mark.parametrize("second,arrow", [("-0.500", True), ("-0.5", False)])
+async def test_a_row_stream_miss_and_its_hit_write_the_same_datarows(second, arrow):
     """A DIRECT stream drains Python rows and pgwire's row encoder writes them; the entry keeps
-    them as Arrow and the hit goes to pgwire's Arrow encoder. The DataRows are the same bytes."""
+    them as Arrow and the hit goes to pgwire's Arrow encoder. The DataRows are the same bytes.
+    Decimals of differing scales have no Arrow decimal: they are held as text, which REST's
+    encoder would write as a JSON string, so their hit is the rows its miss was."""
     state = _state(FakeCacheStore())
-    rows = _source_rows()
+    rows = _source_rows(second)
     names = [f"c{i}" for i in range(len(_ROW_TYPES))]
     tee = response_cache_tee(_plan(), state, run=None)
     assert tee is not None
@@ -215,16 +219,17 @@ async def test_a_row_stream_miss_and_its_arrow_hit_write_the_same_datarows():
     miss_bytes = encoder.encode_rows(served, _ROW_BV, formats, None, _ROW_TYPES)
 
     hit = await check_response_cache(_plan(), state)
-    assert isinstance(hit, ArrowResult)
+    assert hit is not None and isinstance(hit, ArrowResult) is arrow
     assert hit.column_types == _ROW_TYPES
-    hit_bytes = b"".join(
-        encoder.encode_batch(b, _ROW_BV, formats, None) for b in hit.arrow_batches()
-    )
-    assert hit_bytes == miss_bytes
+
+    def sent(codes: list[int]) -> bytes:
+        if not isinstance(hit, ArrowResult):
+            return encoder.encode_rows(hit.rows, _ROW_BV, codes, None, _ROW_TYPES)
+        return b"".join(encoder.encode_batch(b, _ROW_BV, codes, None) for b in hit.arrow_batches())
+
+    assert sent(formats) == miss_bytes
     binary = [1] * len(_ROW_BV)
-    assert b"".join(
-        encoder.encode_batch(b, _ROW_BV, binary, None) for b in hit.arrow_batches()
-    ) == encoder.encode_rows(served, _ROW_BV, binary, None, _ROW_TYPES)
+    assert sent(binary) == encoder.encode_rows(served, _ROW_BV, binary, None, _ROW_TYPES)
 
 
 def _large_scan_batches() -> list[pa.RecordBatch]:

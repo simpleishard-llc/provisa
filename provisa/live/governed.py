@@ -13,18 +13,19 @@
 Every row a live stream delivers -- a poll's rows, a change notification's row -- is read through
 the ONE governed pipeline as its subscriber: the role, the session values its rules read, and the
 person whose entitlement lists narrow the role. Row rules, column visibility, masks and the
-person's entitlement mask apply exactly as to a query; nothing is fanned out from a raw read of
-the table.
+person's entitlement mask apply exactly as to a query, and the approval hook is asked as the
+subscriber at every read (REQ-203); nothing is fanned out from a raw read of the table.
 
 The governance key is everything governance resolves against: the org, the role, the session
-values (``session_vars_for``: the role's constants, overlaid by what the request bound), and the
-bound person (``provisa.entitlements.runtime.bound_request``). A poll runs outside the request,
+values (``session_vars_for``: the role's constants, overlaid by what the request bound), the
+bound person (``provisa.entitlements.runtime.bound_request``), and who the reads are made for
+(``provisa.audit.context.bound_reader``; a configured output's is a system reader). A poll runs outside the request,
 so it binds the key's person again for each read: what Provisa holds for them is read at that
 read, so a change between polls narrows the next one. Equal keys see equal rows, so a poll is
 shared by the subscribers of one key and never across keys.
 """
 
-# Requirements: REQ-286, REQ-336, REQ-1266, REQ-2219
+# Requirements: REQ-203, REQ-286, REQ-336, REQ-1266, REQ-2219
 
 from __future__ import annotations
 
@@ -35,6 +36,7 @@ from typing import TYPE_CHECKING, Any
 from provisa.api.errors import ApiError
 
 if TYPE_CHECKING:
+    from provisa.audit.context import Reader
     from provisa.compiler.sql_types import TableMeta
     from provisa.entitlements.runtime import EntitlementRequest
 
@@ -49,12 +51,21 @@ class GovernanceKey:
     session_vars: tuple[tuple[str, str], ...]
     # Compared by the person it names; its lists are a mapping, so it is not part of the hash.
     person: "EntitlementRequest | None" = field(default=None, hash=False)
+    # Who its reads are made for, as the approval hook is told and the audit log records (REQ-203):
+    # the person, where there is one (live deliveries are served over HTTP alone).
+    reader: "Reader | None" = None
+
+    def __post_init__(self) -> None:
+        if self.reader is None and self.person is not None:
+            from provisa.audit.context import AuditIdentity
+
+            object.__setattr__(self, "reader", AuditIdentity(self.person.user_id, "http"))
 
     @property
     def digest(self) -> str:
         """A stable short name for the key, for job ids and bookkeeping rows."""
         who = None if self.person is None else (self.person.user_id, self.person.idp_hash)
-        raw = repr((self.org_id, self.role_id, self.session_vars, who)).encode()
+        raw = repr((self.org_id, self.role_id, self.session_vars, who, self.reader)).encode()
         return hashlib.sha256(raw).hexdigest()[:16]
 
 
@@ -63,6 +74,7 @@ def subscriber_key(role_id: str | None) -> GovernanceKey:
     values governance would resolve its rules against for this request, as the person bound to
     it (REQ-2219)."""
     from provisa.api.app import state
+    from provisa.audit.context import bound_reader
     from provisa.core.request_context import require_current_org, session_vars_for
     from provisa.entitlements.runtime import bound_request
 
@@ -73,14 +85,20 @@ def subscriber_key(role_id: str | None) -> GovernanceKey:
     if role is None:
         raise ApiError(403, "subscribe.unknown_role", f"Unknown role {role_id!r}", role=role_id)
     return GovernanceKey(
-        org_id, role_id, tuple(sorted(session_vars_for(role).items())), bound_request()
+        org_id,
+        role_id,
+        tuple(sorted(session_vars_for(role).items())),
+        bound_request(),
+        bound_reader(),
     )
 
 
 def output_key(role_id: str) -> GovernanceKey:
     """The key a configured output (a Kafka sink) publishes as: its named role in the bound org,
-    with that role's own session values -- no request's, since no request opens it."""
+    with that role's own session values -- no request's, since no request opens it -- read for no
+    person, by the system's own reader."""
     from provisa.api.app import state
+    from provisa.audit.context import SystemReader
     from provisa.core.request_context import (
         require_current_org,
         reset_session_vars,
@@ -97,7 +115,9 @@ def output_key(role_id: str) -> GovernanceKey:
         values = session_vars_for(role)
     finally:
         reset_session_vars(token)
-    return GovernanceKey(org_id, role_id, tuple(sorted(values.items())))
+    return GovernanceKey(
+        org_id, role_id, tuple(sorted(values.items())), reader=SystemReader.LIVE_OUTPUT
+    )
 
 
 def table_meta(table_id: int) -> "TableMeta":
@@ -132,14 +152,17 @@ def primary_key(meta: "TableMeta") -> list[str]:
 async def governed_rows(
     sql: str, key: GovernanceKey, params: list | None = None
 ) -> list[dict[str, Any]]:
-    """Run ``sql`` through the one governed pipeline as ``key``, in its org, as its person."""
+    """Run ``sql`` through the one governed pipeline as ``key``, in its org, as its person, whoever
+    is bound around the call (a poll: nobody). A key that names neither is read for nobody, which
+    the approval hook is never asked for (``audit.context.asking_user``)."""
+    from provisa.audit.context import reader_scope
     from provisa.core.request_context import reset_current_org, set_current_org
     from provisa.entitlements.runtime import bound_request_scope
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route
 
     token = set_current_org(key.org_id)
     try:
-        with bound_request_scope(key.person):
+        with bound_request_scope(key.person), reader_scope(key.reader):
             plan = await _govern_and_route(
                 sql, key.role_id, session_vars=dict(key.session_vars), params=params
             )

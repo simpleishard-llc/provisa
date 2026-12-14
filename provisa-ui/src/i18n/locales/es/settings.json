@@ -934,6 +934,12 @@
           "off": "Al desactivar los decimales exactos, cada decimal se envía como un número. Los dígitos enviados siguen siendo exactos, pero un cliente que lee los números como doubles, como JavaScript, redondea a partir de unos 15 dígitos."
         }
       }
+    },
+    "search": {
+      "text_time_limit": {
+        "label": "Límite de tiempo de la búsqueda de texto",
+        "help": "Cuánto puede tardar una búsqueda de texto por SQL o MCP en dar su única respuesta ordenada por relevancia. Una base de datos que no haya respondido para entonces se indica como no consultada. La página de búsqueda muestra los resultados de cada base de datos en cuanto termina y no usa este límite."
+      }
     }
   }
 }

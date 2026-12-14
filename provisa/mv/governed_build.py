@@ -36,10 +36,15 @@ from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
+from provisa.audit.context import SystemReader, read_as
+from provisa.compiler.temp_tables import in_no_session
+
 if TYPE_CHECKING:
     from provisa.mv.models import MVDefinition
 
 
+@read_as(SystemReader.VIEW_REFRESH)  # REQ-203: its rows are every reader's, whoever asked
+@in_no_session  # nor is a name in it what the session that asked holds under it (REQ-615)
 async def view_build_sql(mv: "MVDefinition", engine: Any) -> exp.Expr:
     """The engine statement a build of ``mv`` lands from (the landing itself is the system's
     write), as its physical tree (REQ-913): its definition through the one pipeline as the
@@ -210,6 +215,8 @@ async def _direct_columns(
     ]
 
 
+@read_as(SystemReader.VIEW_REFRESH)
+@in_no_session
 async def view_shape_sql(mv: "MVDefinition", engine: Any) -> exp.Expr:
     """The engine statement of ``mv``'s definition as its physical tree, governed as
     :func:`view_build_sql`'s is: what
@@ -228,6 +235,8 @@ async def view_shape_sql(mv: "MVDefinition", engine: Any) -> exp.Expr:
     return plan.physical_tree
 
 
+@read_as(SystemReader.VIEW_REFRESH)
+@in_no_session
 async def view_build_rows(mv: "MVDefinition", engine: Any) -> list[dict]:
     """The rows a build of ``mv`` holds, read with :func:`view_build_sql`'s governance through
     the one pipeline's terminal."""
@@ -299,13 +308,17 @@ def _with_kept_inputs(state: Any, mv: "MVDefinition", semantic: str) -> str:
     reads (``transform_view_rules``)."""
     from provisa.compiler.stage2 import context_table_map
     from provisa.mv.transform_view_rules import kept_inputs, roles_rules, with_rule_inputs
+    from provisa.mv.view_inputs import model_definition
     from provisa.mv.view_read import lands_stored_read
     from provisa.pgwire._pipeline import view_commands
 
     transforms = getattr(state, "column_transforms", None) or {}
-    if mv.view_table is None or not lands_stored_read(semantic, transforms, view_commands(state)):
+    commands = view_commands(state)
+    if mv.view_table is None or not lands_stored_read(semantic, transforms, commands):
         return semantic
-    kept = kept_inputs(semantic, context_table_map(state.view_context), roles_rules(state))
+    # The inputs its readers find in it: the same definition, named by the model as theirs is.
+    definition = model_definition(mv.id, semantic, state.view_context, commands)
+    kept = kept_inputs(definition, context_table_map(state.view_context), roles_rules(state))
     return with_rule_inputs(semantic, kept)
 
 

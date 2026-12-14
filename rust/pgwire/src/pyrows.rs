@@ -84,7 +84,7 @@ impl<'py> Cells<'py> {
             let us = clock_us(t.get_hour(), t.get_minute(), t.get_second(), t.get_microsecond());
             return Ok(match t.get_tzinfo() {
                 None => PyVal::Time(us as i64),
-                // a time with a zone, as a timestamp on 1970-01-01 at its offset (ir_arrow._clocks)
+                // a time of day with its own offset, as DuckDB's TIMETZ is read from its Arrow
                 Some(_) => {
                     let off = v.call_method0("utcoffset")?;
                     let off = off.downcast::<PyDelta>()?;
@@ -92,7 +92,7 @@ impl<'py> Cells<'py> {
                     PyVal::DateTime(DateTime {
                         local: us,
                         offset: Some(offset),
-                        tz: fixed(offset),
+                        tz: crate::pyval::TzRepr::Clock,
                         inf: 0,
                         ns: None,
                     })

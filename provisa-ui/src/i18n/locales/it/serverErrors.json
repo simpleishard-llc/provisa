@@ -599,7 +599,11 @@
       "column_request_approved": "Lettura concessa a {{roles}} in {{domain}}",
       "relationship_same_entity_unpaired": "La relazione '{{relationship}}' non può essere marcata come stessa entità: le colonne vengono abbinate in ordine, e {{source_columns}} di {{source}} e {{target_columns}} di {{target}} non sono lo stesso numero di colonne",
       "declared_size_missing": "Colonna '{{column}}': per dichiararne la dimensione serve un tipo numerico con precisione e scala",
-      "source_setting_null": "{{setting}} non può essere null: omettilo per mantenere il valore dell'origine"
+      "source_setting_null": "{{setting}} non può essere null: omettilo per mantenere il valore dell'origine",
+      "registration_tag": "Colonna {{column}}: una registrazione mette solo natural_language e nl_timestamp su una colonna. Registri la tabella, poi vi metta '{{tag}}'.",
+      "tags_at_registration": "Colonna {{column}}: i tag si mettono quando si registra una tabella. Su una tabella registrata, metta o tolga invece il singolo tag.",
+      "name_reserved_prefix": "Il nome '{{table}}' è riservato: i nomi che iniziano con _provisa_ sono di Provisa. Usa un altro nome.",
+      "source_column_reserved_prefix": "Il nome '{{table}}' è riservato: i nomi che iniziano con _provisa_ sono di Provisa. Per registrare una colonna di origine con quel nome, assegna un alias alla colonna."
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",

@@ -54,6 +54,7 @@ from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.file_source.cloud_drive import DRIVE_API, GRAPH, drive_storage_options
 from provisa.file_source.crawler import crawl_directory
 from tests.integration.live_teardown import none_remain, run_every, run_name
+from tests.workflow_log import masked
 
 pytestmark = [pytest.mark.integration]
 
@@ -217,7 +218,7 @@ def test_gdrive_folder_csv_reads_as_the_file_does(tmp_path):
     writer = ApiAuthGoogleServiceAccount(key=key, subject=user, scopes=[DRIVE_SCOPE])
 
     def token() -> str:  # the run's own folder is written as the user, with the full drive scope
-        return access_token(writer)
+        return masked(access_token(writer))
 
     def call(method: str, url: str, **kw) -> httpx.Response:
         resp = client.request(method, url, headers={"Authorization": f"Bearer {token()}"}, **kw)

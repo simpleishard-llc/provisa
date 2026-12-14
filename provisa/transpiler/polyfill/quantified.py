@@ -10,16 +10,21 @@
 
 """A value compared with ANY (SOME) or ALL of a query's rows or of a list (REQ-2236, REQ-913).
 
-BigQuery has neither, and both are written there by provisa.transpiler.bigquery_lists, which the
-translator runs last (``transpile._lowered``), after every step that writes such a comparison. The
-limitations of the other dialects are what their engine was measured to do with the statement sent
-(DuckDB 2.0, ClickHouse 26.5, SQLite) or what their documentation says they have."""
+The translator writes both, last (``transpile._lowered``), after every step that writes such a
+comparison: for BigQuery, which has neither (provisa.transpiler.bigquery_lists), for ClickHouse,
+whose own forms answer otherwise (provisa.transpiler.clickhouse_quantified), and for DuckDB where
+the list may be null or is text (provisa.transpiler.duckdb_quantified).
+
+What the limitations rest on: BigQuery, DuckDB 2.0, ClickHouse 26 and SQLite were measured with the
+statement sent. The others were not measured and rest on their engine's documentation, but for two of which
+no page that says was found: SingleStore, on a 2020 reply of its staff in its forum, and Exasol, on
+jOOQ's list of the databases that have each form."""
 
 # Requirements: REQ-2236, REQ-913
 
 from __future__ import annotations
 
-from provisa.transpiler.bigquery_lists import quantified
+from provisa.transpiler import bigquery_lists, clickhouse_quantified, duckdb_quantified
 from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side
 from provisa.transpiler.polyfill.notation import Form, Refusal, Rewrite
 
@@ -33,7 +38,14 @@ AGGREGATED = Refusal(
     "function",
 )
 
-_WRITTEN: dict[str, Form] = {"bigquery": Rewrite(quantified, keeps_old=True)}
+_OF_ROWS: dict[str, Form] = {
+    "bigquery": Rewrite(bigquery_lists.quantified, keeps_old=True),
+    "clickhouse": Rewrite(clickhouse_quantified.quantified, keeps_old=True),
+}
+_OF_LISTS: dict[str, Form] = {
+    **_OF_ROWS,
+    "duckdb": Rewrite(duckdb_quantified.quantified, keeps_old=True),
+}
 
 
 def _not_had(*texts: str) -> tuple[Limitation, ...]:
@@ -94,6 +106,29 @@ _NAN = Limitation(
     "A NaN is compared as BigQuery's own operators compare it: equal to nothing and neither above "
     "nor below any number, where PostgreSQL's is equal to itself and above every number."
 )
+_EMPTY_IS_NULL = Limitation(
+    "BigQuery reads an empty list parameter as NULL: $1::text[] IS NULL is true of an empty list, "
+    "where PostgreSQL's is false. The comparisons with ANY and ALL of one answer as of an empty "
+    "list."
+)
+_CLICKHOUSE_AGAIN = Limitation(
+    "The left side and the list or query are asked more than once in one comparison: one that "
+    "answers anew each time (random()) may be compared with two of its answers, where PostgreSQL "
+    "asks each once."
+)
+_CLICKHOUSE_NAN = Limitation(
+    "A NaN is compared as ClickHouse's own operators compare it: equal to nothing and neither "
+    "above nor below any number, where PostgreSQL's is equal to itself and above every number."
+)
+_CLICKHOUSE_CORRELATED = Limitation(
+    "= ANY and <> ALL of a query that names a column of the row around it without its table fail "
+    "with ClickHouse's own error (its IN takes no correlated query). Name the table, t.id."
+)
+_CLICKHOUSE_NO_NULL_LIST = Limitation(
+    "ClickHouse has no NULL array: a list is NULL where the statement writes NULL, binds one or "
+    "gives one in a CASE. An array column holds an empty list where PostgreSQL's holds NULL, and "
+    "is compared as one."
+)
 
 OF_ROWS = Feature(
     "comparison with ANY or ALL of a query's rows",
@@ -102,16 +137,10 @@ OF_ROWS = Feature(
     "row's is, ALL where every row's is; NULL where a NULL leaves it unknown, and of no rows ANY "
     "is false and ALL true.",
     read=Side(
-        rules=(Rule(None, _WRITTEN),),
+        rules=(Rule(None, _OF_ROWS),),
         limitations={
             "bigquery": (_AGGREGATED, _CORRELATED, _JOINED, _VOLATILE, _NAN),
-            "clickhouse": _not_had(
-                "= ANY and <> ANY of a query fail with ClickHouse's syntax error.",
-                "The ordered comparisons (>, >=, <, <=) pass over a NULL among the rows, where "
-                "PostgreSQL answers NULL unless another row decides; of no rows they are NULL, "
-                "where PostgreSQL's ANY is false and its ALL true.",
-                "= ALL of no rows is false, where PostgreSQL's is true.",
-            ),
+            "clickhouse": (_CLICKHOUSE_CORRELATED, _CLICKHOUSE_AGAIN, _CLICKHOUSE_NAN),
             "snowflake": _not_had(
                 "Only in a WHERE clause, and not as an operand of OR: anywhere else the statement "
                 "fails with Snowflake's own error."
@@ -140,21 +169,21 @@ OF_A_LIST = Feature(
     "x = ANY (list), x > ALL (list) and the other comparisons, of an array that is bound, "
     "written or computed: as of a query's rows, and NULL of a NULL array.",
     read=Side(
-        rules=(Rule(None, _WRITTEN),),
+        rules=(Rule(None, _OF_LISTS),),
         limitations={
-            "bigquery": (_AGGREGATED, _CORRELATED, _UNTYPED, _VOLATILE, _NAN),
+            "bigquery": (
+                _AGGREGATED,
+                _CORRELATED,
+                _UNTYPED,
+                _EMPTY_IS_NULL,
+                _VOLATILE,
+                _NAN,
+            ),
             "duckdb": _not_had(
-                "A NULL list is read as an empty one: ANY of it is false and ALL true, where "
-                "PostgreSQL's are NULL. ALL of a natively array column is NULL of a NULL array."
+                "A computed list that answers anew each time it is asked is asked twice, once "
+                "for whether it is NULL, where PostgreSQL asks it once."
             ),
-            "clickhouse": _not_had(
-                "= ANY is ClickHouse's has, which answers false where PostgreSQL's is NULL: a "
-                "NULL compared with a list of none, and a value beside a NULL it does not find.",
-                "<> ANY is answered as <> ALL, whether the list holds no element equal to the "
-                "value, where PostgreSQL's asks whether it holds one that is not.",
-                "Every other comparison with ANY or ALL of a list fails with ClickHouse's own "
-                "error.",
-            ),
+            "clickhouse": (_CLICKHOUSE_NO_NULL_LIST, _CLICKHOUSE_AGAIN, _CLICKHOUSE_NAN),
             **{
                 dialect: _not_had(
                     f"{engine} compares with ANY and ALL of a query's rows only: of a list, bound "
@@ -204,21 +233,13 @@ OF_TEXT = Feature(
     FAMILY,
     "x = ANY ('{a,b}'): the text of an array with no cast, read as an array of the type of x.",
     read=Side(
-        rules=(Rule(None, _WRITTEN),),
+        rules=(Rule(None, _OF_LISTS),),
         limitations={
             "bigquery": _not_had(
                 "The list is of text unless the statement says the type of x by a cast: a list "
                 "of numbers or truth values compared with a column of them fails with BigQuery's "
                 "own error (no operator of INT64 and STRING). Cast the text to its array type, "
                 "'{1,2}'::int[]. A date or a timestamp reads its text."
-            ),
-            "duckdb": _not_had(
-                "The text with no cast fails with DuckDB's own error (it unnests no text). Cast "
-                "to its array type, '{a,b}'::text[], it is read."
-            ),
-            "clickhouse": _not_had(
-                "The text with no cast fails with ClickHouse's own error (has takes no text). "
-                "Cast to its array type, it is read as a list is."
             ),
             "databricks": _not_had(
                 "The text fails with Databricks' own error: its exists takes no text."

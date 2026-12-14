@@ -934,6 +934,12 @@
           "off": "Disattivando i decimali esatti, ogni decimale viene inviato come numero. Le cifre inviate restano esatte, ma un client che legge i numeri come double, come JavaScript, arrotonda oltre circa 15 cifre."
         }
       }
+    },
+    "search": {
+      "text_time_limit": {
+        "label": "Limite di tempo della ricerca di testo",
+        "help": "Quanto può durare una ricerca di testo via SQL o MCP per dare la sua unica risposta ordinata per rilevanza. Un database che non ha risposto entro quel tempo viene indicato come non consultato. La pagina di ricerca mostra i risultati di ogni database appena ha finito e non usa questo limite."
+      }
     }
   }
 }

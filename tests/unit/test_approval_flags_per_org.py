@@ -24,6 +24,7 @@ from typing import Any
 import pytest
 
 from provisa.api import rebuild_trace
+from provisa.audit.context import audit_identity_scope
 from provisa.core import model_epochs
 from provisa.core.request_context import (
     reset_current_env,
@@ -159,22 +160,25 @@ class _Denies:
         return ApprovalResponse(approved=False, reason=f"asked for {request.tables}")
 
 
-async def _refused(state, place: tuple[str, str | None]) -> set[str]:
+async def _refused(state, place: tuple[str, str | None], raw: bool) -> set[str]:
     """The tables whose read is refused in ``place`` by a hook that denies whatever it is asked."""
     from provisa.compiler.directives import NO_CACHE_HINT
     from provisa.pgwire import _pipeline
     from tests.sql_text import entry_statement
 
     refused = set()
-    with _bound(place):
+    with _bound(place), audit_identity_scope("dana@x", "http"):
         for table in _TABLES:
             try:
-                await _pipeline._govern_and_route_compiled(
-                    entry_statement(f"SELECT id FROM sales.{table}"),
-                    "reader",
-                    cache_hint=NO_CACHE_HINT,
-                    sdl_joins=False,
-                )
+                if raw:
+                    await _pipeline._govern_and_route(f"SELECT id FROM sales.{table}", "reader")
+                else:
+                    await _pipeline._govern_and_route_compiled(
+                        entry_statement(f"SELECT id FROM sales.{table}"),
+                        "reader",
+                        cache_hint=NO_CACHE_HINT,
+                        sdl_joins=False,
+                    )
             except _pipeline.ApprovalDenied:
                 refused.add(table)
             except _Routed:
@@ -185,18 +189,24 @@ async def _refused(state, place: tuple[str, str | None]) -> set[str]:
 
 
 @pytest.mark.unbound
-async def test_a_hook_is_asked_for_what_each_orgs_environment_flags(state, monkeypatch) -> None:
+@pytest.mark.parametrize("raw", [False, True], ids=["compiled", "raw"])
+async def test_a_hook_is_asked_for_what_each_orgs_environment_flags(
+    state, monkeypatch, raw
+) -> None:
     from provisa.pgwire import _pipeline
 
     async def _routed(*_a, **_k) -> None:
         raise _Routed
 
     monkeypatch.setattr(_pipeline, "_route_compiled", _routed)
+    monkeypatch.setattr(_pipeline, "route_governed", _routed)
+    # Each refusal is recorded for the person who asked; no org here has a record store.
+    monkeypatch.setattr("provisa.audit.pipeline.enqueue_audit", lambda *_a, **_k: None)
     for place in _FLAGGED:
         await _build(state, place)
     for runtime in state.org_registry.runtimes():
         runtime.take_approval_hook(_Denies(), runtime.approval_hook_config)
-    assert {place: await _refused(state, place) for place in _FLAGGED} == _ASKED
+    assert {place: await _refused(state, place, raw) for place in _FLAGGED} == _ASKED
 
 
 @pytest.mark.unbound

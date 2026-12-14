@@ -75,6 +75,10 @@ class RoleState(SimpleNamespace):
             from provisa.compiler.compiled_query_cache import CompiledQueryCache
 
             attrs["compiled_query_cache"] = CompiledQueryCache(ttl_seconds=0.0, expires=False)
+        # As the real state: the org's runtime, whose sources all have their connection (REQ-1942).
+        attrs.setdefault(
+            "_active_runtime", lambda: SimpleNamespace(unbound_sources=frozenset(), env="prod")
+        )
         if "org_registry" not in attrs:
             # As the real state: it always holds a registry, empty until an org's runtime is built.
             from provisa.api.org_runtime import OrgRegistry

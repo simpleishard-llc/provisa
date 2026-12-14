@@ -4461,6 +4461,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         database=input.database,
                         user=input.username,
                         password=resolve_secrets(password_ref, credential=True),
+                        min_size=model.pool_min,  # REQ-1882: the sizes set on the source
+                        max_size=model.pool_max,
                         # The connection extras the standard arguments cannot carry (an Exasol
                         # certificate pin, a warehouse's account/http_path), as create_source's
                         # pool and the boot pool pass them: without them an edited source dialled
@@ -5415,7 +5417,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         self, info: StrawberryInfo, input: TableInput
     ) -> MutationResult:  # REQ-013, REQ-016, REQ-252, REQ-366, REQ-413, REQ-432, REQ-433, REQ-434
         # REQ-1531: a registration naming no domain is refused by name, before its right is asked.
-        _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias)
+        _no_domain = table_domain_refusal(
+            input.domain_id, input.table_name, input.alias, input.columns
+        )
         if _no_domain is not None:
             return _no_domain
         require_capability(info, "table_registration", domain_id=input.domain_id)
@@ -5592,7 +5596,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         )
 
         # REQ-1531: a table stays in a domain; a save naming none is refused by name.
-        _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias)
+        _no_domain = table_domain_refusal(
+            input.domain_id, input.table_name, input.alias, input.columns
+        )
         if _no_domain is not None:
             return _no_domain
         _tagged = next((c.name for c in input.columns if c.supplied_tags is not None), None)
@@ -5605,6 +5611,17 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 ),
                 code="schema.supplied_tags_at_registration",
                 params={"table": input.table_name, "column": _tagged},
+            )
+        _stated = next((c.name for c in input.columns if c.tags is not None), None)
+        if _stated is not None:  # REQ-2282
+            return MutationResult(
+                success=False,
+                message=(
+                    f"Column {_stated!r}: tags is a registration's; an update changes no tag, "
+                    "assignTag and unassignTag do"
+                ),
+                code="schema.tags_at_registration",
+                params={"table": input.table_name, "column": _stated},
             )
         _governance_sets = governance_sets(info, input)  # REQ-1958: of the input as sent
         _read_at = input.version
@@ -5904,22 +5921,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     await record_source_definition(
                         model, _app_state.source_types.get(model.source_id)
                     )
-                    if _app_state.source_types.get(model.source_id) == "jira":
-                        # REQ-2069: a form's project and issue type, and each column's field, from the
-                        # account's form and field lists -- the steward picks a form and its columns.
-                        from provisa.api.admin.introspect import complete_jira_form
+                    from provisa.api.admin._import_set import jira_form_refusal
 
-                        try:
-                            await complete_jira_form(model)
-                        except ValueError as exc:
-                            raise TableSaveRefused(
-                                MutationResult(
-                                    success=False,
-                                    message=str(exc),
-                                    code="schema.jira_form_unresolved",
-                                    params={"table": model.table_name, "source": model.source_id},
-                                )
-                            )
+                    _form_refusal = await jira_form_refusal(  # REQ-2069
+                        _app_state.source_types.get(model.source_id), model
+                    )
+                    if _form_refusal is not None:
+                        raise TableSaveRefused(_form_refusal)
 
                     from provisa.api.admin._import_set import table_import_set_refusal
 

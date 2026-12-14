@@ -60,6 +60,33 @@ Background work is claimed per-job. Replica builds use session advisory locks on
 
 ---
 
+## Connections to a source
+
+Each worker process keeps its own connection pool for each source. A pool opens at most `pool_max` connections, 10 by default. When all of them are busy, the next request waits for one.
+
+So a source can receive up to worker processes × `pool_max` connections, counted over every node that serves data requests. PostgreSQL accepts 100 by default and keeps 3 of them for superusers. At the default pool size, nine worker processes (90 connections) fit under that limit and ten do not.
+
+That count covers one source. Two sources on the same database server each have their own pools, and the federation engine's own connections and every other client of the server count against the same limit.
+
+With more workers than that, do one of these:
+
+- **Lower `pool_max` on the source.** Divide the connections you can give Provisa by the number of worker processes. With 16 workers and 80 connections to spend, set `pool_max: 5`. More workers with smaller pools can keep the database as busy as fewer workers with larger ones.
+- **Raise `max_connections` on the PostgreSQL server.** It takes a restart of the server, and each connection uses memory there.
+- **Put PgBouncer in front of the source.** Set `use_pgbouncer: true` and `pgbouncer_port`. Provisa's pools then connect to PgBouncer, which shares a smaller number of server connections among them.
+
+```yaml
+sources:
+  - id: sales-pg
+    type: postgresql
+    host: postgres
+    port: 5432
+    pool_max: 5   # 16 workers x 5 = 80 connections
+```
+
+A size you set on a source stays as you set it.
+
+---
+
 ## Client addressing
 
 The simplest setup puts query nodes behind a load balancer at one address. All clients use it.
@@ -107,5 +134,6 @@ For intra-engine isolation when Trino is the engine, Trino's per-org resource gr
 |---|---|---|
 | Query node | Count | CPU (network for large results) |
 | Federation engine | — | Memory |
+| Source database | `pool_max` per source | Worker processes × `pool_max`, under the server's connection limit |
 | Redis | A larger node | Memory (cached GraphQL answers plus those being sent) |
 | Coordinator node | Count (jobs claimed per-job) | Background job volume |

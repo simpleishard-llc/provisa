@@ -87,7 +87,7 @@ async def test_the_connection_ending_drops_nothing_of_the_graph_session(monkeypa
     sessions: list[object] = []
 
     async def _loop(session, _reader, _writer):
-        session.org_id = "org"
+        session._sign_in.org_id = "org"
         sessions.append(session)
 
     monkeypatch.setattr(server, "_serve", _loop)

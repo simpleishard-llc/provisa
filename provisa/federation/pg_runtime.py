@@ -36,8 +36,6 @@ import psycopg2.pool
 
 from provisa.core import request_deadline
 from provisa.core.schema_create import create_schema_on_cursor
-from provisa.core.ir_types import interval_value
-from provisa.core.pg_range import RANGE_TYPES
 from provisa.core.session_time_zone import carrying_zone, told_as
 from provisa.federation.attach_connection import AttachedElsewhere, connection_mark, is_prods
 from provisa.federation.land_guard import LandGuard
@@ -65,12 +63,17 @@ from provisa.federation.sql_nodes import (
     table as table_node,
     table_function,
 )
-from provisa.executor.result import QueryResult, ResultStream, StreamingQueryResult
+from provisa.executor.result import (
+    ArrowStreamResult,
+    QueryResult,
+    ResultStream,
+    StreamingQueryResult,
+)
 from provisa.federation.engine import build_pg_engine
+from provisa.federation.psycopg2_reads import read_as_postgresql_writes
 from provisa.federation.replica_decimals import resized, sizes_checked
 from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 from provisa.transpiler.metadata_server_forms import RAISE_FUNCTIONS_SQL, SERVER_FORM_RAISE
-from provisa.transpiler.pg_type_literals import interval_fields
 from provisa.transpiler.bind_style import PYFORMAT, Statement
 from provisa.transpiler.transpile import Lowered, written
 
@@ -85,12 +88,16 @@ _log = logging.getLogger(__name__)
 
 # REQ-1895: run_sync/run_arrow/run_arrow_stream read-connection pool bounds — a fresh connection
 # per call (TCP + auth handshake, no server-side generic-plan reuse across calls) was measured as
-# the dominant per-query cost on the pg engine (perf-bench --engine pg). min=1 keeps one warm
-# connection idle-ready; max=10 is a sane fixed ceiling — no existing per-runtime tunable for this
+# the dominant per-query cost on the pg engine (perf-bench --engine pg). min=1 opens one connection
+# at start and keeps it; max=10 is a sane fixed ceiling — no existing per-runtime tunable for this
 # in the module to inherit from (store_writer.py's create_engine_from_url(pool_size=1) is the
-# closest existing convention: a small fixed pool per store connection, not a config knob).
+# closest existing convention: a small fixed pool per store connection, not a config knob). Every
+# connection opened for concurrent reads is kept when it is given back, up to the maximum, and one
+# no read has used for _POOL_IDLE_S is closed, down to the minimum (the source drivers' bound,
+# psycopg_pool's max_idle).
 _POOL_MINCONN = 1
 _POOL_MAXCONN = 10
+_POOL_IDLE_S = 600.0
 # REQ-1882 (amended 2026-09-29): with every request on its own thread, more than _POOL_MAXCONN
 # requests in one worker can want an engine connection at once. The maintainer's rule: the extra
 # request WAITS for a free connection, it never fails with "pool exhausted". The wait is bounded by
@@ -102,17 +109,129 @@ _POOL_WAIT_S = 120.0
 _DROP_WAIT = "10s"
 
 
-class _WaitingThreadedPool(psycopg2.pool.ThreadedConnectionPool):
-    """``ThreadedConnectionPool`` whose ``getconn`` blocks until a slot frees up.
+# REQ-1895: what a statement can leave on its session, undone before the connection's next user, in
+# one round trip. DISCARD ALL without its DEALLOCATE ALL and DISCARD PLANS: the statements pgwire's
+# passthrough keeps prepared on the connection (_raw_handle) and their plans are why it is kept.
+_WIPE = (
+    "CLOSE ALL; SET SESSION AUTHORIZATION DEFAULT; RESET ALL; UNLISTEN *; "
+    "SELECT pg_advisory_unlock_all(); DISCARD TEMP; DISCARD SEQUENCES"
+)
+
+
+# psycopg2 reads dates in ISO form only, and sets it as it connects; RESET ALL undoes that.
+# REQ-913: writer, constant session statements; SQLGlot writes no UNLISTEN or DISCARD.
+_WIPE_PSYCOPG2 = f"{_WIPE}; SET DateStyle TO 'ISO'"
+
+
+def _wiped(con: Any) -> bool:
+    """Whether the psycopg2 connection ``con`` is open and now carries no session state."""
+    if con.closed:
+        return False
+    try:
+        con.rollback()  # nothing is sent when no transaction is open
+        con.autocommit = True  # the wipe opens no transaction: one round trip
+        cur = con.cursor()
+        try:
+            cur.execute(_WIPE_PSYCOPG2)
+        finally:
+            cur.close()
+        con.autocommit = False
+    except psycopg2.Error as exc:
+        _log.warning("closing an engine connection that could not be wiped: %s", exc)
+        return False
+    return True
+
+
+class _IdleClosing:
+    """The half of a pool that closes a connection unused for ``_POOL_IDLE_S`` while more than
+    ``_least`` are open (REQ-1895). The pool is last in, first out, so ``_pool`` holds the
+    connection idle the longest first. One timer runs at a time, set for that connection, and none
+    while nothing is due to close. Every method but ``_close_idle`` is called with ``_lock`` held."""
+
+    _lock: threading.Lock
+    _pool: list[Any]
+    _least: int
+    _since: dict[int, float]  # id(connection) -> when it was given back
+    _timer: threading.Timer | None = None
+
+    def _opened(self) -> int:
+        """How many connections are open, idle or checked out."""
+        raise NotImplementedError
+
+    def _forget(self, con: Any) -> None:
+        """``con``, idle until now, leaves the pool to be closed."""
+
+    def _set_timer(self) -> None:
+        if self._timer is None and self._pool and self._opened() > self._least:
+            due = self._since[id(self._pool[0])] + _POOL_IDLE_S - time.monotonic()
+            self._timer = threading.Timer(max(due, 0.0), self._close_idle)
+            self._timer.name = "pg-engine-pool-idle"
+            self._timer.daemon = True
+            self._timer.start()
+
+    def _stop_timer(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+
+    def _close_idle(self) -> None:
+        idle: list[Any] = []
+        with self._lock:
+            self._timer = None
+            unused_since = time.monotonic() - _POOL_IDLE_S
+            while (
+                self._pool
+                and self._opened() > self._least
+                and self._since[id(self._pool[0])] <= unused_since
+            ):
+                con = self._pool.pop(0)
+                del self._since[id(con)]
+                self._forget(con)
+                idle.append(con)
+            self._set_timer()
+        for con in idle:
+            con.close()
+
+
+class _WaitingThreadedPool(_IdleClosing, psycopg2.pool.ThreadedConnectionPool):
+    """``ThreadedConnectionPool`` whose ``getconn`` blocks until a slot frees up, and which keeps
+    every connection given back, wiped of its session state, until it has been idle too long.
 
     psycopg2's own pool raises ``PoolError("connection pool exhausted")`` the moment ``maxconn``
     connections are checked out. A bounded semaphore sized to ``maxconn`` gates checkout so the
     (maxconn+1)th caller waits instead; every ``putconn`` (including ``close=True`` discards)
-    releases its slot."""
+    releases its slot. ``on_close`` is told of each connection the pool closes."""
 
-    def __init__(self, minconn: int, maxconn: int, *args: Any, **kwargs: Any) -> None:
+    _used: dict[Any, Any]  # psycopg2's: the connections checked out, by key
+
+    def __init__(
+        self,
+        minconn: int,
+        maxconn: int,
+        *args: Any,
+        on_close: Callable[[Any], None] = lambda con: None,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(minconn, maxconn, *args, **kwargs)
+        self._least = minconn
+        # psycopg2 reads minconn twice: how many to open at start (done), and how many idle
+        # connections to keep, closing one given back past it.
+        self.minconn = maxconn
+        self._since = {id(con): time.monotonic() for con in self._pool}
+        self._on_close = on_close
         self._slots = threading.BoundedSemaphore(maxconn)
+
+    def _opened(self) -> int:
+        return len(self._pool) + len(self._used)
+
+    def _forget(self, con: Any) -> None:
+        self._on_close(con)
+
+    def closeall(self) -> None:
+        super().closeall()
+        with self._lock:
+            self._stop_timer()
+            self._pool.clear()
 
     def getconn(self, key: Any = None) -> Any:
         # Taking a slot and its connection is one section the request's deadline does not
@@ -128,7 +247,9 @@ class _WaitingThreadedPool(psycopg2.pool.ThreadedConnectionPool):
                     f"(all {self.maxconn} checked out)"
                 )
             try:
-                return super().getconn(key)
+                con = super().getconn(key)
+                self._since.pop(id(con), None)  # one just opened was never idle
+                return con
             except BaseException:
                 self._slots.release()
                 raise
@@ -137,10 +258,20 @@ class _WaitingThreadedPool(psycopg2.pool.ThreadedConnectionPool):
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
+            keep = False
             try:
-                super().putconn(conn, key, close)
+                keep = not close and _wiped(conn)
             finally:
-                self._slots.release()
+                try:
+                    if keep:
+                        self._since[id(conn)] = time.monotonic()  # before it can be taken again
+                    else:
+                        self._forget(conn)
+                    super().putconn(conn, key, close=not keep)
+                    with self._lock:
+                        self._set_timer()
+                finally:
+                    self._slots.release()
 
 
 def _lowered_tree(statement: BoundStatement) -> exp.Expr:
@@ -245,55 +376,6 @@ def _pg_type_names(con: Any, oids: list[int]) -> list[str]:
     return [_PG_TYPE_NAMES[o] for o in oids]
 
 
-#: REQ-2171: the types psycopg2 reads into an object whose str() is not PostgreSQL's text form: a
-#: range (its Range's bounds in Python's repr), and xml[], which it leaves as the array's text.
-_RANGE_OIDS = tuple(oid for r in RANGE_TYPES.values() for oid in (r.oid, r.multirange_oid))
-_RANGES_AS_TEXT = psycopg2.extensions.new_type(_RANGE_OIDS, "PG_RANGE_TEXT", lambda text, _: text)
-_XML_ARRAY = psycopg2.extensions.new_array_type((143,), "XML_ARRAY", psycopg2.STRING)
-#: REQ-1867: json (114) and jsonb (3802) as the text PostgreSQL wrote, as the DuckDB and ADBC
-#: reads and the DIRECT driver give them. psycopg2 parses them, and a value parsed here is
-#: misread downstream: a jsonb string "5" reads back as the number 5, a number loses its digits
-#: past a float, and pgwire and Flight write the parse instead of PostgreSQL's text.
-_JSON_AS_TEXT = psycopg2.extensions.new_type((114, 3802), "PG_JSON_TEXT", lambda text, _: text)
-_JSON_ARRAY = psycopg2.extensions.new_array_type((199, 3807), "PG_JSON_ARRAY", _JSON_AS_TEXT)
-
-
-def _interval(text: str | bytes | None, _cur: Any) -> Any:  # noqa: ANN401 -- timedelta | relativedelta
-    """An interval as the IR interval it is (ir_types.interval_value), REQ-2167: psycopg2 reads
-    one as a timedelta, a month thirty days, so ``3 mons`` answered ``90 days``. Text in the
-    ``postgres`` IntervalStyle, which the engine's connections write; any other is refused."""
-    if text is None:
-        return None
-    written = text.decode() if isinstance(text, bytes) else text
-    fields = interval_fields(written)
-    if fields is None:
-        raise psycopg2.DataError(f"can't read interval {written!r}")
-    return interval_value(*fields)
-
-
-_INTERVAL = psycopg2.extensions.new_type((1186,), "PG_INTERVAL", _interval)
-_INTERVAL_ARRAY = psycopg2.extensions.new_array_type((1187,), "PG_INTERVAL_ARRAY", _INTERVAL)
-
-
-def _bounded(caster: Any) -> Any:
-    """``caster``, an array type's reader, leaving an array whose lower bounds are not 1 as the text
-    PostgreSQL writes of it ("[1:1][2:3]={...}"), which it refuses ("array does not start with
-    '{'") and which no list says."""
-
-    def read(text: str | bytes | None, cur: Any) -> Any:
-        return text if isinstance(text, str) and text.startswith("[") else caster(text, cur)
-
-    return psycopg2.extensions.new_type(caster.values, f"{caster.name}_BOUNDED", read)
-
-
-_BOUNDED_ARRAYS = tuple(
-    _bounded(caster)
-    for caster in {
-        id(c): c for c in psycopg2.extensions.string_types.values() if c.name.endswith("ARRAY")
-    }.values()
-)
-
-
 def _tell_zone(con: Any, sql: str) -> None:
     """Put ``con``'s open transaction on the session's zone (REQ-2171). ``set_config(..., true)`` is
     SET LOCAL: it ends with the transaction, so a pooled connection goes back on its own zone."""
@@ -303,21 +385,7 @@ def _tell_zone(con: Any, sql: str) -> None:
             cur.execute("SELECT set_config('TimeZone', %s, true)", (zone,))
 
 
-def _read_as_postgresql_writes(cur: Any) -> None:
-    """``cur`` reading a value as PostgreSQL's own text of it, where psycopg2 would not."""
-    for bounded in _BOUNDED_ARRAYS:
-        psycopg2.extensions.register_type(bounded, cur)
-    psycopg2.extensions.register_type(_RANGES_AS_TEXT, cur)
-    psycopg2.extensions.register_type(_XML_ARRAY, cur)
-    psycopg2.extensions.register_type(_JSON_AS_TEXT, cur)
-    psycopg2.extensions.register_type(_JSON_ARRAY, cur)
-    psycopg2.extensions.register_type(_INTERVAL, cur)
-    # After the bounded arrays, so it takes 1187 from theirs: an interval[] with its own bounds
-    # is not read as one on this engine; its elements are each read as an interval.
-    psycopg2.extensions.register_type(_INTERVAL_ARRAY, cur)
-
-
-class _AdbcConnectionPool:
+class _AdbcConnectionPool(_IdleClosing):
     """Minimal thread-safe bounded pool for ADBC connections (``run_arrow``/``run_arrow_stream``).
 
     Scoped per ``PgFederationRuntime`` instance — same reasoning as
@@ -335,17 +403,40 @@ class _AdbcConnectionPool:
     Each connection is autocommit: ADBC's DB-API defaults to opening a transaction on a statement
     and keeping it until commit, so a read given back to the pool sat idle in that transaction,
     holding its lock on every table it read -- a session's ``DROP SCHEMA`` in this database then
-    waited on the pooled connection (DELETE /data/cypher/session on the pg engine)."""
+    waited on the pooled connection (DELETE /data/cypher/session on the pg engine). Each is wiped
+    of its session state when it is given back, and closed once idle too long."""
 
     def __init__(self, dsn: str, *, minconn: int, maxconn: int) -> None:
         from adbc_driver_postgresql import dbapi as adbc_pg
 
         self._connect = lambda: adbc_pg.connect(dsn, autocommit=True)
+        self._error = adbc_pg.Error
+        self._least = minconn
         self._maxconn = maxconn
-        self._pool: list[Any] = [self._connect() for _ in range(minconn)]
+        self._pool = [self._connect() for _ in range(minconn)]
+        self._since = {id(con): time.monotonic() for con in self._pool}
         self._created = minconn
         self._lock = threading.Lock()
         self._not_empty = threading.Condition(self._lock)
+
+    def _opened(self) -> int:
+        return self._created
+
+    def _forget(self, con: Any) -> None:
+        del con
+        self._created -= 1
+
+    def _wiped(self, con: Any) -> bool:
+        try:
+            cur = con.cursor()
+            try:
+                cur.executescript(_WIPE)  # execute() prepares, and takes one command
+            finally:
+                cur.close()
+        except self._error as exc:
+            _log.warning("closing an engine Arrow connection that could not be wiped: %s", exc)
+            return False
+        return True
 
     def getconn(self) -> Any:
         budget = request_deadline.remaining()
@@ -360,7 +451,9 @@ class _AdbcConnectionPool:
             with self._lock:
                 while True:
                     if self._pool:
-                        return self._pool.pop()
+                        con = self._pool.pop()
+                        del self._since[id(con)]
+                        return con
                     if self._created < self._maxconn:
                         self._created += 1
                         try:
@@ -380,9 +473,18 @@ class _AdbcConnectionPool:
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
-            with self._lock:
-                self._pool.append(con)
-                self._not_empty.notify()
+            wiped = False
+            try:
+                wiped = self._wiped(con)
+            finally:
+                if not wiped:
+                    self.discard(con)
+            if wiped:
+                with self._lock:
+                    self._pool.append(con)
+                    self._since[id(con)] = time.monotonic()
+                    self._set_timer()
+                    self._not_empty.notify()
 
     def discard(self, con: Any) -> None:
         shield = request_deadline.shielded()
@@ -397,9 +499,11 @@ class _AdbcConnectionPool:
 
     def closeall(self) -> None:
         with self._lock:
+            self._stop_timer()
             for con in self._pool:
                 con.close()
             self._pool.clear()
+            self._since.clear()
 
 
 def _install_fuzzy_match(con: Any) -> bool:
@@ -558,6 +662,8 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
     # that must never touch it — see tests/unit/test_pg_arrow_transport.py's _runtime() docstring).
     # __init__ still sets its own instance attribute below; this is only the pre-__init__ default.
     _adbc_pool: "_AdbcConnectionPool | None" = None
+    # One pool per runtime: without it, two first reads at once each opened one and lost the other.
+    _adbc_pool_lock = threading.Lock()
 
     def __init__(self, *, engine_dsn: str, materialize_dsn: str | None = None) -> None:
         self._engine = build_pg_engine()
@@ -580,12 +686,14 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         self._dbx_lock = threading.Lock()
         # REQ-1922: the build of each other region's table this engine last imported.
         self._region_imports: dict[tuple[str, str, str], object] = {}
+        self._raw_statements: dict[int, dict[str, Any]] = {}
+        self._raw_statements_lock = threading.Lock()
         # REQ-1895: run_sync's read path borrows from this pool instead of opening a fresh
         # psycopg2 connection per call — scoped to THIS runtime instance (never a process-global
         # pool; see _AdbcConnectionPool's docstring for why).
-        self._read_pool = _WaitingThreadedPool(_POOL_MINCONN, _POOL_MAXCONN, engine_dsn)
-        self._raw_statements: dict[int, dict[str, Any]] = {}
-        self._raw_statements_lock = threading.Lock()
+        self._read_pool = _WaitingThreadedPool(
+            _POOL_MINCONN, _POOL_MAXCONN, engine_dsn, on_close=self._forget_raw_statements
+        )
         # run_arrow/run_arrow_stream's ADBC pool — created lazily on first use since
         # adbc_driver_postgresql is an optional dependency, matching the existing lazy import in
         # run_arrow/run_arrow_stream below.
@@ -1532,21 +1640,21 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             self._read_pool.putconn(con, close=True)  # no handle exists to return it
             raise
 
+    def _forget_raw_statements(self, con: Any) -> None:
+        with self._raw_statements_lock:
+            self._raw_statements.pop(id(con), None)
+
     def _raw_handle(self, con: Any, handle: Any) -> Any:
         # What the passthrough prepared on this backend session, kept with it. A psycopg2
-        # connection cannot be weakly referenced, so the entry is keyed by the session's backend
-        # pid and dropped when the connection is discarded.
-        pid = con.info.backend_pid
+        # connection cannot be weakly referenced, so the entry is dropped when the pool closes the
+        # connection, whoever used it last (_forget_raw_statements).
         with self._raw_statements_lock:
-            statements = self._raw_statements.setdefault(pid, {})
+            statements = self._raw_statements.setdefault(id(con), {})
 
         def _release(discard: bool) -> None:
             release_shield = request_deadline.shielded()
             with release_shield.lock:
                 release_shield.settle()
-                if discard:
-                    with self._raw_statements_lock:
-                        self._raw_statements.pop(pid, None)
                 self._read_pool.putconn(con, close=discard)
 
         return handle(
@@ -1624,7 +1732,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             _tell_zone(read_con, sql)
             cur = read_con.cursor(name="provisa_stream")  # named ⇒ server-side portal
             cur.itersize = _STREAM_BATCH_ROWS
-            _read_as_postgresql_writes(cur)
+            read_as_postgresql_writes(cur)
             with request_deadline.cancel_on_deadline(read_con.cancel):
                 cur.execute(*args)
                 # psycopg2 populates a NAMED cursor's ``.description`` only after the first FETCH,
@@ -1687,11 +1795,12 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
     # -- Arrow transport (ADBC zero-copy) (REQ-1220) ---------------------------
 
     def _get_adbc_pool(self) -> _AdbcConnectionPool:
-        if self._adbc_pool is None:
-            self._adbc_pool = _AdbcConnectionPool(
-                self._engine_dsn, minconn=_POOL_MINCONN, maxconn=_POOL_MAXCONN
-            )
-        return self._adbc_pool
+        with self._adbc_pool_lock:
+            if self._adbc_pool is None:
+                self._adbc_pool = _AdbcConnectionPool(
+                    self._engine_dsn, minconn=_POOL_MINCONN, maxconn=_POOL_MAXCONN
+                )
+            return self._adbc_pool
 
     def run_arrow(self, statement: BoundStatement) -> Any:
         """Execute governed physical SQL and return a ``pyarrow.Table`` via the ADBC PostgreSQL
@@ -1776,6 +1885,18 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
 
         return schema, _batches()
 
+    def run_arrow_read(self, statement: BoundStatement) -> ResultStream:
+        """:meth:`run_arrow_stream` as a result, for an answer the response cache does not keep.
+        One it keeps is read by :meth:`run_sync`: ADBC gives a numeric as text, a uuid, a timetz or
+        an inet as its wire bytes, an array of two dimensions as one, a money as its cents, and no
+        column's type name, so no other protocol could be answered from it (REQ-1867)."""
+        from provisa.executor.drivers.arrow_result import arrow_table_rows
+        from provisa.federation.runtime_support import arrow_type_name
+
+        schema, batches = self.run_arrow_stream(statement)
+        types = [arrow_type_name(f.type) for f in schema]
+        return ArrowStreamResult(schema, batches, types, to_rows=arrow_table_rows)
+
     async def run(self, statement: BoundStatement) -> QueryResult:
         """Async variant: MATERIALIZES on the executor (unlike ``run_sync``), because a lazy
         server-side ``fetchmany`` pulled across the async boundary would block the event loop.
@@ -1802,7 +1923,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             try:
                 _tell_zone(con, sql)
                 cur = con.cursor()
-                _read_as_postgresql_writes(cur)
+                read_as_postgresql_writes(cur)
                 with request_deadline.cancel_on_deadline(con.cancel):
                     cur.execute(*args)
                     cols = [d[0] for d in cur.description] if cur.description else []
