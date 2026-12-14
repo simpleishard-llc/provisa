@@ -495,7 +495,7 @@ def test_greenplum_is_read_by_grouped_reads_alone(place, product, per_row):
     assert ('ORDER BY "_rows"."_row"' in written) is not per_row
 
 
-@pytest.mark.parametrize("product", ["cockroachdb", "yugabytedb", "greenplum"])
+@pytest.mark.parametrize("product", ["cockroachdb", "yugabytedb", "greenplum", "opengauss"])
 def test_an_engine_of_postgresqls_dialect_is_sent_a_call_it_parses(product):
     """None of them reads PostgreSQL 16's JSON_OBJECT('k': v) (REQ-2404)."""
     from provisa.transpiler.transpile import lowered_statement

@@ -380,6 +380,9 @@ dev = [
     # Every CI job and test venv has what every install ships: the default config's embedding
     # model needs the vector extra (CPU torch, via [tool.uv.sources]).
     "provisa[vector]",
+    # openGauss's SQLAlchemy dialect (MIT): its values are read as the engine's in
+    # tests/integration/test_nested_values_on_pg_wire_databases.py.
+    "provisa[opengauss]",
 ]
 
 [build-system]

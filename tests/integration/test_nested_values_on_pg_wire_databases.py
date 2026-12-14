@@ -14,8 +14,10 @@ run there, and a value inside its JSON, which is written to the answer unparsed,
 column does at the top level (REQ-1867, REQ-2171).
 
 Each is read as a source, through the pool's own driver, with the statement its route sends it, and
-with the one it is sent as the federation engine (NativeEngineBackend.lower_physical). PostgreSQL
-itself: tests/unit/test_nested_values_read_as_top_level.py, whose rows these are."""
+with the one it is sent as the federation engine (NativeEngineBackend.lower_physical). openGauss is
+no source type: it is read as the engine alone, through that engine's own runtime, and its answers
+are held to PostgreSQL's. PostgreSQL itself: tests/unit/test_nested_values_read_as_top_level.py,
+whose rows these are."""
 
 # Requirements: REQ-2404, REQ-1867, REQ-2171
 
@@ -28,14 +30,16 @@ from collections.abc import Callable
 from typing import Any
 
 import psycopg
+import psycopg2
 import pytest
 from psycopg import sql as pgsql
 
 from provisa.executor import json_encoders as je
 from provisa.executor.pool import SourcePool
+from provisa.federation.sqlalchemy_runtime import SqlAlchemyFederationRuntime
 from provisa.federation.typed_transpile import direct_engine_kind
 from provisa.transpiler.transpile import lowered_statement
-from tests.nested_values import differences
+from tests.nested_values import COLUMNS, PLACES, TOP, answer, differences, model, statement
 from tests.helpers import stand_in_plan
 
 pytestmark = [pytest.mark.integration]
@@ -144,12 +148,12 @@ def _seed(run) -> tuple[list[str], list[str]]:
 
 def _once_up(connect: Callable[[], Any]) -> Any:  # noqa: ANN401 -- a driver's connection
     """A connection, retried while the database initialises after its container starts: Greenplum
-    answers its health check, then restarts."""
+    and openGauss answer their health check, then restart."""
     deadline = time.monotonic() + 300
     while True:
         try:
             return connect()
-        except psycopg.OperationalError:
+        except (psycopg.OperationalError, psycopg2.OperationalError):
             if time.monotonic() > deadline:
                 raise
             time.sleep(3)
@@ -275,3 +279,75 @@ def test_on_greenplum():
     assert lateral != [(i, f"[{i}]") for i in range(1, 8)], "the lateral answers every row now"
     assert not said, "\n".join(said)
     assert refused == []
+
+
+def _filled(cur, columns: dict[str, str | None]) -> None:
+    """``public.vals``' rows, each column of ``columns`` added first where a type is named."""
+    for i in range(1, 8):
+        cur.execute("INSERT INTO public.vals (id, parent_id) VALUES (%s, %s)", (i, i))
+    for name, type_ in columns.items():
+        if type_ is not None:
+            cur.execute(f"ALTER TABLE public.vals ADD COLUMN {name} {type_}")
+        for i, value in enumerate(_VALUES[name], 1):
+            cur.execute(f"UPDATE public.vals SET {name} = %s WHERE id = %s", (value, i))
+
+
+def _top(run, exact: bool) -> dict[tuple[str, int], str]:
+    """Each value the engine answers at the top level, as JSON holds it, by its column and row."""
+    root, sql = statement(model(list(_TYPES), exact), TOP.format(fields=" ".join(["id", *_TYPES])))
+    return {(c, r["id"]): repr(r[c]) for r in answer(root, run(root, sql)) for c in _TYPES}
+
+
+@pytest.mark.requires_opengauss
+def test_on_opengauss():
+    """Read as the engine: the table is the replica its runtime makes, with columns of its own
+    money, timetz and interval types, which a statement or a view answers."""
+    own = {"cash": "money", "ttz": "timetz", "iv": "interval"}
+    at = {"host": "localhost", "port": int(os.environ["OPENGAUSS_PORT"])}
+    login = {"dbname": "postgres", "user": "gaussdb", "password": "Provisa_2026!"}
+    _once_up(lambda: psycopg2.connect(**at, **login)).close()
+    postgres = SqlAlchemyFederationRuntime(
+        url=f"postgresql+psycopg2://provisa:provisa@localhost:{os.environ['PG_PORT']}/provisa"
+    )
+    opengauss = SqlAlchemyFederationRuntime(
+        url=f"opengauss://gaussdb:Provisa_2026%21@localhost:{at['port']}/postgres"
+    )
+    ids = [("id", "integer"), ("parent_id", "integer")]
+    kept = {c: None if c not in own else own[c] for c in _TYPES}
+    try:
+        for runtime in (postgres, opengauss):
+            with runtime.connection.cursor() as cur:
+                cur.execute("DROP TABLE IF EXISTS public.vals")
+            runtime.connection.commit()
+            asyncio.run(
+                runtime.reconcile_replica(
+                    schema="public",
+                    table="vals",
+                    columns=ids + [(c, COLUMNS[c][0]) for c in _TYPES if c not in own],
+                    pk_columns=["id"],
+                )
+            )
+            with runtime.connection.cursor() as cur:
+                _filled(cur, kept)
+            runtime.connection.commit()
+
+        def on(runtime, product):
+            def run(_root, sql):
+                written = lowered_statement(sql, "postgres", generated=True, engine_kind=product)
+                return je.result_batches(runtime.run_sync(written.text()))
+
+            return run
+
+        run = on(opengauss, "opengauss")
+        said = []
+        for exact in (False, True):
+            want, got = _top(on(postgres, "sqlalchemy"), exact), _top(run, exact)
+            said += [f"{v}: {got[v]}, PostgreSQL {want[v]}" for v in want if got[v] != want[v]]
+            said += differences(
+                list(_TYPES), run, tuple(PLACES), exact_decimals=exact, written_by="opengauss"
+            )
+    finally:
+        postgres.close()
+        opengauss.close()
+    # A database of openGauss's A compatibility, the default, stores an empty text as NULL.
+    assert said == ["('txt', 2): None, PostgreSQL ''"] * 2, "\n".join(said)
