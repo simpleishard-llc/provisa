@@ -117,6 +117,8 @@ def _config() -> dict:
                 "database": database,
                 "username": user,
                 "password": password,
+                # Never served from a copy for being busy: each read is the source's own.
+                "replicate": -1,
                 # The test SQL Server's certificate is self-signed: trusted by declaration.
                 **(
                     {"federation_hints": {"trust_server_certificate": "true"}}
@@ -161,29 +163,31 @@ def _graphql(server, field: str, arguments: str) -> list[tuple]:
 
 
 def _ran_on_sqlserver(con) -> tuple[str, ElementTree.Element]:
-    """The last statement naming the trips SQL Server ran for the server, and its plan."""
+    """The last ordered statement naming the trips SQL Server ran for the server, and its plan."""
     row = con.execute(
         "SELECT TOP 1 t.text, CAST(p.query_plan AS NVARCHAR(MAX))"
         " FROM sys.dm_exec_query_stats AS s"
         " CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) AS t"
         " CROSS APPLY sys.dm_exec_query_plan(s.plan_handle) AS p"
-        f" WHERE t.text LIKE '%SELECT%{_TRIPS}%' AND t.text NOT LIKE '%dm_exec%'"
+        f" WHERE t.text LIKE '%SELECT%{_TRIPS}%ORDER BY%' AND t.text NOT LIKE '%dm_exec%'"
         " ORDER BY s.last_execution_time DESC"
     ).fetchone()
-    assert row is not None, "SQL Server ran no statement naming the trips"
+    assert row is not None, "SQL Server ran no ordered statement naming the trips"
     return row[0], ElementTree.fromstring(row[1])
 
 
 def _ran_on_mariadb(con) -> tuple[str, str]:
-    """The last statement naming the trips MariaDB was sent by the server, and how it runs it."""
+    """The last ordered statement naming the trips MariaDB was sent, and how it runs it."""
     cur = con.cursor()
     cur.execute(
         "SELECT argument FROM mysql.general_log WHERE thread_id <> CONNECTION_ID()"
         " AND command_type IN ('Query', 'Execute') AND argument LIKE %s"
         " ORDER BY event_time DESC LIMIT 1",
-        (f"%SELECT%{_TRIPS}%",),
+        (f"%SELECT%{_TRIPS}%ORDER BY%",),
     )
-    (sent,) = cur.fetchone()
+    row = cur.fetchone()
+    assert row is not None, "MariaDB was sent no ordered statement naming the trips"
+    (sent,) = row
     sent = sent.decode() if isinstance(sent, bytes) else sent
     cur.execute(f"EXPLAIN {sent}")
     return sent, str(cur.fetchall())
@@ -230,7 +234,7 @@ def test_a_not_null_key_is_read_by_its_index_and_every_order_is_postgresql_s(tmp
                 assert time.monotonic() < deadline, f"{ran[sid]()[0]}\n{server.dump_stderr_debug()[-6000:]}"  # fmt: skip
                 time.sleep(1)
 
-            field = f"{sid}_{_TRIPS}"
+            field = f"{sid}NnTrips"  # the name GraphQL gives the table's alias
             reads = [
                 (lambda: limited("DESC"), plain[::-1][:5]),
                 (lambda f=field: _graphql(server, f, "order_by: {id: asc}, limit: 5"), plain[:5]),
@@ -245,6 +249,7 @@ def test_a_not_null_key_is_read_by_its_index_and_every_order_is_postgresql_s(tmp
                 assert "IS NULL" not in sent, sent
                 if isinstance(plan, str):
                     assert "filesort" not in plan, f"{sent}\n{plan}"
+                    assert "'PRIMARY'" in plan, f"{sent}\n{plan}"
                 else:
                     ways = [op.get("PhysicalOp") for op in plan.iter(f"{_PLAN}RelOp")]
                     assert not any("Sort" in way for way in ways), f"{sent}\n{ways}"
