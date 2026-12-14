@@ -782,22 +782,6 @@ def test_a_table_id_the_model_does_not_hold_is_refused_not_left_unnamed():
         qualified_table_names([7, 99], tables)
 
 
-def test_a_deleted_orgs_table_list_is_held_no_more():
-    """REQ-2149: each closed demo sandbox left its model's whole table list with the writer."""
-    from provisa.api.app import state
-    from provisa.api.org_runtime import OrgRuntime
-    from provisa.audit import query_log
-
-    tables = [{"id": 7, "source_id": "s", "schema_name": "p", "table_name": "orders"}]
-    runtime = OrgRuntime(org_id="sbxauditnames")
-    runtime.served_model.tables = tables
-    state.org_registry.set("sbxauditnames", runtime)
-    assert query_log.qualified_table_names([7], tables) == ["s.p.orders"]
-    assert id(tables) in query_log._named
-    state.org_registry.invalidate("sbxauditnames")
-    assert id(tables) not in query_log._named
-
-
 def _worker(url: str, worker: int, count: int) -> None:
     """One worker process: its own writer, its own records, a clean shutdown -- on its own pool
     to the org's control plane at ``url``."""

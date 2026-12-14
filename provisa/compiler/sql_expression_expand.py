@@ -23,8 +23,10 @@ from typing import Any
 
 import sqlglot.expressions as exp
 
+from provisa.core import identity_caches
+
 # id(registry) -> (registry, {sql name (lower): function}); one entry per live registry.
-_BY_REGISTRY: dict[int, tuple[Any, dict[str, dict]]] = {}
+_BY_REGISTRY: dict[int, tuple[Any, dict[str, dict]]] = identity_caches.registered({})
 _MAX_REGISTRIES = 64
 
 
@@ -42,7 +44,7 @@ def _functions(state: object) -> dict[str, dict]:  # object-ok: AppState lives a
         if f.get("impl_kind") == "sql_expression"
     }
     if len(_BY_REGISTRY) >= _MAX_REGISTRIES:
-        _BY_REGISTRY.pop(next(iter(_BY_REGISTRY)))
+        _BY_REGISTRY.pop(next(iter(_BY_REGISTRY)), None)
     _BY_REGISTRY[id(registry)] = (registry, by_name)
     return by_name
 
