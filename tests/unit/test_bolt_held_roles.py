@@ -29,7 +29,7 @@ import pytest
 
 from provisa.auth import held_assignments
 from provisa.auth.models import AuthIdentity, AuthProvider, RoleAssignment
-from provisa.bolt.session import BoltSession
+from provisa.bolt.session import BoltSession, State
 
 _USER = "grace"
 _ORG = "default"
@@ -133,7 +133,7 @@ def test_a_sign_in_holding_no_role_is_refused_by_name(sign_in, monkeypatch, hold
     session = _Recorded(version)
     sign(session)
     assert session.failures == [(_UNAUTHORIZED, f"'{_USER}' holds no role in this organization")]
-    assert session.role_id is None
+    assert session._sign_in.role_id is None
 
 
 @pytest.mark.parametrize("sign_in", _SIGN_INS)
@@ -144,7 +144,7 @@ def test_a_sign_in_holding_a_role_acts_as_it(sign_in, monkeypatch, holdings):
     session = _Recorded(version)
     sign(session)
     assert session.failures == []
-    assert (session.role_id, session.roles) == ("steward", ["steward"])
+    assert (session._sign_in.role_id, session._sign_in.roles) == ("steward", ["steward"])
 
 
 @pytest.mark.parametrize("sign_in", _SIGN_INS)
@@ -183,9 +183,11 @@ def judged(monkeypatch) -> list[bool]:
 def _bind_org(monkeypatch, state: Any, session_roles: list[str], claims: list[str]) -> None:
     _serve(monkeypatch, state)
     session = _Recorded((5, 4))
-    session.user_id = _USER
-    session.roles = session_roles
-    session._identity = AuthIdentity(user_id=_USER, email=None, display_name=None, roles=claims)
+    session._sign_in.user_id = _USER
+    session._sign_in.roles = session_roles
+    session._sign_in.identity = AuthIdentity(
+        user_id=_USER, email=None, display_name=None, roles=claims
+    )
     asyncio.run(session._ensure_org())
 
 
@@ -312,7 +314,7 @@ async def test_a_role_is_held_in_the_organization_it_was_given_in(ran):
     session = _Recorded((5, 4))
     await _sign_in(session, "grace")
     await _run(session, "acme.provisa_analyst")
-    assert (session.failures, session.roles) == ([], ["analyst"])
+    assert (session.failures, session._sign_in.roles) == ([], ["analyst"])
     assert ran == [("acme", "analyst")]
 
 
@@ -333,3 +335,167 @@ async def test_a_session_signed_in_again_resolves_its_own_organization(ran):
     await _run(session, "default.provisa_org_admin")
     assert session.failures == []
     assert ran == [("acme", "steward"), ("default", "org_admin")]
+
+
+# --- one connection, one sign-in after another ----------------------------------------------------
+
+
+class _Wire(_Recorded):
+    """A session whose records are recorded too."""
+
+    def __init__(self, version: tuple[int, int]) -> None:
+        super().__init__(version)
+        self.records: list[list[Any]] = []
+
+    def send_record(self, values: list[Any], *, meter: bool = True) -> int:  # noqa: ARG002
+        self.records.append(values)
+        return 0
+
+    def send_failure(self, code: str, message: str) -> None:
+        super().send_failure(code, message)
+        self.state = State.FAILED
+        self._end_all_requests()
+
+
+@pytest.fixture
+def members(monkeypatch, ran) -> list[tuple[str, str]]:
+    """``ran``, with each org opened to its members alone and a token opening only its own org:
+    grace belongs to acme and default, heidi to beta (``beta:heidi`` is heidi's beta token)."""
+    from provisa.api.org_resolve import OrgResolutionError
+
+    belongs = {"grace": ["acme", "default"], "heidi": ["beta"], "ivan": ["acme", "beta"]}
+
+    async def _resolve(
+        state,  # noqa: ARG001  # the resolver's
+        *,
+        user_id,
+        requested_org=None,
+        credential_org=None,
+        **kw,  # noqa: ARG001  # the resolver's
+    ):
+        org = requested_org or credential_org
+        if credential_org is not None and org != credential_org:
+            raise OrgResolutionError("the credential is for another org")
+        if org not in belongs[user_id]:
+            raise OrgResolutionError("not a member of the org")
+        return org
+
+    class _Tokens(_Provider):
+        async def validate_token(self, token: str) -> AuthIdentity:
+            org, _, user = token.rpartition(":")
+            if user not in belongs:
+                raise ValueError("unknown token")
+            return AuthIdentity(
+                user_id=user, email=None, display_name=None, roles=[], active_org_id=org or None
+            )
+
+    async def _assigned(db_pool, identity, default_assignments):  # noqa: ARG001  # the reader's
+        return [RoleAssignment("steward", "*")]
+
+    async def _echoed(cypher, parameters, role_id, **kw):  # noqa: ARG001  # the executor's
+        from provisa.core.request_context import current_org
+
+        ran.append((current_org.get() or "", role_id))
+        return ["id"], [[cypher]], None
+
+    monkeypatch.setattr("provisa.api.org_resolve.resolve_session_org", _resolve)
+    monkeypatch.setattr(held_assignments, "read_assignments", _assigned)
+    monkeypatch.setattr("provisa.bolt.session._execute_cypher", _echoed)
+    monkeypatch.setattr(
+        "provisa.auth.wiring.build_auth_provider",
+        lambda auth_config, admin_pool=None: _Tokens([]),  # noqa: ARG005  # the builder's
+    )
+    return ran
+
+
+async def _by_logon(session: _Recorded, token: str) -> None:
+    await session.handle_logon([dict(_BEARER, credentials=token)])
+
+
+async def _by_logoff_and_logon(session: _Recorded, token: str) -> None:
+    session.handle_logoff()
+    await _by_logon(session, token)
+
+
+async def _by_hello(session: _Recorded, token: str) -> None:
+    await session.handle_hello([dict(_BEARER, credentials=token)])
+
+
+_AGAIN = {
+    "logon": ((5, 4), _by_logon, _by_logon),
+    "logoff-logon": ((5, 4), _by_logon, _by_logoff_and_logon),
+    "hello-4.4": ((4, 4), _by_hello, _by_hello),
+}
+
+
+@pytest.mark.parametrize("again", _AGAIN)
+@pytest.mark.parametrize("token", ["heidi", "beta:heidi", "beta:ivan"])
+async def test_each_sign_in_opens_only_its_own_organization(again, token, members):
+    version, first, second = _AGAIN[again]
+    session = _Wire(version)
+    await first(session, "grace")
+    await _run(session, "acme.provisa_steward")
+    await second(session, token)
+    assert session.failures == []
+    await _run(session, "acme.provisa_steward")
+    assert [code for code, _ in session.failures] == ["Neo.ClientError.Security.Forbidden"]
+    await _run(session, "beta.provisa_steward")
+    assert members == [("acme", "steward"), ("beta", "steward")]
+
+
+@pytest.mark.parametrize("again", _AGAIN)
+async def test_each_sign_in_starts_with_no_open_result(again, members):
+    version, first, second = _AGAIN[again]
+    session = _Wire(version)
+    await first(session, "grace")
+    session.handle_begin([{"db": "acme.provisa_steward"}])
+    await session.handle_run(["MATCH (n) RETURN 1", {}, {}])
+    await session.handle_run(["MATCH (n) RETURN 2", {}, {}])
+    open_requests = [session._sign_in.deadline, session._sign_in.set_aside[0].deadline]
+    await second(session, "heidi")
+    assert all(d is not None and d._stopped for d in open_requests)
+    session.handle_begin([{"db": "beta.provisa_steward"}])
+    await session.handle_run(["MATCH (n) RETURN 3", {}, {}])
+    session.handle_pull([{"n": -1}])
+    assert session.records == [["MATCH (n) RETURN 3"]]
+    session.handle_pull([{"n": -1, "qid": 0}])
+    assert session.records == [["MATCH (n) RETURN 3"]]
+
+
+async def test_nothing_is_answered_after_a_logoff(members):
+    session = _Wire((5, 4))
+    await _by_logon(session, "grace")
+    await session.handle_run(["MATCH (n) RETURN 1", {}, {"db": "acme.provisa_steward"}])
+    session.handle_logoff()
+    session.handle_pull([{"n": -1}])
+    assert session.records == []
+    assert [code for code, _ in session.failures] == ["Neo.ClientError.Request.Invalid"]
+
+
+async def test_a_transaction_database_is_its_own_sign_ins(members):
+    session = _Wire((5, 4))
+    await _by_logon(session, "grace")
+    session.handle_begin([{"db": "acme.provisa_steward"}])
+    await _by_logoff_and_logon(session, "grace")
+    await session.handle_run(["MATCH (n) RETURN 1", {}, {}])
+    assert members == []
+
+
+@pytest.mark.parametrize("again", ["logon", "hello-4.4"])
+async def test_a_refused_sign_in_leaves_nobody_signed_in(again, members):
+    version, first, second = _AGAIN[again]
+    session = _Wire(version)
+    await first(session, "grace")
+    await second(session, "unknown")
+    session.handle_reset()
+    assert session.state is State.AUTHENTICATION
+    await _run(session, "acme.provisa_steward")
+    assert members == []
+    assert session.failures[-1] == (_UNAUTHORIZED, "Not authenticated")
+
+
+def test_a_connection_keeps_only_its_wire_outside_the_sign_in():
+    """A field added to the session belongs to the sign-in, which is replaced whole, unless it is
+    the connection's own."""
+    session = BoltSession(None, (5, 4))  # type: ignore[arg-type]
+    assert set(vars(session)) == {"writer", "bolt_version", "state", "_sign_in"}
