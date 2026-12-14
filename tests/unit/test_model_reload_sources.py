@@ -165,6 +165,25 @@ def test_a_change_that_is_not_to_the_connection_builds_nothing(worker):
     assert worker.built == []
 
 
+@pytest.mark.parametrize(
+    ("env", "change", "refused"),
+    [
+        ("test", {"host": "db2"}, {"a"}),
+        ("test", {"pool_max": 9}, set()),  # the same database
+        ("test", {"binding": "unbound"}, set()),  # refused as unbound
+        ("prod", {"host": "db2"}, set()),  # its engine's attach is its own
+    ],
+)
+def test_an_environments_moved_source_with_no_pool_is_refused(worker, env, change, refused):
+    worker.runtime.env = env
+    worker.state.source_pools.has = lambda _sid: False  # no server answers
+    _reconcile([_row("a"), _row("b")])
+    _reconcile([{**_row("a"), **change}, _row("b")])
+    assert worker.runtime.unreached_sources == refused
+    _reconcile([_row("b")])  # deleted
+    assert worker.runtime.unreached_sources == set()
+
+
 def test_a_source_another_worker_deleted_loses_its_pool_and_entries(worker):
     _reconcile([_row("a"), _row("b")])
     worker.runtime.source_types.update(a="postgresql", b="postgresql")

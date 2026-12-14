@@ -504,6 +504,56 @@ async def read_home_view(state: Any, backend: Any, mv: Any, view: str) -> None:
         raise HomeRegionUnavailable(view, home, "cannot be reached", kept_as="copy") from exc
 
 
+async def home_view_builds(state: Any, mvs: Iterable[Any]) -> dict[str, dict[str, Any]]:
+    """The build of each of ``mvs`` another region keeps, by view id, as that region records it:
+    ``status``, ``last_refresh_at``, ``row_count`` and ``last_error``. Such a view is never built
+    here, so this process's registry knows nothing of it (REQ-1921). A region that cannot be
+    reached is the view's error, as a read of it is refused; the others are still told."""
+    from sqlalchemy import select
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from provisa.core.region_stores import HomeRegionUnavailable
+    from provisa.core.schema_org import mv_build_state as built
+    from provisa.federation.replica_converge import builds_here
+
+    kept: dict[str, list[Any]] = {}
+    for mv in mvs:
+        if not builds_here(mv.region):
+            kept.setdefault(mv.region, []).append(mv)
+    out: dict[str, dict[str, Any]] = {}
+    for home, views in sorted(kept.items()):
+        unbuilt = {"status": "stale", "last_refresh_at": None, "row_count": None}
+        out.update({mv.id: {**unbuilt, "last_error": None} for mv in views})
+        try:
+            async with state.foreign_regions[home].state_db.acquire() as conn:
+                rows = (
+                    await conn.execute_core(
+                        select(
+                            built.c.mv_id,
+                            built.c.status,
+                            built.c.last_refresh_at,
+                            built.c.row_count,
+                            built.c.last_error,
+                        ).where(built.c.mv_id.in_([mv.id for mv in views]))
+                    )
+                ).fetchall()
+        except (SQLAlchemyError, OSError):
+            for mv in views:
+                name = mv.view_table or mv.target_table
+                why = HomeRegionUnavailable(name, home, "cannot be reached", kept_as="copy")
+                out[mv.id] = {**unbuilt, "last_error": str(why)}
+            continue
+        for row in rows:
+            at = row.last_refresh_at
+            out[row.mv_id] = {
+                "status": row.status,
+                "last_refresh_at": None if at is None else at.timestamp(),
+                "row_count": row.row_count,
+                "last_error": row.last_error,
+            }
+    return out
+
+
 def other_region_read_catalogs(state: Any) -> set[str]:
     """The catalogs a statement may name to read the org's other regions' stores — each region's
     replicas store and views store, as this engine names them (REQ-1922): the catalog of

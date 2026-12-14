@@ -44,7 +44,7 @@ from provisa.federation.model_answers import answers_in_force, holds_no_rows_asi
 
 from provisa.api.org_runtime import sources_read as _sources_read
 from provisa.audit.pipeline import PendingAudit
-from provisa.core import handed_failure
+from provisa.core import handed_failure, source_indexes
 from provisa.core.session_time_zone import zone_cache_key
 from provisa.executor.result import ArrowResult, QueryResult
 from provisa.otel_compat import get_tracer as _get_tracer
@@ -564,7 +564,10 @@ async def _optimize_and_route(
     ``views_read`` are the registered views it reads through their expansion
     (``view_read.expanded_views``): a relationship whose source is one feeds the code table the
     statement joins (REQ-2099)."""
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from provisa.api.data.materialization import (
+        _materialize_api_to_engine_cache,
+        statement_reads,
+    )
     from provisa.api_source.engine_cache import rewrite_all_from_cache
     from provisa.cache.values_cte import with_values_ctes
     from provisa.compiler.stage2 import extract_sources, reduce_sources_for_routing
@@ -607,16 +610,23 @@ async def _optimize_and_route(
         read_args=read_args,
         role_id=gov_ctx.role_id,
     )
+    # The registered tables the names in those are keys of, read before the names are replaced.
+    _ids_of = (
+        {
+            r.key: r.row["id"]
+            for r in statement_reads(state, exec_tree, (*table_ids, *views_read))
+            if r.row is not None
+        }
+        if _values_ctes or _dropped
+        else {}
+    )
     _actually_dropped: set[str] = set()
     if _dropped:
-        from provisa.compiler.nf_extractor import (
-            drop_union_branches_for_table,
-            find_api_table_names,
-        )
+        from provisa.compiler.nf_extractor import drop_union_branches_for_table, reads_table
 
         for _dtn in _dropped:
             exec_tree = drop_union_branches_for_table(exec_tree, _dtn)
-            if _dtn in find_api_table_names(exec_tree):
+            if reads_table(exec_tree, _dtn):
                 # drop_union_branches_for_table only removes UNION branches — a no-op here
                 # means _dtn is referenced outside a union (e.g. a plain FROM, such as a
                 # required-path-param endpoint that can't be pre-materialized). It stays in
@@ -641,7 +651,9 @@ async def _optimize_and_route(
     if _view is not None:
         opt_labels.append(f"materialized view: {_view.mv.id} ({_view.match})")
     if optimized:
-        sources = reduce_sources_for_routing(governed_tree, gov_ctx, ctx, _inlined)
+        # A read named for itself (``read_args``) is one call of its table, not all of it.
+        _gone = {_ids_of[_tn] for _tn in _inlined if _tn in _ids_of}
+        sources = reduce_sources_for_routing(governed_tree, gov_ctx, ctx, _gone)
     else:
         sources = extract_sources(governed_tree, gov_ctx, ctx)
     # REQ-1491, REQ-1942: a source this environment holds unbound is reached through no
@@ -755,9 +767,7 @@ async def _read_live_parts(
     (``federation.live_only``), by the name the statement gives it: the cache rewrites of those
     landed, and the rows of those inlined (a TTL of 0, REQ-1986). Each part is cut from the
     governed statement's tree lowered to its physical names (REQ-913), never from its text."""
-    from provisa.api.data.materialization import mat_live_part
-    from provisa.compiler.naming import apply_sql_name
-    from provisa.compiler.nf_extractor import find_api_table_names
+    from provisa.api.data.materialization import mat_live_part, statement_reads
     from provisa.federation.live_only import cut, live_only_tables
 
     tables = live_only_tables(state, table_ids)
@@ -767,12 +777,11 @@ async def _read_live_parts(
 
     # The governed tree is read and never changed (_optimize_and_route): it is lowered as a copy.
     physical = lowered_to_physical(governed_tree.copy(), ctx)
-    named = {apply_sql_name(tn): tn for tn in find_api_table_names(exec_tree)}
+    reads = {r.row["id"]: r for r in statement_reads(state, exec_tree, table_ids) if r.row}
     rewrites: dict = {}
     inline: dict = {}
     for table in tables:
-        tn = named[apply_sql_name(table["table_name"])]
-        await mat_live_part(tn, cut(physical, table), state, rewrites, inline)
+        await mat_live_part(reads[table["id"]], cut(physical, table), state, rewrites, inline)
     return rewrites, inline
 
 
@@ -952,7 +961,12 @@ async def _bound_statement(
 
 
 async def _kept_engine_form(
-    memo: dict[str, Any], exec_sql: str, state: Any, derive: Callable[[], Awaitable[Any]]
+    memo: dict[str, Any],
+    exec_sql: str,
+    state: Any,
+    derive: Callable[[], Awaitable[Any]],
+    *,
+    indexes: int = 0,
 ) -> Any:
     """What the ENGINE branch derives from the routed statement text — the unknown-catalog check,
     the literal-predicate carry (REQ-1880), the catalog fold (REQ-1730) and the engine transpile —
@@ -961,12 +975,13 @@ async def _kept_engine_form(
     statement's ``memo`` and answers only for the exact text it was derived from, the engine it
     was derived for and the session zone written into it (REQ-2171): an optimization that rewrites
     the text (a hot-table inline follows the data), a swapped engine or a SET derives it again. A
-    refusal raises and is never kept."""
+    refusal raises and is never kept. ``indexes``: the turn of the copies' indexes a compiled
+    statement's nested reads are stated by (REQ-2404)."""
 
     async def build() -> tuple[Any, bool]:
         return await derive(), True
 
-    under = (exec_sql, zone_cache_key())
+    under = (exec_sql, zone_cache_key(), indexes)
     return await planned(DecisionSlot(memo, _ENGINE_FORM, (state.federation_engine,), under), build)
 
 
@@ -5926,7 +5941,7 @@ class PlanRows:  # REQ-2399
     column_types: list[str] | None
     batches: AsyncIterator[list[tuple]]
     # DirectResultStream.libpq_columns, on the DIRECT route.
-    libpq_columns: list[tuple[int, int]] | None = None
+    libpq_columns: list[tuple[int, Any]] | None = None
 
 
 async def govern_graphql_stream(  # REQ-2399, REQ-1224
@@ -7912,6 +7927,7 @@ async def _route_compiled(
             _kept_lowering_text(memo) if _unchanged else _routed.sql(dialect="postgres"),
             state,
             lambda: _engine_form(_routed.copy() if _unchanged else _routed),
+            indexes=source_indexes.turn(state, None),
         )
         # REQ-041/402: RLS is added to the governed semantic SQL as a
         # current_setting('provisa.<var>') predicate. The request's literal is already
@@ -8020,6 +8036,7 @@ async def _route_compiled(
         # values — so it is kept with the governed statement (as route_governed keeps its own).
         _direct_key = (
             f"direct_sql\x00{_direct_sid}\x00{dialect}\x00{_flat}\x00{_cap}\x00{zone_cache_key()}"
+            f"\x00{source_indexes.turn(state, _direct_sid)}"
         )
         _direct = None if _optimized else memo.get(_direct_key)
         if _direct is None:
@@ -8039,7 +8056,12 @@ async def _route_compiled(
             # The physical statement as the plan reports it, written before the dialect's
             # transpile takes the tree.
             physical_sql = physical.sql(dialect="postgres")
+            from provisa.transpiler.nested_reads import mark_indexes, mark_values
             from provisa.transpiler.transpile import lowered_statement
+
+            # REQ-2404: each nested read is stated by the indexes its table has at the source.
+            mark_indexes(physical, source_indexes.of_source(state, _direct_sid))
+            mark_values(physical, source_indexes.values_of(state, _direct_sid))
 
             # REQ-913: lowered once for the source's dialect and kept as its tree; the values are
             # bound at the terminal (_Plan.bound_statement).

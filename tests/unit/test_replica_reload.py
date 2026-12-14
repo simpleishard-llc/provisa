@@ -129,7 +129,12 @@ def test_every_org_runtime_is_watched_for_its_replica_stamp(monkeypatch):
     )
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)
     by_kind = {t.kind: t for t in model_reload.targets()}
-    assert set(by_kind) == {config_stamp.MODEL, config_stamp.SETTINGS, config_stamp.REPLICA}
+    assert set(by_kind) == {
+        config_stamp.MODEL,
+        config_stamp.SETTINGS,
+        config_stamp.REPLICA,
+        config_stamp.INDEXES,
+    }
     replicas = by_kind[config_stamp.REPLICA]
     assert (replicas.name, replicas.db, replicas.loaded()) == (
         "org acme: replicas",

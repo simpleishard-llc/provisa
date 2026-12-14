@@ -1,0 +1,466 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: b6971daa-7c55-4da5-ad63-17dc7af6eed7
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""What is known of the tables' indexes (REQ-2404, amended 2026-12-13): which of a PostgreSQL
+source's count, when they are read, what a source that cannot be read answers, what moves a kept
+plan, and a nested list over a materialized view before and after its index is built."""
+
+# Requirements: REQ-2404, REQ-2015
+
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+
+import psycopg
+import pytest
+import sqlglot
+from psycopg.rows import dict_row
+from sqlalchemy import insert
+
+from provisa.api import model_reload
+from provisa.api.org_runtime import OrgRuntime
+from provisa.core import config_stamp, config_watch, source_indexes
+from provisa.core.schema_org import mv_build_state
+from provisa.federation import replica_state
+from provisa.federation.engine import build_duckdb_engine, build_pg_engine
+from provisa.federation.replica_indexes import IndexSpec
+from provisa.federation.replica_target import PostgresIndexer
+from provisa.federation.runtime import EngineRuntime
+
+pytestmark = pytest.mark.unit
+
+
+# --- Which indexes count -----------------------------------------------------------------------
+
+
+@pytest.fixture
+def source(embedded_postgres):
+    name = f"indexes_{uuid.uuid4().hex[:8]}"
+    with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as admin:
+        admin.execute(f"CREATE DATABASE {name}")  # pyright: ignore[reportArgumentType]
+        with psycopg.connect(
+            embedded_postgres.dsn(), dbname=name, autocommit=True, row_factory=dict_row
+        ) as con:
+            con.execute("CREATE TABLE trips (id int, zone int, day date, note text, tags int[])")
+            yield con
+        admin.execute(f"DROP DATABASE {name}")  # pyright: ignore[reportArgumentType]
+
+
+def _read(con) -> dict:
+    asked = []
+
+    async def fetch(sql):
+        asked.append(sql)
+        return con.execute(sql).fetchall()
+
+    found = asyncio.run(source_indexes.read_catalog(SimpleNamespace(fetch=fetch)))
+    assert len(asked) == 1  # one query for the whole source
+    return found
+
+
+@pytest.mark.parametrize(
+    "ddl, columns",
+    [
+        ("CREATE INDEX ON trips (zone)", ("zone",)),
+        ("CREATE UNIQUE INDEX ON trips (zone DESC, id)", ("zone", "id")),
+        ("ALTER TABLE trips ADD PRIMARY KEY (id, zone)", ("id", "zone")),
+        ("CREATE INDEX ON trips USING hash (zone)", ("zone",)),
+        ("CREATE INDEX ON trips (zone) INCLUDE (note)", ("zone",)),
+        ("CREATE INDEX ON trips (zone, lower(note), id)", ("zone",)),
+        ("CREATE INDEX ON trips (lower(note), zone)", None),
+        ("CREATE INDEX ON trips (zone) WHERE id > 5", None),
+        ("CREATE INDEX ON trips USING gin (tags)", None),
+        ("CREATE INDEX ON trips USING brin (zone)", None),
+    ],
+)
+def test_an_index_counts_that_covers_every_row_and_is_looked_up_by_its_columns(
+    source, ddl, columns
+):
+    assert _read(source) == {}
+    source.execute(ddl)
+    assert _read(source).get(("public", "trips"), ()) == ((columns,) if columns else ())
+
+
+def test_an_index_that_is_not_valid_does_not_count(source):
+    """As a CREATE INDEX CONCURRENTLY that failed leaves one."""
+    source.execute("CREATE INDEX i ON trips (zone)")
+    source.execute("UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'i'::regclass")
+    assert _read(source) == {}
+
+
+def test_every_table_and_schema_is_told_apart(source):
+    source.execute("CREATE SCHEMA other")
+    source.execute("CREATE TABLE other.trips (id int PRIMARY KEY, zone int)")
+    source.execute("CREATE INDEX ON trips (zone)")
+    source.execute("CREATE INDEX ON trips (day)")
+    assert _read(source) == {
+        ("other", "trips"): (("id",),),
+        ("public", "trips"): (("zone",), ("day",)),
+    }
+
+
+# --- What states a nested list as rows -----------------------------------------------------------
+
+
+def _values(con) -> dict:
+    async def fetch(sql):
+        return con.execute(sql).fetchall()
+
+    return asyncio.run(source_indexes.read_values(SimpleNamespace(fetch=fetch)))
+
+
+def test_a_column_is_told_of_whose_text_the_encoder_reads(source):
+    source.execute("CREATE DOMAIN counted AS int")
+    source.execute("CREATE TYPE int4x AS ENUM ('a')")
+    source.execute("CREATE TABLE t (b bool, n numeric(9,2), at timestamptz, j jsonb, c counted,"
+                   " e int4x, a int[], o int, i interval)")  # fmt: skip
+    source.execute("ALTER TABLE t DROP COLUMN o")
+    source.execute("CREATE VIEW v AS SELECT id AS n, note FROM trips")
+    source.execute("CREATE TABLE odd (a int[])")
+    read = _values(source)
+    assert {table: dict(told.kinds) for table, told in read.items()} == {
+        ("public", "t"): {"b": "bool", "n": "number", "at": "stamp", "j": "json"},
+        ("public", "trips"): {"id": "number", "zone": "number", "day": "text", "note": "text"},
+        ("public", "v"): {"n": "number", "note": "text"},
+    }
+
+
+def test_a_date_is_not_read_in_a_session_of_another_style(source):
+    source.execute("SET DateStyle = 'German'")
+    source.execute("ALTER TABLE trips ADD COLUMN at timestamp")
+    assert "day" not in _values(source)["public", "trips"].kinds
+    assert "at" not in _values(source)["public", "trips"].kinds
+
+
+@pytest.mark.parametrize(
+    "ddl, keys",
+    [
+        ("ALTER TABLE trips ADD PRIMARY KEY (id)", (("id",),)),
+        ("CREATE UNIQUE INDEX ON trips (zone, id) INCLUDE (note)", (("zone", "id"),)),
+        ("CREATE INDEX ON trips (id)", ()),
+        ("CREATE UNIQUE INDEX ON trips (id) WHERE zone > 5", ()),
+        ("CREATE UNIQUE INDEX ON trips (id, lower(note))", ()),
+        ("ALTER TABLE trips ADD UNIQUE (id) DEFERRABLE", ()),
+        # Its key does not cover the rows of the table that inherits from it.
+        ("ALTER TABLE trips ADD PRIMARY KEY (id); CREATE TABLE more () INHERITS (trips)", ()),
+    ],
+)
+def test_a_key_is_unique_that_names_one_row(source, ddl, keys):
+    source.execute(ddl)
+    assert _values(source)["public", "trips"].unique == keys
+
+
+# --- Reading them, and what they move ------------------------------------------------------------
+
+_TRIPS = {("public", "trips"): (("zone",),)}
+
+
+class _Driver:
+    def __init__(self, indexes: dict | Exception) -> None:
+        self.indexes = indexes
+        self.values: dict = {}
+        self.reads = 0
+
+    async def fetch_values(self) -> dict:
+        return self.values
+
+    async def fetch_indexes(self) -> dict:
+        self.reads += 1
+        if isinstance(self.indexes, Exception):
+            raise self.indexes
+        return self.indexes
+
+
+@pytest.fixture
+def worker():
+    runtime = OrgRuntime(org_id="acme")
+    drivers: dict[str, _Driver] = {}
+
+    class _State(SimpleNamespace):
+        @property
+        def source_indexes(self):
+            return runtime.source_indexes
+
+    state = _State(
+        _active_runtime=lambda: runtime,
+        source_pools=SimpleNamespace(has=lambda sid: sid in drivers, get=lambda s: drivers[s]),
+    )
+
+    def register(source_id: str, indexes: dict | Exception, kind: str = "postgresql") -> None:
+        runtime.source_types[source_id] = kind
+        drivers[source_id] = _Driver(indexes)
+
+    return SimpleNamespace(runtime=runtime, state=state, drivers=drivers, register=register)
+
+
+async def test_a_source_that_cannot_be_read_has_none_and_says_why(worker):
+    worker.register("a", _TRIPS)
+    worker.register("b", PermissionError("permission denied for pg_index"))
+    worker.register("c", {("x", "y"): ()}, kind="mysql")
+    worker.runtime.source_types["d"] = "postgresql"
+    await source_indexes.read_sources(worker.state)
+    assert source_indexes.of_source(worker.state, "a") == _TRIPS
+    assert source_indexes.unread(worker.state, "a") is None
+    assert source_indexes.of_source(worker.state, "b") == {}
+    assert source_indexes.unread(worker.state, "b") == "permission denied for pg_index"
+    assert worker.drivers["c"].reads == 0 and source_indexes.unread(worker.state, "c") is None
+    assert source_indexes.unread(worker.state, "d")
+
+    worker.drivers["b"].indexes = _TRIPS
+    await source_indexes.read_sources(worker.state)
+    assert source_indexes.unread(worker.state, "b") is None
+    assert source_indexes.of_source(worker.state, "b") == _TRIPS
+
+
+async def test_a_source_s_plans_are_made_again_only_when_its_own_indexes_changed(worker):
+    worker.register("a", _TRIPS)
+    worker.register("b", {})
+    await source_indexes.read_sources(worker.state)
+    held, a, b = worker.runtime.source_indexes, *_turns(worker.state)
+
+    await source_indexes.read_sources(worker.state)
+    # Nothing is put on the runtime again: that alone would drop what is kept by its model.
+    assert worker.runtime.source_indexes is held
+
+    worker.drivers["a"].indexes = {("public", "trips"): (("zone",), ("id",))}
+    await source_indexes.read_sources(worker.state)
+    assert _turns(worker.state) == (a + 1, b)
+
+    # A column's type changed there: the statements that read it by its type are made again.
+    changed = {("public", "trips"): source_indexes.TableValues({"fare": "number"})}
+    worker.drivers["a"].values = changed
+    await source_indexes.read_sources(worker.state)
+    assert _turns(worker.state) == (a + 2, b)
+    assert source_indexes.values_of(worker.state, "a") == changed
+
+    worker.drivers["a"].indexes = OSError("gone")
+    await source_indexes.read_sources(worker.state)
+    assert _turns(worker.state) == (a + 3, b)
+    assert source_indexes.values_of(worker.state, "a") == {}
+
+
+def _turns(state: Any) -> tuple[int, int]:
+    return source_indexes.turn(state, "a"), source_indexes.turn(state, "b")
+
+
+async def test_no_one_waits_for_the_read_a_build_starts(worker, monkeypatch):
+    answered = asyncio.Event()
+
+    async def slow() -> dict:
+        await answered.wait()
+        return _TRIPS
+
+    worker.register("a", {})
+    worker.drivers["a"].fetch_indexes = slow
+    started: list[asyncio.Task] = []
+    monkeypatch.setattr(
+        source_indexes,
+        "spawn_background",
+        lambda work, *, name: started.append(asyncio.create_task(work, name=name)),
+    )
+    source_indexes.start(worker.state)
+    assert source_indexes.of_source(worker.state, "a") == {}
+    answered.set()
+    await asyncio.gather(*started)
+    assert source_indexes.of_source(worker.state, "a") == _TRIPS
+
+
+async def test_they_are_read_again_every_five_minutes_in_every_worker(worker, monkeypatch):
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+    from provisa.scheduler.executor import PER_WORKER_JOB_IDS
+
+    scheduler = AsyncIOScheduler()
+    source_indexes.schedule(scheduler)
+    (job,) = scheduler.get_jobs()
+    assert job.trigger.interval.total_seconds() == 300
+    assert job.id in PER_WORKER_JOB_IDS
+
+    worker.register("a", _TRIPS)
+    worker.runtime.model_db = object()
+    worker.state.org_registry = SimpleNamespace(runtimes=lambda: [worker.runtime])
+    monkeypatch.setattr("provisa.api.app.state", worker.state)
+    await job.func()
+    assert source_indexes.of_source(worker.state, "a") == _TRIPS
+
+
+def test_the_reason_is_shown_with_the_source_to_who_may_see_its_connection(monkeypatch, worker):
+    from provisa.api.admin._row_mappers import _source_from_row
+
+    worker.register("crm", PermissionError("permission denied"))
+    asyncio.run(source_indexes.read_sources(worker.state))
+    monkeypatch.setattr("provisa.api.app.state", worker.state)
+    row = {
+        **dict.fromkeys(("host", "port", "database", "username", "replicate", "region")),
+        "id": "crm",
+        "type": "postgresql",
+        "dialect": "postgres",
+        "withdrawn": False,
+        "setup_outcomes": {},
+        "cdc": None,
+    }
+    assert _source_from_row(row, connection=True).indexes_unread == "permission denied"
+    assert _source_from_row(row, connection=False).indexes_unread is None
+
+
+async def test_an_engine_form_is_made_again_when_a_copy_s_indexes_change():
+    from provisa.pgwire._pipeline import _kept_engine_form
+
+    forms = iter(["grouped", "per row"])
+    memo: dict[str, Any] = {}
+
+    async def derive() -> str:
+        return next(forms)
+
+    state = SimpleNamespace(
+        federation_engine=object(), hot_tables=None, source_indexes=source_indexes.SourceIndexes()
+    )
+
+    async def kept(turn: int) -> Any:
+        return await _kept_engine_form(memo, "SELECT 1", state, derive, indexes=turn)
+
+    assert [await kept(0), await kept(0), await kept(1)] == ["grouped", "grouped", "per row"]
+
+
+# --- A nested list over a materialized view (REQ-2015) --------------------------------------------
+
+_NESTED = """
+SELECT "t0"."id" AS "id", COALESCE("t1_read"."_value", JSON_ARRAY()) AS "gold"
+FROM "shop"."customers" AS "t0" LEFT JOIN (
+  SELECT "_key0", JSON_ARRAYAGG("_rows"."_value" ORDER BY "_rows"."_row") AS "_value" FROM (
+    SELECT "t1"."customer_id" AS "_key0", JSON_OBJECT('id': "t1"."id") AS "_value",
+      ROW_NUMBER() OVER (PARTITION BY "t1"."customer_id" ORDER BY "t1"."id") AS "_row"
+    FROM (SELECT * FROM {stored}) AS "t1"
+  ) AS "_rows" GROUP BY "_key0"
+) AS "t1_read" ON "t1_read"."_key0" = "t0"."id"
+WHERE "t0"."id" <= 3 ORDER BY "t0"."id" LIMIT 100
+"""
+
+
+def _plan_nodes(plan: dict) -> list[dict]:
+    return [plan, *(n for below in plan.get("Plans", []) for n in _plan_nodes(below))]
+
+
+async def test_a_nested_list_over_a_view_before_and_after_its_index_is_built(
+    control_plane, embedded_postgres
+):
+    schema, table = f"mv_{uuid.uuid4().hex[:8]}", "mv_gold"
+    ledger = control_plane.org(holds="state")
+    runtime = OrgRuntime(org_id="acme")
+    runtime.tenant_db = ledger
+    state = SimpleNamespace(_active_runtime=lambda: runtime, replica_routes=None)
+    state.source_pools = SimpleNamespace(has=lambda _sid: False)
+    engine = EngineRuntime(build_pg_engine(), state)
+    state.federation_engine = engine
+    spec = IndexSpec(f"ix_{schema}", ("customer_id",))
+    landed = datetime.now(UTC)
+
+    with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as con:
+        con.execute("CREATE SCHEMA IF NOT EXISTS shop")
+        con.execute("DROP TABLE IF EXISTS shop.customers")
+        con.execute("CREATE TABLE shop.customers AS SELECT g AS id FROM generate_series(1, 500) g")
+        con.execute(f"CREATE SCHEMA {schema}")  # pyright: ignore[reportArgumentType]
+        con.execute(
+            f"CREATE TABLE {schema}.{table} AS"  # pyright: ignore[reportArgumentType]
+            " SELECT g AS id, g % 500 AS customer_id FROM generate_series(1, 20000) g"
+        )
+        con.execute("ANALYZE")
+
+        async def asked() -> tuple[str, list, list[dict]]:
+            state.source_indexes = runtime.source_indexes
+            tree = sqlglot.parse_one(_NESTED.format(stored=f'"{schema}"."{table}"'), "postgres")
+            sql = engine.physical_tree(tree, generated=True).sql("postgres")
+            rows = con.execute(sql).fetchall()  # pyright: ignore[reportArgumentType]
+            ((plan,),) = con.execute(f"EXPLAIN (FORMAT JSON) {sql}").fetchall()  # pyright: ignore[reportArgumentType]
+            return sql, rows, _plan_nodes(plan[0]["Plan"])
+
+        def view_reads(nodes: list[dict]) -> set[str]:
+            return {n["Node Type"] for n in nodes if n.get("Relation Name") == table}
+
+        async with ledger.acquire() as conn:
+            await conn.execute_core(insert(mv_build_state).values(mv_id="gold", region="default"))
+            await replica_state.record_view_index_plan(
+                conn, "gold", landed, [spec], (schema, table)
+            )
+        await source_indexes.read_copies(state)
+        assert runtime.source_indexes.copies == {(schema, table): ()}
+        sql, before, nodes = await asked()
+        # Grouped over the keys of the three customers, with one pass over the view.
+        assert "LATERAL" not in sql and "_provisa_rows_t0" in sql
+        assert view_reads(nodes) == {"Seq Scan"}
+        turn = source_indexes.turn(state, None)
+
+        # Built on the store, but not yet recorded: still none.
+        await PostgresIndexer(embedded_postgres.dsn(), schema=schema, table=table).build(spec)
+        await source_indexes.read_copies(state)
+        assert "LATERAL" not in (await asked())[0]
+
+        async with ledger.acquire() as conn:
+            assert await replica_state.settle_index_state(
+                conn,
+                replica_state.view_index_key("gold"),
+                landed.isoformat(),
+                lambda held: held["built"].append(spec.name),
+            )
+        # Another process learns of it from the stamp, not from a request.
+        assert await config_watch.check([_copies_target(runtime, state)]) == ["indexes"]
+        sql, after, nodes = await asked()
+        assert "LATERAL" in sql
+        assert "Seq Scan" not in view_reads(nodes) and view_reads(nodes)
+        assert source_indexes.turn(state, None) == turn + 1
+
+        assert after == before
+        read = [(i, json.loads(v) if isinstance(v, str) else v) for i, v in after]
+        assert [(i, len(rows)) for i, rows in read] == [(1, 40), (2, 40), (3, 40)]
+        con.execute(f"DROP SCHEMA {schema} CASCADE")  # pyright: ignore[reportArgumentType]
+        con.execute("DROP SCHEMA shop CASCADE")
+
+
+def _copies_target(runtime: OrgRuntime, state: Any) -> config_watch.Target:
+    return config_watch.Target(
+        name="indexes",
+        db=runtime.tenant_db,
+        kind=config_stamp.INDEXES,
+        loaded=lambda: runtime.index_stamp,
+        reload=lambda: source_indexes.read_copies(state),
+    )
+
+
+def test_each_org_s_copies_are_watched(monkeypatch):
+    rt = OrgRuntime(org_id="acme")
+    rt.model_db, rt.tenant_db = object(), object()
+    rt.index_stamp = 4
+    registry = SimpleNamespace(all_org_ids=lambda: ["acme"], get=lambda _key: rt)
+    monkeypatch.setattr(
+        "provisa.api.app.state", SimpleNamespace(admin_db=None, org_registry=registry)
+    )
+    (target,) = [t for t in model_reload.targets() if t.kind == config_stamp.INDEXES]
+    assert (target.db, target.loaded()) == (rt.tenant_db, 4)
+
+
+async def test_another_engine_reads_no_copy_s_record(control_plane):
+    """Only PostgreSQL's nested reads are stated by them."""
+    runtime = OrgRuntime(org_id="acme")
+    runtime.tenant_db = control_plane.org(holds="state")
+    async with runtime.tenant_db.acquire() as conn:
+        await conn.execute_core(insert(mv_build_state).values(mv_id="gold", region="default"))
+        spec = IndexSpec("ix", ("customer_id",))
+        await replica_state.record_view_index_plan(
+            conn, "gold", datetime.now(UTC), [spec], ("mv", "gold")
+        )
+    state = SimpleNamespace(_active_runtime=lambda: runtime)
+    state.federation_engine = EngineRuntime(build_duckdb_engine(), state)
+    await source_indexes.read_copies(state)
+    assert runtime.source_indexes.copies == {} and runtime.index_stamp == 1

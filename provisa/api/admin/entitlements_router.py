@@ -185,7 +185,9 @@ async def _reload_held(conn: Any, state: Any, principal: str) -> None:
     """After a write to ``principal``'s lists, rules or grants: this worker's copy of what Provisa
     holds (the write advances the org's config stamp, which reloads the others), and their
     effective rows recomputed from it (REQ-2219)."""
-    state.held_entitlements = await store.load_held(conn)
+    from provisa.api.governed_model import save_parts
+
+    await save_parts(conn, state, held_entitlements=store.load_held)
     await effective_store.write_person(conn, state, principal)
 
 

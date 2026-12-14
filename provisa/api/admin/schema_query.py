@@ -2151,9 +2151,22 @@ class Query:  # REQ-021, REQ-042
         """List all materialized views with status."""
         _require_materialized_read(info)
         from provisa.api.app import state
+        from provisa.federation.query_residency import home_view_builds
         from provisa.mv.bitemporal_capture import logged_table_id
 
         names = {row["id"]: row["table_name"] for row in state.tables}
+        read = _mvs_read(state, catalog_scope(info))
+        builds = {
+            mv.id: {
+                "status": mv.status.value,
+                "last_refresh_at": mv.last_refresh_at,
+                "row_count": mv.row_count,
+                "last_error": mv.last_error,
+            }
+            for mv in read
+        }
+        # REQ-1921: a view another region keeps is built there alone: its build is that region's.
+        builds.update(await home_view_builds(state, read))
 
         return [
             MVType(
@@ -2162,14 +2175,11 @@ class Query:  # REQ-021, REQ-042
                 target_table=mv.target_table or "",
                 refresh_interval=mv.refresh_interval,
                 enabled=mv.enabled,
-                status=mv.status.value,
-                last_refresh_at=mv.last_refresh_at,
-                row_count=mv.row_count,
-                last_error=mv.last_error,
                 allowed_lateness=mv.allowed_lateness,
                 version_log_of=(None if (tid := logged_table_id(mv.id)) is None else names[tid]),
+                **builds[mv.id],
             )
-            for mv in _mvs_read(state, catalog_scope(info))
+            for mv in read
         ]
 
     @strawberry.field

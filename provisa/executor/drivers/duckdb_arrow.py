@@ -21,9 +21,11 @@ and carries the types Arrow has no match for (``HUGEINT``, ``UHUGEINT``, ``VARIN
 DuckDB's own Python rows hold, at every depth, with two exceptions DuckDB's rows get wrong and its
 Arrow export does not: an interval keeps its months (``1 year 2 months`` is not 420 days) and an
 infinite date or timestamp is the IR infinity, not the last date Python holds
-(``ir_arrow.column_values``). A ``TIMESTAMP_NS`` or ``TIME_NS`` is read at microseconds,
-truncated, as DuckDB's rows read it, and a ``TIME`` or ``TIMETZ`` at ``24:00:00``, which
-PostgreSQL holds and Python's ``time`` does not, is the text DuckDB's rows hold for it.
+(``ir_arrow.column_values``). A date or timestamp Python's calendar cannot hold (BC, past year
+9999) is PostgreSQL's text of it, as every other reader gives it. A ``TIMESTAMP_NS`` or
+``TIME_NS`` is read at microseconds, truncated, as DuckDB's rows read it, and a ``TIME`` or
+``TIMETZ`` at ``24:00:00``, which PostgreSQL holds and Python's ``time`` does not, is the text
+DuckDB's rows hold for it.
 
 An error the engine meets while its reader produces a later batch is raised then, past the point
 where the statement was run, as an ``OSError``; ``answered_batches`` raises it there as PostgreSQL's
@@ -205,11 +207,11 @@ def _nested_temporal(t: pa.DataType) -> _Fix:
             return infinite(-1)
         if pa.types.is_timestamp(t) and t.tz is not None:
             return column_values(pa.array([stored], pa.int64()).cast(t))[0]
-        return (
-            pa.scalar(stored, pa.int64() if not pa.types.is_date32(t) else pa.int32())
-            .cast(t)
-            .as_py()
-        )
+        storage = pa.int64() if not pa.types.is_date32(t) else pa.int32()
+        try:
+            return pa.scalar(stored, storage).cast(t).as_py()
+        except OverflowError:  # past Python's calendar: PostgreSQL's text, as a top-level one is
+            return column_values(pa.array([stored], storage).cast(t))[0]
 
     return fix
 

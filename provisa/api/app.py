@@ -35,7 +35,8 @@ from starlette.requests import HTTPConnection
 from provisa.api.engine_error_names import client_text
 from provisa.federation.colocation import colocation_key
 from provisa.federation.registry_view import read_registry
-from provisa.core import model_change, model_epochs, registry_generation
+from provisa.core import model_change, model_epochs, registry_generation, source_indexes
+from provisa.core.source_indexes import SourceIndexes
 from provisa.core.config_location import config_path_str
 from provisa.core.connection_loop import (
     CrossLoopLock,
@@ -226,7 +227,9 @@ class AppState:
     schema_version: int = (
         0  # bumped on every _rebuild_schemas; used by clients for cache invalidation
     )
-    _boot_id: str = ""  # random UUID set at startup; read through schema_boot_id
+    # random UUID set at startup, through schema_boot_id: names this start of the process alone
+    # (GET /data/schema-version, REQ-537); what is kept of a request is keyed by schema_boot_id
+    boot_id: str = ""
     # The DEPLOYMENT's default response TTL (cache.default_ttl in the config file). An org may
     # narrow it; the routed `response_cache_default_ttl` property below resolves the org's value
     # over this one. Assigned by _load_and_build, never read directly by the query path.
@@ -731,11 +734,11 @@ class AppState:
 
     @schema_boot_id.setter
     def schema_boot_id(self, value: str) -> None:
-        self._boot_id = value
+        self.boot_id = value
 
     def model_id(self, runtime: OrgRuntime) -> str:
         """``schema_boot_id`` of ``runtime``, the bound org's, already resolved."""
-        return f"{self._boot_id}.{runtime.model.serial}"
+        return f"{self.boot_id}.{runtime.model.serial}"
 
     @property
     def approval_hook(self) -> Any | None:
@@ -781,6 +784,11 @@ class AppState:
     @pg_enum_types.setter
     def pg_enum_types(self, value: dict) -> None:
         self._active_runtime().pg_enum_types = value
+
+    @property
+    def source_indexes(self) -> SourceIndexes:
+        """REQ-2404: what is known of the indexes of this org's tables."""
+        return self._active_runtime().source_indexes
 
     @property
     def pg_source_enums(self) -> dict:
@@ -2196,6 +2204,7 @@ async def _load_and_build(
             state.tables,
             state.api_endpoints,
             state.api_sources,
+            state.source_catalogs,
         )
         if hot_mgr is not None:
             state.hot_manager = hot_mgr
@@ -3487,7 +3496,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     sandbox's PROD runtime is always built first, so ``prod_rt`` is never None here.
     """
     from provisa.core.env_classes import BINDING_COLUMN, OWN, TEST_FAKE, UNBOUND
-    from provisa.api.model_reload import registered_source_rows
+    from provisa.api.model_reload import connections_of, registered_source_rows
 
     _rt = state._active_runtime()
 
@@ -3640,6 +3649,9 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     )
     _rt.source_binding_env = env_source_binding_env
     _rt.runtime_sources = env_runtime_sources
+    # REQ-1914: what its first rebuild compares the rows with. Not recorded, that rebuild took the
+    # rows it read for those the pools were made of, and a change was read from the old database.
+    _rt.source_rows = connections_of(_source_rows)
     # REQ-1914: the env's own stamps, read above before its model.
     _rt.model_stamp = _stamps[_config_stamp.MODEL]
     _rt.build_stamp = _stamps[_config_stamp.BUILD]
@@ -4574,6 +4586,7 @@ async def _rebuild_schemas_impl(
         start_replica_convergence()
     # REQ-2320: on every worker, each of which refuses the reads of a column that has drifted.
     column_drift.start(state)
+    source_indexes.start(state)  # REQ-2404
 
     # REQ-1914: the compiled model is published and a request reads it. What this build derives
     # that no request is governed by is its after-answer pass, which supersedes the pass of

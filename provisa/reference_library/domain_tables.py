@@ -511,7 +511,7 @@ async def apply(
     return steps
 
 
-def _owned_builds(state: Any) -> list["MVDefinition"]:
+def owned_builds(state: Any) -> list["MVDefinition"]:
     """The builds of the owned tables the runtime serves (``state.owned_view_reads``, keyed
     ``<schema>.<table>``), each registered with its view (``app_rebuild``)."""
     out = []
@@ -525,14 +525,23 @@ def _owned_builds(state: Any) -> list["MVDefinition"]:
 
 async def first_builds(state: Any) -> list[str]:
     """REQ-2282: the one full build of each owned table, when it is first created: every owned
-    table the runtime serves whose stored table does not exist yet is built from every document
-    of its domain. A built table is left as it is. Returns the ids of the builds run."""
+    table the runtime serves that is not both stored and recorded as built is built from every
+    document of its domain. A built table is left as it is, and its build registered fresh when
+    this runtime did not run it (an earlier process did, or it was carried in with its rows): no
+    cadence would ever build it again to say so. Returns the ids of the builds run."""
+    from provisa.mv.coordination import fresh_builds
     from provisa.mv.refresh import refresh_mv
 
+    owned = owned_builds(state)
+    if not owned:
+        return []
     store = OwnedStore(state.federation_engine, "library domain tables first build")
+    recorded = await fresh_builds(state.tenant_db, [mv.id for mv in owned])
     ran: list[str] = []
-    for mv in _owned_builds(state):
-        if await store.built(mv):
+    for mv in owned:
+        if mv.id in recorded and await store.built(mv):
+            if mv.last_refresh_at is None:
+                state.mv_registry.restore(mv.id, recorded[mv.id])
             continue
         # refresh_mv records a failed build on the view itself (its last error), as on the
         # scheduler; the next build's pass tries again, as the table is still not built.

@@ -45,7 +45,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, insert, or_, update
+from sqlalchemy import and_, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from provisa.core.schema_org import materialized_views as _definitions
@@ -244,6 +244,15 @@ async def release_refresh(
     async with store.acquire() as conn:
         result = await conn.execute_core(stmt)
     return result.rowcount == 1
+
+
+async def fresh_builds(store: Database, mv_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """This region's build rows of ``mv_ids`` that are fresh, by view id."""
+    async with store.acquire() as conn:
+        rows = await conn.execute_core(
+            select(_mvt).where(_mvt.c.mv_id.in_(sorted(mv_ids)), _mvt.c.status == "fresh")
+        )
+        return {r._mapping["mv_id"]: dict(r._mapping) for r in rows.fetchall()}
 
 
 async def record_build(

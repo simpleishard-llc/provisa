@@ -20,7 +20,7 @@ mod here {
     use std::sync::{Arc, Condvar, Mutex, PoisonError};
     use std::time::{Duration, UNIX_EPOCH};
 
-    use json_encoder::kept::{KeptField, KeptWriter};
+    use json_encoder::kept::{KeptField, KeptWriter, Kind};
     use ops_audit::python::{haste, PyQueue};
     use ops_audit::{Bounded, Event, Haste, Queue, Record, Refused};
     use ops_bind::python::PyTemplate;
@@ -284,7 +284,7 @@ mod here {
             template: Py<PyTemplate>,
             lender: Py<PyLender>,
             columns: &Bound<'_, PyAny>,
-            read: Vec<(u32, i64)>,
+            read: Vec<(u32, Kind)>,
             kind: &str,
             limit: Option<usize>,
             alias: Option<String>,

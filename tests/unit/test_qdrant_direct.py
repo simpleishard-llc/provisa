@@ -47,6 +47,7 @@ def _unbound(sql: str):
 _TABLE = {
     "id": 9,
     "source_id": "vec",
+    "schema_name": "default",
     "table_name": "docs",
     "query_template": None,
     "columns": [

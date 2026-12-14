@@ -12,7 +12,7 @@
 
 The compiler states each nested field as one grouped read of its target joined back by key
 (``compiler.sql_selection.grouped_read``), which every engine reads. PostgreSQL reads the whole
-target for one, so there each is stated per row of its parent::
+target for one, so there a read whose key is indexed is stated per row of its parent::
 
     LEFT JOIN LATERAL (SELECT json_agg(_r) AS "_value" FROM (
         SELECT "t1"."id" AS "id", ... FROM trips AS "t1" WHERE "t1"."zone" = "t0"."id"
@@ -23,6 +23,32 @@ key (Memoize); a row is written under its columns' names, a third cheaper than j
 Siblings never multiply one another: each lateral answers one value. The rows, their order, their
 limits, their filters and their masks are the grouped read's own, of which this is a restatement.
 
+Without an index each parent would cost a scan of the target, so such a read stays grouped. Where
+its parents are filtered or limited they are read once, first, and the read groups their keys'
+rows alone::
+
+    WITH _provisa_rows_t0 AS (SELECT "t0".* FROM zones AS "t0" WHERE ... LIMIT 10)
+    SELECT ... FROM _provisa_rows_t0 AS "t0" LEFT JOIN (SELECT "t1"."zone" AS "_key0", ...
+        WHERE "t1"."zone" IN (SELECT "t0"."id" FROM _provisa_rows_t0 AS "t0") GROUP BY ...) ...
+
+The parents are the rows the statement itself reads, under their own rules, filter and limit, and
+they are chosen once. Which columns are indexed is told beforehand (:func:`mark_indexes`, from
+``core.source_indexes``); a table nothing is told of has none.
+
+A PostgreSQL source writes no JSON of such a read: it answers the rows themselves, as one array,
+and the compiled encoder writes their JSON, the same bytes (``rust/encoders/json/src/rows.rs``)::
+
+    SELECT ... COALESCE("t1_read"."_value", CAST('{}' AS TEXT)) ... LEFT JOIN LATERAL (
+        SELECT CAST(array_agg(_r) AS TEXT) AS "_value" FROM (SELECT "t1"."id" AS "_v0", ...) AS _r)
+
+A row with a read nested in it is followed by that read's own text, not holding it: held, its quotes
+would be doubled at every level. What each value of a row is named and is, the statement's tree says once, beside its text
+(:func:`row_shapes`). A column of a type the encoder reads goes as it is, its type told beforehand
+(:func:`mark_values`); any other value as ``to_json`` of it, which is what PostgreSQL's JSON of a row
+writes of it. A to-one whose key names one row of its table is joined as it is, with no lateral. A
+read whose value the statement does more with than answer it (a list inside an aggregate's
+``nodes``) stays JSON, as does one of a table nothing is told of.
+
 A name PostgreSQL's columns cannot carry (longer than 63 bytes, given twice, ``_r`` itself) keeps the
 JSON object the compiler wrote, and so do the federation engine (``rows_as_objects``), whose
 statements pg_duckdb may run, and a database that speaks PostgreSQL's protocol without being
@@ -32,17 +58,41 @@ PostgreSQL (``typed_transpile.direct_engine_kind``). A join of any other shape i
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
 from provisa.compiler.sql_nodes import all_of, as_, col, ident, left_join, subquery, table_alias
 from provisa.compiler.sql_selection import READ_FIRST, READ_KEY, READ_ROW, READ_ROWS, READ_VALUE
 
+if TYPE_CHECKING:
+    from provisa.core.source_indexes import Values
+
 #: A list's rows, and the alias the whole row is read by.
 _ROW = "_r"
 #: PostgreSQL cuts a longer identifier short.
 _NAME_BYTES = 63
+#: Where a table of the statement holds its indexes' columns, each index's in order.
+_INDEXES = "provisa_indexes"
+#: Where a join this module states holds that it is of a to-one's table and what is read of it.
+_PLAIN = "provisa_plain_read"
+#: What the parents a grouped read takes its keys from are named by, with their alias.
+_PARENTS = "_provisa_rows_"
+
+#: Where a table of the statement holds what is told of its values.
+_VALUES = "provisa_values"
+#: Where the statement's root holds the shape of each column that answers rows.
+_SHAPES = "provisa_row_shapes"
+#: PostgreSQL's text of an array of no rows.
+_NO_ROWS = "{}"
+#: What follows a row for a read nested in it that has none.
+_NO_ROW = "-"
+
+#: The columns of each index of a table, in order, by the table's (schema, name).
+Indexes = Mapping[tuple[str, str], tuple[tuple[str, ...], ...]]
 
 
 #: Greenplum answers a read stated per row of its parent without some of the parents' rows
@@ -202,22 +252,279 @@ def _row_values(value: exp.JSONObject) -> list[exp.Expr] | None:
     return [as_(value.copy(), name) for name, value in zip(names, values)]
 
 
-def _lateral(read: _Read, alias: str, *, as_objects: bool) -> exp.Join:
-    """``read`` stated per row of its parent."""
-    rows = read.rows
-    source = _source(rows)
-    joins = [j.copy() for j in rows.args.get("joins") or []]
-    nested = [j for j in joins if isinstance(j.this, exp.Lateral) or _joined_keys(j) is not None]
-    beside = [j for j in joins if not any(j is n for n in nested)]
+@dataclass
+class _Member:
+    """A member of a read's object: its name, its value as the compiler wrote it, how the encoder
+    reads it, the JSON of one every row has alike, and the read nested there, if one is."""
+
+    pair: exp.JSONKeyValue
+    kind: str
+    constant: str | None
+    read: str | None
+
+    @property
+    def name(self) -> str:
+        return self.pair.this.this
+
+
+@dataclass
+class _Packed:
+    """What a row of a read that answers rows holds: its own values, and those of the reads nested
+    in it, which follow it. Within it, each level would double the quotes of the one below."""
+
+    values: list[exp.Expr]
+    nested: list[exp.Expr]
+
+    def carried(self) -> list[exp.Expr]:
+        """What is selected of each row: its values, or the one text of it and what follows it."""
+        return [self.row()] if self.nested else self.values
+
+    def row(self) -> exp.Expr:
+        row: exp.Expr = exp.Anonymous(this="ROW", expressions=self.values)
+        if not self.nested:
+            return row
+        row = _text_of(row)
+        for read in self.nested:
+            none = exp.Coalesce(this=read, expressions=[exp.Literal.string(_NO_ROW)])
+            row = exp.DPipe(this=row, expression=none)
+        return row
+
+    def listed(self, row: exp.Expr, order: list[exp.Expr] | None = None) -> exp.Expr:
+        """The text of the list of each ``row``, in ``order``."""
+
+        def ordered(last: exp.Expr) -> exp.Expr:
+            return last if order is None else exp.Order(this=last, expressions=order)
+
+        if not self.nested:
+            return _text_of(exp.Anonymous(this="array_agg", expressions=[ordered(row)]))
+        apart = ordered(exp.Literal.string(""))
+        rows = exp.Anonymous(this="string_agg", expressions=[row, apart])
+        opened = exp.DPipe(this=exp.Literal.string("["), expression=rows)
+        return exp.DPipe(this=opened, expression=exp.Literal.string("]"))
+
+    def one(self, row: exp.Expr) -> exp.Expr:
+        """The text of the one ``row`` of a to-one."""
+        return row if self.nested else _text_of(row)
+
+
+@dataclass
+class _Rows:
+    """A read answered as rows."""
+
+    members: list[_Member]
+
+    def packed(
+        self, below: Mapping[str, tuple[Any, ...]]
+    ) -> tuple[tuple[tuple[str, str, Any], ...], _Packed]:
+        """What the encoder is told of each member, and what a row holds. ``below``: the shapes of
+        the reads nested in this one that answer rows too."""
+        said: list[tuple[str, str, Any]] = []
+        values: list[exp.Expr] = []
+        nested: list[exp.Expr] = []
+        for member in self.members:
+            value, kind = member.pair.expression, member.kind
+            if member.read is not None and member.read in below:
+                said.append((member.name, "rows", below[member.read]))
+                nested.append(value.copy())
+                continue
+            said.append((member.name, "json" if kind == _TO_JSON else kind, member.constant))
+            if kind == "digits":
+                values.append(value.unnest().this.copy())
+            elif kind == _TO_JSON:
+                values.append(exp.Anonymous(this="to_json", expressions=[value.copy()]))
+            elif kind != "constant":
+                values.append(value.copy())
+        return tuple(said), _Packed(values, nested)
+
+
+#: A member PostgreSQL writes the JSON of.
+_TO_JSON = "to_json"
+#: A text whose JSON is itself in quotes.
+_PLAIN_TEXT = re.compile(r"[A-Za-z0-9_ .:-]*", re.ASCII)
+
+
+def _is_text(to: exp.Expr) -> bool:
+    return (
+        isinstance(to, exp.DataType)
+        and to.this in (exp.DataType.Type.TEXT, exp.DataType.Type.VARCHAR)
+        and not to.expressions
+    )
+
+
+def _member(value: exp.Expr, read: _Read) -> tuple[str, str | None] | None:
+    """What a row of ``read`` holds for the member ``value``, and the JSON of one every row has
+    alike: how the encoder reads it (``source_indexes.KINDS``), the ``digits`` of a number the
+    answer writes as a string, or ``_TO_JSON``. None for a value of no type of its own."""
+    value = value.unnest()
+    if isinstance(value, (exp.Parameter, exp.Placeholder)):
+        return None
+    if isinstance(value, exp.Null):
+        return "constant", "null"
+    cast = type(value) is exp.Cast and _is_text(value.args["to"])
+    held = value.this if cast else value
+    if isinstance(held, exp.Literal) and held.is_string:
+        if not _PLAIN_TEXT.fullmatch(held.this):
+            return ("text", None) if cast else None
+        return "constant", f'"{held.this}"'
+    told = _kind_of(held, read) if isinstance(held, exp.Column) else None
+    if cast:
+        return ("digits" if told == "number" else "text"), None
+    return told or _TO_JSON, None
+
+
+def _kind_of(column: exp.Column, read: _Read) -> str | None:
+    """How the encoder reads the table's column ``column`` is, where it reads its text."""
+    found = _table_of(_relation(read.rows, column.table), [column.name])
+    if found is None:
+        return None
+    table, (name,) = found
+    told = table.meta.get(_VALUES)
+    return None if told is None else told.kinds.get(name)
+
+
+def _as_rows(read: _Read) -> _Rows | None:
+    """``read`` answered as its rows; None where nothing is told of its table's values, or a row
+    would hold none."""
+    found = _table_of(_source(read.rows), [])
+    if found is None or _VALUES not in found[0].meta:
+        return None
+    members = []
+    for pair in read.value.expressions:
+        if not isinstance(pair, exp.JSONKeyValue) or not isinstance(pair.this, exp.Literal):
+            return None
+        member = _member(pair.expression, read)
+        if member is None:
+            return None
+        members.append(_Member(pair, *member, _read_in(pair.expression)))
+    return _Rows(members) if any(m.kind != "constant" for m in members) else None
+
+
+def _read_in(value: exp.Expr) -> str | None:
+    """The read whose value ``value`` is: as it is, with an empty list for none, or where its
+    parent joined. None for any other expression."""
+    value = value.unnest()
+    if isinstance(value, exp.Column):
+        return value.table if value.name == READ_VALUE else None
+    if isinstance(value, exp.Coalesce):
+        return _read_in(value.this) if _is_empty_list(value.expressions) else None
+    if isinstance(value, exp.Case) and value.this is None and value.args.get("default") is None:
+        (*others, only) = value.args["ifs"]
+        return None if others else _read_in(only.args["true"])
+    return None
+
+
+def _is_empty_list(values: list[exp.Expr]) -> bool:
+    (*others, only) = values
+    return (
+        not others
+        and isinstance(only, exp.Cast)
+        and isinstance(only.this, exp.Literal)
+        and only.this.this == "[]"
+    )
+
+
+def _none_as_rows(value: exp.Expr) -> None:
+    """The empty list ``value`` (:func:`_read_in`) answers for no rows, as rows, in place."""
+    for node in value.find_all(exp.Coalesce):
+        if _is_empty_list(node.expressions):
+            node.set("expressions", [_text_of(exp.Literal.string(_NO_ROWS))])
+
+
+def _text_of(rows: exp.Expr) -> exp.Expr:
+    """``rows``, a to-one's row or the array of a list's, as PostgreSQL's text of it."""
+    return exp.Cast(this=rows, to=exp.DataType(this=exp.DataType.Type.TEXT))
+
+
+def _grouped_rows(select: exp.Select, read: _Read, packed: _Packed) -> None:
+    """The grouped read ``select`` answering its rows, in place. Where it chooses among numbered
+    rows, those hold the columns the values are read of and no value made of them."""
+    if select is not read.rows:
+        held: dict[str, str] = {}
+        columns: list[exp.Expr] = []
+
+        def carried(node: exp.Expr) -> exp.Expr:
+            said = node.sql()
+            if said not in held:
+                held[said] = f"_c{len(held)}"
+                columns.append(as_(node.copy(), held[said]))
+            return col(held[said], READ_ROWS)
+
+        def read_of(values: list[exp.Expr]) -> list[exp.Expr]:
+            return [
+                carried(value)
+                if value.find(exp.Query) is not None
+                else value.transform(lambda n: carried(n) if isinstance(n, exp.Column) else n)
+                for value in values
+            ]
+
+        packed = _Packed(read_of(packed.values), read_of(packed.nested))
+        kept = [p for p in read.rows.expressions if p.alias_or_name != READ_VALUE]
+        read.rows.set("expressions", [*kept, *columns])
+    row = packed.row()
+    answered = next(p for p in select.expressions if p.alias_or_name == READ_VALUE)
+    listed = answered.unalias()
+    if isinstance(listed, exp.JSONArrayAgg):
+        order = listed.this.expressions if isinstance(listed.this, exp.Order) else None
+        answer = packed.listed(row, order)
+    else:
+        answer = packed.one(row)
+    answered.replace(as_(answer, READ_VALUE))
+
+
+def _by_unique(read: _Read) -> bool:
+    """Whether the key of the to-one ``read`` names one row of its table."""
+    found = _key_table(read) if read.to_one else None
+    if found is None:
+        return False
+    told = found[0].meta.get(_VALUES)
+    return told is not None and any(set(key) <= set(found[1]) for key in told.unique)
+
+
+def _joined(read: _Read, taken: set[str]) -> list[exp.Join] | None:
+    """The table of the to-one ``read`` joined by its key, and the reads nested in it after; None
+    where it reads beside another table, or under an alias of ``taken``."""
+    joins = [j.copy() for j in read.rows.args.get("joins") or []]
+    named = {_source(read.rows).alias_or_name, *(j.this.alias_or_name for j in joins)}
+    if named & taken or not all(
+        isinstance(j.this, exp.Lateral) or _joined_keys(j) is not None or _is_plain(j)
+        for j in joins
+    ):
+        return None
+    return [left_join(_source(read.rows).copy(), all_of(_conditions(read))), *joins]
+
+
+def _is_plain(join: exp.Join) -> bool:
+    return bool(join.meta.get(_PLAIN))
+
+
+def _conditions(read: _Read) -> list[exp.Expr]:
+    """What a row of ``read`` is of a parent by: the keys equal, and the read's own filter."""
     where: list[exp.Expr] = [
         exp.EQ(this=key.copy(), expression=outer.copy()) for key, outer in read.keys
     ]
-    own = rows.args.get("where")
+    own = read.rows.args.get("where")
     if own is not None:
         where.append(
             own.this.copy() if isinstance(own.this, exp.Paren) else exp.Paren(this=own.this.copy())
         )
-    where += read.conditions
+    return where + read.conditions
+
+
+def _lateral(
+    read: _Read, alias: str, *, as_objects: bool, packed: _Packed | None = None
+) -> exp.Join:
+    """``read`` stated per row of its parent; ``packed`` what its rows hold, where it answers
+    rows."""
+    rows = read.rows
+    source = _source(rows)
+    joins = [j.copy() for j in rows.args.get("joins") or []]
+    nested = [
+        j
+        for j in joins
+        if isinstance(j.this, exp.Lateral) or _joined_keys(j) is not None or _is_plain(j)
+    ]
+    beside = [j for j in joins if not any(j is n for n in nested)]
+    where = _conditions(read)
 
     def ordered(select: exp.Select) -> exp.Select:
         if read.order:
@@ -244,24 +551,31 @@ def _lateral(read: _Read, alias: str, *, as_objects: bool) -> exp.Join:
         return select
 
     columns = None if as_objects else _row_values(read.value)  # pyright: ignore[reportArgumentType]
-    values = columns if columns is not None else [as_(read.value.copy(), READ_VALUE)]
-    if not nested or not read.chooses:
+    if packed is not None:
+        values = [as_(value, f"_v{i}") for i, value in enumerate(packed.carried())]
+    else:
+        values = columns if columns is not None else [as_(read.value.copy(), READ_VALUE)]
+    # A sort carries what is selected beside it, so the rows are chosen before a value is made.
+    if not (nested and read.chooses) and not (read.order and not read.to_one and read.chooses):
         held = chosen(exp.Select(expressions=values))
         held.set("joins", [*beside, *nested] or None)
     else:
-        # The rows are chosen before the reads nested in them run.
+        # ... and before the reads nested in them run.
         target = source.alias_or_name
         star = exp.Column(this=exp.Star(), table=ident(target))
         kept = chosen(exp.Select(expressions=[star]))
         held = exp.Select(
-            expressions=values, from_=exp.From(this=subquery(kept, target)), joins=nested
+            expressions=values, from_=exp.From(this=subquery(kept, target)), joins=nested or None
         )
-        ordered(held)
-    row: exp.Expr = (
-        col(READ_VALUE, _ROW) if columns is None else exp.Column(this=exp.to_identifier(_ROW))
-    )
-    if not read.to_one:
-        answer: exp.Expr = exp.Anonymous(this="json_agg", expressions=[row])
+        if nested:
+            ordered(held)
+    whole_row = exp.Column(this=exp.to_identifier(_ROW))
+    row: exp.Expr = col(READ_VALUE, _ROW) if columns is None else whole_row
+    if packed is not None:
+        of = col("_v0", _ROW) if packed.nested else whole_row
+        answer: exp.Expr = packed.one(of) if read.to_one else packed.listed(of)
+    elif not read.to_one:
+        answer = exp.Anonymous(this="json_agg", expressions=[row])
     elif columns is None:
         answer = row
     else:
@@ -278,38 +592,178 @@ def _lateral(read: _Read, alias: str, *, as_objects: bool) -> exp.Join:
     return left_join(lateral, exp.true())
 
 
-def _roots_first(select: exp.Select, reads: set[str]) -> None:
-    """The statement's own rows filtered, ordered and limited before a read runs for each: a sort
-    above the joins would run every read of every row first."""
-    if not any(select.args.get(part) for part in ("order", "limit", "offset")):
-        return
-    if any(select.args.get(part) for part in ("group", "having", "distinct", "windows", "qualify")):
-        return
-    if any(a.find_ancestor(exp.Select) is select for a in select.find_all(exp.AggFunc)):
-        return  # The limit is of the one row the aggregates answer, not of the rows they read.
-    if len(reads) != len(select.args.get("joins") or []):
-        return
-    root = _source(select)
-    alias = root.alias
-    own = [select.args[part] for part in ("where", "order") if select.args.get(part)]
-    if not alias or any(
-        c.table != alias and c.find_ancestor(exp.Select) is select
-        for part in own
-        for c in part.find_all(exp.Column)
+def mark_indexes(tree: exp.Expr, indexes: Indexes) -> exp.Expr:
+    """``tree``, in the names its database gives its tables, with each table ``indexes`` tells of
+    holding its indexes' columns, in place."""
+    for table in tree.find_all(exp.Table):
+        held = indexes.get((table.db, table.name))
+        if held is not None:
+            table.meta[_INDEXES] = held
+    return tree
+
+
+def mark_values(tree: exp.Expr, values: Values) -> exp.Expr:
+    """``tree``, in the names its database gives its tables, with each table ``values`` tells of
+    holding it, in place."""
+    for table in tree.find_all(exp.Table):
+        held = values.get((table.db, table.name))
+        if held is not None:
+            table.meta[_VALUES] = held
+    return tree
+
+
+def row_shapes(tree: exp.Expr | None) -> Mapping[int, tuple[Any, ...]]:
+    """The shape of each column of the statement ``tree`` that answers rows, by the column's place:
+    what ``provisa._encoders.json.RowsShape`` is made of."""
+    return {} if tree is None else tree.meta_get(_SHAPES) or {}
+
+
+def _relation(select: exp.Select, alias: str) -> exp.Expr | None:
+    """The relation ``select`` reads by ``alias``."""
+    read = [_source(select), *(j.this for j in select.args.get("joins") or [])]
+    return next((r for r in read if r.alias_or_name == alias), None)
+
+
+def _table_of(relation: exp.Expr | None, names: list[str]) -> tuple[exp.Table, list[str]] | None:
+    """The table ``relation`` reads the columns ``names`` of, and their names there: itself, or
+    the one beneath a governed relation that only filters and masks it. None where a name is no
+    column of one table (a masked key) or the rows are not the table's own."""
+    while True:
+        if isinstance(relation, exp.Table):
+            return relation, names
+        select = relation.this if isinstance(relation, exp.Subquery) else None
+        if not isinstance(select, exp.Select) or any(
+            select.args.get(part)
+            for part in ("joins", "group", "having", "distinct", "limit", "offset", "qualify")
+        ):
+            return None
+        relation = _source(select)
+        held = _named(select)
+        if len(select.expressions) != 1 or not select.is_star:
+            columns = [held.get(name) for name in names]
+            if not all(
+                isinstance(c, exp.Column) and c.table in ("", relation.alias_or_name)
+                for c in columns
+            ):
+                return None
+            names = [c.name for c in columns if c is not None]
+
+
+def _key_table(read: _Read) -> tuple[exp.Table, list[str]] | None:
+    """The table ``read``'s keys are columns of, and their names there."""
+    keys = [key for key, _ in read.keys if isinstance(key, exp.Column)]
+    alias = keys[0].table if keys else ""
+    if len(keys) != len(read.keys) or any(key.table != alias for key in keys):
+        return None
+    return _table_of(_relation(read.rows, alias), [key.name for key in keys])
+
+
+def _by_index(read: _Read) -> bool:
+    """Whether a parent's rows are found by an index: one that begins with the read's keys, and
+    one for each read nested in it, which runs as often."""
+    found = _key_table(read)
+    if found is None:
+        return False
+    table, names = found
+    if not any(
+        set(index[: len(names)]) == set(names) and len(index) >= len(names)
+        for index in table.meta.get(_INDEXES, ())
     ):
-        return
-    if any(c.table in reads for part in own for c in part.find_all(exp.Column)):
-        return
+        return False
+    nested = (_read_of(join) for join in read.rows.args.get("joins") or [])
+    return all(_by_index(below) for below in nested if below is not None)
+
+
+def _of_own(node: exp.Expr, select: exp.Select, kinds: type[exp.Expr]) -> Iterable[exp.Expr]:
+    """The nodes of ``kinds`` in ``node`` that ``select`` itself holds, none of a query in it."""
+    return (n for n in node.find_all(kinds) if n.find_ancestor(exp.Select) is select)
+
+
+def _ordered_rows(select: exp.Select, reads: set[str]) -> bool:
+    """Whether the order and the limit of ``select`` are of its source's rows, so they choose the
+    same before the reads join them."""
+    if any(select.args.get(part) for part in ("group", "having", "distinct", "windows", "qualify")):
+        return False
+    if any(
+        True
+        for value in select.expressions
+        for _ in (*_of_own(value, select, exp.AggFunc), *_of_own(value, select, exp.Window))
+    ):
+        return False  # The limit is of the one row the aggregates answer, not of those they read.
+    if len(reads) != len(select.args.get("joins") or []):
+        return False
+    order = select.args.get("order")
+    alias = _source(select).alias
+    return order is None or all(
+        (named := [*o.find_all(exp.Column)]) and all(c.table == alias for c in named)
+        for o in order.expressions
+    )
+
+
+def _filters_source(select: exp.Select, reads: set[str]) -> bool:
+    """Whether the filter of ``select``, if any, is of its source's columns alone."""
+    where = select.args.get("where")
+    joins = select.args.get("joins") or []
+    if where is None:
+        return True
+    if any(str(j.side).upper() != "LEFT" for j in joins):
+        return False
+    own = {_source(select).alias} | ({""} if len(reads) == len(joins) else set())
+    beside = {j.this.alias_or_name for j in joins}
+    return all(c.table in own for c in _of_own(where, select, exp.Column)) and not any(  # pyright: ignore[reportAttributeAccessIssue]
+        c.table in beside for c in where.find_all(exp.Column)
+    )
+
+
+def _parents_first(select: exp.Select, reads: set[str], *, keyed: bool) -> str | None:
+    """The rows of ``select``'s source filtered, ordered and limited before a read runs: a sort
+    above the joins would run every read of every row first. ``keyed``: a grouped read takes its
+    keys from them, so they are read once, under the name answered; None where nothing narrows
+    them, or not their own columns alone."""
+    alias = _source(select).alias
+    if not alias or not _filters_source(select, reads):
+        return None
+    ordered = [part for part in ("order", "limit", "offset") if select.args.get(part)]
+    if not _ordered_rows(select, reads) or (keyed and ordered == ["order"]):
+        ordered = []
+    moved = [*(["where"] if select.args.get("where") else []), *ordered]
+    if not (moved if keyed else ordered):
+        return None
     star = exp.Column(this=exp.Star(), table=ident(alias))
-    base = exp.Select(expressions=[star], from_=exp.From(this=root.copy()))
-    for part in ("where", "order", "limit", "offset"):
-        if select.args.get(part):
-            base.set(part, select.args[part].copy())
-            # The limit stays said of the whole, which it cuts no further (a read joined brings one
-            # row): the most rows an answer can have is read of its end (drivers.postgresql.row_bound).
-            if part in ("where", "offset"):
-                select.set(part, None)
-    select.set("from_", exp.From(this=subquery(base, alias)))
+    base = exp.Select(expressions=[star], from_=exp.From(this=_source(select).copy()))
+    for part in moved:
+        base.set(part, select.args[part].copy())
+        # The limit stays said of the whole, which it cuts no further (a read joined brings one
+        # row): the most rows an answer can have is read of its end (drivers.postgresql.row_bound).
+        if part in ("where", "offset"):
+            select.set(part, None)
+    if not keyed:
+        select.set("from_", exp.From(this=subquery(base, alias)))
+        return None
+    name = f"{_PARENTS}{alias}"
+    # Read twice, so PostgreSQL computes it once: its rows are the answer's and the keys' alike.
+    parents = exp.CTE(this=base, alias=exp.TableAlias(this=ident(name)))
+    held = select.args.get("with_")
+    select.set("with_", exp.With(expressions=[*(held.expressions if held else []), parents]))
+    select.set("from_", exp.From(this=exp.Table(this=ident(name), alias=table_alias(alias))))
+    return name
+
+
+def _of_parents(read: _Read, parents: str, alias: str) -> None:
+    """``read``, a grouped one, narrowed to the keys of ``parents``, in place: the rows of any
+    other key join none of them."""
+    outer = [value for _, value in read.keys]
+    if any(c.table != alias for value in outer for c in value.find_all(exp.Column)):
+        return
+    source = exp.Table(this=ident(parents), alias=table_alias(alias))
+    keys = exp.Select(expressions=[v.copy() for v in outer], from_=exp.From(this=source))
+    inner = [key.copy() for key, _ in read.keys]
+    named = inner[0] if len(inner) == 1 else exp.Tuple(expressions=inner)
+    kept: list[exp.Expr] = [exp.In(this=named, query=exp.Subquery(this=keys))]
+    own = read.rows.args.get("where")
+    if own is not None:
+        kept.insert(0, exp.Paren(this=own.this.unnest().copy()))
+    read.rows.set("where", exp.Where(this=all_of(kept)))
 
 
 def _without_keys(select: exp.Select, reads: set[str]) -> None:
@@ -331,31 +785,148 @@ def _without_keys(select: exp.Select, reads: set[str]) -> None:
 
 
 def per_parent_row(tree: exp.Expr, *, rows_as_objects: bool) -> exp.Expr:
-    """``tree`` with each grouped read joined in it stated per row of its parent, in place.
+    """``tree`` with each grouped read joined in it stated as its indexes have it read best
+    (:func:`mark_indexes`), in place: per row of its parent where its key is indexed, else grouped
+    over the keys of the parents it has, where something narrows those. One of a table whose values
+    are told of (:func:`mark_values`) answers its rows, where the statement answers what it reads.
 
-    ``rows_as_objects`` (the federation engine, another product): a row is written by the compiler's JSON object,
-    and only a list that chooses its rows by an order, an offset or a distinct_on is restated; any
-    other stays one pass over a target that may be a foreign table."""
-    selects = list(tree.find_all(exp.Select))
-    for select in sorted(selects, key=lambda s: -s.depth):
-        joins = select.args.get("joins")
-        if not joins:
-            continue
-        restated: list[exp.Expr] = []
-        reads: set[str] = set()
-        for join in joins:
-            read = _read_of(join)
-            if read is None or (
-                rows_as_objects and not (read.order or read.distinct or read.offset is not None)
-            ):
-                restated.append(join)
-                continue
-            reads.add(join.this.alias)
-            restated.append(_lateral(read, join.this.alias, as_objects=rows_as_objects))
-        if not reads:
-            continue
-        select.set("joins", restated)
-        _without_keys(select, reads)
-        if select is tree:
-            _roots_first(select, reads)
+    ``rows_as_objects`` (the federation engine, another product): a row is written by the
+    compiler's JSON object, and a read of a table nothing was told of stays one pass over it, for
+    it may be a foreign table."""
+    seen: set[int] = set()
+    answer = None if rows_as_objects else _answering(tree)
+    if answer is not None:
+        places = list(answer.expressions)
+        read_at = [_read_in(place.unalias()) for place in places]
+        shapes = _restate(answer, seen, rows_as_objects=rows_as_objects, places=places)
+        said = {i: shapes[read] for i, read in enumerate(read_at) if read in shapes}
+        if said:
+            tree.meta[_SHAPES] = said
+    for select in list(tree.find_all(exp.Select)):
+        if id(select) not in seen:
+            _restate(select, seen, rows_as_objects=rows_as_objects)
     return tree
+
+
+def _answering(tree: exp.Expr) -> exp.Select | None:
+    """The select whose columns ``tree`` answers, in their order: itself, or the one beneath those
+    that only bound it. None where a column's place is not known."""
+    select = tree
+    while isinstance(select, exp.Select) and select.is_star:
+        source = _source(select)
+        if (
+            len(select.expressions) != 1
+            or select.args.get("joins")
+            or not isinstance(source, exp.Subquery)
+        ):
+            return None
+        select = source.this
+    if not isinstance(select, exp.Select) or select.args.get("group"):
+        return None
+    return None if select.args.get("distinct") else select
+
+
+def _answered(
+    select: exp.Select, found: list[tuple[exp.Join, _Read]], read_at: list[str | None]
+) -> dict[str, _Rows]:
+    """The reads joined in ``select`` that answer rows, by alias: each is read once, at one of the
+    places ``read_at`` names the reads of."""
+    read_by = [c.table for c in select.find_all(exp.Column) if c.name == READ_VALUE]
+    answered = {}
+    for join, read in found:
+        alias = join.this.alias
+        if read_at.count(alias) == 1 == read_by.count(alias):
+            rows = _as_rows(read)
+            if rows is not None:
+                answered[alias] = rows
+    return answered
+
+
+def _restate(
+    select: exp.Select,
+    seen: set[int],
+    *,
+    rows_as_objects: bool,
+    places: list[exp.Expr] | None = None,
+) -> dict[str, tuple[Any, ...]]:
+    """The reads joined in ``select``, and those nested in them, in place. ``places``: the values
+    of ``select`` whose reader takes rows; answers the shape of each read that gives them, by its
+    alias."""
+    seen.add(id(select))
+    joins = select.args.get("joins") or []
+    found = [(join, read) for join in joins if (read := _read_of(join)) is not None]
+    if not found:
+        return {}
+    per_row = {join.this.alias for join, read in found if _by_index(read)}
+    keyed = {
+        join.this.alias
+        for join, read in found
+        if join.this.alias not in per_row and (not rows_as_objects or _told_of(read))
+    }
+    # Before the sources below are changed: a column's type is read through them.
+    read_at = [_read_in(place.unalias()) for place in places or []]
+    answered = _answered(select, found, read_at)
+    unique = {join.this.alias for join, read in found if _by_unique(read)} & per_row & {*answered}
+    if per_row or keyed:
+        alias = _source(select).alias
+        parents = _parents_first(select, {join.this.alias for join, _ in found}, keyed=bool(keyed))
+        for join, read in found:
+            if parents is not None and join.this.alias in keyed:
+                _of_parents(read, parents, alias)
+    shapes: dict[str, tuple[Any, ...]] = {}
+    packed: dict[str, _Packed] = {}
+    for join, read in found:
+        alias = join.this.alias
+        rows = answered.get(alias)
+        within = None if rows is None else [m.pair.expression for m in rows.members]
+        below = _restate(read.rows, seen, rows_as_objects=rows_as_objects, places=within)
+        if rows is None:
+            continue
+        said, packed[alias] = rows.packed(below)
+        # PostgreSQL spaces the JSON of an object it builds, and not that of a row.
+        spaced = alias not in per_row or _row_values(read.value) is None  # pyright: ignore[reportArgumentType]
+        shapes[alias] = (read.to_one, spaced, said)
+    for place, read in zip(places or [], read_at, strict=True):
+        if read in shapes:
+            _none_as_rows(place)
+    stated: list[exp.Join] = []
+    reads = {join.this.alias: read for join, read in found}
+    taken = {_source(select).alias_or_name, *(j.this.alias_or_name for j in joins)}
+    for join in joins:
+        alias = join.this.alias_or_name
+        if alias in per_row:
+            read = reads[alias]
+            plain = _joined(read, taken) if alias in unique else None
+            if plain is not None:
+                for held in plain:
+                    held.meta[_PLAIN] = True
+                    taken.add(held.this.alias_or_name)
+                stated += plain
+                _read_where_joined(select, alias, read, packed[alias])
+                continue
+            join = _lateral(read, alias, as_objects=rows_as_objects, packed=packed.get(alias))
+        elif alias in shapes:
+            _grouped_rows(join.this.this, reads[alias], packed[alias])
+        stated.append(join)
+    select.set("joins", stated)
+    if per_row:
+        _without_keys(select, per_row)
+    return shapes
+
+
+def _read_where_joined(select: exp.Select, alias: str, read: _Read, packed: _Packed) -> None:
+    """The value of the to-one ``alias``, whose table ``select`` joins itself, in place: its row
+    where one joined."""
+    (column,) = (
+        c for c in select.find_all(exp.Column) if c.table == alias and c.name == READ_VALUE
+    )
+    joined = exp.Not(this=exp.Is(this=read.keys[0][0].copy(), expression=exp.null()))
+    row = packed.one(packed.row())
+    value: exp.Expr = exp.Case(ifs=[exp.If(this=joined, true=row)])
+    column.replace(as_(value, READ_VALUE) if column.parent is select else value)
+
+
+def _told_of(read: _Read) -> bool:
+    """Whether the indexes of the table ``read`` is keyed by were told, none being told too."""
+    found = _key_table(read)
+    return found is not None and _INDEXES in found[0].meta

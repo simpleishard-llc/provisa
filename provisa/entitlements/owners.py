@@ -1041,12 +1041,17 @@ async def reload_owner_rows(conn: "Connection", state: Any, people: Iterable[str
     """What the runtime holds of the entitlement store after an Owner or Steward field wrote to
     it, with the products a row can name (a product just created among them), and each person's
     effective rows recomputed, as every other write of a person's rows does."""
+    from provisa.api.governed_model import save_parts
     from provisa.core.repositories import data_product as data_product_repo
     from provisa.entitlements import effective_store, store
 
-    state.held_entitlements = await store.load_held(conn)
-    state.role_owner_rows = await store.load_role_owner_rows(conn)
-    state.data_product_refs = await data_product_repo.refs(conn)
+    await save_parts(
+        conn,
+        state,
+        held_entitlements=store.load_held,
+        role_owner_rows=store.load_role_owner_rows,
+        data_product_refs=data_product_repo.refs,
+    )
     for principal in sorted(set(people)):
         # Each rewrites that person's object_owners rows (effective_store.write_person).
         await effective_store.write_person(conn, state, principal)
