@@ -589,8 +589,10 @@ async def _prepare(
     from provisa.core.demo_bundles import SANDBOX_DEMO_DIRECTORY
 
     (org_files.folder(org_id) / SANDBOX_DEMO_DIRECTORY).write_text(str(demo.directory))
+    from provisa.api.demo_region_seed import regional
     from provisa.api.demo_replicas import (
         bitemporal_view_tables,
+        built_library_tables,
         built_view_tables,
         copy_built_views_to_sandbox,
         copy_views_to_sandbox,
@@ -603,9 +605,10 @@ async def _prepare(
     if views := bitemporal_view_tables(seed):
         async with _stage(org_id, demo.name, "the template's views"):
             await copy_views_to_sandbox(demo.template_org, org_id, views)
-    # REQ-2006: and its other views' built rows with their records, as its replicas are carried.
+    # REQ-2006: and its views' built rows with their records, as its replicas are carried.
     built: list[dict] = []
-    if views := built_view_tables(seed):
+    if not regional():  # REQ-2068: copied with each region's replicas (copy_to_sandbox)
+        views = built_view_tables(seed) | await built_library_tables(demo.template_org)
         async with _stage(org_id, demo.name, "the template's built views"):
             built = await copy_built_views_to_sandbox(demo.template_org, org_id, views)
     if environments_rows:

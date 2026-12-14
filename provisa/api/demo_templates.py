@@ -1980,31 +1980,6 @@ async def _template_row(pool, demo: PublishedDemo) -> bool:
 _REGION_ANSWER_GRACE_S = 60.0
 
 
-async def _build_view(org_id: str, mv_id: str) -> None:
-    """Build the template's materialized view ``mv_id`` now (a seeding run's view nothing else
-    builds); a failed build is recorded on the view (mv.refresh.refresh_mv), where the wait reads
-    it."""
-    from provisa.api.app import state
-    from provisa.core.request_context import reset_current_org, set_current_org
-    from provisa.mv.refresh import refresh_mv
-
-    token = set_current_org(org_id)
-    try:
-        assert state.federation_engine is not None
-        mv = state.mv_registry.get(mv_id)
-        if mv is None:
-            raise LookupError(f"view {mv_id!r} is kept in this region and not registered")
-        await refresh_mv(
-            state.federation_engine,
-            mv,
-            state.mv_registry,
-            store=state.model_db,
-            ledger=state.tenant_db,
-        )
-    finally:
-        reset_current_org(token)
-
-
 def silent_regions(
     down: dict[str, str], since: dict[str, float], now: float
 ) -> tuple[list[tuple[str, str]], dict[str, float]]:
@@ -2137,6 +2112,16 @@ async def _prepare(demo: PublishedDemo, build: bool) -> bool:
         visitor_region,
     )
 
+    from provisa.api.demo_template_views import build_view, build_views
+
+    if not exporting and not regional():
+        # REQ-2006 (amended 2026-11-30): and every view a sandbox is handed built. Nothing else
+        # builds them here: the replicas they read were copied from the bundle's seed, which is no
+        # change to a table, and a table read where it is has none.
+        unbuilt = await build_views(org_id, template_seed(org_id))
+        if unbuilt:
+            log.error("demo template %s: views not built: %s", demo.name, "; ".join(unbuilt))
+            return False
     if exporting and regional():
         # REQ-1921, REQ-2006: the replicas the visitor's region reads of what this region keeps,
         # which this region alone builds: no node of it runs where the demo is served.
@@ -2163,7 +2148,7 @@ async def _prepare(demo: PublishedDemo, build: bool) -> bool:
         for mv_id in views_kept_here_ids(template_seed(org_id)):
             # As an operator's refresh asks (schema_mutation.refresh_mv): a view nothing else
             # builds -- its inputs all read in place, its refresh periodic -- is built here too.
-            await _build_view(org_id, mv_id)
+            await build_view(org_id, mv_id)
         said = None
         unanswered_since: dict[str, float] = {}
         while (built := await views_built_here(org_id, landed_at)) < (

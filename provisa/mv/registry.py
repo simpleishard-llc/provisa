@@ -95,6 +95,15 @@ class MVRegistry:  # REQ-133, REQ-135, REQ-158, REQ-159, REQ-160
         self._mvs[self._key(mv.id)] = mv
         self._moved()
 
+    def restore(self, mv_id: str, build: dict) -> None:  # REQ-2282
+        """A registered view whose rows are stored and whose record says they are current, built
+        before this runtime was: fresh as of ``build``, its ``mv_build_state`` row."""
+        mv = self._mvs[self._key(mv_id)]
+        mv.status = MVStatus.FRESH
+        mv.last_refresh_at = build["last_refresh_at"].timestamp()
+        mv.row_count = build["row_count"]
+        mv.last_error = None
+
     def unregister(self, mv_id: str) -> None:  # REQ-234
         self._mvs.pop(self._key(mv_id), None)
         self._moved()

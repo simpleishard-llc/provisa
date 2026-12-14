@@ -419,9 +419,9 @@ async def copy_views_to_sandbox(template_org: str, org_id: str, tables: list[str
 
 
 def built_view_tables(config: Any) -> dict[str, str]:
-    """The stored tables, by build id, of a configuration's materialized views that keep no declared history,
-    and that a sandbox can be handed built: each one's built rows, by name (a bitemporal view's
-    append log is :func:`bitemporal_view_tables`).
+    """The stored tables, by build id, of a configuration's materialized views that a sandbox can
+    be handed built: each one's built rows, by name (a bitemporal view's are its append log,
+    :func:`bitemporal_view_tables`).
 
     A view reading a live-landed table (:func:`live_landed_tables`), itself or through another
     view, is not among them. Its template's rows are as of the template's last landing, and the
@@ -442,9 +442,40 @@ def built_view_tables(config: Any) -> dict[str, str]:
         for table in config.tables
         if table.source_id == DERIVED_SOURCE_ID
         and table.materialize
-        and not table.is_bitemporal
         and table.table_name not in follows_stream
     }
+
+
+async def built_library_tables(template_org: str) -> dict[str, str]:
+    """The stored tables, by build id, of the template's library tables it holds built (REQ-2282):
+    each domain's documents and sections, which its library's documents register and no
+    configuration names."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import mv_build_state
+    from provisa.core.view_builds import built_view
+    from provisa.federation.replica_address import view_table_name
+    from provisa.reference_library.domain_tables import DOCUMENTS, SECTIONS, VIEW_SCHEMA
+
+    async with _state_db(template_org).acquire() as conn:
+        ids = (
+            (
+                await conn.execute_core(
+                    select(mv_build_state.c.mv_id).where(mv_build_state.c.status == "fresh")
+                )
+            )
+            .scalars()
+            .all()
+        )
+    out = {}
+    for mv_id in ids:
+        view = built_view(mv_id)
+        if view is None:
+            continue
+        schema, table = view.split(".", 1)
+        if schema == VIEW_SCHEMA and table.startswith((f"{DOCUMENTS}__", f"{SECTIONS}__")):
+            out[mv_id] = view_table_name(schema, table)
+    return out
 
 
 def _reads(sql: str, table: Any) -> bool:
