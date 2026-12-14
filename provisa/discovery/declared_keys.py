@@ -28,6 +28,9 @@ from typing import Any
 import sqlglot
 import sqlglot.expressions as exp
 
+from provisa.core.canonical_mail import key_columns
+from provisa.federation import jira
+from provisa.federation.servicenow import RECORD_KEY
 from provisa.transpiler.catalog_read import catalog_read
 
 
@@ -62,6 +65,25 @@ class DeclaredKeys:
     def alternate_columns(self) -> frozenset[str]:
         """The columns that are a unique key on their own: each one identifies a row."""
         return frozenset(key.columns[0] for key in self.unique if len(key.columns) == 1)
+
+
+#: The source types whose mail tables are the canonical ones.
+MAIL_SOURCES = frozenset({"google_workspace", "microsoft_365"})
+
+
+def canonical_keys(source_type: str | None, table_name: str) -> DeclaredKeys | None:
+    """The keys of a table whose source type settles them: a canonical mail table's, as its columns
+    are (REQ-1923), the key column every Jira form has (REQ-2069), and the record key every
+    ServiceNow table has (REQ-1954). None for a table of any other source type. However the table
+    is registered (admin, a configuration) its rows are told apart by this key, which search by
+    meaning (REQ-2282) needs."""
+    if source_type in MAIL_SOURCES:
+        return DeclaredKeys(primary_key=key_columns(table_name))
+    if source_type == "jira":
+        return DeclaredKeys(primary_key=jira.PRIMARY_KEY)
+    if source_type == "servicenow":
+        return DeclaredKeys(primary_key=(RECORD_KEY,))
+    return None
 
 
 Reader = Callable[[Any, str, str, str], Awaitable[DeclaredKeys]]

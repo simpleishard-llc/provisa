@@ -181,6 +181,15 @@ async def _prose(db) -> dict[str, str]:
     return {r.column_name: r.tag_origin for r in rows}
 
 
+async def _key(db) -> list[str]:
+    """The registered form's primary key columns."""
+    async with db.acquire() as conn:
+        rows = await conn.execute_core(
+            select(table_columns.c.column_name).where(table_columns.c.is_primary_key)
+        )
+        return [row.column_name for row in rows.fetchall()]
+
+
 async def _untag(db, column: str) -> None:
     async with db.acquire() as conn:
         table_id = await tag_repo.resolve_table_id(conn, "tickets", "tickets", "incident")
@@ -320,6 +329,8 @@ async def test_a_registration_that_names_no_form_or_field_is_refused(org, names,
 
 
 async def test_a_configuration_tags_them_once_and_a_reapply_never_returns_a_removed_one(org):
+    """The file states no key: the form's rows are told apart by the key every form has, which
+    search by meaning needs, as an admin's registration records it."""
     from provisa.core.config_loader import apply_config, parse_config_dict
 
     config = {
@@ -373,7 +384,9 @@ async def test_a_configuration_tags_them_once_and_a_reapply_never_returns_a_remo
             await apply_config(parse_config_dict(config), conn)
 
     await apply()
+    assert await _key(org.db) == ["key"]
     assert await _prose(org.db) == {"summary": SOURCE, "what_happened": SOURCE}
     await _untag(org.db, "summary")
     await apply()
+    assert await _key(org.db) == ["key"]
     assert await _prose(org.db) == {"what_happened": SOURCE}

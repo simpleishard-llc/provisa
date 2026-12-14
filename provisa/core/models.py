@@ -1861,6 +1861,9 @@ class Column(
         require_column_scope(self.name, self.scope)
         return self
 
+    # REQ-1375, REQ-2282: the tags the table's source supplies for the column that were removed
+    # from it: an export states them, and the table's first registration does not apply them.
+    removed_source_tags: list[str] = []
     # REQ-421: declare a column as an embedding vector. embedding_model references a
     # registered vector model (REQ-419); embedding_source_column is the text column it
     # is generated from (for the generation tier). dimensions come from the model.
@@ -2272,6 +2275,9 @@ class Table(
     # is its alias), by Hasura's custom_root_fields key (naming.CUSTOM_ROOT_FIELDS): a table
     # served in a Hasura preset serves each under that exact name. Empty = none set.
     root_fields: dict[str, str] = Field(default_factory=dict)
+    # REQ-1375, REQ-2282: the tags its source supplies for the table that were removed from it
+    # (Column.removed_source_tags for a column's).
+    removed_source_tags: list[str] = Field(default_factory=list)
     description: str | None = None  # GraphQL type description
     cache_ttl: int | None = None  # overrides source-level; None = inherit; -1 never expires
     # REQ-1907: operator-set role -> TTL seconds. A reader's effective TTL on this table is
