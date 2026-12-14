@@ -281,7 +281,7 @@ def label_clash_result(clash: "LabelClash") -> MutationResult:  # REQ-572
     )
 
 
-def _null_refused(name: str) -> MutationResult:
+def null_refused(name: str) -> MutationResult:
     return MutationResult(
         success=False,
         message=f"{name} cannot be null: leave it out to keep what the table has",
@@ -305,14 +305,14 @@ async def with_carried_settings(
     updates: dict[str, Any] = {}
     if carried(inp.role_ttl):
         if inp.role_ttl is None:
-            raise TableSaveRefused(_null_refused("roleTtl"))
+            raise TableSaveRefused(null_refused("roleTtl"))
         refusal = await role_ttl_refusal(conn, inp.role_ttl)
         if refusal is not None:
             raise TableSaveRefused(refusal)
         updates["role_ttl"] = {e.role: e.ttl for e in inp.role_ttl}
     if carried(inp.root_fields):
         if inp.root_fields is None:
-            raise TableSaveRefused(_null_refused("rootFields"))
+            raise TableSaveRefused(null_refused("rootFields"))
         from provisa.api.admin._hiding_guard import stored_table
         from provisa.api.app import state
 
@@ -324,6 +324,10 @@ async def with_carried_settings(
         if refusal is not None:
             raise TableSaveRefused(refusal)
         updates["root_fields"] = root_fields
+    if carried(inp.approval_hook):
+        if inp.approval_hook is None:
+            raise TableSaveRefused(null_refused("approvalHook"))
+        updates["approval_hook"] = inp.approval_hook  # REQ-204
     if carried(inp.replicate):
         refusal = invalid_replicate(inp.replicate)
         if refusal is not None:
@@ -338,7 +342,7 @@ async def with_carried_settings(
         updates["gql_naming_convention"] = stored_convention(inp.gql_naming_convention)
     if carried(inp.write_grants):
         if inp.write_grants is None:
-            raise TableSaveRefused(_null_refused("writeGrants"))
+            raise TableSaveRefused(null_refused("writeGrants"))
         # REQ-2074: who may write which rows is governance, gated as a row filter is.
         require_capability(info, "masking_config")
         require_right_in_domains(info, "masking_config", {model.domain_id})
@@ -355,7 +359,7 @@ async def with_carried_settings(
         updates["cache_ttl"] = cache_ttl_checked(model, inp.cache_ttl)
     if carried(inp.row_materialize):
         if inp.row_materialize is None:
-            raise TableSaveRefused(_null_refused("rowMaterialize"))
+            raise TableSaveRefused(null_refused("rowMaterialize"))
         updates["row_materialize"] = inp.row_materialize
     staged = model.model_copy(update=updates)
     if "row_materialize" in updates and (problem := staged.row_materialize_problem()) is not None:
@@ -379,6 +383,23 @@ async def with_carried_settings(
                 write_grant_invalid("; ".join(e["msg"] for e in refused.errors()))
             ) from refused
     return staged
+
+
+async def keep_uncarried(conn: "Connection", inp: "TableInput", model: "Table") -> "Table":
+    """``model`` about to be stored: the settings no form has a control for, and those ``inp``
+    leaves out, as the stored table has them (REQ-1919); those ``inp`` carries as ``model`` has
+    them (:func:`with_carried_settings`)."""
+    from provisa.core.repositories import table as table_repo
+
+    kept = await table_repo.keep_unedited(conn, model)
+    return kept.model_copy(
+        update={
+            name: getattr(model, name)
+            # REQ-2074, REQ-627, REQ-204
+            for name in ("write_grants", "root_fields", "approval_hook")
+            if carried(getattr(inp, name))
+        }
+    )
 
 
 async def landing_time_refusal(conn: "Connection", model: "Table") -> MutationResult | None:
@@ -599,7 +620,7 @@ async def save_row_rules(info: Any, conn: "Connection", inp: "TableInput", model
     if not carried(inp.row_rules):
         return
     if inp.row_rules is None:
-        raise TableSaveRefused(_null_refused("rowRules"))
+        raise TableSaveRefused(null_refused("rowRules"))
     if not inp.row_rules:
         return
     require_capability(info, "masking_config")

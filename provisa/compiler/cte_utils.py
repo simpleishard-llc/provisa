@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Container
+
 import sqlglot.expressions as exp
 
 # Requirements: REQ-039, REQ-264, REQ-347
@@ -81,3 +83,33 @@ def cte_in_scope(table: exp.Table) -> exp.CTE | None:  # REQ-039
 def physical_tables(tree: exp.Expr) -> list[exp.Table]:
     """Return all exp.Table nodes that are physical table refs, not CTE aliases."""
     return [t for t in tree.find_all(exp.Table) if not names_a_cte_in_scope(t)]
+
+
+def table_address(table: exp.Table) -> str:
+    """``table``'s full name as the statement writes it -- its catalog, schema and name, each
+    quoted: two tables of one name in two schemas or sources have two."""
+    parts = (table.catalog, table.db, table.name)
+    return ".".join('"' + p.replace('"', '""') + '"' for p in parts if p)
+
+
+def read_tables(tree: exp.Expr) -> dict[str, list[exp.Table]]:  # REQ-232
+    """The references of each table the statement ``tree`` reads, by the one key that names that
+    table in it: its name, or its full name (:func:`table_address`) where the statement reads
+    another table of the name. What a stage puts in a table's place is keyed by it, and
+    :func:`read_key` gives a reference its key back."""
+    by_name: dict[str, dict[str, list[exp.Table]]] = {}
+    for table in physical_tables(tree):
+        if table.name:
+            by_name.setdefault(table.name, {}).setdefault(table_address(table), []).append(table)
+    return {
+        name if len(addresses) == 1 else address: tables
+        for name, addresses in by_name.items()
+        for address, tables in addresses.items()
+    }
+
+
+def read_key(table: exp.Table, keys: Container[str]) -> str | None:  # REQ-232
+    """Which of ``keys`` (:func:`read_tables`) the reference ``table`` is of, or None: a CTE, or a
+    table none of them names."""
+    key = next((k for k in (table.name, table_address(table)) if k in keys), None)
+    return None if key is None or names_a_cte_in_scope(table) else key

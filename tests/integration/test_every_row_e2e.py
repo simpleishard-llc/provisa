@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 
+import duckdb
 import httpx
 import pytest
 import sqlglot.expressions as exp
@@ -29,6 +30,7 @@ from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_rewrite import make_semantic_sql
 from provisa.transpiler.transpile import transpile_to_trino
 from tests import city_rows
+from tests.nested_forms import QUERIES, ROOTS, answer, city
 from tests.unit.json_encoder.rows import serialize_rows
 
 pytestmark = [pytest.mark.integration]
@@ -252,6 +254,36 @@ def test_trino_answers_a_nested_list_in_its_order(trino_conn, limit):
     ]
 
 
+@pytest.mark.requires_trino
+@pytest.mark.parametrize("roots", ROOTS)
+@pytest.mark.parametrize("case", list(QUERIES))
+def test_trino_s_nested_answer_is_the_flat_rows_answer(trino_conn, case, roots):
+    """REQ-2404: each relationship one JSON value of its root, written as Trino spelled it. The flat
+    rows are DuckDB's: Trino refuses their laterals' offset and distinct_on."""
+    held = city(60)
+
+    def trino(tree: exp.Expr, params: list) -> list:
+        cur = trino_conn.cursor()
+        cur.execute(_stated(tree, params, held))
+        return [tuple(row) for row in cur.fetchall()]
+
+    query = f"{{ zones({roots}) {{ id kind {QUERIES[case]} }} }}"
+    nested = answer(trino, query, flat=False)
+    with duckdb.connect() as con:
+        con.execute("CREATE SCHEMA city")
+        for name, columns in city_rows.TABLES.items():
+            con.execute(f"CREATE TABLE city.{name} ({', '.join(f'{c} INTEGER' for c in columns)})")
+            con.executemany(
+                f"INSERT INTO city.{name} VALUES ({', '.join('?' for _ in columns)})", held[name]
+            )
+
+        def flat(tree: exp.Expr, params: list) -> list:
+            return con.execute(city_rows.on_duckdb(tree), params).fetchall()
+
+        assert nested == answer(flat, query, flat=True)
+    assert len(nested) == (9 if "limit" in roots else 40)
+
+
 def _zones_on_trino(trino_conn, query: str) -> list[dict]:
     """What ``query`` answers for ``zones`` from the statement Trino is sent."""
     schema, ctx = city_rows.schema_and_context()
@@ -259,24 +291,22 @@ def _zones_on_trino(trino_conn, query: str) -> list[dict]:
     assert not validate(schema, document)
     (root,) = compile_query(document, ctx)
     tree = make_semantic_sql(root.statement_tree.copy(), ctx)
-    for table in list(tree.find_all(exp.Table)):
-        table.replace(_held_rows(table))
-    for bound in list(tree.find_all(exp.Parameter)):
-        bound.replace(exp.convert(root.params[int(bound.name) - 1]))
     cur = trino_conn.cursor()
-    cur.execute(transpile_to_trino(tree, generated=True))
+    cur.execute(_stated(tree, root.params, city_rows.ROWS))
     return serialize_rows(cur.fetchall(), root.columns, "zones")["data"]["zones"]
 
 
-def _held_rows(table: exp.Table) -> exp.Subquery:
-    """The city's rows of ``table`` as a derived table of its name: the statement reads no
-    catalog."""
+def _stated(tree: exp.Expr, params: list, rows: dict[str, list[tuple]]) -> str:
+    """Trino's statement for ``tree`` over ``rows``, its values written in it."""
+    for table in list(tree.find_all(exp.Table)):
+        table.replace(_held_rows(table, rows[table.name]))
+    for bound in list(tree.find_all(exp.Parameter)):
+        bound.replace(exp.convert(params[int(bound.name) - 1]))
+    return transpile_to_trino(tree, generated=True)
+
+
+def _held_rows(table: exp.Table, rows: list[tuple]) -> exp.Subquery:
+    """``rows`` as a derived table of ``table``'s name: the statement reads no catalog."""
     columns = city_rows.TABLES[table.name]
-    read = exp.union(
-        *(
-            exp.select(*(exp.alias_(exp.convert(v), c) for c, v in zip(columns, row)))
-            for row in city_rows.ROWS[table.name]
-        ),
-        distinct=False,
-    )
+    read = exp.select(*columns).from_(exp.values(rows, alias="held", columns=columns))
     return read.subquery(table.alias_or_name)

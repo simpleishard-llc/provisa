@@ -33,6 +33,7 @@ from provisa.compiler.write_admission import WriteNotAdmitted
 from provisa.cypher.write_translator import CypherLabelMap, NodeMapping
 from tests.unit.graph_session_double import empty_graph_sessions
 from tests.write_governance import admitted, run_after_write, target_ref, write_governance
+from tests.helpers import stand_in_plan
 
 scenarios("../features/REQ-818.feature")
 
@@ -86,7 +87,7 @@ def _r818_when_execute(r818: dict, monkeypatch) -> None:
         # REQ-913: the write arrives as its tree, carrying its values.
         sql, exec_params = entry_parts(statement)
         sent.update(sql=sql, role_id=role_id, params=exec_params, sdl_joins=sdl_joins)
-        return types.SimpleNamespace(sql=sql)
+        return stand_in_plan(sql=sql)
 
     async def _execute(plan, _state):
         # A QueryResult's shape: an INSERT with no RETURNING names no columns.

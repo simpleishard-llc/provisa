@@ -31,6 +31,7 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from provisa.core import settings_registry, source_uploads
+from provisa.core.url_redaction import shown_address  # REQ-1575
 from provisa.security import sandbox_egress
 
 #: The source types whose file can be downloaded: one CSV or Parquet file.
@@ -71,10 +72,11 @@ def _kind(address: str) -> str:
         return "s3"
     if kind == "http" and address.lower().startswith("https://"):
         return "https"
+    shown = shown_address(address)
     raise DownloadRefused(
-        f"{address}: a file is downloaded from a file mount path, an https:// URL or an s3:// URL",
+        f"{shown}: a file is downloaded from a file mount path, an https:// URL or an s3:// URL",
         "files.download_bad_address",
-        address=address,
+        address=shown,
     )
 
 
@@ -124,11 +126,12 @@ def _not_private(host: str, port: int | None, address: str, org_id: str | None) 
     try:
         sandbox_egress.require_allowed(host, port, org_id)
     except sandbox_egress.PrivateDestinationRefused as exc:
+        shown = shown_address(address)
         raise DownloadRefused(
-            f"{address}: {host} is {exc.params['address']}, which is not a public address; "
+            f"{shown}: {host} is {exc.params['address']}, which is not a public address; "
             "this organization downloads nothing from the server's own network",
             "files.download_internal_address",
-            address=address,
+            address=shown,
             host=host,
         ) from exc
 
@@ -155,14 +158,15 @@ async def _https_chunks(address: str, org_id: str | None) -> AsyncIterator[bytes
     import httpx
 
     url = address
+    shown = shown_address(address)  # as a refusal names it
     async with httpx.AsyncClient(follow_redirects=False, timeout=120) as client:
         for _hop in range(_MAX_HOPS + 1):
             parsed = urlparse(url)
             if parsed.scheme != "https":
                 raise DownloadRefused(
-                    f"{address}: redirected to {url}, which is not https://",
+                    f"{shown}: redirected to {shown_address(url)}, which is not https://",
                     "files.download_bad_address",
-                    address=address,
+                    address=shown,
                 )
             _not_private(parsed.hostname or "", parsed.port, address, org_id)
             async with client.stream("GET", url) as response:
@@ -171,18 +175,18 @@ async def _https_chunks(address: str, org_id: str | None) -> AsyncIterator[bytes
                     continue
                 if response.status_code != 200:
                     raise DownloadRefused(
-                        f"{address}: answered {response.status_code}",
+                        f"{shown}: answered {response.status_code}",
                         "files.download_failed",
-                        address=address,
+                        address=shown,
                         status=response.status_code,
                     )
                 async for chunk in response.aiter_bytes(_CHUNK):
                     yield chunk
                 return
     raise DownloadRefused(
-        f"{address}: redirected more than {_MAX_HOPS} times",
+        f"{shown}: redirected more than {_MAX_HOPS} times",
         "files.download_failed",
-        address=address,
+        address=shown,
     )
 
 

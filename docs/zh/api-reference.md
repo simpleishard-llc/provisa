@@ -66,8 +66,8 @@ GET /auth/provider-type
 - `X-Provisa-Role` — 要代为执行的角色（开发模式）；启用身份验证时为角色请求，仅当该角色已分配给用户时才生效
 - `Accept` — 响应格式（参见内容协商）
 - `Authorization` — 启用身份验证时为 `Bearer <token>`
-- `X-Provisa-Redirect-Format` — S3 重定向输出的 MIME 类型
-- `X-Provisa-Redirect-Threshold` — 触发重定向的行数阈值
+- `X-Provisa-Redirect-Format` — 重定向文件的格式，以名称或 MIME 类型指定；如果未同时发送阈值，则无论大小都强制重定向
+- `X-Provisa-Redirect-Threshold` — 此结果超过该行数即重定向；无需其他请求头，且不得高于运营者的阈值
 - `X-Provisa-Redirect` — `true` 表示无条件强制重定向
 
 **响应缓存：** 通过操作级指令 `@cached` 按请求选择启用（`query @cached(ttl: 60) { ... }`，`ttl` 可选）；同一指令也适用于经 Arrow Flight 发送的 GraphQL。Cypher 以 `// @provisa cache=true` 或 `// @provisa cache_ttl=N` 行选择启用，SPARQL（`/data/sparql`）以 `# @provisa cache=true` 或 `# @provisa cache_ttl=N` 行选择启用，gRPC 以调用元数据 `x-provisa-cache: true` 或 `x-provisa-cache-ttl: N` 选择启用。没有该指令时，请求既不读取也不写入响应缓存。响应头 `X-Provisa-Cache` 报告 `HIT` 或 `MISS`。请参阅[缓存](configuration.md#per-request-opt-in)。
@@ -119,15 +119,21 @@ curl -H 'Cache-Control: max-age=120' -H 'X-Provisa-Role: analyst' \
 }
 ```
 
-**响应（内联/重定向混合的多根查询）：**
+**响应（多根重定向）：**
 
 ```json
 {
   "data": {
-    "orders": [{"id": 1}],
+    "orders": null,
     "customers": null
   },
   "redirects": {
+    "orders": {
+      "redirect_url": "https://...",
+      "row_count": 50000,
+      "expires_in": 3600,
+      "content_type": "application/vnd.apache.parquet"
+    },
     "customers": {
       "redirect_url": "https://...",
       "row_count": 10000,
@@ -138,7 +144,7 @@ curl -H 'Cache-Control: max-age=120' -H 'X-Provisa-Role: analyst' \
 }
 ```
 
-多根查询独立运行每个根字段。低于重定向阈值的字段以内联方式返回；超过阈值的字段则重定向。`redirects` 键（复数）将字段名映射到重定向信息。
+除非请求要求重定向，否则多根响应无论字段大小都以内联方式流式返回。要求重定向时，`redirects` 键（复数）将字段名映射到重定向信息。
 
 **缓存请求头：**
 
@@ -163,7 +169,16 @@ curl -H 'Cache-Control: max-age=120' -H 'X-Provisa-Role: analyst' \
 
 ### 重定向 {: #redirect }
 
-超过配置行数阈值的结果（或当 `X-Provisa-Redirect: true` 时）会写入 S3，并返回一个预签名 URL。
+在以下四种情况下，结果会写入 S3，并返回一个预签名 URL：
+
+- 行数超过运营者配置的阈值；
+- 行数超过请求通过 `X-Provisa-Redirect-Threshold: N` 或 GraphQL 指令 `@redirect(threshold: N)` 指定的阈值；
+- 请求通过 `X-Provisa-Redirect-Format` 或 `@redirect(format: ...)` 指定了格式而未指定阈值，无论大小；
+- 请求发送 `X-Provisa-Redirect: true`，无论大小。
+
+同时指定格式和阈值时，由阈值决定是否重定向，格式决定文件如何写入。未超过请求自身阈值的结果以内联方式返回。`X-Provisa-Redirect: true` 与阈值一起使用时，无论大小都会重定向。高于运营者阈值的阈值会以 HTTP 403 拒绝。
+
+运营者的阈值不适用于通过 HTTP 返回的 GraphQL JSON 响应。除非请求以其余三种方式之一要求重定向，否则无论大小都以内联方式流式返回。请参阅[为大型 GraphQL 响应设置 Redis 大小](configuration.md#size-redis-for-large-graphql-answers)。
 
 | 重定向格式 | 写入方 | 内存占用 |
 | --- | --- | --- |
@@ -233,6 +248,8 @@ Cypher 查询也可以提交到仅支持 Cypher 的 `POST /query/cypher` 端点�
 ```
 
 GraphQL 返回 `{"data": ...}`，SQL 和 Cypher 返回 `{"columns": [...], "rows": [...]}`。
+
+`X-Provisa-Redirect`、`X-Provisa-Redirect-Format` 和 `X-Provisa-Redirect-Threshold` 请求头适用于以上三者。请参阅[重定向](#redirect)。
 
 ---
 
@@ -682,6 +699,16 @@ API 密钥从不回传。`api_keys_set` 只说明组织是否为每个供应商�
 #### `PUT /admin/ai-models`
 
 更新组织的 AI 模型分配、向量模型注册表或 NL 速率限制。在下一次请求时生效。
+
+`vector_models` 的每个条目都可以指定如何向其服务请求嵌入：
+
+| 字段 | 含义 | 默认值 |
+|---|---|---|
+| `batch_texts` | 一个请求最多包含的文本数 | `null`，即提供商自身的上限 |
+| `batch_tokens` | 一个请求最多包含的 token 数 | `null`，即提供商自身的上限 |
+| `concurrent_requests` | 同时运行的请求数 | `4` |
+
+不是大于零的整数的值会以 `400` 拒绝。
 
 #### `GET /admin/ai-models/vendors/{vendor}/models`
 
@@ -1335,7 +1362,7 @@ grpcurl -plaintext -H 'x-provisa-role: analyst' \
   -d '{}' localhost:50051 provisa.v1.ProvisaService/QueryOrders
 ```
 
-当启动时加载的模型定义了 gRPC 服务时，gRPC 服务器才会启动。 此后每次调用都按模型的当前状态提供服务：服务器运行期间注册或更改的表，会在下一次调用时即被提供和描述，无需重启。
+当启动时加载的模型定义了 gRPC 服务时，gRPC 服务器才会启动。此后每次调用都由其 worker 所持有的模型提供服务。服务器运行期间注册或更改的表，会[在传播间隔内](environments.md#changing-the-model-of-a-running-server)被提供和描述。
 
 #### 聚合与分组 RPC {: #aggregate-and-group-by-rpcs }
 

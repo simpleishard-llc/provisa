@@ -42,6 +42,7 @@ import httpx
 import pytest
 import yaml
 
+from tests.helpers import served_build
 from tests.integration.test_code_source_llm import _MODEL, _Endpoint
 from tests.integration.test_code_sources_e2e import _archive
 from provisa.core.port_lease import lease_ports, lease_run
@@ -309,9 +310,10 @@ def _register_function(srv, name: str) -> None:
 
 
 def _refresh(srv, view: str) -> None:
+    build = served_build(srv.base_url, view)
     response = httpx.post(
         f"{srv.base_url}/admin/graphql",
-        json={"query": f'mutation {{ refreshMv(mvId: "view-{view}") {{ success message }} }}'},
+        json={"query": f'mutation {{ refreshMv(mvId: "{build}") {{ success message }} }}'},
         headers={"X-Provisa-Role": _ADMIN},
         timeout=srv.request_timeout + 600,
     )

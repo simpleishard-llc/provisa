@@ -141,6 +141,7 @@
       "unknown_command": "Comando '{{name}}' sconosciuto",
       "write_not_admitted": "Il ruolo '{{role}}' non può eseguire questa scrittura: una scrittura richiede il diritto di scrittura, l'accesso in scrittura a ogni colonna scritta e righe ammesse dal filtro di riga del ruolo.",
       "write_not_supported": "'{{table}}' non accetta {{operation}}: la sua origine non può eseguirlo",
+      "source_being_rebuilt": "L'origine '{{source}}' è cambiata e il modello è in fase di ricostruzione con essa: riprova tra un momento",
       "source_unbound": "L'origine '{{source}}' non ha una connessione nell'ambiente '{{env}}': collegala o copiala di nuovo dall'ambiente padre",
       "system_catalog_unavailable": "Il catalogo '{{catalog}}' del motore è in fase di registrazione. Riprova tra poco.",
       "domain_not_accessible": "Il ruolo '{{role_id}}' non ha accesso al dominio '{{domain}}'",
@@ -170,6 +171,7 @@
       "parameter_not_written": "La relazione {{relationship}} si unisce sul parametro {{parameter}}, che un'istruzione associa a un valore e non scrive mai. Una scrittura non crea {{relationship}}.",
       "table_is_withdrawn": "{{table}} è ritirata: fuori produzione finché non viene ripristinata",
       "view_awaits_rule_rebuild": "La vista {{view}} è in fase di ricostruzione per una modifica alle regole di riga sui suoi input. Questo ruolo potrà leggerla quando quella build sarà pubblicata.",
+      "view_being_rebuilt": "La vista {{view}} è in fase di ricostruzione: essa, o una vista che legge, è stata ridefinita dopo la costruzione delle sue righe. Potrà essere letta al termine della ricostruzione.",
       "parameter_required": "La tabella '{{table}}' richiede il parametro o i parametri {{parameters}}: dai un valore a ciascuno (una condizione WHERE sulla sua colonna in SQL, un argomento in GraphQL).",
       "parameter_wrong_type": "Il parametro {{parameter}} accetta un valore di tipo {{type}}; '{{value}}' non lo è.",
       "statement_failed": "L'istruzione è fallita all'interno del server ({{kind}}): {{error}}"
@@ -335,6 +337,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} è una vista di catalogo del dominio meta e non può essere letta in un'unica istruzione con una tabella di un'origine dati: leggile in due istruzioni.",
+      "engine_starting": "Il motore di query {{engine}} è ancora in fase di avvio e questa query ne ha bisogno. Riprova tra poco.",
       "function_unsupported": "{{function}}() non ha un equivalente su {{dialect}}."
     },
     "replication": {
@@ -590,9 +593,15 @@
       "table_not_in_graphql": "{{table}} non è esposta nello schema GraphQL compilato di alcun ruolo",
       "table_not_in_cypher": "{{table}} non è esposta nello schema del grafo Cypher compilato",
       "relationship_column_not_registered": "La relazione '{{relationship}}' si unisce su una colonna non registrata nella tabella '{{table}}': {{columns}}. Registra prima la colonna nella tabella.",
+      "key_column_unsized": "La tabella '{{table}}' ha una chiave su una colonna numerica senza precisione né scala: {{columns}}. Assegna una dimensione alla colonna.",
+      "numeric_size_invalid": "La colonna {{table}}.{{column}} è dichiarata '{{declared}}', una dimensione che una colonna numerica non può avere: la precisione va da 1 a 76 e la scala da 0 alla precisione.",
       "role_request_approved": "Ruolo {{role}} approvato per {{user}}",
       "column_request_approved": "Lettura concessa a {{roles}} in {{domain}}",
-      "relationship_same_entity_unpaired": "La relazione '{{relationship}}' non può essere marcata come stessa entità: le colonne vengono abbinate in ordine, e {{source_columns}} di {{source}} e {{target_columns}} di {{target}} non sono lo stesso numero di colonne"
+      "relationship_same_entity_unpaired": "La relazione '{{relationship}}' non può essere marcata come stessa entità: le colonne vengono abbinate in ordine, e {{source_columns}} di {{source}} e {{target_columns}} di {{target}} non sono lo stesso numero di colonne",
+      "declared_size_missing": "Colonna '{{column}}': per dichiararne la dimensione serve un tipo numerico con precisione e scala",
+      "source_setting_null": "{{setting}} non può essere null: omettilo per mantenere il valore dell'origine",
+      "registration_tag": "Colonna {{column}}: una registrazione mette solo natural_language e nl_timestamp su una colonna. Registri la tabella, poi vi metta '{{tag}}'.",
+      "tags_at_registration": "Colonna {{column}}: i tag si mettono quando si registra una tabella. Su una tabella registrata, metta o tolga invece il singolo tag."
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",
@@ -872,7 +881,11 @@
       "name_taken_unscoped": "Esiste già un termine chiamato '{{name}}' senza dominio, quindi raggiunge ogni dominio. Scegli un altro nome.",
       "column_covered": "La colonna {{column}} ancora già un termine, quindi dalla sua descrizione non si crea alcuna bozza.",
       "column_excluded": "La colonna {{column}} è etichettata come tecnica o non modellata, quindi non ha alcun termine.",
-      "column_undescribed": "La colonna {{column}} non ha una descrizione da cui creare la bozza di un termine."
+      "column_undescribed": "La colonna {{column}} non ha una descrizione da cui creare la bozza di un termine.",
+      "edge_set_empty": "Non c'è alcun arco di termine suggerito da accettare.",
+      "edge_set_changed": "Gli archi di termine suggeriti sono cambiati dopo l'anteprima. Visualizza di nuovo l'anteprima.",
+      "edge_set_not_found": "Questa accettazione in blocco non esiste più.",
+      "edge_set_undone": "Questa accettazione in blocco è già stata annullata."
     },
     "table": {
       "requires_parameters": "La tabella {{table}} non può essere contata né profilata: richiede {{parameters}}. Assegna un valore a ciascuno per leggerne le righe."

@@ -63,7 +63,7 @@ class TestMVRegistryTenantScoping:
         reg = MVRegistry(tenant_id="acme")
         mv = _mv("report")
         reg.register(mv)
-        reg.mark_refreshed("report", row_count=42)
+        reg.mark_refreshed("report", row_count=42, built=reg.get("report").definition)
         from provisa.mv.models import MVStatus
 
         result = reg.get("report")

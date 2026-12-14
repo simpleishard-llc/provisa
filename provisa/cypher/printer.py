@@ -206,6 +206,8 @@ def statement_lines(ast: CypherAST) -> list[str]:
     )
     lines.append(f"RETURN {'DISTINCT ' if ret.distinct else ''}{items}")
     if ast.order_by:
+        if any(o.null_leads != o.descending for o in ast.order_by):
+            raise CypherPrintRefused("an ORDER BY with its nulls placed other than Cypher's")
         lines.append(
             "ORDER BY "
             + ", ".join(f"{expression(o.expression)} {o.direction}" for o in ast.order_by)

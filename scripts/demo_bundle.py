@@ -42,9 +42,10 @@ where the demo runs:
        ``DIR/<name>-<version>.tar.gz``, version ``<UTC minute>-<commit>``.
 
 ``push BUNDLE``
-    publishes it as ``<name>-<version>`` and ``<name>-latest``; a version already published is
-    refused, and so is a bundle whose config.yaml this Provisa refuses (scripts/check_demo.py
-    check_config). The publisher's credentials are PROVISA_DEMO_REGISTRY_USER and
+    publishes it as ``<name>-<version>`` and ``<name>-latest`` (with ``--version-only``, as a
+    patch branch's is, as its version alone); a version already published is refused, and so is a
+    bundle whose config.yaml this Provisa refuses (scripts/check_demo.py check_config). The
+    publisher's credentials are PROVISA_DEMO_REGISTRY_USER and
     PROVISA_DEMO_REGISTRY_TOKEN.
 
 ``pull <name>[@<version>] --into DIR``
@@ -91,6 +92,7 @@ sys.path.insert(0, str(_REPO))
 
 from provisa.core import demo as demo_module  # noqa: E402
 from provisa.core import demo_bundles as bundles  # noqa: E402
+from provisa.core.fake_redis_server import FakeRedisServer  # noqa: E402
 
 _NAMED = _REPO / "demo" / "named"
 # The org the setup server runs as, whose store its views are built in.
@@ -855,7 +857,7 @@ class _RegionStores:
         self.work = work
         self.regions = regions
         self.env: dict[str, str] = {}
-        self._redis: _SharedRedis | None = None
+        self._redis: FakeRedisServer | None = None
 
     @property
     def redis_url(self) -> str:
@@ -868,7 +870,7 @@ class _RegionStores:
                 self.work, f"region-pg-{region}"
             )[2]
             self.env[f"PROVISA_DEMO_{region.upper()}_ADDRESS"] = f"http://127.0.0.1:{_free_port()}"
-        self._redis = _SharedRedis()
+        self._redis = FakeRedisServer()
 
     def stop(self) -> None:
         if self._redis is not None:
@@ -880,27 +882,6 @@ class _RegionStores:
                     + [str(self.work / f"region-pg-{region}")],
                     check=True,
                 )
-
-
-class _SharedRedis:
-    """A fakeredis server the seeding nodes of a demo's regions name as their cache store."""
-
-    def __init__(self) -> None:
-        port = _free_port()
-        self.url = f"redis://127.0.0.1:{port}/0"
-        self._process = subprocess.Popen(
-            [
-                sys.executable,
-                "-c",
-                "import sys, fakeredis; fakeredis.TcpFakeServer(('127.0.0.1', int(sys.argv[1])), "
-                "server_type='redis').serve_forever()",
-                str(port),
-            ]
-        )
-
-    def stop(self) -> None:
-        self._process.terminate()
-        self._process.wait(timeout=30)
 
 
 def _held_and_views(conn: Any, schema: str, demo_name: str, region: str | None) -> list[str]:
@@ -1383,12 +1364,13 @@ def push(args: argparse.Namespace) -> int:
         os.environ["PROVISA_DEMO_REGISTRY_USER"],
         os.environ["PROVISA_DEMO_REGISTRY_TOKEN"],
     )
-    digest = bundles.Registry(args.registry, credentials=(user, token)).push(manifest, bundle)
-    print(
-        f"published {manifest.demo} {manifest.version} as "
-        f"{bundles.tag_of(manifest.demo, manifest.version)} and "
-        f"{bundles.tag_of(manifest.demo, bundles.LATEST)} ({digest})"
+    latest = not args.version_only
+    digest = bundles.Registry(args.registry, credentials=(user, token)).push(
+        manifest, bundle, latest=latest
     )
+    versions = (manifest.version, bundles.LATEST) if latest else (manifest.version,)
+    tags = " and ".join(bundles.tag_of(manifest.demo, version) for version in versions)
+    print(f"published {manifest.demo} {manifest.version} as {tags} ({digest})")
     return 0
 
 
@@ -1409,6 +1391,11 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("push", help="publish a built bundle")
     p.add_argument("bundle", type=Path)
     p.add_argument("--registry", default=bundles.PUBLISHED_AT)
+    p.add_argument(
+        "--version-only",
+        action="store_true",
+        help="leave <name>-latest where it is (a patch branch's bundle)",
+    )
     q = sub.add_parser("pull", help="pull a demo's bundle and print its directory")
     q.add_argument("spec", help="<name> or <name>@<version>")
     q.add_argument("--into", type=Path, required=True)

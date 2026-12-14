@@ -50,7 +50,6 @@ function Stage-Runtime {
     Write-Err "Native runtime not found beside the installer. This installer was not built with the native tier."
     exit 1
   }
-  $resetControlPlane = $false
   if (Test-Path $RuntimeDst) {
     Write-Info "Upgrading native runtime to bundle $bundleVer (was $stagedVer)..."
     # A Provisa instance from a prior install keeps python.exe running and LOCKS the runtime's
@@ -83,21 +82,30 @@ function Stage-Runtime {
       Write-Err "Could not replace the old runtime at $RuntimeDst - a Provisa process is still holding it. Fully quit Provisa and re-run setup."
       exit 1
     }
-    # The control-plane schema (registered_tables columns, etc.) can change between versions and V1
-    # has NO migrations, so a control plane laid out by an older version breaks the new code. On a
-    # version upgrade the embedded control plane's database is dropped once the new runtime is
-    # staged (below); it is rebuilt on next start (the demo re-seeds from config, a non-demo
-    # install re-registers from config/UI).
-    $resetControlPlane = $true
   } else {
     Write-Info "Staging native runtime to $RuntimeDst..."
   }
   Copy-Item -Path $RuntimeSrc -Destination $RuntimeDst -Recurse -Force
-  $controlPg = Join-Path (Join-Path $ProvisaHome 'native') 'control-pg'
-  if ($resetControlPlane -and (Test-Path $controlPg)) {
+  # The control-plane schema (registered_tables columns, etc.) can change between versions and V1
+  # has NO migrations, so a control plane laid out by another version breaks the new code: its
+  # database is dropped here and rebuilt on next start (the demo re-seeds from config, a non-demo
+  # install re-registers from config/UI). Which version laid it out is recorded beside it, by
+  # provisa-native.ps1 once the API is up. The runtime's own stamp cannot say: a launch whose assets
+  # did not stage leaves the runtime unstamped over a control plane this same version laid out.
+  $controlPg    = Join-Path (Join-Path $ProvisaHome 'native') 'control-pg'
+  $laidOutVerF  = "$controlPg.version"
+  $laidOutVer   = if (Test-Path $laidOutVerF) { (Get-Content $laidOutVerF -Raw).Trim() } else { '' }
+  if ((Test-Path $controlPg) -and ($laidOutVer -ne $bundleVer)) {
     & $dstPy -m provisa.core.control_plane_pg reset $controlPg
     if ($LASTEXITCODE -ne 0) { Write-Err "Could not reset the control plane at $controlPg."; exit 1 }
+    if (Test-Path $laidOutVerF) { Remove-Item $laidOutVerF -Force }
     Write-Info 'Reset the native control plane for the new schema.'
+  }
+  # The version this runtime was copied from, which provisa-native.ps1 records beside the control
+  # plane it lays out. Only now: after a reset that failed, the control plane is still the other
+  # version's and a start in between must not record it as this one's.
+  if ($bundleVer -ne '') {
+    Set-Content -Path (Join-Path $RuntimeDst '.bundle-version') -Value $bundleVer -Encoding ASCII
   }
   # REQ-294: the one stage command fills these from the machine's configured package index, once;
   # a directory already filled is used without fetching. provisa-native.ps1 points the runtime at

@@ -199,6 +199,7 @@ async def build_for_calling_region(state: Any, key: ReplicaKey, progress: Any) -
     and streamed into the calling region's own replica address. Returns what the build did."""
     import asyncio
 
+    from provisa.api.model_reload import connect_kept_source
     from provisa.core.source_downloads import refetched
     from provisa.events.app_wiring import build_adapter_loaders, build_keyed_adapter_loaders
     from provisa.events.land_lock import land_lock
@@ -218,6 +219,8 @@ async def build_for_calling_region(state: Any, key: ReplicaKey, progress: Any) -
     source, table, sources = await replica_builds._model_row(state, key)
     require_homed_here(table, region)
     await refetched(source, table)
+    # REQ-2031: the source may be kept, its tables' own replicas all landed, and unconnected.
+    await connect_kept_source(state, source.id)
     engine = state.federation_engine
     if not whole_copy(source, table, engine):
         raise replica_builds.NoWholeCopy(key)

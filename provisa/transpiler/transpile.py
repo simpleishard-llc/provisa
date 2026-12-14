@@ -26,6 +26,7 @@ from sqlglot.dialects.postgres import Postgres
 from provisa.compiler.cte_utils import cte_in_scope, names_a_cte_in_scope
 from provisa.core.pg_error import MARK, raising
 from provisa.transpiler import (
+    bigquery_lists,
     clickhouse_case_fold,
     dialects,
     distinct_rows,
@@ -58,10 +59,12 @@ from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
 from provisa.transpiler.native_arrays import resolve_native_arrays
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
+from provisa.transpiler.nested_reads import BUILDS_WITH_CALLS, GROUPED_ONLY, per_parent_row
 from provisa.transpiler.duckdb_json_once import json_written_once
 from provisa.transpiler.kept_on_tree import kept_on
 from provisa.transpiler.pg_forms_json import json_member
 from provisa.transpiler.polyfill import ported as polyfill_ported
+from provisa.transpiler.polyfill.notation import Refused
 from provisa.transpiler.polyfill.regex import ENGINE_PATTERN
 from provisa.transpiler.pg_literals import (
     ROOM,
@@ -233,6 +236,7 @@ def _trino_rewrites(tree: exp.Expr) -> exp.Expr:
     tree = _rewrite_json_build_object_for_trino(tree)
     tree = _rewrite_json_arrayagg_for_trino(tree)
     tree = _rewrite_empty_json_list_for_trino(tree)
+    tree = _nested_json_for_trino(tree)
     tree = _rewrite_regex_backreferences_for_trino(tree)
     tree = _rewrite_json_size_for_trino(tree)
     return _rewrite_to_json_for_trino(tree)
@@ -639,6 +643,20 @@ def _rewrite_empty_json_list_for_trino(tree: exp.Expr) -> exp.Expr:
     return tree.transform(_transform, copy=False)
 
 
+def _nested_json_for_trino(tree: exp.Expr) -> exp.Expr:
+    """A relationship field nested in another's object (sql_selection.grouped_read), or a declared
+    object in it, is the JSON it is, not a string of it: Trino holds either as text, which
+    JSON_OBJECT embeds as a string unless told FORMAT JSON. So the answer's bytes are the engine's own (REQ-2404)."""
+    for pair in tree.find_all(exp.JSONKeyValue):
+        value = pair.expression
+        read = value.this if isinstance(value, exp.Coalesce) else value
+        if isinstance(value, exp.JSONObject) or (
+            isinstance(read, exp.Column) and _is_json_text_aggregate(read)
+        ):
+            pair.set("expression", exp.FormatJson(this=value))
+    return tree
+
+
 def _rewrite_epoch_of_timestamp_for_trino(tree: exp.Expr) -> exp.Expr:
     """PostgreSQL reads the epoch of a timestamp without a time zone as UTC; Trino's TO_UNIXTIME
     reads it in the session's zone, so the same statement gave a different number by the
@@ -908,7 +926,7 @@ def duckdb_lowered(pg_sql: str | exp.Expr, *, generated: bool) -> exp.Expr:  # R
     in place."""
     if isinstance(pg_sql, str):
         return _duckdb_form(pg_sql, generated).copy()
-    return _duckdb_steps(pg_sql, pg_sql.sql(dialect="postgres"), generated)
+    return _duckdb_steps(pg_sql, _text_read(pg_sql), generated)
 
 
 def duckdb_statement(pg_sql: str) -> exp.Expr:  # REQ-913
@@ -1560,6 +1578,14 @@ def _rewrite_json_agg_for_duckdb(tree: exp.Expr) -> exp.Expr:
             inner = node.expressions[0]
         elif isinstance(node, exp.JSONArrayAgg):
             inner = node.this
+        if isinstance(inner, exp.Order):
+            # An ordered list (REQ-2404), which the macro takes no more than a FILTER.
+            ordered = exp.Order(
+                this=json_member(inner.this.transform(_transform)),
+                expressions=[key.copy() for key in inner.expressions],
+            )
+            listing = exp.Anonymous(this="list", expressions=[ordered])
+            return exp.Anonymous(this="to_json", expressions=[listing])
         if inner is not None:
             # Recurse: transform is pre-order and skips a replaced node's children, so a
             # nested aggregate (a one-to-many inside a one-to-many) would survive unrewritten.
@@ -2295,7 +2321,7 @@ def clickhouse_try_casts(tree: exp.Expr) -> exp.Expr:  # REQ-778
 
 #: The targets whose own null-on-failure cast sqlglot does not write (REQ-778).
 #: The dialects whose cast does not read an array's text form ('{1,2}'), array_in's.
-_ARRAY_TEXT_UNREAD = ("trino", "presto", "athena", "clickhouse")
+_ARRAY_TEXT_UNREAD = ("trino", "presto", "athena", "clickhouse", "bigquery")
 
 _OWN_TRY_CASTS = {
     "postgres": postgres_try_casts,
@@ -2305,12 +2331,18 @@ _OWN_TRY_CASTS = {
 }
 
 
+def _text_read(tree: exp.Expr) -> str:
+    """The text of ``tree`` that the steps' mention tests read (REQ-913: walk-test), a vector's
+    numbers left out: each of some twenty tests would read all of them (REQ-2404)."""
+    return function_macros.without_number_lists(tree.sql(dialect="postgres"))
+
+
 def _statement(pg_sql: str | exp.Expr) -> tuple[exp.Expr, str]:
     """The statement's tree, and the text the steps' mention tests read (REQ-913: walk-test, each
     such test only decides whether a step walks the tree). A tree is the pipeline's, owned by this
     call and changed in place; its text is written once for those tests."""
     if isinstance(pg_sql, exp.Expr):
-        return pg_sql, pg_sql.sql(dialect="postgres")
+        return pg_sql, _text_read(pg_sql)
     # REQ-913: client-statement -- the statement as a caller holds it, read once where it enters
     # the transpile; every step after this reads and writes the tree.
     return sqlglot.parse_one(pg_sql, read="postgres"), pg_sql
@@ -2320,13 +2352,13 @@ def said_again(tree: exp.Expr, said: str, before: int) -> str:
     """``said``, or the text of ``tree`` where a step changed the tree since its hash was
     ``before``: the mention tests after it read what the steps before them wrote (REQ-913:
     walk-test)."""
-    return said if hash(tree) == before else tree.sql(dialect="postgres")
+    return said if hash(tree) == before else _text_read(tree)
 
 
 def _said_now(tree: exp.Expr, said: str, before: int) -> tuple[str, int]:
     """:func:`_said_again`, and the hash of ``tree`` the next step's change is told by."""
     now = hash(tree)
-    return (said if now == before else tree.sql(dialect="postgres")), now
+    return (said if now == before else _text_read(tree)), now
 
 
 def transpile(
@@ -2478,6 +2510,7 @@ class Lowered:  # REQ-913
                 style, values, wrap=outer if inner is None else (lambda t: outer(inner(t)))
             )
 
+        wrap = _with_lists_told(self.dialect, values, wrap)
         if wrap is None or wrap is execute_immediate:
             written, wrapped = _written_once(
                 self.tree, self.dialect, self.identify, style, len(values), wrap
@@ -2506,6 +2539,20 @@ class Lowered:  # REQ-913
         answers None when the edit does not apply: then None)."""
         changed = edit(self.tree.copy())
         return None if changed is None else dataclasses.replace(self, tree=changed)
+
+
+def _with_lists_told(
+    dialect: str,
+    values: Sequence[object],  # object-ok: the statement's bound values, of any bindable type
+    wrap: Callable[[exp.Expr], exp.Expr] | None,
+) -> Callable[[exp.Expr], exp.Expr] | None:
+    """``wrap`` after the comparisons with a list bound to no value are written as their answer,
+    on BigQuery, whose forms of them take a list that holds one (REQ-913); ``wrap`` itself for
+    every other statement."""
+    told = bigquery_lists.without_values(values) if dialect == "bigquery" else None
+    if told is None or wrap is None:
+        return told or wrap
+    return lambda tree: wrap(told(tree))
 
 
 _WRITTEN = "written"  # what _written_once holds on a tree (kept_on): {shape: what is written of it}
@@ -2596,6 +2643,7 @@ def transpile_bound(
         engine_kind=engine_kind,
         json_build_object=json_build_object,
     )
+    wrap = _with_lists_told(target_dialect, values, wrap)
     if wrap is not None:
         # The wrapper becomes the root, so a root a step lifted out of its parent is wrapped as
         # its own copy, its parent left as it was.
@@ -2790,7 +2838,8 @@ def _lowered(
         tree = distinct_result_names(tree)
         # REQ-2236: a NULL column typed, for the server's Arrow output has no type for Nothing.
         tree = typed_null_columns(tree, given, given_said)
-    if target_dialect == "exasol":
+    if target_dialect == "exasol" and engine_kind is None:
+        # A source read directly (REQ-1731). An engine's own tables are landed in quoted lower case.
         tree = _exasol_stored_case(tree)
     if target_dialect == "tsql":
         tree = _map_tsql_reserved_schemas(tree)
@@ -2801,7 +2850,7 @@ def _lowered(
         tree = _strip_schema_qualifiers(tree)
     # REQ-1965: each read of a natively array/struct/map column becomes this backend's own
     # to-JSON expression here, the one place every route's dialect is known.
-    tree = resolve_native_json(tree, target_dialect)
+    tree = resolve_native_json(tree, target_dialect, engine_kind)
     # REQ-2171: each subtyped column read as a value, in PostgreSQL's canonical text.
     tree = resolve_reads(tree, target_dialect)
     from provisa.vector.similarity import lower as _lower_similarity
@@ -2815,6 +2864,11 @@ def _lowered(
     if target_dialect == "postgres":
         tree = pg_syntax.overlaps_restored(tree)
     tree = ported.restored(tree)
+    if target_dialect == "bigquery":
+        try:
+            tree = bigquery_lists.memberships(tree)  # REQ-913: after every step that writes one
+        except Refused as refused:
+            raise function_macros.RowRefused("any", target_dialect, refused.refusal) from refused
     if target_dialect == "clickhouse":
         # REQ-2236: last, so a lower() or upper() any step wrote folds every letter as PostgreSQL's
         # does, in the form the ClickHouse product (engine_kind) runs.
@@ -2822,7 +2876,20 @@ def _lowered(
     if json_build_object:
         if target_dialect != "postgres":
             raise ValueError(f"json_build_object is PostgreSQL's; the target is {target_dialect}")
+        # REQ-913: walk-test, decides only the walk
+        if generated and "_read" in said and engine_kind not in GROUPED_ONLY:
+            # REQ-2404: each relationship field read per row of its parent.
+            tree = per_parent_row(tree, rows_as_objects=engine_kind is not None)
         tree = json_objects_built(tree)
+    elif (
+        target_dialect == "postgres" and generated and engine_kind in BUILDS_WITH_CALLS
+    ):  # REQ-2404
+        tree = json_objects_built(tree)
+    if target_dialect == "exasol" and engine_kind is not None:
+        # REQ-1730: last, so every name is written as the engine's tables are made (build_table).
+        # Here and not in identifies(), which a source's statement, read by stored case, reads too.
+        for name in tree.find_all(exp.Identifier):
+            name.set("quoted", True)
     return tree, identify
 
 
@@ -3249,11 +3316,13 @@ def _exasol_stored_case(tree: exp.Expr) -> exp.Expr:  # REQ-1731
 
 
 def _strip_schema_qualifiers(tree: exp.Expr) -> exp.Expr:
-    """Drop db/catalog qualifiers from every table reference (sqlite target only), in place."""
+    """Drop db/catalog qualifiers from every table reference (sqlite target only), in place, as
+    the DIRECT route drops a flat source's (``sql_rewrite.strip_schema_tree``)."""
+    from provisa.compiler.sql_rewrite import strip_schema_tree
+
     for table in tree.find_all(exp.Table):
-        table.set("db", None)
         table.set("catalog", None)
-    return tree
+    return strip_schema_tree(tree)
 
 
 # ── CTE rewriter ──────────────────────────────────────────────────────────────

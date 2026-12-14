@@ -53,7 +53,8 @@ from provisa.compiler.type_map import (
     native_array_type,
     nested_column_graphql_type,
     registered_filter_type,
-    registered_graphql_type,
+    served_graphql_type,
+    served_nested_graphql_type,
 )
 from provisa.compiler.schema_types import _TableInfo
 from provisa.core.modeling_tags import column_comment
@@ -140,7 +141,9 @@ def _build_column_fields(  # REQ-008, REQ-010, REQ-039, REQ-155, REQ-156, REQ-22
             import json as _json
 
             object_fields = _json.loads(object_fields)
-        nested_type = nested_column_graphql_type(col)  # REQ-1965
+        nested_type = served_nested_graphql_type(  # REQ-1965, REQ-2171
+            col, exact_decimals=table.exact_decimals
+        )
         if col.get("embedding"):
             # REQ-424: an embedding is the list of its components, never REQ-1965's JSON value
             gql_type = array_graphql_type(meta.data_type)
@@ -162,7 +165,9 @@ def _build_column_fields(  # REQ-008, REQ-010, REQ-039, REQ-155, REQ-156, REQ-22
             if enum_gql is not None:
                 gql_type = enum_gql if nullable else GraphQLNonNull(enum_gql)
             else:
-                scalar_type = registered_graphql_type(meta.data_type, meta.subtype)
+                scalar_type = served_graphql_type(
+                    meta.data_type, meta.subtype, exact_decimals=table.exact_decimals
+                )
                 if not nullable and not isinstance(scalar_type, GraphQLList):
                     gql_type = GraphQLNonNull(scalar_type)
                 else:
@@ -349,7 +354,8 @@ def _build_order_by_inputs(  # REQ-200, REQ-201, REQ-202
     """Build ORDER BY input types using Hasura v2 pattern: {column: direction}.
 
     Each visible column becomes a field with OrderDirection type.
-    Relationship fields become nested order_by input references via thunks.
+    A to-one relationship is a nested order_by input under its own field's name, as Hasura names
+    it and as the where names it, so two relationships with one table are told apart.
     Returns table_id → OrderBy input type mapping.
     """
     order_by_types: dict[int, GraphQLInputObjectType] = {}
@@ -368,20 +374,25 @@ def _build_order_by_inputs(  # REQ-200, REQ-201, REQ-202
 
         # Capture t in closure for the thunk
         def make_fields(table=t, cols=visible_col_names, direction=direction):
+            # The name the join is registered under, so the order and the field are one name.
+            from provisa.compiler.context import _join_field_name
+
             fields: dict[str, GraphQLInputField] = {
                 name: GraphQLInputField(direction) for name in cols
             }
             # Add nested relationship ordering: a to-one relationship only, one value per row. A
-            # to-many relationship has many values per row and is no alias of the statement, so
-            # order_by does not name it and validation refuses it by name.
+            # to-many relationship has many values per row, and a computed one reads its rows
+            # through a function, so order_by names neither and validation refuses it by name.
             for rel in visible_rels:
-                if rel["source_table_id"] == table.table_id and rel["cardinality"] != "one-to-many":
+                if (
+                    rel["source_table_id"] == table.table_id
+                    and rel["cardinality"] != "one-to-many"
+                    and not rel.get("target_function_name")
+                ):
                     tgt_id = rel["target_table_id"]
                     if tgt_id in order_by_types:
-                        target = table_lookup[tgt_id]
-                        fields[target.field_name] = GraphQLInputField(
-                            order_by_types[tgt_id],
-                        )
+                        name = _join_field_name(rel, table_lookup[tgt_id], table_lookup)
+                        fields[name] = GraphQLInputField(order_by_types[tgt_id])
             return fields
 
         ob_name = hasura_schema.type_name(t, "order_by") if t.hasura else f"{t.type_name}OrderBy"

@@ -18,15 +18,23 @@ keyed entity's authoritative source (each of its rows resolves to a hub row; ame
 and whose referenced column is a name or identifier grounding of
 an entity, or the key of a table holding one (the value it holds resolves to a hub row: amended
 2026-12-02, a row is located by its table's key and there is no surrogate role). An identity
-relationship feeds resolution and a lookup feeds attributes; neither yields an edge. A
-junction-backed relationship has no referenced column of its own and yields none here.
+relationship feeds resolution and a lookup feeds attributes; neither yields an edge.
+
+JUNCTIONS (rule 4, amended 2026-12-03: JUNCTION ENDS COME FROM THE RELATIONSHIP, EDGE SHAPE PER
+SOURCE, A STAR SCHEMA AS ENTITIES). A junction-backed relationship (``via_table``, REQ-1586) states
+one edge per row of its junction table -- order lines between orders and products, a fact between
+its two dimensions -- whose ends are the two ends the relationship declares: the source table's
+column its via source column refers to and the target table's column its via target column refers
+to, each resolved as a foreign key's referenced column is. The junction's table states the edge, so
+its domain keeps and governs it, and its other columns, other keys included, are the edge's
+attributes, read with the edge (:mod:`provisa.api._entity_edges`) and never stored.
 
 WHICH TYPE. The relationship's kind gives the term edge type (hierarchical PART_OF, related
 RELATED_TO, :data:`provisa.core.term_edge_proposals.KIND_TERM_EDGE`). The relationship states edges
 under each confirmed term edge of that type that covers it: one whose from term is the term (or a
 broader term, by KIND_OF) of one end's grounding and whose to term is the other end's. PART_OF
 reads from the child to the parent, the parent being the one side by cardinality; RELATED_TO reads
-either way. Its edges are served under the term edge's alias, else its type
+either way; a junction-backed hierarchy's parent is its via target column's end. Its edges are served under the term edge's alias, else its type
 (:class:`TermEdge.served`). Meaning comes from the type alone: PART_OF is hierarchical, so its
 edges are acyclic (``graph.find_cycle``).
 
@@ -161,23 +169,37 @@ class Derived:
         )
 
 
+def is_junction(rel: Mapping[str, Any]) -> bool:
+    """Whether ``rel`` is junction-backed (REQ-1586): each row of its via table is one edge."""
+    return rel["via_table_id"] is not None
+
+
 def _ends(
     rel: Mapping[str, Any], sources: Iterable[Mapping[str, Any]]
 ) -> tuple[dict[str, set[int]], dict[str, set[int]]]:
     """The entities each end resolves to, each with the terms its groundings there ground: the
     row's (a name or identifier grounding in its source table, or its authoritative key:
-    :data:`ROW_ROLES`) and the referenced value's (the referenced column's own grounding, or the
-    key of a table grounding the entity)."""
+    :data:`ROW_ROLES`; a junction row's source end, the value its via source column refers to) and
+    the referenced value's (the referenced column's own grounding, or the key of a table grounding
+    the entity)."""
     listed = list(sources)
+
+    def referenced(table_id: int, column: str) -> dict[str, set[int]]:
+        out: dict[str, set[int]] = {}
+        for s in listed:
+            if s["table_id"] == table_id and (
+                referenced_end(listed, s["entity"], table_id, column, {}) is not None
+            ):
+                out.setdefault(s["entity"], set()).add(s["term_id"])
+        return out
+
+    ends = referenced(rel["target_table_id"], rel["target_column"])
+    if is_junction(rel):
+        return referenced(rel["table_id"], rel["source_column"]), ends
     rows: dict[str, set[int]] = {}
-    ends: dict[str, set[int]] = {}
     for s in listed:
         if s["table_id"] == rel["table_id"] and s["role"] in ROW_ROLES:
             rows.setdefault(s["entity"], set()).add(s["term_id"])
-        if s["table_id"] == rel["target_table_id"] and (
-            referenced_end(listed, s["entity"], s["table_id"], rel["target_column"], {}) is not None
-        ):
-            ends.setdefault(s["entity"], set()).add(s["term_id"])
     return rows, ends
 
 
@@ -187,9 +209,10 @@ def _directions(rel: Mapping[str, Any]) -> tuple[bool, bool] | None:
     reads either way. None for a one-to-one hierarchical relationship (refused, REQ-2371)."""
     if RelationKind(rel["relation_kind"]) is RelationKind.related:
         return True, True
-    if Cardinality(rel["cardinality"]) is Cardinality.one_to_one:
+    junction = is_junction(rel)
+    if not junction and Cardinality(rel["cardinality"]) is Cardinality.one_to_one:
         return None
-    parent = hierarchy_parent_end(rel["cardinality"], junction=False)
+    parent = hierarchy_parent_end(rel["cardinality"], junction=junction)
     return parent == "target", parent == "source"
 
 
@@ -252,9 +275,52 @@ def types_in_force(derived: Iterable[Derived]) -> list[EdgeType]:
     return [out[k] for k in sorted(out)]
 
 
+def stated_by(rel: Mapping[str, Any], type_name: str) -> dict[str, Any]:
+    """The table whose rows state ``rel``'s edges, the column of it that refers to the edge's
+    referenced end, and the columns an edge's ``source_row`` states, in order. A direct
+    relationship's is its source table: the foreign key. A junction-backed one's is its junction
+    table: its two referring columns, the column naming the relationship where one does
+    (``via_type_column``, its value for this relationship giving type ``type_name``), and the key
+    that tells its rows apart."""
+    if not is_junction(rel):
+        return {
+            "table_id": rel["table_id"],
+            "table_name": rel["table_name"],
+            "source_id": rel["source_id"],
+            "schema_name": rel["schema_name"],
+            "domain_id": rel["domain_id"],
+            "source_column": rel["source_column"],
+            "stated_columns": (rel["source_column"],),
+            "near_column": None,
+            "near_table_id": None,
+            "near_table_name": None,
+            "near_end_column": None,
+            "kind_column": None,
+            "kind_map": None,
+        }
+    near, far = rel["via_source_column"], rel["via_target_column"]
+    kind = rel["via_type_column"]
+    ends = [near, far] if kind is None else [near, far, kind]
+    return {
+        "table_id": rel["via_table_id"],
+        "table_name": rel["via_table_name"],
+        "source_id": rel["via_source_id"],
+        "schema_name": rel["via_schema_name"],
+        "domain_id": rel["via_domain_id"],
+        "source_column": far,
+        "stated_columns": tuple(dict.fromkeys([*ends, *rel["via_key_columns"]])),
+        "near_column": near,
+        "near_table_id": rel["table_id"],
+        "near_table_name": rel["table_name"],
+        "near_end_column": rel["source_column"],
+        "kind_column": kind,
+        "kind_map": None if kind is None else {rel["via_type_value"]: type_name},
+    }
+
+
 def stating_rows(derived: Iterable[Derived]) -> list[dict]:
-    """Each declaration that yields edges, in the shape the edge build reads: one type, no kind
-    column, no validity columns."""
+    """Each declaration that yields edges, in the shape the edge build reads: one type, no
+    validity columns, the table whose rows state the edges (:func:`stated_by`)."""
     out: list[dict] = []
     for d in derived:
         rel = d.relationship
@@ -263,12 +329,8 @@ def stating_rows(derived: Iterable[Derived]) -> list[dict]:
             {
                 "id": d.id,
                 "relationship_id": d.relationship_id,
-                "table_id": rel["table_id"],
-                "table_name": rel["table_name"],
-                "source_id": rel["source_id"],
-                "schema_name": rel["schema_name"],
-                "domain_id": rel["domain_id"],
-                "source_column": rel["source_column"],
+                "relationship_alias": rel["alias"],
+                **stated_by(rel, t.name),
                 "target_table_id": rel["target_table_id"],
                 "target_table_name": rel["target_table_name"],
                 "target_column": rel["target_column"],
@@ -278,8 +340,6 @@ def stating_rows(derived: Iterable[Derived]) -> list[dict]:
                 "hierarchical": t.hierarchical,
                 "inverted": d.inverted,
                 "term_edge_type": d.term_edge.rel_type,
-                "kind_column": None,
-                "kind_map": None,
                 "valid_from_column": None,
                 "valid_to_column": None,
                 "origin": "term_edge",
@@ -294,10 +354,15 @@ def stating_rows(derived: Iterable[Derived]) -> list[dict]:
 
 
 async def association_relationships(conn: "Connection") -> list[dict]:
-    """Every association relationship in service from one column to one column, with its source
-    table's registered name, source, schema and domain and its referenced table's name."""
+    """Every association relationship in service from one column to one column, directly or through
+    a junction table, with its source table's registered name, source, schema and domain, its
+    referenced table's name and its junction table's registration and key (``via_key_columns``:
+    declared or inferred, else the pair of its two referring columns)."""
+    from provisa.entities.groundings import parameterized_tables, table_keys
+
     source = registered_tables.alias("source_table")
     target = registered_tables.alias("target_table")
+    via = registered_tables.alias("via_table")
     stmt = (
         select(
             relationships.c.id,
@@ -314,20 +379,48 @@ async def association_relationships(conn: "Connection") -> list[dict]:
             source.c.schema_name,
             source.c.domain_id,
             target.c.table_name.label("target_table_name"),
+            relationships.c.via_table_id,
+            relationships.c.via_source_column,
+            relationships.c.via_target_column,
+            relationships.c.via_type_column,
+            relationships.c.via_type_value,
+            via.c.table_name.label("via_table_name"),
+            via.c.source_id.label("via_source_id"),
+            via.c.schema_name.label("via_schema_name"),
+            via.c.domain_id.label("via_domain_id"),
         )
         .join(source, relationships.c.source_table_id == source.c.id)
         .join(target, relationships.c.target_table_id == target.c.id)
+        .outerjoin(via, relationships.c.via_table_id == via.c.id)
         .where(
             relationships.c.relation_kind.in_([k.value for k in EDGE_KINDS]),
             relationships.c.retired.is_(False),
-            relationships.c.via_table_id.is_(None),
             relationships.c.target_column.is_not(None),
         )
         .order_by(relationships.c.id)
     )
     rows = [dict(r._mapping) for r in (await conn.execute_core(stmt)).fetchall()]
     # A composite key relates rows, not one value to one hub row.
-    return [r for r in rows if "," not in r["source_column"] and "," not in r["target_column"]]
+    joining = ("source_column", "target_column", "via_source_column", "via_target_column")
+    single = [r for r in rows if not any("," in (r[c] or "") for c in joining)]
+    junctions = sorted({r["via_table_id"] for r in single if is_junction(r)})
+    # REQ-2281 (amended 2026-12-08): no refresh reads a table that needs a parameter.
+    needing = await parameterized_tables(conn, junctions)
+    keys = await table_keys(conn, junctions)
+    return [
+        {
+            **r,
+            # REQ-2281 (RELATIONSHIP TERMS): a junction's natural key is the pair of its two
+            # relationships, so that pair tells the rows of one with no other key apart.
+            "via_key_columns": (
+                keys[r["via_table_id"]] or (r["via_source_column"], r["via_target_column"])
+                if is_junction(r)
+                else ()
+            ),
+        }
+        for r in single
+        if r["via_table_id"] not in needing
+    ]
 
 
 async def confirmed_term_edges(conn: "Connection") -> list[TermEdge]:

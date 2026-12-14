@@ -66,8 +66,8 @@ O campo `extensions` suporta o protocolo Automatic Persisted Query (APQ):
 - `X-Provisa-Role` — a função com que executar (modo de desenvolvimento); com autenticação, um pedido de função atendido só se ela estiver atribuída ao usuário
 - `Accept` — formato de resposta (ver Negociação de Conteúdo)
 - `Authorization` — `Bearer <token>` quando a autenticação está habilitada
-- `X-Provisa-Redirect-Format` — tipo MIME para saída de redirecionamento S3
-- `X-Provisa-Redirect-Threshold` — contagem de linhas acima da qual o redirecionamento é acionado
+- `X-Provisa-Redirect-Format` — formato do arquivo redirecionado, por nome ou tipo MIME; enviado sem um limite, força o redirecionamento em qualquer tamanho
+- `X-Provisa-Redirect-Threshold` — contagem de linhas acima da qual este resultado é redirecionado; não precisa de outro cabeçalho e não pode ser maior que o limite do operador
 - `X-Provisa-Redirect` — `true` para forçar o redirecionamento incondicionalmente
 
 **Cache de respostas:** adesão por requisição com a diretiva de operação `@cached` (`query @cached(ttl: 60) { ... }`, `ttl` opcional); a mesma diretiva vale para GraphQL enviado por Arrow Flight. Cypher adere com uma linha `// @provisa cache=true` ou `// @provisa cache_ttl=N`, SPARQL (`/data/sparql`) com uma linha `# @provisa cache=true` ou `# @provisa cache_ttl=N`, gRPC com os metadados de chamada `x-provisa-cache: true` ou `x-provisa-cache-ttl: N`. Sem ela, a requisição não lê nem grava o cache de respostas. O cabeçalho de resposta `X-Provisa-Cache` informa `HIT` ou `MISS`. Veja [Cache](configuration.md#per-request-opt-in).
@@ -119,15 +119,21 @@ curl -H 'Cache-Control: max-age=120' -H 'X-Provisa-Role: analyst' \
 }
 ```
 
-**Resposta (multi-raiz com inline/redirecionamento misto):**
+**Resposta (redirecionamento multi-raiz):**
 
 ```json
 {
   "data": {
-    "orders": [{"id": 1}],
+    "orders": null,
     "customers": null
   },
   "redirects": {
+    "orders": {
+      "redirect_url": "https://...",
+      "row_count": 50000,
+      "expires_in": 3600,
+      "content_type": "application/vnd.apache.parquet"
+    },
     "customers": {
       "redirect_url": "https://...",
       "row_count": 10000,
@@ -138,7 +144,7 @@ curl -H 'Cache-Control: max-age=120' -H 'X-Provisa-Role: analyst' \
 }
 ```
 
-Consultas multi-raiz executam cada campo raiz independentemente. Campos abaixo do limite de redirecionamento retornam inline; campos acima redirecionam. A chave `redirects` (plural) mapeia nomes de campo para informações de redirecionamento.
+Uma resposta multi-raiz é transmitida inline qualquer que seja o tamanho de seus campos, a menos que a requisição peça um redirecionamento. A chave `redirects` (plural) então mapeia nomes de campo para informações de redirecionamento.
 
 **Cabeçalhos de cache:**
 
@@ -163,7 +169,16 @@ Consultas multi-raiz executam cada campo raiz independentemente. Campos abaixo d
 
 ### Redirecionamento {: #redirect }
 
-Resultados acima de um limite de linhas configurado (ou quando `X-Provisa-Redirect: true`) são gravados no S3 e uma URL pré-assinada é retornada.
+Um resultado é gravado no S3, e uma URL pré-assinada é retornada, em quatro casos:
+
+- ele tem mais linhas que o limite configurado pelo operador;
+- ele tem mais linhas que o limite que a requisição informa, com `X-Provisa-Redirect-Threshold: N` ou a diretiva GraphQL `@redirect(threshold: N)`;
+- a requisição informa um formato e nenhum limite, com `X-Provisa-Redirect-Format` ou `@redirect(format: ...)`, qualquer que seja o tamanho;
+- a requisição envia `X-Provisa-Redirect: true`, qualquer que seja o tamanho.
+
+Com um formato e um limite juntos, o limite decide e o formato diz como o arquivo é gravado. Um resultado que não ultrapassa o limite da própria requisição é respondido inline. `X-Provisa-Redirect: true` com um limite redireciona em qualquer tamanho. Um limite maior que o do operador é recusado com HTTP 403.
+
+O limite do operador não se aplica a uma resposta JSON de GraphQL por HTTP. Ela é transmitida inline em qualquer tamanho, a menos que a requisição peça um redirecionamento de uma das outras três maneiras. Veja [Dimensionar o Redis para respostas GraphQL grandes](configuration.md#size-redis-for-large-graphql-answers).
 
 | Formato de Redirecionamento | Gravado por | Memória |
 | --- | --- | --- |
@@ -233,6 +248,8 @@ Consultas Cypher também podem ser enviadas ao endpoint exclusivo Cypher `POST /
 ```
 
 Retorna `{"data": ...}` para GraphQL, `{"columns": [...], "rows": [...]}` para SQL e Cypher.
+
+Os cabeçalhos `X-Provisa-Redirect`, `X-Provisa-Redirect-Format` e `X-Provisa-Redirect-Threshold` se aplicam aos três. Veja [Redirecionamento](#redirect).
 
 ---
 
@@ -682,6 +699,16 @@ As chaves de API nunca são devolvidas. `api_keys_set` diz apenas se a organiza�
 #### `PUT /admin/ai-models`
 
 Atualiza as atribuições de modelo de IA da organização, o registro de modelos de vetor ou o limite de taxa de NL. Entra em vigor na próxima requisição.
+
+Cada entrada de `vector_models` pode dizer como os embeddings são pedidos ao seu serviço:
+
+| Campo | Significado | Padrão |
+|---|---|---|
+| `batch_texts` | O máximo de textos que uma requisição contém | `null`, o limite do próprio provedor |
+| `batch_tokens` | O máximo de tokens que uma requisição contém | `null`, o limite do próprio provedor |
+| `concurrent_requests` | Quantas requisições rodam ao mesmo tempo | `4` |
+
+Um valor que não é um número inteiro maior que zero é recusado com um `400`.
 
 #### `GET /admin/ai-models/vendors/{vendor}/models`
 
@@ -1335,7 +1362,7 @@ grpcurl -plaintext -H 'x-provisa-role: analyst' \
   -d '{}' localhost:50051 provisa.v1.ProvisaService/QueryOrders
 ```
 
-O servidor gRPC inicia quando o modelo carregado na inicialização define um serviço gRPC. Depois disso, cada chamada é atendida a partir do modelo como ele está: uma tabela registrada ou alterada enquanto o servidor está em execução é atendida e descrita pela chamada seguinte, sem reinício.
+O servidor gRPC inicia quando o modelo carregado na inicialização define um serviço gRPC. Depois disso, cada chamada é atendida a partir do modelo que seu worker mantém. Uma tabela registrada ou alterada enquanto o servidor está em execução é atendida e descrita [dentro do intervalo de propagação](environments.md#changing-the-model-of-a-running-server).
 
 #### RPCs de Agregação e Agrupamento {: #aggregate-and-group-by-rpcs }
 
@@ -1434,8 +1461,8 @@ Todos os endpoints ficam em `/admin/glossary` e precisam de uma organização co
 
 | Método | Caminho | Descrição |
 | --- | --- | --- |
-| `GET` | `/admin/glossary/terms` | Lista termos, cada um com seu `status` e sua contagem de `findings`. Parâmetros de consulta: `q` (busca por nome/definição), `include_deprecated` (padrão `true`) |
-| `GET` | `/admin/glossary/terms/{term_id}` | Obtém o detalhe do termo: definição, status, referências físicas, arestas tipadas, especialistas, tags |
+| `GET` | `/admin/glossary/terms` | Lista termos, cada um com seu `status`, seu `grounding`, `agent_visible` e sua contagem de `findings`. Parâmetros de consulta: `q` (busca por nome/definição), `include_deprecated` (padrão `true`) |
+| `GET` | `/admin/glossary/terms/{term_id}` | Obtém o detalhe do termo: definição, status, ancoragem, referências físicas, arestas tipadas, especialistas, tags e, para um termo `grounded_pending`, os rascunhos cuja aprovação o ancora (`pending_on`) |
 | `POST` | `/admin/glossary/terms` | Cria um Conceito, um termo sem colunas nem tabelas |
 | `PATCH` | `/admin/glossary/terms/{term_id}` | Renomeia, define a definição, define os domínios de um Conceito, ou alterna a exclusão de exportação |
 | `DELETE` | `/admin/glossary/terms/{term_id}` | Exclui um termo que não tem colunas |
@@ -1443,7 +1470,12 @@ Todos os endpoints ficam em `/admin/glossary` e precisam de uma organização co
 | `GET` | `/admin/glossary/terms/{term_id}/tables` | Lista as tabelas em que uma Classe está ancorada |
 | `POST` | `/admin/glossary/terms/{term_id}/tables` | Ancora uma tabela no termo, que passa a ser a Classe da tabela |
 | `DELETE` | `/admin/glossary/terms/{term_id}/tables/{table_id}` | Desancora uma tabela; suas chaves voltam para sua Classe proposta |
-| `POST` | `/admin/glossary/terms/{term_id}/deprecate` | Marca como obsoleto um termo ativo |
+| `POST` | `/admin/glossary/terms/{term_id}/approve` | Aprova um termo em rascunho; ele precisa de uma definição |
+| `GET` | `/admin/glossary/approvable` | Os rascunhos definidos e ancorados que você pode aprovar juntos |
+| `POST` | `/admin/glossary/approve` | Aprova vários desses rascunhos juntos: `{"term_ids": [...]}`. Um que não seja um rascunho assim recusa o lote inteiro |
+| `GET` | `/admin/glossary/terms/{term_id}/impact` | O que `action` (`approve`, `retire` com `successor`, ou `bind` com `table_id` e `column_name` opcional) mudaria, sem mudar nada |
+| `GET` | `/admin/glossary/stewardship` | Os termos que os agentes podem ver, os termos `grounded_pending` que aguardam cada um uma única aprovação, e os termos aprovados que não alcançam nenhum dado |
+| `POST` | `/admin/glossary/terms/{term_id}/deprecate` | Marca como obsoleto um termo aprovado |
 | `POST` | `/admin/glossary/terms/{term_id}/retire` | Retira um termo, movendo suas colunas ou tabelas para um sucessor |
 | `POST` | `/admin/glossary/terms/{term_id}/restore` | Desfaz uma retirada ou a obsolescência marcada por um curador |
 | `GET` | `/admin/glossary/terms/{term_id}/applied-history` | As colunas e tabelas de um termo retirado no commit anterior à sua retirada |
@@ -1452,6 +1484,7 @@ Todos os endpoints ficam em `/admin/glossary` e precisam de uma organização co
 | `DELETE` | `/admin/glossary/terms/{term_id}/edges` | Remove uma aresta (parâmetros de consulta: `to_term_id`, `rel_type`) |
 | `POST` | `/admin/glossary/terms/{term_id}/experts` | Marca um usuário como especialista ou autor de um termo |
 | `DELETE` | `/admin/glossary/terms/{term_id}/experts/{user_id}` | Remove a designação de especialista/autor de um usuário |
+| `GET` | `/admin/glossary/people` | Os membros da organização que um termo pode nomear como especialista ou autor: `user_id`, `email`, `display_name`. Exige `glossary_rw`, não `user_management` |
 | `POST` | `/admin/glossary/terms/{term_id}/definition/generate` | Rascunha uma definição para um termo usando o modelo de IA da organização — retorna apenas texto, nada é persistido até ser salvo |
 | `POST` | `/admin/glossary/definitions/generate` | Gera e persiste definições para todo termo que não tenha nenhuma — nunca sobrescreve texto de autoria humana |
 | `POST` | `/admin/glossary/relationships/generate` | Propõe e persiste arestas tipadas em todo o glossário usando o modelo de IA da organização |
@@ -1579,7 +1612,7 @@ Resposta:
 search_terms(query, role=None, limit=25)
 ```
 
-Busca nomes e definições de termos com correspondência de substring sem distinção de maiúsculas/minúsculas, até `limit` resultados. Cada resultado é o detalhe completo do termo: `name`, `definition`, `is_abstract`, `deprecated`, referências físicas (com `source_id`, `schema_name`, `table_name`, `column_name`), arestas tipadas, e atribuições de especialista.
+Busca nomes e definições de termos com correspondência de substring sem distinção de maiúsculas/minúsculas, até `limit` resultados, entre os termos que um agente pode ver: termos aprovados em um caminho até os dados, e rascunhos definidos em um caminho que contém um termo aprovado. Cada resultado tem `name`, `definition`, `status` (`approved` ou `draft`), `grounding` (`grounded` ou `grounded_pending`), referências físicas (com `source_id`, `schema_name`, `table_name`, `column_name`), `bindings`, `experts`, `domains` e `paths`. Cada caminho vai do termo até o primeiro termo que tem um vínculo. Um passo é um termo nomeado, `{term_id, name, status}`, ou um termo não definido como um `{hop}` anônimo, distinto para cada termo; a extremidade dos dados também lista seus `bindings`.
 
 Use `search_terms` antes de escrever SQL para encontrar todo campo físico que representa um conceito por nome. Por exemplo, buscar `"order date"` retorna o termo e todas as colunas `order_dt`, `orderDate`, `ORDER_DATE` em toda tabela registrada.
 
@@ -1613,11 +1646,11 @@ O grafo de termos do glossário é incluído em todo `MetadataSnapshot` constru�
 
 A exportação aplica os mesmos filtros que o restante do snapshot:
 
-- Só termos ativos são publicados: em uso, definidos e conectados a um termo cuja coluna ou tabela é publicada.
-- Uma coluna é publicada quando passa tanto pelo filtro de **Produto de Dados** (o sinalizador `data_product` da tabela deve ser `true`) quanto pelo filtro de colunas **técnicas** (colunas com a tag `technical` são retidas). Um termo cujas referências são todas retidas dessa forma não está ancorado para a exportação.
-- Um Conceito é publicado quando alcança um termo publicado pelo grafo de relacionamentos.
+- Só termos aprovados são publicados, cada um com sua ancoragem (`grounded`, `grounded_pending` ou `not_grounded`), avaliada nas colunas e tabelas que são publicadas.
+- Uma coluna é publicada quando passa tanto pelo filtro de **Produto de Dados** (o sinalizador `data_product` da tabela deve ser `true`) quanto pelo filtro de colunas **técnicas** (colunas com a tag `technical` são retidas). Um termo cujas referências são todas retidas dessa forma é retido com elas.
+- Um Conceito aprovado é publicado com sua ancoragem, `not_grounded` quando não alcança nenhum termo publicado.
 - Um termo marcado `export_excluded` é retido completamente.
-- Um termo obsoleto é publicado com seu `status`, `status_reason` e `retire_on`, para que cada catálogo o associe ao seu próprio marcador de obsolescência.
+- Um termo aprovado que um curador depois marcou como obsoleto é publicado com seu `status`, `status_reason` e `retire_on`, para que cada catálogo o associe ao seu próprio marcador de obsolescência.
 - Uma aresta entre dois termos publica apenas quando ambos os termos das extremidades publicam.
 
 Cada adaptador de fornecedor publica o grafo de termos de forma nativa, num contêiner de glossário que pertence ao Provisa e que ele cria de forma idempotente, nunca num glossário de catálogo existente:

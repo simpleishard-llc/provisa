@@ -69,7 +69,9 @@ def _state(eu_state_db, backend, monkeypatch, *, region="eu"):
     registry = MVRegistry()
     registry.register(
         MVDefinition(
-            id="view-eu_sales",
+            id="view-views.eu_sales",
+            view_schema="views",
+            view_table="eu_sales",
             source_tables=[],
             target_catalog="mat_store",
             target_schema="org_acme_mv_cache",
@@ -80,7 +82,11 @@ def _state(eu_state_db, backend, monkeypatch, *, region="eu"):
     )
 
     async def _tables(_state):
-        return [SimpleNamespace(id=42, source_id="__derived__", table_name="eu_sales")]
+        return [
+            SimpleNamespace(
+                id=42, source_id="__derived__", schema_name="views", table_name="eu_sales"
+            )
+        ]
 
     monkeypatch.setattr(registry_view, "registered_tables", _tables)
     return SimpleNamespace(
@@ -109,7 +115,7 @@ async def _built(db, at):
     async with db.acquire() as conn:
         await conn.execute_core(
             insert(mv_build_state).values(
-                mv_id="view-eu_sales", region="eu", status="fresh", last_refresh_at=at
+                mv_id="view-views.eu_sales", region="eu", status="fresh", last_refresh_at=at
             )
         )
 

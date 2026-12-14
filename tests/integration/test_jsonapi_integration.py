@@ -24,7 +24,7 @@ import json
 import pytest
 from unittest.mock import MagicMock
 from tests.integration.conftest import no_replica_routes
-from tests.helpers import serve_surfaces
+from tests.helpers import serve_surfaces, stand_in_plan
 
 from tests.sql_text import entry_parts
 
@@ -118,6 +118,7 @@ def _make_app_state(schema=None):
     # not a docker-compose service. MagicMock scaffolds only the schema/context
     # fields; the real generator and serializer run unmodified.
     """
+    from provisa.compiler.compiled_query_cache import CompiledQueryCache
     from provisa.compiler.sql_gen import CompilationContext, TableMeta
     from provisa.compiler.rls import RLSContext
 
@@ -157,7 +158,13 @@ def _make_app_state(schema=None):
     state.source_pools = MagicMock()
     state.engine_conn = None
     state.schema_build_cache = {"column_types": {1: []}, "tables": []}
+    # The org's real store of kept plans: a mock one answers every lookup with a mock plan, so the
+    # request's GraphQL would never be compiled (REQ-1877, REQ-2404).
+    state.compiled_query_cache = CompiledQueryCache()
     state.tables = []
+    # The org's store of kept plans (REQ-1877): the router compiles through it, and a mock store
+    # answers every lookup with a mock in a plan's place.
+    state.compiled_query_cache = CompiledQueryCache()
     # Domain-scoped path map (REQ-799..804): gql field name → {domain_id, table_name}
     state.table_path_maps = {
         "admin": {
@@ -666,16 +673,13 @@ class TestJSONAPIPaginationHTTP:
             sql, _ = entry_parts(statement)
             assert serve_cached is True  # REQ-544: an opted-in read is served from the cache
             assert sdl_joins is True  # a generated GraphQL document: the SDL's joins
-            # The count query wraps the compiled SELECT in COUNT(*); tag the plan so the
-            # fake terminal returns a scalar count row rather than the full data rows.
-            plan = MagicMock()
-            plan._is_count = "COUNT(*)" in sql
-            return plan
+            return stand_in_plan(sql=sql)
 
         async def _fake_execute(plan, state):
             result = MagicMock()
             result.redirect = None  # non-materialized: real QueryResult.redirect defaults None
-            if getattr(plan, "_is_count", False):
+            # The count query wraps the compiled SELECT in COUNT(*): it answers a scalar row.
+            if "COUNT(*)" in plan.sql:
                 result.rows = [[len(stub_rows)]]  # engine-side COUNT(*) → single scalar row
             else:
                 result.rows = [list(r.values()) for r in stub_rows]
@@ -729,16 +733,13 @@ class TestJSONAPIPaginationHTTP:
             sql, _ = entry_parts(statement)
             assert serve_cached is True  # REQ-544: an opted-in read is served from the cache
             assert sdl_joins is True  # a generated GraphQL document: the SDL's joins
-            # The count query wraps the compiled SELECT in COUNT(*); tag the plan so the
-            # fake terminal returns a scalar count row rather than the full data rows.
-            plan = MagicMock()
-            plan._is_count = "COUNT(*)" in sql
-            return plan
+            return stand_in_plan(sql=sql)
 
         async def _fake_execute(plan, state):
             result = MagicMock()
             result.redirect = None  # non-materialized: real QueryResult.redirect defaults None
-            if getattr(plan, "_is_count", False):
+            # The count query wraps the compiled SELECT in COUNT(*): it answers a scalar row.
+            if "COUNT(*)" in plan.sql:
                 result.rows = [[len(stub_rows)]]  # engine-side COUNT(*) → single scalar row
             else:
                 result.rows = [list(r.values()) for r in stub_rows]
@@ -798,16 +799,13 @@ class TestJSONAPIPaginationHTTP:
             sql, _ = entry_parts(statement)
             assert serve_cached is True  # REQ-544: an opted-in read is served from the cache
             assert sdl_joins is True  # a generated GraphQL document: the SDL's joins
-            # The count query wraps the compiled SELECT in COUNT(*); tag the plan so the
-            # fake terminal returns a scalar count row rather than the full data rows.
-            plan = MagicMock()
-            plan._is_count = "COUNT(*)" in sql
-            return plan
+            return stand_in_plan(sql=sql)
 
         async def _fake_execute(plan, state):
             result = MagicMock()
             result.redirect = None  # non-materialized: real QueryResult.redirect defaults None
-            if getattr(plan, "_is_count", False):
+            # The count query wraps the compiled SELECT in COUNT(*): it answers a scalar row.
+            if "COUNT(*)" in plan.sql:
                 result.rows = [[len(stub_rows)]]  # engine-side COUNT(*) → single scalar row
             else:
                 result.rows = [list(r.values()) for r in stub_rows]
@@ -892,16 +890,13 @@ class TestJSONAPIPaginationHTTP:
             sql, _ = entry_parts(statement)
             assert serve_cached is True  # REQ-544: an opted-in read is served from the cache
             assert sdl_joins is True  # a generated GraphQL document: the SDL's joins
-            # The count query wraps the compiled SELECT in COUNT(*); tag the plan so the
-            # fake terminal returns a scalar count row rather than the full data rows.
-            plan = MagicMock()
-            plan._is_count = "COUNT(*)" in sql
-            return plan
+            return stand_in_plan(sql=sql)
 
         async def _fake_execute(plan, state):
             result = MagicMock()
             result.redirect = None  # non-materialized: real QueryResult.redirect defaults None
-            if getattr(plan, "_is_count", False):
+            # The count query wraps the compiled SELECT in COUNT(*): it answers a scalar row.
+            if "COUNT(*)" in plan.sql:
                 result.rows = [[len(stub_rows)]]  # engine-side COUNT(*) → single scalar row
             else:
                 result.rows = [list(r.values()) for r in stub_rows]

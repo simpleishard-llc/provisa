@@ -1055,11 +1055,13 @@ class TestReq653AggregateGroupByFlags:
     def test_admin_table_input_enable_aggregates_defaults_to_true(self):
         # REQ-2400: a table registered through the admin API (the UI's registerTable) without
         # the flag has aggregates on.
+        from provisa.api.admin._left_out import register_left_out
         from provisa.api.admin.types import TableInput
 
         inp = TableInput(
             source_id="src1", domain_id="default", schema_name="public", table_name="t", columns=[]
         )
+        register_left_out(inp)  # what a registration gives each setting it leaves out
         assert inp.enable_aggregates is True
         assert inp.enable_group_by is False
 

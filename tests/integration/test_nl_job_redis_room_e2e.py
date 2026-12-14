@@ -32,7 +32,6 @@ from tests.integration.test_redis_cache_headroom_e2e import (  # noqa: F401 -- s
     MI,
     _fill,
     _url,
-    _write_into_the_headroom,
     server,
 )
 
@@ -62,6 +61,21 @@ async def _fill_with_jobs(store: RedisJobStore, server) -> list[str]:  # noqa: F
             except (ApiError, OutOfMemoryError):
                 refused.append(job.job_id)
     return refused
+
+
+def _write_past_the_jobs_line(store: RedisJobStore, server) -> None:  # noqa: F811
+    """Other small writes, until Redis is half way from the jobs' line to its maxmemory.
+
+    Redis counts its client buffers as used, and the fill leaves 1.3 MB of them on the store's
+    connection: it is closed first, so what is measured here stays used. Measured, not a count of
+    writes: near an empty Redis 2.4 MB is free past the line, and a 64 KiB value takes 80 KiB."""
+    store._redis.client().connection_pool.disconnect()
+    maxmemory = server.info("memory")["maxmemory"]
+    half_way = maxmemory - maxmemory // 10 // 4
+    written = 0
+    while server.info("memory")["used_memory"] < half_way:
+        server.set(f"{_PREFIX}:other:{written}", b"x" * (64 * 1024))
+        written += 1
 
 
 async def test_a_redis_filled_by_jobs_still_takes_rate_limits_and_permits(server):  # noqa: F811
@@ -116,8 +130,7 @@ async def test_a_job_with_no_room_for_its_result_fails_by_name(server, monkeypat
 async def test_a_job_refused_for_room_is_refused_when_it_is_submitted(server):  # noqa: F811
     store = RedisJobStore(_url())
     await _fill_with_jobs(store, server)
-    # Redis counts its client buffers as used and gives them back after the fill; this outweighs it.
-    _write_into_the_headroom(server)
+    _write_past_the_jobs_line(store, server)
     with pytest.raises(ApiError) as refused:
         await store.put(NlJob(job_id=f"{_PREFIX}:late", nl_query="x" * 64 * 1024, role="analyst"))
     assert refused.value.code == "nl.job_not_kept"

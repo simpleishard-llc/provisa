@@ -74,7 +74,9 @@ def _state(*, kept: bool) -> SimpleNamespace:
         # Materialized, fresh, and seen whole by the reader: answered from its stored rows.
         registry.register(
             MVDefinition(
-                id="view-order_totals",
+                id="view-views.order_totals",
+                view_schema="views",
+                view_table="order_totals",
                 source_tables=[],
                 target_catalog="mat_store",
                 target_schema="org_a_mv_cache",

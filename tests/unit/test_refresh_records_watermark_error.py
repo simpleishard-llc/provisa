@@ -108,6 +108,7 @@ def entity_refresh(monkeypatch):
     plan = SimpleNamespace(
         entity=SimpleNamespace(name="party"),
         signalled=[SimpleNamespace(domain_id="d1"), SimpleNamespace(domain_id="d2")],
+        checks=(),
     )
     # The graph's own plan, so the tables whose change refreshes it are the ones it names
     # (``EdgePlan.signalled``: the declared ones and, REQ-2281 rule 13, the documents').

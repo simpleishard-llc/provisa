@@ -20,7 +20,7 @@ from __future__ import annotations
 from sqlalchemy import insert, select
 
 from provisa.api.admin.db_queries import fetch_relationships
-from provisa.core.models import Cardinality, Relationship
+from provisa.core.models import Cardinality, Relationship, RelationKind
 from provisa.core.repositories import relationship as rel_repo
 from provisa.core.schema_org import domains, registered_tables, relationships, sources
 
@@ -143,6 +143,35 @@ async def test_the_schema_build_reads_the_json_key_a_relationship_joins_on(contr
         keys = {r["id"]: r["source_json_key"] for r in await fetch_relationships(conn)}
     assert keys["order-to-referrer"] == "referrer"
     assert keys["order-to-customer"] is None
+
+
+async def test_the_schema_build_reads_the_kind_a_relationship_is_stored_with(control_plane):
+    """REQ-2371: without it SPARQL saw no registered relationship as a lookup."""
+    db = await _plane(control_plane)
+    async with db.acquire() as conn:
+        await rel_repo.upsert(
+            conn,
+            Relationship(
+                id="order-to-region",
+                source_table_id="orders",
+                target_table_id="customers",
+                source_column="details",
+                target_column="id",
+                cardinality=Cardinality("many-to-one"),
+                alias="IN_REGION",
+                relation_kind=RelationKind.lookup,
+                relation_kind_confirmed=True,
+            ),
+        )
+        stored = {
+            r.id: r.relation_kind
+            for r in (
+                await conn.execute_core(select(relationships.c.id, relationships.c.relation_kind))
+            ).fetchall()
+        }
+        read = {r["id"]: r["relation_kind"] for r in await fetch_relationships(conn)}
+    assert read["order-to-region"] == "lookup"
+    assert read == {rel_id: stored[rel_id] for rel_id in read}
 
 
 async def test_the_admin_api_the_label_map_and_meta_agree_on_an_unaliased_type(control_plane):

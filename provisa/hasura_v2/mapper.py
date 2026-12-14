@@ -56,6 +56,7 @@ from provisa.import_shared.filters import (
     bool_expr_to_sql,
 )
 from provisa.import_shared.warnings import WarningCollector
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 # Requirements: REQ-041, REQ-019, REQ-040, REQ-155, REQ-195, REQ-205, REQ-209, REQ-417
 
@@ -102,7 +103,7 @@ def _connection_fields(url: str) -> dict[str, Any]:
         if port:
             fields["port"] = int(port)
     except (ValueError, IndexError) as exc:
-        raise ValueError(f"malformed database_url: {url!r}") from exc
+        raise ValueError(f"malformed database_url: {shown_address(url)!r}") from exc
     return fields
 
 

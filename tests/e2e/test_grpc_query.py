@@ -27,6 +27,7 @@ from tests.sql_text import compiled_query
 from provisa.executor.result import QueryResult
 from provisa.grpc.server import ProvisaServicer
 from tests.role_state import RoleState
+from tests.helpers import stand_in_plan
 
 pytestmark = [pytest.mark.requires_trino, pytest.mark.e2e, pytest.mark.asyncio]
 
@@ -107,7 +108,7 @@ def _routed_plan() -> MagicMock:
     read before routing, REQ-1897) and NOT delivered to the results store (``_Plan.materialize``
     is None unless the call forced a redirect). A bare MagicMock's attribute is another mock,
     which the servicer reads as a cache hit, or as a delivery whose handle it then looks for."""
-    return MagicMock(cache_hit=None, materialize=None)
+    return stand_in_plan(cache_hit=None, materialize=None)
 
 
 def _pipeline_patches(result, *, govern=None):
@@ -260,7 +261,9 @@ class TestRoleBasedFieldFiltering:
             # The servicer selects the schema/context by the metadata role and passes that
             # role through governance (the IR path replaces the old parse_query(schema) call).
             mock_lower.assert_called_once()
-            assert mock_lower.call_args[0][0] is state.contexts["viewer"]
+            # A sized numeric is a string field: its exact digits (REQ-1961).
+            exact = state.contexts["viewer"].with_exact_decimals.return_value
+            assert mock_lower.call_args[0][0] is exact
             mock_compile.assert_called_once()
             assert mock_compile.call_args[0][1] == "viewer"
             govern.assert_awaited_once()

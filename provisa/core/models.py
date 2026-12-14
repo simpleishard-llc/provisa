@@ -1847,6 +1847,14 @@ class Column(
         return self
 
     @model_validator(mode="after")
+    def _a_declared_size_is_given(self) -> "Column":  # REQ-826
+        from provisa.core.numeric_type import require_size_given
+
+        if self.declare_size:
+            require_size_given(self.name, self.data_type)
+        return self
+
+    @model_validator(mode="after")
     def _scope_is_a_column_scope(self) -> "Column":
         from provisa.core.column_scope import require_column_scope
 
@@ -1879,6 +1887,10 @@ class Column(
     # Whose spelling native_type is: the source's kind, or the engine's when the engine listed
     # the column. A value is cast into the native type only on that platform.
     native_platform: str | None = None
+    # REQ-826 (A MEASURED SIZE CAN BE DECLARED): the size data_type gives is declared as it
+    # stands, though registration measured it. Stored as a native_type with that size, which is
+    # what a configuration export states.
+    declare_size: bool = False
     # REQ-2171: the subtype of data_type the column registers as (inet, money, ...). A data_type
     # that names a subtype is stored as its base carrying it.
     subtype: str | None = None

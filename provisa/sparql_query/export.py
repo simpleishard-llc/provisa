@@ -40,8 +40,9 @@ The SELECT answers what the statement does when the SPARQL front end reads it ba
   ``max`` an optional one nested in the one before (``(S/(S)?)?``), so each level reaches each
   pair of ends once (REACH). Under DISTINCT the rows are the pairs of ends either way: a walk to a
   node within the bound has a shortest one, which repeats no relationship.
-- ORDER BY is the statement's own: the front end orders by the same keys, so nulls fall where
-  the statement's own engine puts them.
+- ORDER BY is by the statement's own keys. Cypher sorts null after every value and SPARQL sorts an
+  unbound one before (SPARQL 1.1, 15.1), so a key that can be unbound is sorted by BOUND first:
+  ``DESC(BOUND(?x)) ASC(?x)``, ``ASC(BOUND(?x)) DESC(?x)``. A count is always bound.
 - ``EXISTS { MATCH ... }``, a conjunct of a WHERE in a statement whose rows are DISTINCT, is its
   patterns and its WHERE in the group the WHERE filters, each node it alone names under a name
   of its own: under DISTINCT the rows it multiplies are one row, and a row it has no match for
@@ -754,6 +755,7 @@ def ir_to_sparql(ast: CypherAST, vocab: Vocabulary, lm) -> str:
     select: list[str] = []
     keys: list[str] = []
     aggregated = False
+    counts: set[str] = set()  # the names counts are returned as
     for item in ret.items:
         e = item.expression
         if isinstance(e, FunctionCall) and e.name.lower() in _AGGREGATES:
@@ -771,6 +773,8 @@ def ir_to_sparql(ast: CypherAST, vocab: Vocabulary, lm) -> str:
             name = p._fresh(item.alias or e.name.lower())
             select.append(f"({fn}({distinct}{arg}) AS ?{name})")
             p.bound[("", item.alias or "")] = name
+            if fn == "COUNT":
+                counts.add(f"?{name}")
         elif isinstance(e, Property) and isinstance(e.obj, Variable):
             if branches is not None and e.obj.name in branches.own:
                 raise SparqlExportRefused(
@@ -815,8 +819,9 @@ def ir_to_sparql(ast: CypherAST, vocab: Vocabulary, lm) -> str:
             v = f"?{p.prop(e.obj.name, e.name)}"
         else:
             raise SparqlExportRefused("ORDER BY anything but a property or an aggregate")
-        d = "DESC" if o.direction.upper().startswith("DESC") else "ASC"
-        order.append(f"{d}({v})")
+        if v not in counts:
+            order.append(f"{'ASC' if o.null_leads else 'DESC'}(BOUND({v}))")
+        order.append(f"{'DESC' if o.descending else 'ASC'}({v})")
 
     lines = [f"PREFIX {k}: <{v}>" for k, v in p.prefixes.items()]
     lines.append(f"SELECT {'DISTINCT ' if ret.distinct else ''}{' '.join(select)}")

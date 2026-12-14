@@ -261,6 +261,106 @@ async def test_a_build_reads_the_table_and_replaces_its_replica_at_the_replicas_
     ]
 
 
+def _marked(tmp_path, *, gate=True, signal="probe"):
+    """A source whose producer drops a marker when its data changes, and the marker."""
+    marker = tmp_path / "_SUCCESS"
+    marker.write_text("1")
+    source = _source()
+    source.change_signal, source.freshness_gate = signal, gate
+    source.sentinel_path, source.path = str(marker), None
+    return source, marker
+
+
+@pytest.fixture
+def bound_org():
+    token = set_current_org("acme")
+    yield
+    reset_current_org(token)
+
+
+async def test_a_gated_probed_tables_build_keeps_the_token_its_source_gave_before_the_read(
+    wiring, bound_org, tmp_path, monkeypatch
+):
+    """REQ-855: a change made while the source is read is one the next probe must find, so the
+    token is the one from before the read: here the marker moves as the rows are read."""
+    from provisa.federation.replica_probe import source_token
+
+    source, marker = _marked(tmp_path)
+    state = _state(_Backend(), sources=[source])
+    before = await source_token(state, source, state.config.tables[0], [source])
+    read = _Reader.batches
+
+    async def moves_the_marker(self, batch_rows):
+        async for batch in read(self, batch_rows):
+            yield batch
+        marker.write_text("12")
+
+    monkeypatch.setattr(_Reader, "batches", moves_the_marker)
+    outcome = await replica_builds.build_replica(state, ("s1", "public", "events"), _noop)
+    after = await source_token(state, source, state.config.tables[0], [source])
+    assert outcome.source_token == before
+    assert before is not None and after is not None and before != after
+
+
+@pytest.mark.parametrize(("gate", "signal"), [(False, "probe"), (True, "ttl")])
+async def test_a_build_of_a_source_not_gated_on_a_probe_asks_none(
+    wiring, bound_org, tmp_path, monkeypatch, gate, signal
+):
+    async def never(*_a):
+        raise AssertionError("the probe was asked")
+
+    monkeypatch.setattr("provisa.federation.replica_probe.source_token", never)
+    source, _marker = _marked(tmp_path, gate=gate, signal=signal)
+    state = _state(_Backend(), sources=[source])
+    outcome = await replica_builds.build_replica(state, ("s1", "public", "events"), _noop)
+    assert outcome.source_token is None
+
+
+async def test_a_probe_that_fails_gives_no_token_and_its_cause_is_logged(
+    wiring, bound_org, tmp_path, monkeypatch, caplog
+):
+    """REQ-857: no token, so the gated read asks for a build; a build is not failed by it."""
+    from provisa.federation.replica_probe import source_token
+
+    async def refused():
+        raise ConnectionError("connection refused")
+
+    monkeypatch.setattr(
+        "provisa.events.boot.table_probe_factory", lambda *_a, **_k: lambda: refused
+    )
+    source, _marker = _marked(tmp_path)
+    state = _state(_Backend(), sources=[source])
+    assert await source_token(state, source, state.config.tables[0], [source]) is None
+    assert "s1.public.events" in caplog.text and "connection refused" in caplog.text
+
+
+async def test_a_gated_probe_reads_a_source_the_engine_does_not_attach_through_its_own_driver(
+    wiring, bound_org, monkeypatch
+):
+    """REQ-855, REQ-982: the engine has no relation for a source it cannot attach, so the probe a
+    gated read and its build ask is put to the source, as the one its node's timer fires is."""
+    from provisa.federation.replica_probe import source_token
+
+    ran: list[tuple[str, str]] = []
+
+    async def through_driver(_pools, source_id, statement):
+        ran.append((source_id, statement))
+        return SimpleNamespace(rows=[(7,)])
+
+    monkeypatch.setattr("provisa.federation.strategy.engine_attaches_source", lambda _e, _s: False)
+    monkeypatch.setattr(
+        "provisa.events.source_loader.direct_statement",
+        lambda _pools, _source_id, tree: tree.sql(dialect="postgres"),
+    )
+    source = _source()
+    source.type, source.change_signal, source.freshness_gate = "postgresql", "probe", True
+    state = _state(_Backend(), sources=[source])
+    state.source_pools = SimpleNamespace(has=lambda _id: True)
+    state.federation_engine.execute_native = through_driver
+    assert await source_token(state, source, state.config.tables[0], [source]) == "7"
+    assert ran == [("s1", 'SELECT COUNT(*) FROM "public"."events"')]
+
+
 async def test_a_build_of_a_table_the_model_no_longer_has_is_refused_by_name(wiring):
     backend = _Backend()
     with pytest.raises(replica_builds.ReplicaTableGone, match="public.events of source s1"):

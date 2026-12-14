@@ -154,20 +154,53 @@ describe("a hop", () => {
   });
 });
 
-it("lists a collapsed edge's own edges with their attributes, a page at a time", async () => {
-  fetchMock.mockResolvedValue(
-    reply({ rows: Array.from({ length: EDGE_PAGE + 1 }, () => ({ score: 1 })) }),
+it("lists a collapsed edge's own edges with what each comes from, a page at a time", async () => {
+  const edge = { ...worksAt, properties: ["score", "sourceRef", "sourceRow"] };
+  fetchMock.mockResolvedValueOnce(
+    reply({
+      rows: Array.from({ length: EDGE_PAGE + 1 }, (_, i) => ({
+        score: 1,
+        sourceRef: "jobs#held",
+        sourceRow: `r${i}`,
+      })),
+    }),
   );
-  const page = await fetchEdges(GRAPH, worksAt, "k1", "c1", 20);
+  fetchMock.mockResolvedValueOnce(
+    reply({
+      edges: Array.from({ length: EDGE_PAGE }, (_, i) =>
+        i === 0
+          ? {
+              relationship_id: "held",
+              relationship: "HELD",
+              attributes: [{ "jobs.salary": 120 }],
+            }
+          : { relationship_id: null, relationship: null, attributes: [] },
+      ),
+    }),
+  );
+  const page = await fetchEdges(GRAPH, edge, "k1", "c1", 20);
   expect(page.more).toBe(true);
   expect(page.edges).toHaveLength(EDGE_PAGE);
-  expect(asked()).toEqual({
+  expect(page.edges[0]).toEqual({
+    values: { score: 1, sourceRef: "jobs#held", sourceRow: "r0" },
+    relationship: { id: "held", alias: "HELD" },
+    attributes: [{ "jobs.salary": 120 }],
+  });
+  expect(page.edges[1].relationship).toBeNull();
+  const [[, read], [url, described]] = fetchMock.mock.calls as [string, RequestInit][];
+  expect(JSON.parse(read.body as string)).toEqual({
     query:
       "MATCH (a:Entities:Customer)-[r:WORKS_AT]->(b:Entities:Company) " +
       "WHERE a.hubKey = $fromKey AND b.hubKey = $toKey " +
-      "RETURN r.score AS score ORDER BY score SKIP 20 LIMIT 21",
+      "RETURN r.score AS score, r.sourceRef AS sourceRef, r.sourceRow AS sourceRow " +
+      "ORDER BY score, sourceRef, sourceRow SKIP 20 LIMIT 21",
     params: { fromKey: "k1", toKey: "c1" },
   });
+  // Only the edges shown are asked about.
+  expect(url).toBe("/admin/entity-graph/edges");
+  const asking = JSON.parse(described.body as string) as { edges: unknown[] };
+  expect(asking.edges).toHaveLength(EDGE_PAGE);
+  expect(asking.edges[0]).toEqual({ source_ref: "jobs#held", source_row: "r0" });
 });
 
 it("reads one row's properties, null where the reader may read no such row", async () => {

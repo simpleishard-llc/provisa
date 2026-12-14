@@ -25,7 +25,6 @@ cases, REQ-2167).
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import httpx
@@ -42,6 +41,7 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from tests.role_state import with_surfaces
+from tests.helpers import stand_in_plan
 
 MEDIA = "application/vnd.api+json"
 _ROLE = {"X-Provisa-Role": "org_admin"}
@@ -202,7 +202,7 @@ def client(monkeypatch):
     async def _fake_govern(
         sql, role_id, exec_params=None, state=None, deliver=None, buffered=False, **_
     ):
-        return SimpleNamespace()
+        return stand_in_plan()
 
     async def _fake_execute(plan, state):
         result = MagicMock()

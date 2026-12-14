@@ -268,6 +268,7 @@ def test_callable_field_applies_naming_convention(convention, expected):
             webhooks=[_webhook()],
             domain_prefix=True,
             root_domain_ids=None,  # the role's whole schema, no domain asked for
+            exact_decimals=False,
         )
         _query, mutation = _build_action_fields(si, {}, [], domain_alias_map={"pet-store": "ps"})
         assert expected in mutation

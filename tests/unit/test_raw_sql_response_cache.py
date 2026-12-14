@@ -39,6 +39,7 @@ from provisa.cache.raw_sql import (
     entry_as_arrow,
     entry_as_result,
 )
+from provisa.executor.drivers.arrow_result import arrow_table_rows
 from provisa.executor.result import ArrowStreamResult, QueryResult, StreamingQueryResult
 from provisa.pgwire._pipeline import (
     _Plan,
@@ -287,7 +288,7 @@ async def test_policy_uses_the_shortest_ttl_and_indexes_every_table(bound, monke
     captured: dict = {}
     store = FakeCacheStore()
 
-    async def _set(key, data, ttl, tenant_id=None, table_ids=None):
+    async def _set(key, data, ttl, tenant_id=None, table_ids=None, replicas=()):
         captured.update(ttl=ttl, tenant_id=tenant_id, table_ids=table_ids)
 
     monkeypatch.setattr(store, "set", _set)
@@ -372,10 +373,7 @@ async def test_pgwire_rows_called_with_arrow_stream_keeps_the_batches(bound):
     assert tee is not None
     schema, batches = _arrow_batches()
 
-    def _to_rows(batch: pa.RecordBatch) -> list[tuple]:
-        return [tuple(row.values()) for row in batch.to_pylist()]
-
-    arrow_stream = ArrowStreamResult(schema, iter(batches), _TYPES, to_rows=_to_rows)
+    arrow_stream = ArrowStreamResult(schema, iter(batches), _TYPES, to_rows=arrow_table_rows)
     teed = tee.rows(arrow_stream)
     assert isinstance(teed, ArrowStreamResult), "the teed stream must stay Arrow for the encoder"
     served = list(teed.arrow_batches())

@@ -1,0 +1,3846 @@
+{
+ "part": "paths",
+ "rows": [
+  {
+   "setup": "lean",
+   "form": "child_filter_1",
+   "values_in": "variables",
+   "clients": 16,
+   "mean_ms": 17.608680851063827,
+   "p50_ms": 16.193511,
+   "cpu_ms_per_request": {
+    "product": 0.3027296404989015,
+    "postgresql": 4.391859501100511
+   },
+   "served": {
+    "rust": 3183,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 498,
+    "mean_ms": 2.0148195441750096,
+    "p50_ms": 2.5155129997074255,
+    "p95_ms": 2.9475440005626297,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 176.83333333333334,
+    "prepared_p50_ms": 2.529841999603377,
+    "prepared_mean_ms": 2.02876372360499,
+    "plans": [
+     "Nested Loop Left Join  (cost=313.93..320.27 rows=1 width=52) (actual time=155.504..155.510 rows=1 loops=1)\n  Buffers: shared hit=25283\n  ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.038..0.041 rows=1 loops=1)\n        Filter: (location_id = 234)\n        Rows Removed by Filter: 264\n        Buffers: shared hit=3\n  ->  Aggregate  (cost=313.93..313.94 rows=1 width=32) (actual time=155.461..155.462 rows=1 loops=1)\n        Buffers: shared hit=25280\n        ->  Subquery Scan on _r  (cost=0.43..313.93 rows=1 width=44) (actual time=155.444..155.445 rows=1 loops=1)\n              Buffers: shared hit=25280\n              ->  Limit  (cost=0.43..313.92 rows=1 width=116) (actual time=155.414..155.415 rows=1 loops=1)\n                    Buffers: shared hit=25280\n                    ->  Index Scan using taxi_trips_pkey on taxi_trips t1  (cost=0.43..148594.19 rows=474 width=116) (actual time=155.413..155.413 rows=1 loops=1)\n                          Filter: ((pickup_datetime >= '2024-01-16 00:00:00'::timestamp without time zone) AND (pickup_datetime < '2024-01-17 00:00:00'::timestamp without time zone) AND (pickup_zone_id = t0.location_id))\n                          Rows Removed by Filter: 1302458\n                          Buffers: shared hit=25280\nPlanning:\n  Buffers: shared hit=188\nPlanning Time: 0.561 ms\nExecution Time: 155.617 ms"
+    ]
+   },
+   "samples": 800,
+   "steps": [
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.0889984233655892,
+     "cpu_ms": 0.0889984233655892,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.0889984233655892
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.05486974734042589,
+     "cpu_ms": 0.05486974734042589
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.04578785812545885,
+     "cpu_ms": 0.04578785812545885
+    },
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.03747302036445862,
+     "cpu_ms": 0.03747302036445862,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.01873651018222931,
+     "cpu_ms": 0.01873651018222931,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.01873651018222931
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.01816377842993409,
+     "cpu_ms": 0.01816377842993409
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.014052382636671981,
+     "cpu_ms": 0.014052382636671981,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.014052382636671981
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.009368255091114655,
+     "cpu_ms": 0.009368255091114655,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.009368255091114655
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.005297768708730777,
+     "cpu_ms": 0.005297768708730777
+    },
+    {
+     "step": "read and write the control plane",
+     "language": "Python",
+     "ms": 0.004684127545557327,
+     "cpu_ms": 0.004684127545557327,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "background work, not on a request's path: reads of the model's version and settings"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.003784120506236269,
+     "cpu_ms": 0.003784120506236269
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.0011352361518708806,
+     "cpu_ms": 0.0011352361518708806
+    },
+    {
+     "step": "take the GIL and release Python objects on the compiled path's thread",
+     "language": "C",
+     "ms": 0.0003784120506236269,
+     "cpu_ms": 0.0003784120506236269
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.0,
+     "cpu_ms": 0.0
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 2.0148195441750096,
+     "cpu_ms": 4.391859501100511
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 15.291131666389916,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "child_filter_100",
+   "values_in": "variables",
+   "clients": 16,
+   "mean_ms": 38.30917158818835,
+   "p50_ms": 38.358684,
+   "cpu_ms_per_request": {
+    "product": 0.4364724660812635,
+    "postgresql": 9.573690343176379
+   },
+   "served": {
+    "rust": 1470,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 186,
+    "mean_ms": 5.383001591380107,
+    "p50_ms": 5.415343000095163,
+    "p95_ms": 8.914187000300444,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 15674.166666666666,
+    "prepared_p50_ms": 5.410444999142783,
+    "prepared_mean_ms": 5.413856802069479,
+    "plans": [
+     "Nested Loop Left Join  (cost=3810.49..3816.82 rows=1 width=52) (actual time=6.120..6.137 rows=1 loops=1)\n  Buffers: shared hit=2031\n  ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.017..0.032 rows=1 loops=1)\n        Filter: (location_id = 114)\n        Rows Removed by Filter: 264\n        Buffers: shared hit=3\n  ->  Aggregate  (cost=3810.49..3810.50 rows=1 width=32) (actual time=6.100..6.102 rows=1 loops=1)\n        Buffers: shared hit=2028\n        ->  Subquery Scan on _r  (cost=3808.98..3810.23 rows=100 width=44) (actual time=5.906..5.946 rows=100 loops=1)\n              Buffers: shared hit=2028\n              ->  Limit  (cost=3808.98..3809.23 rows=100 width=116) (actual time=5.880..5.891 rows=100 loops=1)\n                    Buffers: shared hit=2028\n                    ->  Sort  (cost=3808.98..3811.60 rows=1048 width=116) (actual time=5.878..5.883 rows=100 loops=1)\n                          Sort Key: t1.trip_id\n                          Sort Method: top-N heapsort  Memory: 32kB\n                          Buffers: shared hit=2028\n                          ->  Bitmap Heap Scan on taxi_trips t1  (cost=37.79..3768.93 rows=1048 width=116) (actual time=0.841..5.079 rows=4785 loops=1)\n                                Recheck Cond: ((pickup_zone_id = t0.location_id) AND (pickup_datetime >= '2024-01-27 00:00:00'::timestamp without time zone) AND (pickup_datetime < '2024-01-29 00:00:00'::timestamp without time zone))\n                                Heap Blocks: exact=1999\n                                Buffers: shared hit=2025\n                                ->  Bitmap Index Scan on bench_zone_time  (cost=0.00..37.53 rows=1048 width=0) (actual time=0.605..0.605 rows=4785 loops=1)\n                                      Index Cond: ((pickup_zone_id = t0.location_id) AND (pickup_datetime >= '2024-01-27 00:00:00'::timestamp without time zone) AND (pickup_datetime < '2024-01-29 00:00:00'::timestamp without time zone))\n                                      Buffers: shared hit=26\nPlanning:\n  Buffers: shared hit=188\nPlanning Time: 0.602 ms\nExecution Time: 6.266 ms"
+    ]
+   },
+   "samples": 542,
+   "steps": [
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.11533530359580575,
+     "cpu_ms": 0.11533530359580575,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.11533530359580575
+    },
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.08871946430446595,
+     "cpu_ms": 0.08871946430446595,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.06361868048047936,
+     "cpu_ms": 0.06361868048047936
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.05637098270422222,
+     "cpu_ms": 0.05637098270422222
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.03784908838712064,
+     "cpu_ms": 0.03784908838712064
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.026615839291339788,
+     "cpu_ms": 0.026615839291339788,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.026615839291339788
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.022179866076116488,
+     "cpu_ms": 0.022179866076116488,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.022179866076116488
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.005637098270422222,
+     "cpu_ms": 0.005637098270422222
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.005637098270422222,
+     "cpu_ms": 0.005637098270422222
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.0044359732152232986,
+     "cpu_ms": 0.0044359732152232986,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.0044359732152232986
+    },
+    {
+     "step": "read and write the control plane",
+     "language": "Python",
+     "ms": 0.0044359732152232986,
+     "cpu_ms": 0.0044359732152232986,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "background work, not on a request's path: reads of the model's version and settings"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.004026498764587301,
+     "cpu_ms": 0.004026498764587301
+    },
+    {
+     "step": "take the GIL and release Python objects on the compiled path's thread",
+     "language": "C",
+     "ms": 0.0016105995058349207,
+     "cpu_ms": 0.0016105995058349207
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.0,
+     "cpu_ms": 0.0
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 5.383001591380107,
+     "cpu_ms": 9.573690343176379
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 32.48969753072698,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "child_filter_100",
+   "values_in": "variables",
+   "clients": 64,
+   "mean_ms": 153.2367374301676,
+   "p50_ms": 149.780266,
+   "cpu_ms_per_request": {
+    "product": 0.44453870710286114,
+    "postgresql": 9.57914604948124
+   },
+   "served": {
+    "rust": 1520,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 186,
+    "mean_ms": 5.383001591380107,
+    "p50_ms": 5.415343000095163,
+    "p95_ms": 8.914187000300444,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 15674.166666666666,
+    "prepared_p50_ms": 5.410444999142783,
+    "prepared_mean_ms": 5.413856802069479,
+    "plans": [
+     "Nested Loop Left Join  (cost=3810.49..3816.82 rows=1 width=52) (actual time=6.120..6.137 rows=1 loops=1)\n  Buffers: shared hit=2031\n  ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.017..0.032 rows=1 loops=1)\n        Filter: (location_id = 114)\n        Rows Removed by Filter: 264\n        Buffers: shared hit=3\n  ->  Aggregate  (cost=3810.49..3810.50 rows=1 width=32) (actual time=6.100..6.102 rows=1 loops=1)\n        Buffers: shared hit=2028\n        ->  Subquery Scan on _r  (cost=3808.98..3810.23 rows=100 width=44) (actual time=5.906..5.946 rows=100 loops=1)\n              Buffers: shared hit=2028\n              ->  Limit  (cost=3808.98..3809.23 rows=100 width=116) (actual time=5.880..5.891 rows=100 loops=1)\n                    Buffers: shared hit=2028\n                    ->  Sort  (cost=3808.98..3811.60 rows=1048 width=116) (actual time=5.878..5.883 rows=100 loops=1)\n                          Sort Key: t1.trip_id\n                          Sort Method: top-N heapsort  Memory: 32kB\n                          Buffers: shared hit=2028\n                          ->  Bitmap Heap Scan on taxi_trips t1  (cost=37.79..3768.93 rows=1048 width=116) (actual time=0.841..5.079 rows=4785 loops=1)\n                                Recheck Cond: ((pickup_zone_id = t0.location_id) AND (pickup_datetime >= '2024-01-27 00:00:00'::timestamp without time zone) AND (pickup_datetime < '2024-01-29 00:00:00'::timestamp without time zone))\n                                Heap Blocks: exact=1999\n                                Buffers: shared hit=2025\n                                ->  Bitmap Index Scan on bench_zone_time  (cost=0.00..37.53 rows=1048 width=0) (actual time=0.605..0.605 rows=4785 loops=1)\n                                      Index Cond: ((pickup_zone_id = t0.location_id) AND (pickup_datetime >= '2024-01-27 00:00:00'::timestamp without time zone) AND (pickup_datetime < '2024-01-29 00:00:00'::timestamp without time zone))\n                                      Buffers: shared hit=26\nPlanning:\n  Buffers: shared hit=188\nPlanning Time: 0.602 ms\nExecution Time: 6.266 ms"
+    ]
+   },
+   "samples": 552,
+   "steps": [
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.10336083736209309,
+     "cpu_ms": 0.10336083736209309,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.10336083736209309
+    },
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.08704070514702576,
+     "cpu_ms": 0.08704070514702576,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.07328446077239197,
+     "cpu_ms": 0.07328446077239197
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.056372662132609205,
+     "cpu_ms": 0.056372662132609205
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.04352035257351288,
+     "cpu_ms": 0.04352035257351288,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.04352035257351288
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.03301827353481396,
+     "cpu_ms": 0.03301827353481396
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.027200220358445548,
+     "cpu_ms": 0.027200220358445548,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.027200220358445548
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.010469208681770282,
+     "cpu_ms": 0.010469208681770282
+    },
+    {
+     "step": "carry the HTTP request through the Python web server",
+     "language": "Python",
+     "ms": 0.00544004407168911,
+     "cpu_ms": 0.00544004407168911,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled listener (rust/ops/http_graphql) replaces it for every request it serves"
+     },
+     "saves_ms": 0.00544004407168911
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.00322129497900624,
+     "cpu_ms": 0.00322129497900624
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.00161064748950312,
+     "cpu_ms": 0.00161064748950312
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.0,
+     "cpu_ms": 0.0
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 5.383001591380107,
+     "cpu_ms": 9.57914604948124
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 147.40919713168464,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "child_filter_1000",
+   "values_in": "variables",
+   "clients": 1,
+   "mean_ms": 21.739840579710144,
+   "p50_ms": 21.464276,
+   "cpu_ms_per_request": {
+    "product": 1.5623478260868464,
+    "postgresql": 21.372050724637674
+   },
+   "served": {
+    "rust": 162,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "alone": {
+    "n": 48,
+    "mean_ms": 22.940058770814176,
+    "p50_ms": 24.25508499982243,
+    "p95_ms": 33.55456799999956,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 156503.5,
+    "prepared_p50_ms": 25.46479200009344,
+    "prepared_mean_ms": 22.839188416696743,
+    "plans": [
+     "Nested Loop Left Join  (cost=11827.05..11833.38 rows=1 width=52) (actual time=13.428..13.448 rows=1 loops=1)\n  Buffers: shared hit=4048\n  ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.020..0.036 rows=1 loops=1)\n        Filter: (location_id = 144)\n        Rows Removed by Filter: 264\n        Buffers: shared hit=3\n  ->  Aggregate  (cost=11827.05..11827.06 rows=1 width=32) (actual time=13.405..13.407 rows=1 loops=1)\n        Buffers: shared hit=4045\n        ->  Subquery Scan on _r  (cost=11812.04..11824.54 rows=1000 width=44) (actual time=11.464..11.837 rows=1000 loops=1)\n              Buffers: shared hit=4045\n              ->  Limit  (cost=11812.04..11814.54 rows=1000 width=116) (actual time=11.436..11.534 rows=1000 loops=1)\n                    Buffers: shared hit=4045\n                    ->  Sort  (cost=11812.04..11821.27 rows=3691 width=116) (actual time=11.435..11.475 rows=1000 loops=1)\n                          Sort Key: t1.trip_id\n                          Sort Method: top-N heapsort  Memory: 119kB\n                          Buffers: shared hit=4045\n                          ->  Bitmap Heap Scan on taxi_trips t1  (cost=123.49..11609.67 rows=3691 width=116) (actual time=1.499..10.076 rows=5924 loops=1)\n                                Recheck Cond: ((pickup_zone_id = t0.location_id) AND (pickup_datetime >= '2024-01-17 00:00:00'::timestamp without time zone) AND (pickup_datetime < '2024-01-24 00:00:00'::timestamp without time zone))\n                                Heap Blocks: exact=4010\n                                Buffers: shared hit=4042\n                                ->  Bitmap Index Scan on bench_zone_time  (cost=0.00..122.57 rows=3691 width=0) (actual time=0.978..0.978 rows=5924 loops=1)\n                                      Index Cond: ((pickup_zone_id = t0.location_id) AND (pickup_datetime >= '2024-01-17 00:00:00'::timestamp without time zone) AND (pickup_datetime < '2024-01-24 00:00:00'::timestamp without time zone))\n                                      Buffers: shared hit=32\nPlanning:\n  Buffers: shared hit=188\nPlanning Time: 0.619 ms\nExecution Time: 13.589 ms"
+    ]
+   },
+   "samples": 205,
+   "steps": [
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.3667706786850219,
+     "cpu_ms": 0.3667706786850219,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.3334278897136563,
+     "cpu_ms": 0.3334278897136563,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.3334278897136563
+    },
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.23339952279955942,
+     "cpu_ms": 0.23339952279955942,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.23339952279955942
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.17528780487803644,
+     "cpu_ms": 0.17528780487803644
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.14480296924707356,
+     "cpu_ms": 0.14480296924707356
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.12956055143159215,
+     "cpu_ms": 0.12956055143159215
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.06668557794273125,
+     "cpu_ms": 0.06668557794273125,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.06668557794273125
+    },
+    {
+     "step": "read and write the control plane",
+     "language": "Python",
+     "ms": 0.033342788971365625,
+     "cpu_ms": 0.033342788971365625,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "background work, not on a request's path: reads of the model's version and settings"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.033342788971365625,
+     "cpu_ms": 0.033342788971365625,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.033342788971365625
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.022863626723222143,
+     "cpu_ms": 0.022863626723222143
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.015242417815481428,
+     "cpu_ms": 0.015242417815481428
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.007621208907740714,
+     "cpu_ms": 0.007621208907740714
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.10087035411743273,
+     "cpu_ms": 0.09397562344315756
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 22.839188416696743,
+     "cpu_ms": 21.278075101194517
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 0.0,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "child_filter_1000",
+   "values_in": "variables",
+   "clients": 16,
+   "mean_ms": 143.7177005988024,
+   "p50_ms": 137.124693,
+   "cpu_ms_per_request": {
+    "product": 1.2399760479050468,
+    "postgresql": 35.92311077844314
+   },
+   "served": {
+    "rust": 395,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 48,
+    "mean_ms": 22.940058770814176,
+    "p50_ms": 24.25508499982243,
+    "p95_ms": 33.55456799999956,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 156503.5,
+    "prepared_p50_ms": 25.46479200009344,
+    "prepared_mean_ms": 22.839188416696743,
+    "plans": [
+     "Nested Loop Left Join  (cost=11827.05..11833.38 rows=1 width=52) (actual time=13.428..13.448 rows=1 loops=1)\n  Buffers: shared hit=4048\n  ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.020..0.036 rows=1 loops=1)\n        Filter: (location_id = 144)\n        Rows Removed by Filter: 264\n        Buffers: shared hit=3\n  ->  Aggregate  (cost=11827.05..11827.06 rows=1 width=32) (actual time=13.405..13.407 rows=1 loops=1)\n        Buffers: shared hit=4045\n        ->  Subquery Scan on _r  (cost=11812.04..11824.54 rows=1000 width=44) (actual time=11.464..11.837 rows=1000 loops=1)\n              Buffers: shared hit=4045\n              ->  Limit  (cost=11812.04..11814.54 rows=1000 width=116) (actual time=11.436..11.534 rows=1000 loops=1)\n                    Buffers: shared hit=4045\n                    ->  Sort  (cost=11812.04..11821.27 rows=3691 width=116) (actual time=11.435..11.475 rows=1000 loops=1)\n                          Sort Key: t1.trip_id\n                          Sort Method: top-N heapsort  Memory: 119kB\n                          Buffers: shared hit=4045\n                          ->  Bitmap Heap Scan on taxi_trips t1  (cost=123.49..11609.67 rows=3691 width=116) (actual time=1.499..10.076 rows=5924 loops=1)\n                                Recheck Cond: ((pickup_zone_id = t0.location_id) AND (pickup_datetime >= '2024-01-17 00:00:00'::timestamp without time zone) AND (pickup_datetime < '2024-01-24 00:00:00'::timestamp without time zone))\n                                Heap Blocks: exact=4010\n                                Buffers: shared hit=4042\n                                ->  Bitmap Index Scan on bench_zone_time  (cost=0.00..122.57 rows=3691 width=0) (actual time=0.978..0.978 rows=5924 loops=1)\n                                      Index Cond: ((pickup_zone_id = t0.location_id) AND (pickup_datetime >= '2024-01-17 00:00:00'::timestamp without time zone) AND (pickup_datetime < '2024-01-24 00:00:00'::timestamp without time zone))\n                                      Buffers: shared hit=32\nPlanning:\n  Buffers: shared hit=188\nPlanning Time: 0.619 ms\nExecution Time: 13.589 ms"
+    ]
+   },
+   "samples": 403,
+   "steps": [
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.29435328846050324,
+     "cpu_ms": 0.29435328846050324,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.29435328846050324
+    },
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.25230281868043136,
+     "cpu_ms": 0.25230281868043136,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.21845731861354423,
+     "cpu_ms": 0.21845731861354423
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.13845886390999282,
+     "cpu_ms": 0.13845886390999282
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.12615140934021568,
+     "cpu_ms": 0.12615140934021568,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.12615140934021568
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.08615218198843998,
+     "cpu_ms": 0.08615218198843998
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.06307570467010784,
+     "cpu_ms": 0.06307570467010784,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.06307570467010784
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.021025234890035948,
+     "cpu_ms": 0.021025234890035948,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.021025234890035948
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.01846118185466571,
+     "cpu_ms": 0.01846118185466571
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.015384318212221425,
+     "cpu_ms": 0.015384318212221425
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.00615372728488857,
+     "cpu_ms": 0.00615372728488857
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.10087035411743273,
+     "cpu_ms": 0.15795848395259876
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 22.839188416696743,
+     "cpu_ms": 35.76515229449054
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 119.53766578008317,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "child_filter_1000",
+   "values_in": "variables",
+   "clients": 64,
+   "mean_ms": 580.077244712991,
+   "p50_ms": 511.498526,
+   "cpu_ms_per_request": {
+    "product": 1.2327703927489329,
+    "postgresql": 36.262356495468254
+   },
+   "served": {
+    "rust": 439,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 48,
+    "mean_ms": 22.940058770814176,
+    "p50_ms": 24.25508499982243,
+    "p95_ms": 33.55456799999956,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 156503.5,
+    "prepared_p50_ms": 25.46479200009344,
+    "prepared_mean_ms": 22.839188416696743,
+    "plans": [
+     "Nested Loop Left Join  (cost=11827.05..11833.38 rows=1 width=52) (actual time=13.428..13.448 rows=1 loops=1)\n  Buffers: shared hit=4048\n  ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.020..0.036 rows=1 loops=1)\n        Filter: (location_id = 144)\n        Rows Removed by Filter: 264\n        Buffers: shared hit=3\n  ->  Aggregate  (cost=11827.05..11827.06 rows=1 width=32) (actual time=13.405..13.407 rows=1 loops=1)\n        Buffers: shared hit=4045\n        ->  Subquery Scan on _r  (cost=11812.04..11824.54 rows=1000 width=44) (actual time=11.464..11.837 rows=1000 loops=1)\n              Buffers: shared hit=4045\n              ->  Limit  (cost=11812.04..11814.54 rows=1000 width=116) (actual time=11.436..11.534 rows=1000 loops=1)\n                    Buffers: shared hit=4045\n                    ->  Sort  (cost=11812.04..11821.27 rows=3691 width=116) (actual time=11.435..11.475 rows=1000 loops=1)\n                          Sort Key: t1.trip_id\n                          Sort Method: top-N heapsort  Memory: 119kB\n                          Buffers: shared hit=4045\n                          ->  Bitmap Heap Scan on taxi_trips t1  (cost=123.49..11609.67 rows=3691 width=116) (actual time=1.499..10.076 rows=5924 loops=1)\n                                Recheck Cond: ((pickup_zone_id = t0.location_id) AND (pickup_datetime >= '2024-01-17 00:00:00'::timestamp without time zone) AND (pickup_datetime < '2024-01-24 00:00:00'::timestamp without time zone))\n                                Heap Blocks: exact=4010\n                                Buffers: shared hit=4042\n                                ->  Bitmap Index Scan on bench_zone_time  (cost=0.00..122.57 rows=3691 width=0) (actual time=0.978..0.978 rows=5924 loops=1)\n                                      Index Cond: ((pickup_zone_id = t0.location_id) AND (pickup_datetime >= '2024-01-17 00:00:00'::timestamp without time zone) AND (pickup_datetime < '2024-01-24 00:00:00'::timestamp without time zone))\n                                      Buffers: shared hit=32\nPlanning:\n  Buffers: shared hit=188\nPlanning Time: 0.619 ms\nExecution Time: 13.589 ms"
+    ]
+   },
+   "samples": 390,
+   "steps": [
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.36350921837468536,
+     "cpu_ms": 0.36350921837468536,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.22126648074980845,
+     "cpu_ms": 0.22126648074980845
+    },
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.1710631615880872,
+     "cpu_ms": 0.1710631615880872,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.1710631615880872
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.14224273762487688,
+     "cpu_ms": 0.14224273762487688
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.1043113409249097,
+     "cpu_ms": 0.1043113409249097
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.0855315807940436,
+     "cpu_ms": 0.0855315807940436,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.0855315807940436
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.0641486855955327,
+     "cpu_ms": 0.0641486855955327,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.0641486855955327
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.0427657903970218,
+     "cpu_ms": 0.0427657903970218,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.0427657903970218
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.015804748624986317,
+     "cpu_ms": 0.015804748624986317
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.012643798899989055,
+     "cpu_ms": 0.012643798899989055
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.009482849174991792,
+     "cpu_ms": 0.009482849174991792
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.10087035411743273,
+     "cpu_ms": 0.15945019048879486
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 22.839188416696743,
+     "cpu_ms": 36.10290630497946
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 555.904415549428,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "mix",
+   "values_in": "text",
+   "clients": 1,
+   "mean_ms": 6.110209775967413,
+   "p50_ms": 0.583163,
+   "cpu_ms_per_request": {
+    "product": 1.5615132382896826,
+    "postgresql": 4.953010183299445
+   },
+   "served": {
+    "rust": 541,
+    "python_kept": 2,
+    "compiled": 34,
+    "keep_compiles": 0,
+    "compiled_for": {
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 170}}) { locationId zone taxiTrips( where: {pickupDatetime: {gte: \"2024-01-28T00:00:00\", lt: \"2024-01-29T00:00:00\"}} order_by: {tripId: asc} limit: 1 ) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 236}}) { locationId zone taxiTrips( where: {pickupDatetime: {gte: \"2024-01-10T00:00:00\", lt: \"2024-01-11T00:00:00\"}} order_by: {tripId: asc} limit: 1 ) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 227}}) { locationId zone } pb__taxiTripsAggregate(where: {pickupZoneId: {eq: 227}}) { aggregate { count sum { totalAmount } } } }": 1,
+     "a document not seen before: { pb__taxiTrips(where: {tripId: {gte: 756547}}, order_by: {tripId: asc}, limit: 1) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount pickupZone { locationId zone } } }": 1,
+     "a document not seen before: { pb__taxiZones( where: {locationId: {gt: 203}} order_by: {locationId: asc} limit: 20 ) { locationId zone taxiTrips(order_by: [{pickupDatetime: asc}, {tripId: asc}], limit: 8) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1,
+     "a document not seen before: { pb__taxiZones( where: {locationId: {gt: 69}} order_by: {locationId: asc} limit: 20 ) { locationId zone taxiTrips(order_by: [{pickupDatetime: asc}, {tripId: asc}], limit: 8) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1,
+     "a document not seen before: { pb__taxiTrips(where: {tripId: {gte: 27499}}, order_by: {tripId: asc}, limit: 1) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount pickupZone { locationId zone } } }": 1,
+     "a document not seen before: { pb__taxiZones( where: {taxiTrips: {tripId: {gte: 518836, lt: 518837}}} order_by: {locationId: asc} ) { locationId zone } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 132}}) { locationId zone taxiTrips(order_by: {tripId: asc}, limit: 600) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } dropoffTrips(order_by: {tripId: asc}, limit: 600) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 70}}) { locationId zone taxiTrips(order_by: {tripId: asc}, limit: 80) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount dropoffZone { locationId zone } } } }": 1,
+     "a document not seen before: { pb__taxiTrips( where: {tripId: {gte: 2342455}} order_by: {tripId: asc} limit: 1 ) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount pickupZone { locationId zone } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 161}}) { locationId zone taxiTrips(order_by: {tripId: asc}, limit: 80) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount dropoffZone { locationId zone } } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 255}}) { locationId zone taxiTrips { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 262}}) { locationId zone taxiTrips(order_by: {tripId: asc}, limit: 1) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } dropoffTrips(order_by: {tripId: asc}, limit: 1) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1,
+     "a document not seen before: { pb__taxiTrips( where: {tripId: {gte: 1344701}} order_by: {tripId: asc} limit: 1 ) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount pickupZone { locationId zone } } }": 1,
+     "a document not seen before: { pb__taxiZones( where: {locationId: {gt: 215}} order_by: {locationId: asc} limit: 20 ) { locationId zone taxiTrips(order_by: [{pickupDatetime: asc}, {tripId: asc}], limit: 10) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 231}}) { locationId zone taxiTrips(order_by: {tripId: asc}, limit: 1200) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount dropoffZone { locationId zone } } } }": 1,
+     "a document not seen before: { pb__taxiZones( where: {taxiTrips: {tripId: {gte: 2746740, lt: 2746741}}} order_by: {locationId: asc} ) { locationId zone } }": 1,
+     "a document not seen before: { pb__taxiZones( where: {taxiTrips: {tripId: {gte: 2070861, lt: 2070862}}} order_by: {locationId: asc} ) { locationId zone } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 161}}) { locationId zone taxiTrips(order_by: {tripId: asc}, limit: 12000) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1
+    },
+    "not_kept": {
+     "a GraphQL read is not kept: a debug-trace window is open, or they were not read lately": 1
+    }
+   },
+   "limited_by": [],
+   "alone": {
+    "n": 200,
+    "mean_ms": 5.257107094985258,
+    "p50_ms": 0.35270300031697843,
+    "p95_ms": 17.501887999969767,
+    "statements": 2,
+    "named": true,
+    "row_bytes": 60679.8,
+    "prepared_p50_ms": 0.33950900069612544,
+    "prepared_mean_ms": 6.932994724979835,
+    "plans": [
+     "Limit  (cost=0.43..6.81 rows=1 width=70) (actual time=0.079..0.080 rows=1 loops=1)\n  Buffers: shared hit=7\n  ->  Nested Loop Left Join  (cost=0.43..6.81 rows=1 width=70) (actual time=0.078..0.078 rows=1 loops=1)\n        Buffers: shared hit=7\n        ->  Limit  (cost=0.43..0.48 rows=1 width=38) (actual time=0.026..0.027 rows=1 loops=1)\n              Buffers: shared hit=4\n              ->  Index Scan using taxi_trips_pkey on taxi_trips t0  (cost=0.43..132590.74 rows=2938132 width=38) (actual time=0.026..0.026 rows=1 loops=1)\n                    Index Cond: (trip_id >= 27499)\n                    Buffers: shared hit=4\n        ->  Subquery Scan on _r  (cost=0.00..6.32 rows=1 width=44) (actual time=0.045..0.045 rows=1 loops=1)\n              Buffers: shared hit=3\n              ->  Limit  (cost=0.00..6.31 rows=1 width=20) (actual time=0.026..0.026 rows=1 loops=1)\n                    Buffers: shared hit=3\n                    ->  Seq Scan on taxi_zones t1  (cost=0.00..6.31 rows=1 width=20) (actual time=0.026..0.026 rows=1 loops=1)\n                          Filter: (location_id = t0.pickup_zone_id)\n                          Rows Removed by Filter: 235\n                          Buffers: shared hit=3\nPlanning:\n  Buffers: shared hit=160\nPlanning Time: 0.584 ms\nExecution Time: 0.136 ms"
+    ]
+   },
+   "samples": 731,
+   "steps": [
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.33086327012856326,
+     "cpu_ms": 0.33086327012856326,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.17516290771512172,
+     "cpu_ms": 0.17516290771512172,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.17516290771512172
+    },
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.17516290771512172,
+     "cpu_ms": 0.17516290771512172,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.17516290771512172
+    },
+    {
+     "step": "parse, validate and print the GraphQL document",
+     "language": "Python",
+     "ms": 0.17516290771512172,
+     "cpu_ms": 0.17516290771512172,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "a Rust GraphQL parser reads the document in microseconds; graphql-core cannot be compiled with mypyc as it stands. A kept plan avoids it already"
+     },
+     "saves_ms": 0.17516290771512172
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.15570036241344154,
+     "cpu_ms": 0.15570036241344154,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.15570036241344154
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.14312091240137995,
+     "cpu_ms": 0.14312091240137995
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.09612598594122533,
+     "cpu_ms": 0.09612598594122533
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.07785018120672077,
+     "cpu_ms": 0.07785018120672077,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.07785018120672077
+    },
+    {
+     "step": "carry the HTTP request through the Python web server",
+     "language": "Python",
+     "ms": 0.07785018120672077,
+     "cpu_ms": 0.07785018120672077,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled listener (rust/ops/http_graphql) replaces it for every request it serves"
+     },
+     "saves_ms": 0.07785018120672077
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.059811724585651316,
+     "cpu_ms": 0.059811724585651316
+    },
+    {
+     "step": "rewrite and print SQL (sqlglot)",
+     "language": "Python",
+     "ms": 0.019462545301680192,
+     "cpu_ms": 0.019462545301680192,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "sqlglot ships compiled modules (sqlglotc); what is left here is the part that is not"
+     },
+     "saves_ms": 0.019462545301680192
+    },
+    {
+     "step": "keep a read: compile it again with probe values to prove what may be bound",
+     "language": "Python",
+     "ms": 0.019462545301680192,
+     "cpu_ms": 0.019462545301680192,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "fewer runs, not faster ones",
+      "why": "it runs once a document and worker; keeping one plan for every value of a limit or a date (perf/plan-per-shape) takes most of its runs away"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "look up, read and write the response cache",
+     "language": "Python",
+     "ms": 0.019462545301680192,
+     "cpu_ms": 0.019462545301680192,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the key is the kept plan's and the value is the answer's bytes: the compiled adapter can look it up before it runs the statement"
+     },
+     "saves_ms": 0.019462545301680192
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.012816798125496711,
+     "cpu_ms": 0.012816798125496711
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.010680665104580591,
+     "cpu_ms": 0.010680665104580591
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.010680665104580591,
+     "cpu_ms": 0.010680665104580591
+    },
+    {
+     "step": "take the GIL and release Python objects on the compiled path's thread",
+     "language": "C",
+     "ms": 0.0021361330209161184,
+     "cpu_ms": 0.0021361330209161184
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.0,
+     "cpu_ms": 0.0
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 5.257107094985258,
+     "cpu_ms": 4.953010183299445
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 0.0,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "mix",
+   "values_in": "text",
+   "clients": 16,
+   "mean_ms": 40.99174039282664,
+   "p50_ms": 8.984787,
+   "cpu_ms_per_request": {
+    "product": 4.673488471392,
+    "postgresql": 8.04927241673784
+   },
+   "served": {
+    "rust": 1396,
+    "python_kept": 0,
+    "compiled": 176,
+    "keep_compiles": 0,
+    "compiled_for": {
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 162}}) { locationId zone taxiTrips(order_by: {tripId: asc}, limit: 100) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount dropoffZone { locationId zone } } } }": 2,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 230}}) { locationId zone taxiTrips( where: {pickupDatetime: {gte: \"2024-01-11T00:00:00\", lt: \"2024-01-12T00:00:00\"}} order_by: {tripId: asc} limit: 1 ) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 2,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 68}}) { locationId zone taxiTrips( where: {pickupDatetime: {gte: \"2024-01-13T00:00:00\", lt: \"2024-01-14T00:00:00\"}} order_by: {tripId: asc} limit: 1 ) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1,
+     "a document not seen before: { pb__taxiTrips( where: {tripId: {gte: 2297160}} order_by: {tripId: asc} limit: 1200 ) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount pickupZone { locationId zone } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 161}}) { locationId zone taxiTrips( where: {pickupDatetime: {gte: \"2024-01-19T00:00:00\", lt: \"2024-01-20T00:00:00\"}} order_by: {tripId: asc} limit: 1 ) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1,
+     "a document not seen before: { pb__taxiZones( where: {locationId: {gt: 134}} order_by: {locationId: asc} limit: 20 ) { locationId zone taxiTrips(order_by: [{pickupDatetime: asc}, {tripId: asc}], limit: 12) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1,
+     "a document not seen before: { pb__taxiTrips( where: {tripId: {gte: 1679436}} order_by: {tripId: asc} limit: 1000 ) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount pickupZone { locationId zone } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 119}}) { locationId zone taxiTrips { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 90}}) { locationId zone taxiTrips(order_by: {tripId: asc}, limit: 1) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount dropoffZone { locationId zone } } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 238}}) { locationId zone taxiTrips(order_by: {tripId: asc}, limit: 80) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount dropoffZone { locationId zone } } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 261}}) { locationId zone taxiTrips( where: {pickupDatetime: {gte: \"2024-01-23T00:00:00\", lt: \"2024-01-25T00:00:00\"}} order_by: {tripId: asc} limit: 80 ) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 211}}) { locationId zone taxiTrips(order_by: {tripId: asc}, limit: 1) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount dropoffZone { locationId zone } } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 230}}) { locationId zone taxiTrips( where: {pickupDatetime: {gte: \"2024-01-28T00:00:00\", lt: \"2024-01-30T00:00:00\"}} order_by: {tripId: asc} limit: 100 ) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 48}}) { locationId zone taxiTrips( where: {pickupDatetime: {gte: \"2024-01-07T00:00:00\", lt: \"2024-01-08T00:00:00\"}} order_by: {tripId: asc} limit: 1 ) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 243}}) { locationId zone taxiTrips(order_by: {tripId: asc}, limit: 1) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount dropoffZone { locationId zone } } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 95}}) { locationId zone taxiTrips { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1,
+     "a document not seen before: { pb__taxiTrips( where: {tripId: {gte: 1410339}} order_by: {tripId: asc} limit: 1 ) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount pickupZone { locationId zone } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 249}}) { locationId zone taxiTrips( where: {pickupDatetime: {gte: \"2024-01-28T00:00:00\", lt: \"2024-01-29T00:00:00\"}} order_by: {tripId: asc} limit: 1 ) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 141}}) { locationId zone taxiTrips( where: {pickupDatetime: {gte: \"2024-01-05T00:00:00\", lt: \"2024-01-07T00:00:00\"}} order_by: {tripId: asc} limit: 120 ) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 1,
+     "a document not seen before: { pb__taxiZones(where: {locationId: {eq: 239}}) { locationId zone taxiTrips(order_by: {tripId: asc}, limit: 12000) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount dropoffZone { locationId zone } } } }": 1
+    },
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "alone": {
+    "n": 200,
+    "mean_ms": 5.257107094985258,
+    "p50_ms": 0.35270300031697843,
+    "p95_ms": 17.501887999969767,
+    "statements": 2,
+    "named": true,
+    "row_bytes": 60679.8,
+    "prepared_p50_ms": 0.33950900069612544,
+    "prepared_mean_ms": 6.932994724979835,
+    "plans": [
+     "Limit  (cost=0.43..6.81 rows=1 width=70) (actual time=0.079..0.080 rows=1 loops=1)\n  Buffers: shared hit=7\n  ->  Nested Loop Left Join  (cost=0.43..6.81 rows=1 width=70) (actual time=0.078..0.078 rows=1 loops=1)\n        Buffers: shared hit=7\n        ->  Limit  (cost=0.43..0.48 rows=1 width=38) (actual time=0.026..0.027 rows=1 loops=1)\n              Buffers: shared hit=4\n              ->  Index Scan using taxi_trips_pkey on taxi_trips t0  (cost=0.43..132590.74 rows=2938132 width=38) (actual time=0.026..0.026 rows=1 loops=1)\n                    Index Cond: (trip_id >= 27499)\n                    Buffers: shared hit=4\n        ->  Subquery Scan on _r  (cost=0.00..6.32 rows=1 width=44) (actual time=0.045..0.045 rows=1 loops=1)\n              Buffers: shared hit=3\n              ->  Limit  (cost=0.00..6.31 rows=1 width=20) (actual time=0.026..0.026 rows=1 loops=1)\n                    Buffers: shared hit=3\n                    ->  Seq Scan on taxi_zones t1  (cost=0.00..6.31 rows=1 width=20) (actual time=0.026..0.026 rows=1 loops=1)\n                          Filter: (location_id = t0.pickup_zone_id)\n                          Rows Removed by Filter: 235\n                          Buffers: shared hit=3\nPlanning:\n  Buffers: shared hit=160\nPlanning Time: 0.584 ms\nExecution Time: 0.136 ms"
+    ]
+   },
+   "samples": 5214,
+   "steps": [
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.9932406867202839,
+     "cpu_ms": 0.9932406867202839,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.9932406867202839
+    },
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.8404344272248556,
+     "cpu_ms": 0.8404344272248556,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "parse, validate and print the GraphQL document",
+     "language": "Python",
+     "ms": 0.7576643699981652,
+     "cpu_ms": 0.7576643699981652,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "a Rust GraphQL parser reads the document in microseconds; graphql-core cannot be compiled with mypyc as it stands. A kept plan avoids it already"
+     },
+     "saves_ms": 0.7576643699981652
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.5730234731078561,
+     "cpu_ms": 0.5730234731078561,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.5730234731078561
+    },
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.318346373948809,
+     "cpu_ms": 0.318346373948809,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.318346373948809
+    },
+    {
+     "step": "rewrite and print SQL (sqlglot)",
+     "language": "Python",
+     "ms": 0.2928786640329042,
+     "cpu_ms": 0.2928786640329042,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "sqlglot ships compiled modules (sqlglotc); what is left here is the part that is not"
+     },
+     "saves_ms": 0.2928786640329042
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.16671823085518067,
+     "cpu_ms": 0.16671823085518067
+    },
+    {
+     "step": "carry the HTTP request through the Python web server",
+     "language": "Python",
+     "ms": 0.13370547705849975,
+     "cpu_ms": 0.13370547705849975,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled listener (rust/ops/http_graphql) replaces it for every request it serves"
+     },
+     "saves_ms": 0.13370547705849975
+    },
+    {
+     "step": "look up, read and write the response cache",
+     "language": "Python",
+     "ms": 0.1273385495795236,
+     "cpu_ms": 0.1273385495795236,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the key is the kept plan's and the value is the answer's bytes: the compiled adapter can look it up before it runs the statement"
+     },
+     "saves_ms": 0.1273385495795236
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.11652349468372841,
+     "cpu_ms": 0.11652349468372841
+    },
+    {
+     "step": "Python's standard library, for a caller the sample does not show",
+     "language": "Python",
+     "ms": 0.11460469462157122,
+     "cpu_ms": 0.11460469462157122,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "helpers of the steps above: they go with the step that calls them"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.07977377712962945,
+     "cpu_ms": 0.07977377712962945
+    },
+    {
+     "step": "keep a read: compile it again with probe values to prove what may be bound",
+     "language": "Python",
+     "ms": 0.050935419831809436,
+     "cpu_ms": 0.050935419831809436,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "fewer runs, not faster ones",
+      "why": "it runs once a document and worker; keeping one plan for every value of a limit or a date (perf/plan-per-shape) takes most of its runs away"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.03820156487385707,
+     "cpu_ms": 0.03820156487385707,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.03820156487385707
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.035853382979608744,
+     "cpu_ms": 0.035853382979608744
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.014341353191843497,
+     "cpu_ms": 0.014341353191843497
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.0071706765959217485,
+     "cpu_ms": 0.0071706765959217485
+    },
+    {
+     "step": "know the caller and its role",
+     "language": "Python",
+     "ms": 0.0063669274789761796,
+     "cpu_ms": 0.0063669274789761796,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already for every request it serves"
+     },
+     "saves_ms": 0.0063669274789761796
+    },
+    {
+     "step": "read and write the control plane",
+     "language": "Python",
+     "ms": 0.0063669274789761796,
+     "cpu_ms": 0.0063669274789761796,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "background work, not on a request's path: reads of the model's version and settings"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.0,
+     "cpu_ms": 0.0
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 5.257107094985258,
+     "cpu_ms": 8.04927241673784
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 31.061144826449386,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "mix",
+   "values_in": "variables",
+   "clients": 64,
+   "mean_ms": 126.40282290980907,
+   "p50_ms": 89.86841,
+   "cpu_ms_per_request": {
+    "product": 1.0679585253456625,
+    "postgresql": 7.897015799868293
+   },
+   "served": {
+    "rust": 1987,
+    "python_kept": 0,
+    "compiled": 12,
+    "keep_compiles": 24,
+    "compiled_for": {
+     "new values of a known document: query ($zone: Int!, $since: DateTime!, $until: DateTime!, $n: Int!) { pb__taxiZones(where: {locationId: {eq: $zone}}) { locationId zone taxiTrips( where: {pickupDatetime: {gte: $since, lt: $until}} order_by: {tripId: asc} limit: $n ) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } }": 10,
+     "new values of a known document: query ($first: Int!, $n: Int!) { pb__taxiTrips( where: {tripId: {gte: $first}} order_by: {tripId: asc} limit: $n ) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount pickupZone { locationId zone } } }": 1,
+     "new values of a known document: query ($zone: Int!, $n: Int!) { pb__taxiZones(where: {locationId: {eq: $zone}}) { locationId zone taxiTrips(order_by: {tripId: asc}, limit: $n) { tripId vendorId passengerCount tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount dropoffZone { locationId zone } } } }": 1
+    },
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 200,
+    "mean_ms": 5.433011179998175,
+    "p50_ms": 0.32946600003924686,
+    "p95_ms": 17.451415000323323,
+    "statements": 2,
+    "named": true,
+    "row_bytes": 60679.8,
+    "prepared_p50_ms": 0.3599169995140983,
+    "prepared_mean_ms": 6.883341916606393,
+    "plans": [
+     "Limit  (cost=0.43..6.81 rows=1 width=70) (actual time=0.077..0.078 rows=1 loops=1)\n  Buffers: shared hit=7\n  ->  Nested Loop Left Join  (cost=0.43..6.81 rows=1 width=70) (actual time=0.076..0.077 rows=1 loops=1)\n        Buffers: shared hit=7\n        ->  Limit  (cost=0.43..0.48 rows=1 width=38) (actual time=0.026..0.026 rows=1 loops=1)\n              Buffers: shared hit=4\n              ->  Index Scan using taxi_trips_pkey on taxi_trips t0  (cost=0.43..132590.74 rows=2938132 width=38) (actual time=0.026..0.026 rows=1 loops=1)\n                    Index Cond: (trip_id >= 27499)\n                    Buffers: shared hit=4\n        ->  Subquery Scan on _r  (cost=0.00..6.32 rows=1 width=44) (actual time=0.043..0.044 rows=1 loops=1)\n              Buffers: shared hit=3\n              ->  Limit  (cost=0.00..6.31 rows=1 width=20) (actual time=0.025..0.026 rows=1 loops=1)\n                    Buffers: shared hit=3\n                    ->  Seq Scan on taxi_zones t1  (cost=0.00..6.31 rows=1 width=20) (actual time=0.025..0.025 rows=1 loops=1)\n                          Filter: (location_id = t0.pickup_zone_id)\n                          Rows Removed by Filter: 235\n                          Buffers: shared hit=3\nPlanning:\n  Buffers: shared hit=160\nPlanning Time: 0.572 ms\nExecution Time: 0.135 ms"
+    ]
+   },
+   "samples": 1573,
+   "steps": [
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.2612595393025352,
+     "cpu_ms": 0.2612595393025352,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.2612595393025352
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.16498024263127525,
+     "cpu_ms": 0.16498024263127525
+    },
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.15512285146088026,
+     "cpu_ms": 0.15512285146088026,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.11745506985683384,
+     "cpu_ms": 0.11745506985683384
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.08079279371655045,
+     "cpu_ms": 0.08079279371655045
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.07347924542883803,
+     "cpu_ms": 0.07347924542883803,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.07347924542883803
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.0653148848256338,
+     "cpu_ms": 0.0653148848256338,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.0653148848256338
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.05715052422242957,
+     "cpu_ms": 0.05715052422242957,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.05715052422242957
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.04277265549699729,
+     "cpu_ms": 0.04277265549699729
+    },
+    {
+     "step": "look up, read and write the response cache",
+     "language": "Python",
+     "ms": 0.024493081809612672,
+     "cpu_ms": 0.024493081809612672,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the key is the kept plan's and the value is the answer's bytes: the compiled adapter can look it up before it runs the statement"
+     },
+     "saves_ms": 0.024493081809612672
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.012220758713427796,
+     "cpu_ms": 0.012220758713427796
+    },
+    {
+     "step": "rewrite and print SQL (sqlglot)",
+     "language": "Python",
+     "ms": 0.008164360603204225,
+     "cpu_ms": 0.008164360603204225,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "sqlglot ships compiled modules (sqlglotc); what is left here is the part that is not"
+     },
+     "saves_ms": 0.008164360603204225
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.0047525172774441436,
+     "cpu_ms": 0.0047525172774441436
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.0,
+     "cpu_ms": 0.0
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 5.433011179998175,
+     "cpu_ms": 7.897015799868292
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 119.90185320446524,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "three_levels_100",
+   "values_in": "variables",
+   "clients": 64,
+   "mean_ms": 124.19593272962484,
+   "p50_ms": 95.336172,
+   "cpu_ms_per_request": {
+    "product": 0.40622962483841646,
+    "postgresql": 7.7606028460543195
+   },
+   "served": {
+    "rust": 1907,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 594,
+    "mean_ms": 1.6820423400513207,
+    "p50_ms": 1.669774000220059,
+    "p95_ms": 1.8414730002405122,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 21379.666666666668,
+    "prepared_p50_ms": 1.6840469997987384,
+    "prepared_mean_ms": 1.6947395748273537,
+    "plans": [
+     "Nested Loop Left Join  (cost=1503.09..1509.43 rows=1 width=52) (actual time=1.666..1.674 rows=1 loops=1)\n  Buffers: shared hit=260\n  ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.018..0.024 rows=1 loops=1)\n        Filter: (location_id = 132)\n        Rows Removed by Filter: 264\n        Buffers: shared hit=3\n  ->  Aggregate  (cost=1503.09..1503.10 rows=1 width=32) (actual time=1.645..1.647 rows=1 loops=1)\n        Buffers: shared hit=257\n        ->  Subquery Scan on _r  (cost=0.43..1502.84 rows=100 width=44) (actual time=0.096..1.444 rows=100 loops=1)\n              Buffers: shared hit=257\n              ->  Nested Loop Left Join  (cost=0.43..1501.84 rows=100 width=148) (actual time=0.094..1.412 rows=100 loops=1)\n                    Buffers: shared hit=257\n                    ->  Limit  (cost=0.43..866.84 rows=100 width=38) (actual time=0.055..0.671 rows=100 loops=1)\n                          Buffers: shared hit=86\n                          ->  Index Scan using taxi_trips_pkey on taxi_trips t1  (cost=0.43..133765.82 rows=15439 width=38) (actual time=0.055..0.664 rows=100 loops=1)\n                                Filter: (pickup_zone_id = t0.location_id)\n                                Rows Removed by Filter: 4155\n                                Buffers: shared hit=86\n                    ->  Subquery Scan on _r_1  (cost=0.00..6.32 rows=1 width=44) (actual time=0.006..0.006 rows=1 loops=100)\n                          Buffers: shared hit=171\n                          ->  Limit  (cost=0.00..6.31 rows=1 width=20) (actual time=0.006..0.006 rows=1 loops=100)\n                                Buffers: shared hit=171\n                                ->  Seq Scan on taxi_zones t2  (cost=0.00..6.31 rows=1 width=20) (actual time=0.005..0.005 rows=1 loops=100)\n                                      Filter: (location_id = t1.dropoff_zone_id)\n                                      Rows Removed by Filter: 127\n                                      Buffers: shared hit=171\nPlanning:\n  Buffers: shared hit=178\nPlanning Time: 0.684 ms\nExecution Time: 1.762 ms"
+    ]
+   },
+   "samples": 614,
+   "steps": [
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.10323738118618248,
+     "cpu_ms": 0.10323738118618248,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.10323738118618248
+    },
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.06732872686055379,
+     "cpu_ms": 0.06732872686055379,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.066822788450619,
+     "cpu_ms": 0.066822788450619
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.056237000181214004,
+     "cpu_ms": 0.056237000181214004
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.03969670601026871,
+     "cpu_ms": 0.03969670601026871
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.02693149074422152,
+     "cpu_ms": 0.02693149074422152,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.02693149074422152
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.022442908953517932,
+     "cpu_ms": 0.022442908953517932,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.022442908953517932
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.009924176502567177,
+     "cpu_ms": 0.009924176502567177
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.008977163581407172,
+     "cpu_ms": 0.008977163581407172,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.008977163581407172
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.0026464470673512475,
+     "cpu_ms": 0.0026464470673512475
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.001984835300513435,
+     "cpu_ms": 0.001984835300513435
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.0,
+     "cpu_ms": 0.0
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 1.6820423400513207,
+     "cpu_ms": 7.7606028460543195
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 122.1076607647351,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "three_levels_1000",
+   "values_in": "variables",
+   "clients": 16,
+   "mean_ms": 128.00388266666667,
+   "p50_ms": 79.053621,
+   "cpu_ms_per_request": {
+    "product": 1.2018079999991944,
+    "postgresql": 31.996858666666714
+   },
+   "served": {
+    "rust": 454,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 72,
+    "mean_ms": 14.507501430519673,
+    "p50_ms": 14.683753999634064,
+    "p95_ms": 24.78000700011762,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 214257.5,
+    "prepared_p50_ms": 14.072259999920789,
+    "prepared_mean_ms": 14.36457058336297,
+    "plans": [
+     "Nested Loop Left Join  (cost=10216.49..10222.82 rows=1 width=52) (actual time=14.420..14.429 rows=1 loops=1)\n  Buffers: shared hit=1702\n  ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.018..0.025 rows=1 loops=1)\n        Filter: (location_id = 140)\n        Rows Removed by Filter: 264\n        Buffers: shared hit=3\n  ->  Aggregate  (cost=10216.49..10216.50 rows=1 width=32) (actual time=14.399..14.401 rows=1 loops=1)\n        Buffers: shared hit=1699\n        ->  Subquery Scan on _r  (cost=0.44..10213.99 rows=1000 width=44) (actual time=0.084..12.458 rows=1000 loops=1)\n              Buffers: shared hit=1699\n              ->  Nested Loop Left Join  (cost=0.44..10203.99 rows=1000 width=148) (actual time=0.082..12.178 rows=1000 loops=1)\n                    Buffers: shared hit=1699\n                    ->  Limit  (cost=0.43..8664.55 rows=1000 width=38) (actual time=0.038..10.333 rows=1000 loops=1)\n                          Buffers: shared hit=1532\n                          ->  Index Scan using taxi_trips_pkey on taxi_trips t1  (cost=0.43..133765.82 rows=15439 width=38) (actual time=0.038..10.267 rows=1000 loops=1)\n                                Filter: (pickup_zone_id = t0.location_id)\n                                Rows Removed by Filter: 77906\n                                Buffers: shared hit=1532\n                    ->  Memoize  (cost=0.01..6.33 rows=1 width=44) (actual time=0.001..0.001 rows=1 loops=1000)\n                          Cache Key: t1.dropoff_zone_id\n                          Cache Mode: binary\n                          Hits: 911  Misses: 89  Evictions: 0  Overflows: 0  Memory Usage: 13kB\n                          Buffers: shared hit=167\n                          ->  Subquery Scan on _r_1  (cost=0.00..6.32 rows=1 width=44) (actual time=0.007..0.007 rows=1 loops=89)\n                                Buffers: shared hit=167\n                                ->  Limit  (cost=0.00..6.31 rows=1 width=20) (actual time=0.007..0.007 rows=1 loops=89)\n                                      Buffers: shared hit=167\n                                      ->  Seq Scan on taxi_zones t2  (cost=0.00..6.31 rows=1 width=20) (actual time=0.006..0.006 rows=1 loops=89)\n                                            Filter: (location_id = t1.dropoff_zone_id)\n                                            Rows Removed by Filter: 147\n                                            Buffers: shared hit=167\nPlanning:\n  Buffers: shared hit=178\nPlanning Time: 0.682 ms\nExecution Time: 14.599 ms"
+    ]
+   },
+   "samples": 441,
+   "steps": [
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.25266387819872926,
+     "cpu_ms": 0.25266387819872926,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.25266387819872926
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.2398165623581159,
+     "cpu_ms": 0.2398165623581159
+    },
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.16078610430828225,
+     "cpu_ms": 0.16078610430828225,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.15806091609966727,
+     "cpu_ms": 0.15806091609966727
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.11484721736305874,
+     "cpu_ms": 0.11484721736305874,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.11484721736305874
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.11173271655321308,
+     "cpu_ms": 0.11173271655321308
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.06890833041783524,
+     "cpu_ms": 0.06890833041783524,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.06890833041783524
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.045938886945223495,
+     "cpu_ms": 0.045938886945223495,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.045938886945223495
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.01635112925168972,
+     "cpu_ms": 0.01635112925168972
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.01635112925168972,
+     "cpu_ms": 0.01635112925168972
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.01635112925168972,
+     "cpu_ms": 0.01635112925168972
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.1429308471567019,
+     "cpu_ms": 0.3152395426244057
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 14.36457058336297,
+     "cpu_ms": 31.681619124042307
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 112.2945732361478,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "three_levels_1000",
+   "values_in": "variables",
+   "clients": 64,
+   "mean_ms": 507.95513227513226,
+   "p50_ms": 460.193241,
+   "cpu_ms_per_request": {
+    "product": 1.2493386243381046,
+    "postgresql": 31.73183333333309
+   },
+   "served": {
+    "rust": 505,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 72,
+    "mean_ms": 14.507501430519673,
+    "p50_ms": 14.683753999634064,
+    "p95_ms": 24.78000700011762,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 214257.5,
+    "prepared_p50_ms": 14.072259999920789,
+    "prepared_mean_ms": 14.36457058336297,
+    "plans": [
+     "Nested Loop Left Join  (cost=10216.49..10222.82 rows=1 width=52) (actual time=14.420..14.429 rows=1 loops=1)\n  Buffers: shared hit=1702\n  ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.018..0.025 rows=1 loops=1)\n        Filter: (location_id = 140)\n        Rows Removed by Filter: 264\n        Buffers: shared hit=3\n  ->  Aggregate  (cost=10216.49..10216.50 rows=1 width=32) (actual time=14.399..14.401 rows=1 loops=1)\n        Buffers: shared hit=1699\n        ->  Subquery Scan on _r  (cost=0.44..10213.99 rows=1000 width=44) (actual time=0.084..12.458 rows=1000 loops=1)\n              Buffers: shared hit=1699\n              ->  Nested Loop Left Join  (cost=0.44..10203.99 rows=1000 width=148) (actual time=0.082..12.178 rows=1000 loops=1)\n                    Buffers: shared hit=1699\n                    ->  Limit  (cost=0.43..8664.55 rows=1000 width=38) (actual time=0.038..10.333 rows=1000 loops=1)\n                          Buffers: shared hit=1532\n                          ->  Index Scan using taxi_trips_pkey on taxi_trips t1  (cost=0.43..133765.82 rows=15439 width=38) (actual time=0.038..10.267 rows=1000 loops=1)\n                                Filter: (pickup_zone_id = t0.location_id)\n                                Rows Removed by Filter: 77906\n                                Buffers: shared hit=1532\n                    ->  Memoize  (cost=0.01..6.33 rows=1 width=44) (actual time=0.001..0.001 rows=1 loops=1000)\n                          Cache Key: t1.dropoff_zone_id\n                          Cache Mode: binary\n                          Hits: 911  Misses: 89  Evictions: 0  Overflows: 0  Memory Usage: 13kB\n                          Buffers: shared hit=167\n                          ->  Subquery Scan on _r_1  (cost=0.00..6.32 rows=1 width=44) (actual time=0.007..0.007 rows=1 loops=89)\n                                Buffers: shared hit=167\n                                ->  Limit  (cost=0.00..6.31 rows=1 width=20) (actual time=0.007..0.007 rows=1 loops=89)\n                                      Buffers: shared hit=167\n                                      ->  Seq Scan on taxi_zones t2  (cost=0.00..6.31 rows=1 width=20) (actual time=0.006..0.006 rows=1 loops=89)\n                                            Filter: (location_id = t1.dropoff_zone_id)\n                                            Rows Removed by Filter: 147\n                                            Buffers: shared hit=167\nPlanning:\n  Buffers: shared hit=178\nPlanning Time: 0.682 ms\nExecution Time: 14.599 ms"
+    ]
+   },
+   "samples": 457,
+   "steps": [
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.3137340923887499,
+     "cpu_ms": 0.3137340923887499,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.24604042930072081,
+     "cpu_ms": 0.24604042930072081
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.20503369108393402,
+     "cpu_ms": 0.20503369108393402
+    },
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.1882404554332499,
+     "cpu_ms": 0.1882404554332499,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.1882404554332499
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.1038837368158599,
+     "cpu_ms": 0.1038837368158599
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.06274681847774997,
+     "cpu_ms": 0.06274681847774997,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.06274681847774997
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.06274681847774997,
+     "cpu_ms": 0.06274681847774997,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.06274681847774997
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.03137340923887499,
+     "cpu_ms": 0.03137340923887499,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.03137340923887499
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.013668912738928934,
+     "cpu_ms": 0.013668912738928934
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.013668912738928934,
+     "cpu_ms": 0.013668912738928934
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.005467565095571574,
+     "cpu_ms": 0.005467565095571574
+    },
+    {
+     "step": "take the GIL and release Python objects on the compiled path's thread",
+     "language": "C",
+     "ms": 0.002733782547785787,
+     "cpu_ms": 0.002733782547785787
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.1429308471567019,
+     "cpu_ms": 0.31262845927605787
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 14.36457058336297,
+     "cpu_ms": 31.41920487405703
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 492.1982922202745,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "two_lists_100",
+   "values_in": "variables",
+   "clients": 16,
+   "mean_ms": 27.351238746438746,
+   "p50_ms": 15.334076,
+   "cpu_ms_per_request": {
+    "product": 0.3663356125355513,
+    "postgresql": 6.834107122507083
+   },
+   "served": {
+    "rust": 2177,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 708,
+    "mean_ms": 1.4068705988655106,
+    "p50_ms": 0.967832000242197,
+    "p95_ms": 3.48881900026754,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 15438.5,
+    "prepared_p50_ms": 0.9833189997152658,
+    "prepared_mean_ms": 1.4148319124270956,
+    "plans": [
+     "Nested Loop Left Join  (cost=969.33..975.68 rows=1 width=84) (actual time=0.737..0.742 rows=1 loops=1)\n  Buffers: shared hit=68\n  ->  Nested Loop Left Join  (cost=435.01..441.35 rows=1 width=52) (actual time=0.413..0.417 rows=1 loops=1)\n        Buffers: shared hit=33\n        ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.026..0.029 rows=1 loops=1)\n              Filter: (location_id = 236)\n              Rows Removed by Filter: 264\n              Buffers: shared hit=3\n        ->  Aggregate  (cost=435.01..435.02 rows=1 width=32) (actual time=0.385..0.386 rows=1 loops=1)\n              Buffers: shared hit=30\n              ->  Subquery Scan on _r  (cost=0.43..434.89 rows=50 width=44) (actual time=0.063..0.291 rows=50 loops=1)\n                    Buffers: shared hit=30\n                    ->  Limit  (cost=0.43..434.39 rows=50 width=116) (actual time=0.042..0.257 rows=50 loops=1)\n                          Buffers: shared hit=30\n                          ->  Index Scan using taxi_trips_pkey on taxi_trips t1  (cost=0.43..133997.41 rows=15439 width=116) (actual time=0.041..0.253 rows=50 loops=1)\n                                Filter: (pickup_zone_id = t0.location_id)\n                                Rows Removed by Filter: 1341\n                                Buffers: shared hit=30\n  ->  Aggregate  (cost=534.31..534.32 rows=1 width=32) (actual time=0.323..0.323 rows=1 loops=1)\n        Buffers: shared hit=35\n        ->  Subquery Scan on _r_1  (cost=0.43..534.19 rows=50 width=44) (actual time=0.013..0.238 rows=50 loops=1)\n              Buffers: shared hit=35\n              ->  Limit  (cost=0.43..533.69 rows=50 width=116) (actual time=0.010..0.223 rows=50 loops=1)\n                    Buffers: shared hit=35\n                    ->  Index Scan using taxi_trips_pkey on taxi_trips t2  (cost=0.43..133954.22 rows=12560 width=116) (actual time=0.010..0.219 rows=50 loops=1)\n                          Filter: (dropoff_zone_id = t0.location_id)\n                          Rows Removed by Filter: 1603\n                          Buffers: shared hit=35\nPlanning:\n  Buffers: shared hit=178\nPlanning Time: 0.621 ms\nExecution Time: 0.852 ms"
+    ]
+   },
+   "samples": 628,
+   "steps": [
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.09720815196232391,
+     "cpu_ms": 0.09720815196232391,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.09720815196232391
+    },
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.07290611397174293,
+     "cpu_ms": 0.07290611397174293,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.056583685375714135,
+     "cpu_ms": 0.056583685375714135
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.046083620048262025,
+     "cpu_ms": 0.046083620048262025
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.033250206870265,
+     "cpu_ms": 0.033250206870265
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.032402717320774634,
+     "cpu_ms": 0.032402717320774634,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.032402717320774634
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.012151018995290488,
+     "cpu_ms": 0.012151018995290488,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.012151018995290488
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.009333391402179652,
+     "cpu_ms": 0.009333391402179652
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.004666695701089826,
+     "cpu_ms": 0.004666695701089826
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.0011666739252724565,
+     "cpu_ms": 0.0011666739252724565
+    },
+    {
+     "step": "take the GIL and release Python objects on the compiled path's thread",
+     "language": "C",
+     "ms": 0.0005833369626362283,
+     "cpu_ms": 0.0005833369626362283
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.0,
+     "cpu_ms": 0.0
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 1.4068705988655106,
+     "cpu_ms": 6.834107122507083
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 25.578032535037686,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "two_lists_100",
+   "values_in": "variables",
+   "clients": 64,
+   "mean_ms": 109.59214611872146,
+   "p50_ms": 85.801422,
+   "cpu_ms_per_request": {
+    "product": 0.39106963470307304,
+    "postgresql": 6.848695776255714
+   },
+   "served": {
+    "rust": 2256,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 708,
+    "mean_ms": 1.4068705988655106,
+    "p50_ms": 0.967832000242197,
+    "p95_ms": 3.48881900026754,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 15438.5,
+    "prepared_p50_ms": 0.9833189997152658,
+    "prepared_mean_ms": 1.4148319124270956,
+    "plans": [
+     "Nested Loop Left Join  (cost=969.33..975.68 rows=1 width=84) (actual time=0.737..0.742 rows=1 loops=1)\n  Buffers: shared hit=68\n  ->  Nested Loop Left Join  (cost=435.01..441.35 rows=1 width=52) (actual time=0.413..0.417 rows=1 loops=1)\n        Buffers: shared hit=33\n        ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.026..0.029 rows=1 loops=1)\n              Filter: (location_id = 236)\n              Rows Removed by Filter: 264\n              Buffers: shared hit=3\n        ->  Aggregate  (cost=435.01..435.02 rows=1 width=32) (actual time=0.385..0.386 rows=1 loops=1)\n              Buffers: shared hit=30\n              ->  Subquery Scan on _r  (cost=0.43..434.89 rows=50 width=44) (actual time=0.063..0.291 rows=50 loops=1)\n                    Buffers: shared hit=30\n                    ->  Limit  (cost=0.43..434.39 rows=50 width=116) (actual time=0.042..0.257 rows=50 loops=1)\n                          Buffers: shared hit=30\n                          ->  Index Scan using taxi_trips_pkey on taxi_trips t1  (cost=0.43..133997.41 rows=15439 width=116) (actual time=0.041..0.253 rows=50 loops=1)\n                                Filter: (pickup_zone_id = t0.location_id)\n                                Rows Removed by Filter: 1341\n                                Buffers: shared hit=30\n  ->  Aggregate  (cost=534.31..534.32 rows=1 width=32) (actual time=0.323..0.323 rows=1 loops=1)\n        Buffers: shared hit=35\n        ->  Subquery Scan on _r_1  (cost=0.43..534.19 rows=50 width=44) (actual time=0.013..0.238 rows=50 loops=1)\n              Buffers: shared hit=35\n              ->  Limit  (cost=0.43..533.69 rows=50 width=116) (actual time=0.010..0.223 rows=50 loops=1)\n                    Buffers: shared hit=35\n                    ->  Index Scan using taxi_trips_pkey on taxi_trips t2  (cost=0.43..133954.22 rows=12560 width=116) (actual time=0.010..0.219 rows=50 loops=1)\n                          Filter: (dropoff_zone_id = t0.location_id)\n                          Rows Removed by Filter: 1603\n                          Buffers: shared hit=35\nPlanning:\n  Buffers: shared hit=178\nPlanning Time: 0.621 ms\nExecution Time: 0.852 ms"
+    ]
+   },
+   "samples": 689,
+   "steps": [
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.11493701165075805,
+     "cpu_ms": 0.11493701165075805,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.11493701165075805
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.06640805117599353,
+     "cpu_ms": 0.06640805117599353
+    },
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.06567829237186174,
+     "cpu_ms": 0.06567829237186174,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.04427203411732902,
+     "cpu_ms": 0.04427203411732902
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.03689336176444086,
+     "cpu_ms": 0.03689336176444086
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.024629359639448154,
+     "cpu_ms": 0.024629359639448154,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.024629359639448154
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.016419573092965434,
+     "cpu_ms": 0.016419573092965434,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.016419573092965434
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.008209786546482717,
+     "cpu_ms": 0.008209786546482717,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.008209786546482717
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.006811082171896772,
+     "cpu_ms": 0.006811082171896772
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.004540721447931182,
+     "cpu_ms": 0.004540721447931182
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.001702770542974193,
+     "cpu_ms": 0.001702770542974193
+    },
+    {
+     "step": "take the GIL and release Python objects on the compiled path's thread",
+     "language": "C",
+     "ms": 0.0005675901809913977,
+     "cpu_ms": 0.0005675901809913977
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.0,
+     "cpu_ms": 0.0
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 1.4068705988655106,
+     "cpu_ms": 6.848695776255713
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 107.79420588515288,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "two_lists_1000",
+   "values_in": "variables",
+   "clients": 64,
+   "mean_ms": 437.37133485193624,
+   "p50_ms": 422.275209,
+   "cpu_ms_per_request": {
+    "product": 1.1664738040996276,
+    "postgresql": 27.322583143507874
+   },
+   "served": {
+    "rust": 589,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 120,
+    "mean_ms": 8.372286108290913,
+    "p50_ms": 8.497533000081603,
+    "p95_ms": 9.945164999408007,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 154791.83333333334,
+    "prepared_p50_ms": 8.44563900045614,
+    "prepared_mean_ms": 8.412207549963568,
+    "plans": [
+     "Nested Loop Left Join  (cost=9685.48..9691.83 rows=1 width=84) (actual time=10.510..10.526 rows=1 loops=1)\n  Buffers: shared hit=1167\n  ->  Nested Loop Left Join  (cost=4346.24..4352.58 rows=1 width=52) (actual time=4.644..4.658 rows=1 loops=1)\n        Buffers: shared hit=444\n        ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.034..0.045 rows=1 loops=1)\n              Filter: (location_id = 163)\n              Rows Removed by Filter: 264\n              Buffers: shared hit=3\n        ->  Aggregate  (cost=4346.24..4346.25 rows=1 width=32) (actual time=4.607..4.609 rows=1 loops=1)\n              Buffers: shared hit=441\n              ->  Subquery Scan on _r  (cost=0.43..4344.99 rows=500 width=44) (actual time=0.074..3.702 rows=500 loops=1)\n                    Buffers: shared hit=441\n                    ->  Limit  (cost=0.43..4339.99 rows=500 width=116) (actual time=0.048..3.541 rows=500 loops=1)\n                          Buffers: shared hit=441\n                          ->  Index Scan using taxi_trips_pkey on taxi_trips t1  (cost=0.43..133997.41 rows=15439 width=116) (actual time=0.047..3.505 rows=500 loops=1)\n                                Filter: (pickup_zone_id = t0.location_id)\n                                Rows Removed by Filter: 21891\n                                Buffers: shared hit=441\n  ->  Aggregate  (cost=5339.24..5339.25 rows=1 width=32) (actual time=5.861..5.862 rows=1 loops=1)\n        Buffers: shared hit=723\n        ->  Subquery Scan on _r_1  (cost=0.43..5337.99 rows=500 width=44) (actual time=0.030..5.019 rows=500 loops=1)\n              Buffers: shared hit=723\n              ->  Limit  (cost=0.43..5332.99 rows=500 width=116) (actual time=0.024..4.881 rows=500 loops=1)\n                    Buffers: shared hit=723\n                    ->  Index Scan using taxi_trips_pkey on taxi_trips t2  (cost=0.43..133954.22 rows=12560 width=116) (actual time=0.023..4.849 rows=500 loops=1)\n                          Filter: (dropoff_zone_id = t0.location_id)\n                          Rows Removed by Filter: 36548\n                          Buffers: shared hit=723\nPlanning:\n  Buffers: shared hit=178\nPlanning Time: 0.651 ms\nExecution Time: 10.660 ms"
+    ]
+   },
+   "samples": 503,
+   "steps": [
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.2754443761861416,
+     "cpu_ms": 0.2754443761861416,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.2754443761861416
+    },
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.2065832821396062,
+     "cpu_ms": 0.2065832821396062,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.1971178396589828,
+     "cpu_ms": 0.1971178396589828
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.17624653898920814,
+     "cpu_ms": 0.17624653898920814
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.11017775047445665,
+     "cpu_ms": 0.11017775047445665,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.11017775047445665
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.08580423608685134,
+     "cpu_ms": 0.08580423608685134
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.0688610940465354,
+     "cpu_ms": 0.0688610940465354,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.0688610940465354
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.016233233854269172,
+     "cpu_ms": 0.016233233854269172
+    },
+    {
+     "step": "read and write the control plane",
+     "language": "Python",
+     "ms": 0.01377221880930708,
+     "cpu_ms": 0.01377221880930708,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "background work, not on a request's path: reads of the model's version and settings"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.011595167038763695,
+     "cpu_ms": 0.011595167038763695
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.004638066815505477,
+     "cpu_ms": 0.004638066815505477
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.0,
+     "cpu_ms": 0.0
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 8.372286108290913,
+     "cpu_ms": 27.322583143507874
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 427.8325749395457,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "two_lists_10000",
+   "values_in": "variables",
+   "clients": 1,
+   "mean_ms": 166.67272222222223,
+   "p50_ms": 176.892221,
+   "cpu_ms_per_request": {
+    "product": 11.531833333341032,
+    "postgresql": 163.42788888888688
+   },
+   "served": {
+    "rust": 21,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "alone": {
+    "n": 18,
+    "mean_ms": 69.81550588883086,
+    "p50_ms": 68.70176499978697,
+    "p95_ms": 83.10612999957812,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 1562894.3333333333,
+    "prepared_p50_ms": 69.6913179999683,
+    "prepared_mean_ms": 71.37601400002798,
+    "plans": [
+     "Nested Loop Left Join  (cost=64361.82..64368.17 rows=1 width=84) (actual time=207.255..207.274 rows=1 loops=1)\n  Buffers: shared hit=76125\n  ->  Nested Loop Left Join  (cost=34276.34..34282.67 rows=1 width=52) (actual time=115.908..115.924 rows=1 loops=1)\n        Buffers: shared hit=39292\n        ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.020..0.032 rows=1 loops=1)\n              Filter: (location_id = 163)\n              Rows Removed by Filter: 264\n              Buffers: shared hit=3\n        ->  Aggregate  (cost=34276.34..34276.35 rows=1 width=32) (actual time=115.885..115.887 rows=1 loops=1)\n              Buffers: shared hit=39289\n              ->  Subquery Scan on _r  (cost=34201.33..34263.83 rows=5000 width=44) (actual time=106.487..108.334 rows=5000 loops=1)\n                    Buffers: shared hit=39289\n                    ->  Limit  (cost=34201.33..34213.83 rows=5000 width=116) (actual time=106.455..106.949 rows=5000 loops=1)\n                          Buffers: shared hit=39289\n                          ->  Sort  (cost=34201.33..34239.93 rows=15439 width=116) (actual time=106.453..106.660 rows=5000 loops=1)\n                                Sort Key: t1.trip_id\n                                Sort Method: top-N heapsort  Memory: 736kB\n                                Buffers: shared hit=39289\n                                ->  Bitmap Heap Scan on taxi_trips t1  (cost=176.08..33175.59 rows=15439 width=116) (actual time=12.840..91.150 rows=85692 loops=1)\n                                      Recheck Cond: (pickup_zone_id = t0.location_id)\n                                      Heap Blocks: exact=39211\n                                      Buffers: shared hit=39286\n                                      ->  Bitmap Index Scan on taxi_trips_pickup_zone_id_idx  (cost=0.00..172.22 rows=15439 width=0) (actual time=6.807..6.807 rows=85692 loops=1)\n                                            Index Cond: (pickup_zone_id = t0.location_id)\n                                            Buffers: shared hit=75\n  ->  Aggregate  (cost=30085.48..30085.49 rows=1 width=32) (actual time=91.342..91.343 rows=1 loops=1)\n        Buffers: shared hit=36833\n        ->  Subquery Scan on _r_1  (cost=30010.48..30072.98 rows=5000 width=44) (actual time=82.221..84.049 rows=5000 loops=1)\n              Buffers: shared hit=36833\n              ->  Limit  (cost=30010.48..30022.98 rows=5000 width=116) (actual time=82.200..82.687 rows=5000 loops=1)\n                    Buffers: shared hit=36833\n                    ->  Sort  (cost=30010.48..30041.88 rows=12560 width=116) (actual time=82.199..82.395 rows=5000 loops=1)\n                          Sort Key: t2.trip_id\n                          Sort Method: top-N heapsort  Memory: 736kB\n                          Buffers: shared hit=36833\n                          ->  Bitmap Heap Scan on taxi_trips t2  (cost=141.77..29176.01 rows=12560 width=116) (actual time=12.421..69.681 rows=72869 loops=1)\n                                Recheck Cond: (dropoff_zone_id = t0.location_id)\n                                Heap Blocks: exact=36769\n                                Buffers: shared hit=36833\n                                ->  Bitmap Index Scan on bench_dropoff  (cost=0.00..138.63 rows=12560 width=0) (actual time=6.239..6.239 rows=72869 loops=1)\n                                      Index Cond: (dropoff_zone_id = t0.location_id)\n                                      Buffers: shared hit=64\nPlanning:\n  Buffers: shared hit=178\nPlanning Time: 0.731 ms\nExecution Time: 208.009 ms"
+    ]
+   },
+   "samples": 186,
+   "steps": [
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 2.662698358802004,
+     "cpu_ms": 2.662698358802004,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 2.21891529900167,
+     "cpu_ms": 2.21891529900167,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 2.21891529900167
+    },
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 1.775132239201336,
+     "cpu_ms": 1.775132239201336,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 1.775132239201336
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 1.549977598567343,
+     "cpu_ms": 1.549977598567343
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.9919856630830995,
+     "cpu_ms": 0.9919856630830995
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.887566119600668,
+     "cpu_ms": 0.887566119600668,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.887566119600668
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.887566119600668,
+     "cpu_ms": 0.887566119600668,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.887566119600668
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.3099955197134686,
+     "cpu_ms": 0.3099955197134686
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.18599731182808116,
+     "cpu_ms": 0.18599731182808116
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.06199910394269372,
+     "cpu_ms": 0.06199910394269372
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.0,
+     "cpu_ms": 0.0
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 69.81550588883086,
+     "cpu_ms": 163.42788888888688
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 85.32538300005035,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "two_lists_10000",
+   "values_in": "variables",
+   "clients": 16,
+   "mean_ms": 1200.0400000000002,
+   "p50_ms": 1078.257933,
+   "cpu_ms_per_request": {
+    "product": 8.40752499999553,
+    "postgresql": 300.06932499999834
+   },
+   "served": {
+    "rust": 56,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 18,
+    "mean_ms": 69.81550588883086,
+    "p50_ms": 68.70176499978697,
+    "p95_ms": 83.10612999957812,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 1562894.3333333333,
+    "prepared_p50_ms": 69.6913179999683,
+    "prepared_mean_ms": 71.37601400002798,
+    "plans": [
+     "Nested Loop Left Join  (cost=64361.82..64368.17 rows=1 width=84) (actual time=207.255..207.274 rows=1 loops=1)\n  Buffers: shared hit=76125\n  ->  Nested Loop Left Join  (cost=34276.34..34282.67 rows=1 width=52) (actual time=115.908..115.924 rows=1 loops=1)\n        Buffers: shared hit=39292\n        ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.020..0.032 rows=1 loops=1)\n              Filter: (location_id = 163)\n              Rows Removed by Filter: 264\n              Buffers: shared hit=3\n        ->  Aggregate  (cost=34276.34..34276.35 rows=1 width=32) (actual time=115.885..115.887 rows=1 loops=1)\n              Buffers: shared hit=39289\n              ->  Subquery Scan on _r  (cost=34201.33..34263.83 rows=5000 width=44) (actual time=106.487..108.334 rows=5000 loops=1)\n                    Buffers: shared hit=39289\n                    ->  Limit  (cost=34201.33..34213.83 rows=5000 width=116) (actual time=106.455..106.949 rows=5000 loops=1)\n                          Buffers: shared hit=39289\n                          ->  Sort  (cost=34201.33..34239.93 rows=15439 width=116) (actual time=106.453..106.660 rows=5000 loops=1)\n                                Sort Key: t1.trip_id\n                                Sort Method: top-N heapsort  Memory: 736kB\n                                Buffers: shared hit=39289\n                                ->  Bitmap Heap Scan on taxi_trips t1  (cost=176.08..33175.59 rows=15439 width=116) (actual time=12.840..91.150 rows=85692 loops=1)\n                                      Recheck Cond: (pickup_zone_id = t0.location_id)\n                                      Heap Blocks: exact=39211\n                                      Buffers: shared hit=39286\n                                      ->  Bitmap Index Scan on taxi_trips_pickup_zone_id_idx  (cost=0.00..172.22 rows=15439 width=0) (actual time=6.807..6.807 rows=85692 loops=1)\n                                            Index Cond: (pickup_zone_id = t0.location_id)\n                                            Buffers: shared hit=75\n  ->  Aggregate  (cost=30085.48..30085.49 rows=1 width=32) (actual time=91.342..91.343 rows=1 loops=1)\n        Buffers: shared hit=36833\n        ->  Subquery Scan on _r_1  (cost=30010.48..30072.98 rows=5000 width=44) (actual time=82.221..84.049 rows=5000 loops=1)\n              Buffers: shared hit=36833\n              ->  Limit  (cost=30010.48..30022.98 rows=5000 width=116) (actual time=82.200..82.687 rows=5000 loops=1)\n                    Buffers: shared hit=36833\n                    ->  Sort  (cost=30010.48..30041.88 rows=12560 width=116) (actual time=82.199..82.395 rows=5000 loops=1)\n                          Sort Key: t2.trip_id\n                          Sort Method: top-N heapsort  Memory: 736kB\n                          Buffers: shared hit=36833\n                          ->  Bitmap Heap Scan on taxi_trips t2  (cost=141.77..29176.01 rows=12560 width=116) (actual time=12.421..69.681 rows=72869 loops=1)\n                                Recheck Cond: (dropoff_zone_id = t0.location_id)\n                                Heap Blocks: exact=36769\n                                Buffers: shared hit=36833\n                                ->  Bitmap Index Scan on bench_dropoff  (cost=0.00..138.63 rows=12560 width=0) (actual time=6.239..6.239 rows=72869 loops=1)\n                                      Index Cond: (dropoff_zone_id = t0.location_id)\n                                      Buffers: shared hit=64\nPlanning:\n  Buffers: shared hit=178\nPlanning Time: 0.731 ms\nExecution Time: 208.009 ms"
+    ]
+   },
+   "samples": 319,
+   "steps": [
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 1.7722055723696124,
+     "cpu_ms": 1.7722055723696124,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 1.4495732758612985,
+     "cpu_ms": 1.4495732758612985
+    },
+    {
+     "step": "kernel threads that poll each uvloop event loop's io_uring queue",
+     "language": "Linux",
+     "ms": 1.317793887146635,
+     "cpu_ms": 1.317793887146635
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 1.1860144984319712,
+     "cpu_ms": 1.1860144984319712
+    },
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 1.090588044535146,
+     "cpu_ms": 1.090588044535146,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 1.090588044535146
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.545294022267573,
+     "cpu_ms": 0.545294022267573,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.545294022267573
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.42169404388692316,
+     "cpu_ms": 0.42169404388692316
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.4089705167006798,
+     "cpu_ms": 0.4089705167006798,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.4089705167006798
+    },
+    {
+     "step": "read and write the control plane",
+     "language": "Python",
+     "ms": 0.13632350556689324,
+     "cpu_ms": 0.13632350556689324,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "background work, not on a request's path: reads of the model's version and settings"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.052711755485865396,
+     "cpu_ms": 0.052711755485865396
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.026355877742932698,
+     "cpu_ms": 0.026355877742932698
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.0,
+     "cpu_ms": 0.0
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 69.81550588883086,
+     "cpu_ms": 300.06932499999834
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 1121.8169691111739,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "two_lists_10000",
+   "values_in": "variables",
+   "clients": 64,
+   "mean_ms": 4721.357748148148,
+   "p50_ms": 3441.679569,
+   "cpu_ms_per_request": {
+    "product": 7.402348148146605,
+    "postgresql": 294.992666666667
+   },
+   "served": {
+    "rust": 199,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 18,
+    "mean_ms": 69.81550588883086,
+    "p50_ms": 68.70176499978697,
+    "p95_ms": 83.10612999957812,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 1562894.3333333333,
+    "prepared_p50_ms": 69.6913179999683,
+    "prepared_mean_ms": 71.37601400002798,
+    "plans": [
+     "Nested Loop Left Join  (cost=64361.82..64368.17 rows=1 width=84) (actual time=207.255..207.274 rows=1 loops=1)\n  Buffers: shared hit=76125\n  ->  Nested Loop Left Join  (cost=34276.34..34282.67 rows=1 width=52) (actual time=115.908..115.924 rows=1 loops=1)\n        Buffers: shared hit=39292\n        ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.020..0.032 rows=1 loops=1)\n              Filter: (location_id = 163)\n              Rows Removed by Filter: 264\n              Buffers: shared hit=3\n        ->  Aggregate  (cost=34276.34..34276.35 rows=1 width=32) (actual time=115.885..115.887 rows=1 loops=1)\n              Buffers: shared hit=39289\n              ->  Subquery Scan on _r  (cost=34201.33..34263.83 rows=5000 width=44) (actual time=106.487..108.334 rows=5000 loops=1)\n                    Buffers: shared hit=39289\n                    ->  Limit  (cost=34201.33..34213.83 rows=5000 width=116) (actual time=106.455..106.949 rows=5000 loops=1)\n                          Buffers: shared hit=39289\n                          ->  Sort  (cost=34201.33..34239.93 rows=15439 width=116) (actual time=106.453..106.660 rows=5000 loops=1)\n                                Sort Key: t1.trip_id\n                                Sort Method: top-N heapsort  Memory: 736kB\n                                Buffers: shared hit=39289\n                                ->  Bitmap Heap Scan on taxi_trips t1  (cost=176.08..33175.59 rows=15439 width=116) (actual time=12.840..91.150 rows=85692 loops=1)\n                                      Recheck Cond: (pickup_zone_id = t0.location_id)\n                                      Heap Blocks: exact=39211\n                                      Buffers: shared hit=39286\n                                      ->  Bitmap Index Scan on taxi_trips_pickup_zone_id_idx  (cost=0.00..172.22 rows=15439 width=0) (actual time=6.807..6.807 rows=85692 loops=1)\n                                            Index Cond: (pickup_zone_id = t0.location_id)\n                                            Buffers: shared hit=75\n  ->  Aggregate  (cost=30085.48..30085.49 rows=1 width=32) (actual time=91.342..91.343 rows=1 loops=1)\n        Buffers: shared hit=36833\n        ->  Subquery Scan on _r_1  (cost=30010.48..30072.98 rows=5000 width=44) (actual time=82.221..84.049 rows=5000 loops=1)\n              Buffers: shared hit=36833\n              ->  Limit  (cost=30010.48..30022.98 rows=5000 width=116) (actual time=82.200..82.687 rows=5000 loops=1)\n                    Buffers: shared hit=36833\n                    ->  Sort  (cost=30010.48..30041.88 rows=12560 width=116) (actual time=82.199..82.395 rows=5000 loops=1)\n                          Sort Key: t2.trip_id\n                          Sort Method: top-N heapsort  Memory: 736kB\n                          Buffers: shared hit=36833\n                          ->  Bitmap Heap Scan on taxi_trips t2  (cost=141.77..29176.01 rows=12560 width=116) (actual time=12.421..69.681 rows=72869 loops=1)\n                                Recheck Cond: (dropoff_zone_id = t0.location_id)\n                                Heap Blocks: exact=36769\n                                Buffers: shared hit=36833\n                                ->  Bitmap Index Scan on bench_dropoff  (cost=0.00..138.63 rows=12560 width=0) (actual time=6.239..6.239 rows=72869 loops=1)\n                                      Index Cond: (dropoff_zone_id = t0.location_id)\n                                      Buffers: shared hit=64\nPlanning:\n  Buffers: shared hit=178\nPlanning Time: 0.731 ms\nExecution Time: 208.009 ms"
+    ]
+   },
+   "samples": 957,
+   "steps": [
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 1.7509267672810678,
+     "cpu_ms": 1.7509267672810678,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 1.5005805023411092,
+     "cpu_ms": 1.5005805023411092
+    },
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 1.151925504790176,
+     "cpu_ms": 1.151925504790176,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 1.151925504790176
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 1.1293028522773296,
+     "cpu_ms": 1.1293028522773296
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.5990012624908917,
+     "cpu_ms": 0.5990012624908917,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.5990012624908917
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.46077020191607043,
+     "cpu_ms": 0.46077020191607043,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.46077020191607043
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.35580774797778875,
+     "cpu_ms": 0.35580774797778875
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.3225391413412493,
+     "cpu_ms": 0.3225391413412493,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.3225391413412493
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.09281941251594489,
+     "cpu_ms": 0.09281941251594489
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.023204853128986222,
+     "cpu_ms": 0.023204853128986222
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.015469902085990818,
+     "cpu_ms": 0.015469902085990818
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.0,
+     "cpu_ms": 0.0
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 69.81550588883086,
+     "cpu_ms": 294.992666666667
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 4644.13989411117,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "zone_aggregate_1000",
+   "values_in": "variables",
+   "clients": 16,
+   "mean_ms": 7.883320085399902,
+   "p50_ms": 7.376248,
+   "cpu_ms_per_request": {
+    "product": 0.31248743636065107,
+    "postgresql": 1.9637004434225571
+   },
+   "served": {
+    "rust": 7098,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 846,
+    "mean_ms": 1.1730009302480209,
+    "p50_ms": 1.1684689998219255,
+    "p95_ms": 1.7041569999491912,
+    "statements": 2,
+    "named": true,
+    "row_bytes": 30.166666666666668,
+    "prepared_p50_ms": 1.0332719994039508,
+    "prepared_mean_ms": 1.1659288849944165,
+    "plans": [
+     "Seq Scan on taxi_zones  (cost=0.00..6.31 rows=1 width=20) (actual time=0.015..0.027 rows=1 loops=1)\n  Filter: (location_id = 80)\n  Rows Removed by Filter: 264\n  Buffers: shared hit=3\nPlanning:\n  Buffers: shared hit=64\nPlanning Time: 0.343 ms\nExecution Time: 0.048 ms",
+     "Aggregate  (cost=1262.81..1262.82 rows=1 width=40) (actual time=2.282..2.283 rows=1 loops=1)\n  Buffers: shared hit=589\n  ->  Bitmap Heap Scan on taxi_trips  (cost=7.02..1261.14 rows=334 width=6) (actual time=0.165..2.129 rows=676 loops=1)\n        Recheck Cond: (pickup_zone_id = 80)\n        Heap Blocks: exact=586\n        Buffers: shared hit=589\n        ->  Bitmap Index Scan on taxi_trips_pickup_zone_id_idx  (cost=0.00..6.93 rows=334 width=0) (actual time=0.097..0.098 rows=676 loops=1)\n              Index Cond: (pickup_zone_id = 80)\n              Buffers: shared hit=3\nPlanning:\n  Buffers: shared hit=98\nPlanning Time: 0.227 ms\nExecution Time: 2.332 ms"
+    ]
+   },
+   "samples": 1882,
+   "steps": [
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.10332437170084985,
+     "cpu_ms": 0.10332437170084985,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.10332437170084985
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.062098991072733,
+     "cpu_ms": 0.062098991072733
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.039019419524310844,
+     "cpu_ms": 0.039019419524310844
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.03138157570253085,
+     "cpu_ms": 0.03138157570253085
+    },
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.029744894883577993,
+     "cpu_ms": 0.029744894883577993,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.02348281175019315,
+     "cpu_ms": 0.02348281175019315,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.02348281175019315
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.008135964071026515,
+     "cpu_ms": 0.008135964071026515
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.006641603323286952,
+     "cpu_ms": 0.006641603323286952
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.00626208313338484,
+     "cpu_ms": 0.00626208313338484,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.00626208313338484
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.00156552078334621,
+     "cpu_ms": 0.00156552078334621,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.00156552078334621
+    },
+    {
+     "step": "take the GIL and release Python objects on the compiled path's thread",
+     "language": "C",
+     "ms": 0.0006641603323286952,
+     "cpu_ms": 0.0006641603323286952
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.0001660400830821738,
+     "cpu_ms": 0.0001660400830821738
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.0070720452536043865,
+     "cpu_ms": 0.011839187883227815
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 1.1659288849944165,
+     "cpu_ms": 1.9518612555393293
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 6.397831718791229,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "zone_trips_100",
+   "values_in": "variables",
+   "clients": 16,
+   "mean_ms": 25.040050078247262,
+   "p50_ms": 9.39416,
+   "cpu_ms_per_request": {
+    "product": 0.34666040688586086,
+    "postgresql": 6.260654668753249
+   },
+   "served": {
+    "rust": 2501,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 1014,
+    "mean_ms": 0.9818223303762144,
+    "p50_ms": 0.8794390005277819,
+    "p95_ms": 1.488540999162069,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 15422.5,
+    "prepared_p50_ms": 0.8816680001473287,
+    "prepared_mean_ms": 0.9749212411781414,
+    "plans": [
+     "Nested Loop Left Join  (cost=869.59..875.93 rows=1 width=52) (actual time=0.661..0.665 rows=1 loops=1)\n  Buffers: shared hit=46\n  ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.030..0.033 rows=1 loops=1)\n        Filter: (location_id = 237)\n        Rows Removed by Filter: 264\n        Buffers: shared hit=3\n  ->  Aggregate  (cost=869.59..869.60 rows=1 width=32) (actual time=0.629..0.629 rows=1 loops=1)\n        Buffers: shared hit=43\n        ->  Subquery Scan on _r  (cost=0.43..869.34 rows=100 width=44) (actual time=0.068..0.436 rows=100 loops=1)\n              Buffers: shared hit=43\n              ->  Limit  (cost=0.43..868.34 rows=100 width=116) (actual time=0.043..0.385 rows=100 loops=1)\n                    Buffers: shared hit=43\n                    ->  Index Scan using taxi_trips_pkey on taxi_trips t1  (cost=0.43..133997.41 rows=15439 width=116) (actual time=0.042..0.377 rows=100 loops=1)\n                          Filter: (pickup_zone_id = t0.location_id)\n                          Rows Removed by Filter: 1932\n                          Buffers: shared hit=43\nPlanning:\n  Buffers: shared hit=178\nPlanning Time: 0.602 ms\nExecution Time: 0.740 ms"
+    ]
+   },
+   "samples": 657,
+   "steps": [
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.10130715087075386,
+     "cpu_ms": 0.10130715087075386,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.10130715087075386
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.05645763095401387,
+     "cpu_ms": 0.05645763095401387
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.040100747219673404,
+     "cpu_ms": 0.040100747219673404
+    },
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.03493350030025995,
+     "cpu_ms": 0.03493350030025995,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.03165848464711058,
+     "cpu_ms": 0.03165848464711058
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.03144015027023395,
+     "cpu_ms": 0.03144015027023395,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.03144015027023395
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.024453450210181964,
+     "cpu_ms": 0.024453450210181964,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.024453450210181964
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.010480050090077984,
+     "cpu_ms": 0.010480050090077984,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.010480050090077984
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.0068593383402072924,
+     "cpu_ms": 0.0068593383402072924
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.00580405551863694,
+     "cpu_ms": 0.00580405551863694
+    },
+    {
+     "step": "kernel threads that poll each uvloop event loop's io_uring queue",
+     "language": "Linux",
+     "ms": 0.0026382070539258816,
+     "cpu_ms": 0.0026382070539258816
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.0005276414107851763,
+     "cpu_ms": 0.0005276414107851763
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.006901089198072974,
+     "cpu_ms": 0.044005249188865746
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 0.9749212411781414,
+     "cpu_ms": 6.216649419564383
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 23.711567340985187,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "zone_trips_100",
+   "values_in": "variables",
+   "clients": 64,
+   "mean_ms": 95.81167265469062,
+   "p50_ms": 67.455125,
+   "cpu_ms_per_request": {
+    "product": 0.36480039920163193,
+    "postgresql": 5.987443612774385
+   },
+   "served": {
+    "rust": 2699,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 1014,
+    "mean_ms": 0.9818223303762144,
+    "p50_ms": 0.8794390005277819,
+    "p95_ms": 1.488540999162069,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 15422.5,
+    "prepared_p50_ms": 0.8816680001473287,
+    "prepared_mean_ms": 0.9749212411781414,
+    "plans": [
+     "Nested Loop Left Join  (cost=869.59..875.93 rows=1 width=52) (actual time=0.661..0.665 rows=1 loops=1)\n  Buffers: shared hit=46\n  ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.030..0.033 rows=1 loops=1)\n        Filter: (location_id = 237)\n        Rows Removed by Filter: 264\n        Buffers: shared hit=3\n  ->  Aggregate  (cost=869.59..869.60 rows=1 width=32) (actual time=0.629..0.629 rows=1 loops=1)\n        Buffers: shared hit=43\n        ->  Subquery Scan on _r  (cost=0.43..869.34 rows=100 width=44) (actual time=0.068..0.436 rows=100 loops=1)\n              Buffers: shared hit=43\n              ->  Limit  (cost=0.43..868.34 rows=100 width=116) (actual time=0.043..0.385 rows=100 loops=1)\n                    Buffers: shared hit=43\n                    ->  Index Scan using taxi_trips_pkey on taxi_trips t1  (cost=0.43..133997.41 rows=15439 width=116) (actual time=0.042..0.377 rows=100 loops=1)\n                          Filter: (pickup_zone_id = t0.location_id)\n                          Rows Removed by Filter: 1932\n                          Buffers: shared hit=43\nPlanning:\n  Buffers: shared hit=178\nPlanning Time: 0.602 ms\nExecution Time: 0.740 ms"
+    ]
+   },
+   "samples": 716,
+   "steps": [
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.09559148529226055,
+     "cpu_ms": 0.09559148529226055,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.09559148529226055
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.0662347093522516,
+     "cpu_ms": 0.0662347093522516
+    },
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.054168508332280985,
+     "cpu_ms": 0.054168508332280985,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.04840228760356849,
+     "cpu_ms": 0.04840228760356849
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.03617434126161434,
+     "cpu_ms": 0.03617434126161434
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.022304679901527465,
+     "cpu_ms": 0.022304679901527465,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.022304679901527465
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.012745531372301408,
+     "cpu_ms": 0.012745531372301408,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.012745531372301408
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.009559148529226055,
+     "cpu_ms": 0.009559148529226055,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.009559148529226055
+    },
+    {
+     "step": "read and write the control plane",
+     "language": "Python",
+     "ms": 0.006372765686150704,
+     "cpu_ms": 0.006372765686150704,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "background work, not on a request's path: reads of the model's version and settings"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.006113973170977071,
+     "cpu_ms": 0.006113973170977071
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.005604475406728982,
+     "cpu_ms": 0.005604475406728982
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.0015284932927442678,
+     "cpu_ms": 0.0015284932927442678
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.006901089198072974,
+     "cpu_ms": 0.04208488762356361
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 0.9749212411781414,
+     "cpu_ms": 5.945358725150822
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 94.46504992511278,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "zone_trips_1000",
+   "values_in": "variables",
+   "clients": 64,
+   "mean_ms": 404.225212631579,
+   "p50_ms": 338.789554,
+   "cpu_ms_per_request": {
+    "product": 1.1116084210525994,
+    "postgresql": 25.26006947368411
+   },
+   "served": {
+    "rust": 620,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 96,
+    "mean_ms": 10.414551468755917,
+    "p50_ms": 7.974680999723205,
+    "p95_ms": 14.79738499983796,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 155158.83333333334,
+    "prepared_p50_ms": 7.6643740003419225,
+    "prepared_mean_ms": 10.327074685240708,
+    "plans": [
+     "Nested Loop Left Join  (cost=8692.06..8698.39 rows=1 width=52) (actual time=12.547..12.563 rows=1 loops=1)\n  Buffers: shared hit=1535\n  ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.019..0.034 rows=1 loops=1)\n        Filter: (location_id = 140)\n        Rows Removed by Filter: 264\n        Buffers: shared hit=3\n  ->  Aggregate  (cost=8692.06..8692.07 rows=1 width=32) (actual time=12.524..12.525 rows=1 loops=1)\n        Buffers: shared hit=1532\n        ->  Subquery Scan on _r  (cost=0.43..8689.55 rows=1000 width=44) (actual time=0.080..10.748 rows=1000 loops=1)\n              Buffers: shared hit=1532\n              ->  Limit  (cost=0.43..8679.55 rows=1000 width=116) (actual time=0.060..10.471 rows=1000 loops=1)\n                    Buffers: shared hit=1532\n                    ->  Index Scan using taxi_trips_pkey on taxi_trips t1  (cost=0.43..133997.41 rows=15439 width=116) (actual time=0.060..10.401 rows=1000 loops=1)\n                          Filter: (pickup_zone_id = t0.location_id)\n                          Rows Removed by Filter: 77906\n                          Buffers: shared hit=1532\nPlanning:\n  Buffers: shared hit=178\nPlanning Time: 0.541 ms\nExecution Time: 12.678 ms"
+    ]
+   },
+   "samples": 516,
+   "steps": [
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.2701466976744108,
+     "cpu_ms": 0.2701466976744108,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.2701466976744108
+    },
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.2274919559363459,
+     "cpu_ms": 0.2274919559363459,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 0.20034802937575918,
+     "cpu_ms": 0.20034802937575918
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 0.14433675234597707,
+     "cpu_ms": 0.14433675234597707
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.09694259485923833,
+     "cpu_ms": 0.09694259485923833
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.05687298898408648,
+     "cpu_ms": 0.05687298898408648,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.05687298898408648
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.05687298898408648,
+     "cpu_ms": 0.05687298898408648,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.05687298898408648
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.02843649449204324,
+     "cpu_ms": 0.02843649449204324,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.02843649449204324
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.015079959200325961,
+     "cpu_ms": 0.015079959200325961
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.008617119543043407,
+     "cpu_ms": 0.008617119543043407
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.0064628396572825545,
+     "cpu_ms": 0.0064628396572825545
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.08747678351520882,
+     "cpu_ms": 0.21217136768277536
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 10.327074685240708,
+     "cpu_ms": 25.047898106001334
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 392.69905274177046,
+     "cpu_ms": 0.0
+    }
+   ]
+  },
+  {
+   "setup": "lean",
+   "form": "zone_trips_10000",
+   "values_in": "variables",
+   "clients": 16,
+   "mean_ms": 685.7389714285714,
+   "p50_ms": 557.129307,
+   "cpu_ms_per_request": {
+    "product": 5.992271428567619,
+    "postgresql": 171.26542857142795
+   },
+   "served": {
+    "rust": 90,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "alone": {
+    "n": 18,
+    "mean_ms": 145.4838523888308,
+    "p50_ms": 111.80227899967576,
+    "p95_ms": 365.3502249999292,
+    "statements": 1,
+    "named": true,
+    "row_bytes": 1560473.8333333333,
+    "prepared_p50_ms": 104.46824100017693,
+    "prepared_mean_ms": 145.30094505552267,
+    "plans": [
+     "Nested Loop Left Join  (cost=34399.71..34406.04 rows=1 width=52) (actual time=77.881..77.898 rows=1 loops=1)\n  Buffers: shared hit=23229\n  ->  Seq Scan on taxi_zones t0  (cost=0.00..6.31 rows=1 width=20) (actual time=0.017..0.030 rows=1 loops=1)\n        Filter: (location_id = 137)\n        Rows Removed by Filter: 264\n        Buffers: shared hit=3\n  ->  Aggregate  (cost=34399.71..34399.72 rows=1 width=32) (actual time=77.861..77.864 rows=1 loops=1)\n        Buffers: shared hit=23226\n        ->  Subquery Scan on _r  (cost=34249.70..34374.70 rows=10000 width=44) (actual time=58.846..62.527 rows=10000 loops=1)\n              Buffers: shared hit=23226\n              ->  Limit  (cost=34249.70..34274.70 rows=10000 width=116) (actual time=58.810..59.783 rows=10000 loops=1)\n                    Buffers: shared hit=23226\n                    ->  Sort  (cost=34249.70..34288.30 rows=15439 width=116) (actual time=58.809..59.227 rows=10000 loops=1)\n                          Sort Key: t1.trip_id\n                          Sort Method: top-N heapsort  Memory: 1472kB\n                          Buffers: shared hit=23226\n                          ->  Bitmap Heap Scan on taxi_trips t1  (cost=176.08..33175.59 rows=15439 width=116) (actual time=6.484..50.215 rows=32984 loops=1)\n                                Recheck Cond: (pickup_zone_id = t0.location_id)\n                                Heap Blocks: exact=23192\n                                Buffers: shared hit=23223\n                                ->  Bitmap Index Scan on taxi_trips_pickup_zone_id_idx  (cost=0.00..172.22 rows=15439 width=0) (actual time=3.228..3.229 rows=32984 loops=1)\n                                      Index Cond: (pickup_zone_id = t0.location_id)\n                                      Buffers: shared hit=31\nPlanning:\n  Buffers: shared hit=178\nPlanning Time: 0.566 ms\nExecution Time: 78.239 ms"
+    ]
+   },
+   "samples": 402,
+   "steps": [
+    {
+     "step": "sockets, wake-ups and memory pages (kernel)",
+     "language": "Linux",
+     "ms": 1.6993008528773845,
+     "cpu_ms": 1.6993008528773845
+    },
+    {
+     "step": "copy and allocate memory (libc), for the two Rust steps",
+     "language": "C",
+     "ms": 1.371365600567714,
+     "cpu_ms": 1.371365600567714
+    },
+    {
+     "step": "take each request's record off the audit queue, meter it and write it",
+     "language": "Python",
+     "ms": 0.8446817104946064,
+     "cpu_ms": 0.8446817104946064,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the queue is compiled already (rust/ops/audit); the writer's thread still wakes for it, with the audit log off too, and inserts from Python"
+     },
+     "saves_ms": 0.8446817104946064
+    },
+    {
+     "step": "the event loop and the workers' background tasks",
+     "language": "Python",
+     "ms": 0.767892464086006,
+     "cpu_ms": 0.767892464086006,
+     "verdict": {
+      "compiled_as": "nothing",
+      "cheaper": "no conversion",
+      "why": "it wakes whether or not a request comes; the compiled path does not pass through it"
+     },
+     "saves_ms": 0.0
+    },
+    {
+     "step": "compile GraphQL to SQL, apply the role's rules, route",
+     "language": "Python",
+     "ms": 0.46073547845160356,
+     "cpu_ms": 0.46073547845160356,
+     "verdict": {
+      "compiled_as": "C (mypyc)",
+      "cheaper": "C (mypyc)",
+      "why": "typed Python over sqlglot's nodes: mypyc keeps one implementation; a Rust port would carry the whole compiler. A kept plan avoids it"
+     },
+     "saves_ms": 0.46073547845160356
+    },
+    {
+     "step": "give the compiled path's connections back and settle its log, meters and spans",
+     "language": "Python",
+     "ms": 0.30715698563440236,
+     "cpu_ms": 0.30715698563440236,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path keeps the records already; a pool it owns would need no thread of Python's"
+     },
+     "saves_ms": 0.30715698563440236
+    },
+    {
+     "step": "read the HTTP request, find the kept read, bind its values, send the answer",
+     "language": "Rust",
+     "ms": 0.2832168088128974,
+     "cpu_ms": 0.2832168088128974
+    },
+    {
+     "step": "run the statement and stream its rows from Python",
+     "language": "Python",
+     "ms": 0.15357849281720118,
+     "cpu_ms": 0.15357849281720118,
+     "verdict": {
+      "compiled_as": "Rust",
+      "cheaper": "Rust",
+      "why": "the compiled path does this step already (rust/ops/pgexec and the JSON encoder); the request has to be one it serves"
+     },
+     "saves_ms": 0.15357849281720118
+    },
+    {
+     "step": "threads of libraries (gRPC, Flight, DuckDB) beside the requests",
+     "language": "C",
+     "ms": 0.04471844349677328,
+     "cpu_ms": 0.04471844349677328
+    },
+    {
+     "step": "send the statement and read its rows (libpq)",
+     "language": "C",
+     "ms": 0.04471844349677328,
+     "cpu_ms": 0.04471844349677328
+    },
+    {
+     "step": "write the answer's JSON from the rows",
+     "language": "Rust",
+     "ms": 0.014906147832257759,
+     "cpu_ms": 0.014906147832257759
+    },
+    {
+     "step": "parse and plan the statement",
+     "language": "PostgreSQL",
+     "ms": 0.1829073333081226,
+     "cpu_ms": 0.21532082298830846
+    },
+    {
+     "step": "run the statement",
+     "language": "PostgreSQL",
+     "ms": 145.30094505552267,
+     "cpu_ms": 171.05010774843964
+    },
+    {
+     "step": "waiting",
+     "language": "",
+     "ms": 534.262847611173,
+     "cpu_ms": 0.0
+    }
+   ]
+  }
+ ]
+}

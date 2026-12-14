@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -277,7 +278,7 @@ def test_a_tier_that_never_comes_up_is_named_failed_not_starting(monkeypatch, co
     state["status"] = "RUNNING"
     sandbox_wake._refused.clear()
     now = {"t": 1000.0}
-    monkeypatch.setattr(sandbox_wake.time, "monotonic", lambda: now["t"])
+    monkeypatch.setattr(sandbox_wake, "time", SimpleNamespace(monotonic=lambda: now["t"]))
     client = _ui(monkeypatch, INSTANCE, tmp_path)
 
     assert client.post("/public/demos/retail").json()["code"] == "sandbox.starting"
@@ -296,7 +297,7 @@ def test_the_count_starts_when_the_vm_was_last_found_down(monkeypatch, compute, 
     state, _calls = compute
     sandbox_wake._refused.clear()
     now = {"t": 1000.0}
-    monkeypatch.setattr(sandbox_wake.time, "monotonic", lambda: now["t"])
+    monkeypatch.setattr(sandbox_wake, "time", SimpleNamespace(monotonic=lambda: now["t"]))
     client = _ui(monkeypatch, INSTANCE, tmp_path)
     client.post("/public/demos/retail")  # TERMINATED: started
     now["t"] += sandbox_wake.FAILED_AFTER_S + 1
@@ -312,7 +313,7 @@ def test_a_refusal_long_after_the_last_starts_a_new_count(monkeypatch, compute, 
     state["status"] = "RUNNING"
     sandbox_wake._refused.clear()
     now = {"t": 1000.0}
-    monkeypatch.setattr(sandbox_wake.time, "monotonic", lambda: now["t"])
+    monkeypatch.setattr(sandbox_wake, "time", SimpleNamespace(monotonic=lambda: now["t"]))
     client = _ui(monkeypatch, INSTANCE, tmp_path)
     client.post("/public/demos/retail")
     now["t"] += sandbox_wake.REFUSAL_GAP_S + 1
@@ -351,8 +352,6 @@ def test_a_vm_building_ahead_is_not_stopped(monkeypatch):
 def test_a_template_whose_stores_went_down_is_retired(monkeypatch):
     """REQ-2006: the provisioning template polled its warehouse for hours after the node took it
     down (1032 PoolTimeouts in a morning), on the worker visitors' opens run on."""
-    from types import SimpleNamespace
-
     from provisa.api import app, demo_templates
     from provisa.scheduler import jobs
 

@@ -26,6 +26,7 @@ from provisa.api.admin import discovery_dimension, join_through
 from provisa.api.app import state
 from provisa.api.errors import ApiError
 from provisa.core.relationship_naming import RelationshipNameTaken
+from provisa.core.repositories.key_size import KeyColumnUnsized
 from provisa.core.repositories.relationship import ColumnNotRegistered
 from provisa.discovery import candidates as candidates_repo
 from provisa.discovery import gather
@@ -990,6 +991,8 @@ async def accept_candidate(
                 table=exc.table_name,
                 columns=", ".join(exc.columns),
             ) from exc
+        except KeyColumnUnsized as exc:  # REQ-826
+            raise ApiError(409, exc.code, str(exc), **exc.params) from exc
 
 
 @router.post("/candidates/{candidate_id}/reject")

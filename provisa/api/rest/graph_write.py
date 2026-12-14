@@ -25,7 +25,6 @@ counters (provisa.cypher.counters).
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import Any
 
@@ -117,7 +116,7 @@ class CypherReads:
         self.answered: list[Response] = []
 
     async def __call__(self, query: str, params: dict) -> tuple[list[str], list[list[Any]]]:
-        from provisa.api.rest.cypher_router import CypherRequest, _answer
+        from provisa.api.rest.cypher_router import CypherRequest, RowsAnswer, _answer
 
         response = await _answer(
             CypherRequest(query=query, params=params),
@@ -128,9 +127,9 @@ class CypherReads:
         self.answered.append(response)
         if response.status_code != 200:
             raise ReadAnswered(response)
-        content = json.loads(bytes(response.body))
-        columns = content["columns"]
-        rows = [[r[c] for c in columns] if isinstance(r, dict) else r for r in content["rows"]]
+        assert isinstance(response, RowsAnswer), "a read for a write answers its values"
+        columns = response.columns
+        rows = [[r[c] for c in columns] if isinstance(r, dict) else r for r in response.rows]
         return columns, rows
 
 

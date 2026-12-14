@@ -66,8 +66,8 @@ GET /auth/provider-type
 - `X-Provisa-Role` — 要代為執行的角色（開發模式）；啟用身分驗證時為角色要求，只有在該角色已指派給使用者時才會生效
 - `Accept` — 回應格式（見內容協商）
 - `Authorization` — 啟用驗證時為 `Bearer <token>`
-- `X-Provisa-Redirect-Format` — S3 重新導向輸出的 MIME 類型
-- `X-Provisa-Redirect-Threshold` — 觸發重新導向的資料列數門檻
+- `X-Provisa-Redirect-Format` — 重新導向檔案的格式，以名稱或 MIME 類型指定；若沒有同時傳送門檻，則不論大小都強制重新導向
+- `X-Provisa-Redirect-Threshold` — 此結果超過該資料列數即重新導向；毋須其他標頭，且不可高於營運者的門檻
 - `X-Provisa-Redirect` — 設為 `true` 可無條件強制重新導向
 
 **回應快取：** 透過操作層級指令 `@cached` 按請求選擇啟用（`query @cached(ttl: 60) { ... }`，`ttl` 可選）；同一指令亦適用於經 Arrow Flight 發送的 GraphQL。Cypher 以 `// @provisa cache=true` 或 `// @provisa cache_ttl=N` 行選擇啟用，SPARQL（`/data/sparql`）以 `# @provisa cache=true` 或 `# @provisa cache_ttl=N` 行選擇啟用，gRPC 以呼叫元數據 `x-provisa-cache: true` 或 `x-provisa-cache-ttl: N` 選擇啟用。沒有該指令時，請求既不讀取也不寫入回應快取。回應標頭 `X-Provisa-Cache` 報告 `HIT` 或 `MISS`。請參閱[快取](configuration.md#per-request-opt-in)。
@@ -119,15 +119,21 @@ curl -H 'Cache-Control: max-age=120' -H 'X-Provisa-Role: analyst' \
 }
 ```
 
-**回應（多根欄位，內嵌與重新導向混合）：**
+**回應（多根欄位重新導向）：**
 
 ```json
 {
   "data": {
-    "orders": [{"id": 1}],
+    "orders": null,
     "customers": null
   },
   "redirects": {
+    "orders": {
+      "redirect_url": "https://...",
+      "row_count": 50000,
+      "expires_in": 3600,
+      "content_type": "application/vnd.apache.parquet"
+    },
     "customers": {
       "redirect_url": "https://...",
       "row_count": 10000,
@@ -138,7 +144,7 @@ curl -H 'Cache-Control: max-age=120' -H 'X-Provisa-Role: analyst' \
 }
 ```
 
-多根欄位查詢會各自獨立執行每個根欄位。低於重新導向門檻的欄位以內嵌方式傳回；高於門檻的欄位則重新導向。`redirects` 索引鍵（複數）將欄位名稱對映到重新導向資訊。
+除非請求要求重新導向，否則多根欄位的回應不論欄位大小都以內嵌方式串流傳回。要求重新導向時，`redirects` 索引鍵（複數）會將欄位名稱對映到重新導向資訊。
 
 **快取標頭：**
 
@@ -163,7 +169,16 @@ curl -H 'Cache-Control: max-age=120' -H 'X-Provisa-Role: analyst' \
 
 ### 重新導向 {: #redirect }
 
-超出已設定資料列門檻的結果（或當 `X-Provisa-Redirect: true` 時）會寫入 S3，並傳回預先簽署的 URL。
+在以下四種情況下，結果會寫入 S3，並傳回預先簽署的 URL：
+
+- 資料列數超過營運者設定的門檻；
+- 資料列數超過請求以 `X-Provisa-Redirect-Threshold: N` 或 GraphQL 指令 `@redirect(threshold: N)` 指定的門檻；
+- 請求以 `X-Provisa-Redirect-Format` 或 `@redirect(format: ...)` 指定格式而沒有指定門檻，不論大小；
+- 請求傳送 `X-Provisa-Redirect: true`，不論大小。
+
+同時指定格式和門檻時，由門檻決定是否重新導向，格式則決定檔案如何寫入。未超過請求自身門檻的結果會以內嵌方式傳回。`X-Provisa-Redirect: true` 與門檻並用時，不論大小都會重新導向。高於營運者門檻的門檻會以 HTTP 403 拒絕。
+
+營運者的門檻不適用於經 HTTP 傳回的 GraphQL JSON 回應。除非請求以其餘三種方式之一要求重新導向，否則不論大小都以內嵌方式串流傳回。請參閱[為大型 GraphQL 回應設定 Redis 大小](configuration.md#size-redis-for-large-graphql-answers)。
 
 | 重新導向格式 | 寫入方 | 記憶體 |
 | --- | --- | --- |
@@ -233,6 +248,8 @@ Cypher 查詢也可以提交到僅限 Cypher 的 `POST /query/cypher` 端點。
 ```
 
 GraphQL 傳回 `{"data": ...}`，SQL 與 Cypher 傳回 `{"columns": [...], "rows": [...]}`。
+
+`X-Provisa-Redirect`、`X-Provisa-Redirect-Format` 和 `X-Provisa-Redirect-Threshold` 標頭適用於以上三者。請參閱[重新導向](#redirect)。
 
 ---
 
@@ -682,6 +699,16 @@ API 金鑰永遠不會傳回。`api_keys_set` 只說明組織是否為每個供�
 #### `PUT /admin/ai-models`
 
 更新組織的 AI 模型指派、向量模型登錄檔或自然語言速率限制。在下一個請求生效。
+
+`vector_models` 的每個項目都可以指定如何向其服務請求嵌入：
+
+| 欄位 | 含義 | 預設值 |
+|---|---|---|
+| `batch_texts` | 一個請求最多包含的文字數目 | `null`，即供應商本身的上限 |
+| `batch_tokens` | 一個請求最多包含的 token 數目 | `null`，即供應商本身的上限 |
+| `concurrent_requests` | 同時執行的請求數目 | `4` |
+
+不是大於零的整數的值會以 `400` 拒絕。
 
 #### `GET /admin/ai-models/vendors/{vendor}/models`
 
@@ -1335,7 +1362,7 @@ grpcurl -plaintext -H 'x-provisa-role: analyst' \
   -d '{}' localhost:50051 provisa.v1.ProvisaService/QueryOrders
 ```
 
-當啟動時載入的模型定義了 gRPC 服務時，gRPC 伺服器才會啟動。 此後每次呼叫都按模型的現況提供服務：伺服器執行期間註冊或變更的資料表，會在下一次呼叫時即被提供和描述，無需重新啟動。
+當啟動時載入的模型定義了 gRPC 服務時，gRPC 伺服器才會啟動。此後每次呼叫都由其 worker 所持有的模型提供服務。伺服器執行期間註冊或變更的資料表，會[在傳播間隔內](environments.md#changing-the-model-of-a-running-server)被提供和描述。
 
 #### 彙總與分組 RPC {: #aggregate-and-group-by-rpcs }
 

@@ -204,12 +204,37 @@ def test_a_longer_retry_after_is_waited_and_capped(monkeypatch, tmp_path):
     assert slept == [90, 300, 60]
 
 
-def test_a_refusal_other_than_429_is_not_retried(monkeypatch, tmp_path):
+def _not_found() -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("u", 404, "Not Found", email.message.Message(), None)
+
+
+def test_a_404_for_a_pinned_jar_is_waited_out_and_takes_the_jar(monkeypatch, tmp_path):
+    """Run 49200873062: Maven Central answered 404 for a published jar and served it later."""
+    _pin_every_sum_to(monkeypatch, _BODY)
+    slept = _sleeps(monkeypatch)
+    _serve_in_turn(monkeypatch, [_not_found(), _not_found(), _BODY])
+    path = pins.fetch(str(tmp_path / "trino-splunk"), "trino-splunk")
+    assert slept == [15, 30]
+    assert open(path, "rb").read() == _BODY
+
+
+def test_a_404_every_try_fails_by_name_after_the_bounded_tries(monkeypatch, tmp_path):
+    slept = _sleeps(monkeypatch)
+    urls = _serve(monkeypatch, _not_found())
+    with pytest.raises(
+        pins.TrinoPluginRefused, match=r"trino-file: https://.* was refused after 5 tries: .*404"
+    ):
+        pins.fetch(str(tmp_path / "trino-file"), "trino-file")
+    assert len(urls) == 5 and slept == [15, 30, 60, 120]
+    assert os.listdir(tmp_path / "trino-file") == []
+
+
+def test_a_refusal_other_than_429_or_404_is_not_retried(monkeypatch, tmp_path):
     slept = _sleeps(monkeypatch)
     urls = _serve(
-        monkeypatch, urllib.error.HTTPError("u", 404, "Not Found", email.message.Message(), None)
+        monkeypatch, urllib.error.HTTPError("u", 403, "Forbidden", email.message.Message(), None)
     )
-    with pytest.raises(pins.TrinoPluginRefused, match=r"trino-file: https://.* was refused: .*404"):
+    with pytest.raises(pins.TrinoPluginRefused, match=r"trino-file: https://.* was refused: .*403"):
         pins.fetch(str(tmp_path / "trino-file"), "trino-file")
     assert len(urls) == 1 and slept == []
     assert os.listdir(tmp_path / "trino-file") == []

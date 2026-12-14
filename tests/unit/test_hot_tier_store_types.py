@@ -99,7 +99,7 @@ async def test_startup_load_keeps_registered_types(monkeypatch, acting):
         "sources": [{"id": "pg", "type": "postgresql"}],
         "tables": [{"source_id": "pg", "schema": "public", "table": "events", "hot": True}],
     }
-    mgr = await hot_tables.init_hot_tables(raw, _Engine(), [REGISTERED], {}, {})
+    mgr = await hot_tables.init_hot_tables(raw, _Engine(), [REGISTERED], {}, {}, {})
     try:
         _assert_typed(mgr)
         (candidate,) = mgr.snapshot()

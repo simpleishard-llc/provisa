@@ -34,6 +34,9 @@ Kinds, and where their row lives:
   (REQ-826). It has no trigger. ``replica_state`` is state, written on every build and refresh;
   only two of its changes move a table between live and its replica, and the code that makes
   each advances the row itself (:func:`advance`, called by ``federation/replica_state.py``).
+* ``indexes`` — the tenant plane: which indexes the replicas and materialized views carry
+  (REQ-2015, REQ-2404), what the PostgreSQL engine's nested reads are stated by. No trigger, as
+  ``replica``: the code that changes a copy's index record advances it.
 * ``access`` — both planes: who may do what (REQ-2404). On the platform plane memberships,
   accounts, access tokens and the administrator slot; on the tenant plane role grants, and the
   tables of the model that say what a role or a person may do (:data:`ALSO_ACCESS`). A process
@@ -51,7 +54,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text, update
 
-from provisa.core import object_version
+from provisa.core import database, object_version
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection, Database
@@ -60,11 +63,12 @@ MODEL = "model"
 BUILD = "build"
 SETTINGS = "settings"
 REPLICA = "replica"
+INDEXES = "indexes"
 ACCESS = "access"
 
 # Tenant-plane kinds no trigger advances: the code that makes the change calls :func:`advance`
 # in the same transaction. Seeded beside the trigger-advanced kinds of TENANT_TABLES.
-TENANT_ADVANCED: tuple[str, ...] = (REPLICA,)
+TENANT_ADVANCED: tuple[str, ...] = (REPLICA, INDEXES)
 
 # Tenant-plane tables and the kind a write to each advances. ``model`` is every table the governed
 # model is built from (what ``_rebuild_schemas`` reads). Tables a reload itself writes, and runtime
@@ -325,7 +329,12 @@ def _install_postgresql(conn: Any, tables: dict[str, str], schema: str | None) -
     if schema is None:
         schema = conn.execute(text("SELECT current_schema()")).scalar_one()
     assert schema is not None
-    conn.execute(text(f"SELECT pg_advisory_xact_lock({_install_lock_key(schema)})"))
+    database.take_pg_transaction_lock(
+        conn,
+        _install_lock_key(schema),
+        database.CONTROL_PLANE_LOCK_WAIT_S,
+        database.CONTROL_PLANE_LOCK_HOLD_S,
+    )
     stamp = f'"{schema}".config_stamp'
     kinds = set(tables.values())
     _seed(conn, stamp, kinds | {BUILD} if MODEL in kinds else kinds)
@@ -406,7 +415,13 @@ async def advance(conn: "Connection", kind: str) -> None:
 async def read(db: "Database") -> dict[str, int]:
     """The stored stamps of ``db``'s plane, by kind. One short statement."""
     async with db.acquire() as conn:
-        rows = await conn.fetch("SELECT kind, stamp FROM config_stamp")
+        return await read_on(conn)
+
+
+async def read_on(conn: "Connection") -> dict[str, int]:
+    """:func:`read` on ``conn``, for a caller whose next statements there read the rows the stamps
+    are taken before."""
+    rows = await conn.fetch("SELECT kind, stamp FROM config_stamp")
     return {row["kind"]: int(row["stamp"]) for row in rows}
 
 

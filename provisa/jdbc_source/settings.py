@@ -32,6 +32,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from provisa.core.url_redaction import shown_address  # REQ-1575
+
 URL = "url"
 SQL_DIALECT = "sql_dialect"
 CAPABILITIES_PREFIX = "capabilities."
@@ -118,7 +120,9 @@ def backend(url: str) -> str:
         return "jdbc"
     scheme, sep, _ = url.partition("://")
     if not sep or not scheme:
-        raise InvalidJdbcSource(f"{url!r} is not a connection URL: it names no scheme")
+        raise InvalidJdbcSource(
+            f"{shown_address(url)!r} is not a connection URL: it names no scheme"
+        )
     return scheme.split("+", 1)[0].lower()
 
 
@@ -149,8 +153,9 @@ def _capabilities(url: str, key: str, value: str) -> frozenset[str]:
         )
     if ATTACH in named:
         if named_type(url) is None:
+            scheme = backend(url)
             raise InvalidJdbcSource(
-                f"{key}: a {backend(url)} URL has no engine attach to turn on: it names no "
+                f"{key}: a {scheme} URL has no engine attach to turn on: it names no "
                 "built-in source type"
             )
     return named

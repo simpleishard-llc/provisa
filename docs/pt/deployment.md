@@ -624,9 +624,11 @@ Observação: o AppImage do Provisa não roda dentro de um pod do Kubernetes. El
 7. Verifique a API:
 
    ```bash
-   kubectl port-forward svc/provisa 8000:8000 -n provisa
-   curl http://localhost:8000/health
+   kubectl port-forward svc/provisa-provisa 8000:8000 -n provisa
+   curl -k https://localhost:8000/health   # -k: the certificate is not issued for localhost
    ```
+
+   Com `tls.enabled: false`, use `http://` e omita `-k`.
 
 8. (Opcional) Habilite ingress para acesso externo: defina `ingress.enabled: true` e configure seu controlador de ingress
 
@@ -652,6 +654,8 @@ Observação: o AppImage do Provisa não roda dentro de um pod do Kubernetes. El
 | `redis.enabled` | `true` | Implantar StatefulSet Redis no cluster |
 | `redis.host` | `""` | Definir para usar Redis externo |
 | `redis.port` | `6379` | |
+| `redis.resources.limits.memory` | `512Mi` | Limite de memória do Redis no cluster |
+| `redis.maxmemoryPercent` | `75` | `maxmemory` do Redis, como porcentagem desse limite (1 a 99) |
 | `credentials.existingSecret` | | Secret com as senhas dos stores (obrigatório) |
 | `tls.enabled` | `true` | Serve todo endpoint por TLS a partir de `tls.secretName` |
 | `redis.tls` | `false` | |
@@ -665,10 +669,14 @@ Observação: o AppImage do Provisa não roda dentro de um pod do Kubernetes. El
 | `s3.bucket` | `provisa-results` | Bucket para redirecionamento de resultado grande |
 | `ingress.enabled` | `false` | Habilitar ingress |
 
+### Memória do Redis {: #redis-memory }
+
+O Redis no cluster tem um limite de memória de 512 MiB e um `maxmemory` de 384 MiB. As respostas GraphQL passam pelo Redis à medida que são enviadas. O Provisa guarda em cache até 90% do `maxmemory` e deixa o resto para os limites de taxa e as permissões de leitura ao vivo. Uma resposta que não cabe ainda é enviada inteira, mas não é guardada em cache. Para guardar em cache respostas maiores, aumente `redis.resources.limits.memory` e, com ele, `redis.storage`, porque o Redis também grava ali seus dados em um arquivo append-only. O `maxmemory` acompanha o limite. Ou aponte `redis.host` para um Redis externo dimensionado para elas, como descrito em [Dimensionar o Redis para respostas GraphQL grandes](configuration.md#size-redis-for-large-graphql-answers).
+
 ### Escalonamento {: #scaling }
 
 ```bash
-kubectl scale deployment/provisa --replicas=5 --namespace provisa
+kubectl scale deployment/provisa-provisa --replicas=5 --namespace provisa
 ```
 
 Os workers do motor de federação escalam de forma independente, e mais workers significam mais vazão e mais consultas ao mesmo tempo.
@@ -677,9 +685,9 @@ Os workers do motor de federação escalam de forma independente, e mais workers
 
 ```bash
 kubectl create configmap provisa-config \
-  --from-file=config.yaml=./config.yaml \
+  --from-file=provisa.yaml=./config.yaml \
   --namespace provisa --dry-run=client -o yaml | kubectl apply -f -
-kubectl rollout restart deployment/provisa --namespace provisa
+kubectl rollout restart deployment/provisa-provisa --namespace provisa
 ```
 
 ---
@@ -874,6 +882,8 @@ O conector do Databricks herda isso do `requests`, então não precisa de variá
 | `REDIS_PORT` | `6379` | Porta Redis |
 | `REDIS_PASSWORD` | | Senha Redis |
 | `REDIS_TLS` | `false` | Habilitar TLS para Redis |
+| `PROVISA_REDIS_HEADROOM_PERCENT` | `10` | Parcela do `maxmemory` do Redis, em porcentagem, que as gravações de cache deixam livre |
+| `PROVISA_REDIS_MEMORY_MB` | `1024` | Limite de memória, em MiB, do Redis que o `docker-compose.core.yml` inicia; seu `maxmemory` é 75% dele |
 | `TRINO_HOST` | `localhost` | Host do coordenador do motor de federação Trino |
 | `TRINO_PORT` | `8080` | Porta HTTP do coordenador do motor de federação Trino |
 | `PROVISA_ENGINE` | `duckdb` | Chave do motor de federação ativo; sobrepõe a config persistida |
@@ -897,6 +907,8 @@ O conector do Databricks herda isso do `requests`, então não precisa de variá
 
 ## Comandos CLI {: #cli-commands }
 
+O instalador do macOS, o AppImage do Linux e o `install.sh` instalam um comando `provisa` que gerencia os serviços. O comando do instalador do Windows tem `start`, `stop`, `restart`, `status` e `open`.
+
 ```bash
 provisa start              # Start all services
 provisa stop               # Stop all services
@@ -908,6 +920,8 @@ provisa export             # Print current config as YAML to stdout
 provisa export FILE        # Write current config as YAML to FILE
 provisa import FILE        # Replace running config with YAML from FILE
 ```
+
+Uma instalação via pip tem, em vez disso, o [comando embutido](cli.md), que roda em primeiro plano com `provisa run`. Para reiniciá-lo, pressione Ctrl+C e execute-o de novo.
 
 ### Fluxo de promoção de config (dev → test → prod) {: #config-promotion-workflow-dev-test-prod }
 

@@ -11,6 +11,7 @@
 """Unit tests for provisa/gql/translator.py."""
 
 import pytest
+import sqlglot.expressions as exp
 
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.label_map import (
@@ -2524,17 +2525,23 @@ def test_union_all_branch_includes_all_subsequent_optional_match_joins():
     )
 
 
-def test_an_optional_hop_reaching_several_relationships_is_refused():
-    """Each relationship an OPTIONAL hop reaches would be its own UNION branch of LEFT JOINs:
-    an inquiry with no pet would come back once per relationship. Refused, not miscounted."""
+def test_an_optional_hop_reaching_several_relationships_keeps_an_unmatched_row_once():
+    """Each relationship an OPTIONAL hop reaches is its own reading: an inquiry one of them
+    matches is answered by it alone, and one with no pet comes back once, not per relationship."""
     lm = _make_label_map_bidir_multi_hop()
     ast = parse_cypher(
         "MATCH (n:PetStore:Inquiries) OPTIONAL MATCH (n)-[r]-(m:PetStore:Pets) RETURN n, m"
     )
-    from provisa.gql.translator_types import CypherTranslateError
+    sql, _, _ = cypher_to_sql(ast, lm, {})
+    first, *others = [arm.sql() for arm in _union_arms(sql)]
+    assert others and "LEFT JOIN" in first and "EXISTS(" in first
+    assert not any("LEFT JOIN" in arm for arm in others)
 
-    with pytest.raises(CypherTranslateError, match="name the relationship type"):
-        cypher_to_sql(ast, lm, {})
+
+def _union_arms(tree) -> list:
+    if not isinstance(tree, exp.Union):
+        return [tree]
+    return [*_union_arms(tree.this), *_union_arms(tree.expression)]
 
 
 def _make_label_map_breed_chain() -> CypherLabelMap:

@@ -28,6 +28,7 @@ from types import SimpleNamespace
 
 from provisa.api import app, demo_sandbox, demo_synthetic, demo_templates, redaction_load
 from provisa.api.demo_templates import PublishedDemo
+from provisa.api.json_forms import change_in_force
 from provisa.api.org_runtime import OrgRegistry, runtime_key
 from provisa.core.env_classes import INHERIT, REFUSED, TEST_SYNTHETIC
 
@@ -65,11 +66,13 @@ def test_the_open_builds_each_environments_runtime_once_cloned_after_its_rows(mo
 
     async def _build(org_id, *, env, model_cloned=False, **kwargs):
         events.append(("built", org_id, env, model_cloned))
-        return SimpleNamespace(org_id=org_id, env=env)
+        return SimpleNamespace(org_id=org_id, env=env, json_form_change=change_in_force())
 
     registry = OrgRegistry()
     # The sandbox's prod runtime, built by the open before its environments (demo_sandbox._build).
-    registry.set(_SANDBOX, SimpleNamespace(org_id=_SANDBOX, env="prod"))
+    registry.set(
+        _SANDBOX, SimpleNamespace(org_id=_SANDBOX, env="prod", json_form_change=change_in_force())
+    )
     monkeypatch.setattr(demo_templates, "template_environments", _template_environments)
     monkeypatch.setattr(demo_templates, "create_environments", _create)
     monkeypatch.setattr(demo_synthetic, "copy_to_sandbox", _copy)

@@ -25,6 +25,8 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 
+from provisa.core import request_deadline
+
 Pause = Callable[[], AbstractContextManager[None]]
 
 _guard = threading.Lock()
@@ -32,9 +34,23 @@ _holders: dict[str, dict[int, Pause]] = {}
 _file_locks: dict[str, threading.Lock] = {}
 
 
+class ReadHold:
+    """One read of a :class:`ReadersWriterGate`. :attr:`kept` once what the block opened outlives
+    it and gives the read back itself (``release_read``)."""
+
+    __slots__ = ("kept",)
+
+    def __init__(self) -> None:
+        self.kept = False
+
+
 class ReadersWriterGate:
     """Many readers or one writer, never both; a waiting writer does not hold back new readers
-    (the engine's catalogue gate takes it so, ``duckdb_runtime._CatalogGate``)."""
+    (the engine's catalogue gate takes it so, ``duckdb_runtime._CatalogGate``).
+
+    A read or a write begins and ends in sections the request's deadline does not interrupt
+    (REQ-1905): a reader counted and never given back would hold off every later write, and a
+    writer every later read. The wait for either ends with the deadline."""
 
     def __init__(self) -> None:
         self._cond = threading.Condition()
@@ -44,7 +60,7 @@ class ReadersWriterGate:
     def acquire_read(self) -> None:
         with self._cond:
             while self._writing:
-                self._cond.wait()
+                request_deadline.wait_turn(self._cond)
             self._readers += 1
 
     def release_read(self) -> None:
@@ -54,25 +70,34 @@ class ReadersWriterGate:
                 self._cond.notify_all()
 
     @contextmanager
-    def read(self):
-        self.acquire_read()
+    def read(self) -> Iterator[ReadHold]:
+        shield = request_deadline.shielded()
+        hold: ReadHold | None = None
         try:
-            yield
+            with shield.lock:
+                shield.settle()
+                self.acquire_read()
+                hold = ReadHold()
+            yield hold
         finally:
-            self.release_read()
+            with shield.lock:
+                shield.settle()
+                if hold is not None and not hold.kept:
+                    self.release_read()
 
-    @contextmanager
-    def write(self):
+    def _begin_write(self) -> None:
         with self._cond:
             while self._writing or self._readers:
-                self._cond.wait()
+                request_deadline.wait_turn(self._cond)
             self._writing = True
-        try:
-            yield
-        finally:
-            with self._cond:
-                self._writing = False
-                self._cond.notify_all()
+
+    def _end_write(self) -> None:
+        with self._cond:
+            self._writing = False
+            self._cond.notify_all()
+
+    def write(self) -> AbstractContextManager[None]:
+        return request_deadline.holding(self._begin_write, self._end_write)
 
 
 class FileLocked(RuntimeError):

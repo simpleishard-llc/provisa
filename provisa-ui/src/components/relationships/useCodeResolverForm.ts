@@ -13,12 +13,16 @@
 import { useCallback, useState } from "react";
 import { useCodeResolvers } from "../../hooks/useAdminQueries";
 import { serverMessage } from "../../i18n/serverMessage";
-import type { MutationResult } from "../../types/admin";
+import type { ListedTable, MutationResult } from "../../types/admin";
 import { NEEDS_REBUILD_EVERY, rebuildEverySeconds } from "./incrementalOption";
-import { EMPTY_FORM, type RelForm } from "./relationship-types";
+import { givenSizes } from "./keySizes";
+import { EMPTY_FORM, type KeySizes, type RelForm } from "./relationship-types";
 
 interface CodeResolverFormPage {
   form: RelForm;
+  tables: ListedTable[];
+  /** The page's save of the sizes given for key columns (keySizes.useSaveKeySizes). */
+  saveKeySizes: (sizes: KeySizes) => Promise<string | null>;
   setForm: (f: RelForm) => void;
   setShowForm: (show: boolean) => void;
   setSaveProblem: (problem: string) => void;
@@ -36,7 +40,8 @@ interface CodeResolverFormPage {
 export function useCodeResolverForm(page: CodeResolverFormPage) {
   const { codeResolvers, saveCodeResolver, retireCodeResolver } = useCodeResolvers();
   const [saving, setSaving] = useState(false);
-  const { form, setForm, setShowForm, setSaveProblem, detail, refusal } = page;
+  const { form, tables, saveKeySizes, setForm, setShowForm, setSaveProblem, detail, refusal } =
+    page;
   // The form changes an existing set, whose id and kind stay as they are.
   const changing = form.targetType === "resolver" && form.originalId !== "";
 
@@ -54,6 +59,11 @@ export function useCodeResolverForm(page: CodeResolverFormPage) {
     setSaveProblem("");
     let result: MutationResult;
     try {
+      const unsaved = await saveKeySizes(givenSizes(form, tables)); // REQ-826
+      if (unsaved !== null) {
+        setSaveProblem(unsaved);
+        return;
+      }
       result = await saveCodeResolver(
         {
           id: form.id,
@@ -84,7 +94,17 @@ export function useCodeResolverForm(page: CodeResolverFormPage) {
     detail.open(form.id);
     setForm(EMPTY_FORM);
     setShowForm(false);
-  }, [form, changing, saveCodeResolver, detail, setForm, setSaveProblem, setShowForm]);
+  }, [
+    form,
+    tables,
+    changing,
+    saveKeySizes,
+    saveCodeResolver,
+    detail,
+    setForm,
+    setSaveProblem,
+    setShowForm,
+  ]);
 
   const retire = useCallback(
     async (id: string) => {

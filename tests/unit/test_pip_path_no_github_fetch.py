@@ -216,7 +216,7 @@ HOSTS: dict[str, str] = {
     "nodejs.org": "Node for JavaScript code sources (provisa/runtime_deps/code_runtimes.py). Move "
     "(follow-up): resolve the runtime through the organization's configured npm registry from "
     "per-platform Node packages on npm.",
-    "go.dev": "Go toolchain for Go code sources (code_runtimes.py). Move (follow-up): open "
+    "dl.google.com": "Go toolchain for Go code sources (code_runtimes.py). Move (follow-up): open "
     "question, no upstream Go toolchain on PyPI, Maven Central or npm; republish the pinned "
     "toolchain as a Provisa package resolved through the configured registries.",
     "static.rust-lang.org": "Rust toolchain components for Rust code sources (code_runtimes.py). "

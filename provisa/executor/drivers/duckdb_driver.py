@@ -161,12 +161,9 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
 
     @contextmanager
     def _paused(self) -> Iterator[None]:
-        with self._gate.write():
-            self._let_go()
-            try:
-                yield
-            finally:
-                self._open()
+        # REQ-1905: let go and never opened again, the source would refuse every later read.
+        with self._gate.write(), request_deadline.holding(self._let_go, self._open):
+            yield
 
     # Async only for the DirectDriver awaitable contract; connects synchronously in-thread.
     async def connect(  # pyright: ignore[reportIncompatibleMethodOverride]

@@ -34,6 +34,7 @@ from provisa.federation.replica_routing import table_floor
 from provisa.federation.replica_state import ReplicaBuildFailed, ReplicaBuilding
 from provisa.federation.replica_state import RetryPolicy
 from provisa.federation.engine import FederationEngine
+from tests.helpers import stand_in_plan
 
 pytestmark = pytest.mark.unit
 
@@ -247,8 +248,16 @@ def _key(table) -> replica_state.ReplicaKey:
     return (table.source_id, table.schema_name, table.table_name)
 
 
-async def _built(plane, table, *, at: datetime | None = None, store: str = STORE) -> None:
-    """Record ``table``'s replica as built at ``at`` (now by default) in ``store``."""
+async def _built(
+    plane,
+    table,
+    *,
+    at: datetime | None = None,
+    store: str = STORE,
+    source_token: str | None = None,
+) -> None:
+    """Record ``table``'s replica as built at ``at`` (now by default) in ``store``, from a source
+    whose probe answered ``source_token`` before the build read it."""
     when = at if at is not None else datetime.now(UTC)
     async with plane.acquire() as conn:
         await replica_state.request_build(conn, _key(table), "model", now=when)
@@ -263,6 +272,7 @@ async def _built(plane, table, *, at: datetime | None = None, store: str = STORE
             content_hash=None,
             store=store,
             next_refresh_at=None,
+            source_token=source_token,
             now=when,
             kept_for_good=False,
         )
@@ -951,7 +961,7 @@ async def test_the_engine_residency_step_puts_what_was_read_on_the_plan(monkeypa
     monkeypatch.setattr(query_residency, "ensure_rows_resident", nothing)
     monkeypatch.setattr(query_residency, "pushdown_row_materialize", nothing)
     monkeypatch.setattr(query_residency, "ensure_resident", resident)
-    plan = SimpleNamespace(
+    plan = stand_in_plan(
         pk_bounds={},
         role_id="r",
         physical_sql="SELECT 1",
@@ -1061,7 +1071,9 @@ async def test_a_read_only_of_what_another_region_keeps_is_answered_in_that_regi
 
     async def _read_home_replica(_state, _backend, table, home):
         read_there.append((table.table_name, home))
+        return SimpleNamespace(completed_at=built_there)
 
+    built_there = datetime(2026, 1, 2, tzinfo=UTC)
     monkeypatch.setattr(query_residency, "read_home_replica", _read_home_replica)
     pets = _table("pets-db", "pets")
     pets.region = "eu"
@@ -1071,7 +1083,9 @@ async def test_a_read_only_of_what_another_region_keeps_is_answered_in_that_regi
             "eu", "postgresql://eu/db", plane, "snowflake", "postgresql://eu/db", "replicas"
         )
     }
-    assert (await _residency(state, {"pets-db"})).answered_in == "eu"
+    read = await _residency(state, {"pets-db"})
+    assert read.answered_in == "eu"
+    assert read.replicas_read == {_key(pets): built_there}  # REQ-1920: the replica read there
     assert read_there == [("pets", "eu")]
 
     owners = _table("pets-db", "owners")
@@ -1233,6 +1247,135 @@ async def test_a_read_gated_on_freshness_waits_for_the_pass_that_is_filling_it(
     )
     assert await _ensure(state, {"mail"}) == [("mail", "messages")]
     assert kicked and not (await _record(plane, mail)).partial
+
+
+# -- REQ-855, REQ-860: a source gated on its probe is asked its probe, not rebuilt -------------
+
+
+@pytest.fixture
+def source_side(monkeypatch):
+    """The source as its probe sees it: the token it gives now, and how often it was asked."""
+    side = SimpleNamespace(token="100", asked=0)
+
+    async def source_token(state, source, table, sources):
+        side.asked += 1
+        await asyncio.sleep(0.02)  # the source takes a moment to answer, as any does
+        return side.token
+
+    monkeypatch.setattr("provisa.federation.replica_probe.source_token", source_token)
+    return side
+
+
+def _probed(plane, signal="probe", *, table_ttl=None):
+    """A gated source on ``signal`` with one table. Under ``probe`` with no cache_ttl nothing but
+    a read asks the probe: there is no timer (``role_ttl.missing_landing_ttl``)."""
+    pets = _table("pets-db", "pets", cache_ttl=table_ttl)
+    source = _source(
+        "pets-db",
+        freshness_gate=True,
+        change_signal=signal,
+        cache_ttl=60 if signal == "ttl_probe" else None,
+    )
+    return pets, _state([source], [pets], _Backend(), plane)
+
+
+_HOUR_AGO = timedelta(hours=1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signal", ["probe", "ttl_probe"])
+async def test_a_gated_probe_that_finds_the_source_unchanged_keeps_the_copy(
+    wiring, plane, source_side, signal
+):
+    pets, state = _probed(plane, signal)
+    built_at = datetime.now(UTC) - _HOUR_AGO
+    await _built(plane, pets, at=built_at, source_token="100")
+    before = datetime.now(UTC)
+    read = await _residency(state, {"pets-db"})
+    assert read.built == [] and wiring.built == [] and wiring.kicks == 0
+    assert source_side.asked == 1
+    # the copy is current as of the probe; the read records when the copy was built (REQ-1920)
+    record = await _record(plane, pets)
+    assert record.current_at >= before
+    assert read.replicas_read == {_key(pets): record.completed_at}
+    assert record.completed_at == built_at
+    assert (await _record(plane, pets)).build_state == "idle"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signal", ["probe", "ttl_probe"])
+async def test_a_gated_probe_that_finds_a_change_waits_for_the_rebuild(
+    wiring, plane, source_side, signal
+):
+    pets, state = _probed(plane, signal)
+    await _built(plane, pets, at=datetime.now(UTC) - _HOUR_AGO, source_token="100")
+    source_side.token = "101"
+    assert await _ensure(state, {"pets-db"}) == [("pets-db", "pets")]
+    assert wiring.built == [_key(pets)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("kept", "now"), [("100", None), (None, "100"), (None, None)], ids=str)
+async def test_a_gated_copy_no_token_vouches_for_is_rebuilt(wiring, plane, source_side, kept, now):
+    """REQ-982: a probe that gives no token degrades to the TTL, which has passed; a copy kept
+    with none has nothing to compare."""
+    pets, state = _probed(plane)
+    await _built(plane, pets, at=datetime.now(UTC) - _HOUR_AGO, source_token=kept)
+    source_side.token = now
+    assert await _ensure(state, {"pets-db"}) == [("pets-db", "pets")]
+
+
+@pytest.mark.asyncio
+async def test_the_event_loops_own_baseline_does_not_vouch_for_a_gated_copy(
+    wiring, plane, source_side
+):
+    """The loop's timer saw the change first and moved its baseline to the new token. The copy is
+    still of the old one, so the read waits for the rebuild."""
+    from provisa.events import queue
+    from provisa.events.nodes import source_node
+
+    pets, state = _probed(plane)
+    await _built(plane, pets, at=datetime.now(UTC) - _HOUR_AGO, source_token="100")
+    async with plane.acquire() as conn:
+        await queue.set_node_state(conn, source_node(*_key(pets)), probe_token="101")
+    source_side.token = "101"
+    assert await _ensure(state, {"pets-db"}) == [("pets-db", "pets")]
+
+
+@pytest.mark.asyncio
+async def test_a_gated_copy_being_rebuilt_is_waited_for_and_its_probe_not_asked(
+    wiring, plane, source_side
+):
+    pets, state = _probed(plane)
+    await _built(plane, pets, at=datetime.now(UTC) - _HOUR_AGO, source_token="100")
+    async with plane.acquire() as conn:
+        await replica_state.request_build(conn, _key(pets), "refresh")
+    assert await _ensure(state, {"pets-db"}) == [("pets-db", "pets")]
+    assert source_side.asked == 0
+
+
+@pytest.mark.asyncio
+async def test_a_gated_copy_within_its_readers_ttl_is_read_without_asking_the_probe(
+    wiring, plane, source_side
+):
+    """REQ-1907: a reader whose tolerance has not passed asks for nothing."""
+    pets, state = _probed(plane, table_ttl=300)
+    await _built(plane, pets, source_token="100")
+    assert await _ensure(state, {"pets-db"}) == []
+    assert source_side.asked == 0
+
+
+@pytest.mark.asyncio
+async def test_a_burst_of_gated_reads_shares_its_probes(wiring, plane, source_side):
+    """A probe answers every read that had begun when it was asked. A burst needs at most two: the
+    first read's, and one for the reads that began while it was being answered."""
+    pets, state = _probed(plane)
+    await _built(plane, pets, at=datetime.now(UTC) - _HOUR_AGO, source_token="100")
+    reads = await asyncio.gather(*(_ensure(state, {"pets-db"}) for _ in range(8)))
+    assert reads == [[]] * 8 and source_side.asked <= 2
+    asked = source_side.asked
+    assert await _ensure(state, {"pets-db"}) == []  # a later read asks for itself
+    assert source_side.asked == asked + 1
 
 
 # -- REQ-2031: a cache_ttl of -1 never expires ------------------------------------------------

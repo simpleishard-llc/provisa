@@ -40,7 +40,7 @@ GET /admin/config
 PUT /admin/config
 ```
 
-Provisa 会验证 YAML、重新加载目录，并重新生成架构 (Schema)。无需重启。
+Provisa 会验证 YAML、重新加载目录，并重新生成架构 (Schema)。更改会[在传播间隔内](environments.md#changing-the-model-of-a-running-server)到达正在运行的服务器的每个 worker。在生产环境中，请[部署更改并重启](environments.md#changing-a-production-model)。
 
 ### 运行时设置 {: #runtime-settings }
 

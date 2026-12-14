@@ -50,6 +50,7 @@ from provisa.api_source.flattener import flatten_item, flatten_response
 from provisa.api_source.models import ApiEndpoint
 from provisa.core.paging import PaginationType
 from provisa.federation.replica_errors import BuildFailure
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 #: Seconds each connect, read or write of the spooled call may take.
 _TIMEOUT = 30.0
@@ -198,12 +199,13 @@ def _spooled_rows(
             except httpx.HTTPStatusError as exc:
                 status = exc.response.status_code
                 if status == _NOT_FOUND:
-                    raise ApiNotFoundError(f"404 Not Found: {sent.url}") from exc
+                    raise ApiNotFoundError(f"404 Not Found: {shown_address(sent.url)}") from exc
                 if status != _TOO_MANY and status < _SERVER_ERROR:
                     raise
                 if attempt == _MAX_RETRIES - 1:
                     raise ApiCallError(
-                        f"API call failed after {_MAX_RETRIES} retries: {status} {sent.url}"
+                        f"API call failed after {_MAX_RETRIES} retries: "
+                        f"{status} {shown_address(sent.url)}"
                     ) from exc
                 time.sleep(_RETRY_BACKOFF_BASE * (2**attempt))
 

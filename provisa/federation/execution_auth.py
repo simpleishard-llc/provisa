@@ -120,10 +120,16 @@ def catalog_read_auth(reason: str) -> CatalogReadAuth:
     return CatalogReadAuth(token=mint_system_token(), reason=reason)
 
 
-async def run_as_system(engine: Any, tree: exp.Expr, reason: str) -> QueryResult:
+async def run_as_system(
+    engine: Any,
+    tree: exp.Expr,
+    reason: str,
+    values: tuple[object, ...] = (),  # object-ok: the statement's bound values
+) -> QueryResult:
     """Run the physical ``tree`` on ``engine`` (an ``EngineRuntime``) as the system's own work,
-    its authorization pinned to the statement as written for the engine's driver."""
-    statement = engine.bound(tree, ())
+    its authorization pinned to the statement as written for the engine's driver with ``values``
+    (``$1`` first)."""
+    statement = engine.bound(tree, values)
     return await engine.execute_engine(statement, authorization=system_auth(reason, statement.text))
 
 

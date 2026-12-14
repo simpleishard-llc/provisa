@@ -104,8 +104,7 @@ async def test_a_views_refresh_is_read_back_through_the_lineage_view(client):
     )
     assert reg["data"]["registerTable"]["success"], reg
     # REQ-1921: registered, the view is live and built: its refresh records its lineage.
-    mv = state.mv_registry.get("view-lin_view")
-    assert mv is not None
+    mv = next(mv for mv in state.mv_registry.all() if mv.view_table == "lin_view")
     # The native lane exports in batches: what was recorded is landed now.
     provider = trace.get_tracer_provider()
     assert isinstance(provider, TracerProvider)
@@ -115,7 +114,7 @@ async def test_a_views_refresh_is_read_back_through_the_lineage_view(client):
         "/data/sql",
         json={
             "sql": "SELECT mv_id, definition_version, input_version_kind, trace_id, tenant_id "
-            'FROM "ops"."mv_refresh_lineage" WHERE mv_id = \'view-lin_view\'',
+            f'FROM "ops"."mv_refresh_lineage" WHERE mv_id = \'{mv.id}\'',
             "role": "org_admin",
         },
     )

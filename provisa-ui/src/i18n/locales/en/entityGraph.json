@@ -27,7 +27,8 @@
       "moreOf": "More {{type}}",
       "moreEdges": "Show more",
       "hint": "Double-click a record to expand or collapse it",
-      "pickHint": "Pick a record or a line to see its details."
+      "pickHint": "Pick a record or a line to see its details.",
+      "fromRelationship": "From relationship"
     }
   }
 }

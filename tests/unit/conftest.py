@@ -39,6 +39,12 @@ from tests.region_launch import region_launch  # noqa: F401
 from tests.region_launch import _no_test_leaves_the_launch_changed  # noqa: F401
 from tests.region_launch import _no_test_leaves_the_process_mode_changed  # noqa: F401
 
+# No test leaves uvicorn's loggers changed for the tests after it (tests/uvicorn_loggers.py).
+from tests.uvicorn_loggers import _no_test_leaves_the_uvicorn_loggers_changed  # noqa: F401
+
+# No test leaves a product module bound to its stand-in state (tests/stand_in_state.py).
+from tests.stand_in_state import pytest_runtest_teardown  # noqa: F401
+
 
 import sys  # noqa: E402
 
@@ -79,6 +85,13 @@ def control_plane_template(embedded_postgres):
     from tests.pg_control_plane import build_template
 
     return build_template(embedded_postgres)
+
+
+@pytest.fixture
+def exact_decimals(monkeypatch):
+    """The setting on (REQ-2171): each decimal of an answer is the string of its exact digits. Off,
+    the default, it is the JSON number of them."""
+    monkeypatch.setenv("PROVISA_EXACT_DECIMALS", "true")
 
 
 @pytest.fixture
@@ -277,6 +290,17 @@ def _deployment_org_bound(request: pytest.FixtureRequest, monkeypatch):
         monkeypatch.undo()
     finally:
         reset_current_org(token)
+
+
+@pytest.fixture(autouse=True)
+def _no_test_reads_the_config_another_test_held():
+    """The API layer holds the platform config it last read until the file is loaded or written
+    (provisa.api.app ``_read_platform_config``): a process has one PROVISA_CONFIG. A test points
+    it at a file of its own, and putting the variable back is neither, so the next test built its
+    engine from that file. Each test starts with nothing held, and reads the config it runs on."""
+    app = sys.modules.get("provisa.api.app")
+    if app is not None:
+        app._platform_config_held = None
 
 
 @pytest.fixture(autouse=True)

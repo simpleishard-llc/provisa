@@ -11,7 +11,7 @@
 // REQ-2259: Context Health's cards, each built only from a signal already specified and each
 // number linked to the page it counts, drawn as a link only for a viewer holding that page's right.
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Alert,
@@ -69,6 +69,9 @@ import { fetchReview, fetchSyncing, type SyncEntry } from "../../api/syncing";
 import { detailHref } from "../../components/list/useDetailParam";
 import { REVIEWS_DUE_PARAM } from "../library/libraryParts";
 import { inViewDomains, useViewDomains } from "../../lib/viewDomains";
+import { hasCapability } from "../../lib/capabilities";
+import { useAuth } from "../../context/AuthContext";
+import { BulkAcceptTermEdges } from "./BulkAcceptTermEdges";
 
 /** A read a card shows: loading, its value, or the server's refusal in words. */
 type Read<T> =
@@ -885,12 +888,24 @@ function TermEdgeList({
  * most specific pair and summed for broader concepts, each count opening its list; the term edges
  * no table relationship states; the term edges between entities with no entity edges; what waits
  * on approval; and the keyed entities, counted as keyed. */
-function ConsistencySection({ c }: { c: RelationshipConsistency }) {
+function ConsistencySection({
+  c,
+  onChanged,
+}: {
+  c: RelationshipConsistency;
+  /** The term edges changed: the counts are read again. */
+  onChanged: () => void;
+}) {
   const { t } = useTranslation();
+  const { capabilities } = useAuth();
   const T = "health-consistency";
-  const listed = [
-    ...new Set(c.uncovered.pairs.filter((p) => p.specific).flatMap((p) => p.relationships)),
-  ];
+  const listed = useMemo(
+    () =>
+      [
+        ...new Set(c.uncovered.pairs.filter((p) => p.specific).flatMap((p) => p.relationships)),
+      ].sort(),
+    [c.uncovered.pairs],
+  );
   return (
     <Stack gap={6} data-testid={T}>
       <Divider />
@@ -899,7 +914,7 @@ function ConsistencySection({ c }: { c: RelationshipConsistency }) {
           <Text size="sm">{t("contextHealth.relationshipsUncovered")}</Text>
           <RelationshipListCount
             count={c.uncovered.count}
-            relationships={listed.sort()}
+            relationships={listed}
             testId={`${T}-uncovered-total`}
           />
         </Group>
@@ -927,6 +942,9 @@ function ConsistencySection({ c }: { c: RelationshipConsistency }) {
           );
         })}
       </Stack>
+      {hasCapability(capabilities, "glossary_rw") && (
+        <BulkAcceptTermEdges relationships={listed} onChanged={onChanged} />
+      )}
       <TermEdgeList
         label={t("contextHealth.relationshipsUnstated")}
         edges={c.unstated}
@@ -982,7 +1000,8 @@ async function relationshipHealth(within: ReadonlySet<string> | null) {
  * rules 7 and 8: then the consistency counts (:func:`ConsistencySection`). */
 export function SuspiciousRelationshipsCard() {
   const { t } = useTranslation();
-  const read = useViewRead(relationshipHealth);
+  const [seq, setSeq] = useState(0);
+  const read = useViewRead(relationshipHealth, seq);
   return (
     <HealthCard title={t("contextHealth.relationshipsTitle")} testId="health-relationships">
       <Body read={read} testId="health-relationships">
@@ -1003,7 +1022,7 @@ export function SuspiciousRelationshipsCard() {
                 {t("contextHealth.relationshipsUnread", { count: unread })}
               </Text>
             )}
-            <ConsistencySection c={consistency} />
+            <ConsistencySection c={consistency} onChanged={() => setSeq((n) => n + 1)} />
           </Stack>
         )}
       </Body>

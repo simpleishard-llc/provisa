@@ -20,6 +20,7 @@ import io
 import json
 from decimal import Decimal
 
+import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -71,17 +72,22 @@ def test_list_elements_are_their_rows_whatever_their_values():
 
 def test_a_named_zone_after_2037_keeps_its_daylight_time():
     """2049-08-14 10:32:28Z in New York is EDT (-04:00), not pytz's -05:00 all year."""
-    b = pa.record_batch(
-        {"t": pa.array([2512549948 * 10**6], pa.timestamp("us", "America/New_York"))}
-    )
-    assert rows(b, [C("t")]) == [{"t": "2049-08-14T06:32:28-04:00"}]
+    t = pa.array([2512549948 * 10**6], pa.timestamp("us", "America/New_York"))
+    written = odata(t, "Edm.DateTimeOffset")["value"]
+    assert written == [{"v": "2049-08-14T06:32:28-04:00"}]
 
 
 def test_local_mean_time_keeps_its_seconds():
-    b = pa.record_batch(
-        {"t": pa.array([-2524521600 * 10**6], pa.timestamp("us", "Europe/Amsterdam"))}
-    )
-    assert rows(b, [C("t")]) == [{"t": "1890-01-01T00:17:30+00:17:30"}]
+    t = pa.array([-2524521600 * 10**6], pa.timestamp("us", "Europe/Amsterdam"))
+    written = odata(t, "Edm.DateTimeOffset")["value"]
+    assert written == [{"v": "1890-01-01T00:17:30+00:17:30"}]
+
+
+@pytest.mark.parametrize("zone", ["UTC", "+05:30", "America/New_York", "Europe/Amsterdam"])
+def test_a_timestamptz_is_written_in_utc_whatever_its_zone(zone):
+    """REQ-1908, REQ-2171 (amended 2026-12-12): as PostgreSQL's JSON writes it in a UTC session."""
+    b = pa.record_batch({"t": pa.array([2512549948_500_000], pa.timestamp("us", zone))})
+    assert rows(b, [C("t")]) == [{"t": "2049-08-14T10:32:28.5+00:00"}]
 
 
 # ------------------------------------------------------------------ (3) nanoseconds
@@ -94,8 +100,10 @@ def test_the_int64_minimum_nanosecond_is_an_instant_not_nat():
 
 def test_a_zoned_nanosecond_past_the_int64_local_time_is_written():
     """pandas raised OutOfBoundsDatetime (a 500) where the local time left int64 nanoseconds."""
-    b = pa.record_batch({"t": pa.array([2**63 - 1], pa.timestamp("ns", "Pacific/Kiritimati"))})
-    assert rows(b, [C("t")]) == [{"t": "2262-04-12T13:47:16.854775+14:00"}]
+    t = pa.array([2**63 - 1], pa.timestamp("ns", "Pacific/Kiritimati"))
+    assert rows(pa.record_batch({"t": t}), [C("t")]) == [{"t": "2262-04-11T23:47:16.854775+00:00"}]
+    written = odata(t, "Edm.DateTimeOffset")["value"]
+    assert written == [{"v": "2262-04-12T13:47:16.854775+14:00"}]
 
 
 def test_nanoseconds_are_floored_to_the_microsecond():
@@ -321,3 +329,48 @@ def test_odata_infinite_dates_are_infinity():
     assert odata(days, "Edm.Date")["value"] == [{"v": "infinity"}, {"v": "-infinity"}]
     stamps = pa.array([2**63 - 1], pa.timestamp("us", "UTC"))
     assert odata(stamps, "Edm.DateTimeOffset")["value"] == [{"v": "infinity"}]
+
+
+# ------------------------------------------------------------------ (15) a date of any year
+
+#: DuckDB's text of a value, its Arrow type, and what PostgreSQL's JSON writes of it
+_ANY_YEAR = [
+    ("DATE '0044-03-15 (BC)'", "0044-03-15 BC"),
+    ("DATE '0001-01-01 (BC)'", "0001-01-01 BC"),
+    ("DATE '10000-01-01'", "10000-01-01"),
+    ("DATE '5874897-12-31'", "5874897-12-31"),
+    ("TIMESTAMP '0044-03-15 (BC) 01:02:03.5'", "0044-03-15T01:02:03.5 BC"),
+    ("TIMESTAMP '10000-01-01 00:00:00'", "10000-01-01T00:00:00"),
+    ("TIMESTAMP_S '10000-01-01 00:00:00'", "10000-01-01T00:00:00"),
+    ("TIMESTAMP_MS '0044-03-15 (BC) 01:02:03.5'", "0044-03-15T01:02:03.5 BC"),
+    ("TIMESTAMPTZ '0044-03-15 (BC) 01:02:03+00'", "0044-03-15T01:02:03+00:00 BC"),
+    ("TIMESTAMPTZ '10000-01-01 01:02:03+00'", "10000-01-01T01:02:03+00:00"),
+    ("DATE 'infinity'", "infinity"),
+    ("TIMESTAMPTZ '-infinity'", "-infinity"),
+]
+
+
+@pytest.mark.parametrize("zone", ["UTC", "America/New_York"])
+@pytest.mark.parametrize("literal,written", _ANY_YEAR)
+def test_a_duckdb_date_of_any_year_is_written_as_postgresqls_json(zone, literal, written):
+    """Top level, in a list and in a struct: the one text (REQ-1908, REQ-2171)."""
+    con = duckdb.connect()
+    con.execute(f"SET TimeZone = '{zone}'")
+    sql = f"SELECT {literal} AS v, [{literal}] AS l, {{'x': {literal}}} AS s"
+    batches = je.arrow_batches(con.sql(sql).to_arrow_reader())
+    columns = [C("v"), C("l"), C("s")]
+    expected = {"v": written, "l": [written], "s": {"x": written}}
+    assert json.loads(je.graphql_field(batches, columns).body) == [expected]
+    assert json.loads(je.rest(batches, columns)[0])["data"] == [expected]
+
+
+def test_odata_writes_the_years_its_abnf_has():
+    """Edm.Date's year is astronomical, signed only before year 0, with no plus sign."""
+    days = pa.array([-735599, -719528, 2932897], pa.date32())
+    assert [e["v"] for e in odata(days, "Edm.Date")["value"]] == [
+        "-0044-01-01",
+        "0000-01-01",
+        "10000-01-01",
+    ]
+    at = pa.array([253402300800 * 10**6], pa.timestamp("us", "+05:30"))
+    assert odata(at, "Edm.DateTimeOffset")["value"] == [{"v": "10000-01-01T05:30:00+05:30"}]

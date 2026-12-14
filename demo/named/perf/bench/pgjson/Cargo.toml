@@ -1,0 +1,25 @@
+# REQ-2396, REQ-2404: the measurement of PostgreSQL building an answer's JSON against typed rows
+# written by Provisa's encoder (pg_json_forms.py). Both run through the product's own compiled
+# execute (rust/ops/pgexec) and encoder (rust/encoders/json), so only where the JSON is made
+# differs. Not a product crate: nothing under rust/ names it.
+[package]
+name = "bench_pgjson"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+name = "bench_pgjson"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.25", features = ["extension-module"] }
+json_encoder = { path = "../../../../../rust/encoders/json" }
+ops_pgexec = { path = "../../../../../rust/ops/pgexec" }
+libc = "0.2"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

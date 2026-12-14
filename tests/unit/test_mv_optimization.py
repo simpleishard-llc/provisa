@@ -147,7 +147,11 @@ class TestMutationInvalidation:
         # Stale → refresh → fresh
         registry.mark_stale("orders")
         assert mv.status == MVStatus.STALE
-        registry.mark_refreshed("mv-orders-customers", row_count=500)
+        registry.mark_refreshed(
+            "mv-orders-customers",
+            row_count=500,
+            built=registry.get("mv-orders-customers").definition,
+        )
         assert mv.status == MVStatus.FRESH
 
         # Query should use MV again

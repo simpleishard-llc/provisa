@@ -41,6 +41,13 @@ class HotRows(Protocol):
     def column_types(self) -> Mapping[str, str]: ...
 
 
+class HotEntry(HotRows, Protocol):
+    """A hot table's rows with the name its references carry."""
+
+    @property
+    def table_name(self) -> str: ...
+
+
 @dataclass(frozen=True)
 class InlineRows:
     """Rows fetched for one statement and substituted into it alone — never held by the hot
@@ -70,12 +77,15 @@ def inexact_columns(
 ) -> list[str]:
     """REQ-2171 (amended 2026-12-11): the registered ``columns`` (a registered table's column
     rows) whose values an engine of ``engine_dialect`` cannot hold exactly, so a hot table with any
-    is not inlined there and is read direct instead: an unsized numeric (or one wider than the
-    engine's decimal), money, interval, an array (its lower bounds), and a float column whose
-    ``rows`` hold NaN or an infinity."""
+    is not inlined there and is read direct instead: a numeric that declares no size
+    (:func:`unsized_numeric_columns`) or one wider than the engine's decimal, money, interval, an
+    array (its lower bounds), and a float column whose ``rows`` hold NaN or an infinity. A
+    parameter is an argument of the read, not a value a copy holds: it is never one of them."""
+    from provisa.core.parameters import is_parameter
+
     if engine_dialect in _EXACT_ENGINE_DIALECTS:
         return []
-    return [c["column_name"] for c in columns if not _held_exactly(c, rows)]
+    return [c["column_name"] for c in columns if not is_parameter(c) and not _held_exactly(c, rows)]
 
 
 def value_judged_columns(columns: Iterable[Mapping[str, Any]], engine_dialect: str) -> list[str]:
@@ -83,14 +93,55 @@ def value_judged_columns(columns: Iterable[Mapping[str, Any]], engine_dialect: s
     ``engine_dialect`` holds them exactly (:func:`inexact_columns`): each float, inexact where it
     holds NaN or an infinity. A nested field (``path``) is read from JSON, which holds neither."""
     from provisa.core.ir_types import type_name
+    from provisa.core.parameters import is_parameter
 
     if engine_dialect in _EXACT_ENGINE_DIALECTS:
         return []
     return [
         c["column_name"]
         for c in columns
-        if not c["path"] and type_name(c["data_type"]) in _FLOAT_TYPES
+        if not is_parameter(c) and not c["path"] and type_name(c["data_type"]) in _FLOAT_TYPES
     ]
+
+
+def unsized_numeric_columns(columns: Iterable[Mapping[str, Any]], engine_dialect: str) -> list[str]:
+    """The registered ``columns`` that are numerics with no declared size, where an engine of
+    ``engine_dialect`` holds a copy of one as a double (REQ-826, A NUMERIC WITH NO SIZE IS NOT
+    EXACT). A direct read serves the bare column as a double too (REQ-1961), but its filters,
+    joins, aggregates and expressions compute on the source's exact value, which the copy does
+    not hold. Money and an array of numerics are inexact for their own reasons, not for this, and
+    a parameter is no value of the table."""
+    from provisa.core.parameters import is_parameter
+
+    if engine_dialect in _EXACT_ENGINE_DIALECTS:
+        return []
+    return [c["column_name"] for c in columns if not is_parameter(c) and _unsized(c)]
+
+
+def measured_numeric_columns(
+    columns: Iterable[Mapping[str, Any]], engine_dialect: str
+) -> list[str]:
+    """Those of :func:`unsized_numeric_columns` registered with a size measured from their values
+    (``ir_types.size_measured``): a copy that must be made holds them with that size."""
+    columns = list(columns)
+    unsized = set(unsized_numeric_columns(columns, engine_dialect))
+    return [c["column_name"] for c in columns if c["column_name"] in unsized and _measured(c)]
+
+
+def _measured(column: Mapping[str, Any]) -> bool:
+    from provisa.core.ir_types import size_measured
+
+    return size_measured(column["data_type"], column.get("native_type"))
+
+
+def _unsized(column: Mapping[str, Any]) -> bool:
+    """Whether the registered ``column`` is one numeric value that declares no size: it has none,
+    or one registration measured (REQ-826, A MEASURED SIZE IS NOT A DECLARED ONE)."""
+    from provisa.core.ir_types import unsized_numeric_column
+
+    return _measured(column) or unsized_numeric_column(
+        column["data_type"], column.get("subtype"), column.get("array_depth") or 0
+    )
 
 
 def _held_exactly(column: Mapping[str, Any], rows: list[dict]) -> bool:
@@ -105,11 +156,8 @@ def _held_exactly(column: Mapping[str, Any], rows: list[dict]) -> bool:
     if array_of(data_type) is not None:
         return False
     name = type_name(data_type)
-    if name == "interval":
+    if name == "interval" or _unsized(column):
         return False
-    if name in ("numeric", "decimal"):
-        sized = _NUMERIC_PRECISION.search(data_type)
-        return sized is not None and int(sized.group(1)) <= _ENGINE_DECIMAL_DIGITS
     if name in _FLOAT_TYPES:
         keys = {column["column_name"], apply_sql_name(column["column_name"])}
         return not any(
@@ -118,7 +166,16 @@ def _held_exactly(column: Mapping[str, Any], rows: list[dict]) -> bool:
             for k in keys
             if (v := row.get(k)) is not None
         )
-    return True
+    sized = _NUMERIC_PRECISION.search(data_type) if name in ("numeric", "decimal") else None
+    return sized is None or int(sized.group(1)) <= _ENGINE_DECIMAL_DIGITS
+
+
+def _inlined_type(ir_type: str) -> str:
+    """The type a column registered ``ir_type`` has where its rows are inlined: its own, or double
+    for a numeric that declares no size (REQ-826)."""
+    from provisa.core.ir_types import unsized_numeric
+
+    return "double" if unsized_numeric(ir_type) else ir_type
 
 
 def _typed_null(ir_type: str) -> Any:  # noqa: ANN401 — a sqlglot expression
@@ -134,14 +191,20 @@ def _cte_literal(value: Any, ir_type: str | None = None) -> Any:  # noqa: ANN401
     """A hot row's value as a PostgreSQL literal expression. With the column's IR type given
     (:attr:`InlineRows.column_types`) the value, NULL or not, is cast to it: an untyped string
     literal is read by the engine as text, so a jsonb column would not take ``@>`` and a numeric
-    or date column would answer as text. An array is built from its elements, each cast to the
-    element type. A float of an undeclared type is typed DOUBLE PRECISION: a bare ``2.0`` is a
-    numeric literal, which the engine reads as a DECIMAL, and a DECIMAL is written as the string
-    of its digits (REQ-1867) -- a float column would answer as text."""
+    or date column would answer as text. A numeric that declares no size is written as a double,
+    as every copy of one off PostgreSQL holds it (REQ-826): as decimals, the engine reads a
+    column's rows at one scale and drops the digits of the finest. An array is built from its
+    elements, each cast to the element type. A float of an undeclared type is typed DOUBLE
+    PRECISION: a bare ``2.0`` is a numeric literal, which the engine reads as a DECIMAL, and a
+    DECIMAL is written as the string of its digits (REQ-1867) -- a float column would answer as
+    text."""
     import sqlglot.expressions as exp
 
     if ir_type is not None:
-        return _typed_literal(value, ir_type)
+        served = _inlined_type(ir_type)
+        if served != ir_type and value is not None:
+            value = float(value)
+        return _typed_literal(value, served)
     literal = literal_expr(value)
     if isinstance(value, float):
         return exp.cast(literal, "DOUBLE PRECISION")
@@ -188,7 +251,10 @@ def _values_cte(cte_name: str, entry: HotRows) -> Any:  # noqa: ANN401 — a sql
         body: exp.Expression = exp.select("*").from_(values)
     else:
         body = exp.select(
-            *(_typed_null(types[c]) if c in types else exp.Null() for c in entry.column_names)
+            *(
+                _typed_null(_inlined_type(types[c])) if c in types else exp.Null()
+                for c in entry.column_names
+            )
         ).where(exp.EQ(this=exp.Literal.number(1), expression=exp.Literal.number(0)))
     return exp.CTE(
         this=body,
@@ -224,7 +290,7 @@ def build_values_cte_sql(
 
 
 def build_values_ctes_sql(
-    sql: str, entries: dict[str, HotRows], alias_names: dict[str, str | None] | None = None
+    sql: str, entries: Mapping[str, HotRows], alias_names: dict[str, str | None] | None = None
 ) -> str:  # REQ-232, REQ-233
     """:func:`build_values_cte_sql` for every table of ``entries`` at once: the statement is
     parsed once and written once, whatever the number of tables -- each table rewritten on its
@@ -249,37 +315,48 @@ def build_values_ctes_sql(
 
 def with_values_ctes(
     tree: Any,  # noqa: ANN401 — a sqlglot statement
-    entries: dict[str, HotRows],
+    entries: Mapping[str, HotRows],
     alias_names: dict[str, str | None] | None = None,
 ) -> Any:  # noqa: ANN401
     """``tree``, rewritten in place, with each table of ``entries`` read from its VALUES CTE
-    (:func:`build_values_ctes_sql`, on a statement already a tree)."""
+    (:func:`build_values_ctes_sql`, on a statement already a tree). ``entries`` is keyed by each
+    table's key in the statement (``cte_utils.read_tables``): its name, or its full name where the
+    statement reads another table of that name, which is left as it is."""
     import sqlglot.expressions as exp
 
-    from provisa.compiler.cte_utils import names_a_cte_in_scope
+    from provisa.compiler.cte_utils import read_key
 
-    rewritten = {tn: e for tn, e in entries.items() if e.column_names}
+    rewritten = {key: e for key, e in entries.items() if e.column_names}
+    if not rewritten:
+        return tree
+    # The statement's own CTEs: one named as ours would be read for the table in its scope.
+    taken = {cte.alias.lower() for cte in tree.find_all(exp.CTE)}
+    ctes: dict[str, str] = {}
+    for tbl in list(tree.find_all(exp.Table)):
+        key = read_key(tbl, rewritten)
+        if key is None:
+            continue
+        # Two tables of one name have a CTE each, the second and on told apart by a number.
+        if key not in ctes:
+            name = f"_hot_{tbl.name}" if key == tbl.name else f"_hot{len(ctes)}_{tbl.name}"
+            while name.lower() in taken:
+                name = f"_{name}"
+            taken.add(name.lower())
+            ctes[key] = name
+        # Preserve the original table name as an alias when the ref is
+        # unaliased, so column qualifiers (e.g. shelter__animalBreeds.name)
+        # still resolve after the relation is renamed to the CTE.
+        if not tbl.alias:
+            alias_name = (alias_names or {}).get(key)
+            tbl.set("alias", exp.TableAlias(this=exp.to_identifier(alias_name or tbl.name)))
+        tbl.set("catalog", None)
+        tbl.set("db", None)
+        tbl.set("this", exp.to_identifier(ctes[key], quoted=True))
 
-    for table_name, entry in rewritten.items():
-        cte_name = f"_hot_{table_name}"
-        alias_name = (alias_names or {}).get(table_name)
-
-        for tbl in tree.find_all(exp.Table):
-            if tbl.name == table_name and not names_a_cte_in_scope(tbl):
-                # Preserve the original table name as an alias when the ref is
-                # unaliased, so column qualifiers (e.g. shelter__animalBreeds.name)
-                # still resolve after the relation is renamed to the CTE.
-                if not tbl.alias:
-                    tbl.set(
-                        "alias", exp.TableAlias(this=exp.to_identifier(alias_name or table_name))
-                    )
-                tbl.set("catalog", None)
-                tbl.set("db", None)
-                tbl.set("this", exp.to_identifier(cte_name, quoted=True))
-
+    for key, entry in rewritten.items():
         # The CTE is built as an expression and attached to the query's WITH: the injection
         # point is chosen structurally, never by matching a leading "WITH" in the query text.
-        cte_node = _values_cte(cte_name, entry)
+        cte_node = _values_cte(ctes.get(key, f"_hot_{key}"), entry)
         existing_with = tree.args.get("with_")
         if existing_with is not None:
             existing_with.set("expressions", [cte_node, *existing_with.expressions])

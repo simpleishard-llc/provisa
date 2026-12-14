@@ -33,8 +33,21 @@ import hashlib
 import json
 from typing import Any, Protocol
 
-from sqlalchemy import JSON, Column, DateTime, MetaData, Numeric, Table, tuple_
+from sqlalchemy import (
+    JSON,
+    NVARCHAR,
+    Column,
+    DateTime,
+    MetaData,
+    Numeric,
+    String,
+    Table,
+    Text,
+    TypeDecorator,
+    tuple_,
+)
 from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.exc import DontWrapMixin
 from sqlalchemy.sql.elements import quoted_name
 from sqlalchemy.schema import CreateTable
 
@@ -80,6 +93,54 @@ def _store_decimal(type_: StoreDecimal, compiler: Any, **kw: Any) -> str:
     return compiler.process(Numeric(*size), **kw)
 
 
+class TextNotHeld(DontWrapMixin, ValueError):
+    """A text value longer than the store's column holds."""
+
+    def __init__(self, column: str, held: int, length: int) -> None:
+        super().__init__(
+            f"column {column!r} cannot be landed into SAP HANA: its text holds at most {held} "
+            f"characters and a value has {length}; a value is never cut"
+        )
+
+
+class HanaText(TypeDecorator[str]):
+    """Text in a SAP HANA store (REQ-2236): HANA compares no NCLOB, which its SQLAlchemy dialect
+    makes an unbounded text, so the column is the NVARCHAR the engine's dialect reads text as
+    (provisa/saphana/dialect.py). A longer value is refused by its column's name
+    (:class:`TextNotHeld`) as it is bound, on every path that writes a row."""
+
+    impl = NVARCHAR
+    cache_ok = True
+
+    def __init__(self, column: str, length: int) -> None:
+        self.column, self.length = column, length
+        super().__init__(length)
+
+    def process_bind_param(self, value: str | None, dialect: Any) -> str | None:
+        if isinstance(value, str):
+            # HANA counts a character outside the Basic Multilingual Plane as two.
+            length = len(value) + sum(char > "\uffff" for char in value)
+            if length > self.length:
+                raise TextNotHeld(self.column, self.length, length)
+        return value
+
+
+#: HANA's longest NVARCHAR, in characters.
+_HANA_TEXT = 5000
+#: The names a HANA store is given by: SQLAlchemy's dialect, and the engine's own
+#: (``build_row_cache_table``'s callers name the backend's dialect).
+_HANA = frozenset({"hana", "saphana"})
+
+
+def _hana_type(column: str, generic: Any) -> Any:
+    """``generic`` as a HANA store's column holds it: text, bounded or not, as :class:`HanaText`."""
+    if generic is Text:
+        return HanaText(column, _HANA_TEXT)
+    if isinstance(generic, String) and generic.length is not None:
+        return HanaText(column, generic.length)
+    return generic
+
+
 def _column_type(sql_type: str, *, indexed: bool) -> Any:
     """The SQLAlchemy type of a store column, a sized decimal as :class:`StoreDecimal`."""
     generic = _sa_type(sql_type, indexed=indexed)
@@ -111,7 +172,7 @@ def build_table(
     2026-09-21: ``ORA-22848: cannot use CLOB type as comparison key`` ordering by a plain
     (non-PK) VARCHAR-sourced column. Every other dialect this hub lands into tolerates unbounded
     text in those contexts, so the restriction is scoped to Oracle alone rather than widening the
-    PK-only bound for everyone.
+    PK-only bound for everyone. A SAP HANA store's text is :class:`HanaText`, for the same reason.
 
     Every identifier is wrapped ``quoted_name(..., quote=True)`` (REQ-1730/REQ-1633): a no-op for
     every lowercase-folding dialect this hub already lands into (Postgres/MySQL/MSSQL/…, where
@@ -124,10 +185,15 @@ def build_table(
     could never resolve."""
     pk = set(pk_columns)
     bound_all = dialect_name == "oracle"
+
+    def held(name: str, sql_type: str) -> Any:
+        generic = _column_type(sql_type, indexed=bound_all or name in pk)
+        return _hana_type(name, generic) if dialect_name in _HANA else generic
+
     cols = [
         Column(
             quoted_name(name, quote=True),
-            _column_type(sql_type, indexed=bound_all or name in pk),
+            held(name, sql_type),
             primary_key=name in pk,
             # The table carries the source's own key values: the store never generates one. Left
             # to its default, an integer key becomes AUTO_INCREMENT on MySQL/MariaDB, which

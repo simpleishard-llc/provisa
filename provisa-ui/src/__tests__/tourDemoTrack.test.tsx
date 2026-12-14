@@ -36,7 +36,6 @@ import type { OrgHas } from "../tour/tourPrerequisites";
 // The counter's numbers ride along, so a test can read them off the Next button.
 const t = (key: string, o?: { current?: number; total?: number }) =>
   o?.total !== undefined ? `${key} ${o.current}/${o.total}` : key;
-// REQ-2013: the org has every object the product tour's steps show.
 // REQ-2013: the org of each test: the weblogs demo's, unless a test names another.
 const org = vi.hoisted(() => ({ current: null as unknown }));
 const showExchange = vi.hoisted(() => vi.fn());
@@ -351,7 +350,10 @@ describe("a demo's steps, as the runner walks them", () => {
       ],
       EXAMPLES,
     );
-    expect(ask.openQuery).toEqual({ stateKey: "mcpQuestion", text: "Which West customers ordered?" });
+    expect(ask.openQuery).toEqual({
+      stateKey: "mcpQuestion",
+      text: "Which West customers ordered?",
+    });
     expect(ask.readySelector).toBe('[data-testid="mcp-explore"][data-answered]');
     expect(ask.waitMs).toBe(60000);
     expect(explain.clickBefore).toBe("[data-mcp-explain-last]");
@@ -515,13 +517,17 @@ function Launcher() {
   );
 }
 
-/** Where the app is: the page a tour's end leaves the visitor on. */
+/** The page the app is on, and the Graph page's newest frame, answered once that page is open. */
 function Where() {
   const location = useLocation();
+  const onGraph = location.pathname === "/graph";
   return (
     <>
       <output data-testid="where">{location.pathname}</output>
       <output data-testid="where-state">{JSON.stringify(location.state ?? null)}</output>
+      <div className="graph-stream" data-handoff-status={onGraph ? "done" : undefined}>
+        <div className="gf-frame" />
+      </div>
     </>
   );
 }
@@ -545,10 +551,6 @@ function tourTree(demo: NamedDemo) {
                 <tr data-testid="sources-row-shop_db_log" />
               </tbody>
             </table>
-            {/* The Graph page's newest frame, as a Cypher step and a group_by step anchor on it. */}
-            <div className="graph-stream" data-handoff-status="done">
-              <div className="gf-frame" />
-            </div>
           </TourProvider>
         </NamedDemoContext.Provider>
       </MemoryRouter>
@@ -1066,7 +1068,7 @@ describe("a demo step's anchor rendered again", () => {
     }
     render(
       <MantineProvider>
-        <MemoryRouter initialEntries={["/sql"]}>
+        <MemoryRouter initialEntries={["/sources"]}>
           <NamedDemoContext.Provider
             value={{
               name: "weblogs",

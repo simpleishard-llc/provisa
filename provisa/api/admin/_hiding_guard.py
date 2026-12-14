@@ -33,6 +33,7 @@ from __future__ import annotations
 import dataclasses
 from typing import TYPE_CHECKING, Any
 
+import strawberry
 from sqlalchemy import select
 
 from provisa.security.sensitive import HIDING_FIELDS, SENSITIVE_DATA, _value
@@ -206,14 +207,22 @@ async def steward_input(input_: Any) -> tuple[Any, list[str]]:
     make, and is named. A table not yet registered is all change.
     """
     from provisa.api.admin.schema_helpers import _get_pool
+    from provisa.api.admin._left_out import keep_left_out
     from provisa.api.mcp.table_edit import read_table, table_input
+    from provisa.core.repositories import table as table_repo
 
     pool = await _get_pool()
     async with pool.acquire() as conn:
         stored = await stored_table(conn, input_)
-    if stored is None:
-        return input_, [f"table {input_.table_name!r} (not registered)"]
+        if stored is None:
+            return input_, [f"table {input_.table_name!r} (not registered)"]
+        row = await table_repo.get_by_name(
+            conn, input_.source_id, input_.schema_name, input_.table_name
+        )
+    assert row is not None, f"table {input_.table_name!r} is stored"
     current = table_input(await read_table(stored["id"]))
+    keep_left_out(current, row)  # whole, so each field the caller sends is compared with the stored
+    current.view_metrics = strawberry.UNSET  # kept by the save itself, with the view's SQL
     changes: list[str] = []
     defaults = _defaults(input_)
     for name in _UNREAD_FIELDS:
@@ -235,7 +244,8 @@ async def steward_input(input_: Any) -> tuple[Any, list[str]]:
         for f in dataclasses.fields(given):
             value = getattr(given, f.name)
             if f.name in HIDING_FIELDS:
-                setattr(held, f.name, value)
+                if value is not strawberry.UNSET:  # left out, the stored one is kept
+                    setattr(held, f.name, value)
             elif _set(value, column_defaults[f.name]) and _normal(value) != _normal(
                 getattr(held, f.name)
             ):
@@ -256,6 +266,11 @@ GOVERNANCE_FIELDS = (
 )
 
 
+def _left_empty(value: Any) -> bool:
+    """Whether a save leaves a governance field empty: out of the input, null, or with nothing."""
+    return value is strawberry.UNSET or value in (None, [], "")
+
+
 def governance_sets(info: Any, input_: Any) -> list[str]:  # REQ-1958, REQ-1134
     """The grant lists and mask fields ``input_`` SETS, for a caller without ``view_governance``.
 
@@ -271,7 +286,7 @@ def governance_sets(info: Any, input_: Any) -> list[str]:  # REQ-1958, REQ-1134
         f"{column.name}.{field}"
         for column in input_.columns
         for field in GOVERNANCE_FIELDS
-        if getattr(column, field) not in (None, [], "")
+        if not _left_empty(getattr(column, field))
     ]
 
 
@@ -319,7 +334,7 @@ async def keep_governance(info: Any, input_: Any) -> Any:  # REQ-1958, REQ-1134
         if column.name not in held:
             continue
         for field in GOVERNANCE_FIELDS:
-            if getattr(column, field) in (None, [], ""):
+            if _left_empty(getattr(column, field)):
                 setattr(column, field, getattr(held[column.name], field))
     return input_
 

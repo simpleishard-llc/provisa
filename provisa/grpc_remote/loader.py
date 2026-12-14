@@ -26,6 +26,8 @@ import os
 import re
 from pathlib import Path
 
+from provisa.core.url_redaction import shown_address  # REQ-1575
+
 
 # ---------------------------------------------------------------------------
 # Text-based proto parser (pure, no external deps)
@@ -187,7 +189,7 @@ async def load_proto(  # REQ-322, REQ-329
         require_own_disk(path_or_url)
         p = Path(org_files.resolve_path(path_or_url))
         if not p.exists():
-            raise FileNotFoundError(f"Proto file not found: {path_or_url!r}")
+            raise FileNotFoundError(f"Proto file not found: {shown_address(path_or_url)!r}")
         text = p.read_text()
 
     return parse_proto_text(text)

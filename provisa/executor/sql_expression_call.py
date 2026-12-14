@@ -20,6 +20,7 @@ from typing import Any
 import sqlglot.expressions as exp
 
 from provisa.core.sql_expression import render
+from provisa.executor.result import ResultStream
 
 
 def statement(fn: dict) -> str:
@@ -30,13 +31,11 @@ def statement(fn: dict) -> str:
     return exp.select(exp.alias_(render(fn, params), "value", quoted=True)).sql(dialect="postgres")
 
 
-async def run(fn: dict, args: dict, state: Any, role_id: str | None) -> list[dict]:
-    from provisa.executor.serialize import result_records
+async def run(fn: dict, args: dict, state: Any, role_id: str | None) -> ResultStream:
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route
 
     if role_id is None:
         raise ValueError(f"function {fn['name']!r} runs as a role; none is bound")
     params = [args[a["name"]] for a in fn["arguments"]]
     plan = await _govern_and_route(statement(fn), role_id, params=params or None)
-    result = await _execute_plan(plan, state)
-    return result_records(result)
+    return await _execute_plan(plan, state)

@@ -25,7 +25,7 @@ from sqlglot import exp
 
 from provisa.compiler.naming import LabelClash, SqlAddressTaken
 from provisa.core.models import DERIVED_SOURCE_ID, SourceType
-from provisa.core.registration_tags import TagNotSupplied
+from provisa.core.registration_tags import PROSE_TAG, TagNotSupplied
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import (
     file_source_mtimes,
@@ -44,10 +44,13 @@ from provisa.api.admin._table_ops import _build_columns_for_input, column_field_
 from provisa.security.masking import MaskConstantNotText, MaskUnreachable
 from provisa.api.admin._live_mappers import table_model_from_input as _table_model_from_input
 from provisa.api.admin._retired_objects import retired_name_result
+from provisa.core.repositories.key_size import KeyColumnUnsized, require_relationship_keys_sized
 from provisa.core.repositories.retirement import RetiredNameTaken
+from provisa.api.admin._text_proposal import apply_stated_tags, stated_tags_refusal
 from provisa.api.admin._table_settings import (
     TableSaveRefused,
     carried,
+    keep_uncarried,
     label_clash_result,
     load_protection_refusal,
     save_row_rules,
@@ -85,6 +88,13 @@ def column_not_registered_result(absent: "ColumnNotRegistered") -> MutationResul
     )
 
 
+def key_column_unsized_result(unsized: KeyColumnUnsized) -> MutationResult:  # REQ-826
+    """The refusal of a key on a numeric column that declares no size, by name."""
+    return MutationResult(
+        success=False, message=str(unsized), code=unsized.code, params=unsized.params
+    )
+
+
 async def _apply_mv_relationship_gate(
     info: StrawberryInfo, input: TableInput, *, approved: bool = False
 ) -> MutationResult | None:  # REQ-1140, REQ-1327
@@ -99,7 +109,8 @@ async def _apply_mv_relationship_gate(
       creation request, and block publication (returns the queued result). Re-executing the queued
       view request after the relationships are approved re-runs this gate, which now passes.
     A missing relationship on a column its table does not have registered is refused by name, as
-    saving it would be (REQ-2400): nothing is created or queued. So is a join on an unqualified
+    saving it would be (REQ-2400): nothing is created or queued. So is one keyed on a numeric
+    column that declares no size (REQ-826), and a join on an unqualified
     column that more than one of the sources in scope has, or none.
     """
     if not (input.view_sql and input.materialize):
@@ -154,8 +165,18 @@ async def _apply_mv_relationship_gate(
         try:
             for rel in made:
                 await relationship_repo.require_registered_columns(conn, rel)
+            for m in decision.missing:
+                await require_relationship_keys_sized(
+                    conn,
+                    (
+                        (m.left_table_id, (m.dep.left_column,)),
+                        (m.right_table_id, (m.dep.right_column,)),
+                    ),
+                )
         except relationship_repo.ColumnNotRegistered as absent:
             return column_not_registered_result(absent)
+        except KeyColumnUnsized as unsized:
+            return key_column_unsized_result(unsized)
 
         if has_capability(info, "create_relationship"):
             # Trusted author: auto-create + approve each missing relationship (a row IS approval).
@@ -263,6 +284,7 @@ async def _registered_result(input: TableInput, table_id: int | None) -> Mutatio
             message=f"Table {input.table_name!r} registered (id={table_id})",
             code="schema.table_registered",
             params={"table": input.table_name, "id": table_id},
+            registered=input,
         )
     fields = ", ".join(sorted({o["field"] for o in omitted}))
     return MutationResult(
@@ -273,6 +295,7 @@ async def _registered_result(input: TableInput, table_id: int | None) -> Mutatio
         ),
         code="schema.table_registered_fields_omitted",
         params={"table": input.table_name, "id": table_id, "fields": fields, "omitted": omitted},
+        registered=input,
     )
 
 
@@ -327,18 +350,20 @@ def default_mail_watermark(model: Any, source_type: str | None) -> None:
 
 
 async def _embeddings_follow_registration(
-    pool: Any, model: Any, table_id: int, source_type: str | None
+    pool: Any, model: Any, table_id: int, source_type: str | None, stated: list[str]
 ) -> None:
     """REQ-1923 (amended 2026-12-12), REQ-2282: each column the registration tagged
-    ``natural_language`` declares its embedding companion, as assignTag's does."""
+    ``natural_language`` declares its embedding companion, as assignTag's does: those its source
+    supplied and those the registration ``stated``."""
     from provisa.api.admin.schema_mutation import _embedding_follows_tag
     from provisa.core.models import TagAssignment
-    from provisa.core.registration_tags import PROSE_TAG, offered
+    from provisa.core.registration_tags import offered
     from provisa.core.schema_org import tag_assignments
 
     if source_type is None:  # a derived view: no source supplies tags for it
         return
-    prose = [c for c, tags in offered(source_type, model).columns.items() if PROSE_TAG in tags]
+    supplied = offered(source_type, model).columns
+    prose = [*(c for c, tags in supplied.items() if PROSE_TAG in tags), *stated]
     if not prose:
         return
     async with pool.acquire() as conn:
@@ -401,9 +426,18 @@ async def register_table(
         input.source_id,
         input.domain_id,
     )
+    from provisa.api.admin._left_out import null_setting, register_left_out
     from provisa.api.admin._table_ops import land_transform_view
+    from provisa.api.admin._table_settings import null_refused
 
+    _null = null_setting(input)
+    if _null is not None:
+        return null_refused(_null)
+    register_left_out(input)
     land_transform_view(input)  # REQ-2131
+    _stated_refusal = stated_tags_refusal(input)  # REQ-2282
+    if _stated_refusal is not None:
+        return _stated_refusal
     # REQ-1531/REQ-433: a registration names its domain, on every path; refused before anything else.
     _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias)
     if _no_domain is not None:
@@ -533,6 +567,12 @@ async def register_table(
     await record_table_format(model, _reg_state.source_types.get(input.source_id))
     # REQ-2230: its definition, from the source, contributes its lineage.
     await record_source_definition(model, _reg_state.source_types.get(input.source_id))
+    from provisa.api.admin._import_set import jira_form_refusal
+
+    # REQ-2069: a Jira form's project, issue type and fields, before its tags are supplied by them.
+    _form_refusal = await jira_form_refusal(_reg_state.source_types.get(input.source_id), model)
+    if _form_refusal is not None:
+        return _form_refusal
 
     from provisa.federation.replica_routing import NO_REPLICA_TYPES
 
@@ -797,15 +837,9 @@ async def register_table(
                 if await stored_table(_conn, model) is None:
                     model = with_read_grant(model, acting_role_of(info))
                 try:
-                    _carried_grants = model.write_grants  # REQ-2074, REQ-2109
-                    _carried_root_fields = model.root_fields  # REQ-627
-                    model = await table_repo.keep_unedited(_conn, model)  # REQ-1919
+                    model = await keep_uncarried(_conn, input, model)  # REQ-1919, REQ-2109
                     if golden_record is not None:
                         model = model.model_copy(update={"golden_record": golden_record})
-                    if carried(input.write_grants):
-                        model = model.model_copy(update={"write_grants": _carried_grants})
-                    if carried(input.root_fields):
-                        model = model.model_copy(update={"root_fields": _carried_root_fields})
                     from provisa.api.admin._declared_keys import registration_keys
 
                     # REQ-433: a removed source table registered again is that table restored.
@@ -913,6 +947,8 @@ async def register_table(
                             },
                         )
                     )
+                except KeyColumnUnsized as _key:  # REQ-826: a key column declares its size
+                    raise TableSaveRefused(key_column_unsized_result(_key))
                 except table_repo.ColumnDropRefused as _drop:
                     # REQ-1918: a column something still refers to is not dropped.
                     raise TableSaveRefused(await column_drop_refusal(info, _conn, _drop))
@@ -938,6 +974,9 @@ async def register_table(
                     )
                 assert table_id is not None  # the upsert returns the id it wrote
                 await save_carried_after_store(_conn, input, model, table_id)  # REQ-2109
+                _tag_refusal = await apply_stated_tags(_conn, table_id, input)  # REQ-2282
+                if _tag_refusal is not None:
+                    raise TableSaveRefused(_tag_refusal)
                 if model.query_template:
                     _qa_err = await persist_query_api_registration(_conn, model)
                     if _qa_err is not None:
@@ -1035,6 +1074,7 @@ async def register_table(
             _effective_view_sql,
             input.mv_refresh_interval,
             input.change_signal,
+            schema_name=model.schema_name,
             consistency=input.mv_consistency,  # REQ-879
             preprocess=input.mv_preprocess,  # REQ-957
             hold_on_failing_checks=input.mv_hold_on_failing_checks,  # REQ-2133
@@ -1059,7 +1099,11 @@ async def register_table(
 
     await _rebuild_schemas()
     await _embeddings_follow_registration(
-        pool, model, table_id, _reg_state.source_types.get(input.source_id)
+        pool,
+        model,
+        table_id,
+        _reg_state.source_types.get(input.source_id),
+        [c.name for c in input.columns if PROSE_TAG in (c.tags or ())],
     )
     # REQ-1730: a mapping-DSL source (redis) registered under an engine that is ALREADY primary
     # from a cold start (no prior DuckDB registration to replay from) has its Trino catalog
@@ -1090,7 +1134,12 @@ async def register_table(
     if _effective_view_sql and input.materialize:
         from provisa.api.admin.schema_common import activate_view_mv
 
-        await activate_view_mv(input.table_name)
+        await activate_view_mv(model.schema_name, input.table_name)
+    # REQ-2282: text a source's registration tagged is embedded from now on, in the background.
+    from provisa.api.app import state as _text_state
+    from provisa.vector.text_runtime import table_registered
+
+    await table_registered(_text_state, pool, table_id)
     from provisa.dq.scan import reschedule_org_checkers
 
     await reschedule_org_checkers()  # REQ-1443: a checker table scans from now on

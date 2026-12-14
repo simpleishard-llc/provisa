@@ -87,6 +87,9 @@ class BindStyle:
     ``{pN:Type}``, the type named for the value). ``compiled`` is set for a style that writes its
     values where the compiled binder writes a plain one (None, a bool, a number, text) as the
     style does; the style's own writer is asked for the rest, and for all of them when it is not.
+    ``nested_inline`` is set for a positional style whose driver does not deliver what a list or a
+    map holds (Databricks): that value is written into the statement as a literal of the dialect,
+    and every other one is sent.
 
     The escapes are written only into a statement written with values: a driver runs a statement
     with none as its text, unformatted (:meth:`BoundStatement.args`)."""
@@ -104,6 +107,7 @@ class BindStyle:
     tree: bool = False
     by_value: bool = False
     compiled: bool = field(default=False, compare=False)
+    nested_inline: bool = False
 
     @property
     def writes_values(self) -> bool:
@@ -149,15 +153,16 @@ CLICKHOUSE_CONNECT = BindStyle(
 NAMED = BindStyle("named", positional=False, placeholder=_colon_named, colons_escaped=True)
 #: The Trino client, pyodbc (SQL Server): ``?`` by occurrence.
 QMARK = BindStyle("qmark", positional=True, placeholder=_qmark)
+#: The Databricks SQL connector: ``?`` by occurrence, a list or a map written as a literal. The
+#: connector opens its session at a protocol version whose server reads no items of a nested
+#: parameter: a list sent beside the statement arrives empty, with no error.
+DATABRICKS = BindStyle("databricks", positional=True, placeholder=_qmark, nested_inline=True)
 #: MySQL drivers: ``%s`` by occurrence, a literal ``%`` doubled.
 FORMAT = BindStyle("format", positional=True, placeholder=_format, percent_escaped=True)
 #: python-oracledb: ``:k`` for the k-th occurrence.
 NUMERIC = BindStyle("numeric", positional=True, placeholder=_numeric)
 #: DuckDB: ``$N`` by number, the values a list (``$1`` the first).
 DOLLAR = BindStyle("dollar", positional=False, placeholder=_dollar, as_list=True)
-#: The Databricks SQL connector's native parameters: ``:pN`` by name, read by the server, so a
-#: colon inside a string is the string's.
-DATABRICKS = BindStyle("databricks", positional=False, placeholder=_colon_named)
 #: Neo4j's HTTP API: Cypher's own ``$N`` by number, each value named by its number.
 CYPHER = BindStyle("cypher", positional=False, placeholder=_dollar, key=str)
 
@@ -404,6 +409,19 @@ _PERCENT_LEAVES = (
 _COLON_LEAVES = (exp.Literal, exp.Identifier, exp.RawString, exp.National)
 
 
+#: The values that hold others, which a ``nested_inline`` style writes into the statement.
+_NESTED = (list, tuple, dict)
+
+
+def _lists(value: object) -> object:  # object-ok: any bound value
+    """``value`` with each tuple in it a list: SQLGlot writes a tuple as a row, not an array."""
+    if isinstance(value, (list, tuple)):
+        return [_lists(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _lists(item) for key, item in value.items()}
+    return value
+
+
 class _Binding:
     """One render's binding: the style, the values, and the positional writes so far."""
 
@@ -417,6 +435,7 @@ class _Binding:
         #: :func:`bound_text`): a statement wrapped in it is then written in place too.
         self.owned = owned
         self.written: list[object] = []  # positional: each write's value, by write
+        self.inlined = False  # whether a nested value was written into the text (nested_inline)
         self.numbered = False
         self.bare = 0
         # A statement with no values is run as its text, unformatted (BoundStatement.args).
@@ -432,6 +451,9 @@ class _Binding:
         if self.style.inline:
             # The value as a literal node of the dialect, written by its generator.
             return generator.sql(exp.convert(value))
+        if self.style.nested_inline and isinstance(value, _NESTED):
+            self.inlined = True
+            return generator.sql(exp.convert(_lists(value)))
         if not self.style.positional:
             return self.style.placeholder(number, value)
         self.written.append(value)
@@ -699,7 +721,7 @@ def bound_text(
     text = _statement_text(holder, tree, copy=not owned)
     if style.positional:
         text, ordered = binding.resolved(text, 0)
-        if values and not ordered and style.literal is None:
+        if values and not ordered and style.literal is None and not binding.inlined:
             # Values with no placeholder to bind them to: the driver would run the statement with
             # none bound.
             raise ParametersDoNotFit(
@@ -716,6 +738,30 @@ def bound_text(
 
 
 @dataclass(frozen=True)
+class _NestedInline:
+    """A statement of a ``nested_inline`` style cut at its placeholders, and the dialect's
+    writer of a literal."""
+
+    pieces: tuple[str, ...]
+    placeholder: str
+    literal: Callable[[object], str]
+
+    def written(self, ordered: Sequence[object]) -> tuple[str, tuple[object, ...]]:
+        """The text with each nested value of ``ordered`` (one per placeholder) written into it,
+        and the values left to send."""
+        nested = [isinstance(value, _NESTED) for value in ordered]
+        put = [
+            self.literal(_lists(value)) if within else self.placeholder
+            for value, within in zip(ordered, nested)
+        ]
+        # REQ-913: writer -- the one render's text, each value at the place that render marked.
+        text = self.pieces[0] + "".join(
+            here + after for here, after in zip(put, self.pieces[1:], strict=True)
+        )
+        return text, tuple(v for v, within in zip(ordered, nested) if not within)
+
+
+@dataclass(frozen=True)
 class Written:
     """A statement written once for a style and a count of values: each request's values are bound
     into it (:meth:`bind`) without writing it again (REQ-913, REQ-1877). ``compiled`` holds its
@@ -726,6 +772,8 @@ class Written:
     compiled: binder.Written
     #: For a ``TREE`` style, the tree :attr:`BoundStatement.tree` is each statement's copy of.
     tree: exp.Expr | None = None
+    #: For a ``nested_inline`` style, the statement with a value written into it.
+    nested: _NestedInline | None = None
 
     def bind(
         self,
@@ -738,6 +786,8 @@ class Written:
         :func:`bound_text` writes it with them, and the tree it was written from
         (:attr:`BoundStatement.lowered`) with what writes it again."""
         text, sent = self.compiled.bind(tuple(values))
+        if self.nested is not None and any(isinstance(value, _NESTED) for value in sent):
+            text, sent = self.nested.written(sent)
         tree = None if self.tree is None else self.tree.copy()
         return BoundStatement(text, sent, self.style if sent else None, rerender, tree, lowered)
 
@@ -752,6 +802,8 @@ def written_once(
     it."""
     if style.writes_values:
         return _written_with_holes(tree, dialect, identify, style, count)
+    if style.nested_inline:
+        return _written_for_nested(tree, dialect, identify, style, count)
     bound = bound_text(tree, dialect, identify, style, range(count))
     compiled = binder.Written([bound.text], [], style.name, count, order=_order(style, bound))
     return Written(style, compiled, bound.tree)
@@ -761,6 +813,45 @@ def _order(style: BindStyle, bound: BoundStatement) -> list[int] | None:
     """The index of the value each placeholder binds, of a positional statement written with the
     indices as its values."""
     return list(cast("tuple[int, ...]", bound.values)) if style.positional else None
+
+
+def _literal_writer(
+    tree: exp.Expr, dialect: str, identify: bool, style: BindStyle
+) -> Callable[[object], str]:
+    """What writes a value as a literal of ``dialect``, as the render of ``tree`` writes it."""
+    writer, instance = _writer_of(dialect, tree)
+
+    def literal(value: object) -> str:  # object-ok: any bound value
+        binding = _Binding(style, (), dialect, owned=True)
+        return _generator_of(binding, identify, writer, instance).sql(exp.convert(value))
+
+    return literal
+
+
+def _cut_at_marks(text: str, drawn: str, dialect: str) -> tuple[list[str], list[int]]:
+    """``text`` cut at its marks (``\ue002<drawn>.<index>\ue003``): the pieces around them, and the
+    index each names."""
+    # REQ-913: writer -- where a value goes in the text, marked by the one render itself.
+    cut = re.split(f"\ue002{drawn}\\.(\\d+)\ue003", text)
+    pieces, marked = cut[::2], [int(index) for index in cut[1::2]]
+    if any(drawn in piece.lower() for piece in pieces):
+        raise RuntimeError(f"the {dialect} writer changed a value's text; it cannot be bound apart")
+    return pieces, marked
+
+
+def _written_for_nested(
+    tree: exp.Expr, dialect: str, identify: bool, style: BindStyle, count: int
+) -> Written:
+    """:func:`written_once` for a ``nested_inline`` style: its text with every value sent, and the
+    same text cut at its placeholders for a request that has a nested one."""
+    drawn = secrets.token_hex(8)
+    literal = _literal_writer(tree, dialect, identify, style)
+    marked = replace(style, placeholder=lambda _k, index: f"\ue002{drawn}.{index}\ue003")
+    bound = bound_text(tree, dialect, identify, marked, range(count))
+    pieces, order = _cut_at_marks(bound.text, drawn, dialect)
+    placeholder = style.placeholder(1, None)
+    compiled = binder.Written([placeholder.join(pieces)], [], style.name, count, order=order)
+    return Written(style, compiled, nested=_NestedInline(tuple(pieces), placeholder, literal))
 
 
 def _written_with_holes(
@@ -781,18 +872,12 @@ def _written_with_holes(
         literal=None if style.literal is None else mark,
     )
     writer, instance = _writer_of(dialect, tree)
+    said = _literal_writer(tree, dialect, identify, style)
     bound = bound_text(tree, dialect, identify, marked, range(count))
-    # REQ-913: writer -- where a value goes in the text, marked by the one render itself.
-    cut = re.split(f"\ue002{drawn}\\.(\\d+)\ue003", bound.text)
-    pieces, holes = cut[::2], [int(index) for index in cut[1::2]]
-    if any(drawn in piece.lower() for piece in pieces):
-        raise RuntimeError(f"the {dialect} writer changed a value's text; it cannot be bound apart")
+    pieces, holes = _cut_at_marks(bound.text, drawn, dialect)
 
     def inline(_n: int, value: object) -> str:  # object-ok: any bound value
-        generator = _generator_of(
-            _Binding(style, (), dialect, owned=True), identify, writer, instance
-        )
-        return generator.sql(exp.convert(value))
+        return said(value)
 
     def literal(_n: int, value: object) -> str:  # object-ok: any bound value
         return cast("Callable[[object], str]", style.literal)(value)

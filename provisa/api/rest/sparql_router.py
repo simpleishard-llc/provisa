@@ -257,7 +257,8 @@ async def _admitted(  # REQ-2403, REQ-1386
     from provisa.pgwire.governed_plan import ModelView
 
     semantic, graph_vars = lowered
-    refusal = await recorded_refusal(semantic, surface, ModelView(state, role_id, query))
+    view = ModelView(state, role_id, query, surface)
+    refusal = await recorded_refusal(semantic, surface, view)
     if refusal is not None:
         return refusal
     # REQ-1877: governed once for every value the query's text writes.

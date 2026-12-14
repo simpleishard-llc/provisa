@@ -21,6 +21,7 @@ here — this module only shapes catalog metadata and paginates results.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import types
@@ -1182,19 +1183,28 @@ async def run_sql(
             "redirect": result.redirect,
         }
 
+    from provisa.executor.money_typing import decimal_arrays, decimal_elements
     from provisa.executor.result import QueryResult
     from provisa.executor.serialize import result_records
 
     cols = list(result.column_names)
+    arrays = await decimal_arrays(result, result.result_shape)
     return capped_rows(
         result.rows,
         page,
         columns=cols,
         offset=offset,
-        # Each value as every JSON surface writes it (REQ-1867).
-        shape=lambda window: result_records(
-            QueryResult(rows=list(window), column_names=cols, column_types=result.column_types)
-        ),
+        # Each value as every JSON surface writes it (REQ-1867), an array of decimals' elements as
+        # a decimal is (REQ-2171).
+        shape=lambda window: [
+            {
+                name: decimal_elements(v) if array else v
+                for (name, v), array in zip(row.items(), arrays, strict=True)
+            }
+            for row in result_records(
+                QueryResult(rows=list(window), column_names=cols, column_types=result.column_types)
+            )
+        ],
     )
 
 
@@ -1756,7 +1766,16 @@ async def register_table_now(
     info = types.SimpleNamespace(context={"request": request})
     # pyright mistypes strawberry.mutation-decorated methods' call signature — see create_source_now.
     result = await Mutation().register_table(info, table_input)  # pyright: ignore[reportCallIssue]
-    return {"success": result.success, "message": client_value(result.message), "code": result.code}
+    answer = {
+        "success": result.success,
+        "message": client_value(result.message),
+        "code": result.code,
+    }
+    if result.registered is not None:  # REQ-2282: what its text proposes; it is tagged by no tool
+        from provisa.api.admin._text_proposal import registered_proposal
+
+        answer["text_proposal"] = dataclasses.asdict(await registered_proposal(result.registered))
+    return answer
 
 
 async def search_govdata_subjects(state: Any, role: str, query: str) -> list[dict]:  # REQ-1798

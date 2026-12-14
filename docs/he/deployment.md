@@ -623,9 +623,11 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
 7. בדקו את ה-API:
 
    ```bash
-   kubectl port-forward svc/provisa 8000:8000 -n provisa
-   curl http://localhost:8000/health
+   kubectl port-forward svc/provisa-provisa 8000:8000 -n provisa
+   curl -k https://localhost:8000/health   # -k: the certificate is not issued for localhost
    ```
+
+   עם `tls.enabled: false`, השתמשו ב-`http://` והשמיטו את `-k`.
 
 8. (אופציונלי) הפעילו ingress עבור גישה חיצונית: הגדירו `ingress.enabled: true` והגדירו את בקר ה-ingress שלכם
 
@@ -651,6 +653,8 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
 | `redis.enabled` | `true` | פרוס StatefulSet‏ Redis בתוך-אשכולי |
 | `redis.host` | `""` | הגדירו כדי להשתמש ב-Redis חיצוני |
 | `redis.port` | `6379` | |
+| `redis.resources.limits.memory` | `512Mi` | מגבלת הזיכרון של ה-Redis שבתוך האשכול |
+| `redis.maxmemoryPercent` | `75` | ‏`maxmemory` של Redis, כאחוז מהמגבלה הזו (1 עד 99) |
 | `credentials.existingSecret` | | Secret המכיל את סיסמאות ה-stores (חובה) |
 | `tls.enabled` | `true` | מגיש כל endpoint ב-TLS מתוך `tls.secretName` |
 | `redis.tls` | `false` | |
@@ -664,10 +668,14 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
 | `s3.bucket` | `provisa-results` | bucket להפניית תוצאות גדולות |
 | `ingress.enabled` | `false` | הפעל ingress |
 
+### הזיכרון של Redis {: #redis-memory }
+
+ל-Redis שבתוך האשכול יש מגבלת זיכרון של 512 MiB ו-`maxmemory` של 384 MiB. תשובות GraphQL עוברות דרך Redis תוך כדי שליחתן. Provisa שומרת במטמון עד 90% מ-`maxmemory` ומשאירה את היתר למגבלות קצב ולהיתרי קריאה חיה. תשובה שאינה נכנסת עדיין נשלחת בשלמותה, אך אינה נשמרת במטמון. כדי לשמור במטמון תשובות גדולות יותר, הגדילו את `redis.resources.limits.memory` ויחד איתו את `redis.storage`, כי Redis גם כותב שם את הנתונים שלו לקובץ append-only. `maxmemory` משתנה בהתאם למגבלה. לחלופין, כוונו את `redis.host` ל-Redis חיצוני בגודל המתאים להן, כמתואר ב[התאמת גודל Redis לתשובות GraphQL גדולות](configuration.md#size-redis-for-large-graphql-answers).
+
 ### Scaling
 
 ```bash
-kubectl scale deployment/provisa --replicas=5 --namespace provisa
+kubectl scale deployment/provisa-provisa --replicas=5 --namespace provisa
 ```
 
 ה-workers של מנוע הפדרציה מתרחבים בנפרד, ויותר workers פירושם יותר תפוקה ויותר שאילתות בו-זמנית.
@@ -676,9 +684,9 @@ kubectl scale deployment/provisa --replicas=5 --namespace provisa
 
 ```bash
 kubectl create configmap provisa-config \
-  --from-file=config.yaml=./config.yaml \
+  --from-file=provisa.yaml=./config.yaml \
   --namespace provisa --dry-run=client -o yaml | kubectl apply -f -
-kubectl rollout restart deployment/provisa --namespace provisa
+kubectl rollout restart deployment/provisa-provisa --namespace provisa
 ```
 
 ---
@@ -873,6 +881,8 @@ export REQUESTS_CA_BUNDLE=/path/to/your/proxy-ca.pem
 | `REDIS_PORT` | `6379` | פורט Redis |
 | `REDIS_PASSWORD` | | סיסמת Redis |
 | `REDIS_TLS` | `false` | הפעל TLS עבור Redis |
+| `PROVISA_REDIS_HEADROOM_PERCENT` | `10` | החלק מתוך `maxmemory` של Redis, באחוזים, שכתיבות המטמון משאירות פנוי |
+| `PROVISA_REDIS_MEMORY_MB` | `1024` | מגבלת הזיכרון, ב-MiB, של ה-Redis ש-`docker-compose.core.yml` מפעיל; ה-`maxmemory` שלו הוא 75% ממנה |
 | `TRINO_HOST` | `localhost` | host‏ קואורדינטור מנוע פדרציית Trino |
 | `TRINO_PORT` | `8080` | פורט HTTP‏ קואורדינטור מנוע פדרציית Trino |
 | `PROVISA_ENGINE` | `duckdb` | מפתח מנוע הפדרציה הפעיל; דורס תצורה מתמידה |
@@ -896,6 +906,8 @@ export REQUESTS_CA_BUNDLE=/path/to/your/proxy-ca.pem
 
 ## פקודות CLI {: #cli-commands }
 
+המתקין ל-macOS, ה-AppImage ל-Linux ו-`install.sh` מתקינים פקודת `provisa` שמנהלת את השירותים. לפקודה של המתקין ל-Windows יש `start`, `stop`, `restart`, `status` ו-`open`.
+
 ```bash
 provisa start              # Start all services
 provisa stop               # Stop all services
@@ -907,6 +919,8 @@ provisa export             # Print current config as YAML to stdout
 provisa export FILE        # Write current config as YAML to FILE
 provisa import FILE        # Replace running config with YAML from FILE
 ```
+
+בהתקנת pip יש במקום זאת את [הפקודה המשובצת](cli.md), שרצה בחזית עם `provisa run`. כדי להפעיל אותה מחדש, הקישו Ctrl+C והריצו אותה שוב.
 
 ### זרימת קידום תצורה (dev ← test ← prod) {: #config-promotion-workflow-dev-test-prod }
 

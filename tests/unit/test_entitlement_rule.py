@@ -583,11 +583,16 @@ def test_callers_differing_only_in_mask_get_separate_plan_entries(monkeypatch):
 
     monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: False)
     state = _slot_state()
+
+    def slot() -> PlanSlot:
+        held = (state.surfaces["analyst"],)
+        return PlanSlot(state, "sql", "analyst", "SELECT 1", held=held)
+
     monkeypatch.setattr(runtime, "current_mask_hash", lambda state, role_id: "aaa")
-    PlanSlot(state, "sql", "analyst", "SELECT 1").keep("the plan governed for aaa")
-    assert PlanSlot(state, "sql", "analyst", "SELECT 1").cached() == "the plan governed for aaa"
+    slot().keep("the plan governed for aaa")
+    assert slot().cached() == "the plan governed for aaa"
     monkeypatch.setattr(runtime, "current_mask_hash", lambda state, role_id: "bbb")
-    assert PlanSlot(state, "sql", "analyst", "SELECT 1").cached() is None
+    assert slot().cached() is None
 
 
 async def test_callers_differing_only_in_zone_get_separate_engine_forms(monkeypatch):

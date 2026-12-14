@@ -18,8 +18,6 @@ driver's metadata, and checked by Detect, which offers no attach for it."""
 from __future__ import annotations
 
 import sqlite3
-import urllib.request
-from pathlib import Path
 
 import pytest
 
@@ -27,23 +25,15 @@ import provisa.core.settings_catalog  # noqa: F401 -- declares the settings read
 from provisa.core import secrets_providers
 from provisa.executor.pool import SourcePool
 from provisa.jdbc_source import detect
+from tests import maven_jars
 
 # A JVM per process, started once: run in its own pytest process (scripts/test-all).
 pytestmark = [pytest.mark.integration, pytest.mark.isolated, pytest.mark.asyncio]
 
-_VERSION = "3.41.2.2"
-_JAR_URL = (
-    f"https://repo1.maven.org/maven2/org/xerial/sqlite-jdbc/{_VERSION}/sqlite-jdbc-{_VERSION}.jar"
-)
-_JAR = Path.home() / ".cache" / "provisa-test-jars" / f"sqlite-jdbc-{_VERSION}.jar"
-
 
 @pytest.fixture(scope="module")
 def jar() -> str:
-    if not _JAR.exists():
-        _JAR.parent.mkdir(parents=True, exist_ok=True)
-        urllib.request.urlretrieve(_JAR_URL, _JAR)  # noqa: S310 -- a fixed Maven Central URL
-    return str(_JAR)
+    return str(maven_jars.jar(maven_jars.SQLITE_JDBC))
 
 
 @pytest.fixture

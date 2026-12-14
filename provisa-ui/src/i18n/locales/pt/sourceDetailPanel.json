@@ -17,6 +17,7 @@
     "profilerFailed": "{{table}}: {{error}}",
     "profilerNotRead": "{{table}}: não lida. Exige {{parameters}}, pelo que não pode ser contada nem perfilada.",
     "withdrawConsequence": "Nenhum papel lê nenhuma de suas tabelas, nenhum motor a anexa e as réplicas de suas tabelas são removidas. Sua definição, tabelas e permissões permanecem, e Restabelecer a devolve como estava.",
-    "withdrawnNote": "Retirada: nenhuma de suas tabelas atende a nenhum papel até que seja restabelecida."
+    "withdrawnNote": "Retirada: nenhuma de suas tabelas atende a nenhum papel até que seja restabelecida.",
+    "indexesUnread": "Não foi possível ler seus índices, portanto as listas aninhadas são lidas como se suas tabelas não tivessem nenhum: {{reason}}"
   }
 }

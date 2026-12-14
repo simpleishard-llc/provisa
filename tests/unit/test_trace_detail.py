@@ -35,6 +35,7 @@ from provisa.otel_compat import (
     timed_stage,
     trace_detail,
 )
+from tests.helpers import stand_in_plan
 
 
 @pytest.fixture
@@ -383,7 +384,7 @@ def _plan(**over):
         audit=SimpleNamespace(surface="pgwire", started=time.monotonic()),
     )
     base.update(over)
-    return SimpleNamespace(**base)
+    return stand_in_plan(**base)
 
 
 @pytest.fixture

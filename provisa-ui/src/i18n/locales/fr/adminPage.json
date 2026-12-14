@@ -106,7 +106,8 @@
         "telemetry": "Télémétrie",
         "mcp": "MCP",
         "provisioning": "Provisionnement",
-        "bootstrap": "Amorçage"
+        "bootstrap": "Amorçage",
+        "responses": "Réponses"
       },
       "reason": {
         "not_in_choices": "Choisissez l'une des valeurs proposées.",

@@ -45,6 +45,7 @@ from typing import Any
 
 from provisa.api.json_response import dumps
 from provisa.cache import room
+from provisa.cache.store import reading_s
 from provisa.core.cache_ttl import NEVER_EXPIRES
 
 log = logging.getLogger(__name__)
@@ -183,6 +184,9 @@ class Landing:
     overflow: _Overflow | None = None
     # The rows the answer's roots wrote, kept with it: a hit's audit row counts them (REQ-074).
     rows: int = 0
+    # The replicas each root's rows were read from, in order, kept with it: a hit's audit row
+    # names them (``cache.store.CachedResult.replicas``).
+    replicas: list[list[dict[str, str]]] = field(default_factory=list)
     sent: bool = False
 
     @property
@@ -401,8 +405,9 @@ class PartsStore:
 
     async def keep(self, landing: Landing, keep: Keep) -> bool:
         """Keep ``landing`` as the response cache's entry at ``keep.key``: its parts live as long
-        as the entry and are listed beside it, and the parts of the entry it replaces are
-        deleted. Returns whether it was kept: an answer the store has no room to list or enter is
+        as the entry and as long again as a request that found it may read them (``reading_s``),
+        and are listed beside it; the parts of the entry it replaces live on only for the requests
+        that found that one. Returns whether it was kept: an answer the store has no room to list or enter is
         not, and its parts are deleted."""
         index = self._store.entry_key(keep.key, self._tenant) + PARTS_SUFFIX
         held = {
@@ -410,8 +415,8 @@ class PartsStore:
         }
         pipe = self._redis.pipeline()
         stale = held.difference(landing.keys)
-        if stale:
-            pipe.delete(*stale)
+        for key in stale:
+            pipe.expire(key, reading_s())
         pipe.delete(index)
         if landing.keys:
             pipe.sadd(index, *landing.keys)
@@ -419,7 +424,7 @@ class PartsStore:
                 if keep.ttl == NEVER_EXPIRES:
                     pipe.persist(key)  # REQ-2031: lives until a table it reads changes
                 else:
-                    pipe.expire(key, keep.ttl)
+                    pipe.expire(key, keep.ttl + reading_s())
         listed = False
         async with room.claim(self._redis, sum(len(key) for key in landing.keys)) as fits:
             if fits:
@@ -434,6 +439,7 @@ class PartsStore:
             keep.ttl,
             tenant_id=self._tenant,
             table_ids=set(keep.table_ids),
+            replicas=landing.replicas,
         )
         if not entered:
             # Parts no entry names would never be read, nor invalidated.

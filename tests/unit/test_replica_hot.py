@@ -428,6 +428,7 @@ def test_a_candidate_names_the_float_columns_its_values_must_be_judged_by():
         registry_column("id", "integer"),
         registry_column("c_float8", "double precision"),
         registry_column("c_float4", "real"),
+        registry_column("c_sized", "numeric(20,5)"),
         registry_column("nested", "double", path="payload.x"),  # JSON holds no NaN
     ]
     registered = [_reg(1, "readings", columns=columns)]

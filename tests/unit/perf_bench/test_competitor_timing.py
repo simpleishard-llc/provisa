@@ -192,7 +192,7 @@ class _Restarts:
 
 def _provisa(httpd: ThreadingHTTPServer, restart: _Restarts) -> ct.Product:
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
-    return ct.Product("provisa", cc.Endpoints(base, base, base, base), restart)
+    return ct.Product("provisa", cc.Endpoints(*[base] * len(cc.PRODUCTS)), restart)
 
 
 def test_an_answer_counts_only_with_the_gates_rows() -> None:
@@ -295,7 +295,7 @@ def test_cold_samples_report_their_count_beside_the_percentiles() -> None:
 def test_a_cached_figure_is_na_for_every_product_without_a_response_cache() -> None:
     assert ct.has_cache("provisa", "cached")
     assert ct.has_cache("provisa", "uncached")
-    for product in ("hasura", "postgraphile", "apollo"):
+    for product in ("hasura", "postgraphile", "constellation", "apollo"):
         assert ct.has_cache(product, "uncached")
         assert not ct.has_cache(product, "cached")
         assert ct.na_row(product, "cached") == {
@@ -497,6 +497,6 @@ def test_every_competitor_is_pinned_to_the_product_cores_and_postgresql_to_its_o
     ports = {"postgresql": 1, **{p: i + 2 for i, p in enumerate(cc.PRODUCTS)}}
     services = cs.pinned_services(cl.compose_services(ports, "16g"), plan)["services"]
     assert services["postgresql"]["cpuset"] == "1,2,9,10"
-    for p in ("hasura", "postgraphile", "apollo"):
+    for p in ("hasura", "postgraphile", "constellation", "apollo"):
         assert services[p]["cpuset"] == "3,4,11,12"
         assert services[p]["mem_limit"] == "16g"

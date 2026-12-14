@@ -40,15 +40,39 @@ def _read(sql: str, remote_of=_REMOTE) -> str:
 def test_only_the_columns_read_are_read_and_the_wide_one_is_cast_at_its_source():
     sql = 'SELECT "t"."amount" FROM "src"."public"."t" AS "t" WHERE "t"."id" = 1'
     assert _read(sql) == (
-        'SELECT "t"."amount" FROM (SELECT * FROM POSTGRES_QUERY(\'src_raw\', \'SELECT "id", '
-        'CAST("amount" AS DECIMAL(38, 6)) AS "amount" FROM "remote"."t"\')) AS "t" '
-        'WHERE "t"."id" = 1'
+        'SELECT "t"."amount" FROM (SELECT "id", CASE WHEN "provisa_rounds_1" THEN '
+        "ERROR('postgresql-error 22003: column ''amount'' of src.public.t holds a value with more "
+        "than 6 decimals, which its registered type numeric(38,6) would round: register the "
+        "column as numeric(38,s), s the most decimals a value of it can have"
+        '<end of postgresql-error>\') ELSE "amount" END AS "amount" '
+        "FROM (SELECT * FROM POSTGRES_QUERY('src_raw', 'SELECT \"id\", "
+        'CAST("amount" AS DECIMAL(38, 6)) AS "amount", '
+        '"amount" <> CAST("amount" AS DECIMAL(38, 6)) AS "provisa_rounds_1" '
+        'FROM "remote"."t"\')) AS sent) AS "t" WHERE "t"."id" = 1'
     )
+
+
+def test_the_flag_of_a_changed_value_never_takes_a_registered_columns_name():
+    held = WideTable(("provisa_rounds_1", "amount"), {"amount": "numeric(38,6)"})
+    tree = sqlglot.parse_one('SELECT * FROM "src"."public"."t"', read="duckdb")
+    out = exact_numeric_reads(tree, {("src", "public", "t"): held}, _REMOTE).sql(dialect="duckdb")
+    assert 'SELECT "provisa_rounds_1", CASE WHEN "provisa_rounds_1_" THEN' in out
+    assert 'AS "provisa_rounds_1_" FROM "remote"."t"' in out
 
 
 def test_a_star_reads_every_registered_column():
     out = _read('SELECT * FROM "src"."public"."t"')
-    assert '"id", CAST("amount" AS DECIMAL(38, 6)) AS "amount", "name" FROM "remote"."t"' in out
+    assert 'AS "amount", "name" FROM (SELECT * FROM POSTGRES_QUERY(' in out
+    assert '\'SELECT "id", CAST("amount" AS DECIMAL(38, 6)) AS "amount", ' in out
+    assert 'AS "provisa_rounds_1", "name" FROM "remote"."t"' in out
+
+
+def test_a_statement_that_reads_no_column_reads_one_for_its_rows():
+    out = _read('SELECT 1 FROM "src"."public"."t" AS "t"')
+    assert out == (
+        "SELECT 1 FROM (SELECT \"id\" FROM (SELECT * FROM POSTGRES_QUERY('src_raw', "
+        '\'SELECT "id" FROM "remote"."t"\')) AS sent) AS "t"'
+    )
 
 
 def test_another_table_is_read_as_it_was():

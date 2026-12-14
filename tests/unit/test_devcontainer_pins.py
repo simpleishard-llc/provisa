@@ -11,7 +11,7 @@
 """REQ-2205: the dev container's toolchains and images are the repository's own pins, so a bump in
 one place without the other fails here."""
 
-# Requirements: REQ-2205
+# Requirements: REQ-2205, REQ-294
 
 from __future__ import annotations
 
@@ -126,6 +126,55 @@ def test_the_slow_setup_is_one_a_codespaces_prebuild_runs():
     assert config["updateContentCommand"] == "bash .devcontainer/update-content.sh"
     assert (DEVCONTAINER / "update-content.sh").is_file()
     assert "postCreateCommand" not in config
+
+
+def _run_setup(tmp_path: Path, stager_exit: int) -> tuple[int, list[str]]:
+    """update-content.sh's exit code and the commands it ran, in a checkout whose tools are stubs."""
+    import os
+    import shutil
+    import subprocess
+
+    checkout = tmp_path / "checkout"
+    (checkout / ".devcontainer").mkdir(parents=True)
+    (checkout / "provisa-ui").mkdir()
+    shutil.copy(DEVCONTAINER / "update-content.sh", checkout / ".devcontainer")
+    log = tmp_path / "commands.log"
+    stub = (
+        f'#!/bin/bash\necho "$(basename "$0") $*" >> "{log}"\n'
+        f'case "$*" in *stage_duckdb_extensions.py*) exit {stager_exit} ;; esac\n'
+    )
+    tools, venv = tmp_path / "tools", checkout / ".venv"
+    for tool in (tools / "sudo", tools / "uv", tools / "npm", venv / "bin" / "python"):
+        tool.parent.mkdir(parents=True, exist_ok=True)
+        tool.write_text(stub)
+        tool.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{tools}:{os.environ['PATH']}",
+        "UV_PROJECT_ENVIRONMENT": str(venv),
+    }
+    run = subprocess.run(
+        ["bash", str(checkout / ".devcontainer" / "update-content.sh")],
+        env=env,
+        capture_output=True,
+        timeout=30,
+    )
+    return run.returncode, log.read_text().splitlines()
+
+
+def test_the_setup_stages_every_duckdb_extension(tmp_path):
+    # REQ-294: the runtime never installs an extension, and start-ui-install.sh stages the patched
+    # ones alone, so the demo's SQLite source stopped the backend's boot in a new container.
+    code, commands = _run_setup(tmp_path, stager_exit=0)
+    assert code == 0, commands
+    stager = "python scripts/stage_duckdb_extensions.py"  # no --patched: every extension
+    assert commands.count(stager) == 1, commands
+    assert commands.index("uv sync --frozen --extra dev") < commands.index(stager)
+
+
+def test_an_extension_that_cannot_be_staged_fails_the_setup(tmp_path):
+    code, _ = _run_setup(tmp_path, stager_exit=1)
+    assert code != 0
 
 
 def test_codespaces_picks_a_machine_that_builds_it():

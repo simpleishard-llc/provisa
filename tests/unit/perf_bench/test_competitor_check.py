@@ -108,6 +108,7 @@ def test_a_trip_answer_reduces_to_the_same_row_on_every_product() -> None:
     answers = {
         "provisa": {"pb__taxiTrips": [{cc.camel(c): v for c, v in values.items()}]},
         "hasura": {"taxi_trips_by_pk": values},
+        "constellation": {"taxi_trips_by_pk": values},
         "postgraphile": {"taxiTripByTripId": {cc.camel(c): str(v) for c, v in values.items()}},
         # Apollo Server + Prisma: the models' snake_case names, Decimal as a string
         "apollo": {"taxi_trips_by_pk": values},
@@ -117,6 +118,7 @@ def test_a_trip_answer_reduces_to_the_same_row_on_every_product() -> None:
         for p in cc.PRODUCTS
     }
     assert rows["provisa"] == rows["hasura"] == rows["postgraphile"] == rows["apollo"]
+    assert rows["constellation"] == rows["hasura"]
     assert sum(rows["provisa"].values()) == 1
 
 
@@ -160,8 +162,8 @@ def test_the_competitors_are_pinned_compose_services_off_by_default() -> None:
 
 
 def test_apollo_is_a_hand_written_baseline_reported_apart() -> None:
-    assert cc.PRODUCTS == ("provisa", "hasura", "postgraphile", "apollo")
-    assert cc.GENERATED == ("provisa", "hasura", "postgraphile")
+    assert cc.PRODUCTS == ("provisa", "hasura", "postgraphile", "constellation", "apollo")
+    assert cc.GENERATED == ("provisa", "hasura", "postgraphile", "constellation")
     assert cc.BASELINES == ("apollo",)
     assert cc.LABEL["apollo"] == "Apollo Server + Prisma"
     assert cc.report_fields("apollo") == {
@@ -169,9 +171,32 @@ def test_apollo_is_a_hand_written_baseline_reported_apart() -> None:
         "group": "hand-written baseline",
     }
     assert cc.report_fields("hasura")["group"] == "generated API"
-    assert cc.Endpoints("p", "h", "g", "http://apollo.test/").url("apollo") == (
+    assert cc.Endpoints("p", "h", "g", "http://apollo.test/", "c").url("apollo") == (
         "http://apollo.test/graphql"
     )
+
+
+def test_constellation_is_sent_hasuras_text_with_its_admin_secret() -> None:
+    for form in cc.forms(ZONE):
+        assert form.spellings["constellation"] == form.spellings["hasura"]
+    assert cc.GRAPHQL_PATH["constellation"] == cc.GRAPHQL_PATH["hasura"]
+    assert cc.headers_for("constellation") == {"x-hasura-admin-secret": cc.CONSTELLATION_SECRET}
+    assert cc.headers_for("provisa") == {"X-Provisa-Role": cc.PROVISA_ROLE}
+    for product in ("hasura", "postgraphile", "apollo"):
+        assert cc.headers_for(product) == {}
+
+
+def test_constellation_is_pinned_by_digest_and_reads_hasuras_metadata() -> None:
+    service = COMPOSE["services"]["constellation"]
+    version, digest = service["image"].split("@")
+    assert version == "nhost/constellation:0.8.2"
+    assert digest.startswith("sha256:") and len(digest) == 71
+    env = service["environment"]
+    assert env["CONSTELLATION_ADMIN_SECRET"] == cc.CONSTELLATION_SECRET
+    assert env["CONSTELLATION_HASURA_UPSTREAM_URL"] == ""  # it proxies nothing to a Hasura
+    root = cc.COMPETITORS / "constellation" / "metadata"
+    sources = yaml.safe_load((root / "databases" / "databases.yaml").read_text())
+    assert sources == json.loads(cc.HASURA_METADATA.read_text())["sources"]
 
 
 def test_an_outcome_lists_apollo_after_the_generated_products() -> None:
@@ -182,8 +207,8 @@ def test_an_outcome_lists_apollo_after_the_generated_products() -> None:
     assert text.index("postgraphile:") < text.index("baseline Apollo Server + Prisma (apollo):")
     same = cc.Outcome("point_lookup", {p: rows for p in cc.PRODUCTS})
     assert same.describe() == (
-        "point_lookup: 1 rows, equal on every product (provisa, hasura, postgraphile; "
-        "baseline Apollo Server + Prisma)"
+        "point_lookup: 1 rows, equal on every product (provisa, hasura, postgraphile, "
+        "constellation; baseline Apollo Server + Prisma)"
     )
 
 

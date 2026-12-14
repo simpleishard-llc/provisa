@@ -72,6 +72,7 @@ function form(authFields: Record<string, string>, id = "mail") {
       changeSignal: "ttl",
       sentinelPath: "",
       freshnessGate: false,
+      approvalHook: false,
       maxLiveConcurrency: "",
       path: "",
       description: "",

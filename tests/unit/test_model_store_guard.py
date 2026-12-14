@@ -315,13 +315,13 @@ async def test_a_views_storage_row_and_its_log_go_with_the_view(plane):
     view = await plane.table("open_orders", view_sql="SELECT 1 AS id", materialize=True)
     await plane.add(
         "materialized_views",
-        id="view-open_orders",
+        id="view-public.open_orders",
         source_tables=[],
         target_catalog="c",
         target_schema="s",
         target_table="open_orders",
     )
-    await plane.add("mv_refresh_log", mv_id="view-open_orders", status="success")
+    await plane.add("mv_refresh_log", mv_id="view-public.open_orders", status="success")
     assert await plane.blocking(view) == set()
     assert await plane.going(view) == {"materialized_views.id": 1}
     await plane.remove(view)

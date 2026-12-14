@@ -37,6 +37,7 @@ from provisa.core.statement_warnings import (
     warn,
 )
 from provisa.pgwire.client_statement import ClientStatement
+from tests.helpers import stand_in_plan
 
 BASE = "http://api.test"
 
@@ -267,7 +268,7 @@ def test_pgwire_sends_each_warning_as_a_notice_ahead_of_the_rows_once():
 
     handler = ProvisaHandler.__new__(ProvisaHandler)
     handler.wfile = io.BytesIO()
-    plan = SimpleNamespace(warnings=[_cut_warning()], audit=None)
+    plan = stand_in_plan(warnings=[_cut_warning()], audit=None)
     with patch("provisa.pgwire._pipeline.audit_on_drain", lambda plan, it, rows_in=len: it):
         result = ProvisaQueryResult(
             QueryResult(rows=[(1,)], column_names=["id"], column_types=["integer"]),
@@ -290,7 +291,7 @@ def test_pgwire_sends_each_warning_as_a_notice_ahead_of_the_rows_once():
 def test_a_warned_plan_is_never_stored_in_the_response_cache():
     from provisa.pgwire._pipeline import _cache_tee
 
-    plan = SimpleNamespace(warnings=[_cut_warning()], answer_parts=False)
+    plan = stand_in_plan(warnings=[_cut_warning()], answer_parts=False)
     assert _cache_tee(plan, SimpleNamespace(), None, None) is None  # type: ignore[arg-type]
 
 

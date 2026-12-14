@@ -23,11 +23,13 @@ import copy
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
+
+from provisa.core import request_deadline
 
 BASE_URL = "https://graph.microsoft.com/v1.0"
 #: Ids that stay the same when an item moves to another folder.
@@ -116,23 +118,28 @@ class _MailboxGates:
         self._room = threading.Condition()
         self._in_flight: dict[str, int] = {}
 
-    @contextmanager
-    def of(self, mailbox: str, weight: int = 1) -> Iterator[None]:
+    def of(self, mailbox: str, weight: int = 1) -> AbstractContextManager[None]:
         weight = max(1, min(weight, MAILBOX_CONCURRENCY))
+        # REQ-1905: a request its deadline ended would otherwise take its share of the mailbox's
+        # room with it, from every later one.
+        return request_deadline.holding(
+            lambda: self._enter(mailbox, weight), lambda: self._leave(mailbox, weight)
+        )
+
+    def _enter(self, mailbox: str, weight: int) -> None:
         with self._room:
             while self._in_flight.get(mailbox, 0) + weight > MAILBOX_CONCURRENCY:
-                self._room.wait()
+                request_deadline.wait_turn(self._room)
             self._in_flight[mailbox] = self._in_flight.get(mailbox, 0) + weight
-        try:
-            yield
-        finally:
-            with self._room:
-                left = self._in_flight[mailbox] - weight
-                if left:
-                    self._in_flight[mailbox] = left
-                else:
-                    del self._in_flight[mailbox]
-                self._room.notify_all()
+
+    def _leave(self, mailbox: str, weight: int) -> None:
+        with self._room:
+            left = self._in_flight[mailbox] - weight
+            if left:
+                self._in_flight[mailbox] = left
+            else:
+                del self._in_flight[mailbox]
+            self._room.notify_all()
 
     def in_flight(self, mailbox: str) -> int:
         with self._room:
@@ -245,6 +252,7 @@ class Graph:
         also: Mapping[str, str] | None = None,
     ) -> Any:
         waited = 0.0
+        path = _path(url)
         while True:
             headers = {**(also or {}), "Authorization": f"Bearer {self._token()}"}
             if prefer:
@@ -258,10 +266,10 @@ class Graph:
             asked = answer.headers.get("Retry-After")
             if answer.status == 429 or (answer.status == 503 and asked is not None):
                 if asked is None or not asked.strip().isdigit():
-                    raise GraphThrottled(_path(url), str(asked), waited, self._wait_seconds)
+                    raise GraphThrottled(path, str(asked), waited, self._wait_seconds)
                 wait = float(asked)
                 if waited + wait > self._wait_seconds:
-                    raise GraphThrottled(_path(url), asked, waited, self._wait_seconds)
+                    raise GraphThrottled(path, asked, waited, self._wait_seconds)
                 self._wait(wait)
                 waited += wait
                 continue
@@ -271,7 +279,7 @@ class Graph:
                     answer.status,
                     str(error.get("code")),
                     str(error.get("message")),
-                    _path(url),
+                    path,
                 )
             return answer.body
 

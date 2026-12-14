@@ -27,6 +27,7 @@ from provisa.api.admin import term_finding_table as table
 from provisa.api.errors import ApiError
 from provisa.security.llm_budget import Admitted, Budget, Limit, WindowUse
 from provisa.term_finding import model, scan
+from tests.helpers import stand_in_plan
 
 SOURCE = {
     "domain": "d",
@@ -105,7 +106,7 @@ class _Pipeline:
 
     async def govern(self, sql: str, role_id: str, **kwargs: Any) -> Any:
         self.governed.append((sql, role_id))
-        return types.SimpleNamespace(
+        return stand_in_plan(
             limit_outcome=self.limit_outcome,
             row_limit=types.SimpleNamespace(limit=2, kind="role"),
         )

@@ -306,7 +306,14 @@ class _ConnClone:
         # Both queries in _install_cloned_env_schema read from the sources table.
         # Distinguish by the column each one's WHERE clause names.
         if "sources.retired" in str(stmt.whereclause):
-            in_service = [r for r in self._rows if not r._mapping.get("retired")]
+            from provisa.core.schema_org import sources
+
+            # Whole rows, as the table gives them: a column a test does not name is NULL.
+            in_service = [
+                _Row(**{**dict.fromkeys(sources.c.keys()), **r._mapping})
+                for r in self._rows
+                if not r._mapping.get("retired")
+            ]
             return SimpleNamespace(fetchall=lambda: in_service)
         if stmt.whereclause is not None:
             # synthetic_sources() does ``for sid, where in bound.fetchall()``:
@@ -357,7 +364,10 @@ _BINDING_DEPENDENT = (
 
 
 def _run_install_cloned(
-    monkeypatch, source_rows: list[_Row], install_surfaces=lambda rt, surfs: None
+    monkeypatch,
+    source_rows: list[_Row],
+    install_surfaces=lambda rt, surfs: None,
+    prod_source_rows: dict | None = None,
 ) -> SimpleNamespace:
     """Run _install_cloned_env_schema with minimal mocks; return _rt after the call.
 
@@ -376,6 +386,7 @@ def _run_install_cloned(
     # prod_rt supplies the PROD-compiled state; keep it simple.
     prod_rt = SimpleNamespace(
         surfaces={},
+        source_rows=prod_source_rows,
         role_build_inputs=None,
         source_catalogs={"__derived__": "mem", "sales_pg": "sales_pg_cat"},
         source_types={"sales_pg": "postgresql"},
@@ -428,6 +439,8 @@ def _run_install_cloned(
         schema_build_cache=None,
         api_sources=None,
         api_endpoints=None,
+        approval_hook=None,
+        approval_hook_config=None,
         table_approval_hooks=None,
         source_approval_hooks=None,
         pg_enum_types=None,
@@ -451,6 +464,7 @@ def _run_install_cloned(
         kafka_table_physical=None,
         model_stamp="ms1",
     )
+    prod_rt.model = prod_rt  # the stand-in holds its model's parts itself
 
     class _SchemaVersionGuard:
         def __enter__(self):
@@ -620,6 +634,24 @@ def test_a_synthetic_bound_env_is_what_a_full_build_of_it_produces(monkeypatch):
         )
 
 
+def test_a_cloned_env_with_a_source_on_another_database_is_built_in_full(monkeypatch):
+    """REQ-1914, REQ-1529: PROD's compiled state names the source's catalog as PROD attaches it. An
+    env whose source names another database needs names, and an attach, of its own."""
+    from provisa.api.model_reload import connections_of
+    from provisa.core.env_classes import COPIED, UNBOUND
+    from provisa.core.schema_org import sources
+
+    def _run(binding: str, host: str, prods_host: str) -> list[bool]:
+        blank = dict.fromkeys(sources.c.keys())
+        prods = connections_of({"sales-pg": {**blank, "binding": "own", "host": prods_host}})
+        row = _Row(id="sales-pg", binding=binding, host=host)
+        return _run_install_cloned(monkeypatch, [row], prod_source_rows=prods).full_builds
+
+    assert _run(COPIED, "db1", "db1") == []
+    assert _run(COPIED, "db1", "db2") == [False]
+    assert _run(UNBOUND, "", "db2") == [], "an unbound source reaches no database"
+
+
 def test_a_cloned_env_reads_its_registry_before_its_first_request(monkeypatch, registry_reads):
     from provisa.api import app
 
@@ -700,9 +732,11 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
 
     monkeypatch.setattr("provisa.federation.replica_routing.replica_routes", _build_routes)
 
+    prod_source_rows: dict = {}
     # Build prod_rt with replica_routes set to prod_routes — the value that must NOT be copied.
     prod_rt = SimpleNamespace(
         surfaces={},
+        source_rows=prod_source_rows,
         role_build_inputs=None,
         source_catalogs={},
         source_types={},
@@ -741,6 +775,8 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
         schema_build_cache=None,
         api_sources=None,
         api_endpoints=None,
+        approval_hook=None,
+        approval_hook_config=None,
         table_approval_hooks=None,
         source_approval_hooks=None,
         pg_enum_types=None,
@@ -764,6 +800,7 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
         kafka_table_physical=None,
         model_stamp="ms2",
     )
+    prod_rt.model = prod_rt  # the stand-in holds its model's parts itself
 
     db = _DbClone([_Row(id="zoo-db", binding="own")])
     _rt = SimpleNamespace(env="dev", model_db=db, schema_version=0, data_mode=None)

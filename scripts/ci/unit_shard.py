@@ -11,12 +11,12 @@
 
 """The unit suite's shards (unit-tests.yml), and the check that they run every test once.
 
-A run's ``plan`` job takes the seconds each test file took in the last successful run on main
-(``timings OUT JUNIT...`` over that run's unit-junit-N artifacts) and hands them to every shard, so
-the times are never older than main's last green run and no branch edits a record. ``files K/N
+A run's ``plan`` job takes the seconds each test file took in the newest successful run
+(unit_seconds.sh: ``timings OUT JUNIT...`` over that run's unit-junit-N artifacts) and hands them to
+every shard, so no branch edits a record. ``files K/N
 SECONDS`` prints the test files of shard K of N: the files are dealt out longest first, each to the
 shard with the least time so far. A file costs its tests' seconds plus FILE_SECONDS for collecting
-it; a file the run on main did not have counts as the mean file.
+it; a file that run did not have counts as the mean file.
 
 Loaded as a pytest plugin (``-p unit_shard``): with PROVISA_UNIT_SHARD (K/N) and
 PROVISA_UNIT_SECONDS set it leaves out of ``pytest tests/unit`` every test file of another shard.
@@ -142,7 +142,7 @@ def budget(taken: int) -> tuple[bool, str]:
         return False, (
             f"this shard's tests took {spent}, over the {BUDGET_SECONDS // 60}-minute budget; the "
             "job is cancelled at its timeout-minutes. The split already follows the times of "
-            "main's last green run, so the suite has outgrown the shards: add one to the matrix "
+            "the newest green run, so the suite has outgrown the shards: add one to the matrix "
             "in .github/workflows/unit-tests.yml."
         )
     if taken > TARGET_SECONDS:

@@ -48,6 +48,7 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("api_source/engine_cache.py", "_create_schema_directly_against_store", "engine"): (
         _OWN_ENGINE
     ),
+    ("api/demo_template_prepare.py", "_region_databases", "engine"): _OWN_ENGINE,
     ("api_source/oauth_store.py", "try_acquire", "self._engine"): _LOCK_SESSION,
     ("cli.py", "_control_plane_drift", "engine"): _OWN_ENGINE,
     ("core/region_purge.py", "_require_reachable", "engine"): _OWN_ENGINE,

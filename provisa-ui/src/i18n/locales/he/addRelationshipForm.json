@@ -9,6 +9,7 @@
     "sourceTableLabel": "טבלת מקור",
     "sourceColumnLabel": "עמודת מקור",
     "selectPlaceholder": "בחירה...",
+    "keySizeLabel": "הגודל של {{column}}",
     "targetTypeLabel": "סוג יעד",
     "targetTypeTable": "טבלה",
     "targetTypeFunction": "פונקציה (מחושב)",

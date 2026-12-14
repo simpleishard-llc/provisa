@@ -1578,9 +1578,9 @@ Relationship ordering is supported via nested objects:
 
 ```graphql
 {
-  orders(order_by: [{customers: {name: asc}}]) {
+  orders(order_by: [{customer: {name: asc}}]) {
     id
-    customers { name }
+    customer { name }
   }
 }
 ```
@@ -1922,6 +1922,7 @@ For Google Cloud sources, set `GOOGLE_APPLICATION_CREDENTIALS` to the path of yo
 | `GRPC_PORT` | `50051` | Provisa Protobuf gRPC server port |
 | `PROVISA_REDIRECT_ENABLED` | `false` | Enable server-side threshold redirect |
 | `PROVISA_REDIRECT_THRESHOLD` | `100000` | Default row count threshold |
+| `PROVISA_EXACT_DECIMALS` | `false` | Write a decimal in JSON as the string of its exact digits; unset or `false`, as a number. Sets `responses.exact_decimals` when no value is stored. See [Runtime Settings](admin.md#runtime-settings) |
 | `PROVISA_REDIRECT_FORMAT` | `parquet` | Default redirect format |
 | `PROVISA_REDIRECT_BUCKET` | `provisa-results` | S3 bucket for redirected results |
 | `PROVISA_REDIRECT_ENDPOINT` | — | S3-compatible endpoint URL |

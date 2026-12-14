@@ -14,8 +14,8 @@ A read of the rows past a watermark never names a deleted one. :func:`remove_gon
 without reading a row: the two counts first (once the changed rows are applied, equal counts mean
 nothing was deleted), then the counts of each range of keys, one statement a side, then the keys
 of only the ranges whose counts differ. Each side is a :class:`KeyReader`; :class:`SqlKeys` is the
-one over a relation that answers SQL: a table, or a select over one (an embeddings table holds
-several rows under one source key, so its relation is the distinct keys).
+one over a relation that answers SQL: a table, or a select over one. :class:`ListedKeys` is the one
+over keys held as a list (an embeddings table's, REQ-2282).
 
 Two databases need not sort keys alike (a text key under two collations), so a range may hold
 different keys on each side. The ranges therefore only choose what is read: a key leaves the copy
@@ -25,11 +25,13 @@ only after the source, asked for it by value, does not answer it."""
 
 from __future__ import annotations
 
+import bisect
 import datetime
 import itertools
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections import Counter
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Protocol
@@ -71,6 +73,17 @@ def comparable(key_columns: Sequence[tuple[str, str]]) -> bool:
     column of it is of a type two databases hold differently (a float, a JSON document)."""
     kinds = _kinds(key_columns)
     return bool(kinds) and all(kind in _EXACT | _READ_ALIKE for kind in kinds)
+
+
+def ranged_by(key_columns: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The key columns ranges are drawn on: all of them when each is exact, so that a key the
+    two sides put in different ranges is still found by its value; else the leading ones both
+    sides sort alike, so that none is."""
+    kinds = _kinds(key_columns)
+    if all(kind in _EXACT for kind in kinds):
+        return key_columns
+    leading = itertools.takewhile(lambda k: k in _SORTED_ALIKE, kinds)
+    return key_columns[: len(list(leading))]
 
 
 class SourceAnsweredNoRows(RuntimeError):
@@ -146,16 +159,6 @@ class SqlKeys:
     def _columns(self) -> list[exp.Expr]:
         return [exp.column(name, quoted=True) for name, _ in self.key_columns]
 
-    def _ranged_by(self) -> list[tuple[str, str]]:
-        """The key columns ranges are drawn on: all of them when each is exact, so that a key the
-        two sides put in different ranges is still found by its value; else the leading ones both
-        sides sort alike, so that none is."""
-        kinds = _kinds(self.key_columns)
-        if all(kind in _EXACT for kind in kinds):
-            return self.key_columns
-        leading = itertools.takewhile(lambda k: k in _SORTED_ALIKE, kinds)
-        return self.key_columns[: len(list(leading))]
-
     def _key(self, row: Sequence[Any]) -> Key:
         return tuple(key_value(v, t) for v, (_, t) in zip(row, self.key_columns, strict=True))
 
@@ -166,7 +169,7 @@ class SqlKeys:
         return int(rows[0][0])
 
     async def bounds(self, every: int) -> list[Key]:
-        ranged = self._ranged_by()
+        ranged = ranged_by(self.key_columns)
         if not ranged:
             return []
         place = exp.column("place", quoted=True)
@@ -194,7 +197,7 @@ class SqlKeys:
     def _up_to(self, bound: int) -> exp.Expr:
         """Whether a row's key is at or before bound ``bound``: column by column, as few
         databases compare a whole key at once."""
-        ranged = self._ranged_by()
+        ranged = ranged_by(self.key_columns)
         width = len(ranged)
         held: exp.Expr | None = None
         for at in reversed(range(width)):
@@ -261,36 +264,121 @@ class SqlKeys:
         return found
 
 
+@dataclass
+class ListedKeys:
+    """One side whose keys are listed, not read by SQL: an embeddings table holds its source
+    row's key as one text (REQ-2282). ``key_columns`` are the key's columns with their types, as
+    the other side's. The keys are loaded only once the two counts differ."""
+
+    key_columns: list[tuple[str, str]]
+    counted: Callable[[], Awaitable[int]]
+    listed: Callable[[], Awaitable[Sequence[Key]]]
+    _loaded: list[Key] | None = None
+
+    async def _sorted(self) -> list[Key]:
+        if self._loaded is None:
+            self._loaded = sorted(await self.listed())
+        return self._loaded
+
+    async def count(self) -> int:
+        return await self.counted()
+
+    async def bounds(self, every: int) -> list[Key]:
+        width = len(ranged_by(self.key_columns))
+        if not width:
+            return []
+        return [key[:width] for key in (await self._sorted())[every - 1 :: every]]
+
+    def _range_of(self, bounds: Sequence[Key], key: Key) -> int:
+        return bisect.bisect_left(bounds, key[: len(bounds[0])]) if bounds else 0
+
+    async def range_counts(self, bounds: Sequence[Key]) -> dict[int, int]:
+        return dict(Counter(self._range_of(bounds, key) for key in await self._sorted()))
+
+    async def keys(self, bounds: Sequence[Key], ranges: Sequence[int]) -> set[Key]:
+        asked = set(ranges)
+        return {key for key in await self._sorted() if self._range_of(bounds, key) in asked}
+
+    async def holds(self, keys: Sequence[Key]) -> set[Key]:
+        return set(keys) & set(await self._sorted())
+
+
+async def added_keys(
+    source: KeyReader, copy: KeyReader, *, there: int
+) -> AsyncIterator[list[Key]]:  # REQ-2282
+    """The keys ``source`` holds and ``copy`` does not, in parts; ``there`` is how many the source
+    holds. Only the ranges whose counts differ are read, and the last one, where the keys of a
+    table that counts its rows up are added. A key added in another range that lost one as well is
+    not seen here: :func:`remove_gone` with ``add`` finds it."""
+    held = await copy.count()
+    every = max(RANGE_KEYS, -(-held // MAX_RANGES))
+    bounds = (await copy.bounds(every))[: MAX_RANGES - 1]
+    ranges, alike = [0], []
+    if bounds:
+        in_copy = await copy.range_counts(bounds)
+        in_source = await source.range_counts(bounds)
+        last = len(bounds)
+        ranges = [r for r in range(last) if in_copy.get(r, 0) != in_source.get(r, 0)] + [last]
+        alike = [r for r in range(last) if r not in set(ranges)]
+    at_once = max(1, HELD_KEYS // every)
+    found = 0
+    for part in (ranges, alike):
+        # The two sides may sort the keys differently: what the counts still owe is then in a
+        # range that counted alike.
+        if part is alike and held + found >= there:
+            return
+        for start in range(0, len(part), at_once):
+            read = part[start : start + at_once]
+            absent = list(await source.keys(bounds, read) - await copy.keys(bounds, read))
+            if absent:
+                there_already = await copy.holds(absent)
+                added = [key for key in absent if key not in there_already]
+                found += len(added)
+                yield added
+
+
 async def remove_gone(
     source: KeyReader,
     copy: KeyReader,
     remove: Callable[[list[Key]], Awaitable[None]],
     *,
     what: str,
+    add: Callable[[list[Key]], Awaitable[None]] | None = None,
 ) -> int:
     """Remove from ``copy``, through ``remove``, every key ``source`` no longer holds, and answer
     how many. The changed rows are applied before this is called: the counts prove nothing
     otherwise. ``what`` names the table in the refusal of a source that answers no rows
-    (:class:`SourceAnsweredNoRows`)."""
+    (:class:`SourceAnsweredNoRows`).
+
+    A caller that cannot say the added rows were applied gives ``add`` (REQ-2282): counts that
+    agree then prove nothing, as one key added hides one deleted, so every range's keys are
+    read, and ``add`` takes those the copy lacks."""
     held = await copy.count()
     there = await source.count()
-    if held in (0, there):
+    if held == 0 or (held == there and add is None):
         return 0
     if there == 0:
         raise SourceAnsweredNoRows(what, held)
     every = max(RANGE_KEYS, -(-held // MAX_RANGES))
     bounds = (await copy.bounds(every))[: MAX_RANGES - 1]
-    in_copy = await copy.range_counts(bounds)
-    in_source = await source.range_counts(bounds)
     every_range = range(len(bounds) + 1)
-    differ = [r for r in every_range if in_copy.get(r, 0) != in_source.get(r, 0)]
+    differ = list(every_range)
+    if add is None:
+        in_copy = await copy.range_counts(bounds)
+        in_source = await source.range_counts(bounds)
+        differ = [r for r in every_range if in_copy.get(r, 0) != in_source.get(r, 0)]
     at_once = max(1, HELD_KEYS // every)
 
     async def clear(ranges: list[int]) -> int:
         removed = 0
         for start in range(0, len(ranges), at_once):
             read = ranges[start : start + at_once]
-            absent = list(await copy.keys(bounds, read) - await source.keys(bounds, read))
+            in_copy, in_source = await copy.keys(bounds, read), await source.keys(bounds, read)
+            if add is not None and (more := in_source - in_copy):
+                # The two sides may sort the keys differently: one held in another range is asked
+                # for by value.
+                await add(list(more - await copy.holds(list(more))))
+            absent = list(in_copy - in_source)
             if absent:
                 there_still = await source.holds(absent)
                 gone = [key for key in absent if key not in there_still]

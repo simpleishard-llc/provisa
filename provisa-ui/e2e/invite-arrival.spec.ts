@@ -89,6 +89,9 @@ async function deployment(page: Page, opts: { memberOf: string[]; signedIn?: boo
       json: { org_id: VISITOR_ORG, demo: "starthere", token: VISITOR_TOKEN },
     });
   });
+  await page.route("**/public/sandboxes/*", (route: Route) =>
+    route.fulfill({ json: { demo: "starthere", ended: false } }),
+  );
   await page.route("**/auth/me", (route: Route) => {
     const bearer = route.request().headers()["authorization"];
     if (!bearer) {

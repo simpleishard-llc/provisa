@@ -298,7 +298,7 @@ describe("Table description auto-fill from physical database", () => {
     await selectOption(sourceSelect(), "sales-pg");
     await selectOption(schemaSelect(), "public");
     await pick("products");
-    expect(await registeredDescription()).toBeUndefined();
+    expect(await registeredDescription()).toBeNull();
   });
 
   it("drops what was picked when the schema changes", async () => {
@@ -316,7 +316,7 @@ describe("Table description auto-fill from physical database", () => {
       ),
     );
     await pick("products");
-    expect(await registeredDescription()).toBeUndefined();
+    expect(await registeredDescription()).toBeNull();
   });
 });
 

@@ -13,12 +13,14 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import BindStyle, BoundStatement
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import pyarrow as pa
 
 # Requirements: REQ-027, REQ-052
@@ -37,7 +39,7 @@ class DirectResultStream(ABC):  # REQ-1190
     column_types: list[str] | None
     #: Each column's PostgreSQL type oid and its kind for the libpq reader (``PgRows.kinds``), when
     #: the driver's result is read there: what a kept read is encoded by (REQ-2404).
-    libpq_columns: list[tuple[int, int]] | None = None
+    libpq_columns: list[tuple[int, Any]] | None = None
 
     @abstractmethod
     async def fetch(self, size: int) -> list[tuple]:
@@ -63,14 +65,13 @@ class DirectArrowStream(DirectResultStream):  # REQ-2194
     as that consumer pulls it, never at the driver's fetch. Either face drains the one cursor."""
 
     schema: pa.Schema
+    #: A batch as the Python rows the driver's own rows hold: the reader itself, which the
+    #: response cache keeps the name of beside the batches (``cache.raw_sql``).
+    to_rows: Callable[[pa.RecordBatch], list[tuple]]
 
     @abstractmethod
     async def fetch_arrow(self) -> pa.RecordBatch | None:
         """The driver's next record batch; ``None`` when the result is exhausted."""
-
-    @abstractmethod
-    def to_rows(self, batch: pa.RecordBatch) -> list[tuple]:
-        """``batch`` as the Python rows the driver's own rows hold."""
 
     def __init__(self) -> None:
         # The rows of a batch the row face built past the size its last ``fetch`` asked for.

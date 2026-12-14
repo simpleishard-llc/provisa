@@ -162,7 +162,7 @@ def stage_and_external_table_ddl(
         exp.Create(
             this=stage_fq,
             kind="STAGE",
-            exists=True,
+            replace=True,  # REQ-1914: one left there is of the connection it was made with
             properties=exp.Properties(expressions=stage_props),
         ),
         exp.Create(

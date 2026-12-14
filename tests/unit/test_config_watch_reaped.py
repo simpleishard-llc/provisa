@@ -30,7 +30,12 @@ from provisa.core import config_stamp, config_watch, deployment_settings
 pytestmark = pytest.mark.unit
 
 SANDBOX = "sbxf1abe297857b"
-STAMPS = {config_stamp.MODEL: 1, config_stamp.SETTINGS: 1, config_stamp.REPLICA: 1}
+STAMPS = {
+    config_stamp.MODEL: 1,
+    config_stamp.SETTINGS: 1,
+    config_stamp.REPLICA: 1,
+    config_stamp.INDEXES: 1,
+}
 
 
 async def test_an_org_reaped_while_the_watcher_holds_it_is_not_read_again(monkeypatch):

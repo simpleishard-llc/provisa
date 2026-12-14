@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from provisa.core.org_provisioning import schema_exists as _schema_exists
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 if TYPE_CHECKING:
     from provisa.core.database import Database
@@ -215,7 +216,9 @@ def _coordinator(url: str) -> str:
 
     parsed = make_url(url)
     if parsed.host is None or parsed.port is None:  # refused at load (region_stores.region_lane)
-        raise ValueError(f"a Trino engine store needs a host and a port in its URL: {url!r}")
+        raise ValueError(
+            f"a Trino engine store needs a host and a port in its URL: {shown_address(url)!r}"
+        )
     return f"trino://{parsed.host}:{parsed.port}"
 
 

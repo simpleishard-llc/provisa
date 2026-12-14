@@ -32,6 +32,24 @@ curl -X PATCH https://provisa.example.com/admin/orgs/acme/environments/eu_prod \
 
 Le créateur d'un environnement peut changer son étape, tout comme un administrateur d'organisation. Chaque changement est consigné dans le journal d'audit avec l'étape qu'il a remplacée.
 
+## Statut {: #status }
+
+Le statut d'un environnement dit si son modèle peut répondre aux requêtes :
+
+| Statut | Signification |
+| --- | --- |
+| `absent` | Il ne contient aucune source, il n'y a donc rien à lier. |
+| `inert` | Son modèle est présent et aucune de ses sources n'est liée. Ses tables ne renvoient aucune donnée tant que vous n'en liez pas une. |
+| `ready` | Au moins une source est liée. Le nombre de sources non liées est affiché à côté. |
+
+La page Environnements affiche le statut de chaque environnement, et le sélecteur d'environnement signale ceux qui sont inertes. `provisa env list` et `provisa env show` l'affichent. L'API renvoie `status`, `source_count` et `unbound_source_count` pour chaque environnement :
+
+```bash
+curl https://provisa.example.com/admin/orgs/acme/environments
+```
+
+Pour rendre prêt un environnement inerte, liez ses sources (voir [Liaisons](#bindings)).
+
 ## Ce qu'emporte une copie {: #what-a-copy-carries }
 
 Chaque table du schéma de l'organisation appartient à exactement une classe. La classification est une liste d'autorisation : une table ajoutée plus tard ne voyage pas tant que personne n'a nommé sa classe ici, si bien qu'une table oubliée se voit sous forme de test rouge.
@@ -117,6 +135,46 @@ Une branche est amorcée à la pointe de l'environnement dont elle est issue : 
 s'arrête donc à ce point d'amorçage et ne s'aventure pas sur les commits de l'environnement parent.
 
 Les indicateurs `can_undo` et `can_redo` accompagnent la réponse de la liste des environnements. Tous deux valent `false` quand la projection ne contient pas le commit que nomme le magasin du modèle, un état que la conception admet et appelle **dérivé**. Un nœud dont le stockage de dépôt n'a jamais reçu un commit donné liste toujours ses environnements ; seules les réponses d'historique changent.
+
+## Modifier un modèle de production {: #changing-a-production-model }
+
+Modifiez un modèle de production par déploiement :
+
+1. Faites la modification dans un environnement de développement et testez-la sur place.
+2. Promouvez-la. Fusionnez l'environnement dans le suivant, ou poussez sa branche et fusionnez une pull request sur votre hébergeur git.
+3. Déployez en production. Fusionnez dans `prod`, ou exécutez `provisa env deploy`. Si `prod` est [protégé](#protected-environments), quelqu'un d'autre approuve d'abord la demande.
+4. Redémarrez chaque instance de Provisa qui sert le modèle.
+
+C'est la pratique prise en charge pour la production. Le redémarrage garantit que la modification s'applique partout : chaque processus repart avec le modèle déployé et ne garde rien de ce qu'il a construit sous l'ancien.
+
+```bash
+provisa env merge --org acme --from dev --into prod --message "Mask customer email" --dry-run
+provisa env merge --org acme --from dev --into prod --message "Mask customer email"
+```
+
+Redémarrez avec la commande de votre installation :
+
+| Installation | Redémarrage |
+| --- | --- |
+| [Hôte Linux](install-host.md#operate) | `sudo systemctl restart provisa` |
+| [Kubernetes](deployment.md#kubernetes-helm) | `kubectl rollout restart deployment/provisa-provisa --namespace provisa` |
+| Installateur macOS, installateur Windows, AppImage Linux ou `install.sh` | [`provisa restart`](deployment.md#cli-commands) |
+| pip | Aucune commande de redémarrage. Appuyez sur Ctrl+C et relancez [`provisa run`](cli.md) |
+
+### Modifier le modèle d'un serveur en cours d'exécution {: #changing-the-model-of-a-running-server }
+
+Vous pouvez aussi modifier le modèle pendant que le serveur tourne, dans l'interface d'administration ou par l'API d'administration. C'est pris en charge. Servez-vous-en pour le développement, pour l'évaluation et sur un site qui modifie son modèle sur place. Une fusion ou un déploiement atteint un serveur en cours d'exécution de la même façon.
+
+Chaque worker de chaque instance a la modification dans l'intervalle de propagation, 2 secondes par défaut. Une requête déjà en cours quand la modification arrive peut se terminer sous le modèle avec lequel elle a commencé.
+
+Pour garantir qu'une modification s'applique partout, redémarrez. Faites-le toujours après avoir retiré un accès.
+
+Réglez l'intervalle sur la page Paramètres du déploiement, sous Concurrence, avec **Intervalle de rechargement des paramètres**. Le fichier de configuration le prend sous `server.config_reload_interval` :
+
+```yaml
+server:
+  config_reload_interval: 2
+```
 
 ## Autorisation {: #authorization }
 

@@ -187,7 +187,10 @@ def cut(tree: exp.Expr, table: dict) -> Part:
     places = [
         place
         for tbl in tree.find_all(exp.Table)
-        if tbl.name == name and not names_a_cte_in_scope(tbl)
+        # Lowered for a driver, a reference names its schema and no catalog.
+        if tbl.name == name
+        and tbl.db in ("", table["schema_name"])
+        and not names_a_cte_in_scope(tbl)
         for place in [_place(tbl)]
         if place is not None
     ]
@@ -234,10 +237,12 @@ def cut(tree: exp.Expr, table: dict) -> Part:
 async def read(state: Any, part: Part) -> Any:
     """``part`` read from its source through the source's direct driver, as the rows a search
     table lands (``mongodb.pipeline_table.PipelineRead``)."""
+    from provisa.api.org_runtime import refuse_moved
     from provisa.core.ir_types import to_ir
     from provisa.mongodb.pipeline_table import PipelineRead
 
     table = part.table
+    refuse_moved(state, [table["source_id"]])
     driver = state.source_pools.get(table["source_id"])
     reason = await driver.reason(part.tree, table)
     if reason is not None:

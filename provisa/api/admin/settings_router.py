@@ -214,8 +214,21 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
     try:
         from provisa.api.app_loaders import apply_configuration
         from provisa.core.config_loader import parse_config_dict, read_config_with_includes
+        from provisa.core.request_context import (
+            reset_current_env,
+            reset_current_org,
+            set_current_env,
+            set_current_org,
+        )
 
-        await _load_and_build(str(path))
+        # The reload is the deployment org's own, and binds its stores; the apply is the acting org's.
+        org_token = set_current_org(state.org_id)
+        env_token = set_current_env(None)
+        try:
+            await _load_and_build(str(path))
+        finally:
+            reset_current_env(env_token)
+            reset_current_org(org_token)
         identity = getattr(request.state, "identity", None)
         await apply_configuration(
             parse_config_dict(read_config_with_includes(path)),

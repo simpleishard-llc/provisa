@@ -12,14 +12,15 @@ import { describe, it, expect } from "vitest";
 import { displayMvName } from "../components/admin/mvDisplay";
 
 // Regression: the Materialized Store "View" column showed the internal registry id
-// `view-<alias>` (e.g. "view-test") instead of the alias the user typed ("test").
+// `view-<schema>.<alias>` (e.g. "view-views.test") instead of the alias the user typed ("test").
 describe("displayMvName", () => {
-  it("strips the view- prefix so the user's alias shows", () => {
-    expect(displayMvName("view-test")).toBe("test");
+  it("strips the view- prefix and the schema so the user's alias shows", () => {
+    expect(displayMvName("view-views.test")).toBe("test");
+    expect(displayMvName("view-org_acme_mv_cache.test")).toBe("test");
   });
 
   it("only strips a leading prefix, not embedded occurrences", () => {
-    expect(displayMvName("view-my-view-test")).toBe("my-view-test");
+    expect(displayMvName("view-views.my-view-test")).toBe("my-view-test");
   });
 
   it("leaves ids without the prefix unchanged (join/auto MVs)", () => {

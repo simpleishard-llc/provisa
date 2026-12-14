@@ -38,7 +38,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.local_platform]
 
 _NAME = "aggregate_mv"
 # The view's id among the materialized views: its table, view_<id>, as the build registers it.
-_VIEW = "view-view_orders_rollup"
+_VIEW = "view-views.view_orders_rollup"
 _ADMIN = "org_admin"
 _ROWS = [("us", "open", 10), ("us", "open", 30), ("us", "shipped", 5), ("eu", "shipped", 7)]
 

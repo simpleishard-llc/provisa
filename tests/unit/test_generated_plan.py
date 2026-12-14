@@ -49,7 +49,11 @@ def amount_type() -> str:
 
 @pytest.fixture
 def env(monkeypatch, amount_type):
-    schema, ctx = _build_test_schema(amount_type)
+    return kept_plans(monkeypatch, *_build_test_schema(amount_type))
+
+
+def kept_plans(monkeypatch, schema, ctx):
+    """A deployment serving ``schema``, what it keeps counted by its parses."""
     state = RoleState(
         schemas={_ROLE: schema},
         contexts={_ROLE: ctx},
@@ -312,7 +316,7 @@ def test_what_is_read_off_the_text_beside_the_statement_is_the_proof_s_too(env):
 
     def ask(text):
         def slot(*body):
-            return governed_plan.PlanSlot(env.state, "graphql", _ROLE, *body)
+            return governed_plan.PlanSlot(env.state, "graphql", _ROLE, *body, held=(schema, ctx))
 
         shape = GraphQLShape(slot, text, {})
         return shape.cached() or shape.planned(lambda: compile_text(text, {}), compile_text)

@@ -30,6 +30,24 @@ curl -X PATCH https://provisa.example.com/admin/orgs/acme/environments/eu_prod \
 
 環境的建立者可以更改其階段，機構管理員也可以。每次更改都會連同被取代的階段記錄在審計記錄中。
 
+## 狀態 {: #status }
+
+環境的狀態說明其模型能否回答查詢：
+
+| 狀態 | 含義 |
+| --- | --- |
+| `absent` | 環境中沒有任何數據來源，因此沒有東西可繫結。 |
+| `inert` | 模型存在，但其數據來源全都未繫結。在你繫結其中一個之前，資料表不會傳回數據。 |
+| `ready` | 至少有一個數據來源已繫結。旁邊會顯示未繫結數據來源的數目。 |
+
+環境頁面會顯示每個環境的狀態，環境切換器則會標示處於 `inert` 的環境。`provisa env list` 和 `provisa env show` 會列印狀態。API 會為每個環境傳回 `status`、`source_count` 和 `unbound_source_count`：
+
+```bash
+curl https://provisa.example.com/admin/orgs/acme/environments
+```
+
+要讓處於 `inert` 的環境變為 `ready`，請繫結其數據來源（請參閱[繫結](#bindings)）。
+
 ## 副本帶走什麼 {: #what-a-copy-carries }
 
 機構結構描述中的每個資料表都恰好屬於一個類別。這種分類是白名單式的：後來新增的資料表在有人於此處指定其類別之前不會隨副本遷移，所以遺漏一個資料表會表現為測試變紅。
@@ -100,6 +118,46 @@ curl -X PATCH https://provisa.example.com/admin/orgs/acme/environments/eu_prod \
 分支的種子是它所由建立的那個環境的頂端，因此復原會停在那個播種點，不會走進母環境的提交裡。
 
 `can_undo` 及 `can_redo` 標記隨環境清單回應一併傳回。當投影中沒有模型儲存庫所指的提交時，兩者都為 `false`，這種狀態是設計所容許的，稱為**偏離**。如果某個節點的儲存庫儲存從未收到某個提交，它仍會列出自己的環境，只有歷史相關的答案會變化。
+
+## 變更生產模型 {: #changing-a-production-model }
+
+請以部署方式變更生產模型：
+
+1. 在開發環境中作出變更，並在那裏測試。
+2. 晉升變更。將環境合併到下一個環境，或推送其分支並在你的 git 託管平台上合併 pull request。
+3. 部署到生產。合併到 `prod`，或執行 `provisa env deploy`。如果 `prod` [受保護](#protected-environments)，須先由另一人批准請求。
+4. 重新啟動每個提供該模型的 Provisa 執行個體。
+
+這是生產環境受支援的做法。重新啟動可確保變更對一切生效：每個程序都以已部署的模型重新開始，不保留在舊模型下建立的任何東西。
+
+```bash
+provisa env merge --org acme --from dev --into prod --message "Mask customer email" --dry-run
+provisa env merge --org acme --from dev --into prod --message "Mask customer email"
+```
+
+請使用適合你安裝方式的命令重新啟動：
+
+| 安裝方式 | 重新啟動 |
+| --- | --- |
+| [Linux 主機](install-host.md#operate) | `sudo systemctl restart provisa` |
+| [Kubernetes](deployment.md#kubernetes-helm) | `kubectl rollout restart deployment/provisa-provisa --namespace provisa` |
+| macOS 安裝程式、Windows 安裝程式、Linux AppImage 或 `install.sh` | [`provisa restart`](deployment.md#cli-commands) |
+| pip | 沒有重新啟動命令。請按 Ctrl+C，然後再次執行 [`provisa run`](cli.md) |
+
+### 變更執行中伺服器的模型 {: #changing-the-model-of-a-running-server }
+
+你也可以在伺服器執行期間，於管理介面或透過管理 API 變更模型。這是受支援的做法。適用於開發、評估，以及直接就地編輯模型的站點。合併或部署會以同樣的方式到達執行中的伺服器。
+
+每個執行個體的每個 worker 都會在傳播間隔內取得變更，預設為 2 秒。變更到達時已在執行的請求，可能會以其開始時的模型完成。
+
+要確保變更對一切生效，請重新啟動。撤銷存取權後，務必重新啟動。
+
+請在「部署設定」頁面的「並行」之下，以**設定重新載入間隔**設定此間隔。在設定檔中，它是 `server.config_reload_interval`：
+
+```yaml
+server:
+  config_reload_interval: 2
+```
 
 ## 授權 {: #authorization }
 

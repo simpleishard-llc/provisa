@@ -187,14 +187,58 @@ def test_with_tags_attaches_table_and_column_assignments_by_id_or_ref():
     assert out[_BY_ID[2]].tags == () and out[_BY_ID[2]].column_tags == {}
 
 
+_STORED_VIEWS = [
+    {"source_id": "__derived__", "schema_name": "views", "table_name": "dim-pet"},
+    {"source_id": "pet-store-sqlite", "schema_name": "views", "table_name": "dim_vet"},
+    {"source_id": "__derived__", "schema_name": "sales", "table_name": "customer"},
+    {"source_id": "__derived__", "schema_name": "hr", "table_name": "customer"},
+]
+
+
 def test_derived_registration_matches_the_mv_store_table_to_its_registration_row():
-    rows = [
-        {"source_id": "__derived__", "schema_name": "views", "table_name": "dim-pet"},
-        {"source_id": "pet-store-sqlite", "schema_name": "pet_store", "table_name": "mv_dim_pet"},
-    ]
-    assert derived_registration(rows, "mv_dim_pet") is rows[0]
-    assert derived_registration(rows, "dim-pet") is rows[0]
-    assert derived_registration(rows, "mv_other") is None
+    rows = _STORED_VIEWS
+    assert derived_registration(rows, "mv_views__dim-pet") is rows[0]
+    # Two views of one name are each found by their own stored table, never by the other's.
+    assert derived_registration(rows, "mv_sales__customer") is rows[2]
+    assert derived_registration(rows, "mv_hr__customer") is rows[3]
+    assert derived_registration(rows, "mv_views__dim_vet") is None  # a source's table, no view
+    # A name that states no schema is no registered view's: it is a materialized view's declared
+    # on its own (MVDefinition's default), or another table's.
+    for unregistered in ("mv_dim_pet", "dim-pet", "mv_customer", "customer", "mv_other"):
+        assert derived_registration(rows, unregistered) is None
+
+
+async def test_a_stored_views_keys_land_on_its_own_table_under_its_own_registration(monkeypatch):
+    """The refresh's hook (REQ-1652), given the table the view is stored in, as the two writers of
+    a view's build name it: the plan is of that view's registration, at that table."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from provisa.federation.engine import build_duckdb_engine
+    from provisa.federation.landed_keys import KeyPlan
+    from provisa.federation.replica_address import view_table_name
+
+    async def plan_for(_state, landed):
+        return KeyPlan(tables={t.identity: t for t in landed})
+
+    monkeypatch.setattr(
+        "provisa.api.admin.db_queries.fetch_tables", AsyncMock(return_value=_STORED_VIEWS)
+    )
+    monkeypatch.setattr("provisa.federation.landed_keys.key_plan_for", plan_for)
+    runtime = MagicMock()
+    runtime.ensure_materialize_attached.return_value = "store"
+    runtime.reconcile_landed_metadata = AsyncMock()
+    backend = build_duckdb_engine().backend
+    monkeypatch.setattr(backend, "_runtime_for", lambda _state: runtime)
+    state = SimpleNamespace(model_db=MagicMock())
+
+    for row in (r for r in _STORED_VIEWS if r["source_id"] == "__derived__"):
+        schema, name = row["schema_name"], row["table_name"]
+        table = view_table_name(schema, name)
+        await backend.reconcile_mv_metadata(state, schema="mvs", table=table, pk_columns=["id"])
+        (plan,) = runtime.reconcile_landed_metadata.await_args.args
+        ident = f"__derived__.{schema}.{name}"
+        assert plan.tables[ident].primary_key == ("id",)
+        assert plan.store_parts == {ident: ("store", "mvs", table)}
 
 
 def _term(term_id: int, name: str, *, approved: bool = True, excluded: bool = False) -> dict:

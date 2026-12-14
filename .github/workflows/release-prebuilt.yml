@@ -468,8 +468,10 @@ jobs:
         with:
           cache: "true"
 
+      # --release: a bundle older than its demo's last change fails here, by name. Publish the
+      # demos it names from this branch (demo-bundles.yml) and run this job again.
       - name: Stage the release's demo bundles
-        run: uv run --frozen python scripts/demo_image.py stage --commit "$GITHUB_SHA" --out "$RUNNER_TEMP/demo-image"
+        run: uv run --frozen python scripts/demo_image.py stage --release --commit "$GITHUB_SHA" --out "$RUNNER_TEMP/demo-image"
 
       - name: Prepare and export every demo template in the app image
         env:

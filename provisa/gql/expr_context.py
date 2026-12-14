@@ -29,7 +29,12 @@ from typing import TYPE_CHECKING, Any, cast
 
 import sqlglot.expressions as exp
 
-from provisa.gql.label_map import LABELS_COLUMN, SESSION_REL_ID, NodeMapping
+from provisa.gql.label_map import (
+    LABELS_COLUMN,
+    SESSION_REL_ID,
+    NodeMapping,
+    RelationshipMapping,
+)
 from provisa.gql.select_builder import NODE_KEY_PROPERTY, node_identity, node_key
 from provisa.gql.expr_ast import (
     CypherExpr,
@@ -449,6 +454,11 @@ class TranslatorExprContext:
                 # every relationship holding it agrees, else its text.
                 from provisa.gql.translator_union import attribute_type
 
+                rels = t._all_rels_mappings
+                if rels and not any(name in rm.properties for rm in rels):
+                    # No relationship it may be has the property: null, of no type -- read from
+                    # its JSON it is text, which an aggregate of numbers refuses.
+                    return exp.Null()
                 value = _anon(
                     "JSON_EXTRACT_SCALAR",
                     exp.column(edge_properties_column(var), table=carried_in),
@@ -989,6 +999,12 @@ class TranslatorExprContext:
         identity, value = found
         if fn == "count":
             if identity is None:
+                absent = self.relationship_absent(var)
+                if absent is not None:
+                    # One an OPTIONAL MATCH binds: the rows it matched.
+                    bound = exp.If(this=absent, true=exp.Null())
+                    one = exp.Case(ifs=[bound], default=exp.Literal.number(1))
+                    return exp.Count(big_int=True, this=one)
                 return exp.Count(big_int=True, this=exp.Star())
             return exp.Count(
                 big_int=True, this=exp.Distinct(expressions=[identity]) if distinct else identity
@@ -1027,7 +1043,7 @@ class TranslatorExprContext:
                 identity = _anon("JSON_EXTRACT_SCALAR", column.copy(), exp.Literal.string("$.id"))
             return identity, column
         if var in t._rel_var_types:
-            return None, self.resolve_graph_element(var)
+            return None, self.relationship_value(var)
         info = t._var_table.get(var)
         nm = info[1] if info else None
         if info and nm is not None:
@@ -1159,10 +1175,7 @@ class TranslatorExprContext:
             rel_type = t._rel_var_types.get(var)
             if rel_type is None:
                 return None
-            from provisa.gql.translator import _type_literal
-
-            # Marked with its variable: an extra UNION branch names its own type (_of_branch).
-            return _type_literal(var, rel_type)
+            return exp.Literal.string(rel_type)
         return None
 
     @staticmethod
@@ -1591,6 +1604,25 @@ class TranslatorExprContext:
         comparison with a node of such a union; None for anything else."""
         return graph_identity(self._t, name)
 
+    def relationship_absent(self, name: str) -> exp.Expression | None:
+        """Where the relationship ``name`` an OPTIONAL MATCH binds is null; None for one every
+        row binds, and for any other variable."""
+        t = self._t
+        if name not in t._rel_var_types or name not in t._optional_rel_vars | set(
+            t._rel_var_matched
+        ):
+            return None
+        return self.resolve_graph_absent(name)
+
+    def relationship_value(self, name: str) -> exp.Expression | None:
+        """The relationship ``name`` as RETURN answers it: null where an OPTIONAL MATCH matched
+        none, not an edge of null ends."""
+        value = self.resolve_graph_element(name)
+        absent = self.relationship_absent(name)
+        if absent is None or value is None:
+            return value
+        return exp.Case(ifs=[exp.If(this=absent, true=exp.Null())], default=value)
+
     def resolve_graph_absent(self, name: str) -> exp.Expression | None:
         t = self._t
         if name in t._rel_var_types:
@@ -1667,35 +1699,10 @@ class TranslatorExprContext:
             return self._comprehension_as_collect(node)
         src_var, rel_type, tgt_var, tgt_label = hop
         t = self._t
-        if self._comprehension_reads_several(src_var, rel_type, tgt_label):
+        rel = self._comprehension_one_relationship(src_var, rel_type, tgt_label)
+        if rel is None:
             return self._comprehension_as_collect(node)
-        rel = t._lm.relationships.get(rel_type) if rel_type else None
-        if rel is None and rel_type and rel_type not in t._lm.aliases:
-            # REQ-603: a type that is not registered is refused, never read as some other
-            # relationship of the source.
-            from provisa.gql.translator_types import UnregisteredRelationshipType
-
-            registered = set(t._lm.aliases) | {r.rel_type for r in t._lm.relationships.values()}
-            raise UnregisteredRelationshipType([rel_type], registered)
-        if rel is None:
-            src_nm = (t._var_table.get(src_var) or (None, None))[1]
-            if src_nm is not None:
-                cands = [
-                    r
-                    for r in t._lm.relationships.values()
-                    if r.source_label == src_nm.type_name
-                    and (not tgt_label or r.target_label == tgt_label)
-                ]
-                rel = cands[0] if cands else None
-        if rel is None:
-            raise NotImplementedError(
-                f"unresolved relationship in pattern comprehension: {src_var}-[{rel_type or ''}]->{tgt_var}"
-            )
-        tgt_nm = t._lm.nodes.get(rel.target_label)
-        if tgt_nm is None:
-            raise NotImplementedError(
-                f"unresolved target node in pattern comprehension: {src_var}-[{rel_type or ''}]->{tgt_var}"
-            )
+        tgt_nm = t._lm.nodes[rel.target_label]
         named = t._resolve_node_type([tgt_label])[0] if tgt_label else None
         # REQ-2376: a hop of no type is a wildcard; its end reaches only the filter's selection.
         reads = t._lm.end_reads if rel_type else t._lm.free_end_reads
@@ -1788,28 +1795,34 @@ class TranslatorExprContext:
         select = exp.select(proj).from_(exp.alias_(tgt_table, tgt_alias)).where(where)
         return _anon("ARRAY", select)
 
-    def _comprehension_reads_several(
+    def _comprehension_one_relationship(
         self, src_var: str, rel_type: str | None, tgt_label: str | None
-    ) -> bool:
-        """Whether a comprehension's one hop reads more than one pair of tables, which the
-        one-hop read does not: from a node of no one table, in a graph session (its one
-        relationships relation, REQ-2176), or of a type reaching several labels from its source
-        (J198). Such a comprehension is read as its embedded statement."""
+    ) -> RelationshipMapping | None:
+        """The one relationship a comprehension's hop reads from its source's table; None where
+        the hop is not one relationship's, and the comprehension is read as its embedded
+        statement: from a node of no one table, in a graph session (its one relationships
+        relation, REQ-2176), or where several relationships, or none, leave the source's table by
+        that type for that label -- two of one type between the same two tables are two edges, as
+        MATCH reads them, and a type that is not registered is refused there (REQ-603)."""
         from provisa.gql.label_map import is_session_node
 
         t = self._t
         src_nm = (t._var_table.get(src_var) or (None, None))[1]
-        if t._lm.session_walk is not None and (src_nm is None or is_session_node(src_nm)):
-            return True
-        if src_nm is None or rel_type is None:
-            return False
-        reached = {
-            m.target_label
-            for m in t._lm.aliases.get(rel_type, [])
-            if m.source_label == src_nm.type_name
-            and (tgt_label is None or t._lm.canonical_label(tgt_label) == m.target_label)
-        }
-        return len(reached) > 1
+        if src_nm is None or (t._lm.session_walk is not None and is_session_node(src_nm)):
+            return None
+        if rel_type is None:
+            held = list(t._lm.relationships.values())
+        else:
+            held = t._lm.aliases.get(rel_type) or [
+                m for m in (t._lm.relationships.get(rel_type),) if m is not None
+            ]
+        named = t._resolve_node_type([tgt_label])[0] if tgt_label else None
+        reached = [
+            m
+            for m in held
+            if m.source_label == src_nm.type_name and (tgt_label is None or m.target_label == named)
+        ]
+        return reached[0] if len(reached) == 1 else None
 
     def _comprehension_as_collect(self, node: PatternComprehension) -> exp.Expression:
         """A comprehension the one-hop read does not take (an unnamed end, a named relationship,

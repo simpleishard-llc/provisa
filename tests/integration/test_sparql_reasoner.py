@@ -108,8 +108,11 @@ _BUILD = Path(__file__).parent.parent.parent / "scripts" / "ci" / "reasoner_mave
 @pytest.fixture(scope="module", autouse=True)
 def _reasoner_jar():
     """The reasoner's jar where the bundle keeps it, built as the release builds it."""
-    from provisa.sparql.reasoner_bundle import REASONER, ReasonerBundle
+    from provisa.sparql.reasoner_bundle import JARS, REASONER, ReasonerBundle
+    from tests import maven_jars
 
+    # What it runs on: the pinned jars the suite keeps, so a run does not ask Maven Central.
+    ReasonerBundle(fetcher=maven_jars.read).keep(JARS)
     kept = ReasonerBundle().kept(REASONER)
     if not kept.is_file():
         spec = importlib.util.spec_from_file_location("reasoner_maven_bundle", _BUILD)

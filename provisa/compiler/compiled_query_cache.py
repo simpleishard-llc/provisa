@@ -333,6 +333,8 @@ class CompiledQueryCache:
         self._lock = threading.Lock()
         self._entries: dict[str, _Entry] = {}  # insertion order = recency order (oldest first)
         self.plans = plans.Registry(_MAX_ENTRIES)
+        #: Its runtime is served no more (:meth:`close`): nothing more is kept here.
+        self.closed = False
 
     def get(self, key: str) -> Any:
         now = time.monotonic()
@@ -365,11 +367,19 @@ class CompiledQueryCache:
 
     def clear(self) -> None:
         """Drop every cached entry. Exposed for tests and for an explicit invalidation caller;
-        production invalidation is generation-keyed (see module docstring) so this is never called
-        from request-serving code."""
+        production invalidation is generation-keyed (see module docstring); a retired runtime's
+        store is closed (:meth:`close`)."""
         with self._lock:
             self._entries.clear()
         self.plans.clear()
+
+    def close(self) -> None:
+        """Keep nothing from here on: the runtime this is on is served no more (REQ-2149). A plan
+        holds the surface it was made from, whose model holds the runtime, which holds this; and
+        the collector does not see into the compiled registry, so that ring is never freed unless
+        it is opened here. A request still running on the runtime compiles for itself."""
+        self.closed = True
+        self.clear()
 
     def __len__(self) -> int:
         with self._lock:

@@ -32,6 +32,24 @@ curl -X PATCH https://provisa.example.com/admin/orgs/acme/environments/eu_prod \
 
 Die Person, die eine Umgebung angelegt hat, darf ihre Stufe ändern, ebenso ein Org-Admin. Jede Änderung wird im Audit-Protokoll mit der ersetzten Stufe festgehalten.
 
+## Status {: #status }
+
+Der Status einer Umgebung sagt, ob ihr Modell Abfragen beantworten kann:
+
+| Status | Bedeutung |
+| --- | --- |
+| `absent` | Sie enthält keine Quelle, also gibt es nichts zu binden. |
+| `inert` | Ihr Modell ist vorhanden, und keine ihrer Quellen ist gebunden. Ihre Tabellen liefern keine Daten, bis Sie eine binden. |
+| `ready` | Mindestens eine Quelle ist gebunden. Die Anzahl der ungebundenen Quellen steht daneben. |
+
+Die Seite „Umgebungen“ zeigt den Status jeder Umgebung, und der Umgebungswechsler markiert die inerten. `provisa env list` und `provisa env show` geben ihn aus. Die API liefert `status`, `source_count` und `unbound_source_count` für jede Umgebung:
+
+```bash
+curl https://provisa.example.com/admin/orgs/acme/environments
+```
+
+Um eine inerte Umgebung bereit zu machen, binden Sie ihre Quellen (siehe [Bindungen](#bindings)).
+
 ## Was eine Kopie mitnimmt {: #what-a-copy-carries }
 
 Jede Tabelle im Org-Schema gehört genau einer Klasse an. Die Einteilung ist eine Positivliste: Eine später hinzugefügte Tabelle reist nicht mit, bis jemand hier ihre Klasse nennt, sodass eine vergessene Tabelle als roter Test auffällt.
@@ -114,6 +132,46 @@ Ein Branch wird an der Spitze der Umgebung angesät, aus der er angelegt wurde, 
 Ansaatpunkt stoppt und nicht auf die Commits der Elternumgebung wandert.
 
 Die Flags `can_undo` und `can_redo` kommen mit der Antwort der Umgebungsliste. Beide melden `false`, wenn die Projektion den Commit nicht hält, den der Model Store nennt, ein Zustand, den das Design zulässt und **abgedriftet** nennt. Ein Knoten, dessen Repository-Speicher einen bestimmten Commit nie erhalten hat, listet seine Umgebungen trotzdem; nur die Antworten zum Verlauf ändern sich.
+
+## Ein Produktionsmodell ändern {: #changing-a-production-model }
+
+Ändern Sie ein Produktionsmodell per Deployment:
+
+1. Nehmen Sie die Änderung in einer Entwicklungsumgebung vor und testen Sie sie dort.
+2. Befördern Sie sie. Mergen Sie die Umgebung in die nächste, oder pushen Sie ihren Branch und mergen Sie einen Pull Request auf Ihrem Git-Host.
+3. Deployen Sie in die Produktion. Mergen Sie in `prod`, oder führen Sie `provisa env deploy` aus. Ist `prod` [geschützt](#protected-environments), genehmigt zuerst jemand anderes die Anfrage.
+4. Starten Sie jede Provisa-Instanz neu, die das Modell bedient.
+
+Das ist die unterstützte Praxis für die Produktion. Der Neustart stellt sicher, dass die Änderung überall gilt: Jeder Prozess beginnt neu mit dem deployten Modell und behält nichts, was er unter dem alten gebaut hat.
+
+```bash
+provisa env merge --org acme --from dev --into prod --message "Mask customer email" --dry-run
+provisa env merge --org acme --from dev --into prod --message "Mask customer email"
+```
+
+Starten Sie mit dem Befehl für Ihre Installation neu:
+
+| Installation | Neustart |
+| --- | --- |
+| [Linux-Host](install-host.md#operate) | `sudo systemctl restart provisa` |
+| [Kubernetes](deployment.md#kubernetes-helm) | `kubectl rollout restart deployment/provisa-provisa --namespace provisa` |
+| macOS-Installer, Windows-Installer, Linux-AppImage oder `install.sh` | [`provisa restart`](deployment.md#cli-commands) |
+| pip | Kein Neustartbefehl. Drücken Sie Ctrl+C und führen Sie [`provisa run`](cli.md) erneut aus |
+
+### Das Modell eines laufenden Servers ändern {: #changing-the-model-of-a-running-server }
+
+Sie können das Modell auch ändern, während der Server läuft, in der Admin-Oberfläche oder über die Admin-API. Das wird unterstützt. Nutzen Sie es für die Entwicklung, zur Evaluierung und an einem Standort, der sein Modell direkt bearbeitet. Ein Merge oder Deploy erreicht einen laufenden Server auf dieselbe Weise.
+
+Jeder Worker jeder Instanz hat die Änderung innerhalb des Weitergabeintervalls, standardmäßig 2 Sekunden. Eine Anfrage, die beim Eintreffen der Änderung bereits läuft, kann unter dem Modell enden, mit dem sie begonnen hat.
+
+Um sicherzustellen, dass eine Änderung überall gilt, starten Sie neu. Tun Sie das immer, nachdem Sie Zugriff entzogen haben.
+
+Stellen Sie das Intervall auf der Seite „Deployment-Einstellungen“ unter „Parallelität“ als **Neuladeintervall für Einstellungen** ein. Die Konfigurationsdatei nimmt es als `server.config_reload_interval`:
+
+```yaml
+server:
+  config_reload_interval: 2
+```
 
 ## Autorisierung {: #authorization }
 

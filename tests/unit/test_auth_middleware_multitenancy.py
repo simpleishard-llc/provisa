@@ -131,6 +131,11 @@ class _Conn:
     async def advisory_xact_lock(self, key: int) -> None:
         """One request at a time reaches this fake: there is no other writer to wait for."""
 
+    async def fetch(self, sql: str) -> list[dict]:
+        """The stored stamps, read before a save reads its rows again (REQ-1914)."""
+        assert "config_stamp" in sql
+        return [{"kind": "build", "stamp": 0}]
+
     async def execute_core(self, stmt):
         # REQ-1383: rewriting a member's provider record at sign-in is a write this fake keeps.
         if isinstance(stmt, (Insert, Delete)):

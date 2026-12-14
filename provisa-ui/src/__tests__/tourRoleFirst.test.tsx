@@ -157,6 +157,75 @@ describe("a step's role, as the runner picks it", () => {
   });
 });
 
+describe("a step's statement, handed to the explorer the step before is still on", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it("is explained over its own answer, not the rows the step before left on screen", async () => {
+    // The retail tour's access request, opened over the marketing audience's rows: the explorer
+    // took the hand-off some frames later, and the card came up over a statement still running.
+    const later = (ms: number, then: () => void) => setTimeout(() => act(then), ms);
+    function Explorer() {
+      const [shown, setShown] = useState<string | null>(null);
+      useNavPayload<{ sql?: string }>((payload) => {
+        later(120, () => setShown(null));
+        later(240, () => setShown(payload.sql!));
+      });
+      if (shown === null) return <div>running</div>;
+      return (
+        <table className="sql-results-table">
+          <tbody>
+            <tr>
+              <td data-testid="answer">{shown}</td>
+            </tr>
+          </tbody>
+        </table>
+      );
+    }
+    render(
+      <MantineProvider>
+        <MemoryRouter initialEntries={["/sources"]}>
+          <NamedDemoContext.Provider
+            value={{
+              name: "weblogs",
+              exampleQueries: [],
+              tour: [
+                { key: "s1", route: "/sql", capability: "query_development", sql: "SELECT 1" },
+                { key: "s2", sql: "SELECT 2" },
+              ],
+              landing: null,
+              notebook: [],
+              orgFiles: [],
+            }}
+          >
+            <TourProvider>
+              <Launcher />
+              <Routes>
+                <Route path="/sql" element={<Explorer />} />
+              </Routes>
+            </TourProvider>
+          </NamedDemoContext.Provider>
+        </MemoryRouter>
+      </MantineProvider>,
+    );
+    const title = () => document.querySelector(".driver-popover-title")?.textContent;
+    fireEvent.click(screen.getByText("launch"));
+    await waitFor(() => expect(title()).toBe("tour.steps.s1.title"), { timeout: 5000 });
+    fireEvent.click(document.querySelector(".driver-popover-next-btn")!);
+    let under: string | null | undefined;
+    await waitFor(
+      () => {
+        expect(title()).toBe("tour.steps.s2.title");
+        under = document.querySelector('[data-testid="answer"]')?.textContent;
+      },
+      { timeout: 5000, interval: 5 },
+    );
+    expect(under).toBe("SELECT 2");
+  });
+});
+
 describe("a demo step naming a role and what to run", () => {
   it("a role beside what the step runs is picked as it opens, in the page's picker", () => {
     const [example, sql, mcp] = demoTourSteps(
@@ -192,6 +261,8 @@ describe("a demo step naming a role and what to run", () => {
     expect(example.chooseOnNext).toBeUndefined();
     expect(example.openQuery).toEqual({ stateKey: "query", text: EXAMPLES[0].query });
     expect(example.element).toBe(".graphiql-response");
+    // Shown once the query has answered, not over a query still running.
+    expect(example.readySelector).toBe("[data-graphql-answered]");
     expect(sql.chooseFirst).toEqual({
       open: '[data-testid="sql-role"]',
       option: '[data-sql-role-option="analyst"]',

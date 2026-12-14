@@ -13,7 +13,8 @@
 #
 #   eu-shop    the EU subsidiary's database: loyalty customers with their marketing consent, orders,
 #              staff and the mail staff send outside the group. Homed in eu: its rows are copied
-#              into eu's own store by the eu node, and read anywhere else only from there.
+#              into eu's own store by the eu node, and read anywhere else only from there: us
+#              reads copies made for it, governed for us, which the bundle carries with eu's own.
 #   us-shop    the US subsidiary's own, homed in us.
 #   group-ref  products, stores and the register of data subject requests: no customer data, no
 #              region.

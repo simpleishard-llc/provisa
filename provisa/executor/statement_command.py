@@ -22,16 +22,17 @@ from typing import Any
 
 from provisa.api.errors import ApiError
 from provisa.core.statement_declaration import StatementCommandRefused, declared
+from provisa.executor.declared_rows import Answer
 
 #: What the run in this context found, for its provenance record (action_exec): the models its
 #: statement embedded with, and the rows it affected or answered. Set by :func:`run`.
 RUN_FACTS: ContextVar[dict[str, Any] | None] = ContextVar("statement_run_facts", default=None)
 
 
-async def run(fn: dict, args: dict, state: Any, role_id: str | None) -> list[dict]:
+async def run(fn: dict, args: dict, state: Any, role_id: str | None) -> Answer:
     """One call of a statement command: its statement through the one pipeline as the caller's
-    role, the call's arguments bound in declared order (REQ-2001)."""
-    from provisa.executor.serialize import result_records
+    role, the call's arguments bound in declared order (REQ-2001). It answers the statement's
+    result, or the count of the rows a write that returns none affected."""
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route
 
     if role_id is None:
@@ -64,4 +65,4 @@ async def run(fn: dict, args: dict, state: Any, role_id: str | None) -> list[dic
     )
     if found.kind == "mutation" and not found.returns_rows:
         return [{"rows_affected": count}]
-    return result_records(result)
+    return result

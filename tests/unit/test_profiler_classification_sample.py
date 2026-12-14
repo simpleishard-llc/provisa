@@ -39,6 +39,7 @@ from provisa.profiler.statement import (
     key_ranges,
     parse_classification_result,
 )
+from tests.helpers import stand_in_plan
 
 _CITIES = ("Paris", "London", "Tokyo", "Berlin", "Madrid", "Toronto", "Chicago", "Mumbai")
 _COLUMNS = [
@@ -289,7 +290,7 @@ async def test_classify_table_returns_kinds_and_too_few_and_records_nothing(monk
 
     async def _route(sql):
         statements.append(sql)
-        return types.SimpleNamespace(route="engine")
+        return stand_in_plan(route="engine")
 
     async def _sample_for(state_, target_, route, row_count, fraction, rng):
         assert (route, row_count) == ("engine", 4000)

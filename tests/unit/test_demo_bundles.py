@@ -25,12 +25,16 @@ import re
 import tarfile
 import gzip
 
+from pathlib import Path
+
 import httpx
 import pytest
+import yaml
 
 from provisa.core import demo_bundles as db
 
 _PUBLISHER = ("ci", "s3cret")
+_WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "demo-bundles.yml"
 
 
 class FakeRegistry:
@@ -144,6 +148,27 @@ def test_a_bundle_is_published_under_its_version_and_latest_and_pulled_back(
     assert (target / "logs" / "nginx" / "access.json").is_file()
     assert not (target / "data").exists()  # the seeder's marker stays out
     assert json.loads((target / db.MANIFEST_FILE).read_text())["version"] == manifest.version
+
+
+def test_a_patch_branch_s_bundle_leaves_the_latest_where_it_is(tmp_path, registry_pair):
+    fake, make = registry_pair
+    released = _manifest()
+    make(_PUBLISHER).push(released, db.pack(_demo(tmp_path), released))
+    latest = fake.manifests["weblogs-latest"]
+
+    patched = _manifest(version="202612131800-5c4b3a2")
+    make(_PUBLISHER).push(patched, db.pack(tmp_path / "weblogs", patched), latest=False)
+    assert fake.manifests["weblogs-latest"] == latest
+    assert "weblogs-202612131800-5c4b3a2" in fake.manifests
+
+
+def test_only_main_s_bundle_job_moves_a_demo_s_latest():
+    job = yaml.safe_load(_WORKFLOW.read_text())["jobs"]["bundle"]
+    publish = next(s for s in job["steps"] if s.get("name") == "Publish the bundle")
+    assert publish["env"]["VERSION_ONLY"] == (
+        "${{ github.ref != 'refs/heads/main' && '--version-only' || '' }}"
+    )
+    assert publish["run"].endswith("$VERSION_ONLY")
 
 
 def test_a_version_is_never_published_twice(tmp_path, registry_pair):

@@ -18,7 +18,7 @@ stated per row. Each read is restated so before the translator reads the stateme
   key = parent LIMIT 1)``;
 - a list read is ``(SELECT json_agg(json_object(...)) FROM ... WHERE key = parent)``, and with a
   cap ``(SELECT json_agg(_t) FROM (SELECT json_object(...) AS _t FROM ... WHERE key = parent
-  LIMIT n) _sub)``.
+  LIMIT n) _sub)``, its order_by and offset beside the limit.
 
 Nested reads are restated inside their parent's first. A join of any other shape is left as it
 is."""
@@ -70,6 +70,31 @@ def _correlated(rows: exp.Select, keys: list[tuple[str, exp.Expr]], value: exp.E
     return select
 
 
+def _kept(read: exp.Select) -> tuple[bool, exp.Expr | None, exp.Expr | None] | None:
+    """What a numbered read keeps of each key's rows: whether the one at the head, else at most
+    how many, and past how many. None for a condition of any other kind (a distinct_on's)."""
+    to_one, limit, offset = False, None, None
+    where = read.args.get("where")
+    conditions = [] if where is None else where.this.flatten()
+    if where is not None and not isinstance(where.this, exp.And):
+        conditions = [where.this]
+    for condition in conditions:
+        place = condition.this
+        if isinstance(place, exp.Sub):
+            offset, place = place.expression, place.this
+        if not (isinstance(place, exp.Column) and place.name == READ_ROW):
+            return None
+        if isinstance(condition, exp.EQ):
+            to_one = True
+        elif isinstance(condition, exp.LTE):
+            limit = condition.expression
+        elif isinstance(condition, exp.GT):
+            offset = condition.expression
+        else:
+            return None
+    return to_one, limit, offset
+
+
 def _as_subquery(join: exp.Join) -> exp.Subquery | None:
     """The correlated subquery ``join``'s grouped read states, or None for any other join."""
     read = join.this.this if isinstance(join.this, exp.Subquery) else None
@@ -81,16 +106,23 @@ def _as_subquery(join: exp.Join) -> exp.Subquery | None:
         rows = source.this
         restate(rows)
         value = _named(rows)[READ_VALUE]
-        cap = read.args["where"].this
-        if not (isinstance(cap, (exp.EQ, exp.LTE)) and cap.left.name == READ_ROW):
+        kept = _kept(read)
+        if kept is None:
             return None
-        if isinstance(cap, exp.EQ):
-            return exp.Subquery(this=_correlated(rows, keys, value).limit(1, copy=False))
-        listed = _correlated(rows, keys, exp.alias_(value, "_t")).limit(
-            cap.expression.copy(), copy=False
-        )
+        to_one, limit, offset = kept
+        chosen = _correlated(rows, keys, value if to_one else exp.alias_(value, "_t"))
+        number = _named(rows)[READ_ROW]
+        order = number.args.get("order") if isinstance(number, exp.Window) else None
+        if order is not None:
+            chosen.set("order", order.copy())
+        if offset is not None:
+            chosen.offset(offset.copy(), copy=False)
+        if to_one:
+            return exp.Subquery(this=chosen.limit(1, copy=False))
+        if limit is not None:
+            chosen.limit(limit.copy(), copy=False)
         outer = exp.Select(expressions=[exp.JSONArrayAgg(this=exp.column("_t"))]).from_(
-            exp.alias_(exp.Subquery(this=listed), "_sub", table=True), copy=False
+            exp.alias_(exp.Subquery(this=chosen), "_sub", table=True), copy=False
         )
         return exp.Subquery(this=outer)
     restate(read)

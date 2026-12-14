@@ -49,6 +49,8 @@ REGISTRY_ONLY_TABLES = {
     "cluster_nodes",
     # REQ-812: the platform state store's running client-started Kafka sinks. Portable metadata only.
     "running_sinks",
+    # REQ-1900: the platform state store's open MCP sessions. Portable metadata only.
+    "mcp_sessions",
     # REQ-1429: the platform state store's record of each coordinator's system catalogs.
     "engine_system_catalogs",
     "orgs",
@@ -75,6 +77,8 @@ REGISTRY_ONLY_TABLES = {
     # REQ-2006: the demo sandboxes, each an org of its own; beside ``orgs`` on the platform plane.
     # Portable metadata only.
     "demo_sandboxes",
+    # REQ-2006: the demo each ended visitor's sandbox was of. Portable metadata only.
+    "ended_sandboxes",
     # REQ-2006: each sandbox tier's last use, which every tier on the sandbox VM counts before
     # stopping it. Portable metadata only.
     "sandbox_tier_use",

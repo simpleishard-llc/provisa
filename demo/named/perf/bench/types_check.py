@@ -53,7 +53,8 @@ EXACT, CHANGED, REFUSED = "exact", "changed", "refused"
 WRONG_ROWS, NOT_EXPRESSIBLE = "wrong rows", "not expressible"
 # The products compared: those that generate their API from the database. The hand-written
 # resolver baseline (cc.BASELINES) has no models of the types tables, so it serves none of them.
-PRODUCTS = cc.GENERATED
+# Constellation answers with Hasura's types and is not graded apart here.
+PRODUCTS = ("provisa", "hasura", "postgraphile")
 PRODUCT_LABEL = {
     "provisa": "Provisa",
     "hasura": "Hasura v2 Community Edition",

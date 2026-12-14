@@ -188,11 +188,12 @@ def test_a_hasura_default_query_compiles_with_hasuras_semantics():
     compiled = _compiled(
         _built("hasura_graphql"),
         "{ order_lines(where: {_and: [{id: {_eq: 1}}, {total: {_gt: 5}}]}, "
-        "order_by: {total: desc}, distinct_on: [customer_name], limit: 5, offset: 2) "
+        "order_by: [{customer_name: asc}, {total: desc}], distinct_on: [customer_name], "
+        "limit: 5, offset: 2) "
         "{ id total } }",
     )
     assert '"id" = ' in compiled.sql and '"total" > ' in compiled.sql
-    assert 'ORDER BY "total" DESC' in compiled.sql
+    assert 'ORDER BY "customer_name" ASC, "total" DESC' in compiled.sql
     assert 'DISTINCT ON ("customer_name")' in compiled.sql
     assert "LIMIT $3 OFFSET $4" in compiled.sql
     assert compiled.params == [1, 5, 5, 2]
@@ -203,7 +204,8 @@ def test_a_graphql_default_query_compiles_with_hasuras_semantics():
     compiled = _compiled(
         _built("hasura_graphql_default"),
         "{ orderLines(where: {customerName: {_isNull: false}}, "
-        "orderBy: [{total: DESC_NULLS_LAST}], distinctOn: [customerName]) { id customerName } }",
+        "orderBy: [{customerName: ASC}, {total: DESC_NULLS_LAST}], distinctOn: [customerName]) "
+        "{ id customerName } }",
     )
     assert '"customer_name" IS NOT NULL' in compiled.sql
     assert '"total" DESC NULLS LAST' in compiled.sql
@@ -235,24 +237,24 @@ def test_an_aggregate_takes_a_hasura_where():
 
 
 def test_by_pk_answers_the_row_or_null():
-    from provisa.executor.json_encoders import single_row_body
+    from provisa.executor.json_encoders import FieldAnswer, single_row_body
 
-    assert single_row_body(b'[{"id":7}]') == b'{"id":7}'
-    assert single_row_body(b"[]") == b"null"
+    assert single_row_body(FieldAnswer(b'[{"id":7}]', 1, {}, [])) == b'{"id":7}'
+    assert single_row_body(FieldAnswer(b"[]", 0, {}, [])) == b"null"
 
 
 def test_by_pk_answers_the_row_as_its_list_writes_it():
     """A json column's nested arrays, and every number with the digits the list root writes
     (REQ-1867)."""
-    from provisa.executor.json_encoders import single_row_body
+    from provisa.executor.json_encoders import FieldAnswer, single_row_body
 
     row = (
         '{"id":12345678901234567890123,"doc":[[1.10,[2,[]]],[["\u00e9\\n"]],{}],'
         '"x":0.12345678901234567890123,"n":null}'
     ).encode()
-    assert single_row_body(b"[" + row + b"]") == row
+    assert single_row_body(FieldAnswer(b"[" + row + b"]", 1, {}, [])) == row
     with pytest.raises(ValueError, match="named 2 rows"):
-        single_row_body(b"[" + row + b"," + row + b"]")
+        single_row_body(FieldAnswer(b"[" + row + b"," + row + b"]", 2, {}, []))
 
 
 def test_graphql_default_keeps_a_custom_table_name_as_written():

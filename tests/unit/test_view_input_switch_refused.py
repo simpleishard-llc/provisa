@@ -122,10 +122,10 @@ async def test_switching_a_table_a_view_reads_to_row_level_is_refused_naming_the
         with pytest.raises(ViewsReadTable) as raised:
             await table_repo.upsert(conn, _clicks(row_level=True))
 
-        assert raised.value.views == ["view-clicks_by_region", "view-recent_clicks"]
+        assert raised.value.views == ["view-views.clicks_by_region", "view-views.recent_clicks"]
         message = str(raised.value)
         assert "table 'clicks' cannot become a row-level replicated table" in message
-        assert "'view-clicks_by_region', 'view-recent_clicks' read it" in message
+        assert "'view-views.clicks_by_region', 'view-views.recent_clicks' read it" in message
         assert "only the rows requests have fetched" in message
         assert await _stored_row_level(conn, "clicks") is False  # nothing was stored
 
@@ -194,7 +194,7 @@ async def test_an_endpoint_a_view_reads_may_not_start_needing_arguments(control_
             )
         message = str(raised.value)
         assert "table 'contacts' cannot become a API table that needs arguments" in message
-        assert "'view-contacts_by_region' read it" in message and "(id)" in message
+        assert "'view-views.contacts_by_region' read it" in message and "(id)" in message
         stored = await conn.execute_core(sa.select(api_endpoints.c.path))
         assert [r.path for r in stored.fetchall()] == ["/contacts"]
 

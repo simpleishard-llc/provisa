@@ -20,7 +20,7 @@ import pyarrow as pa
 import pytest
 
 from provisa.executor.result import ArrowResult, is_arrow
-from tests.bound_statements import authored
+from tests.bound_statements import authored, bound
 
 _TABLE = pa.table(
     {
@@ -154,6 +154,23 @@ def test_databricks_hands_the_executor_its_arrow_table():
     _assert_rows(result)
 
 
+def test_databricks_direct_driver_sends_its_values_by_position():
+    """REQ-913: a list in the order the ``?`` are written. Given values by name the connector
+    rewrites each ``%(word)s`` of the statement, inside a string too."""
+    from provisa.executor.drivers.databricks import DatabricksDriver
+
+    sent: list[tuple] = []
+    cursor = _ArrowCursor(_TABLE)
+    cursor.execute = lambda *args: sent.append(args)
+    driver = DatabricksDriver()
+    sql = "SELECT id FROM t WHERE a = $2 AND b = $1 AND c <> '%(p1)s' AND d = $2"
+    statement = bound(sql, [7, "x"], style=driver.bind_style, dialect="databricks")
+    driver._run(SimpleNamespace(cursor=lambda: cursor), statement)
+    assert sent == [
+        ("SELECT id FROM t WHERE a = ? AND b = ? AND c <> '%(p1)s' AND d = ?", ["x", 7, "x"])
+    ]
+
+
 def test_databricks_statement_without_result_has_no_columns():
     from provisa.executor.drivers.databricks import DatabricksDriver
 
@@ -177,6 +194,65 @@ def test_bigquery_hands_the_executor_its_arrow_table():
     result = asyncio.run(driver.execute(authored("SELECT id, price FROM t")))
     _assert_arrow_unbuilt(result)
     _assert_rows(result)
+
+
+@pytest.mark.parametrize("terminal", ["execute", "open_stream"])
+def test_bigquery_sends_a_null_and_a_list_with_the_type_the_statement_gives_them(terminal: str):
+    """REQ-913: the direct driver types a value that names no type as the engine does, by a dry
+    run sent no value, and sends a list as an array."""
+    from google.cloud import bigquery
+
+    from provisa.executor.drivers.bigquery import BigQueryDriver
+    from provisa.transpiler.bind_style import BIGQUERY, BoundStatement
+
+    sent: list[tuple[bool, list[dict]]] = []
+
+    def query(sql, job_config):
+        del sql
+        dry = bool(job_config.dry_run)
+        sent.append((dry, [p.to_api_repr() for p in job_config.query_parameters]))
+        if dry:
+            return SimpleNamespace(
+                undeclared_query_parameters=[
+                    bigquery.ArrayQueryParameter("p1", "STRING", []),
+                    bigquery.ScalarQueryParameter("p2", "DATE", None),
+                    bigquery.ArrayQueryParameter("p3", "INT64", []),
+                ]
+            )
+        result = SimpleNamespace(schema=[])
+        return SimpleNamespace(to_arrow=lambda: _TABLE, result=lambda: result)
+
+    driver = BigQueryDriver()
+    driver._client = SimpleNamespace(query=query)
+    statement = BoundStatement("SELECT @p1, @p2, @p3", (["a", None], None, []), BIGQUERY)
+
+    async def run() -> None:
+        read = await getattr(driver, terminal)(statement)
+        if terminal == "open_stream":
+            await read.fetch(1)
+
+    asyncio.run(run())
+
+    def listed(name: str, item: str, values: list) -> dict:
+        return {
+            "name": name,
+            "parameterType": {"type": "ARRAY", "arrayType": {"type": item}},
+            "parameterValue": {"arrayValues": [{"value": v} for v in values]},
+        }
+
+    null_date = {
+        "name": "p2",
+        "parameterType": {"type": "DATE"},
+        "parameterValue": {"value": None},
+    }
+    assert sent[0] == (True, [])
+    ((dry, values),) = sent[1:]
+    assert not dry
+    assert sorted(values, key=lambda p: p["name"]) == [
+        listed("p1", "STRING", ["a", None]),
+        null_date,
+        listed("p3", "INT64", []),
+    ]
 
 
 # -- the DIRECT terminal -------------------------------------------------------------------------

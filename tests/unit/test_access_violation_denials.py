@@ -24,6 +24,7 @@ import pytest
 
 from tests.unit.test_far_end_refusal_surfaces import _http, _request, recorded
 from tests.unit.test_far_end_served import _ORDERS, _PRODUCTS, _ROLE, _surfaces
+from tests.helpers import stand_in_plan
 
 BASE = "https://data.example.com"
 _NAME = f"{BASE}/vocab/catalog/products#name"
@@ -118,7 +119,7 @@ async def test_cypher_a_later_independent_call_refused_is_the_one_denial(served,
 
     async def _planned(statement: Any, _role_id: str, **_route: Any) -> Any:
         ran.append(statement.tree.sql(dialect="postgres"))
-        return SimpleNamespace(physical_sql="SELECT 1", exec_sql=None, result_shape=None)
+        return stand_in_plan(physical_sql="SELECT 1", exec_sql=None, result_shape=None)
 
     async def _executed(_plan: Any, _state: Any) -> QueryResult:
         return QueryResult(rows=[(len(ran),)], column_names=["a" if len(ran) == 1 else "b"])

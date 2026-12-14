@@ -44,10 +44,10 @@ steps:
   route: /sql
   capability: query_development
   sql: >-
-    SELECT e.county_name, e.state_abbr, e.policies, e.tiv, e.risk_rating, e.risk_national_pctl,
+    SELECT e.county_name, e.state_abbr, e.policies, e.tiv, e.risk_rating, e.risk_score,
            e.wildfire_direct_exposure, e.storm_damage_5y
     FROM "insurance"."view_exposure_by_county" AS e
-    ORDER BY e.tiv * e.risk_national_pctl DESC
+    ORDER BY e.tiv * e.risk_score DESC
     LIMIT 15
 - key: insuranceByRating
   route: /query

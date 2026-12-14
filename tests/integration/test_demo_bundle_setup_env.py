@@ -91,5 +91,5 @@ def test_the_setup_server_runs_on_the_builds_own_environment(tmp_path, monkeypat
     builder._set_up(tmp_path, demo, stores, 300, None)
     builder._export_views(tmp_path, demo, stores)
     record = json.loads((demo / "seeded" / "views.json").read_text())
-    assert record["tables"] == ["mv_view_exposure"]
+    assert record["tables"] == ["mv_views__view_exposure"]
     assert record["refreshes"] == 2, record

@@ -43,6 +43,7 @@ from tests.unit.test_buffered_auto_threshold import _Source
 from tests.unit.test_load_window_residency_per_version import _source, _table
 from tests.unit.test_req_913_compiled_repeat_no_copy import planning  # noqa: F401
 from tests.unit.test_req_913_one_parse import CUSTOMERS, ORDERS, _graphql_compiled
+from tests.helpers import stand_in_plan
 
 SQL = "SELECT o.id, o.amount FROM sales.orders o ORDER BY o.id LIMIT 50"
 
@@ -315,7 +316,7 @@ async def test_a_row_level_table_is_asked_about_by_every_request(lean):
     state.schema_version += 1
     answers = await _answers(state)
     assert answers.row_level
-    assert answers.asks_residency(SimpleNamespace(pk_bounds=[], table_ids=(CUSTOMERS,)))
+    assert answers.asks_residency(stand_in_plan(pk_bounds=[], table_ids=(CUSTOMERS,)))
 
 
 async def test_the_lean_repeat_is_timed(lean):

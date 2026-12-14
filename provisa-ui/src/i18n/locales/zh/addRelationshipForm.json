@@ -9,6 +9,7 @@
     "sourceTableLabel": "源表",
     "sourceColumnLabel": "源列",
     "selectPlaceholder": "请选择…",
+    "keySizeLabel": "{{column}} 的大小",
     "targetTypeLabel": "目标类型",
     "targetTypeTable": "表",
     "targetTypeFunction": "函数（计算）",

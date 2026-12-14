@@ -61,6 +61,7 @@ from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import in_request_span as _in_request_span
 from provisa.otel_compat import request_span as _request_span
 from provisa.security.high_security import high_security_wire_reject
+from provisa.cypher.detect import with_language
 from provisa.sparql_query.detect import is_sparql
 from provisa.transpiler.router import Route
 
@@ -92,9 +93,10 @@ _ticket_identity: contextvars.ContextVar[Any] = contextvars.ContextVar("flight_t
 # ends; the stream is drained on the same handler thread.
 
 
-_SQL_PREFIX = re.compile(r"\s*(SELECT|WITH)\b", re.IGNORECASE)
+# A statement that opens with WITH is in either language: provisa.cypher.detect tells which.
+_SQL_PREFIX = re.compile(r"\s*SELECT\b", re.IGNORECASE)
 _CYPHER_PREFIX = re.compile(
-    r"\s*(MATCH|OPTIONAL\s+MATCH|CALL|WITH|MERGE|CREATE|RETURN)\b", re.IGNORECASE
+    r"\s*(MATCH|OPTIONAL\s+MATCH|CALL|MERGE|CREATE|RETURN)\b", re.IGNORECASE
 )
 # Leading comments a statement may carry before its first keyword — e.g. the REQ-544 response-cache
 # opt-in `-- @provisa cache=true` (SQL) or a `// @provisa ...` hint (Cypher) — skipped when the
@@ -169,11 +171,13 @@ def _after_leading_comments(comments: re.Pattern[str], query: str) -> int:
 
 
 def _is_sql(query: str) -> bool:
-    return bool(_SQL_PREFIX.match(query, _after_leading_comments(_SQL_LEADING_COMMENTS, query)))
+    return with_language(query) == "sql" or bool(
+        _SQL_PREFIX.match(query, _after_leading_comments(_SQL_LEADING_COMMENTS, query))
+    )
 
 
 def _is_cypher(query: str) -> bool:
-    return bool(
+    return with_language(query) == "cypher" or bool(
         _CYPHER_PREFIX.match(query, _after_leading_comments(_CYPHER_LEADING_COMMENTS, query))
     )
 
@@ -1808,13 +1812,14 @@ class ProvisaFlightServer(
         """Execute the query ticket under the role's own ``max_flight_streams`` gate, if any."""
         if limiter and cap:
             key = f"rl:flight:{role_id}"
-            ok = run_on_connection_loop(limiter.acquire(key, cap))
-            if not ok:
-                raise _flight_error("max concurrent Arrow Flight streams reached")
-            try:
+            # REQ-1905: counted and uncounted where the request's deadline does not interrupt.
+            with request_deadline.holding(
+                lambda: run_on_connection_loop(limiter.acquire(key, cap)),
+                lambda: run_on_connection_loop(limiter.release(key)),
+            ) as ok:
+                if not ok:
+                    raise _flight_error("max concurrent Arrow Flight streams reached")
                 return self._execute_query(request)
-            finally:
-                run_on_connection_loop(limiter.release(key))
         return self._execute_query(request)
 
     def list_actions(
@@ -1974,12 +1979,13 @@ class ProvisaFlightServer(
         if surface is None:
             raise _flight_error(f"No schema for role {role_id!r}")
 
-        # Flight answers the statement's rows, not objects built of them (REQ-2405).
+        # Flight answers the statement's rows, not objects built of them (REQ-2405), and Arrow, not
+        # JSON: a relationship's JSON text holds a decimal's exact digits (REQ-2171).
         compiled_queries = compile_generated_graphql(
             self._state,
             role_id,
             cast("GraphQLSchema", surface.schema),
-            surface.context,
+            surface.context.with_exact_decimals(),
             query_text,
             request.get("variables"),
             row_ids=False,
@@ -2016,10 +2022,9 @@ class ProvisaFlightServer(
         params_obj = request.get("params") or {}
         params: dict[str, object] = params_obj if isinstance(params_obj, dict) else {}
 
-        if role_id not in self._state.contexts:
+        ctx = self._state.contexts.get(role_id)
+        if ctx is None:
             raise _flight_error(f"No schema for role {role_id!r}")
-
-        ctx = self._state.contexts[role_id]
 
         # REQ-1877: a statement this role already translated under this schema generation is not
         # parsed or translated again — only its values are bound.

@@ -19,6 +19,8 @@ value, else its own environment, else what the API resolved."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import httpx
 import pytest
 
@@ -40,7 +42,7 @@ def api(monkeypatch):
 
     monkeypatch.setattr(ui_server, "_ask_api_for_settings", _ask)
     monkeypatch.setattr(ui_server, "_settings_held", None)
-    monkeypatch.setattr(ui_server.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(ui_server, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     monkeypatch.delenv("PROVISA_UI_PROXY_TIMEOUT", raising=False)
     return answer, calls, clock
 

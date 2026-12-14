@@ -24,6 +24,11 @@ from provisa.compiler.sql_types import ColumnRef
 from tests.unit.json_encoder import oracle
 
 
+def _body(doc: Any, columns: list[ColumnRef]) -> bytes:  # noqa: ANN401
+    """The body, a decimal the columns' rules leave as it is written as the columns write one."""
+    return dumps(doc, exact_decimals=any(c.exact_decimals for c in columns))
+
+
 def encode(
     schema: Any,
     batches: Sequence[Any],
@@ -35,14 +40,14 @@ def encode(
     doc: dict[str, Any] = {"data": {root_field: rows}}
     if truncated:
         doc["extensions"] = {"warnings": oracle.truncation_warnings(truncated)}
-    return dumps(doc)
+    return _body(doc, columns)
 
 
 def aggregate(
     schema: Any, batches: Sequence[Any], columns: list[ColumnRef], root_field: str, alias: str
 ) -> bytes:  # noqa: ANN401
     payload = oracle.serialize_aggregate(oracle.arrow_rows(list(batches)), columns, alias)
-    return dumps({"data": {root_field: payload}})
+    return _body({"data": {root_field: payload}}, columns)
 
 
 def rest(
@@ -54,8 +59,10 @@ def rest(
 ) -> bytes:  # noqa: ANN401
     rows = oracle.arrow_rows(list(batches))
     if agg_alias is not None:
-        return dumps({"data": oracle.serialize_aggregate(rows, columns, agg_alias)[agg_alias]})
-    return dumps({"data": oracle.serialize_rows(rows, columns)[0]})
+        return _body(
+            {"data": oracle.serialize_aggregate(rows, columns, agg_alias)[agg_alias]}, columns
+        )
+    return _body({"data": oracle.serialize_rows(rows, columns)[0]}, columns)
 
 
 def rest_csv(

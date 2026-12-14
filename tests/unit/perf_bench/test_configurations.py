@@ -76,6 +76,9 @@ def test_observed_names_what_a_candidate_does_not_have_and_is_not_measured_with(
     assert hasura.features == {"query_log"}
     assert "Community Edition" in hasura.missing["otel"]
     assert "otel" not in [c.name for c in cf.matrix("hasura")]
+    constellation = cf.configuration("constellation", "observed")
+    assert constellation.features == frozenset()
+    assert set(constellation.missing) == {"query_log", "otel"}
     for product in ("provisa", *NODE):
         conf = cf.configuration(product, "observed")
         assert conf.features == {"query_log", "otel"} and not conf.missing
@@ -84,7 +87,7 @@ def test_observed_names_what_a_candidate_does_not_have_and_is_not_measured_with(
 def test_the_model_features_are_provisas_alone() -> None:
     for feature in cf.MODEL_FEATURES:
         assert cf.na_reason("provisa", feature) is None
-        for product in ("hasura", *NODE):
+        for product in ("hasura", "constellation", *NODE):
             assert cf.na_reason(product, feature)
 
 
@@ -154,12 +157,16 @@ def test_opentelemetry_on_without_a_receiver_is_refused() -> None:
 
 
 def test_the_compose_services_carry_their_configurations_environment() -> None:
-    services = {"services": {p: {"environment": {"KEPT": "1"}} for p in ("hasura", *NODE)}}
+    names = [p for p in cc.PRODUCTS if p != "provisa"]
+    services = {"services": {p: {"environment": {"KEPT": "1"}} for p in names}}
     confs = [cf.configuration(p, "observed") for p in cc.PRODUCTS]
     got = cs.configured_services(services, confs)["services"]
-    for product in ("hasura", *NODE):
+    for product in names:
         assert got[product]["environment"] == {"KEPT": "1"} | _env(product, "observed")
     assert services["services"]["hasura"]["environment"] == {"KEPT": "1"}
+    more = cs.configured_services(services, confs, {"hasura": {"POOL": "8"}})["services"]
+    assert more["hasura"]["environment"] == got["hasura"]["environment"] | {"POOL": "8"}
+    assert more["apollo"] == got["apollo"]
 
 
 def test_the_receiver_runs_on_the_systems_core_not_a_candidates() -> None:
@@ -178,6 +185,11 @@ def test_each_candidate_names_the_role_in_its_own_header() -> None:
     assert cf.role_headers("provisa", True) == {"X-Provisa-Role": "card_analyst"}
     assert cf.role_headers("provisa", False) == {"X-Provisa-Role": cc.PROVISA_ROLE}
     assert cf.role_headers("hasura", True) == {"x-hasura-role": "card_analyst"}
+    assert cf.role_headers("constellation", True) == {
+        "x-hasura-admin-secret": cc.CONSTELLATION_SECRET,
+        "x-hasura-role": "card_analyst",
+    }
+    assert cf.role_headers("constellation", False) == cc.headers_for("constellation")
     for product in NODE:
         assert cf.role_headers(product, True) == {"x-role": "card_analyst"}
     for product in ("hasura", *NODE):
@@ -193,7 +205,7 @@ def test_the_node_servers_and_the_matrix_name_the_same_role() -> None:
 def test_the_masked_column_is_selected_only_where_it_is_read_as_null() -> None:
     assert "fare_amount" in cf.governed_columns("provisa")
     assert "fare_amount" in cf.governed_columns("apollo")
-    for product in ("hasura", "postgraphile"):
+    for product in ("hasura", "postgraphile", "constellation"):
         columns = cf.governed_columns(product)
         assert set(cv.TRIP_FORM_COLUMNS) - set(columns) == {"fare_amount"}
         for form in mw.mix_forms(7, (1,), columns).values():
@@ -226,6 +238,12 @@ def test_hasuras_metadata_gains_the_select_permissions_only_when_governed() -> N
     zones = tables["taxi_zones"]["select_permissions"][0]["permission"]
     assert zones["filter"] == {} and "zone" in zones["columns"]
     assert stock == _hasura()
+
+
+def test_constellations_metadata_is_the_sources_of_hasuras() -> None:
+    for governed in (False, True):
+        metadata = cf.hasura_metadata(_hasura(), governed)
+        assert yaml.safe_load(cf.constellation_databases(metadata)) == metadata["sources"]
 
 
 # --------------------------------------------------------------------------------------------
@@ -295,6 +313,8 @@ def test_the_governed_config_filters_and_masks_for_the_restricted_role_only(
         ]
     }
     assert all("card_analyst" in c["visible_to"] for c in trips["columns"])
+    (role,) = [r for r in config["roles"] if r["id"] == "card_analyst"]
+    assert "full_results" in role["capabilities"]  # or its answers stop at the default 100 rows
     rule = config["rls_rules"]
     assert [(r["table_id"], r["role_id"], r["filter"]) for r in rule] == [
         ("taxi_trips", "card_analyst", "payment_type = 1")

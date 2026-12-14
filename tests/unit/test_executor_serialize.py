@@ -37,6 +37,7 @@ def _cr(
     alias=None,
     json=None,
     row_id=None,
+    exact_decimals=False,
 ):
     # A nodes / relationship column (is_agg) is one the statement builds as JSON: the compiler
     # marks it json (REQ-1867).
@@ -49,6 +50,7 @@ def _cr(
         is_agg=is_agg,
         json=is_agg if json is None else json,
         row_id=row_id,
+        exact_decimals=exact_decimals,
     )
 
 
@@ -309,7 +311,7 @@ class TestSerializeAggregate:
         assert result == {"data": {"orders": {"aggregate": {"count": 5}}}}
 
     def test_aggregate_with_sub_path(self):
-        agg_columns = [_cr("amount", nested_in="aggregate.sum")]
+        agg_columns = [_cr("amount", nested_in="aggregate.sum", exact_decimals=True)]
         agg_rows = [(Decimal("100.00"),)]
         result = serialize_aggregate(agg_rows, agg_columns, "orders")
         assert result["data"]["orders"]["aggregate"]["sum"]["amount"] == "100.00"

@@ -574,29 +574,36 @@ async def sweep(state: Any, now: datetime) -> list[str]:
     return ended
 
 
-async def keep(state: Any) -> None:
-    """A worker's sweep of the graph sessions, in every org environment it holds a runtime of.
-    Runs until the worker stops; any worker's sweep may end any principal's session."""
-    import asyncio
-
+async def _sweep_every(state: Any) -> None:
+    """One sweep of every org environment this worker holds a runtime of."""
     from provisa.core.request_context import (
         reset_current_env,
         reset_current_org,
         set_current_env,
         set_current_org,
     )
+
+    now = datetime.now(UTC)
+    for runtime in state.org_registry.runtimes():
+        org, env = set_current_org(runtime.org_id), set_current_env(runtime.env)
+        try:
+            await sweep(state, now)
+        finally:
+            reset_current_env(env)
+            reset_current_org(org)
+
+
+async def keep(state: Any) -> None:
+    """A worker's sweep of the graph sessions, in every org environment it holds a runtime of.
+    Runs until the worker stops; any worker's sweep may end any principal's session. A sweep is a
+    call of its own: the keeper holds no runtime while it waits, so a deleted org's is freed."""
+    import asyncio
+
     from provisa.pgwire.temp_keeper import BEAT_SECONDS
 
     while True:
         try:
-            now = datetime.now(UTC)
-            for runtime in state.org_registry.runtimes():
-                org, env = set_current_org(runtime.org_id), set_current_env(runtime.env)
-                try:
-                    await sweep(state, now)
-                finally:
-                    reset_current_env(env)
-                    reset_current_org(org)
+            await _sweep_every(state)
         except Exception:  # noqa: BLE001 — the sweep outlives a pass that failed; it says so
             log.exception("graph session sweep failed; it runs again")
         await asyncio.sleep(BEAT_SECONDS)

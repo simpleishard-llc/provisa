@@ -35,7 +35,7 @@ from sqlalchemy.schema import CreateTable, DropTable
 
 from provisa.core.change_signal import APPEND, select_landing_shape
 from provisa.core.schema_create import create_schema
-from provisa.federation.replica_decimals import reflected_resized, sized
+from provisa.federation.replica_decimals import reflected_resized, sizes_checked
 from provisa.federation.replica_guard import require_store_replica_table
 from provisa.federation.materialize_exec import (
     LAND_BATCH_ROWS,
@@ -269,7 +269,7 @@ async def reconcile_table(
         # rounded to it.
         changed = (
             await conn.run_sync(lambda raw: reflected_resized(raw, schema or None, table, columns))
-            if sized(columns)
+            if sizes_checked(columns)
             else []
         )
         if changed:

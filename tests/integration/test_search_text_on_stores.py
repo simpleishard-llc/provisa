@@ -32,7 +32,10 @@ import contextlib
 import dataclasses
 import json
 import os
+import random
+import time
 import uuid
+from array import array
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -45,7 +48,7 @@ import sqlglot
 from provisa.federation.execution_auth import run_as_system
 from provisa.transpiler.transpile import lowered_statement, transpile
 from provisa.vector.registry import VectorModel
-from provisa.vector.text_runtime import KeyColumn, TableRead
+from provisa.vector.text_rows import KeyColumn, TableRead
 from tests.helpers import RendersTrees
 
 pytestmark = [pytest.mark.integration]
@@ -169,6 +172,28 @@ class Runtime(RendersTrees):
         return sqlglot.exp.table_(
             identity.table_name, db=identity.schema_name, catalog=catalog, quoted=True
         )
+
+    takes_arrow = True
+
+    async def append_arrow(self, *, schema: str, table: str, columns: Any, batch: Any) -> None:
+        """As the engine's own backend appends it: Trino's on a connection of the store's
+        (``TrinoBackend``), PostgreSQL's on the engine's (``PgFederationRuntime``)."""
+        if self.e.kind == "trino":
+            from provisa.federation.replica_target import copy_batch
+
+            await asyncio.to_thread(copy_batch, _pg_dsn(), schema, table, batch)
+            return
+        from provisa.federation.land_guard import LandGuard
+        from provisa.federation.pg_runtime import PgFederationRuntime
+
+        runtime: Any = PgFederationRuntime.__new__(PgFederationRuntime)
+        runtime._land_guard = LandGuard("test")
+        runtime._con = psycopg2.connect(_pg_dsn())
+        runtime._con.autocommit = True
+        try:
+            await runtime.append_arrow(schema=schema, table=table, columns=columns, batch=batch)
+        finally:
+            runtime._con.close()
 
     async def execute_engine(self, statement: Any, *, authorization: Any = None) -> Any:
         return SimpleNamespace(rows=await asyncio.to_thread(self.e.run, self.ran(statement)))
@@ -298,7 +323,7 @@ def built(request, tmp_path_factory):
     async def declared_keys(_conn, _ids):
         return {TABLE_ID: ["id"]}
 
-    async def table_reads(_conn, _ids):
+    async def reads(_state, _conn, _targets):
         return {TABLE_ID: TABLE_READ}
 
     async def model(_state):
@@ -346,7 +371,7 @@ def built(request, tmp_path_factory):
         mp.setattr(text_runs, name, unrecorded)
     mp.setattr(scope, "load_targets", load_targets)
     mp.setattr(text_runtime, "declared_keys", declared_keys)
-    mp.setattr(text_runtime, "table_reads", table_reads)
+    mp.setattr(text_runtime, "_reads", reads)
     mp.setattr(column_state_mod, "column_state", state_of)
     mp.setattr(catalog_commands, "_role_governance", lambda _state, role: role)
     mp.setattr(tools, "enabled_embedding_model", model)
@@ -442,9 +467,34 @@ async def test_real_array_embeddings_round_trip(built):
             assert held[key] == pytest.approx(MEANING[row[position]], abs=1e-6)
 
 
+async def test_a_batch_loaded_and_one_written_as_sql_hold_the_same_vectors(built, monkeypatch):
+    """REQ-990, REQ-2404: the bulk load and the INSERT an engine with none is sent agree."""
+    from provisa.vector import text_embedding
+    from provisa.vector.text_runtime import MaterializationStore, companion_store
+
+    draw = random.Random(1)
+    made = [(f"k{i}", f"h{i}", [draw.gauss(0, 0.05) for _ in range(384)]) for i in range(250)]
+    store = companion_store(built.state)
+    held = []
+    for takes in (True, False):
+        companion = text_embedding.Companion(TABLE_ID, DOMAIN, "bulk" if takes else "sql", "body")
+        await text_embedding.declare(store, companion)
+        monkeypatch.setattr(MaterializationStore, "takes_arrow", takes)
+        batch = text_embedding.Embedded(made, [])
+        started = time.perf_counter()
+        await text_embedding.write(
+            store, companion, MODEL, batch, held=[], held_refused=[], now="2026-12-12 12:00:00"
+        )
+        print(f"{built.engine.kind} takes_arrow={takes}: {time.perf_counter() - started:.3f}s")
+        held.append(await text_embedding.vectors(store, companion, MODEL))
+        await text_embedding.drop(store, companion)
+    assert held[0] == held[1]
+    assert held[0] == {k: list(array("f", v)) for k, _, v in made}
+
+
 async def test_the_text_source_reads_the_table_with_its_keys(built):
     from provisa.api._entity_text import EngineTextSource
-    from provisa.vector.text_runtime import TableTexts
+    from provisa.vector.text_rows import TableTexts
 
     texts = TableTexts(built.state, _target("body"), TABLE_READ)
     assert await texts.count() == len(NOTES)

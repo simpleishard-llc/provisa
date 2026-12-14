@@ -2,7 +2,8 @@
 //
 // It answers a `POST /data/graphql` whose plan is kept, on the listener's thread, without the GIL:
 // the principal (ops_token), the plan (ops_plans), each root field's values (ops_bind), its
-// statement (ops_pgexec), its rows as JSON (json_encoder) and its audit records (ops_audit). It
+// statement (ops_pgexec), its rows as JSON (json_encoder) and its audit records (ops_audit). A read
+// that opted into the response cache is answered by the answer kept there (ops_redis). It
 // makes no decision of its own: whatever it cannot say is Python's, which is given the request as
 // the client sent it.
 //
@@ -12,6 +13,8 @@
 mod answer;
 #[cfg(unix)]
 mod front;
+#[cfg(unix)]
+mod hit;
 #[cfg(unix)]
 mod http;
 #[cfg(unix)]
@@ -25,8 +28,8 @@ mod sending;
 pub use answer::{Answer, Outcome};
 #[cfg(unix)]
 pub use front::{
-    Adapter, Connection, Connections, Encoder, Field, Front, LogLine, Org, Pending, Recorder, Said, Secured, Seen,
-    Served, Tracer, Unwritten, Writing,
+    Adapter, Cached, Connection, Connections, Encoder, Field, Front, HitHeaders, LogLine, Org, Pending, Reads,
+    Recorder, Said, Secured, Seen, Served, Tracer, Unwritten, Writing,
 };
 #[cfg(unix)]
 pub use run::Client;

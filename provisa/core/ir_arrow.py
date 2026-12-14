@@ -29,6 +29,7 @@ import re
 from collections.abc import Callable, Sequence
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from decimal import Decimal, localcontext
+from itertools import islice
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -36,6 +37,7 @@ import pyarrow as pa
 from dateutil.relativedelta import relativedelta
 
 from provisa.core.ir_types import (
+    calendar_text,
     infinite_date,
     infinite_timestamp,
     infinity_of,
@@ -95,8 +97,9 @@ def arrow_schema(columns: list[tuple[str, str]], *, decimal: DecimalOf | None = 
 
 def arrow_value(value: Any, ir_type: str, *, decimal: DecimalOf | None = None) -> Any:
     """A row value as its column's Arrow type accepts it: JSON as its text; ``numeric`` as a
-    Decimal for a decimal column, else as its text; ISO-8601 text in a date or timestamp column
-    as that date or (UTC) timestamp."""
+    Decimal for a decimal column, else as its text; a Decimal, or a number's text, in a float
+    column as the nearest float (a decimal with no declared size lands as a double, REQ-826);
+    ISO-8601 text in a date or timestamp column as that date or (UTC) timestamp."""
     if value is None:
         return None
     canonical = to_ir(ir_type)
@@ -104,6 +107,8 @@ def arrow_value(value: Any, ir_type: str, *, decimal: DecimalOf | None = None) -
         return json.dumps(value)
     if canonical == "numeric":
         return Decimal(str(value)) if decimal is not None else str(value)
+    if canonical in ("float", "double") and isinstance(value, (Decimal, str)):
+        return float(value)
     if canonical == "interval" and isinstance(value, (timedelta, relativedelta)):
         months, days, micros = interval_parts(value)
         return f"{months} months {days} days {micros} microseconds"
@@ -146,7 +151,22 @@ def column_values(column: pa.Array | pa.ChunkedArray) -> list[Any]:
     interval it is (ir_types.interval_value) rather than Arrow's own ``MonthDayNano``, an
     infinite date or timestamp the IR infinity it is (ir_types.infinite_date,
     infinite_timestamp), which ``to_pylist`` cannot hold, and a timestamp in a zone in that zone
-    as zoneinfo and PostgreSQL write it (``_zoned_values``)."""
+    as zoneinfo and PostgreSQL write it (``_zoned_values``). A date or timestamp Python's calendar
+    cannot hold (BC, past year 9999), at any depth, is PostgreSQL's text of it
+    (ir_types.CalendarText), as the PostgreSQL driver reads one (REQ-1908, REQ-2171)."""
+    try:
+        return _calendar_values(column)
+    except OverflowError:
+        # Arrow holds years Python's calendar does not. A column is read again only when it has
+        # one, so a column whose values all fit is never looked through for them.
+        if not _holds_dates(column.type):
+            raise
+        return _past_calendar(column)
+
+
+def _calendar_values(column: pa.Array | pa.ChunkedArray) -> list[Any]:
+    """:func:`column_values` of a column whose dates and timestamps Python's calendar holds;
+    OverflowError where it holds one it does not."""
     if pa.types.is_interval(column.type):
         return [
             None if v is None else interval_value(v.months, v.days, v.nanoseconds // 1000)
@@ -164,6 +184,109 @@ def column_values(column: pa.Array | pa.ChunkedArray) -> list[Any]:
             lambda sign: infinite_timestamp(sign, aware=False),
         )
     return column.to_pylist()
+
+
+def _is_list(t: pa.DataType) -> bool:
+    return pa.types.is_list(t) or pa.types.is_large_list(t) or pa.types.is_fixed_size_list(t)
+
+
+def _holds_dates(t: pa.DataType) -> bool:
+    """Whether ``t`` is a date or timestamp, or a list, struct or map with one at any depth."""
+    if _is_list(t):
+        return _holds_dates(t.value_type)
+    if pa.types.is_map(t):
+        return _holds_dates(t.key_type) or _holds_dates(t.item_type)
+    if pa.types.is_struct(t):
+        return any(_holds_dates(f.type) for f in t)
+    return pa.types.is_date(t) or pa.types.is_timestamp(t)
+
+
+def _past_calendar(column: pa.Array | pa.ChunkedArray) -> list[Any]:
+    """The values of a column holding a date or timestamp Python's calendar does not: that one as
+    PostgreSQL's text, each other as :func:`column_values` reads it, a nested column's parts each
+    by it."""
+    if isinstance(column, pa.ChunkedArray):
+        return [v for chunk in column.chunks for v in _past_calendar(chunk)]
+    t = column.type
+    if pa.types.is_map(t):
+        # A map is stored as a list of its entries, each a key and a value.
+        entry = pa.struct([t.key_field, t.item_field])
+        maps = _past_calendar(column.cast(pa.list_(entry)))
+        return [None if m is None else [tuple(e.values()) for e in m] for m in maps]
+    if _is_list(t):
+        import pyarrow.compute as pc
+
+        # flatten: the elements of the lists that are not NULL, one after another.
+        items = iter(column_values(column.flatten()))
+        lengths = pc.call_function("list_value_length", [column]).to_pylist()
+        return [None if n is None else list(islice(items, n)) for n in lengths]
+    if pa.types.is_struct(t):
+        names = [f.name for f in t]
+        fields = [column_values(f) for f in column.flatten()]
+        return [
+            dict(zip(names, row, strict=True)) if valid else None
+            for valid, *row in zip(column.is_valid().to_pylist(), *fields, strict=True)
+        ]
+    if pa.types.is_date(t):
+        per_day = 1 if pa.types.is_date32(t) else 86_400_000
+        stored = column.cast(pa.int32() if per_day == 1 else pa.int64()).to_pylist()
+        return [None if v is None else _date_of(v, per_day) for v in stored]
+    zone = None if t.tz is None else _zone(t.tz)
+    if t.unit == "ns":
+        column = _floor_to_micros(column)
+    micros = {"s": 1_000_000, "ms": 1_000, "us": 1, "ns": 1}[t.unit]
+    stored = column.cast(pa.int64()).to_pylist()
+    return [None if v is None else _timestamp_of(v, micros, zone) for v in stored]
+
+
+# The calendar repeats every 400 years, so a date of any year is read in the cycle from 2000.
+_CYCLE = date(2000, 1, 1)
+_CYCLE_DAYS = 146_097
+
+
+def _date_of(stored: int, per_day: int) -> date | str:
+    if per_day == 1 and abs(stored) == _DATE_INFINITY:
+        return infinite_date(1 if stored > 0 else -1)
+    days = stored // per_day - (_CYCLE - _EPOCH_DATE).days
+    cycles, within = divmod(days, _CYCLE_DAYS)
+    at = _CYCLE + timedelta(days=within)
+    year = at.year + 400 * cycles
+    if date.min.year <= year <= date.max.year:
+        return at.replace(year=year)
+    shown, era = _shown_year(year)
+    return calendar_text(f"{shown}-{at.month:02d}-{at.day:02d}{era}")
+
+
+def _timestamp_of(stored: int, micros: int, zone: tzinfo | None) -> datetime | str:
+    """The timestamp ``stored`` units of ``micros`` microseconds from the epoch, in ``zone``."""
+    if abs(stored) == _TIMESTAMP_INFINITY:
+        return infinite_timestamp(1 if stored > 0 else -1, aware=zone is not None)
+    days, within = divmod(stored * micros, 86_400_000_000)
+    cycles, day = divmod(days - (_CYCLE - _EPOCH_DATE).days, _CYCLE_DAYS)
+    at = datetime.combine(_CYCLE, time()) + timedelta(days=day, microseconds=within)
+    year = at.year + 400 * cycles
+    if date.min.year < year < date.max.year:
+        at = at.replace(year=year)
+        return at if zone is None else zone.fromutc(at.replace(tzinfo=zone))
+    # At the calendar's ends and past them a zone's rule no longer changes: it is read in a year
+    # of the same calendar Python holds, before any zone's first change or after its last.
+    stand_in = at.year - _CYCLE.year + (400 if year <= date.min.year else 2400)
+    at = at.replace(year=stand_in)
+    if zone is not None:
+        at = zone.fromutc(at.replace(tzinfo=zone))
+    year += at.year - stand_in
+    if date.min.year <= year <= date.max.year:
+        return at.replace(year=year)
+    shown, era = _shown_year(year)
+    offset = at.utcoffset()
+    said = "" if offset is None else _offset_text(offset)
+    clock = _clock_text(at.time())
+    return calendar_text(f"{shown}-{at.month:02d}-{at.day:02d} {clock}{said}{era}")
+
+
+def _shown_year(year: int) -> tuple[str, str]:
+    """An astronomical year (1 BC is 0) as PostgreSQL writes it: its digits and its era."""
+    return (f"{year:04d}", "") if year > 0 else (f"{1 - year:04d}", " BC")
 
 
 # Arrow writes a fixed offset as its zone like this; any other zone is an IANA name.
@@ -332,7 +455,7 @@ def _column(values: list[Any], declared: str | None) -> pa.Array:
         if held is not None:
             return held
     array = _inferred(values)
-    if array is not None and _same_values(column_values(array), values):
+    if array is not None and _read_same(array, values):
         return array
     if all(isinstance(v, datetime) and v.tzinfo is not None for v in present):
         array = _instants(values)
@@ -498,6 +621,9 @@ def _text(value: Any, kind: str) -> Any:
         return [None if v is None else _text(v, "") for v in value]
     if isinstance(value, Decimal):
         return _numeric_text(value)
+    sign = infinity_of(value)
+    if sign:
+        return "infinity" if sign > 0 else "-infinity"
     if isinstance(value, time) and value.tzinfo is not None:
         return _timetz_text(value)
     if isinstance(value, (time, datetime)) and value.tzinfo is None:
@@ -565,6 +691,31 @@ def _intervals(values: list[Any]) -> pa.Array | None:
         pa.month_day_nano_interval(),
     )
     return array if _same_values(column_values(array), values) else None
+
+
+def _read_same(column: pa.Array, values: list[Any]) -> bool:
+    try:
+        return _same_values(column_values(column), values)
+    except UnicodeDecodeError:  # Arrow took bytes beside text for text of their own
+        return False
+
+
+def reads_back(column: pa.Array, values: list[Any]) -> bool:
+    """Whether ``column``, :func:`row_batch`'s of ``values``, is read back by
+    :func:`column_values` as the values themselves, a tuple as a tuple. One that is not holds
+    PostgreSQL's text of them, or their Arrow in another type's."""
+    t = column.type
+    if pa.types.is_null(t) or pa.types.is_boolean(t) or pa.types.is_integer(t):
+        return True  # only ever Arrow's own reading of them, compared as it was built
+    if pa.types.is_nested(t) and any(_holds_tuple(v) for v in values):
+        return False
+    return _read_same(column, values)
+
+
+def _holds_tuple(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(_holds_tuple(v) for v in value.values())
+    return isinstance(value, tuple) or (isinstance(value, list) and any(map(_holds_tuple, value)))
 
 
 def _same_values(back: list[Any], values: list[Any]) -> bool:

@@ -624,9 +624,11 @@ Note: the Provisa AppImage can't run inside a Kubernetes pod. It needs FUSE and 
 7. Check the API:
 
    ```bash
-   kubectl port-forward svc/provisa 8000:8000 -n provisa
-   curl http://localhost:8000/health
+   kubectl port-forward svc/provisa-provisa 8000:8000 -n provisa
+   curl -k https://localhost:8000/health   # -k: the certificate is not issued for localhost
    ```
+
+   With `tls.enabled: false`, use `http://` and leave out `-k`.
 
 8. (Optional) Enable ingress for external access: set `ingress.enabled: true` and configure your ingress controller
 
@@ -674,7 +676,7 @@ The in-cluster Redis has a memory limit of 512 MiB and a `maxmemory` of 384 MiB.
 ### Scaling
 
 ```bash
-kubectl scale deployment/provisa --replicas=5 --namespace provisa
+kubectl scale deployment/provisa-provisa --replicas=5 --namespace provisa
 ```
 
 Federation engine workers scale on their own, and more workers mean more throughput and more queries at once.
@@ -683,9 +685,9 @@ Federation engine workers scale on their own, and more workers mean more through
 
 ```bash
 kubectl create configmap provisa-config \
-  --from-file=config.yaml=./config.yaml \
+  --from-file=provisa.yaml=./config.yaml \
   --namespace provisa --dry-run=client -o yaml | kubectl apply -f -
-kubectl rollout restart deployment/provisa --namespace provisa
+kubectl rollout restart deployment/provisa-provisa --namespace provisa
 ```
 
 ---
@@ -905,6 +907,8 @@ The Databricks connector inherits this from `requests`, so it needs no Databrick
 
 ## CLI Commands
 
+The macOS installer, the Linux AppImage and `install.sh` install a `provisa` command that manages the services. The Windows installer's command has `start`, `stop`, `restart`, `status` and `open`.
+
 ```bash
 provisa start              # Start all services
 provisa stop               # Stop all services
@@ -916,6 +920,8 @@ provisa export             # Print current config as YAML to stdout
 provisa export FILE        # Write current config as YAML to FILE
 provisa import FILE        # Replace running config with YAML from FILE
 ```
+
+A pip install has the [embedded command](cli.md) instead, which runs in the foreground with `provisa run`. To restart it, press Ctrl+C and run it again.
 
 ### Config promotion workflow (dev → test → prod)
 

@@ -18,7 +18,6 @@ the position, so children of different parents stay distinct.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import httpx
@@ -32,6 +31,7 @@ from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from tests.role_state import with_surfaces
 from tests.unit.test_jsonapi_no_pk_include import _batches
+from tests.helpers import stand_in_plan
 
 _HEADERS = {"accept": "application/vnd.api+json", "X-Provisa-Role": "org_admin"}
 
@@ -155,13 +155,13 @@ def _client(monkeypatch, item_pk: list[str]) -> httpx.AsyncClient:
         serve_cached,
         sdl_joins,
     ):
-        return SimpleNamespace(_is_count="COUNT(*)" in statement.text)
+        return stand_in_plan(sql=statement.text)
 
     async def _fake_execute(plan, state):
         result = MagicMock()
         result.redirect = None
         result.cache_entry = None
-        result.rows = [[2]] if plan._is_count else [[]]
+        result.rows = [[2]] if "COUNT(*)" in plan.sql else [[]]
         return result
 
     monkeypatch.setattr("provisa.pgwire._pipeline._govern_and_route_compiled", _fake_govern)

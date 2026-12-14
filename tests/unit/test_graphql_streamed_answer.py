@@ -18,7 +18,7 @@ a cursor that fails part way answers its data then the field's error, a cursor t
 its first row answers as a buffered answer does, and the memory held does not grow with the
 rows."""
 
-# Requirements: REQ-2399, REQ-2405, REQ-1905
+# Requirements: REQ-2399, REQ-2405, REQ-1905, REQ-1986
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ import sys
 import tracemalloc
 import uuid
 from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -41,14 +42,17 @@ from fastapi import HTTPException
 from graphql import parse, validate
 
 from provisa.api.data import endpoint as E
+from provisa.api.data import materialization as mat
 from provisa.api.json_response import Fragment
-from provisa.cache.parts import Keep
+from provisa.audit.provenance import data_age
+from provisa.cache.parts import Keep, PartsStore
 from provisa.cache.store import RedisCacheStore
 from provisa.compiler.directives import CacheHint
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_rewrite import make_semantic_sql
 from provisa.compiler.sql_types import ColumnRef, answer_columns
 from provisa.core import request_deadline
+from provisa.core.connection_loop import spawn_background
 from provisa.core.redis_factory import SharedRedis
 from provisa.core.statement_warnings import collecting
 from provisa.executor import json_encoders as je
@@ -57,6 +61,7 @@ from provisa.pgwire import _pipeline as P
 from provisa.transpiler.router import Route
 from tests import city_rows
 from tests.unit.json_encoder.rows import identified, joined
+from tests.helpers import stand_in_plan
 
 _REPO = Path(__file__).resolve().parents[2]
 
@@ -86,8 +91,14 @@ def _compiled(root: str, columns: list[ColumnRef], **kw: Any) -> Any:
 
 
 def _plan() -> Any:
-    return SimpleNamespace(
-        route=Route.ENGINE, sources=set(), source_id="pg", dialect="duckdb", route_reason="", sql=""
+    return stand_in_plan(
+        route=Route.ENGINE,
+        sources=set(),
+        source_id="pg",
+        dialect="duckdb",
+        route_reason="",
+        sql="",
+        cache_hit=None,
     )
 
 
@@ -109,6 +120,9 @@ class _Reads:
     def __init__(self, monkeypatch: Any, rows: dict[str, Any], keep: Keep | None = None) -> None:
         self.opened: list[str] = []
         self.audits: list[tuple[int, bool]] = []
+        # What each root read from a replica, and what each hit's audit row was given of it.
+        self.replicas: dict[str, dict[tuple[str, str, str], datetime]] = {}
+        self.ages: list[Any] = []
         plans: dict[int, str] = {}
 
         async def _govern(statement: Any, role_id: str, **kw: Any) -> Any:
@@ -119,11 +133,14 @@ class _Reads:
         async def _open(plan: Any, state: Any) -> Any:
             root = plans[id(plan)]
             self.opened.append(root)
+            plan.replicas_read = self.replicas.get(root, {})
             columns, types, batches = rows[root]()
             return P.PlanRows(columns, types, batches)
 
         async def _audit(plan: Any, status: int, state: Any = None, **kw: Any) -> None:
             self.audits.append((status, kw.get("cache_hit", False)))
+            if kw.get("cache_hit"):
+                self.ages.append(data_age(plan, kw["cache_entry"], kw["cache_statement"]))
 
         monkeypatch.setattr(P, "govern_graphql_stream", _govern)
         monkeypatch.setattr(P, "open_plan_rows", _open)
@@ -160,8 +177,8 @@ def _buffered(prepared: list, rows: dict[str, list[tuple]]) -> bytes:
         if c.is_aggregate:
             data[c.root_field] = Fragment(je.graphql_aggregate(batches, c.columns, c.agg_alias))
             continue
-        body = je.graphql_field(batches, c.columns, c.result_limit).body
-        data[c.root_field] = Fragment(je.single_row_body(body) if c.single_row else body)
+        answer = je.graphql_field(batches, c.columns, c.result_limit)
+        data[c.root_field] = Fragment(je.single_row_body(answer) if c.single_row else answer.body)
     return bytes(DocumentResponse({"data": data}).body)
 
 
@@ -324,7 +341,7 @@ async def test_the_compiled_read_streams_every_row_of_equal_parents_and_children
         for table in tree.find_all(exp.Table):
             table.set("db", None)
             table.set("catalog", None)
-        rows = con.execute(tree.sql(dialect="duckdb"), zones.params).fetchall()
+        rows = con.execute(city_rows.on_duckdb(tree), zones.params).fetchall()
     _Reads(monkeypatch, {"zones": lambda: (["a"], None, _batches(rows, size))})
     _response, body = await _answer(prepared, _store(), ctx)
     assert body == _buffered(prepared, {"zones": rows})
@@ -446,6 +463,7 @@ async def test_a_kept_answer_streams_back_as_the_identical_document(monkeypatch)
         monkeypatch, {k: (lambda v=v: (["a"], None, _batches(v, 2))) for k, v in rows.items()}, keep
     )
     store = _store()
+    reads.replicas["pets"] = {("crm", "public", "pets"): datetime(2026, 1, 2, tzinfo=UTC)}
     first, missed = await _answer(prepared, store)
     assert first.headers["X-Provisa-Cache"] == "MISS"
     assert len(_keys(store)) == 2  # kept: the answer's two parts
@@ -455,6 +473,11 @@ async def test_a_kept_answer_streams_back_as_the_identical_document(monkeypatch)
     assert hit.headers["X-Provisa-Cache"] == "HIT"
     assert reads.opened == opened  # no cursor was opened for the hit
     assert reads.audits[-2:] == [(200, True), (200, True)]
+    # REQ-1920: each root's row names the replicas that root was read from
+    orders, pets = reads.ages
+    assert list(orders) == ["cache_age_seconds"]
+    built = {"source": "crm", "schema": "public", "table": "pets"}
+    assert pets["replicas"] == [{**built, "built_at": "2026-01-02T00:00:00+00:00"}]
 
 
 async def test_the_memory_held_does_not_grow_with_the_rows(monkeypatch):
@@ -549,3 +572,126 @@ async def test_a_kept_answer_is_served_under_another_requests_aliases(monkeypatc
     assert hit.headers["X-Provisa-Cache"] == "HIT"
     assert reads.opened == ["a"]
     assert body == _buffered([_compiled("b", _FLAT)], rows)
+
+
+# --------------------------------------------------------------------------- scratch tables
+
+
+class _Scratch:
+    """Each root's plan holds one scratch table, named for the root (REQ-1986). ``dropped``: those
+    the endpoint dropped, with the deadline each drop ran under. A plan that is run has its own
+    dropped by its terminal, which is not the endpoint's to do again."""
+
+    def __init__(self, monkeypatch: Any, refused: str | None = None) -> None:
+        self.drops: list[tuple[str, Any]] = []
+        self.spawned: list[Any] = []
+        govern = P.govern_graphql_stream
+
+        async def _govern(statement: Any, role_id: str, **kw: Any) -> Any:
+            root = kw["compiled"].root_field
+            if root == refused:
+                raise PermissionError(f"{root} is not yours to read")
+            plan = await govern(statement, role_id, **kw)
+            plan.scratch = (("loc", root),)
+            return plan
+
+        async def _drop(scratch: Any, state: Any) -> None:
+            self.drops += [(table, request_deadline.current()) for _loc, table in scratch]
+
+        monkeypatch.setattr(P, "govern_graphql_stream", _govern)
+
+        def _spawn(coro: Any, *, name: str) -> Any:
+            self.spawned.append(spawn_background(coro, name=name))
+            return self.spawned[-1]
+
+        monkeypatch.setattr(mat, "drop_scratch", _drop)
+        monkeypatch.setattr(E, "spawn_background", _spawn)
+
+    def dropped(self) -> list[str]:
+        for drop in self.spawned:
+            drop.result(timeout=20)  # it runs on a background worker
+        return sorted(table for table, _deadline in self.drops)
+
+
+def _two_roots(monkeypatch: Any, keep: Keep | None = None) -> tuple[list, _Reads]:
+    rows = {"a": [(1, "x")], "b": [(2, "y")]}
+    reads = _Reads(
+        monkeypatch,
+        {k: (lambda v=v: (["id", "name"], None, _batches(v, 1))) for k, v in rows.items()},
+        keep,
+    )
+    return [_compiled("a", _FLAT), _compiled("b", _FLAT)], reads
+
+
+async def test_an_answer_from_the_cache_drops_what_was_landed_for_its_fields(monkeypatch):
+    keep = Keep(f"k-{uuid.uuid4().hex}", 60, frozenset())
+    prepared, reads = _two_roots(monkeypatch, keep)
+    scratch = _Scratch(monkeypatch)
+    store = _store()
+    await _answer(prepared, store)
+    assert reads.opened == ["a", "b"]
+    assert scratch.dropped() == []  # both were run: their terminal's to drop
+    hit, _body = await _answer(prepared, store)
+    assert hit.headers["X-Provisa-Cache"] == "HIT"
+    assert scratch.dropped() == ["a", "b"]
+
+
+async def test_a_later_field_refused_drops_what_was_landed_for_the_earlier(monkeypatch):
+    prepared, reads = _two_roots(monkeypatch)
+    scratch = _Scratch(monkeypatch, refused="b")
+    with pytest.raises(PermissionError):
+        await _answer(prepared, _store())
+    assert reads.opened == []
+    assert scratch.dropped() == ["a"]
+
+
+@pytest.mark.parametrize("single_row", [False, True], ids=["list", "value"])
+async def test_a_field_that_fails_drops_what_was_landed_for_the_later(monkeypatch, single_row):
+    async def _failing():
+        raise RuntimeError("relation does not exist")
+        yield  # pragma: no cover -- an async generator that fails at its first batch
+
+    reads = _Reads(monkeypatch, {"a": lambda: (["id", "name"], None, _failing())})
+    scratch = _Scratch(monkeypatch)
+    with pytest.raises(HTTPException):
+        await _answer(
+            [_compiled("a", _FLAT, single_row=single_row), _compiled("b", _FLAT)], _store()
+        )
+    assert reads.opened == ["a"]
+    assert scratch.dropped() == ["b"]
+
+
+async def test_a_request_past_its_deadline_still_drops_them(monkeypatch):
+    """No statement runs under a deadline that passed, so the drop is under none."""
+    prepared, _reads = _two_roots(monkeypatch)
+    scratch = _Scratch(monkeypatch, refused="b")
+    deadline = request_deadline.Deadline(30)
+    request_deadline.bind(deadline)
+    try:
+        deadline.expire(request_deadline.CLIENT_DISCONNECTED)
+        with pytest.raises(PermissionError):
+            await _answer(prepared, _store())
+    finally:
+        request_deadline.unbind()
+        deadline.stop()
+    assert scratch.dropped() == ["a"]
+    assert scratch.drops == [("a", None)]
+
+
+async def test_a_client_that_left_before_a_field_was_read_leaves_none_of_its_tables(monkeypatch):
+    """The store has no room, so the later root is read as the body is sent (REQ-2399)."""
+
+    async def _full(self: PartsStore, key: str, batch: list[bytes]) -> bool:
+        return False
+
+    monkeypatch.setattr(PartsStore, "_push", _full)
+    prepared, reads = _two_roots(monkeypatch)
+    scratch = _Scratch(monkeypatch)
+    with collecting():
+        response = await E._streamed_answer(prepared, None, _state(_store()), "r", _FIELD_ARGS)
+        assert scratch.dropped() == []  # the body may still read it
+        body = response.body_iterator
+        await anext(body)
+        await body.aclose()  # type: ignore[attr-defined]
+    assert reads.opened == ["a"]
+    assert scratch.dropped() == ["b"]

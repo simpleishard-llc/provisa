@@ -58,6 +58,8 @@ let memberships: { org_id: string; org_name: string }[];
 let redeemAnswer: () => Response;
 let redeemed: string[];
 let unclaimed: boolean;
+let provider: string;
+let inviteInfo: () => Response;
 
 /** The deployment, as a browser on the control plane's address is answered by it. */
 async function server(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -73,10 +75,9 @@ async function server(input: RequestInfo | URL, init?: RequestInit): Promise<Res
       named_demo: null,
       demo_tour: [],
     });
-  if (path === "/auth/provider-type") return json({ provider: "firebase" });
+  if (path === "/auth/provider-type") return json({ provider });
   if (path === "/auth/bootstrap-status") return json({ unclaimed });
-  if (path.startsWith("/public/invite-info/"))
-    return json({ token: TOKEN, ...SANDBOX, role_id: "sandbox_user", valid: true, demo: null });
+  if (path.startsWith("/public/invite-info/")) return inviteInfo();
   if (path === "/auth/me") {
     if (!localStorage.getItem("provisa_token")) return json({ detail: "no session" }, 401);
     return json({
@@ -127,6 +128,9 @@ beforeEach(() => {
   redeemAnswer = seated;
   redeemed = [];
   unclaimed = false;
+  provider = "firebase";
+  inviteInfo = () =>
+    json({ token: TOKEN, ...SANDBOX, role_id: "sandbox_user", valid: true, demo: null });
   declareBaseDomain("provisa.dev");
   vi.stubGlobal("fetch", vi.fn(server));
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -230,6 +234,71 @@ describe("an invitation followed to the control plane", () => {
     arrive(ARRIVAL, { signedIn: true });
     expect(await screen.findByTestId("first-login-notice", {}, SLOW)).toBeInTheDocument();
     expect(redeemed).toEqual([]);
+  }, 60000);
+});
+
+// Reported on cloud.provisa.dev 2026-12-13: the sign-in page said nothing of an invitation the
+// server does not know.
+describe("an invitation the server refuses, followed signed out", () => {
+  const dead = (status: number, code: string, detail: string) => () =>
+    json({ detail, code }, status);
+  const REGISTER = `https://cloud.provisa.dev/register?invite=${TOKEN}`;
+
+  it.each([
+    [404, "auth.invite_not_found", "Invite not found"],
+    [410, "auth.invite_already_used", "Invite already used"],
+    [410, "auth.invite_expired", "Invite expired"],
+  ])(
+    "%i %s: is said above the sign-in buttons, with whom to ask",
+    async (status, code, said) => {
+      inviteInfo = dead(status, code, said);
+      arrive(REGISTER, { signedIn: false });
+      const notice = await screen.findByTestId("invite-error", {}, SLOW);
+      expect(notice).toHaveTextContent(said);
+      expect(notice).toHaveTextContent("Ask the person who invited you for a new invitation");
+      const button = screen.getByTestId("firebase-signin-button");
+      expect(
+        notice.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    },
+    60000,
+  );
+
+  it("sign-in still works, at the first try and without the invitation", async () => {
+    inviteInfo = dead(404, "auth.invite_not_found", "Invite not found");
+    redeemAnswer = refused;
+    arrive(ARRIVAL, { signedIn: false });
+    await screen.findByTestId("invite-error", {}, SLOW);
+    expect(localStorage.getItem("provisa_pending_invite")).toBeNull();
+    fireEvent.click(screen.getByTestId("firebase-signin-button"));
+    await waitFor(() => expect(left.to).toHaveBeenCalledWith(HOME));
+    expect(redeemed).toEqual([]);
+  }, 60000);
+
+  it.each([
+    ["basic", "login-button"],
+    ["saml", "saml-signin-button"],
+  ])(
+    "is said on the %s sign-in too",
+    async (kind, signIn) => {
+      provider = kind;
+      inviteInfo = dead(410, "auth.invite_expired", "Invite expired");
+      arrive(REGISTER, { signedIn: false });
+      expect(await screen.findByTestId("invite-error", {}, SLOW)).toHaveTextContent(
+        "Invite expired",
+      );
+      expect(screen.getByTestId(signIn)).toBeInTheDocument();
+    },
+    60000,
+  );
+
+  it("not answered: says the lookup failed, and keeps the invitation", async () => {
+    inviteInfo = () => json({}, 500);
+    arrive(REGISTER, { signedIn: false });
+    const notice = await screen.findByTestId("invite-error", {}, SLOW);
+    expect(notice).toHaveTextContent("500");
+    expect(notice).not.toHaveTextContent("Ask the person who invited you");
+    expect(localStorage.getItem("provisa_pending_invite")).toBe(TOKEN);
   }, 60000);
 });
 

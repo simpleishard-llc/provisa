@@ -599,6 +599,14 @@ class RestRead(NamedTuple):
     is_aggregate: bool
 
 
+#: What a row read answers that is not JSON, by its Accept type.
+_FILE_TYPES = (
+    "text/csv",
+    "application/vnd.apache.parquet",
+    "application/vnd.apache.arrow.stream",
+)
+
+
 def rest_read_graphql(  # REQ-222, REQ-2222
     surface: Any,
     domain_id: str,
@@ -889,6 +897,11 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
         )
         table, gql_query, variables = read.table, read.gql_query, read.variables
         is_group_by, is_aggregate = read.is_group_by, read.is_aggregate
+        accept = request.headers.get("accept", "application/json").lower()
+        if not (is_group_by or is_aggregate) and any(kind in accept for kind in _FILE_TYPES):
+            # REQ-2171: a file that is not JSON holds a relationship's JSON as text, with a
+            # decimal's exact digits under either value of the setting.
+            ctx = ctx.with_exact_decimals()
 
         # REQ-1877: one compiled plan is kept per request shape; values are bound into it.
         try:
@@ -974,11 +987,10 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
 
         from provisa.core.statement_warnings import warn
         from provisa.executor.json_encoders import rest as rest_json
-        from provisa.executor.json_encoders import rest_csv, result_batches
+        from provisa.executor.json_encoders import rest_csv, result_batches, written_by
         from provisa.executor.serialize import to_one_truncated
 
         batches = result_batches(result)
-        accept = request.headers.get("accept", "application/json").lower()
 
         # REQ-1359: aggregate/group-by results aren't resource rows — the same nesting the
         # GraphQL pipeline gives _aggregate/_group_by fields, in REST's flat {"data": ...} shape.
@@ -986,7 +998,10 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
         # own row.
         if is_group_by or is_aggregate:
             body, truncated = rest_json(
-                batches, compiled.columns, compiled.agg_alias if is_aggregate else None
+                batches,
+                compiled.columns,
+                compiled.agg_alias if is_aggregate else None,
+                written_by(plan, result),
             )
         elif "text/csv" in accept:
             body, truncated = rest_csv(batches, compiled.columns)
@@ -1007,7 +1022,9 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
             # timestamp a timestamp), each column named by its field.
             return _arrow_file(batches, compiled.columns, accept, table_name, cache_headers)
         else:
-            body, truncated = rest_json(batches, compiled.columns)
+            body, truncated = rest_json(
+                batches, compiled.columns, written_by=written_by(plan, result)
+            )
         # A to-one relationship that matched several rows for one row: the response says so in
         # its X-Provisa-Warnings header (REQ-1350).
         for path in truncated:

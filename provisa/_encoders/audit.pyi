@@ -27,7 +27,9 @@ class Limits:
 @final
 class Event:
     """What a request adds to a record made before its outcome was known. ``region`` None: the
-    record's own."""
+    record's own. ``cache_age``: how old the rows are, in seconds, when the response cache
+    answered it. ``cache_replicas``: with it, the replicas that answer was built from, as the JSON
+    its entry keeps."""
 
     def __new__(
         cls,
@@ -39,6 +41,8 @@ class Event:
         trace_id: str | None,
         row_count: int | None,
         region: str | None = None,
+        cache_age: int | None = None,
+        cache_replicas: str | None = None,
     ) -> Event: ...
 
 @final
@@ -51,9 +55,13 @@ class Queue:
         """Called by the draining thread before it drains. False when it was closed first."""
     @property
     def is_open(self) -> bool: ...
-    def try_enqueue(self, record: object, event: Event | None = None) -> bool:
-        """Accepts ``record`` now; False when the queue is full. RuntimeError when not open."""
-    def enqueue(self, record: object, event: Event | None, wait_s: float | None) -> None:
+    def try_enqueue(self, record: object, event: Event | None = None, *, wake: bool = True) -> bool:
+        """Accepts ``record`` now; False when the queue is full. RuntimeError when not open.
+        ``wake`` False: the draining thread is not woken for it, and takes it when it next looks,
+        or once a whole batch is queued."""
+    def enqueue(
+        self, record: object, event: Event | None, wait_s: float | None, *, wake: bool = True
+    ) -> None:
         """Accepts ``record``, waiting up to ``wait_s`` for room (None: the limits' wait for a
         caller with no deadline), then raises AuditQueueFull. RuntimeError when not open, or
         closed while it waits."""

@@ -24,12 +24,14 @@ pub struct Sending<'a> {
     pub text: Vec<u8>,
     /// Whether the head and a part of the document have been sent.
     pub begun: bool,
+    /// How old the response cache's answer is, in seconds, when it gave this one.
+    pub cache_age: Option<u64>,
     sent: u64,
 }
 
 impl<'a> Sending<'a> {
     pub fn new(front: &'a Front, origin: Option<&'a str>, close: bool) -> Self {
-        Self { front, origin, close, text: Vec::new(), begun: false, sent: 0 }
+        Self { front, origin, close, text: Vec::new(), begun: false, cache_age: None, sent: 0 }
     }
 
     /// The document's bytes the client has been sent.
@@ -87,15 +89,20 @@ impl<'a> Sending<'a> {
             out.extend_from_slice(&date());
             out.extend_from_slice(b"\r\n");
         }
-        match self.origin {
-            None => out.extend_from_slice(&front.headers),
-            Some(origin) => {
-                let (before, after) = &front.origin_headers;
-                out.extend_from_slice(before);
-                out.extend_from_slice(origin.as_bytes());
-                out.extend_from_slice(after);
+        let age = self.cache_age.map(|age| age.to_string());
+        let headers: &[&[u8]] = match (self.origin, &age) {
+            (None, None) => &[&front.headers],
+            (Some(origin), None) => &[&front.origin_headers.0, origin.as_bytes(), &front.origin_headers.1],
+            (None, Some(age)) => {
+                let [before, after] = &front.hit_headers.own;
+                &[before, age.as_bytes(), after]
             }
-        }
+            (Some(origin), Some(age)) => {
+                let [before, between, after] = &front.hit_headers.to_origin;
+                &[before, age.as_bytes(), between, origin.as_bytes(), after]
+            }
+        };
+        out.extend_from_slice(&headers.concat());
         if self.close {
             out.extend_from_slice(b"connection: close\r\n");
         }

@@ -18,9 +18,11 @@ sql_selection.
 from __future__ import annotations
 
 import fnmatch as _fnmatch
+import glob as _glob
 import json as _json
+import operator as _operator
 import re as _re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -31,8 +33,10 @@ from graphql import (
     EnumValueNode,
     FieldNode,
     FloatValueNode,
+    GraphQLList,
     IntValueNode,
     ListValueNode,
+    NullValueNode,
     ObjectValueNode,
     StringValueNode,
     VariableNode,
@@ -43,7 +47,7 @@ from provisa.compiler.naming import (
     compiled_operator,
     compiled_order_direction,
 )
-from provisa.compiler.params import ParamCollector, ValueRead
+from provisa.compiler.params import ParamCollector, ValueRead, same_use, used_value
 from provisa.compiler.sql_literals import literal_expr
 from provisa.compiler.sql_nodes import (
     _VIRTUAL_COLS,
@@ -73,12 +77,12 @@ META_QUERY_NAME = "table_query_name"
 SERVED_WITH_EVERY_TABLE = _VIRTUAL_COLS | {META_QUERY_NAME}
 
 
-def _parameter_of(argument: str, names: Mapping[str, str]) -> str:  # REQ-1986
-    """The parameter (its column without ``_nf_``) a native argument fills. The schema names the
+def _parameter_column_of(argument: str, names: Mapping[str, str]) -> str:  # REQ-1986
+    """The parameter column a native argument fills. The schema names the
     argument by the parameter's alias where it has one, else its own name, and ``_<name>`` when
     ``<name>`` is also one of the field's own (schema_gen ``_build_native_filter_args``): each is
     a name the parameter is bound under (``names``, core.parameters.parameter_names)."""
-    from provisa.core.parameters import NF_PREFIX, parameter_column, parameter_name
+    from provisa.core.parameters import NF_PREFIX, parameter_column
 
     column = parameter_column(names, argument)
     if column is None and argument.startswith("_"):
@@ -86,14 +90,28 @@ def _parameter_of(argument: str, names: Mapping[str, str]) -> str:  # REQ-1986
         column = parameter_column(names, f"{NF_PREFIX}{argument[1:]}")
     if column is None:
         raise ValueError(f"argument {argument!r} is not a parameter of the table")
-    return parameter_name({"column_name": column})
+    return column
 
 
-def native_args(args: dict, standard: frozenset[str], names: Mapping[str, str]) -> dict:  # REQ-1986
+def native_args(  # REQ-1986
+    args: dict, standard: frozenset[str], names: Mapping[str, str], types: Mapping[str, str]
+) -> dict:
     """A root field's native arguments (a table's parameters, every argument but ``standard``),
     by parameter name. ``names``: every name the table's parameters are bound under
-    (``CompilationContext.parameter_names``)."""
-    return {_parameter_of(k, names): v for k, v in args.items() if k not in standard}
+    (``CompilationContext.parameter_names``); ``types``: each parameter column's type
+    (``CompilationContext.native_filter_columns``). An array parameter (a query vector) given one
+    element is the list of it, as its argument is declared a list (REQ-2398)."""
+    from provisa.compiler.type_map import array_graphql_type
+    from provisa.core.parameters import parameter_name
+
+    given: dict = {}
+    for argument, value in args.items():
+        if argument in standard:
+            continue
+        column = _parameter_column_of(argument, names)
+        listed = isinstance(array_graphql_type(types[column]), GraphQLList)
+        given[parameter_name({"column_name": column})] = _as_list(value, 1 if listed else 0)
+    return given
 
 
 def native_arg_conditions(  # REQ-1986, REQ-913
@@ -120,26 +138,31 @@ def native_arg_conditions(  # REQ-1986, REQ-913
 def _extract_value(
     node: object,  # object-ok: truly-any GraphQL AST value node
     variables: dict | None,
+    used: Callable[[str | None, Any], Any] = used_value,
 ) -> object:  # object-ok: truly-any payload — GraphQL AST value nodes and Python primitives unified
-    """Extract a Python value from a GraphQL AST value node."""
+    """Extract a Python value from a GraphQL AST value node, for one use of it: what the compiler
+    then does with it is recorded where a caller asks (``params.recorded_uses``). A caller that
+    uses none of its values passes ``params.value_as_given``."""
     if isinstance(node, StringValueNode):
-        return node.value
+        return used(None, node.value)
     if isinstance(node, IntValueNode):
-        return int(node.value)
+        return used(None, int(node.value))
     if isinstance(node, FloatValueNode):
-        return float(node.value)
+        return used(None, float(node.value))
     if isinstance(node, BooleanValueNode):
         return node.value
     if isinstance(node, EnumValueNode):
         return node.value
+    if isinstance(node, NullValueNode):
+        return None
     if isinstance(node, ListValueNode):
-        return [_extract_value(v, variables) for v in node.values]
+        return [_extract_value(v, variables, used) for v in node.values]
     if isinstance(node, ObjectValueNode):
-        return {f.name.value: _extract_value(f.value, variables) for f in node.fields}
+        return {f.name.value: _extract_value(f.value, variables, used) for f in node.fields}
     if isinstance(node, VariableNode):
         var_name = node.name.value
         if variables and var_name in variables:
-            return variables[var_name]
+            return used(var_name, variables[var_name])
         raise ValueError(f"Variable ${var_name} not provided")
     raise ValueError(f"Unsupported value node type: {type(node).__name__}")
 
@@ -230,7 +253,7 @@ def exact_decimal_value(
     if not isinstance(val, str) or data_type is None or numeric_size(data_type) is None:
         return val
     try:
-        return decimal_digits(val)
+        return same_use(val, decimal_digits(val))
     except ValueError as refused:
         raise ValueError(f"{refused} for a {data_type} column") from None
 
@@ -299,43 +322,133 @@ def _comparison_value(
     return _timestamp_literal_or_param(val, collector)
 
 
+def _refuse_null(
+    name: str,
+    val: object,  # object-ok: a where value as the request gave it
+) -> None:
+    """Refuse a null given to operator ``name`` where it can be neither compared nor a JSON value:
+    read as a list, a flag, a pattern's text or a key, it would keep rows nobody asked for."""
+    if val is None and compiled_operator(name) in _TAKES_NO_NULL:
+        raise ValueError(f"operator {name!r} takes no null")
+
+
+def _like_glob(name: str, pattern: str) -> str:
+    """The LIKE pattern given to operator ``name`` as the fnmatch glob that matches the same
+    values: ``%`` any run, ``_`` any one character, a backslash the character after it itself,
+    every other character itself."""
+    glob: list[str] = []
+    chars = iter(pattern)
+    for char in chars:
+        if char == "%":
+            glob.append("*")
+        elif char == "_":
+            glob.append("?")
+        elif char == "\\":
+            escaped = next(chars, None)
+            if escaped is None:  # PostgreSQL's 22025
+                raise ValueError(f"operator {name!r}: the pattern {pattern!r} ends in its escape")
+            glob.append(_glob.escape(escaped))
+        else:
+            glob.append(_glob.escape(char))
+    return "".join(glob)
+
+
+def _as_list(
+    given: Any,  # noqa: ANN401 -- a where value as the request gave it
+    depth: int = 1,
+) -> Any:  # noqa: ANN401 -- the value, or the list it stands for
+    """``given`` as GraphQL's input coercion reads it for a list nested to ``depth``: a single
+    value is the list of it, at each depth; a null is null. ``depth`` 0 is no list's."""
+    if depth == 0 or given is None:
+        return given
+    items = given if isinstance(given, list) else [given]
+    return [_as_list(item, depth - 1) for item in items]
+
+
+#: The operators whose value is a list whatever their column's type.
+_TAKES_A_LIST = frozenset({"in", "nin", "has_keys_any", "has_keys_all"})
+#: The operators whose value is an array column's own: a list nested to its depth (REQ-2398).
+_TAKES_AN_ARRAY = frozenset({"eq", "neq", "contains", "contained_in"})
+
+
+def _list_depth(op: str, array_type: str | None) -> int:
+    """How deep a list operator ``op`` takes of a column (``array_type``: a typed array column's
+    IR array type, ``integer[][]``), as the schema declares it (type_map); 0 for no list."""
+    if op in _TAKES_A_LIST:
+        return 1
+    if array_type is not None and op in _TAKES_AN_ARRAY:
+        return array_type.count("[]")
+    return 0
+
+
+def _listed(
+    vv: str,
+    given: Any,  # noqa: ANN401 -- a where value as the request gave it
+) -> bool | None:
+    """``vv IN given``: unknown where it is none of its values and one is null."""
+    values = _as_list(given)
+    if vv in [str(v) for v in values if v is not None]:
+        return True
+    return None if None in values else False
+
+
+def _virtual_col_holds(
+    vv: str,
+    name: str,
+    val: Any,  # noqa: ANN401 -- a where value as the request gave it
+) -> bool | None:
+    """Whether a column holding ``vv`` satisfies operator ``name`` of ``val``; None for SQL's
+    unknown, what a comparison with null is."""
+    op = compiled_operator(name)  # REQ-194: Hasura's _eq is eq
+    _refuse_null(name, val)
+    if op not in _VIRTUAL_COL_OPERATORS:
+        # REQ-2398: an operator with no exact answer here (a POSIX or SIMILAR TO pattern, read
+        # by PostgreSQL's own engine) is refused by name: dropping it would read wider.
+        raise ValueError(f"operator {name!r} is not offered on a virtual column")
+    if op == "is_null":
+        return not val  # a table always has its name and its domain
+    if op in ("in", "nin"):  # REQ-2398
+        listed = _listed(vv, val)
+        return listed if op == "in" or listed is None else not listed
+    if val is None:
+        return None
+    if op in _VALUE_TESTS:
+        return _VALUE_TESTS[op](vv, str(val))
+    glob = _like_glob(name, str(val))
+    if op in ("ilike", "nilike"):  # REQ-2136, REQ-2398: LIKE with case ignored
+        return _fnmatch.fnmatchcase(vv.lower(), glob.lower()) is (op == "ilike")
+    return _fnmatch.fnmatchcase(vv, glob) is (op == "like")
+
+
 def _compile_virtual_col_filter(
     vv: str,
     filter_obj: dict,
 ) -> list[exp.Expr]:
-    """Compile filter predicates for a virtual column against its compile-time value."""
-    held: list[bool] = []
-    for name, val in filter_obj.items():
-        op = compiled_operator(name)  # REQ-194: Hasura's _eq is eq
-        if op == "eq":
-            held.append(vv == str(val))
-        elif op == "neq":
-            held.append(vv != str(val))
-        elif op == "gt":
-            held.append(vv > str(val))
-        elif op == "gte":
-            held.append(vv >= str(val))
-        elif op == "lt":
-            held.append(vv < str(val))
-        elif op == "lte":
-            held.append(vv <= str(val))
-        elif op == "in":
-            held.append(vv in [str(v) for v in val])
-        elif op == "nin":  # REQ-2398
-            held.append(vv not in [str(v) for v in val])
-        elif op in ("like", "nlike"):
-            pattern = str(val).replace("%", "*").replace("_", "?")
-            held.append(_fnmatch.fnmatch(vv, pattern) is (op == "like"))
-        elif op in ("ilike", "nilike"):  # REQ-2136, REQ-2398
-            pattern = str(val).lower().replace("%", "*").replace("_", "?")
-            held.append(_fnmatch.fnmatchcase(vv.lower(), pattern) is (op == "ilike"))
-        elif op == "is_null":
-            held.append(False)
-        else:
-            # REQ-2398: an operator with no exact answer here (a POSIX or SIMILAR TO pattern, read
-            # by PostgreSQL's own engine) is refused by name: dropping it would read wider.
-            raise ValueError(f"operator {name!r} is not offered on a virtual column")
-    return [exp.Boolean(this=h) for h in held]
+    """Compile filter predicates for a virtual column against its compile-time value: each what
+    the same operator answers of a column that holds ``vv`` (:func:`_virtual_col_holds`)."""
+    held = [_virtual_col_holds(vv, name, val) for name, val in filter_obj.items()]
+    # Unknown is written as a comparison with null, which every engine reads: it keeps no row,
+    # and neither does its NOT.
+    return [
+        exp.EQ(this=literal_expr(vv), expression=exp.Null()) if h is None else exp.Boolean(this=h)
+        for h in held
+    ]
+
+
+#: Each comparison operator's answer of two texts.
+_VALUE_TESTS: dict[str, Callable[[str, str], bool]] = {
+    "eq": _operator.eq,
+    "neq": _operator.ne,
+    "gt": _operator.gt,
+    "gte": _operator.ge,
+    "lt": _operator.lt,
+    "lte": _operator.le,
+}
+
+#: The operators a virtual column answers; any other is refused by name.
+_VIRTUAL_COL_OPERATORS = frozenset(
+    {*_VALUE_TESTS, "in", "nin", "like", "nlike", "ilike", "nilike", "is_null"}
+)
 
 
 #: Each comparison operator's node.
@@ -379,6 +492,9 @@ _KEY_TESTS: dict[str, type[exp.Binary]] = {
     "has_keys_any": exp.JSONBContainsAnyTopKeys,
     "has_keys_all": exp.JSONBContainsAllTopKeys,
 }
+
+#: The operators whose value is no comparison's and no JSON value (``_refuse_null``).
+_TAKES_NO_NULL = frozenset({"in", "nin", "is_null", *_PATTERN_MATCHES, *_KEY_TESTS})
 
 
 def _require_jsonb(column: exp.Expr, op: str, data_type: str | None) -> None:
@@ -524,6 +640,8 @@ def _compile_column_filter(
     parts: list[exp.Expr] = []
     for name, val in filter_obj.items():
         op = compiled_operator(name)  # REQ-194: Hasura's _eq is eq
+        _refuse_null(name, val)
+        val = _as_list(val, _list_depth(op, array_type))
         if op in ("eq", "neq") and array_type is not None:  # REQ-2398: an array's = and <>
             parts.append(_array_equality(column, op, val, collector, array_type))
         elif op in ("eq", "neq") and is_json_type(data_type):
@@ -537,6 +655,10 @@ def _compile_column_filter(
         elif op in _COMPARISONS:
             rhs = _comparison_value(val, collector, cast_type, read)
             parts.append(_COMPARISONS[op](this=column.copy(), expression=rhs))
+        elif op in ("in", "nin") and not val:
+            # REQ-2398: of no value, IN keeps no row and NOT IN every row, a null column's too
+            # (Hasura's c = ANY('{}')); IN () is no engine's SQL.
+            parts.append(exp.Boolean(this=op == "nin"))
         elif op == "in":
             values = [
                 v
@@ -547,10 +669,7 @@ def _compile_column_filter(
                 for v in val
             ]
             parts.append(exp.In(this=column.copy(), expressions=values))
-        elif op == "nin":  # REQ-2398: NOT IN; of no value, every row (Hasura's NOT (c = ANY('{}')))
-            if not val:
-                parts.append(exp.Boolean(this=True))
-                continue
+        elif op == "nin":  # REQ-2398
             (in_list,) = _compile_column_filter(column, {"in": val}, collector, data_type)
             parts.append(exp.Not(this=exp.Paren(this=in_list)))
         elif op in ("like", "nlike"):
@@ -767,7 +886,7 @@ def _enum_label(
         if value in labels:
             return labels[value]
         if value in labels.values():
-            return value
+            return str(value)  # read here, though bound: another value may be none of the labels
     raise ValueError(f"{value!r} is no value of the enum of column {column!r}")
 
 
@@ -849,6 +968,8 @@ def _where_parts(
     for key, value in where_obj.items():
         if combines_by_name:
             key = compiled_logical(key)  # REQ-2398: PostGraphile's and is _and
+        if key in ("_and", "_or"):
+            value = _as_list(value)
         if key == "_and":
             conjuncts = [part for sub in value for part in nested(sub)]
             # None to hold: every row (REQ-2136, a where built from a view's state can be empty).
@@ -977,12 +1098,15 @@ def _order_items(  # REQ-913
     table_id: int | None = None,
     exposed_to_physical: dict | None = None,
     reverse: bool = False,
+    related: Callable[[str, dict], list[exp.Ordered]] | None = None,
 ) -> list[exp.Ordered]:
     """Compile an order_by input list to its ORDER BY terms.
 
     Hasura v2 format: each item is {column_name: direction} where direction
     is one of: asc, desc, asc_nulls_first, asc_nulls_last, desc_nulls_first,
     desc_nulls_last. ``reverse`` takes each direction's reverse (REQ-218: a backward page).
+    ``related`` gives the terms of an entry ordering by a related object's fields, ``{relationship:
+    {column: direction}}`` (REQ-202); a list read with no such joins refuses the entry.
     """
     items: list[exp.Ordered] = []
     _e2p = exposed_to_physical or {}
@@ -1000,16 +1124,22 @@ def _order_items(  # REQ-913
     for item in order_by_list:
         for col_name, direction in item.items():
             if isinstance(direction, dict):
-                # Nested relationship order-by: { rel_field: { col: dir } }
-                # Flatten one level — qualify with the relationship field name as alias.
-                for nested_col, nested_dir in direction.items():
-                    items.append(ordered(col(nested_col, col_name), nested_dir))
+                if related is None:
+                    raise ValueError(f"order_by cannot order these rows by {col_name!r}'s fields")
+                items += related(col_name, direction)
                 continue
             phys_col = (
                 _e2p.get((table_id, col_name), col_name) if table_id is not None else col_name
             )
             items.append(ordered(col(phys_col, alias), direction))
     return items
+
+
+def order_names_relationship(order_by: object) -> bool:  # object-ok: an order_by argument's value
+    """Whether ``order_by`` orders by a related object's fields (REQ-202), which reads the
+    field's rows under an alias."""
+    items = order_by if isinstance(order_by, list) else [order_by]
+    return any(isinstance(i, dict) and any(isinstance(v, dict) for v in i.values()) for i in items)
 
 
 def where_names_relationship(  # REQ-2136
@@ -1048,42 +1178,10 @@ def _has_joins(field_node: FieldNode, ctx: CompilationContext, type_name: str) -
 
 # Args a LATERAL join applies when a relationship field is joined row by row.
 _LATERAL_FORCE_ARGS = frozenset({"where", "order_by", "offset", "distinct_on"})
-# REQ-2174 (A CONNECTED ONTOLOGY GRAPH IS ONE QUERY): the args a grouped read (grouped_read) cannot
-# apply, so a field taking one is joined row by row. A grouped read applies a limit and a where
-# itself: a where no longer joins the field and its ancestors as rows, whose sibling lists
-# multiplied one another's rows (a depth-4 ontology neighbourhood never answered).
-_GROUPED_READ_REFUSED_ARGS = frozenset({"order_by", "offset", "distinct_on"})
 
 
 def _has_lateral_force_args(field_node: FieldNode) -> bool:
     return any(arg.name.value in _LATERAL_FORCE_ARGS for arg in field_node.arguments)
-
-
-def _grouped_read_refuses(field_node: FieldNode) -> bool:
-    """Whether ``field_node`` takes an argument only a LATERAL join applies."""
-    return any(arg.name.value in _GROUPED_READ_REFUSED_ARGS for arg in field_node.arguments)
-
-
-def _below_takes_lateral_args(
-    field_node: FieldNode, ctx: CompilationContext, type_name: str
-) -> bool:
-    """Whether a relationship field anywhere below ``field_node`` (whose rows are of
-    ``type_name``) takes an argument only a LATERAL join applies: the grouped reads (grouped_read)
-    apply a nested field's limit and where alone, so its ancestors are joined as the first level
-    is (#285)."""
-    if not field_node.selection_set:
-        return False
-    for sel in field_node.selection_set.selections:
-        if not isinstance(sel, FieldNode):
-            continue
-        join_meta = ctx.joins.get((type_name, sel.name.value))
-        if join_meta is None:
-            continue
-        if _grouped_read_refuses(sel) or _below_takes_lateral_args(
-            sel, ctx, join_meta.target.type_name
-        ):
-            return True
-    return False
 
 
 def _joins_row_level_to_one(
@@ -1108,15 +1206,6 @@ def _joins_row_level_to_one(
     return False
 
 
-def _explicit_limit(field_node: FieldNode, variables: dict | None) -> int | None:
-    for arg in field_node.arguments:
-        if arg.name.value == "limit":
-            val = _extract_value(arg.value, variables)
-            if isinstance(val, int) and not isinstance(val, bool) and val > 0:
-                return val
-    return None
-
-
 @dataclass(frozen=True)
 class NonNegativeInt:
     """How a nested field's ``name`` argument (its limit, its offset) is read (``ValueRead``)."""
@@ -1128,7 +1217,15 @@ class NonNegativeInt:
             raise ValueError(f"{self.name} must be an integer")
         if value < 0:
             raise ValueError(f"{self.name} must be non-negative")
-        return value
+        return int(value)
+
+
+def field_arg(field_node: FieldNode, name: str, variables: dict | None) -> Any:  # noqa: ANN401 -- any value
+    """The value of ``field_node``'s argument ``name``."""
+    for arg in field_node.arguments or ():
+        if arg.name.value == name:
+            return _extract_value(arg.value, variables)
+    return None
 
 
 def _field_args(field_node: FieldNode, variables: dict | None) -> dict:

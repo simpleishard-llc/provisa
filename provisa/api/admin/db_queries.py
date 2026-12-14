@@ -44,6 +44,10 @@ def _outside_sql_catalog() -> str:
     return f"NOT (domain_id = '{META_DOMAIN_ID}' AND table_name IN ({names}))"
 
 
+#: REQ-204, REQ-247: the approval flag of a registered table's source.
+HOOKED_SOURCE = (
+    "(SELECT hs.approval_hook FROM sources hs WHERE hs.id = registered_tables.source_id)"
+)
 #: REQ-1921: a row of ``registered_tables`` that is withdrawn: itself, or through its source.
 WITHDRAWN_SOURCE = "source_id IN (SELECT ws.id FROM sources ws WHERE ws.withdrawn)"
 WITHDRAWN_TABLE = f"(withdrawn OR {WITHDRAWN_SOURCE})"
@@ -126,6 +130,8 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
         "pagination, "  # REQ-318
         "arguments, "  # REQ-2061: the arguments the table fixes
         "landing_filter, "  # REQ-2062: what of the table its replica holds
+        "approval_hook, "  # REQ-204, REQ-247: whether the approval hook is asked for it
+        f"{HOOKED_SOURCE} AS source_approval_hook, "  # ... and for its source's every table
         "read_wait, "  # REQ-2224: what a read does with nothing landed
         "query_template, "  # REQ-1668/1683/1980: the query a query-API or pipeline table runs
         # REQ-2109: what a bitemporal table maps, and the refresh interval and allowed lateness
@@ -232,6 +238,7 @@ async def fetch_relationships(
         "r.target_function_name, r.function_arg, r.alias, r.graphql_alias, r.disable_cypher, "
         "r.hide_target_meta, "  # REQ-1132
         "r.same_entity, "  # REQ-2141
+        "r.relation_kind, "  # REQ-2371: SPARQL serves a lookup's label, the export its axioms
         # REQ-1586: the junction declaration travels with the edge — the compiler reads it to build
         # the two-hop join, and label_map reads via_label_source to name the exposed type.
         "r.via_table_id, r.via_source_column, r.via_target_column, r.via_type_column, "

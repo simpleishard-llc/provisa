@@ -96,6 +96,24 @@ def test_a_receiver_without_tally_answers_no_stages() -> None:
         server.server_close()
 
 
+def test_an_export_sent_in_chunks_is_read_whole_and_its_connection_kept(tally_url: str) -> None:
+    """Node's exporters send the body in chunks, with no length (REQ-2403): left unread, it was
+    taken for the next request and the connection closed under the exporter."""
+    batch = _batch(2, "graphql")
+    with httpx.Client() as client:
+        ports = set()
+        for _ in range(2):
+            parts = iter([batch[:100], batch[100:]])  # an iterator is sent in chunks
+            with client.stream("POST", f"{tally_url}/v1/traces", content=parts) as resp:
+                assert resp.status_code == 200
+                assert resp.request.headers["Transfer-Encoding"] == "chunked"
+                ports.add(resp.extensions["network_stream"].get_extra_info("client_addr"))
+                resp.read()
+    assert len(ports) == 1
+    totals = httpx.get(f"{tally_url}/stages").json()
+    assert totals["requests"] == {"graphql": 4}
+
+
 def test_the_receiver_counts_the_exports_it_has_had_by_path() -> None:
     server = ThreadingHTTPServer(("127.0.0.1", 0), receiver.handler(None))
     t = threading.Thread(target=server.serve_forever, daemon=True)

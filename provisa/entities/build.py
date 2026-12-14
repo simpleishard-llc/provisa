@@ -214,6 +214,19 @@ from provisa.entities.weights import (
 
 
 @dataclass(frozen=True)
+class Lookup:
+    """REQ-2281 (amended 2026-12-03, LOOKUP IS A KIND): the table an attribute is looked up in: the
+    lookup relationship, the table's registered name and the node the serving engine reads it by,
+    its key column (what the referencing column holds) and the column that is the attribute."""
+
+    relationship: str
+    table_name: str
+    table_ref: exp.Table
+    key_column: str
+    column_name: str
+
+
+@dataclass(frozen=True)
 class Grounding:
     """A grounding of an entity's term (or of a term that is a kind of it) with its confirmed
     role: its domain, its registered table name (what links record), the table node the serving
@@ -243,9 +256,14 @@ class Grounding:
     key_columns: tuple[str, ...] = ()
     locators: tuple[tuple[str, str], ...] = ()
     suggested: tuple[tuple[str, str, float], ...] = ()
+    #: An attribute read through this table's lookup of another: ``column_name`` is then the
+    #: referencing column.
+    lookup: Lookup | None = None
 
     @property
     def source_ref(self) -> str:
+        if self.lookup is not None:
+            return f"{self.lookup.table_name}.{self.lookup.column_name}"
         return f"{self.table_name}.{self.column_name}"
 
 
@@ -571,6 +589,27 @@ def _alias_pieces(grounding: Grounding) -> exp.Select:
     return select([*_carried(), aliased(cast(quoted_col(column), "TEXT"), "raw_value")], _from_r())
 
 
+def _looked_up(column: str, lookup: Lookup) -> exp.Select:
+    """The rows of ``r`` with the value each one's ``column`` looks up (``row_key``, ``seen_at``,
+    ``raw_value``); a row looking up nothing gives none."""
+    return select(
+        [
+            *(col(n, "r") for n in ("row_key", "seen_at")),
+            aliased(cast(col(lookup.column_name, "l", quoted=True), "TEXT"), "raw_value"),
+        ],
+        _from_r(),
+        joins=[
+            (
+                table_as(lookup.table_ref, "l"),
+                eq(
+                    cast(col(lookup.key_column, "l", quoted=True), "TEXT"),
+                    cast(col(column, "r", quoted=True), "TEXT"),
+                ),
+            )
+        ],
+    )
+
+
 def _text_alone(raw: exp.Expr) -> exp.Expr:
     """A value compared as its text alone: NULL where empty."""
     return func("nullif", raw, lit(""))
@@ -632,14 +671,16 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
         norm: exp.Expr,
         extra: exp.Expr | None,
         score: float | None = None,
+        lookup: Lookup | None = None,
     ) -> exp.Select:
-        pieces = (
-            _alias_pieces(by_column[column])
-            if role == "alias"
-            else select(
+        if role == "alias":
+            pieces = _alias_pieces(by_column[column])
+        elif lookup is not None:
+            pieces = _looked_up(column, lookup)
+        else:
+            pieces = select(
                 [*_carried(), aliased(cast(quoted_col(column), "TEXT"), "raw_value")], _from_r()
             )
-        )
         normalized = select(
             [*_carried("raw_value"), aliased(norm, "norm_value")], derived(pieces, "r0")
         )
@@ -650,7 +691,14 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
             [
                 aliased(lit(entity.name), "entity"),
                 col("row_key"),
-                aliased(lit(f"{first.table_name}.{column}"), "source_ref"),
+                aliased(
+                    lit(
+                        f"{first.table_name}.{column}"
+                        if lookup is None
+                        else f"{lookup.table_name}.{lookup.column_name}"
+                    ),
+                    "source_ref",
+                ),
                 aliased(lit(first.table_name), "source_table"),
                 aliased(lit(column), "source_column"),
                 aliased(lit(role), "role"),
@@ -679,8 +727,12 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
             first.table_name if g.role == KEY_ROLE else g.key_space,
             _observed_norm(entity, g),
             _negative(entity, g, col("raw_value")),
+            lookup=g.lookup,
         )
-        for g in sorted(groundings, key=lambda g: (g.column_name, g.role))
+        for g in sorted(
+            groundings,
+            key=lambda g: (g.column_name, g.role, "" if g.lookup is None else g.source_ref),
+        )
         # A locator source's column is observed as its locator, below.
         if g.role != LOCATOR
     ]

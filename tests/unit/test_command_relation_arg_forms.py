@@ -30,6 +30,7 @@ from provisa.executor.function_dispatch import dispatch_function
 from provisa.executor.result import QueryResult
 from provisa.otel_compat import MemoryUdfTraceSink
 from tests.served_names import served_names
+from tests.helpers import stand_in_plan
 
 pytestmark = pytest.mark.unit
 
@@ -91,7 +92,7 @@ def governed(monkeypatch):
 
     ran: list = []
 
-    plan = SimpleNamespace(limit_outcome=None, row_limit=None)  # whole: no row cap cut it
+    plan = stand_in_plan(limit_outcome=None, row_limit=None)  # whole: no row cap cut it
 
     async def _govern(sql, role_id, **kw):
         assert kw == {"relation_argument": True}  # read whole (REQ-1159, amended 2026-11-28)

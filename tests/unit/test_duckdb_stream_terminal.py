@@ -227,9 +227,9 @@ async def test_run_builds_its_rows_off_the_event_loop(runtime, monkeypatch):
 
     def recording(data):
         built_on.append(threading.get_ident())
-        return duckdb_arrow.arrow_rows(data)
+        return duckdb_arrow.engine_rows(data)
 
-    monkeypatch.setattr(duckdb_runtime, "arrow_rows", recording)
+    monkeypatch.setattr(duckdb_runtime, "engine_rows", recording)
     loop_thread = threading.get_ident()
     res = await runtime.run(duck("select x, x::varchar as s from range(1000) t(x)"))
     assert built_on and loop_thread not in built_on

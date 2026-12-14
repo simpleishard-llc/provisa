@@ -30,6 +30,24 @@ curl -X PATCH https://provisa.example.com/admin/orgs/acme/environments/eu_prod \
 
 环境的创建者可以更改其阶段，组织管理员也可以。每次更改都会记录在审计日志中，并附上被替换的阶段。
 
+## 状态 {: #status }
+
+环境的状态说明其模型能否回答查询：
+
+| 状态 | 含义 |
+| --- | --- |
+| `absent` | 环境中没有任何数据源，因此没有可绑定的内容。 |
+| `inert` | 模型存在，但其数据源全都未绑定。在您绑定其中一个之前，表不会返回数据。 |
+| `ready` | 至少有一个数据源已绑定。旁边会显示未绑定数据源的数量。 |
+
+环境页面会显示每个环境的状态，环境切换器会标记处于 `inert` 的环境。`provisa env list` 和 `provisa env show` 会打印状态。API 会为每个环境返回 `status`、`source_count` 和 `unbound_source_count`：
+
+```bash
+curl https://provisa.example.com/admin/orgs/acme/environments
+```
+
+要让处于 `inert` 的环境变为 `ready`，请绑定其数据源（请参阅[绑定](#bindings)）。
+
 ## 副本带走什么 {: #what-a-copy-carries }
 
 组织模式中的每张表都恰好属于一个类别。这种分类是白名单式的：后来新增的表在有人于此处指定其类别之前不会随副本迁移，所以遗漏一张表会表现为测试变红。
@@ -100,6 +118,46 @@ curl -X PATCH https://provisa.example.com/admin/orgs/acme/environments/eu_prod \
 分支是在其创建来源环境的顶端播种的，因此撤销会停在那个播种点，不会走到父环境的提交上。
 
 `can_undo` 和 `can_redo` 标志随环境列表响应一起返回。当投影中没有控制平面所指的提交时，两者都为 `false`，这种状态是设计所允许的，称为**偏离**。如果某个节点的仓库存储从未收到某个提交，它仍会列出自己的环境，只有历史相关的答案会变化。
+
+## 更改生产模型 {: #changing-a-production-model }
+
+请通过部署来更改生产模型：
+
+1. 在开发环境中进行更改，并在那里测试。
+2. 晋升更改。将环境合并到下一个环境，或推送其分支并在您的 git 托管平台上合并 pull request。
+3. 部署到生产。合并到 `prod`，或运行 `provisa env deploy`。如果 `prod` [受保护](#protected-environments)，须先由另一人批准请求。
+4. 重启每个提供该模型的 Provisa 实例。
+
+这是生产环境受支持的做法。重启可确保更改对一切生效：每个进程都以已部署的模型重新开始，不保留在旧模型下构建的任何内容。
+
+```bash
+provisa env merge --org acme --from dev --into prod --message "Mask customer email" --dry-run
+provisa env merge --org acme --from dev --into prod --message "Mask customer email"
+```
+
+请使用适合您安装方式的命令重启：
+
+| 安装方式 | 重启 |
+| --- | --- |
+| [Linux 主机](install-host.md#operate) | `sudo systemctl restart provisa` |
+| [Kubernetes](deployment.md#kubernetes-helm) | `kubectl rollout restart deployment/provisa-provisa --namespace provisa` |
+| macOS 安装程序、Windows 安装程序、Linux AppImage 或 `install.sh` | [`provisa restart`](deployment.md#cli-commands) |
+| pip | 没有重启命令。请按 Ctrl+C，然后再次运行 [`provisa run`](cli.md) |
+
+### 更改正在运行的服务器的模型 {: #changing-the-model-of-a-running-server }
+
+您也可以在服务器运行期间，在管理界面中或通过管理 API 更改模型。这是受支持的做法。适用于开发、评估，以及直接就地编辑模型的站点。合并或部署会以同样的方式到达正在运行的服务器。
+
+每个实例的每个 worker 都会在传播间隔内获得更改，默认为 2 秒。更改到达时已在运行的请求，可能会以其开始时的模型完成。
+
+要确保更改对一切生效，请重启。撤销访问权限后，务必重启。
+
+请在“部署设置”页面的“并发”之下，通过**设置重新加载间隔**设置此间隔。在配置文件中，它是 `server.config_reload_interval`：
+
+```yaml
+server:
+  config_reload_interval: 2
+```
 
 ## 授权 {: #authorization }
 

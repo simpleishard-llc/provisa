@@ -33,6 +33,9 @@ from collections.abc import Awaitable, Callable, Iterator
 from datetime import datetime
 from typing import Any
 
+import sqlglot.expressions as exp
+
+from provisa.compiler.sql_rewrite import catalog_folded_into_schema
 from provisa.core.runtime_gone import RuntimeNotBuilt
 from provisa.federation.execution_auth import run_as_system
 
@@ -89,11 +92,17 @@ async def _reconcile_mv_store_schemas(
     from sqlalchemy.exc import SQLAlchemyError
 
     from provisa.mv.store_shape import view_key
+    from provisa.reference_library.domain_tables import REFRESH_SIGNAL
 
     for mv in mvs:
         key = view_node(mv)
         cols = mv_cols.get(key)
         if not cols:
+            continue
+        if mv.freshness_mode == REFRESH_SIGNAL:
+            # REQ-2282: a domain's library table is made by its one full build
+            # (domain_tables.first_builds), which takes a table that is there as built. Made here,
+            # empty, it was never filled.
             continue
         if getattr(mv, "bitemporal", None) is not None:
             # REQ-1162: bitemporal MVs manage their own store schema (sys cols included) via
@@ -153,6 +162,41 @@ def bound_to(wiring: tuple[str, str]) -> Iterator[None]:
     finally:
         reset_current_env(env_token)
         reset_current_org(org_token)
+
+
+def make_probe_scalar(state: Any, engine: Any) -> Callable[[Any, Any], Any]:
+    """``(source, table) -> (tree) -> value``: the one-value read a watermark/count probe
+    (REQ-982) asks its source with. It reads the SOURCE, the way the row loader does
+    (``source_loader.make_floored_direct_loader``): through the engine where the engine reads the
+    source in place, else through the source's own driver -- the engine has no relation for a
+    source it cannot attach, nor for one the operator floors, whose only copy there is the replica."""
+    from provisa.core.operator_floor import floor_setting
+    from provisa.events.source_loader import direct_statement
+    from provisa.federation.strategy import engine_attaches_source
+
+    wiring = wired_for()
+
+    def probe_scalar(src: Any, _tbl: Any) -> Any:
+        async def _scalar(tree: exp.Expr) -> Any:
+            with bound_to(wiring):
+                pools = state.source_pools
+                in_place = floor_setting(src) is None and engine_attaches_source(engine, src)
+                if not in_place and pools.has(src.id):
+                    for table in tree.find_all(exp.Table):
+                        table.set("catalog", None)  # the source's driver names no catalog
+                    result = await engine.execute_native(
+                        pools, src.id, direct_statement(pools, src.id, tree)
+                    )
+                else:
+                    if not engine.engine.catalog_qualified:
+                        # As every statement this engine runs names the table (REQ-1730).
+                        tree = catalog_folded_into_schema(tree)
+                    result = await run_as_system(engine, tree, "event signal")
+            return result.rows[0][0] if result.rows else None
+
+        return _scalar
+
+    return probe_scalar
 
 
 def make_source_probe(state: Any, loaders: dict[str, Any], sources: list[Any]) -> Any:
@@ -487,13 +531,7 @@ def replica_write_lock_factory(state: Any) -> Callable[[tuple[str, str, str]], A
     return lock
 
 
-def registry_marking(
-    registry: Any,
-    model_db: Any,
-    build_state: Any,
-    on_built: Callable[[Any], None] | None = None,
-    plan_indexes: Callable[[Any], Awaitable[None]] | None = None,
-) -> Any:
+class RegistryMarking:
     """``mv -> mark(change)``: a view's refresh by the event loop, recorded in the MV registry a
     read asks whether the view is fresh, and on this region's build row in ``build_state`` (its
     state store), which another region reads to know the view's copy here is built (REQ-1922).
@@ -510,37 +548,69 @@ def registry_marking(
     waiting for its first build to be wired (:func:`_views_awaiting_an_input`).
 
     ``plan_indexes`` states the indexes of each view a change landed (REQ-2015), for the replica
-    runner to build after the landing."""
-    from provisa.mv.coordination import ensure_mv_row, record_build
+    runner to build after the landing.
 
-    def mv_refreshed(mv: Any) -> Any:
+    :meth:`started` is told when each refresh starts: what it builds is marked as built from the
+    definition the view had then, and is fresh only while the view is still defined so."""
+
+    def __init__(
+        self,
+        registry: Any,
+        model_db: Any,
+        build_state: Any,
+        on_built: Callable[[Any], None] | None = None,
+        plan_indexes: Callable[[Any], Awaitable[None]] | None = None,
+    ) -> None:
+        self._registry = registry
+        self._model_db = model_db
+        self._build_state = build_state
+        self._on_built = on_built
+        self._plan_indexes = plan_indexes
+        self._started: dict[str, Any] = {}
+
+    def started(self, mv: Any) -> Callable[[], bool]:
+        """``() -> whether the rows held are of another definition``, told as each refresh of
+        ``mv`` starts."""
+        from provisa.mv.refresh import started_definition
+
+        def begin() -> bool:
+            self._started[mv.id] = now = started_definition(mv)
+            return mv.holds_another(now)
+
+        return begin
+
+    def __call__(self, mv: Any) -> Any:
+        from provisa.mv.coordination import ensure_mv_row, record_build
+
+        registry, on_built, plan_indexes = self._registry, self._on_built, self._plan_indexes
+
         async def record(**outcome: Any) -> None:
-            await ensure_mv_row(model_db, build_state, mv)
-            await record_build(build_state, mv.id, **outcome)
+            await ensure_mv_row(self._model_db, self._build_state, mv)
+            await record_build(self._build_state, mv.id, **outcome)
 
         async def mark(change: tuple[str, dict] | None) -> None:
+            if change is not None and change[0] == "error":
+                registry.mark_refresh_failed(mv.id, change[1]["error"])
+                await record(error=change[1]["error"])
+                return
+            built = self._started[mv.id]  # the processor tells each start (MVTableProcessor)
             if change is None:
-                registry.mark_unchanged(mv.id)
-                await record()
+                registry.mark_unchanged(mv.id, built)
+                await record(definition_version=built.version)
                 return
             event_type, payload = change
-            if event_type == "error":
-                registry.mark_refresh_failed(mv.id, payload["error"])
-                await record(error=payload["error"])
-            elif event_type == "replace" and "rows" in payload:
-                registry.mark_refreshed(mv.id, payload["rows"])
-                await record(row_count=payload["rows"])
+            if event_type == "replace" and "rows" in payload:
+                registry.mark_refreshed(mv.id, payload["rows"], built)
+                await record(row_count=payload["rows"], definition_version=built.version)
             else:
-                registry.mark_refreshed(mv.id, None)
-                await record()
-            if event_type != "error" and plan_indexes is not None:
+                registry.mark_refreshed(mv.id, None, built)
+                await record(definition_version=built.version)
+            if plan_indexes is not None:
                 await plan_indexes(mv)
-            if event_type != "error" and on_built is not None:
+            if on_built is not None:
                 on_built(mv)
 
         return mark
-
-    return mv_refreshed
 
 
 def _views_awaiting_an_input(
@@ -559,7 +629,7 @@ def _views_awaiting_an_input(
 
 
 def _wire_views_reading(scheduler: Any, state: Any, log: Any, org_id: str) -> Any:
-    """``on_built`` for :func:`registry_marking`: when a view's build lands and a view awaiting it
+    """``on_built`` for :func:`RegistryMarking`: when a view's build lands and a view awaiting it
     reads it, the loop is wired again (one job, under ``org_id``) and each view it now wires is
     given its first build, as the built view's change. A replica's landed build is told the same
     way (``state.on_input_landed``, called by replica_builds.run_build)."""
@@ -852,7 +922,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
                 engine, mv, model_db=state.model_db, state_db=state.tenant_db, served=state
             )
 
-        mv_refreshed = registry_marking(
+        mv_refreshed = RegistryMarking(
             state.mv_registry,
             state.model_db,
             state.tenant_db,
@@ -868,16 +938,6 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
 
         all_sources = await registered_sources(state)
         registered_tables_ = await registered_tables(state)
-
-        # REQ-982: the SQL scalar runner a watermark/count probe uses to read the source through the
-        # engine terminal — the same read path as the row loader, returning the single scalar.
-        def probe_scalar(_src: Any, _tbl: Any) -> Any:
-            async def _scalar(sql: str) -> Any:
-                with bound_to(wiring):
-                    result = await run_as_system(engine, engine.authored(sql), "event signal")
-                return result.rows[0][0] if result.rows else None
-
-            return _scalar
 
         # REQ-962: the shared calendar registry (periodic MV boundary source). REQ-961: the real
         # per-input freshness reader the periodic contract PULLs at fire time (persisted refresh state).
@@ -916,7 +976,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
             source_fetch=source_fetch,
             mv_columns=mv_columns,
             mv_run_query=mv_run_query,
-            probe_scalar=probe_scalar,
+            probe_scalar=make_probe_scalar(state, engine),
             source_probe=make_source_probe(state, _adapter_loaders, all_sources),
             replica_build=_replica_build_factory(state, db),  # REQ-1915
             write_lock=replica_write_lock_factory(state),  # REQ-1915
@@ -929,6 +989,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
             expected_events_of=lambda mv: expected_event_nodes(mv, state, graph),
             mv_admit_deltas=mv_admit_deltas,  # REQ-1921/1922
             mv_refreshed=mv_refreshed,
+            mv_started=mv_refreshed.started,
             mv_change=lambda mv: change_generate(state, engine, mv),  # REQ-2249
         )
         processors = build_processors(
@@ -1124,14 +1185,6 @@ async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
 
             return _fetch
 
-        def probe_scalar(_src: Any, _tbl: Any) -> Any:
-            async def _scalar(sql: str) -> Any:
-                with bound_to(wiring):
-                    result = await run_as_system(engine, engine.authored(sql), "event signal")
-                return result.rows[0][0] if result.rows else None
-
-            return _scalar
-
         mvs = _views_built_here(getattr(state, "mv_registry", None))
         graph = _lineage(mvs, state, log)
         try:
@@ -1150,7 +1203,7 @@ async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
                 engine=bare_engine,
                 engine_runtime=engine,
                 source_fetch=source_fetch,
-                probe_scalar=probe_scalar,
+                probe_scalar=make_probe_scalar(state, engine),
                 source_probe=make_source_probe(state, _adapter_loaders, all_sources),
                 replica_build=_replica_build_factory(state, db),  # REQ-1915
                 write_lock=replica_write_lock_factory(state),  # REQ-1915

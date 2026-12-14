@@ -106,20 +106,31 @@ class PlanRequest:
         state: Any,
         *,
         role_id: str,
+        surface: Any,
         schema: Any,
         query: str,
         variables: dict | None,
+        exact_decimals: bool,
         eligible: bool,
         compile_text: Callable[[str, dict], tuple[QueryDirectives, list[CompiledQuery]]],
     ) -> None:
+        """``surface``: the role's, as the request took it; ``schema``: the one it is served by,
+        the surface's or its federated form."""
         self._state = state
         self._role_id = role_id
+        self._surface = surface
         self._compile_text = compile_text
         self._shape: GraphQLShape | None = None
         if eligible:
             self._shape = GraphQLShape(
                 functools.partial(
-                    PlanSlot, state, "graphql", role_id, extra_anchors=(schema,), statement=query
+                    PlanSlot,
+                    state,
+                    "graphql",
+                    role_id,
+                    exact_decimals,
+                    held=(surface, schema),
+                    statement=query,
                 ),
                 query,
                 variables or {},
@@ -138,7 +149,7 @@ class PlanRequest:
             "graphql_document",
             self._role_id,
             query,
-            extra_anchors=(schema,),
+            held=(self._surface, schema),
             statement=query,
         )
         return planned_now(slot, lambda: (parse(schema, query, ctx=ctx), True))

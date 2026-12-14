@@ -17,6 +17,7 @@
     "profilerFailed": "{{table}}: {{error}}",
     "profilerNotRead": "{{table}}: nicht gelesen. Sie verlangt {{parameters}} und kann daher nicht gezählt oder profiliert werden.",
     "withdrawConsequence": "Keine Rolle liest eine ihrer Tabellen, keine Engine bindet sie ein, und die Replikate ihrer Tabellen werden entfernt. Definition, Tabellen und Berechtigungen bleiben erhalten, und Zurückholen stellt sie unverändert wieder her.",
-    "withdrawnNote": "Zurückgezogen: Keine ihrer Tabellen bedient eine Rolle, bis sie zurückgeholt wird."
+    "withdrawnNote": "Zurückgezogen: Keine ihrer Tabellen bedient eine Rolle, bis sie zurückgeholt wird.",
+    "indexesUnread": "Ihre Indizes konnten nicht gelesen werden, daher werden verschachtelte Listen gelesen, als hätten ihre Tabellen keine: {{reason}}"
   }
 }

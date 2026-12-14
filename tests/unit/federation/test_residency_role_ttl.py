@@ -31,6 +31,7 @@ from provisa.federation.query_residency import ensure_resident, ensure_rows_resi
 from provisa.federation.replica_address import ReplicaRoutes
 from provisa.federation.replica_routing import table_floor
 from provisa.federation.engine import FederationEngine
+from tests.helpers import stand_in_plan
 
 pytestmark = pytest.mark.unit
 
@@ -799,7 +800,7 @@ async def test_a_no_rows_read_requests_the_build_and_reads_the_table_as_empty(wi
     assert backend.plans == 1 and kicked  # the build was asked for, and the runner told
     address = backend.replica_address(state, source_id="s", schema_name="sch", table_name="orders")
     physical = f'SELECT a.id FROM "{address.schema}"."{address.table}" AS a'
-    plan = SimpleNamespace(
+    plan = stand_in_plan(
         physical_sql=physical,
         # REQ-913: the statement's tree, the one it is written from at execute time.
         physical_tree=sqlglot.parse_one(physical, read="duckdb"),
@@ -848,7 +849,7 @@ def test_read_as_empty_keeps_the_statement_and_answers_its_columns():
 def test_an_answer_read_as_empty_is_not_kept_in_the_response_cache():
     from provisa.pgwire._pipeline import _cache_tee
 
-    plan = SimpleNamespace(warnings=[], no_rows_yet=True, answer_parts=False)
+    plan = stand_in_plan(warnings=[], no_rows_yet=True, answer_parts=False)
     assert _cache_tee(plan, object(), None, None) is None
 
 

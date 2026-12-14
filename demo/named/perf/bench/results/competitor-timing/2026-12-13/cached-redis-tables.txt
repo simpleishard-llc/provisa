@@ -1,0 +1,59 @@
+after-redis-1 26365f8f2b dirty: '' 4 Redis server v=7.4.12 sha=00000000:0 mal
+after-redis-2 26365f8f2b dirty: '' 4 Redis server v=7.4.12 sha=00000000:0 mal
+before-embedded 59179bb3b9 dirty: '' 4 
+before-redis-1 59179bb3b9 dirty: '' 4 Redis server v=7.4.12 sha=00000000:0 mal
+before-redis-2 59179bb3b9 dirty: '' 4 Redis server v=7.4.12 sha=00000000:0 mal
+smoke-after 26365f8f2b dirty: '' 4 Redis server v=7.4.12 sha=00000000:0 mal
+smoke-before 59179bb3b9 dirty: '' 4 Redis server v=7.4.12 sha=00000000:0 mal
+defaultdict(<class 'int'>, {'sent': 3417481, 'equal': 3417481, 'hits': 2091845, 'errors': 0})
+{1: {('cached-python', 'b9b856c87145', 176), ('cached', 'b9b856c87145', 176), ('uncached', 'b9b856c87145', 176)}, 100000: {('uncached', '65e3c2037cec', 15233197), ('cached-python', '65e3c2037cec', 15233197), ('cached', '65e3c2037cec', 15233197)}}
+rows clients path arm | p50 med [min-max] | p99 | rps med [min-max] | cpu product, redis, pg | limited
+1 1 cached after-redis | 0.096 [0.087-0.103] | 0.26 | 7366 [6452-9583] | 0.288 0.029 0.002 | {} n=6
+1 1 cached before-embedded | 3.232 [3.211-3.258] | 4.60 | 304 [300-305] | 3.653 0 0.053 | {} n=3
+1 1 cached before-redis | 3.133 [3.094-3.166] | 4.76 | 311 [310-314] | 3.527 0.079 0.047 | {} n=6
+1 1 cached-python after-redis | 3.173 [3.141-3.203] | 4.76 | 308 [305-311] | 3.539 0.081 0.046 | {} n=6
+1 1 uncached after-redis | 0.143 [0.142-0.143] | 0.24 | 6697 [6689-6705] | 0.172 0.001 0.057 | {} n=2
+1 1 uncached before-embedded | 0.146 [0.146-0.146] | 0.25 | 6519 [6519-6519] | 0.172 0 0.058 | {} n=1
+1 1 uncached before-redis | 0.145 [0.141-0.150] | 0.24 | 6575 [6425-6724] | 0.17 0.001 0.059 | {} n=2
+1 16 cached after-redis | 0.224 [0.207-0.262] | 6.45 | 27013 [25509-28358] | 0.148 0.02 0.001 | {'product': 6} n=6
+1 16 cached before-embedded | 18.609 [14.870-24.152] | 54.47 | 775 [612-801] | 4.923 0 0.023 | {'product': 2} n=3
+1 16 cached before-redis | 17.888 [15.571-18.488] | 45.72 | 802 [785-831] | 4.795 0.058 0.022 | {'product': 6} n=6
+1 16 cached-python after-redis | 18.709 [16.969-19.285] | 47.94 | 773 [763-795] | 4.907 0.059 0.019 | {'product': 6} n=6
+1 16 uncached after-redis | 0.386 [0.369-0.402] | 5.14 | 22473 [22165-22781] | 0.178 0.001 0.092 | {'product': 2} n=2
+1 16 uncached before-embedded | 0.364 [0.364-0.364] | 4.36 | 22967 [22967-22967] | 0.174 0 0.093 | {'product': 1} n=1
+1 16 uncached before-redis | 0.397 [0.368-0.425] | 5.03 | 21969 [21782-22156] | 0.182 0.001 0.092 | {'product': 2} n=2
+100000 1 cached after-redis | 8.931 [8.740-9.130] | 10.15 | 92 [89-94] | 4.53 8.199 0.174 | {} n=6
+100000 1 cached before-embedded | 12.289 [12.285-12.302] | 15.57 | 69 [69-69] | 17.098 0 0.25 | {} n=3
+100000 1 cached before-redis | 23.463 [22.910-23.985] | 27.39 | 39 [38-40] | 23.143 9.389 0.407 | {} n=6
+100000 1 cached-python after-redis | 23.504 [23.360-24.536] | 26.95 | 39 [37-39] | 23.284 9.44 0.472 | {} n=6
+100000 1 uncached after-redis | 77.903 [77.477-78.328] | 89.37 | 12 [12-12] | 81.28 0.497 59.03 | {} n=2
+100000 1 uncached before-embedded | 82.627 [82.627-82.627] | 108.81 | 12 [12-12] | 86.227 0 60.108 | {} n=1
+100000 1 uncached before-redis | 77.138 [76.932-77.344] | 107.57 | 12 [12-12] | 80.983 0.48 60.913 | {} n=2
+100000 16 cached after-redis | 149.475 [145.116-157.313] | 200.53 | 104 [100-108] | 5.36 9.596 0.184 | {'redis': 6} n=6
+100000 16 cached before-embedded | 102.282 [101.092-115.146] | 165.32 | 151 [150-151] | 26.368 0 0.122 | {'product': 3} n=3
+100000 16 cached before-redis | 165.907 [148.622-175.607] | 295.22 | 93 [90-96] | 38.738 9.779 0.229 | {'redis': 4, 'product': 2} n=6
+100000 16 cached-python after-redis | 161.500 [149.680-167.196] | 294.92 | 94 [90-94] | 38.905 9.714 0.196 | {'redis': 4, 'product': 3} n=6
+100000 16 uncached after-redis | 530.077 [510.772-549.383] | 1730.04 | 23 [23-23] | 173.219 0.285 115.204 | {'product': 2} n=2
+100000 16 uncached before-embedded | 511.073 [511.073-511.073] | 1494.57 | 23 [23-23] | 172.401 0 106.862 | {'product': 1} n=1
+100000 16 uncached before-redis | 667.119 [666.105-668.132] | 1542.31 | 23 [23-23] | 151.2 0.329 113.567 | {'product': 1} n=2
+published way
+1 cached after-redis-1 0.57 [(1, 1957.4, 0.49, 0, False), (16, 8818.6, 1.71, 0, True)]
+1 cached after-redis-2 0.53 [(1, 1976.0, 0.49, 0, False), (16, 8702.5, 1.73, 0, True)]
+1 cached before-embedded 3.26 [(1, 301.2, 3.24, 0, False), (16, 786.6, 17.99, 0, False)]
+1 cached before-redis-1 3.26 [(1, 310.2, 3.13, 0, False), (16, 812.9, 15.32, 0, False)]
+1 cached before-redis-2 3.26 [(1, 304.8, 3.19, 0, False), (16, 787.1, 18.47, 0, False)]
+1 uncached after-redis-1 0.67 [(1, 1696.5, 0.57, 0, False), (16, 8551.0, 1.73, 0, True)]
+1 uncached after-redis-2 0.63 [(1, 1677.5, 0.57, 0, False), (16, 8446.5, 1.73, 0, True)]
+1 uncached before-embedded 0.62 [(1, 1691.9, 0.57, 0, False), (16, 8493.2, 1.76, 0, True)]
+1 uncached before-redis-1 0.63 [(1, 1684.2, 0.57, 0, False), (16, 8511.1, 1.73, 0, True)]
+1 uncached before-redis-2 0.67 [(1, 1673.1, 0.57, 0, False), (16, 8527.0, 1.73, 0, True)]
+100000 cached after-redis-1 17.27 [(1, 46.8, 20.87, 0, False), (16, 109.9, 143.78, 0, False)]
+100000 cached after-redis-2 16.17 [(1, 46.5, 21.1, 0, False), (16, 109.8, 143.89, 0, False)]
+100000 cached before-embedded 17.18 [(1, 45.5, 21.6, 0, False), (16, 147.4, 91.85, 0, False)]
+100000 cached before-redis-1 28.32 [(1, 30.9, 32.01, 0, False), (16, 93.2, 165.39, 0, False)]
+100000 cached before-redis-2 28.08 [(1, 30.4, 32.51, 0, False), (16, 91.9, 164.77, 0, False)]
+100000 uncached after-redis-1 84.39 [(1, 11.1, 85.8, 0, False), (16, 23.5, 828.66, 0, False)]
+100000 uncached after-redis-2 85.67 [(1, 11.8, 83.6, 0, False), (16, 22.4, 783.91, 0, False)]
+100000 uncached before-embedded 84.71 [(1, 11.6, 85.04, 0, False), (16, 21.5, 538.67, 0, False)]
+100000 uncached before-redis-1 85.38 [(1, 11.5, 85.69, 0, False), (16, 22.9, 809.03, 0, False)]
+100000 uncached before-redis-2 97.33 [(1, 11.9, 84.86, 0, False), (16, 23.4, 639.07, 0, False)]

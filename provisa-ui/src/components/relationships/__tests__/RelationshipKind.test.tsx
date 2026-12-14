@@ -153,7 +153,9 @@ describe("a relationship's kind (REQ-2371)", () => {
     expect(kindField()).toHaveAttribute("placeholder", "Suggested: Lookup");
     const list = await openKinds();
     await userEvent.click(within(list).getByRole("option", { name: "Hierarchical", hidden: true }));
-    expect(seen).toHaveBeenLastCalledWith(expect.objectContaining({ relationKind: "hierarchical" }));
+    expect(seen).toHaveBeenLastCalledWith(
+      expect.objectContaining({ relationKind: "hierarchical" }),
+    );
   });
 
   it("disables hierarchical for a one-to-one, which has no one side to be the parent", async () => {
@@ -165,9 +167,9 @@ describe("a relationship's kind (REQ-2371)", () => {
       />,
     );
     const list = await openKinds();
-    expect(within(list).getByRole("option", { name: "Hierarchical", hidden: true })).toHaveAttribute(
-      "data-combobox-disabled",
-    );
+    expect(
+      within(list).getByRole("option", { name: "Hierarchical", hidden: true }),
+    ).toHaveAttribute("data-combobox-disabled");
     expect(within(list).getByRole("option", { name: "Related", hidden: true })).not.toHaveAttribute(
       "data-combobox-disabled",
     );

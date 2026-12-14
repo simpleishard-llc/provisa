@@ -43,6 +43,7 @@ from provisa.transpiler.router import Route
 from tests.role_state import RoleState
 from tests.unit.role_removed import denials_when_removed_at, outcomes
 from tests.unit.test_response_cache_shared import FakeCacheStore
+from tests.helpers import stand_in_plan
 
 _CYPHER = "MATCH (o:Orders) WHERE o.amount > $min RETURN o.amount AS amount"
 
@@ -361,7 +362,7 @@ class _Pipeline:
             self.governed.append((sql, exec_params))
             self.governed_kw.append(_kw)
             # One reachable source: the DIRECT route every surface serves from the source's driver.
-            return SimpleNamespace(
+            return stand_in_plan(
                 materialize=None,  # as _Plan: no delivery asked for (REQ-1194)
                 route=Route.DIRECT,
                 source_id="pg",
@@ -529,7 +530,7 @@ def test_flight_serves_a_direct_routed_cypher_statement(monkeypatch, builds):
     monkeypatch.setattr(srv, "_run_on_loop", lambda coro, *, timeout=None: asyncio.run(coro))
     monkeypatch.setattr("provisa.compiler.sql_rewrite.make_semantic_sql", lambda sql, _ctx: sql)
 
-    plan = SimpleNamespace(
+    plan = stand_in_plan(
         route=Route.DIRECT,
         source_id="pg",
         sql="SELECT 1",
@@ -561,7 +562,12 @@ def _stored(age_seconds: int = 7):
 
     # As check_cache returns a hit: named by the key and tenant it was read under (REQ-1867).
     return CachedResult(
-        data=b"", cached_at=time.time() - age_seconds, ttl=300, key="k", tenant_id=None
+        data=b"",
+        cached_at=time.time() - age_seconds,
+        ttl=300,
+        replicas=[[]],
+        key="k",
+        tenant_id=None,
     )
 
 

@@ -115,7 +115,7 @@ class PgStatementCopy:
             )  # autocommit: the copy issues its own BEGIN / COMMIT
         try:
             cur = con.cursor()
-            runtime._ensure_foreign_table(cur, details, self._source.table_name)
+            runtime._ensure_foreign_table(cur, details, self._source)
             return pg_statement_copy(
                 cur,
                 source_relation=pg_table(details["local_schema"], self._source.table_name),

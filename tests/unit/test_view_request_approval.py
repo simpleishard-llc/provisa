@@ -113,6 +113,7 @@ async def test_an_approved_materialized_view_over_unapproved_joins_is_refused_no
     monkeypatch.setattr(schema_mutation_ops, "_get_pool", _pool)
     monkeypatch.setattr(relationship_repo, "list_all", _none)
     monkeypatch.setattr(relationship_repo, "require_registered_columns", _none)
+    monkeypatch.setattr(schema_mutation_ops, "require_relationship_keys_sized", _none)
     monkeypatch.setattr(relationship_gate, "evaluate_gate", _gate)
     result = await schema_mutation_ops._apply_mv_relationship_gate(
         operator.info, _view(materialize=True), approved=True

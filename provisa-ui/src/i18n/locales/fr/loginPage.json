@@ -31,6 +31,7 @@
     "registrationFailed": "Échec de l'inscription",
     "firebaseSignInFailed": "Échec de la connexion Firebase",
     "inviteNoLongerValid": "Ce lien d'invitation n'est plus valide, il n'a donc pas été utilisé. Reconnectez-vous pour continuer sans lui.",
+    "inviteAskForNew": "Demandez une nouvelle invitation à la personne qui vous a invité. Vous pouvez tout de même vous connecter sans elle.",
     "operatorSignIn": "Connexion opérateur",
     "operatorSignInTitle": "Connexion opérateur",
     "backToSignIn": "Retour à la connexion",

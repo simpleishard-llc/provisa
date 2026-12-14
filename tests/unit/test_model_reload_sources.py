@@ -54,6 +54,9 @@ def _row(sid: str, host: str = "db1") -> dict:
         "type": "postgresql",
         "host": host,
         "port": 5432,
+        "base_url": None,
+        "mapping": {},
+        "download_from": None,
         "database": "d",
         "username": "u",
         "password_ref": "",
@@ -76,10 +79,12 @@ def worker(monkeypatch):
     runtime = OrgRuntime(org_id="acme")
     runtime.source_pools = SimpleNamespace(remove=AsyncMock())
     attached: list[tuple[str, str | None]] = []
+    released: list[tuple[str, str]] = []
     engine = SimpleNamespace(
         register_source=lambda source, _pw, catalog_name=None: attached.append(
             (source.id, catalog_name)
-        )
+        ),
+        release_source=lambda sid, catalog: released.append((sid, catalog)),
     )
     state = SimpleNamespace(
         _active_runtime=lambda: runtime,
@@ -102,7 +107,9 @@ def worker(monkeypatch):
     monkeypatch.setattr("provisa.api.app_loaders._build_source_pools_and_enums", _build)
     # No organisation vault here: the sources' credentials are plain values.
     monkeypatch.setattr("provisa.core.secrets_store.bound_to_request_org", contextlib.nullcontext)
-    return SimpleNamespace(state=state, runtime=runtime, built=built, attached=attached)
+    return SimpleNamespace(
+        state=state, runtime=runtime, built=built, attached=attached, released=released
+    )
 
 
 def _reconcile(rows: list[dict]) -> None:
@@ -159,10 +166,95 @@ def test_a_source_another_worker_changed_gets_a_new_pool(worker):
     assert [s.host for s in worker.built[0]] == ["db2"]
 
 
+@pytest.mark.parametrize(
+    "change, released",
+    [
+        ({"host": "db2"}, [("a", "acme_a")]),
+        ({"base_url": "https://other.example"}, [("a", "acme_a")]),
+        ({"mapping": {"k": "v"}}, [("a", "acme_a")]),
+        ({"pool_max": 9}, []),  # sizes the pool: it reads the same database
+        ({"description": "said better"}, []),
+    ],
+)
+def test_a_moved_source_is_taken_off_this_workers_engine(worker, change, released):
+    """REQ-1914: the engine's attach is of the connection before, and goes before the model that
+    names the new one is in force. Its other source's stands."""
+    _reconcile([_row("a"), _row("b")])
+    worker.runtime.source_catalogs.update(a="acme_a", b="acme_b")
+    _reconcile([{**_row("a"), **change}, _row("b")])
+    assert worker.released == released
+
+
+def test_an_attach_that_cannot_be_removed_does_not_stop_the_reload(worker, caplog):
+    def _fails(_sid, _catalog):
+        raise RuntimeError("still read")
+
+    worker.state.federation_engine.release_source = _fails
+    _reconcile([_row("a")])
+    worker.runtime.source_catalogs["a"] = "acme_a"
+    _reconcile([_row("a", host="db2")])
+    assert "the engine's attach of source a was not removed" in caplog.text
+    assert [[s.id for s in batch] for batch in worker.built] == [["a"]]
+
+
+def test_a_cloned_environment_is_built_again_once_prods_source_moves(worker, monkeypatch):
+    """REQ-1529: it reads its unchanged sources under prod's catalog names, and prod's attach is
+    of prod's new connection now. Built in full, it has names of its own and is left alone."""
+    from provisa.api.org_runtime import OrgRegistry, runtime_key
+
+    registry, plane = OrgRegistry(), SimpleNamespace()
+    prod, clone = worker.runtime, OrgRuntime(org_id="acme", env="qa")
+    for rt in (prod, clone):
+        rt.model_db = rt.tenant_db = plane
+        registry.set(runtime_key("acme", rt.env), rt)
+        rt.source_catalogs["a"] = "org_acme__a"
+    worker.state.org_registry, worker.state.admin_db = registry, None
+    worker.state.org_id = "default"
+    _reconcile([_row("a")])
+    clone.source_rows = dict(prod.source_rows)
+
+    def renewals() -> list:
+        return [t for t in model_reload.targets() if t.name.endswith("no longer prod's")]
+
+    assert renewals() == []
+    _reconcile([_row("a", host="db2")])
+    prod.source_catalogs["a"] = "org_acme__a"  # its name does not follow its connection
+    [renewal] = renewals()
+    asyncio.run(renewal.reload())
+    assert registry.get(runtime_key("acme", "qa")) is None  # its next request builds it
+    assert registry.get(runtime_key("acme")) is prod
+
+    built = OrgRuntime(org_id="acme", env="qa")
+    built.model_db = built.tenant_db = plane
+    built.source_rows = dict(clone.source_rows)
+    built.source_catalogs["a"] = "org_acme_env_qa__a"
+    registry.set(runtime_key("acme", "qa"), built)
+    assert renewals() == []
+
+
 def test_a_change_that_is_not_to_the_connection_builds_nothing(worker):
     _reconcile([_row("a")])
     _reconcile([{**_row("a"), "description": "renamed in the catalog"}])
     assert worker.built == []
+
+
+@pytest.mark.parametrize(
+    ("env", "change", "refused"),
+    [
+        ("test", {"host": "db2"}, {"a"}),
+        ("test", {"pool_max": 9}, set()),  # the same database
+        ("test", {"binding": "unbound"}, set()),  # refused as unbound
+        ("prod", {"host": "db2"}, set()),  # its engine's attach is its own
+    ],
+)
+def test_an_environments_moved_source_with_no_pool_is_refused(worker, env, change, refused):
+    worker.runtime.env = env
+    worker.state.source_pools.has = lambda _sid: False  # no server answers
+    _reconcile([_row("a"), _row("b")])
+    _reconcile([{**_row("a"), **change}, _row("b")])
+    assert worker.runtime.unreached_sources == refused
+    _reconcile([_row("b")])  # deleted
+    assert worker.runtime.unreached_sources == set()
 
 
 def test_a_source_another_worker_deleted_loses_its_pool_and_entries(worker):
@@ -194,13 +286,15 @@ def test_a_withdrawn_source_leaves_runtime_sources(worker):
     assert "b" not in worker.runtime.runtime_sources
 
 
-def test_a_source_dropped_takes_its_tables_out_with_its_type(worker):
+def test_a_source_dropped_takes_its_tables_out_with_its_type(worker, monkeypatch):
     """A source leaves the rows a build reads (withdrawn, deleted, REQ-1921) and its type leaves
     ``source_types`` here: its tables leave the published ``tables`` in the same step, so no
     reader between this reconcile and the build's publish meets a table whose source has no type
     (``is_native_read`` reads ``source_types[table["source_id"]]``)."""
     from provisa.api.data.materialization import is_native_read
 
+    # No synthetic store here: what one takes off a source is test_rebuild_beside_the_model.py's.
+    monkeypatch.setattr(model_reload, "_take_off_source", AsyncMock())
     _reconcile([_row("a"), _row("b")])
     worker.runtime.source_types.update(a="postgresql", b="postgresql")
     kept = {"id": 1, "source_id": "a", "schema_name": "public", "table_name": "orders"}
@@ -414,3 +508,45 @@ def test_what_builds_a_runtimes_source_state_reads_no_retired_row(module):
     assert _whole_table_source_reads(code) == []
     if module != "provisa/api/model_reload.py":
         assert "registered_source_rows(conn)" in code
+
+
+@pytest.fixture
+def kept(worker, monkeypatch):
+    """The worker's runtime built without its kept source "a" (REQ-2031)."""
+
+    async def _rows(_conn):
+        return {"a": _row("a")}
+
+    @contextlib.asynccontextmanager
+    async def _acquire():
+        yield object()
+
+    monkeypatch.setattr(model_reload, "registered_source_rows", _rows)
+    worker.state.model_db = SimpleNamespace(acquire=_acquire)
+    worker.state.source_pools.has = lambda sid: any(
+        s.id == sid for batch in worker.built for s in batch
+    )
+    worker.runtime.kept_unconnected = {"a"}
+    return worker
+
+
+def test_a_kept_source_is_connected_once_for_the_builds_that_read_it(kept):  # REQ-2031, REQ-1921
+    async def _builds():
+        await asyncio.gather(
+            *(model_reload.connect_kept_source(kept.state, "a") for _ in range(4)),
+            model_reload.connect_kept_source(kept.state, "b"),  # connected at the runtime's build
+        )
+
+    asyncio.run(_builds())
+    assert [[s.id for s in batch] for batch in kept.built] == [["a"]]
+    assert kept.attached == [("a", "acme_a")]
+    assert kept.runtime.kept_unconnected == set()
+
+
+def test_a_kept_source_that_cannot_be_connected_fails_the_build_and_is_tried_again(kept):
+    kept.state.source_pools.has = lambda _sid: False  # its server refused the pool
+    for _ in range(2):
+        with pytest.raises(model_reload.KeptSourceNotConnected, match="source 'a'"):
+            asyncio.run(model_reload.connect_kept_source(kept.state, "a"))
+    assert len(kept.built) == 2
+    assert kept.runtime.kept_unconnected == {"a"}

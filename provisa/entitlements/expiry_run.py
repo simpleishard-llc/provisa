@@ -443,6 +443,7 @@ async def run_org(org_id: str) -> Outcome:
     trail entry is the record and no grant is marked as told. Ends in :class:`HookFailed` naming
     each send the hook refused, once the rest of the run is done."""
     from provisa.api.app import state
+    from provisa.api.governed_model import save_parts
     from provisa.core.org_settings import resolve_org_config
     from provisa.core.request_context import reset_current_org, set_current_org
 
@@ -459,7 +460,7 @@ async def run_org(org_id: str) -> Outcome:
         outcome = Outcome(swept, await run(db, org_id, now, hook))
         if outcome.entries.expired:
             async with db.acquire() as conn:
-                state.held_entitlements = await store.load_held(conn)
+                await save_parts(conn, state, held_entitlements=store.load_held)
         if notify:
             await _tell(db, org_id, outcome)
     finally:

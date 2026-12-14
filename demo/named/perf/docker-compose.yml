@@ -288,6 +288,32 @@ services:
       timeout: 5s
       retries: 30
       start_period: 20s
+  # Constellation, Nhost's engine (github.com/nhost/nhost, services/constellation, MIT), on the same
+  # metadata as Hasura: bench/competitors/constellation/metadata/databases/databases.yaml is the
+  # sources list of bench/competitors/hasura/metadata_tlc.json. It has no mode without secrets, and
+  # its image holds nothing a health check could run. It proxies what it does not serve to a Hasura
+  # unless the upstream is set empty.
+  constellation:
+    profiles: [competitors]
+    image: nhost/constellation:0.8.2@sha256:bcd69e028a8eb1c889019ebb02db27f837c6a4cb5553b84beac678418235854c
+    command: ["serve"]
+    restart: unless-stopped
+    labels:
+      <<: *demo-labels
+      com.provisa.demo.role: competitor
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    environment:
+      HASURA_GRAPHQL_DATABASE_URL: postgres://provisa:provisa@postgresql:5432/provisa_bench
+      CONSTELLATION_METADATA_PATH: /metadata/metadata.yaml
+      CONSTELLATION_ADMIN_SECRET: bench-constellation-admin
+      CONSTELLATION_JWT_SECRET: '{"type":"HS256","key":"bench-constellation-jwt-key-32-bytes-long"}'
+      CONSTELLATION_HASURA_UPSTREAM_URL: ""
+    volumes:
+      - ./bench/competitors/constellation/metadata:/metadata:ro
+    ports:
+      - "${PROVISA_BENCH_BIND:-127.0.0.1}:${PROVISA_BENCH_CONSTELLATION_PORT:-28000}:8000"
   # Apollo Server 5 with hand-written resolvers over Prisma: the hand-written-resolver baseline,
   # reported apart from the products that generate their API. At start it introspects the same
   # database with `prisma db pull`, so (as for PostGraphile) the tables exist before it starts.

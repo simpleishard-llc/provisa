@@ -122,7 +122,7 @@ async def test_an_edit_through_update_table_keeps_the_store_only_settings(contro
     admin's table form — and the MCP model tools (set_column_fake, set_table_profiler), which save
     through the same updateTable — carry none of the store-only ones. A save keeps each as stored.
     REQ-2000: a column's embedding and its model are the form's (a vector column names its model
-    there), so a save stores them as the form gives them: here, none."""
+    there), so a save stores them as the form gives them: here, none, which the form sends."""
     from provisa.api.admin.schema_mutation import Mutation
     from provisa.core.schema_org import table_columns
 
@@ -150,6 +150,8 @@ async def test_an_edit_through_update_table_keeps_the_store_only_settings(contro
             for p in _table_patches(db):
                 stack.enter_context(p)
             edited = await as_read(db, _table_input(description="edited"))
+            for column in edited.columns:
+                column.embedding, column.embedding_model = False, None
             result = await Mutation().update_table(MagicMock(), edited)
         assert result.success is True, result.message
         async with db.acquire() as conn:

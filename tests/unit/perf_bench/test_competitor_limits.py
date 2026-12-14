@@ -485,6 +485,15 @@ def test_every_competitor_gets_the_same_memory_limit_and_no_swap() -> None:
     assert all(s["labels"] == {"com.provisa.benchlimits": "1"} for s in services.values())
 
 
+def test_constellation_reads_the_benchs_own_copy_of_the_metadata() -> None:
+    ports = {"postgresql": 1, **{p: i + 2 for i, p in enumerate(cc.PRODUCTS)}}
+    service = cl.compose_services(ports, "16g")["services"]["constellation"]
+    (volume,) = service["volumes"]
+    root, inside, mode = volume.split(":")
+    assert (inside, mode) == ("/metadata", "ro")
+    assert (Path(root) / "databases" / "databases.yaml").is_file()
+
+
 def test_apollo_serves_the_tlc_tables_the_stack_loads() -> None:
     ports = {"postgresql": 1, **{p: i + 2 for i, p in enumerate(cc.PRODUCTS)}}
     services = cl.compose_services(ports, "16g")["services"]

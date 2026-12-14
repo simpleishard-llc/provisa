@@ -20,27 +20,30 @@ mod here {
     use std::sync::{Arc, Condvar, Mutex, PoisonError};
     use std::time::{Duration, UNIX_EPOCH};
 
-    use json_encoder::kept::{KeptField, KeptWriter};
-    use ops_audit::python::PyQueue;
-    use ops_audit::{Bounded, Event, Queue, Record, Refused};
+    use json_encoder::kept::{KeptField, KeptWriter, Kind};
+    use ops_audit::python::{haste, PyQueue};
+    use ops_audit::{Bounded, Event, Haste, Queue, Record, Refused};
     use ops_bind::python::PyTemplate;
     use ops_pgexec::lender::{Grant, Place};
     use ops_pgexec::python::{Owner, PyLender};
     use ops_pgexec::{After, Failure, Lent, RawResult};
     use ops_plans::python::PyEpochs;
-    use ops_plans::{Destination, Kept, KeptPlans, Room};
+    use ops_plans::{Destination, Kept, Room};
+    use ops_redis::python::PyStore;
     use ops_token::python::PyPrincipals;
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
     use pyo3::types::PyBytes;
 
     use crate::{
-        json, Adapter, Ask, Connection, Connections, Encoder, Field, Front, Org, Pending, Recorder, Said, Secured,
-        Seen, Served, Tracer, Unwritten, Writing,
+        json, Adapter, Ask, Cached, Connection, Connections, Encoder, Field, Front, HitHeaders, Org, Pending, Reads,
+        Recorder, Said, Secured, Seen, Served, Tracer, Unwritten, Writing,
     };
 
     /// What a kept plan costs beside its texts: its slots, its encoder's plan, its records.
     const PLAN_BYTES: usize = 8 * 1024;
+    /// What a kept read the response cache answers costs beside its text: its records.
+    const CACHED_BYTES: usize = 2 * 1024;
     /// The most served requests whose spans and metrics are still to be written. Past it requests
     /// are Python's until some are.
     const MOST_TRACES: usize = 65_536;
@@ -197,6 +200,13 @@ mod here {
     struct Records {
         queue: Arc<Bounded<Py<PyAny>>>,
         constant: Arc<Py<PyAny>>,
+        haste: Haste,
+    }
+
+    fn recorder(py: Python<'_>, queue: &PyQueue, constant: Option<Py<PyAny>>) -> PyResult<Option<Arc<dyn Recorder>>> {
+        let Some(constant) = constant else { return Ok(None) };
+        let haste = haste(constant.bind(py).getattr("appends_row")?.extract()?);
+        Ok(Some(Arc::new(Records { queue: queue.0.clone(), constant: Arc::new(constant), haste })))
     }
 
     impl Recorder for Records {
@@ -209,8 +219,10 @@ mod here {
                 trace_id: None,
                 rows: record.rows,
                 region: None,
+                cache_age: record.cache_age,
+                cache_replicas: record.cache_replicas.clone(),
             };
-            match self.queue.try_enqueue(Record::Parts(self.constant.clone(), event)) {
+            match self.queue.try_enqueue(Record::Parts(self.constant.clone(), event), self.haste) {
                 Ok(()) => Ok(()),
                 Err(refused) => Err(matches!(refused.1, Refused::Full { .. }).then_some(record)),
             }
@@ -230,6 +242,12 @@ mod here {
     struct Traced {
         traces: Arc<Traces>,
         template: Arc<Py<PyAny>>,
+    }
+
+    fn tracer(adapter: &PyAdapter, template: Option<Py<PyAny>>) -> Option<Arc<dyn Tracer>> {
+        template.map(|template| {
+            Arc::new(Traced { traces: adapter.2.clone(), template: Arc::new(template) }) as Arc<dyn Tracer>
+        })
     }
 
     impl Tracer for Traced {
@@ -267,7 +285,7 @@ mod here {
             template: Py<PyTemplate>,
             lender: Py<PyLender>,
             columns: &Bound<'_, PyAny>,
-            read: Vec<(u32, i64)>,
+            read: Vec<(u32, Kind)>,
             kind: &str,
             limit: Option<usize>,
             alias: Option<String>,
@@ -295,7 +313,7 @@ mod here {
 
         /// The versions in force from now on; a plan of any other is gone.
         fn publish(&self, epochs: &PyEpochs) {
-            self.0.plans.publish((*epochs.0).clone());
+            self.0.publish(&epochs.0);
         }
 
         /// Whether the request of `headers` and `body` has a plan here that can be served.
@@ -325,21 +343,15 @@ mod here {
             record: Option<Py<PyAny>>,
             queue: &PyQueue,
             trace: Option<Py<PyAny>>,
-        ) -> bool {
+        ) -> PyResult<bool> {
             let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
-            let Some(ask) = json::body(body).and_then(|body| Ask::of(&headers, body)) else { return false };
-            let recorder = |constant: Option<Py<PyAny>>| {
-                constant.map(|constant| {
-                    let constant = Arc::new(constant);
-                    Arc::new(Records { queue: queue.0.clone(), constant }) as Arc<dyn Recorder>
-                })
-            };
+            let Some(ask) = json::body(body).and_then(|body| Ask::of(&headers, body)) else { return Ok(false) };
             let bytes = PLAN_BYTES * fields.len() + body.len();
             let fields = fields
                 .iter()
                 .map(|field| {
                     let field = field.get();
-                    Field {
+                    Ok(Field {
                         open: field.open.clone().into(),
                         template: field.template.get().0.clone(),
                         connections: Arc::new(Lends {
@@ -348,34 +360,84 @@ mod here {
                         }),
                         encoder: field.encoder.clone(),
                         cut_at: field.cut_at,
-                        recorder: recorder(field.record.as_ref().map(|r| r.clone_ref(py))),
-                    }
+                        recorder: recorder(py, queue, field.record.as_ref().map(|r| r.clone_ref(py)))?,
+                    })
                 })
-                .collect();
+                .collect::<PyResult<_>>()?;
             let plan = Kept {
                 epochs: epochs.0.clone(),
                 valid_until: None,
                 destination: Destination { source_id: source_id.into(), pool: pool.into() },
                 role_limit_ms,
                 served: Served {
-                    fields,
-                    recorder: recorder(record),
-                    tracer: trace.map(|template| {
-                        Arc::new(Traced { traces: adapter.2.clone(), template: Arc::new(template) }) as Arc<dyn Tracer>
-                    }),
+                    reads: Reads::Fields(fields),
+                    recorder: recorder(py, queue, record)?,
+                    tracer: tracer(adapter, trace),
                 },
                 bytes,
             };
             // An unsecured caller's role is the header it sent; a resolved one's is its principal's.
             let role = role.or(ask.roles).unwrap_or_default();
-            self.0.keep(&ask, role, bound.into_iter().map(Into::into).collect(), plan)
+            Ok(self.0.keep(&ask, role, bound.into_iter().map(Into::into).collect(), plan))
+        }
+
+        /// Keeps a read the response cache answers: from `answers`, under the key `entry`. `names`
+        /// and `records` are its root fields'.
+        #[pyo3(signature = (adapter, headers, body, role, answers, entry, names, records, *, epochs, role_limit_ms, record, queue, trace))]
+        #[allow(clippy::too_many_arguments)]
+        fn keep_cached(
+            &self,
+            py: Python<'_>,
+            adapter: &PyAdapter,
+            headers: Vec<(String, String)>,
+            body: &[u8],
+            role: Option<&str>,
+            answers: &PyStore,
+            entry: &str,
+            names: Vec<Vec<u8>>,
+            records: Vec<Option<Py<PyAny>>>,
+            epochs: &PyEpochs,
+            role_limit_ms: Option<u64>,
+            record: Option<Py<PyAny>>,
+            queue: &PyQueue,
+            trace: Option<Py<PyAny>>,
+        ) -> PyResult<bool> {
+            let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+            let Some(ask) = json::body(body).and_then(|body| Ask::of(&headers, body)) else { return Ok(false) };
+            let plan = Kept {
+                epochs: epochs.0.clone(),
+                valid_until: None,
+                // It runs no statement: the store answers, whatever the sources.
+                destination: Destination { source_id: "".into(), pool: "".into() },
+                role_limit_ms,
+                served: Served {
+                    reads: Reads::Cached(Cached {
+                        store: answers.0.clone(),
+                        entry: entry.into(),
+                        meta: format!("{entry}:meta").into(),
+                        names: names.into_iter().map(Into::into).collect(),
+                        recorders: records
+                            .into_iter()
+                            .map(|record| recorder(py, queue, record))
+                            .collect::<PyResult<_>>()?,
+                    }),
+                    recorder: recorder(py, queue, record)?,
+                    tracer: tracer(adapter, trace),
+                },
+                bytes: CACHED_BYTES + body.len(),
+            };
+            let role = role.or(ask.roles).unwrap_or_default();
+            Ok(self.0.keep(&ask, role, Vec::new(), plan))
         }
 
         /// How many reads are kept.
         fn __len__(&self) -> usize {
-            self.0.plans.len()
+            self.0.len()
         }
     }
+
+    /// `HitHeaders`' two.
+    type HitParts = ((Vec<u8>, Vec<u8>), (Vec<u8>, Vec<u8>, Vec<u8>));
 
     /// Everything a request is served with.
     #[pyclass(name = "Front", module = "provisa._encoders.http_graphql", frozen)]
@@ -389,13 +451,14 @@ mod here {
         dated: bool,
         headers: Vec<u8>,
         origin_headers: (Vec<u8>, Vec<u8>),
+        hit_headers: HitParts,
         access_log: bool,
     }
 
     #[pymethods]
     impl PyFront {
         #[new]
-        #[pyo3(signature = (orgs, *, home, secured, anonymous, timeout_s, batch_rows, dated, headers, origin_headers, access_log))]
+        #[pyo3(signature = (orgs, *, home, secured, anonymous, timeout_s, batch_rows, dated, headers, origin_headers, hit_headers, access_log))]
         #[allow(clippy::too_many_arguments)]
         fn new(
             orgs: Vec<(Py<PyOrg>, u64)>,
@@ -407,11 +470,24 @@ mod here {
             dated: bool,
             headers: Vec<u8>,
             origin_headers: (Vec<u8>, Vec<u8>),
+            hit_headers: HitParts,
             access_log: bool,
         ) -> PyResult<Self> {
             let timeout = seconds("timeout_s", timeout_s)?;
             let (home, anonymous) = (home.into(), anonymous.into());
-            Ok(Self { orgs, home, secured, anonymous, timeout, batch_rows, dated, headers, origin_headers, access_log })
+            Ok(Self {
+                orgs,
+                home,
+                secured,
+                anonymous,
+                timeout,
+                batch_rows,
+                dated,
+                headers,
+                origin_headers,
+                hit_headers,
+                access_log,
+            })
         }
     }
 
@@ -454,6 +530,10 @@ mod here {
                 origin_headers: {
                     let (before, after) = &front.origin_headers;
                     (before.clone().into(), after.clone().into())
+                },
+                hit_headers: {
+                    let ((a, b), (c, d, e)) = front.hit_headers.clone();
+                    HitHeaders { own: [a.into(), b.into()], to_origin: [c.into(), d.into(), e.into()] }
                 },
                 access_log: front.access_log,
             }));

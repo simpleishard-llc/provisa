@@ -23,13 +23,15 @@ stage applied — once, where it was decided:
   row filter governed it (narrowed the rows it touched and checked the rows it left).
 
 ``data_age`` is taken at the terminal, from how the rows were answered: a response-cache hit
-gives the entry's age, a read as of a time gives that time, a live read gives nothing (current
-at ``logged_at``)."""
+gives the entry's age, a read as of a time gives that time, a read of replicas gives each replica
+read and when the build it was read from completed (``replicas``), a live read gives nothing
+(current at ``logged_at``). A cached answer gives the replicas it was built from, as its entry kept
+them: the replicas may have been built again since."""
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -140,22 +142,23 @@ def _kept_summaries(role_id: str, model: tuple, own: tuple) -> dict[tuple[int, .
         return entry[1]
 
 
-def enforced_for_request(state: Any, role_id: str, ctx: Any) -> Callable[[tuple[int, ...]], dict]:
+def enforced_for_request(
+    state: Any, role_id: str, surface: Any
+) -> Callable[[tuple[int, ...]], dict]:
     """For an audit row whose statement's governance object is not at hand (a GraphQL request,
-    whose fields were governed one by one): the role's governance as it stands NOW — every input
-    captured here, on the request thread — built when the row is written, over the tables the
-    request read."""
-    from types import SimpleNamespace
-
+    whose fields were governed one by one): the role's governance on ``surface``, the one the
+    request held — that surface's model, whatever is in force by now; every input captured here,
+    on the request thread — built when the row is written, over the tables the request read."""
     from provisa.pgwire.governed_plan import governance_reader
     from provisa.security.rights import require_role
 
-    rls = state.rls_contexts.get(role_id)
-    masking_rules = state.masking_rules
-    tables = getattr(state, "tables", [])
-    relationships = getattr(state, "relationships", None)
-    role = require_role(state.roles, role_id)
-    governance = governance_reader(state, SimpleNamespace(context=ctx, rls=rls), role_id)
+    model = state if surface.model is None else surface.model
+    rls, ctx = surface.rls, surface.context
+    masking_rules = model.masking_rules
+    tables = getattr(model, "tables", [])
+    relationships = getattr(model, "relationships", None)
+    role = require_role(model.roles, role_id)
+    governance = governance_reader(state, surface, role_id)
 
     def _summary(table_ids: tuple[int, ...]) -> dict:
         kept = _kept_summaries(role_id, (masking_rules, tables, relationships), (rls, ctx, role))
@@ -172,13 +175,36 @@ def enforced_for_request(state: Any, role_id: str, ctx: Any) -> Callable[[tuple[
     return _summary
 
 
-def data_age(plan: Any, cache_entry: Any) -> dict[str, Any] | None:
+def replicas_read(plan: Any) -> list[dict[str, str]]:
+    """Each replica ``plan``'s rows were read from, with when the build it was read from completed
+    (UTC, ISO 8601): what its audit row and its response-cache entry both record."""
+    return [
+        {"source": key[0], "schema": key[1], "table": key[2], "built_at": built_at.isoformat()}
+        for key, built_at in sorted(plan.replicas_read.items())
+    ]
+
+
+def cached_age(age_seconds: int, replicas: Sequence[dict[str, str]]) -> dict[str, Any]:
+    """The data age of a statement the response cache answered: its entry's age, and the replicas
+    the entry says the answer was built from."""
+    age: dict[str, Any] = {"cache_age_seconds": age_seconds}
+    if replicas:
+        age["replicas"] = list(replicas)
+    return age
+
+
+def data_age(plan: Any, cache_entry: Any, statement: int = 0) -> dict[str, Any] | None:
     """How old the rows a plan was answered with are, as far as the terminal can see: the age of
-    the response-cache entry it was served from (``cache_entry``, None when it was not), a read
-    as of a stated time; None for a live read."""
+    the response-cache entry it was served from (``cache_entry``, None when it was not) and the
+    replicas that entry was built from, the replicas it read itself, a read as of a stated time;
+    None for a live read. ``statement``: which of the entry's statements the plan's is."""
     age: dict[str, Any] = {}
     if cache_entry is not None:
-        age["cache_age_seconds"] = cache_entry.age_seconds
+        # Never the plan's own: residency may have run before the entry was found, and says what
+        # the replicas are now.
+        age = cached_age(cache_entry.age_seconds, cache_entry.replicas[statement])
+    elif replicas := replicas_read(plan):
+        age["replicas"] = replicas
     as_of = getattr(plan, "cache_as_of", None)
     if as_of is not None:
         age["as_of"] = as_of

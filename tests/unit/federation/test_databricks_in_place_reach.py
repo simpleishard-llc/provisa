@@ -217,6 +217,7 @@ def test_duckdb_detach_stops_the_re_pointing(stub_resolver):
     rt = _duckdb_runtime()
     rt._catalog_of = lambda source: "dbx"  # type: ignore[method-assign]
     rt._phys_catalogs = set()
+    rt._remote_tables = {}
     phys = '"dbx"."itest"."people"'
     source = SimpleNamespace(**_src({"reach": "scan"}).model_dump(), schema_name="itest")
     source.table_name = "people"
@@ -251,6 +252,8 @@ class _PgCursor:
             return (["updatable=false"],)
         if "pg_user_mappings" in self._last:
             return ([],)
+        if "pg_namespace WHERE nspname" in self._last:
+            return (1,)  # the schema is there: creating one takes a server (its lock's session)
         if "pg_class" in self._last or "relkind" in self._last:
             return None
         return None
@@ -262,6 +265,7 @@ def _pg_runtime(monkeypatch):
     rt = object.__new__(mod.PgFederationRuntime)
     log: list = []
     rt._con = SimpleNamespace(cursor=lambda: _PgCursor(log))
+    rt._views = {}
     rt._dbx_relations = {}
     rt._dbx_lock = threading.Lock()
     # psycopg2.sql composition needs a live connection to render; record the statement shape

@@ -18,6 +18,7 @@ endpoint.py; leaf module.
 from __future__ import annotations
 
 import logging
+from decimal import Decimal
 from typing import Any
 
 
@@ -25,6 +26,8 @@ from fastapi import HTTPException
 
 from provisa.api.errors import ApiError
 from provisa.compiler.mutation_gen import compile_mutation
+from provisa.core.numeric_type import DecimalText
+from provisa.core.settings_catalog_responses import exact_decimals
 from provisa.api.data.action_exec import (
     bind_named_args,
     invoke_tracked_function,
@@ -97,6 +100,15 @@ async def _related_rows(  # REQ-001, REQ-361, REQ-1176
     return json.loads(answer.body, parse_float=JsonNumber)
 
 
+def _parents_key(key: Any, decimal: bool) -> Any:
+    """A related row's join key as the parent rows hold it: a decimal's digits (REQ-2171)."""
+    from provisa.executor.serialize import JsonNumber
+
+    if not decimal or isinstance(key, str):
+        return key
+    return key.text if isinstance(key, JsonNumber) else str(key)
+
+
 async def _resolve_action_relationships(  # REQ-361, REQ-362
     rows: list[dict],
     selection_set,
@@ -131,11 +143,14 @@ async def _resolve_action_relationships(  # REQ-361, REQ-362
                 r[rel_field] = None if _is_singular else []
             continue
 
+        # REQ-2171: a decimal key is the same digits on both sides, whichever form the related
+        # rows' JSON gives them.
+        decimal_key = any(isinstance(r.get(src_col), DecimalText) for r in rows)
         matched: dict = defaultdict(list)
         for child in await _related_rows(
             sel, join_meta, src_values, ctx, state, role_id, variables
         ):
-            matched[child.pop(_JOIN_KEY)].append(child)
+            matched[_parents_key(child.pop(_JOIN_KEY), decimal_key)].append(child)
 
         if join_meta.cardinality == "many-to-one":
             for r in rows:
@@ -258,6 +273,27 @@ def _filter_refused(field: str, message: str) -> ApiError:
     )
 
 
+def _numbered(value: Any) -> Any:
+    """A command row's value as a number where it is a decimal's digits."""
+    return Decimal(value) if isinstance(value, DecimalText) else value
+
+
+def _compared(rows: list[dict]) -> list[dict]:
+    """``rows`` as a filter compares them: where a decimal is a JSON number (REQ-2171, JSON FORM
+    SETTINGS), each is its exact number, as the client reads it. The rows answered are ``rows``."""
+    if exact_decimals():
+        return rows
+    return [{c: _numbered(v) for c, v in r.items()} for r in rows]
+
+
+def _exact_constant(value: Any) -> Any:
+    """A filter's value by the digits it was written in: a float equals no decimal but its own
+    binary expansion."""
+    if isinstance(value, list):
+        return [_exact_constant(v) for v in value]
+    return Decimal(repr(value)) if type(value) is float else value
+
+
 def _require_column(rows: list[dict], column: str, field: str) -> None:
     if rows and column not in rows[0]:
         raise _filter_refused(
@@ -276,10 +312,11 @@ def _apply_action_filters(  # REQ-360
         if not isinstance(where, dict):
             raise _filter_refused(field, "where takes an object of column conditions")
         tests: list[tuple[str, Any, Any]] = []
+        compared = _compared(rows)
         for column, condition in where.items():
             _require_column(rows, column, field)
             if not isinstance(condition, dict):
-                _check_filter_value(rows, column, "_eq", condition, field)
+                _check_filter_value(compared, column, "_eq", condition, field)
                 tests.append((column, _WHERE_OPS["_eq"], condition))
                 continue
             for op, cmp in condition.items():
@@ -289,11 +326,19 @@ def _apply_action_filters(  # REQ-360
                         f"where operator {op!r} on {column!r} is not one of "
                         f"{', '.join(sorted(_WHERE_OPS))}",
                     )
-                _check_filter_value(rows, column, op, cmp, field)
+                _check_filter_value(compared, column, op, cmp, field)
                 tests.append((column, _WHERE_OPS[op], cmp))
-        rows = [r for r in rows if all(test(r.get(col), cmp) for col, test, cmp in tests)]
+        decimals = {c for r in compared for c, v in r.items() if isinstance(v, Decimal)}
+        tests = [(c, t, _exact_constant(v) if c in decimals else v) for c, t, v in tests]
+        rows = [
+            r
+            for r, held in zip(rows, compared, strict=True)
+            if all(test(held.get(col), cmp) for col, test, cmp in tests)
+        ]
 
-    order_by = args.get("order_by")
+    from provisa.compiler.sql_where import _as_list
+
+    order_by = _as_list(args.get("order_by"))
     if order_by:
         import re
 
@@ -307,7 +352,9 @@ def _apply_action_filters(  # REQ-360
             _require_column(rows, m.group(1), field)
             sort_keys.append((m.group(1), (m.group(2) or "asc").lower() == "desc"))
         for col, reverse in reversed(sort_keys):
-            rows = sorted(rows, key=lambda r, c=col: (r.get(c) is None, r.get(c)), reverse=reverse)
+            rows = sorted(
+                rows, key=lambda r, c=col: (r.get(c) is None, _numbered(r.get(c))), reverse=reverse
+            )
 
     offset = args.get("offset")
     if offset:
@@ -425,6 +472,26 @@ def _split_action_fields(document, state) -> tuple[list, list]:
     return action_sels, regular_names
 
 
+async def _planned_write(mutation, role_id, state):
+    """The governed plan of ``mutation``'s statement. A refusal is its 403: the approval hook's
+    denial under its own code and reason (REQ-203), as a read's is; any other as not admitted."""
+    from provisa.compiler.directives import NO_CACHE_HINT
+    from provisa.pgwire._pipeline import ApprovalDenied, _govern_and_route_compiled
+
+    try:
+        return await _govern_and_route_compiled(
+            mutation.pipeline_statement(),
+            role_id,
+            state=state,
+            cache_hint=NO_CACHE_HINT,
+            sdl_joins=True,
+        )
+    except ApprovalDenied as exc:
+        raise ApiError(403, exc.code, str(exc), reason=exc.reason) from exc
+    except PermissionError as exc:
+        raise ApiError(403, "data.write_not_admitted", str(exc), role=role_id) from exc
+
+
 async def _handle_mutation(
     document, ctx, state, variables, role_id, request=None
 ):  # REQ-032, REQ-033, REQ-034, REQ-035, REQ-036, REQ-172, REQ-173, REQ-176
@@ -458,24 +525,14 @@ async def _handle_mutation(
     # goes through — the admission (the role's write right and its write grant: columns,
     # presets, rows touched and rows left behind, REQ-2074), the lowering to the source,
     # the execution, and the steps after a write (pgwire._pipeline._after_write).
-    from provisa.compiler.directives import NO_CACHE_HINT
-    from provisa.pgwire._pipeline import _execute_plan, _govern_and_route_compiled
+    from provisa.pgwire._pipeline import _execute_plan
 
     from provisa.compiler.mutation_gen import mutation_answer
     from provisa.executor.serialize import result_records
 
     data: dict = {}
     for mutation in mutations:
-        try:
-            plan = await _govern_and_route_compiled(
-                mutation.pipeline_statement(),
-                role_id,
-                state=state,
-                cache_hint=NO_CACHE_HINT,
-                sdl_joins=True,
-            )
-        except PermissionError as exc:
-            raise ApiError(403, "data.write_not_admitted", str(exc), role=role_id) from exc
+        plan = await _planned_write(mutation, role_id, state)
         try:
             result = await _execute_plan(plan, state)
         except Exception as e:  # allow-ble: request boundary — a source or driver error of any type is this mutation's outcome, answered as a 500

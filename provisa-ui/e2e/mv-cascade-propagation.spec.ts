@@ -69,7 +69,7 @@ async function refreshMv(api: import("@playwright/test").APIRequestContext, tabl
   const resp = await api.post(`${BACKEND_URL}/admin/graphql`, {
     data: {
       query: "mutation($mvId: String!) { refreshMv(mvId: $mvId) { success message } }",
-      variables: { mvId: `view-${tableName}` },
+      variables: { mvId: `view-views.${tableName}` },
     },
   });
   const json = await resp.json();

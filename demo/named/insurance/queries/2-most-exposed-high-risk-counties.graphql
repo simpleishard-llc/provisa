@@ -1,8 +1,8 @@
-# The counties holding the most insured value at a national all-hazard risk percentile of 90 or
-# more: where the insurer's accumulation meets the highest hazard risk.
+# The counties holding the most insured value at a FEMA all-hazard risk score, a national
+# percentile, of 90 or more: where the insurer's accumulation meets the highest hazard risk.
 query MostExposedHighRiskCounties {
   i__viewExposureByCounty(
-    where: { riskNationalPctl: { gte: 90 } }
+    where: { riskScore: { gte: 90 } }
     order_by: [{ tiv: desc }]
     limit: 10
   ) {

@@ -56,6 +56,7 @@ from provisa.api.mcp import (
     tool_commands,
 )
 from provisa.api import catalog_commands, search_commands
+from provisa.api.json_response import dumps_plain
 from provisa.api.mcp import tools as mcp_tools
 from provisa.vector.text_runtime import from_rows as text_from_rows
 from provisa.api.mcp import code_upload
@@ -575,7 +576,10 @@ _TOOLS: list[Any] = [
             "this result is what makes registration actually succeed — a guessed columns list "
             "gets refused by the server's own validation, every time. A "
             "column's supplied_tags are the tags its source gives it, which registering the table "
-            "applies; its suppliedTags in registerTable keeps only those it lists."
+            "applies; its suppliedTags in registerTable keeps only those it lists. A column's tags "
+            "in registerTable puts natural_language (its text is searched by meaning) or "
+            "nl_timestamp (the row's last-modified time) on it; the answer's text_proposal says "
+            "which columns of the registered table read as prose, and tags none of them."
         ),
         "input_schema": {
             "type": "object",
@@ -3109,7 +3113,7 @@ async def _run_chat_anthropic(
                         attachments=attachments,
                     )
                 )
-                content = json.dumps(result, default=str)
+                content = dumps_plain(result)
                 is_error = False
             except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
                 content = _tool_error(exc)
@@ -3445,7 +3449,7 @@ async def _run_chat_aisuite(
                         attachments=attachments,
                     )
                 )
-                content = json.dumps(result, default=str)
+                content = dumps_plain(result)
                 is_error = False
             except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
                 content = _tool_error(exc)

@@ -27,7 +27,7 @@ and the other half stays free whatever the jobs hold. A record with no room fail
 
 from __future__ import annotations
 
-import json
+
 import threading
 import time
 import uuid
@@ -35,7 +35,8 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, get_args
 
 from provisa.api.errors import ApiError
-from provisa.core import settings_registry
+from provisa.api.json_response import dumps, loads
+from provisa.core import request_deadline, settings_registry
 from provisa.core.redis_factory import out_of_memory, redis_error
 
 NlJobState = Literal["pending", "running", "complete", "failed"]
@@ -77,22 +78,6 @@ async def _room(redis: Any) -> int | None:
         return None  # Redis's own meaning of 0: no maxmemory is set
     headroom = maxmemory * settings_registry.value("cache.redis_headroom_percent") // 100
     return maxmemory - headroom // 2 - int(info["used_memory"])
-
-
-def _json_default(obj: Any) -> Any:
-    """Serialize values that appear in executed query results but are not JSON
-    native — notably Decimal (numeric DB columns) and date/datetime."""
-    import datetime
-    import decimal
-
-    if isinstance(obj, decimal.Decimal):
-        # REQ-1961 (amended 2026-11-24): a sized numeric is the string of its exact digits.
-        from provisa.core.numeric_type import decimal_text
-
-        return decimal_text(obj)
-    if isinstance(obj, (datetime.date, datetime.datetime, datetime.time)):
-        return obj.isoformat()
-    raise TypeError(f"Object of type {obj.__class__.__name__} is not JSON serializable")
 
 
 @dataclass
@@ -181,6 +166,14 @@ class InMemoryJobStore:
             job.state = state
 
 
+def _count(size: int) -> int:
+    """``size`` more bytes of records in flight (fewer when negative); all of them now."""
+    global _in_flight
+    with _in_flight_lock:
+        _in_flight += size
+        return _in_flight
+
+
 class RedisJobStore:  # REQ-371
     """Redis-backed job store."""
 
@@ -196,13 +189,10 @@ class RedisJobStore:  # REQ-371
 
     async def put(self, job: NlJob) -> None:
         """Keep ``job``'s record. Raises NlJobNotKept, writing nothing, when Redis has no room."""
-        global _in_flight
-        record = json.dumps(job.to_dict(), default=_json_default).encode()
-        with _in_flight_lock:
-            # Counted before the memory is read: of two writes at once, the later sees the earlier.
-            _in_flight += len(record)
-            claimed = _in_flight
-        try:
+        record = dumps(job.to_dict())
+        size = len(record)
+        # Counted before the memory is read: of two writes at once, the later sees the earlier.
+        with request_deadline.holding(lambda: _count(size), lambda: _count(-size)) as claimed:
             left = await _room(self._redis)
             if left is not None and claimed * _COPIES_ARRIVING > left:
                 raise NlJobNotKept(len(record))
@@ -212,9 +202,6 @@ class RedisJobStore:  # REQ-371
                 if out_of_memory(exc):  # another process took the room
                     raise NlJobNotKept(len(record)) from exc
                 raise
-        finally:
-            with _in_flight_lock:
-                _in_flight -= len(record)
 
     async def _write(self, job_id: str, record: bytes) -> None:
         await self._redis.set(self._key(job_id), record, ex=_JOB_TTL)
@@ -228,14 +215,14 @@ class RedisJobStore:  # REQ-371
             job.state = "failed"
             job.branches = {t: BranchResult(error=refused.detail) for t in get_args(NlTarget)}
             # Written past the jobs' line: a small record in place of the one already kept.
-            await self._write(job.job_id, json.dumps(job.to_dict()).encode())
+            await self._write(job.job_id, dumps(job.to_dict()))
             raise
 
     async def get(self, job_id: str) -> NlJob | None:
         raw = await self._redis.get(self._key(job_id))
         if raw is None:
             return None
-        return NlJob.from_dict(json.loads(raw))
+        return NlJob.from_dict(loads(raw))
 
     async def update_branch(self, job_id: str, target: NlTarget, branch: BranchResult) -> None:
         job = await self.get(job_id)

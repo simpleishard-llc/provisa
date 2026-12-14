@@ -80,7 +80,9 @@ def _input(**over):
         unique_constraints=[],
     )
     fields.update(over)
-    return SimpleNamespace(**fields)
+    from provisa.api.admin.types import TableInput
+
+    return TableInput(columns=[], **fields)
 
 
 def test_table_model_from_input_maps_unique_constraints():

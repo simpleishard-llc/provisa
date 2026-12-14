@@ -1528,9 +1528,9 @@ OrderBy 使用 `{column: direction}` 格式，方向為六值列舉：
 
 ```graphql
 {
-  orders(order_by: [{customers: {name: asc}}]) {
+  orders(order_by: [{customer: {name: asc}}]) {
     id
-    customers { name }
+    customer { name }
   }
 }
 ```

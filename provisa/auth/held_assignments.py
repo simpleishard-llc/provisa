@@ -250,20 +250,21 @@ async def held_assignments(
             auth.get("assignments_source", CLAIMS),
             auth.get("default_assignments") or [],
         )
+        # Settled with the org still bound: its role definitions judge the claimant's roles.
+        return await settle(
+            read,
+            identity=identity,
+            claimant=await is_bootstrap_claimant(state, identity.user_id),
+            org_id=org_id,
+            # A single-tenant deployment has no tenant org (as the HTTP middleware reads it).
+            root_org_id=_root_org_id(state) if getattr(state, "multitenancy", False) else None,
+            # The roles are judged by the state the sign-in is served by, the one every other
+            # read here takes.
+            roles_now=lambda: state.roles,
+        )
     finally:
         if token is not None:
             reset_current_org(token)
-    return await settle(
-        read,
-        identity=identity,
-        claimant=await is_bootstrap_claimant(state, identity.user_id),
-        org_id=org_id,
-        # A single-tenant deployment has no tenant org (as the HTTP middleware reads it).
-        root_org_id=_root_org_id(state) if getattr(state, "multitenancy", False) else None,
-        # The roles are judged by the state the sign-in is served by, the one every other read
-        # here takes.
-        roles_now=lambda: state.roles,
-    )
 
 
 async def sign_in_roles(

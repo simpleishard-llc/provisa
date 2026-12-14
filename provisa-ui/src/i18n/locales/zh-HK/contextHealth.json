@@ -79,6 +79,16 @@
     "coverageDescribed": "已描述",
     "coverageUndescribed": "未描述",
     "coverageDraftTerm": "起草詞彙",
-    "coverageDrafted": "已根據欄位描述起草「{{name}}」。請在本體頁面確認。"
+    "coverageDrafted": "已根據欄位描述起草「{{name}}」。請在本體頁面確認。",
+    "bulkAcceptOpen": "接受建議的術語邊",
+    "bulkAcceptHint": "每一行是旁邊所計表關係建議的一條術語邊。接受會將選取的術語邊作為一次變更確認，您可以復原該變更。",
+    "bulkAcceptChoose": "接受從 {{from}} 到 {{to}} 的邊",
+    "bulkAcceptWithout": "未建議術語邊的關係：{{count}}",
+    "bulkAccept": "接受術語邊：{{count}}",
+    "bulkAcceptLatest": "於 {{when}} 一起接受的術語邊：{{count}}",
+    "bulkAcceptUndo": "復原",
+    "bulkAcceptTitle": "接受建議的術語邊",
+    "bulkAcceptEdge": "術語邊",
+    "bulkAcceptCovers": "關係"
   }
 }

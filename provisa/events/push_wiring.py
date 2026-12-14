@@ -631,6 +631,33 @@ async def _run_logical_stream(
             await asyncio.sleep(_CHANGE_STREAM_RETRY_SECONDS)
 
 
+async def tables_landed_by_key(state: Any, conn: Any, table_ids: set[int]) -> set[int]:
+    """Those of the registered tables ``table_ids`` whose change events a listener here lands by
+    primary key (:func:`wire_push_listeners`), so that each changed row is named as it lands. A
+    feed that says only that a table changed names none, and a table the store lands through its
+    own pipeline passes its rows by Provisa."""
+    if not table_ids:
+        return set()
+    from provisa.api.admin.db_queries import fetch_tables
+    from provisa.core.cache_ttl import NEVER_EXPIRES
+    from provisa.federation.registry_view import registered_sources
+    from provisa.federation.replica_routing import resolved_cache_ttl
+
+    sources = {s.id: s for s in await registered_sources(state, conn)}
+    landed = set()
+    for tbl in await fetch_tables(conn):
+        src = sources.get(tbl["source_id"])
+        if tbl["id"] not in table_ids or src is None:
+            continue
+        if _source_type_of(src) not in _LISTENER_SOURCE_TYPES and not _captured_by_cdc(src, tbl):
+            continue
+        if resolved_cache_ttl(src, tbl) == NEVER_EXPIRES:
+            continue  # REQ-2031: lands once; no change at its source is listened for
+        if not _lands_by_pipeline(state.federation_engine, src, tbl):
+            landed.add(tbl["id"])
+    return landed
+
+
 def landing_time_column_of(tbl: Any) -> str | None:
     """The landing-time column a Kafka table declares (REQ-813), from a registered-table row or a
     model table; None when it declares none."""
@@ -1163,6 +1190,11 @@ async def _run_listener(
                 row_materialize=row_materialize,
                 node=node,
             )
+        # REQ-2282: the rows are noted for the table's text embeddings before the batch is
+        # acknowledged, so none is lost: a batch read again notes them again.
+        from provisa.vector.text_runtime import rows_changed
+
+        await rows_changed(state, key, [event.row for event in events])
         # REQ-1733: an upsert of the row the table already held changed nothing -- a change the
         # build already copied, applied again -- so it is no change to tell anyone of. A
         # row-level table's apply refreshes keys from the source and reports no such upsert.

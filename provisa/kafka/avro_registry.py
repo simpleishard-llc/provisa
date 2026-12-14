@@ -35,6 +35,7 @@ from typing import Any
 
 from provisa.core.http_failure import describe_http_failure
 from provisa.security import sandbox_egress  # REQ-2006
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 log = logging.getLogger(__name__)
 
@@ -184,6 +185,8 @@ class SchemaRegistry:
     def __init__(self, settings: RegistrySettings) -> None:
         self._settings = settings
         self._url = settings.url.rstrip("/")
+        #: The address as a refusal names it.
+        self._shown = shown_address(self._url)
         self._schemas: dict[int, Any] = {}
         self._client: Any = None
 
@@ -231,7 +234,9 @@ class SchemaRegistry:
         except httpx.HTTPError as exc:
             raise self._unreachable(describe_http_failure(exc)) from exc
         except OSError as exc:
-            raise self._unreachable(f"{type(exc).__name__} reaching GET {url}: {exc}") from exc
+            raise self._unreachable(
+                f"{type(exc).__name__} reaching GET {shown_address(url)}: {exc}"
+            ) from exc
 
     def _unreachable(self, error: str) -> SchemaRegistryRefusal:
         """``error`` names the address the request went to, so the message does not again."""
@@ -247,9 +252,9 @@ class SchemaRegistry:
             raise SchemaRegistryRefusal(
                 502,
                 "subscribe.schema_registry_refused_credentials",
-                f"Schema registry {self._url} refused the source's credentials "
+                f"Schema registry {self._shown} refused the source's credentials "
                 f"(HTTP {response.status_code}, authentication {self._settings.auth!r})",
-                registry=self._url,
+                registry=self._shown,
                 http_status=response.status_code,
                 method=self._settings.auth,
             )
@@ -257,9 +262,9 @@ class SchemaRegistry:
             raise SchemaRegistryRefusal(
                 502,
                 "subscribe.schema_registry_error",
-                f"Schema registry {self._url} answered HTTP {response.status_code}: "
+                f"Schema registry {self._shown} answered HTTP {response.status_code}: "
                 f"{response.text[:200]}",
-                registry=self._url,
+                registry=self._shown,
                 http_status=response.status_code,
                 error=response.text[:200],
             )
@@ -283,9 +288,9 @@ class SchemaRegistry:
             raise SchemaRegistryRefusal(
                 502,
                 "subscribe.schema_id_unknown",
-                f"Schema registry {self._url} holds no schema with id {schema_id}: the message "
+                f"Schema registry {self._shown} holds no schema with id {schema_id}: the message "
                 "was written against another registry",
-                registry=self._url,
+                registry=self._shown,
                 schema_id=schema_id,
             )
         self._refuse_unless_answered(response)
@@ -295,8 +300,8 @@ class SchemaRegistry:
             raise SchemaRegistryRefusal(
                 502,
                 "subscribe.schema_not_avro",
-                f"Schema {schema_id} in registry {self._url} is {kind}, not Avro",
-                registry=self._url,
+                f"Schema {schema_id} in registry {self._shown} is {kind}, not Avro",
+                registry=self._shown,
                 schema_id=schema_id,
                 kind=kind,
             )

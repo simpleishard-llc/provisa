@@ -279,13 +279,15 @@ def _attributes(columns: list[dict], allowed: frozenset[str] | None) -> dict[str
                 "hidden_columns": 0,
             },
         )
-        if allowed is None or c["domain_id"] in allowed:
+        # A looked up attribute's column is the lookup table's, reached through the referencing one.
+        at = c if c["lookup"] is None else c["lookup"]
+        if allowed is None or {c["domain_id"], at["domain_id"]} <= allowed:
             held["columns"].append(
                 {
-                    "domain_id": c["domain_id"],
-                    "table_id": c["table_id"],
-                    "table_name": c["table_name"],
-                    "column_name": c["column_name"],
+                    "domain_id": at["domain_id"],
+                    "table_id": at["table_id"],
+                    "table_name": at["table_name"],
+                    "column_name": at["column_name"],
                     "term_id": c["term_id"],
                 }
             )

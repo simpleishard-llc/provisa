@@ -10,19 +10,23 @@
 
 import { Checkbox } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import type { RegisteredTable } from "../../types/admin";
+import type { RegisteredTable, Source } from "../../types/admin";
 import { FormChecks, FormField, FormLayout } from "../../components/form/FormLayout";
+import { ApprovalFlagField } from "../ApprovalFlagField";
 import { ParametersPanel } from "./ParametersPanel";
 import type { UpdateEditCol } from "./tableEditTypes";
 
-/** The Query section of a table's form: its aggregates, group-by and parameters. */
+/** The Query section of a table's form: its aggregates, group-by, approval flag and parameters. */
 export function TableQuerySection({
   editingTable,
   setEditingTable,
+  editSource,
   updateEditCol,
 }: {
   editingTable: RegisteredTable;
   setEditingTable: React.Dispatch<React.SetStateAction<RegisteredTable | null>>;
+  /** The table's source, whose own approval flag may already cover it (REQ-204). */
+  editSource: Source | undefined;
   updateEditCol: UpdateEditCol;
 }) {
   const { t } = useTranslation();
@@ -63,6 +67,12 @@ export function TableQuerySection({
             />
           </FormField>
         </FormChecks>
+        <ApprovalFlagField
+          of="table"
+          checked={editingTable.approvalHook}
+          onChange={(approvalHook) => setEditingTable({ ...editingTable, approvalHook })}
+          flaggedSource={editSource?.approvalHook ? editSource.id : null}
+        />
       </FormLayout>
       {/* REQ-1986: the table's parameters, and the steward's required switch. */}
       <ParametersPanel

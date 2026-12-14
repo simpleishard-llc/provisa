@@ -23,6 +23,10 @@ import { ModalLayout } from "../modal/ModalLayout";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import { useRequiredFields } from "../form/useRequiredFields";
 import type { RowEdit } from "./useRunProposals";
+import type { ListedTable } from "../../types/admin";
+import { KeyColumnSizes } from "./KeyColumnSizes";
+import type { KeyEnd } from "./keySizes";
+import type { KeySizes } from "./relationship-types";
 
 const CARDINALITIES = ["many-to-one", "one-to-many", "one-to-one"] as const;
 
@@ -40,6 +44,9 @@ interface ProposalEditDialogProps {
   /** REQ-2192: the two ends whose columns the reviewer supplies; null where the row names its
    *  own. */
   columns: { source: ColumnChoice; target: ColumnChoice } | null;
+  tables: ListedTable[];
+  /** REQ-826: the tables the row joins with the columns it names there, source then target. */
+  ends: KeyEnd[];
   /** What was already edited for the row. */
   edit: RowEdit | undefined;
   onSave: (edit: RowEdit | null) => void;
@@ -50,6 +57,8 @@ export function ProposalEditDialog({
   name,
   cardinality,
   columns,
+  tables,
+  ends,
   edit,
   onSave,
   onClose,
@@ -59,6 +68,11 @@ export function ProposalEditDialog({
   const [cardinalityValue, setCardinalityValue] = useState(edit?.cardinality ?? cardinality);
   const [sourceColumn, setSourceColumn] = useState<string | null>(edit?.source_column ?? null);
   const [targetColumn, setTargetColumn] = useState<string | null>(edit?.target_column ?? null);
+  const [keySizes, setKeySizes] = useState<KeySizes>(edit?.key_sizes ?? {});
+  // The two ends with the columns the reviewer supplies for a row that names none.
+  const supplied = [sourceColumn, targetColumn];
+  const keyed =
+    columns === null ? ends : ends.map((end, i) => ({ ...end, columns: supplied[i] ?? "" }));
   const trimmed = nameValue.trim();
   // REQ-1968: the name, and the two columns where the reviewer supplies them, are required; Save
   // marks what is missing instead of being disabled.
@@ -78,6 +92,7 @@ export function ProposalEditDialog({
       next.source_column = sourceColumn;
       next.target_column = targetColumn;
     }
+    if (Object.keys(keySizes).length > 0) next.key_sizes = keySizes;
     onSave(Object.keys(next).length === 0 ? null : next);
     onClose();
   };
@@ -120,6 +135,15 @@ export function ProposalEditDialog({
             </FormField>
           </>
         )}
+        {keyed.map((end) => (
+          <KeyColumnSizes
+            key={end.table}
+            tables={tables}
+            end={end}
+            sizes={keySizes}
+            onChange={setKeySizes}
+          />
+        ))}
         {cardinality !== null && (
           <FormField size="short">
             <Select

@@ -53,6 +53,8 @@ def _vector(i: int) -> list[float]:
 class DuckStore:
     """The materialization store on DuckDB; every row it answered is kept."""
 
+    takes_arrow = False  # each statement is run, and read by the test, as SQL
+
     def __init__(self) -> None:
         self.db = duckdb.connect()
         self.answered: list[list[tuple]] = []

@@ -362,6 +362,9 @@ def test_the_build_is_the_only_writer_of_surfaces():
         # the withdrawn table added, on a new mapping of its own (table_read._Members).
         "provisa/api/admin/table_read.py::__init__",
         "provisa/api/role_surface.py::install_surface",
+        # A changed JSON form setting (REQ-2171): every role's surface is derived again, under
+        # install_surface's lock, on a new mapping.
+        "provisa/api/role_surface.py::renew_surfaces",
     ]
 
 
@@ -484,6 +487,7 @@ def test_each_organisations_api_documents_list_its_own_tables():
             pk_columns={},
             joins={},
             exposed_to_physical={},
+            exact_decimals=False,
         )
         install_surface(
             state._active_runtime(),

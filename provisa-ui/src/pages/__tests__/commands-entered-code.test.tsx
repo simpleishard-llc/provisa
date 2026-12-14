@@ -74,6 +74,7 @@ const greetSource = (code: string): Source =>
     sentinelPath: null,
     downloadFrom: null,
     freshnessGate: false,
+    approvalHook: false,
   }) as unknown as Source;
 
 const held = vi.hoisted(() => ({

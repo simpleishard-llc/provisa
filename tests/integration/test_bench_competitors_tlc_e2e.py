@@ -10,13 +10,13 @@
 
 """The competitor comparison over the NYC TLC trips, end to end (REQ-2396).
 
-The bench PostgreSQL database, Hasura v2 Community Edition, PostGraphile v5 and the Apollo Server +
+The bench PostgreSQL database, Hasura v2 Community Edition, PostGraphile v5, Constellation and the Apollo Server +
 Prisma baseline come up in a compose project of their own on leased ports. The pinned January 2024 TLC trip file and the taxi-zone lookup
 are downloaded (checksums verified) and loaded with demo/named/perf/bench/tlc.py, and an isolated
 Provisa server reads the same tables on the perf demo's config cut to the TLC tables. Every volume
-form of competitor_volume.py, 1 to 100,000 rows, must return the same rows on all four products;
+form of competitor_volume.py, 1 to 100,000 rows, must return the same rows on all five products;
 the timing pass reports the cached figure NA for the products without a response cache; and the
-limits probe runs against all four to a ceiling past 100,000 rows. Never the perf VMs, never the
+limits probe runs against all five to a ceiling past 100,000 rows. Never the perf VMs, never the
 maintainer's local-dev instance.
 """
 
@@ -38,7 +38,12 @@ import pyarrow.parquet as pq
 import pytest
 import yaml
 
-from tests.integration.test_bench_competitors_e2e import COMPETITORS, SERVICES, compose_file
+from tests.integration.test_bench_competitors_e2e import (
+    COMPETITORS,
+    SERVICES,
+    compose_file,
+    endpoints_of,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.e2e, pytest.mark.bench]
 
@@ -47,6 +52,7 @@ BENCH = REPO / "demo" / "named" / "perf" / "bench"
 sys.path.insert(0, str(BENCH))  # the bench's modules import each other by their own names
 
 import competitor_check as cc  # noqa: E402
+import competitor_stack as cs  # noqa: E402
 import competitor_volume as cv  # noqa: E402
 import local_proof as lp  # noqa: E402
 import tlc  # noqa: E402
@@ -104,13 +110,10 @@ def stack() -> Iterator[Stack]:
         )
         lp.control_plane_on_stack({"bench-postgresql": ports["postgresql"]})
         server = start_provisa(ports["postgresql"], tmp)
+        endpoints = endpoints_of(server.base_url, ports)
+        cs.wait_answers(endpoints.url("constellation"), cc.headers_for("constellation"))
         yield Stack(
-            cc.Endpoints(
-                server.base_url,
-                hasura,
-                f"http://127.0.0.1:{ports['postgraphile']}",
-                f"http://127.0.0.1:{ports['apollo']}",
-            ),
+            endpoints,
             dsn,
             cv.busiest_zone(dsn, max(cv.SIZES)),
             tmp / "tlc",

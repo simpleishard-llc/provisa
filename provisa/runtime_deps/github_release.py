@@ -49,6 +49,8 @@ from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
+from provisa.api.admin.secret_redaction import redact_url_password  # REQ-1575
+
 API = "https://api.github.com"
 #: The release-asset address on github.com this module replaces.
 _WEB_HOST = "github.com"
@@ -174,7 +176,8 @@ def _list_assets(http: httpx.Client, repo: str, tag: str) -> dict[str, str]:
     response = _get(http, release_url)
     if response.status_code == HTTPStatus.NOT_FOUND:
         raise ReleaseAssetMissing(
-            f"{repo} has no release {tag} ({release_url}: HTTP 404)", release_url
+            f"{repo} has no release {tag} ({redact_url_password(release_url)}: HTTP 404)",
+            release_url,
         )
     if response.status_code != HTTPStatus.OK:
         raise _refused(response, f"the release {tag} of {repo} could not be read")

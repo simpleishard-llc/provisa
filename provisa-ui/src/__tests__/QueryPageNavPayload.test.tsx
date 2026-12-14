@@ -18,6 +18,8 @@ import { MemoryRouter, useNavigate } from "react-router-dom";
 
 const actions = { addTab: vi.fn(), updateActiveTabValues: vi.fn(), run: vi.fn() };
 const editor = { setValue: vi.fn() };
+// The open tab's response, as GraphiQL's store holds it: empty while a run is out.
+const store = { isFetching: false, response: "" };
 // GraphiQL's own default formatter (DEFAULT_PRETTIFY_QUERY in @graphiql/react), which the
 // toolbar's Prettify button calls through the store's onPrettifyQuery.
 async function graphiqlPrettify(query: string): Promise<string> {
@@ -46,7 +48,8 @@ vi.mock("@graphiql/react", async (importOriginal) => ({
       queryEditor: editor,
       onPrettifyQuery: graphiqlPrettify,
       schema: null,
-      tabs: [{ title: "Query", query: "" }],
+      isFetching: store.isFetching,
+      tabs: [{ title: "Query", query: "", response: store.response }],
       activeTabIndex: 0,
     }),
   useGraphiQLActions: () => actions,
@@ -69,6 +72,7 @@ vi.mock("../plugins/headers-quick-insert", () => ({ HeadersQuickInsert: () => nu
 import { MantineProvider } from "@mantine/core";
 import { QueryPage } from "../pages/QueryPage";
 
+const HANDED = { query: "{ orders { id } }", autoRun: true };
 const PRETTY = "{\n  orders {\n    id\n  }\n}\n";
 
 function Polly({
@@ -96,6 +100,8 @@ function renderPage(polly: React.ReactElement = <Polly />) {
 describe("QueryPage — a hand-off while the page is open", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    store.isFetching = false;
+    store.response = "";
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("{}", { status: 200 })),
@@ -163,5 +169,29 @@ describe("QueryPage — a hand-off while the page is open", () => {
       operationName: null,
     });
     await waitFor(() => expect(actions.run).toHaveBeenCalledTimes(1));
+  });
+
+  it("marks the handed query answered once its answer is in, and not before", async () => {
+    // REQ-2010: a demo's tour explains the answer, so its card waits for this mark.
+    const answered = () => document.querySelector("[data-graphql-answered]");
+    actions.run.mockImplementation(() => {
+      store.isFetching = true;
+      store.response = "";
+    });
+    const page = () => (
+      <MantineProvider>
+        <MemoryRouter initialEntries={[{ pathname: "/query", state: HANDED }]}>
+          <QueryPage />
+        </MemoryRouter>
+      </MantineProvider>
+    );
+    const { rerender } = render(page());
+    await waitFor(() => expect(actions.run).toHaveBeenCalledTimes(1));
+    rerender(page());
+    expect(answered()).toBeNull();
+    store.isFetching = false;
+    store.response = '{"data":{"orders":[{"id":1}]}}';
+    rerender(page());
+    await waitFor(() => expect(answered()).not.toBeNull());
   });
 });

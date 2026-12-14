@@ -50,6 +50,7 @@ export interface Source {
   dialect: string | null;
   isSystem: boolean; // a source Provisa runs for itself: not offered by Register table
   withdrawn: boolean; // REQ-1921: out of production until put back
+  indexesUnread: string | null; // REQ-2404: why its tables' indexes could not be read; null = they were
   setupOutcomes: SourceSetupOutcomes; // REQ-2262: the setup stepper's record
   cacheEnabled: boolean;
   cacheTtl: number | null;
@@ -61,6 +62,7 @@ export interface Source {
   sentinelPath: string | null; // REQ-1148: freshness sentinel marker URL
   downloadFrom: string | null; // REQ-2113: where its file is downloaded from
   freshnessGate: boolean; // REQ-860: gate reads on a freshness decision
+  approvalHook: boolean; // REQ-204: the approval hook is asked for its every table
   maxLiveConcurrency: number | null; // cap on concurrent live reads; null = no cap
   gqlNamingConvention: string | null;
   path: string | null;
@@ -376,6 +378,10 @@ export interface TableColumn {
   computedGqlAlias: string;
   description: string | null;
   dataType: string | null;
+  /** REQ-826: dataType while its size was measured from the data and not declared; else null. */
+  measuredType?: string | null;
+  /** REQ-826: in a form, the measured size is declared as it stands when it is saved. */
+  declareSize?: boolean;
   /** REQ-2171: the subtype the column was registered as; dataType is its base. */
   subtype?: string | null;
   nativeFilterType: string | null;
@@ -458,6 +464,7 @@ export interface LiveOutputConfig {
   topic: string | null;
   keyColumn: string | null;
   bootstrapServers: string | null;
+  role?: string | null; // REQ-286: the role a Kafka output publishes as
 }
 
 export interface LiveKafkaConfig {
@@ -629,6 +636,7 @@ export interface RegisteredTable {
   productIds: string[]; // REQ-1634: the products it is a member of, read-only: set on the product
   enableAggregates: boolean;
   enableGroupBy: boolean;
+  approvalHook: boolean; // REQ-204: the approval hook is asked for it
   canDeployToDb: boolean;
   writeOps: string[]; // the data writes the table's source can take (insert, update, delete)
   live: LiveDeliveryConfig | null;
@@ -677,6 +685,7 @@ export const LISTED_COLUMN_FIELDS = [
   "computedSqlAlias",
   "description",
   "dataType",
+  "subtype", // REQ-826: money is stored as a numeric and declares its size
   "nativeFilterType",
   "nativeFilterRequired",
   "requiredBySteward",

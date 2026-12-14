@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import random
 import uuid
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -31,6 +32,7 @@ from tests.unit.json_encoder.cases import (
     CASES,
     C,
     JSON_TEXT,
+    both_forms,
     joined_table,
     orders,
     project,
@@ -53,19 +55,25 @@ IDS = [f"{c[0]}-{c[2]}" for c in SCALAR]
 
 def rest(table, columns, agg_alias=None, batches=None):
     batches = table.to_batches() if batches is None else batches
-    return compare(
-        "rest",
-        lambda: ref.rest(table.schema, batches, columns, "t", agg_alias),
-        lambda: rs.encode_rest(rust_batches(batches), columns, agg_alias),
+    return both_forms(
+        lambda cols: compare(
+            "rest",
+            lambda: ref.rest(table.schema, batches, cols, "t", agg_alias),
+            lambda: rs.encode_rest(rust_batches(batches), cols, agg_alias),
+        ),
+        columns,
     )
 
 
 def rest_csv(table, columns):
+    """A CSV carries a decimal's exact digits whatever the setting: it is compiled with exact
+    decimals on (``CompilationContext.with_exact_decimals``)."""
     batches = table.to_batches()
+    cols = [replace(c, exact_decimals=True) for c in columns]
     return compare(
         "rest_csv",
-        lambda: ref.rest_csv(table.schema, batches, columns, "t"),
-        lambda: rs.encode_rest_csv(rust_batches(batches), columns),
+        lambda: ref.rest_csv(table.schema, batches, cols, "t"),
+        lambda: rs.encode_rest_csv(rust_batches(batches), cols),
     )
 
 

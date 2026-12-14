@@ -155,6 +155,11 @@ async def _column_tags(conn: "Connection") -> dict[tuple[int, str], set[str]]:
     return out
 
 
+async def technical_columns(conn: "Connection") -> set[tuple[int, str]]:
+    """Every column tagged technical, as (table id, column name)."""
+    return {at for at, tags in (await _column_tags(conn)).items() if EXCLUDING_TAG in tags}
+
+
 async def _technical_tables(conn: "Connection") -> set[int]:
     rows = (
         await conn.execute_core(

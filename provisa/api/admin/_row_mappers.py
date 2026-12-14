@@ -120,6 +120,9 @@ def _source_from_row(row, *, connection: bool) -> SourceType:
     registry); only a caller holding source_registration is given them."""
     import json as _json
 
+    from provisa.api.app import state
+    from provisa.core import source_indexes
+
     raw_mapping = row.get("mapping") or {}
     mapping_json = _json.dumps(raw_mapping) if isinstance(raw_mapping, dict) else str(raw_mapping)
     raw_hints = row.get("federation_hints") or {}
@@ -146,6 +149,7 @@ def _source_from_row(row, *, connection: bool) -> SourceType:
         sentinel_path=row.get("sentinel_path"),  # REQ-1148
         download_from=row.get("download_from"),  # REQ-2113
         freshness_gate=bool(row.get("freshness_gate", False)),  # REQ-860
+        approval_hook=row["approval_hook"],  # REQ-204
         gql_naming_convention=row.get("gql_naming_convention"),
         path=row.get("path") if connection else None,
         allowed_domains=list(row.get("allowed_domains") or []),
@@ -157,6 +161,7 @@ def _source_from_row(row, *, connection: bool) -> SourceType:
         change_signal=row.get("change_signal") or "ttl",  # REQ-929
         is_system=bool(row.get("is_system", False)),
         cdc=_cdc_from_row(row) if connection else None,
+        indexes_unread=source_indexes.unread(state, row["id"]) if connection else None,  # REQ-2404
         setup_outcomes=setup_outcomes_type(row["setup_outcomes"]),  # REQ-2262
     )
 

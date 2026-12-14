@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from tests.helpers import stand_in_plan
 
 pa = pytest.importorskip("pyarrow")
 
@@ -205,7 +206,7 @@ class TestFlightSqlDispatchHopCount:
         srv = self._server()
         calls = self._counting_run_on_loop(monkeypatch, srv)
 
-        plan = SimpleNamespace(
+        plan = stand_in_plan(
             warnings=[],  # REQ-1350: nothing to say
             materialize=None,  # as _Plan: no delivery asked for (REQ-1194)
             embedded=None,  # as _Plan: no embed() (REQ-2002)
@@ -264,7 +265,7 @@ class TestFlightSqlDispatchHopCount:
         srv = self._server()
         calls = self._counting_run_on_loop(monkeypatch, srv)
 
-        plan = SimpleNamespace(
+        plan = stand_in_plan(
             warnings=[],  # REQ-1350: nothing to say
             materialize=None,  # as _Plan: no delivery asked for (REQ-1194)
             embedded=None,  # as _Plan: no embed() (REQ-2002)

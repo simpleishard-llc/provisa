@@ -12,7 +12,8 @@
 //! it (drivers.postgresql._raw_kinds): a type oid of `RAW_OIDS`, read by that type's rule below;
 //! `TEXT_KIND` for a type psycopg reads as its text (a range, an enum, a type with no loader); or
 //! the negated element kind for an array of them. A column whose loader this reader does not
-//! mirror keeps psycopg's rows.
+//! mirror keeps psycopg's rows. A nested list that comes as its rows has their shape for a kind
+//! (`rows::RowsShape`), and its cell is the text of its JSON.
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -25,6 +26,7 @@ use pyo3::types::PyList;
 
 use crate::pyrows::{clock_us, days, Cells, DAY_US};
 use crate::pyval::{Dec, Dt, Error, Res, Tz, Zone, P};
+use crate::rows::Kind;
 
 /// The column type oids this reader reads (`pg_type.oid`), each with the rule below.
 pub const RAW_OIDS: &[u32] = &[
@@ -97,14 +99,14 @@ pub fn prepare_pg(path: &str) -> PyResult<()> {
 pub struct PgBatches {
     results: Vec<Py<PyAny>>,
     zone: Option<String>,
-    kinds: Vec<i64>,
+    kinds: Vec<Kind>,
 }
 
 #[pymethods]
 impl PgBatches {
     #[new]
     #[pyo3(signature = (results, zone, kinds))]
-    fn new(results: Bound<'_, PyList>, zone: Option<String>, kinds: Vec<i64>) -> Self {
+    fn new(results: Bound<'_, PyList>, zone: Option<String>, kinds: Vec<Kind>) -> Self {
         PgBatches {
             results: results.iter().map(Bound::unbind).collect(),
             zone,
@@ -150,7 +152,7 @@ pub struct PgRead {
     libpq: &'static Libpq,
     results: Vec<Ptr>,
     aware: Aware,
-    kinds: Vec<i64>,
+    kinds: Vec<Kind>,
 }
 
 impl PgBatches {
@@ -168,7 +170,7 @@ impl PgRead {
     pub fn of<'a>(
         results: impl Iterator<Item = &'a RawResult>,
         zone: Option<&str>,
-        kinds: Vec<i64>,
+        kinds: Vec<Kind>,
     ) -> Result<PgRead, String> {
         Ok(PgRead {
             libpq: ops_pgexec::libpq::libpq()?,
@@ -189,9 +191,9 @@ pub fn without_python<T>(f: impl FnOnce() -> T) -> T {
     out
 }
 
-/// A cell PostgreSQL's text alone cannot give (a numeric NaN or infinity, a date Python's calendar
-/// cannot hold), read as the row reader reads the Python value psycopg loads: the one place the
-/// reader takes the GIL, and only for such a cell.
+/// A cell PostgreSQL's text alone cannot give (a numeric NaN or infinity), read as the row reader
+/// reads the Python value psycopg loads: the one place the reader takes the GIL, and
+/// only for such a cell.
 fn through_python(f: impl for<'py> FnOnce(Python<'py>, &Cells<'py>) -> PyResult<P<'static>>) -> Res<P<'static>> {
     if WITHOUT_PYTHON.get() {
         return Err(refused("a value only Python reads"));
@@ -250,7 +252,8 @@ impl Arena {
 /// What a column of `kind` can put in the arena per byte of its text, at most: a numeric's
 /// digits, a bytea's bytes (both no longer than the text), an array's elements unescaped and
 /// then read (each step no longer than its input).
-fn arena_factor(kind: i64) -> usize {
+fn arena_factor(kind: &Kind) -> usize {
+    let Kind::Type(kind) = *kind else { return 0 };
     match kind {
         k if k < 0 => 2,
         790 => 2,
@@ -276,7 +279,7 @@ impl PgRead {
                     return Err(refused(format!("the result has {width} columns, the kinds {}", self.kinds.len())));
                 }
                 let mut room = 0usize;
-                for (j, &kind) in self.kinds.iter().enumerate() {
+                for (j, kind) in self.kinds.iter().enumerate() {
                     let factor = arena_factor(kind);
                     if factor > 0 {
                         for i in 0..rows {
@@ -290,7 +293,7 @@ impl PgRead {
                     if (l.fformat)(res, j) != 0 {
                         return Err(refused("the PostgreSQL reader reads text results; this column is binary"));
                     }
-                    let kind = self.kinds[j as usize];
+                    let kind = &self.kinds[j as usize];
                     let delim = delimiter((l.ftype)(res, j));
                     let mut column = Vec::with_capacity(rows as usize);
                     for i in 0..rows {
@@ -301,7 +304,10 @@ impl PgRead {
                         let p = (l.getvalue)(res, i, j) as *const u8;
                         let n = (l.getlength)(res, i, j) as usize;
                         let text: &'static [u8] = std::slice::from_raw_parts(p, n);
-                        column.push(value(kind, delim, text, self.aware, &mut arena)?);
+                        column.push(match kind {
+                            Kind::Type(kind) => value(*kind, delim, text, self.aware, &mut arena)?,
+                            Kind::Rows(rows) => rows.cell(text)?,
+                        });
                     }
                     columns.push(column);
                 }
@@ -435,12 +441,6 @@ fn uuid(text: &[u8]) -> Res<[u8; 16]> {
     Ok(out)
 }
 
-/// A date or timestamp's text Python's calendar cannot hold: BC, or past year 9999
-/// (postgresql._past_python_calendar).
-fn past_calendar(text: &[u8]) -> bool {
-    text.ends_with(b" BC") || text.iter().position(|b| *b == b' ').unwrap_or(text.len()) > 10
-}
-
 fn infinity(text: &[u8]) -> i8 {
     match text {
         b"infinity" => 1,
@@ -456,12 +456,23 @@ fn digits(t: &[u8]) -> Res<i64> {
     Ok(t.iter().fold(0i64, |a, b| a * 10 + (b - b'0') as i64))
 }
 
-/// `YYYY-MM-DD` as days from 1970-01-01.
-fn ymd(t: &[u8]) -> Res<i64> {
-    if t.len() != 10 || t[4] != b'-' || t[7] != b'-' {
+/// A date's or timestamp's text without its era, and whether that is BC, which ends the text.
+fn era(text: &[u8]) -> (&[u8], bool) {
+    match text.strip_suffix(b" BC") {
+        Some(t) => (t, true),
+        None => (text, false),
+    }
+}
+
+/// `YYYY-MM-DD`, its year of four digits or more, as days from 1970-01-01. The last year an Arrow
+/// timestamp in seconds holds has twelve.
+fn ymd(t: &[u8], bc: bool) -> Res<i64> {
+    let y = t.len().saturating_sub(6);
+    if !(4..=12).contains(&y) || t[y] != b'-' || t[y + 3] != b'-' {
         return Err(refused("not PostgreSQL's ISO text of a date"));
     }
-    Ok(days(digits(&t[0..4])? as i32, digits(&t[5..7])? as u8, digits(&t[8..10])? as u8))
+    let year = digits(&t[..y])?;
+    Ok(days(if bc { 1 - year } else { year }, digits(&t[y + 1..y + 3])? as u8, digits(&t[y + 4..])? as u8))
 }
 
 fn date(text: &[u8]) -> Res<P<'static>> {
@@ -469,11 +480,8 @@ fn date(text: &[u8]) -> Res<P<'static>> {
     if sign != 0 {
         return Ok(P::InfDate(sign));
     }
-    if past_calendar(text) {
-        let t = ascii(text)?;
-        return through_python(|py, cells| cells.read(&cells.calendar_text_of(py, t)?, None));
-    }
-    Ok(P::Date(ymd(text)? as i32))
+    let (text, bc) = era(text);
+    Ok(P::Date(ymd(text, bc)?))
 }
 
 /// `HH:MM:SS[.ffffff]` as microseconds into the day.
@@ -541,15 +549,12 @@ fn timestamp(text: &[u8], aware: Option<Aware>) -> Res<P<'static>> {
     if sign != 0 {
         return Ok(P::InfDt(sign, aware.is_some()));
     }
-    if past_calendar(text) {
-        let t = ascii(text)?;
-        return through_python(|py, cells| cells.read(&cells.calendar_text_of(py, t)?, None));
-    }
-    if text.len() < 19 || text[10] != b' ' {
+    let (text, bc) = era(text);
+    let Some(gap) = text.iter().position(|b| *b == b' ') else {
         return Err(refused("not PostgreSQL's ISO text of a timestamp"));
-    }
-    let day = ymd(&text[0..10])?;
-    let rest = &text[11..];
+    };
+    let day = ymd(&text[..gap], bc)?;
+    let rest = &text[gap + 1..];
     let (clock_text, off_text) = match aware {
         None => (rest, None),
         Some(_) => match rest.iter().rposition(|b| *b == b'+' || *b == b'-') {
@@ -557,7 +562,7 @@ fn timestamp(text: &[u8], aware: Option<Aware>) -> Res<P<'static>> {
             None => return Err(refused("a timestamptz's text has no offset")),
         },
     };
-    let local_us = day * DAY_US + clock(clock_text)?;
+    let local_us = day as i128 * DAY_US as i128 + clock(clock_text)? as i128;
     Ok(match (aware, off_text) {
         (None, _) => P::Dt(Dt {
             local_us,
@@ -573,7 +578,7 @@ fn timestamp(text: &[u8], aware: Option<Aware>) -> Res<P<'static>> {
             })
         }
         (Some(Aware::Utc), Some(o)) => {
-            let off = offset(o)? as i64;
+            let off = offset(o)? as i128;
             P::Dt(Dt {
                 local_us: local_us - off * 1_000_000,
                 offset: Some(0),
@@ -582,6 +587,19 @@ fn timestamp(text: &[u8], aware: Option<Aware>) -> Res<P<'static>> {
         }
         (Some(_), None) => unreachable!("an aware timestamp's offset was found above"),
     })
+}
+
+/// The value of a date or timestamp a row holds as PostgreSQL's text (ir_types.CalendarText), by
+/// what the text has: a time of day, then an offset.
+pub(crate) fn calendar_text(text: &[u8]) -> Res<P<'static>> {
+    let (said, _) = era(text);
+    match said.iter().position(|b| *b == b' ') {
+        None => date(text),
+        Some(gap) => {
+            let zoned = said[gap..].iter().any(|b| *b == b'+' || *b == b'-');
+            timestamp(text, zoned.then_some(Aware::Session(None)))
+        }
+    }
 }
 
 // ---------------------------------------------------------------- the types read since REQ-2403

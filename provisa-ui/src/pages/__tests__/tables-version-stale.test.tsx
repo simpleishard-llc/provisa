@@ -131,6 +131,7 @@ function table(
     productIds: [], // REQ-1634
     enableAggregates: false,
     enableGroupBy: false,
+    approvalHook: false,
     canDeployToDb: false,
     writeOps: ["delete", "insert", "update"],
     live: null,
@@ -240,7 +241,7 @@ describe("a table edit another editor's change overtook", () => {
           "Make your change again on the table as it is now.",
       ),
     ).toBeInTheDocument();
-    expect(updateTable.mock.calls[0][0]).toMatchObject({ version: 11, description: undefined });
+    expect(updateTable.mock.calls[0][0]).toMatchObject({ version: 11, description: null });
 
     await userEvent.click(screen.getByTestId("table-edit-save"));
     await waitFor(() => expect(updateTable).toHaveBeenCalledTimes(2));

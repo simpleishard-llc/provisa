@@ -15,7 +15,8 @@ The artifacts are built, signed and published by the calcite engine release (REQ
 2026-11-10); Provisa builds none and reads them at the engine version it pins.
 
 The repository is the machine's: ``PROVISA_MAVEN_REPOSITORY``, else the mirror of ``central`` in
-``~/.m2/settings.xml`` (an enterprise Artifactory), else Maven Central.
+``~/.m2/settings.xml`` (an enterprise Artifactory), else Maven Central. Its URL may hold a login, so a
+message names it without the password (REQ-1575).
 """
 
 from __future__ import annotations
@@ -31,8 +32,15 @@ from pathlib import Path, PurePosixPath
 
 from defusedxml.ElementTree import parse as parse_xml
 
+from provisa.api.admin.secret_redaction import redact_url_password  # REQ-1575
 from provisa.core.host_lock import FileLock
-from provisa.runtime_deps.rate_limit import RETRY_STATUSES, RateLimited, RateLimitWaiter
+from provisa.runtime_deps.rate_limit import (
+    PUBLISHED_RETRY_STATUSES,
+    RETRY_STATUSES,
+    NotServed,
+    RateLimited,
+    RateLimitWaiter,
+)
 from provisa.runtime_deps.pgwire_bundles import (
     BundleSpec,
     BundleUnavailable,
@@ -77,20 +85,25 @@ def artifact_url(artifact: str, version: str, repo: str | None = None) -> str:
 
 def _get_ok(url: str, consume) -> None:
     """GET ``url`` and pass the 200 response to ``consume``. A 429 or 503 is waited out for its
-    Retry-After (``rate_limit``); a repository that keeps refusing is reported as rate-limiting."""
+    Retry-After (``rate_limit``); a repository that keeps refusing is reported as rate-limiting. A
+    404 from Maven Central itself is waited out too: every artifact asked for is pinned, so it is
+    published there. From any other repository a 404 says it does not hold the artifact."""
     import httpx
 
     waiter = RateLimitWaiter(url)
+    passing = PUBLISHED_RETRY_STATUSES if url.startswith(f"{CENTRAL}/") else RETRY_STATUSES
     while True:
         with httpx.stream("GET", url, follow_redirects=True, timeout=120.0) as resp:
-            if resp.status_code in RETRY_STATUSES:
+            if resp.status_code in passing:
                 try:
                     waiter.wait(resp.status_code, resp.headers.get("Retry-After"))
                 except RateLimited as exc:
                     raise BundleUnavailable(f"{exc}; Maven is rate-limiting") from exc
+                except NotServed as exc:
+                    raise BundleUnavailable(str(exc)) from exc
                 continue
             if resp.status_code != HTTPStatus.OK:
-                raise BundleUnavailable(f"{url}: HTTP {resp.status_code}")
+                raise BundleUnavailable(f"{redact_url_password(url)}: HTTP {resp.status_code}")
             consume(resp)
             return
 
@@ -112,11 +125,11 @@ def _download(url: str, out: Path, expected: str) -> None:
     try:
         _get_ok(url, _write_bundle)
     except httpx.HTTPError as exc:
-        raise BundleUnavailable(f"could not fetch {url}: {exc}") from exc
+        raise BundleUnavailable(f"could not fetch {redact_url_password(url)}: {exc}") from exc
     if sha.hexdigest() != expected:
         out.unlink()
         raise BundleUnavailable(
-            f"{url} has SHA-256 {sha.hexdigest()}, not the pinned {expected} "
+            f"{redact_url_password(url)} has SHA-256 {sha.hexdigest()}, not the pinned {expected} "
             "(provisa/runtime_deps/pgwire_bundle_digests.py)"
         )
 

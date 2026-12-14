@@ -31,6 +31,7 @@ from typing import Any, Protocol, cast
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.params import IMPLIED_VALUE
 from provisa.gql.mistakes import invalid_regex, regex_problem, type_mismatch
 from provisa.gql.expr_ast import (
     Binary,
@@ -1385,6 +1386,8 @@ class ExprLowering:
             if absent is not None:
                 return exp.Not(this=exp.Paren(this=absent)) if node.negated else absent
         is_expr = exp.Is(this=self.lower(node.operand), expression=exp.Null())
+        if node.implied:
+            is_expr.meta[IMPLIED_VALUE] = True
         return exp.Not(this=is_expr) if node.negated else is_expr
 
     # -- calls / case ------------------------------------------------------ #

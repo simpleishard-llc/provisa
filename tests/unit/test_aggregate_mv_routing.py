@@ -23,6 +23,7 @@ from __future__ import annotations
 from provisa.compiler.sql_types import CompilationContext
 from provisa.mv.models import MVDefinition, MVStatus
 from tests.sql_text import reinject
+from tests.helpers import stand_in_plan
 
 _VIEW_SQL = (
     'SELECT "region", COUNT(*) AS "n", SUM("amount") AS "total" '
@@ -104,7 +105,7 @@ async def test_a_build_is_planned_as_the_build_of_its_view(monkeypatch):
 
     async def _route(sql, role_id, **how):
         seen.update(how, sql=sql)
-        return SimpleNamespace(route=Route.ENGINE, exec_params=None)
+        return stand_in_plan(route=Route.ENGINE, exec_params=None)
 
     monkeypatch.setattr("provisa.pgwire._pipeline._govern_and_route", _route)
     monkeypatch.setattr("provisa.core.region_admin.session_vars", lambda state: {})

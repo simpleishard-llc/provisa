@@ -170,6 +170,8 @@ class EngineRuntime:  # REQ-825, REQ-840
 
         require_fake_engine(pg, self.engine.name, self._backend.computes_fakes)  # REQ-1494
         statement = self._addressed(pg)
+        if generated and self._backend.dialect == "postgres":
+            statement = self._indexes_told(statement)
         from provisa.transpiler.typed_columns import TYPED_DIALECTS
 
         if self._backend.dialect in TYPED_DIALECTS:
@@ -185,6 +187,17 @@ class EngineRuntime:  # REQ-825, REQ-840
         else:
             physical = self._backend.lower_physical(statement, generated=generated)
         return self._backend.exact_reads(self._state, physical)
+
+    def _indexes_told(self, pg: str | exp.Expr) -> str | exp.Expr:
+        """``pg`` with each of Provisa's own copies it reads told its indexes, as its nested reads
+        are stated by (REQ-2404). Any other table may be a foreign one, and is told none."""
+        from provisa.core import source_indexes
+        from provisa.transpiler.nested_reads import mark_indexes
+
+        copies = source_indexes.of_copies(self._state)
+        if not copies:
+            return pg
+        return mark_indexes(self._backend.statement(pg) if isinstance(pg, str) else pg, copies)
 
     def _addressed(self, pg: str | exp.Expr) -> str | exp.Expr:
         """``pg`` with each of the session's temporary tables at its address in the engine's store
@@ -659,6 +672,17 @@ class EngineRuntime:  # REQ-825, REQ-840
         """REQ-1673: the tables of one schema of a source's database (see introspect_schemas)."""
         return self._backend.introspect_tables(self._state, source, schema_name)
 
+    def sample_attached(
+        self,
+        source: Any,
+        schema_name: str,
+        table_name: str,
+        read: "Callable[[exp.Table], exp.Select]",
+    ) -> list[tuple] | None:
+        """REQ-2282: the rows ``read`` takes of a table not registered yet, through an attach of
+        its source made for this one read. ``None`` = the engine has no such attach of it."""
+        return self._backend.sample_attached(self._state, source, schema_name, table_name, read)
+
     # -- source lifecycle (REQ-825/840): registration/analyze through the abstraction --------
 
     def register_source(
@@ -676,6 +700,11 @@ class EngineRuntime:  # REQ-825, REQ-840
         """Deprovision a source on the bound engine. ``catalog_name`` (REQ-1266): the org-prefixed
         physical catalog to drop; ``None`` → bare name from ``source_id``."""
         self._backend.drop_source(self._state, source_id, catalog_name)
+
+    def release_source(self, source_id: str, catalog_name: str) -> None:
+        """REQ-1914: the source's connection has changed: the engine's attach of it made of the
+        one before goes, and the next statement that reads the source attaches it anew."""
+        self._backend.release_source(self._state, source_id, catalog_name)
 
     def analyze(self, source: Any, tables: list, catalog_name: str | None = None) -> None:
         """Refresh engine statistics for a source's tables (best-effort, behind the seam).
@@ -771,6 +800,25 @@ class EngineRuntime:  # REQ-825, REQ-840
             pk_columns=pk_columns,
             match_floor=match_floor,
             shape=shape,
+        )
+
+    @property
+    def takes_arrow(self) -> bool:
+        """Whether the bound engine's store takes rows as an Arrow batch (REQ-990)."""
+        return self._backend.takes_arrow
+
+    async def append_arrow(
+        self,
+        *,
+        schema: str,
+        table: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:
+        """Append ``batch`` to the store table ``schema.table`` as the bound engine's store takes
+        a bulk load, no value of it written into a statement (REQ-990, REQ-2404)."""
+        await self._backend.append_arrow(
+            self._state, schema=schema, table=table, columns=columns, batch=batch
         )
 
     def replica_address(self, *, source_id: str, schema_name: str, table_name: str) -> Any:

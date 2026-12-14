@@ -12,9 +12,11 @@
 // failure (private window, blocked site data) degrades to not-remembered rather than breaking.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { useRegionSelection } from "../useRegionSelection";
 import { REGION_ALL } from "../regionFilter";
+import { TourRunningContext } from "../../tour/tourRunning";
 import { storageKey as scopedKey } from "../../lib/browserStorage";
 
 const REGIONS = ["us", "eu"];
@@ -72,5 +74,23 @@ describe("useRegionSelection (REQ-1922)", () => {
     expect(result.current[0]).toBe("us"); // default despite unreadable storage
     expect(() => act(() => result.current[1]("eu"))).not.toThrow(); // write failure swallowed
     expect(result.current[0]).toBe("eu"); // in-memory selection still updates
+  });
+
+  it("is all regions while a tour runs, and the visitor's own choice again after", () => {
+    // REQ-2010: a tour's step may show a source or table the visitor's region selection hides.
+    let running = false;
+    const { result, rerender } = renderHook(() => useRegionSelection(REGIONS, "us"), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <TourRunningContext.Provider value={running}>{children}</TourRunningContext.Provider>
+      ),
+    });
+    act(() => result.current[1]("eu"));
+    running = true;
+    rerender();
+    expect(result.current[0]).toBe(REGION_ALL);
+    expect(localStorage.getItem(scopedKey("provisa.admin.regionFilter"))).toBe("eu");
+    running = false;
+    rerender();
+    expect(result.current[0]).toBe("eu");
   });
 });

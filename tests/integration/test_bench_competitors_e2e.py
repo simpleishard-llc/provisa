@@ -46,13 +46,15 @@ BENCH = REPO / "demo" / "named" / "perf" / "bench"
 sys.path.insert(0, str(BENCH))  # the bench's modules import each other by their own names
 
 import competitor_check as cc  # noqa: E402
+import competitor_limits as cl  # noqa: E402
+import competitor_stack as cs  # noqa: E402
 import competitor_volume as cv  # noqa: E402
 import local_proof as lp  # noqa: E402
 import tlc  # noqa: E402
 
 MONTH = "2024-01"
 
-SERVICES = ("postgresql", "hasura", "postgraphile", "apollo")
+SERVICES = ("postgresql", "hasura", "postgraphile", "constellation", "apollo")
 COMPETITORS = SERVICES[1:]
 _STACK_ENV = ("PG_HOST", "PG_PORT", "PG_USER", "PG_PASSWORD")
 
@@ -91,7 +93,7 @@ def services_file(ports: dict[str, int], tmp: Path) -> Path:
 
 
 def compose_file(ports: dict[str, int], tmp: Path, dataset: str) -> Path:
-    """The perf demo's postgresql, hasura, postgraphile and apollo services on leased ports
+    """The perf demo's postgresql, hasura, postgraphile, constellation and apollo services on leased ports
     (services_file). ``dataset`` is the one the database is loaded with (``orders`` or ``tlc``):
     Apollo's Prisma schema gets its relations only (relate.mjs)."""
     services = _services(ports)
@@ -112,6 +114,10 @@ def _services(ports: dict[str, int]) -> dict[str, Any]:
         ports=[f"127.0.0.1:{ports['postgresql']}:5432"],
     )
     services["hasura"]["ports"] = [f"127.0.0.1:{ports['hasura']}:8080"]
+    if "constellation" in services:
+        services["constellation"]["ports"] = [f"127.0.0.1:{ports['constellation']}:8000"]
+        metadata = lp.PERF / cl.CONSTELLATION_METADATA
+        services["constellation"]["volumes"] = [f"{metadata}:/metadata:ro"]
     for name, port in (("postgraphile", 5678), ("apollo", 4000)):
         if name not in services:
             continue
@@ -130,6 +136,12 @@ def _write(services: dict[str, Any], tmp: Path) -> Path:
     path = tmp / "docker-compose.competitors.yml"
     path.write_text(yaml.safe_dump({"services": services}, sort_keys=False))
     return path
+
+
+def endpoints_of(provisa: str, ports: dict[str, int]) -> cc.Endpoints:
+    return cc.Endpoints(
+        provisa=provisa, **{name: f"http://127.0.0.1:{ports[name]}" for name in COMPETITORS}
+    )
 
 
 @dataclass
@@ -178,13 +190,10 @@ def stack() -> Iterator[Stack]:
         cc.apply_hasura_metadata(hasura)  # the TLC tables' metadata, cc.HASURA_METADATA
         lp.control_plane_on_stack({"bench-postgresql": ports["postgresql"]})
         server = start_provisa(ports["postgresql"], tmp)
+        endpoints = endpoints_of(server.base_url, ports)
+        cs.wait_answers(endpoints.url("constellation"), cc.headers_for("constellation"))
         yield Stack(
-            cc.Endpoints(
-                server.base_url,
-                hasura,
-                f"http://127.0.0.1:{ports['postgraphile']}",
-                f"http://127.0.0.1:{ports['apollo']}",
-            ),
+            endpoints,
             ports["postgresql"],
             cv.busiest_zone(dsn, max(cc.FILTER_LIMIT, cc.NESTED_LIMIT)),
         )

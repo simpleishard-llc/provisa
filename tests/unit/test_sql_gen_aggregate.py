@@ -456,7 +456,7 @@ class TestAggregate:
             } }
         """)
         assert not validate(schema, doc)
-        q = compile_query(doc, ctx)[0]
+        q = compile_query(doc, ctx.with_exact_decimals())[0]
         assert q.has_nodes
         assert "COUNT(*)" in q.sql and 'FROM "public"."orders"' in q.sql
         assert (

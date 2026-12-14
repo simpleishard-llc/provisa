@@ -30,7 +30,11 @@ from typing import Any
 
 import sqlglot.expressions as exp
 
-from provisa.compiler.cte_utils import names_a_cte_in_scope, physical_tables
+from provisa.compiler.cte_utils import (
+    names_a_cte_in_scope,
+    physical_tables,
+    read_key,
+)
 from provisa.transpiler.kept_on_tree import kept_on
 
 _NF_PREFIX = "_nf_"
@@ -1120,6 +1124,11 @@ def _keep_column_names(arm: exp.Expression, names_from: exp.Expression) -> exp.E
     return arm.select(*renamed, append=False)
 
 
+def reads_table(tree: exp.Expr, key: str) -> bool:
+    """Whether ``tree`` reads the table ``key`` names (``cte_utils.read_tables``)."""
+    return any(read_key(t, (key,)) for t in tree.find_all(exp.Table))
+
+
 def drop_union_branches_for_table(
     tree: exp.Expr, table_name: str
 ) -> exp.Expr:  # REQ-599, REQ-1661, REQ-913
@@ -1133,12 +1142,11 @@ def drop_union_branches_for_table(
     that does not read the CTE itself) does: every row of it comes through the table, so the
     table stays in the statement and ``apply_dropped_tables`` refuses the read naming it (#312).
     A recursive arm is dropped like any branch; the walk keeps the rows that never read the table.
+    *table_name* is the table's key in the statement (``cte_utils.read_tables``).
     """
 
     def _has_from_table(select: exp.Select) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-        return any(
-            t.name == table_name and not names_a_cte_in_scope(t) for t in select.find_all(exp.Table)
-        )
+        return reads_table(select, table_name)
 
     root = tree
     modified = False
@@ -1235,7 +1243,7 @@ def apply_dropped_tables(
 
     for table_name, missing in dropped.items():
         tree = drop_union_branches_for_table(tree, table_name)
-        if table_name in find_api_table_names(tree):
+        if reads_table(tree, table_name):
             raise ParameterRequired(table_name, missing)
     return tree
 

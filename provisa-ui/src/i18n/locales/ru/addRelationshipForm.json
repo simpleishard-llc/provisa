@@ -9,6 +9,7 @@
     "sourceTableLabel": "Исходная таблица",
     "sourceColumnLabel": "Исходный столбец",
     "selectPlaceholder": "Выберите...",
+    "keySizeLabel": "Размер {{column}}",
     "targetTypeLabel": "Тип цели",
     "targetTypeTable": "Таблица",
     "targetTypeFunction": "Функция (вычисляемая)",

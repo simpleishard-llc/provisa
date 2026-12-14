@@ -37,7 +37,8 @@ import logging
 import contextlib
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+import weakref
+from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
@@ -58,8 +59,8 @@ from provisa.federation.duckdb_quoting import (
     secret_ddl,
     table_node,
 )
-from provisa.federation.file_locks import ReadersWriterGate
-from provisa.executor.drivers.duckdb_arrow import LOSSLESS_ARROW, answered_batches, arrow_rows
+from provisa.federation.file_locks import ReadersWriterGate, ReadHold
+from provisa.executor.drivers.duckdb_arrow import LOSSLESS_ARROW, answered_batches, engine_rows
 from provisa.executor.result import ArrowResult, ArrowStreamResult, QueryResult, ResultStream
 from provisa.federation import store_writer
 from provisa.federation.engine import build_duckdb_engine
@@ -77,8 +78,13 @@ from provisa.federation.runtime_support import (
 )
 
 from provisa.transpiler.transpile import written
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    import pyarrow as pa
+
     from provisa.transpiler.bind_style import BoundStatement
 
 log = logging.getLogger(__name__)
@@ -171,17 +177,20 @@ class _CatalogGate(ReadersWriterGate):
 
     def hold_reads(self, key: str, hold: _ReadHold) -> None:
         """Engage ``hold`` while any query reads, under ``key``; a key held already is kept."""
-        with self._cond:
-            if key in self._holds:
-                return
-            if self._readers:
-                hold.engage()
-            self._holds[key] = hold
+        shield = request_deadline.shielded()
+        with shield.lock:  # REQ-1905: a hold engaged is a hold this gate disengages
+            shield.settle()
+            with self._cond:
+                if key in self._holds:
+                    return
+                if self._readers:
+                    hold.engage()
+                self._holds[key] = hold
 
     def acquire_read(self) -> None:
         with self._cond:
             while self._writing:
-                self._cond.wait()
+                request_deadline.wait_turn(self._cond)
             if self._readers == 0:
                 engaged: list[_ReadHold] = []
                 try:
@@ -376,8 +385,16 @@ class _OpenStream:
         self._cursor_open = True
         self._ended = False
         self._shut = False  # ended by the runtime's close, not by its consumer
+        # Kept until the stream ends: tells it that its batches were dropped (ends_with).
+        self._dropped: weakref.ref[Any] | None = None
 
-    def batches(self) -> Iterator[Any]:
+    def ends_with(self, batches: Generator[Any]) -> Generator[Any]:
+        """``batches`` (of this stream), which ends it when dropped: one never pulled from runs no
+        ``finally`` of its own, and a request ended as it was handed its result drops it so."""
+        self._dropped = weakref.ref(batches, lambda _: self.end())
+        return batches
+
+    def batches(self) -> Generator[Any]:
         """The reader's batches; once the runtime has closed, refused by name."""
         batches = iter(self._reader)
         while True:
@@ -399,16 +416,21 @@ class _OpenStream:
             yield batch
 
     def end(self) -> None:
-        """Close the reader and the cursor and give the catalog read hold back (once)."""
-        with self._lock:
-            if self._ended:
-                return
-            self._ended = True
-            self._reader.close()
-            with self._cursor_lock:
-                self._cursor_open = False
-                self._runtime._close_cursor(self._cur)
-        self._runtime._stream_ended(self)
+        """Close the reader and the cursor and give the catalog read hold back (once), in a section
+        the request's deadline does not interrupt (REQ-1905)."""
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            with self._lock:
+                if self._ended:
+                    return
+                self._ended = True
+                self._dropped = None
+                self._reader.close()
+                with self._cursor_lock:
+                    self._cursor_open = False
+                    self._runtime._close_cursor(self._cur)
+            self._runtime._stream_ended(self)
 
     def end_at_close(self) -> None:
         """The runtime is closing: a batch being read is interrupted, then the stream ends."""
@@ -540,8 +562,11 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         self._streams_lock = threading.Lock()
         # REQ-1316: the cursor of every statement running or being read (``_open_cursor``), which
         # close interrupts: DuckDB does not close a connection while a cursor of it is in a call.
-        self._cursors: set[Any] = set()
-        self._cursors_lock = threading.Lock()
+        # Weak: a cursor whose request was ended as it was handed over, or as it was about to be
+        # closed, is dropped with that request, which closes it (REQ-1905).
+        self._cursors: weakref.WeakSet[Any] = weakref.WeakSet()
+        # Re-entrant: a dropped result the collector ends on a thread inside it closes its cursor.
+        self._cursors_lock = threading.RLock()
         self._closed = False
 
     # -- source exposure -------------------------------------------------------
@@ -673,6 +698,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             self._ch_relations.pop((parts[0].lower(), parts[1].lower(), parts[2].lower()), None)
         with self._dbx_lock:
             self._dbx_relations.pop(self._phys_key(source), None)
+        self._remote_tables.pop(self._phys_parts(source), None)
         if parts[0] not in self._phys_catalogs:
             return  # nothing of this source was ever exposed on this connection
 
@@ -703,12 +729,43 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         aliases = [a for a, sid in self._attach_source.items() if sid == source_id]
         with self._catalog_gate.write():
             for alias in aliases:
-                self._on_instance(f"DETACH {ident(alias)}")
-                del self._attach_source[alias]
-                self._raw_attached.discard(alias)
-                self._raw_attach_ddl.pop(alias, None)
-                self._phys_catalogs.discard(alias)
-                self._let_file_go(alias)
+                self._detach(alias)
+
+    def release_source(self, source_id: str, catalog: str) -> None:
+        """REQ-1914: let go of what this connection attached for ``source_id`` under ``catalog``,
+        whose connection has changed: the catalog its views stand in, and each remote database no
+        other catalog's view reads (an environment on the same connection shares it, REQ-1529).
+        Not under the catalogue gate, which waits for every reader: a statement waits for this,
+        and its own request may hold a result open. DuckDB keeps a detached database for the
+        results still reading it."""
+        if catalog in self._attach_source:
+            self._detach(catalog)
+        read = {alias for alias, _schema, _table in list(self._remote_tables.values())}
+        for alias in [a for a, sid in list(self._attach_source.items()) if sid == source_id]:
+            if alias in self._raw_attach_ddl and alias not in read:
+                self._detach(alias)
+
+    def _detach(self, alias: str) -> None:
+        """Detach one database attached for a source -- a remote one, or the catalog its views
+        stand in -- and forget what was exposed there."""
+        if alias not in self._unreachable:  # else it is detached already (_set_aside_unreachable)
+            self._on_instance(f"DETACH {ident(alias)}")
+        self._unreachable.pop(alias, None)
+        del self._attach_source[alias]
+        self._raw_attached.discard(alias)
+        self._raw_attach_ddl.pop(alias, None)
+        self._let_file_go(alias)
+        if alias not in self._phys_catalogs:
+            return
+        self._phys_catalogs.discard(alias)
+        for view in [v for v in list(self._remote_tables) if v[0] == alias]:
+            del self._remote_tables[view]
+        with self._ch_lock:
+            for key in [k for k in self._ch_relations if k[0] == alias.lower()]:
+                del self._ch_relations[key]
+        with self._dbx_lock:
+            for key in [k for k in self._dbx_relations if k[0] == alias.lower()]:
+                del self._dbx_relations[key]
 
     def _listing(self, run: Callable[[], _T]) -> _T:
         """``run`` -- a catalog listing on this connection -- with any raw attach whose server
@@ -910,7 +967,6 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         the source's http secret (credentials only there — never in a URL or a log line), and reads
         the table's (name, type) list from ClickHouse's system.columns over the same interface; a
         table ClickHouse does not have raises here, at attach."""
-        from provisa.core.catalog import _to_catalog_name
         from provisa.federation.clickhouse_http_scan import (
             ClickHouseRelation,
             columns_query,
@@ -940,11 +996,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 f"ClickHouse table {source.schema_name}.{source.table_name} (source "
                 f"{source.id!r}) does not exist or has no columns"
             )
-        key = (
-            _to_catalog_name(source.id).lower(),
-            source.schema_name.lower(),
-            source.table_name.lower(),
-        )
+        key = self._phys_key(source)  # REQ-1529: under the catalog of the environment served
         relation = ClickHouseRelation(
             base_url=base_url,
             database=source.schema_name,
@@ -1101,12 +1153,15 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
 
         @contextmanager
         def paused() -> Iterator[None]:
-            with self._catalog_gate.write():
-                self._on_instance(f"DETACH {ident(raw_alias)}")
-                try:
-                    yield
-                finally:
-                    self._on_instance(self._raw_attach_ddl[raw_alias])
+            # REQ-1905: a detach whose attach again never came would empty every later read.
+            with (
+                self._catalog_gate.write(),
+                request_deadline.holding(
+                    lambda: self._on_instance(f"DETACH {ident(raw_alias)}"),
+                    lambda: self._on_instance(self._raw_attach_ddl[raw_alias]),
+                ),
+            ):
+                yield
 
         self._file_holders[raw_alias] = (path, file_locks.register(path, paused))
 
@@ -1419,7 +1474,9 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             target = url.database if store_type in self._FILE_ATTACH_TYPES else _attach_url(url)
             if store_type == "duckdb":
                 if not target:
-                    raise RuntimeError(f"materialize store DSN {dsn!r} has no file path")
+                    raise RuntimeError(
+                        f"materialize store DSN {shown_address(dsn)!r} has no file path"
+                    )
                 from provisa.federation.materialize_broker import get_broker
 
                 self._store_broker = get_broker(target)
@@ -1598,6 +1655,37 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         )
         self._see_store_writes()
         return written
+
+    async def append_arrow(
+        self,
+        *,
+        schema: str,
+        table: str,
+        columns: Sequence[tuple[str, str]],
+        batch: pa.RecordBatch,
+    ) -> None:  # REQ-990, REQ-2404
+        """Append ``batch`` to the store table ``schema.table``: through the store broker for an
+        embedded DuckDB store (REQ-989), else through this connection's ATTACH of the server
+        store, which DuckDB writes with the store's own bulk COPY."""
+        del columns
+        self.ensure_materialize_attached()
+        if self._store_is_duckdb():
+            await self._land_guard.run(
+                lambda: self._store_broker.append_arrow(schema, table, batch)
+            )
+            return
+        from provisa.federation.store_connection import append_arrow_duckdb_native
+
+        def _run() -> None:
+            cur = open_cursor(self._con)
+            try:
+                append_arrow_duckdb_native(
+                    cur, catalog=self._MAT_STORE, schema=schema, table=table, batch=batch
+                )
+            finally:
+                close_cursor(cur)
+
+        await self._land_guard.run(_run)
 
     async def landed_table_exists(self, *, schema: str, table: str) -> bool:
         """Whether ``schema.table`` is landed, from the catalog of the store ``land_table`` writes:
@@ -1869,6 +1957,16 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         finally:
             self._close_cursor(cur)
 
+    def sample(self, source: Any, read: Callable[[exp.Table], exp.Select]) -> list[tuple]:
+        """REQ-2282: the rows ``read`` takes of the source's table, attached for the read."""
+        self.attach_source(source)
+        self._phys_name(source)  # the catalog and schema the physical table is named in
+        cur = self._open_cursor(live_http=False)
+        try:
+            return cur.execute(_duck_sql(read(self._phys_table(source)))).fetchall()
+        finally:
+            self._close_cursor(cur)
+
     # -- execution -------------------------------------------------------------
 
     async def run(self, statement: BoundStatement) -> QueryResult:
@@ -1900,11 +1998,11 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                             return QueryResult(rows=[], column_names=[], column_types=[])
                         types = [str(d[1]) for d in rel.description]
                         # REQ-2194: the engine's Arrow, never its DB-API rows
-                        # (duckdb_arrow.arrow_rows builds the rows from it).
+                        # (duckdb_arrow.engine_rows builds the rows from it).
                         table = rel.to_arrow_table()
                     # Rows are built here, on the executor thread: the awaiting consumer must do
                     # no per-row work on the event loop.
-                    return ArrowResult(table, types, to_rows=arrow_rows).with_rows()
+                    return ArrowResult(table, types, to_rows=engine_rows).with_rows()
                 finally:
                     self._close_cursor(cur)
 
@@ -1919,8 +2017,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         the one written. None: the result is written to a file on this host and needs no
         secret. Read as any statement is: under the catalog gate, on a private cursor,
         cancelled at the request's deadline."""
-        self._catalog_gate.acquire_read()
-        try:
+        with self._catalog_gate.read():
             copy_sql, params, live_http = self._prepared(
                 copy, deadline_s=request_deadline.remaining()
             )
@@ -1936,8 +2033,6 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 written = cur.fetchone()
             finally:
                 self._close_cursor(cur)
-        finally:
-            self._catalog_gate.release_read()
         assert written is not None  # COPY ... TO returns exactly one row: the count written
         return int(written[0])
 
@@ -1951,8 +2046,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         is then explicit at their call site."""
         # The read gate is held until the stream drains, not just past execute(): the rows are pulled
         # from the cursor lazily, so the scan is still live and a rebuild mid-drain would empty it.
-        self._catalog_gate.acquire_read()
-        try:
+        with self._catalog_gate.read() as hold:
             duck_sql, params, live_http = self._prepared(
                 statement, deadline_s=request_deadline.remaining()
             )
@@ -1972,32 +2066,28 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 # No stream will own the cursor: it is closed here (REQ-1905).
                 self._close_cursor(cur)
                 raise
-        except BaseException:
-            self._catalog_gate.release_read()
-            raise
+            if reader is None:
+                self._close_cursor(cur)
+                return QueryResult(rows=[], column_names=[])
+            with self._opened_stream(cur, reader, hold) as stream:
 
-        if reader is None:
-            self._close_cursor(cur)
-            self._catalog_gate.release_read()
-            return QueryResult(rows=[], column_names=[])
-        stream = self._open_stream(cur, reader)
+                def _close(*_: Any) -> None:
+                    stream.end()
 
-        def _close(*_: Any) -> None:
-            stream.end()
-
-        # DuckDB's description carries each column's declared DuckDBPyType ("BIGINT",
-        # "DECIMAL(18,2)"), even for a zero-row result — the pgwire Describe relies on it.
-        types = [str(d[1]) for d in rel.description]
-        # REQ-2194: the engine's Arrow batches, never its DB-API rows. A consumer that reads rows
-        # has each batch turned into them as it pulls it (duckdb_arrow.arrow_rows); an engine error
-        # met in a later batch is PostgreSQL's own (duckdb_arrow.answered_batches).
-        return ArrowStreamResult(
-            reader.schema,
-            answered_batches(stream.batches()),
-            types,
-            to_rows=arrow_rows,
-            on_close=_close,
-        )
+                # DuckDB's description carries each column's declared DuckDBPyType ("BIGINT",
+                # "DECIMAL(18,2)"), even for a zero-row result — the pgwire Describe relies on it.
+                types = [str(d[1]) for d in rel.description]
+                # REQ-2194: the engine's Arrow batches, never its DB-API rows. A consumer that reads
+                # rows has each batch turned into them as it pulls it (duckdb_arrow.engine_rows); an
+                # engine error met in a later batch is PostgreSQL's own
+                # (duckdb_arrow.answered_batches).
+                return ArrowStreamResult(
+                    reader.schema,
+                    answered_batches(stream.ends_with(stream.batches())),
+                    types,
+                    to_rows=engine_rows,
+                    on_close=_close,
+                )
 
     def describe_sync(self, statement: BoundStatement) -> ResultStream:
         """The statement's result shape without running it: DuckDB's ``DESCRIBE <query>`` binds and
@@ -2056,8 +2146,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         corrupting each other's fetch state; it is closed when the generator drains or the
         consumer stops early."""
         # Held for the whole stream — same reason as run_sync: the batches are scanned on demand.
-        self._catalog_gate.acquire_read()
-        try:
+        with self._catalog_gate.read() as hold:
             duck_sql, params, live_http = self._prepared(
                 statement, deadline_s=request_deadline.remaining()
             )
@@ -2072,29 +2161,44 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 # No stream will own the cursor: it is closed here (REQ-1905).
                 self._close_cursor(cur)
                 raise
-        except BaseException:
-            self._catalog_gate.release_read()
-            raise
+            with self._opened_stream(cur, reader, hold) as stream:
 
-        stream = self._open_stream(cur, reader)
+                def _batches():
+                    try:
+                        yield from stream.batches()
+                    finally:
+                        stream.end()
 
-        def _batches():
-            try:
-                yield from stream.batches()
-            finally:
-                stream.end()
-
-        return schema, _batches()
+                return schema, stream.ends_with(_batches())
 
     @property
     def engine_name(self) -> str:
         """The engine this runtime serves, as a refusal names it."""
         return self._store_engine.name
 
-    def _open_stream(self, cur: Any, reader: Any) -> _OpenStream:
+    @contextmanager
+    def _opened_stream(self, cur: Any, reader: Any, hold: ReadHold) -> Iterator[_OpenStream]:
+        """The stream of ``cur`` and ``reader``, which takes the read ``hold`` over, while the block
+        makes the result that will end it: a block that fails ends it here (REQ-1905)."""
+        shield = request_deadline.shielded()
+        stream: _OpenStream | None = None
+        try:
+            with shield.lock:
+                shield.settle()
+                stream = self._open_stream(cur, reader, hold)
+            yield stream
+        except BaseException:
+            with shield.lock:
+                shield.settle()
+                if stream is not None:
+                    stream.end()
+            raise
+
+    def _open_stream(self, cur: Any, reader: Any, hold: ReadHold) -> _OpenStream:
         """Hold ``cur`` and ``reader`` as a stream the runtime's close ends (REQ-1316). A runtime
         already closed (a statement that raced its shutdown) ends it at once and refuses."""
         stream = _OpenStream(self, cur, reader)
+        hold.kept = True  # the stream gives the read back as it ends (_stream_ended)
         with self._streams_lock:
             closed = self._closed
             if not closed:

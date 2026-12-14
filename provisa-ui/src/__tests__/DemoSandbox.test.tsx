@@ -12,6 +12,7 @@
 // address with the visitor's token; its welcome notice names every limit it runs under, each with
 // the value the settings that enforce it hold.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
 import { render, screen, waitFor } from "../test-utils/render";
@@ -84,6 +85,15 @@ function openAt(name: string) {
   );
 }
 
+/** Moves the fake clock on, and returns with what its timers set drawn. React draws on the real
+ * event loop, which a moved clock does not wait for: without act, an assertion straight after the
+ * move reads the page either before or after the draw, as the host's load has it. */
+async function advance(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
 describe("the live demo link", () => {
   it("opens a sandbox and goes to its own address with the visitor's token", async () => {
     vi.mocked(openDemoSandbox).mockResolvedValue({
@@ -135,10 +145,10 @@ describe("the live demo link", () => {
         "Starting this demo",
       );
       expect(screen.queryByTestId("demo-open-refused")).toBeNull();
-      await vi.advanceTimersByTimeAsync(5000);
+      await advance(5000);
       expect(fetchDemoStatus).toHaveBeenCalledTimes(1);
       expect(openDemoSandbox).toHaveBeenCalledTimes(1);
-      await vi.advanceTimersByTimeAsync(5000);
+      await advance(5000);
       await waitFor(() => expect(assign).toHaveBeenCalled());
       expect(fetchDemoStatus).toHaveBeenCalledWith("weblogs", expect.any(String));
       expect(openDemoSandbox).toHaveBeenCalledTimes(2);
@@ -158,7 +168,7 @@ describe("the live demo link", () => {
       );
       openAt("weblogs");
       await screen.findByTestId("demo-open-starting");
-      await vi.advanceTimersByTimeAsync(5000);
+      await advance(5000);
       expect(await screen.findByTestId("demo-open-refused")).toHaveTextContent(
         "no published demo named weblogs",
       );
@@ -188,7 +198,7 @@ describe("the live demo link", () => {
       });
       openAt("weblogs");
       await screen.findByTestId("demo-open-starting");
-      await vi.advanceTimersByTimeAsync(5000);
+      await advance(5000);
       expect(await screen.findByTestId("demo-open-refused")).toHaveTextContent(
         "could not be started",
       );
@@ -221,12 +231,12 @@ describe("the live demo link", () => {
         .mockResolvedValueOnce({ ...status, ready: true });
       openAt("weblogs");
       expect(await screen.findByText(new RegExp(said))).toBeInTheDocument();
-      await vi.advanceTimersByTimeAsync(5000);
+      await advance(5000);
       expect(screen.getByText(new RegExp(said))).toBeInTheDocument();
       expect(screen.queryByTestId("demo-open-refused")).toBeNull();
       expect(screen.getByTestId("demo-open-cold-start")).toHaveTextContent("about a minute");
       expect(screen.getByTestId("demo-open-progress")).toBeInTheDocument();
-      await vi.advanceTimersByTimeAsync(5000);
+      await advance(5000);
       await waitFor(() => expect(assign).toHaveBeenCalled());
     } finally {
       vi.useRealTimers();
@@ -234,7 +244,8 @@ describe("the live demo link", () => {
   });
 
   it("moves on as the wait moves from one stage to the next, and counts the time", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // The clock moves only as advance() moves it: the elapsed time is asserted to the second.
+    vi.useFakeTimers();
     try {
       vi.mocked(openDemoSandbox).mockRejectedValueOnce(
         new SandboxRefused("Wait.", "front_door.coordinator_waking"),
@@ -249,11 +260,12 @@ describe("the live demo link", () => {
           ready: false,
         });
       openAt("weblogs");
-      await screen.findByText(/The server is waking up/);
-      await vi.advanceTimersByTimeAsync(5000);
-      expect(await screen.findByText(/The demo server is starting/)).toBeInTheDocument();
-      await vi.advanceTimersByTimeAsync(5000);
-      expect(await screen.findByText(/Starting this demo/)).toBeInTheDocument();
+      await advance(0);
+      expect(screen.getByText(/The server is waking up/)).toBeInTheDocument();
+      await advance(5000);
+      expect(screen.getByText(/The demo server is starting/)).toBeInTheDocument();
+      await advance(5000);
+      expect(screen.getByText(/Starting this demo/)).toBeInTheDocument();
       expect(screen.getByTestId("demo-open-elapsed")).toHaveTextContent("0:10");
     } finally {
       vi.useRealTimers();
@@ -282,7 +294,7 @@ describe("the live demo link", () => {
       openAt("weblogs");
       await screen.findByText(/Reaching the server/);
       expect(screen.queryByTestId("demo-open-refused")).toBeNull();
-      await vi.advanceTimersByTimeAsync(10000);
+      await advance(10000);
       await waitFor(() => expect(assign).toHaveBeenCalled());
     } finally {
       vi.useRealTimers();
@@ -304,7 +316,7 @@ describe("the live demo link", () => {
       });
       openAt("weblogs");
       await screen.findByTestId("demo-open-starting");
-      await vi.advanceTimersByTimeAsync(61000);
+      await advance(61000);
       expect(vi.mocked(openDemoSandbox).mock.calls.length).toBeGreaterThanOrEqual(2);
     } finally {
       vi.useRealTimers();
@@ -338,9 +350,9 @@ describe("the live demo link", () => {
       vi.mocked(fetchDemoStatus).mockRejectedValue(new SandboxRefused("Wait.", "sandbox.starting"));
       openAt("weblogs");
       await screen.findByTestId("demo-open-starting");
-      await vi.advanceTimersByTimeAsync(29 * 60 * 1000);
+      await advance(29 * 60 * 1000);
       expect(screen.queryByTestId("demo-open-refused")).toBeNull();
-      await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
+      await advance(2 * 60 * 1000);
       expect(await screen.findByTestId("demo-open-refused")).toHaveTextContent("did not open");
       expect(screen.getByTestId("demo-open-retry")).toBeInTheDocument();
     } finally {
@@ -363,7 +375,7 @@ describe("the live demo link", () => {
         .mockResolvedValueOnce({ ...status, queued: { position: 1, estimated_seconds: 50 } })
         .mockResolvedValue({ ...status, queued: null });
       openAt("weblogs");
-      await vi.advanceTimersByTimeAsync(5000);
+      await advance(5000);
       expect(await screen.findByTestId("demo-open-queued-headline")).toHaveTextContent(
         "Our demos are popular right now.",
       );
@@ -380,12 +392,12 @@ describe("the live demo link", () => {
       // Each status ask names this open by the ticket it was sent with.
       const [[, ticket]] = vi.mocked(openDemoSandbox).mock.calls;
       expect(fetchDemoStatus).toHaveBeenCalledWith("weblogs", ticket);
-      await vi.advanceTimersByTimeAsync(5000);
+      await advance(5000);
       expect(screen.getByTestId("demo-open-queued-place")).toHaveTextContent(
         "You're #1 in line — your demo starts by itself in about 1 minute.",
       );
       // Its start has begun: the preparing progress again.
-      await vi.advanceTimersByTimeAsync(5000);
+      await advance(5000);
       await waitFor(() => expect(screen.queryByTestId("demo-open-queued")).toBeNull());
       expect(screen.getByTestId("demo-open-starting")).toBeInTheDocument();
       expect(screen.getByTestId("demo-open-progress")).toBeInTheDocument();
@@ -409,7 +421,7 @@ describe("the live demo link", () => {
         queued: { position: 2, estimated_seconds: null },
       });
       openAt("weblogs");
-      await vi.advanceTimersByTimeAsync(5000);
+      await advance(5000);
       expect(await screen.findByTestId("demo-open-queued-place")).toHaveTextContent(
         "You're #2 in line — your demo starts by itself.",
       );
@@ -450,12 +462,12 @@ describe("the live demo link", () => {
       expect(await screen.findByTestId("demo-open-queued-place")).toHaveTextContent(
         "You're #4 in line — your demo starts by itself.",
       );
-      await vi.advanceTimersByTimeAsync(5000);
+      await advance(5000);
       expect(screen.getByTestId("demo-open-queued-place")).toHaveTextContent("#4");
-      await vi.advanceTimersByTimeAsync(5000);
+      await advance(5000);
       await waitFor(() => expect(screen.queryByTestId("demo-open-queued")).toBeNull());
       expect(screen.getByTestId("demo-open-starting")).toHaveTextContent("Starting this demo");
-      await vi.advanceTimersByTimeAsync(5000);
+      await advance(5000);
       await waitFor(() => expect(assign).toHaveBeenCalled());
     } finally {
       vi.useRealTimers();

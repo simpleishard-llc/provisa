@@ -25,6 +25,7 @@ import importlib.util
 import json
 import re
 import shutil
+import socket
 import subprocess
 from pathlib import Path
 
@@ -202,6 +203,119 @@ def test_a_published_demo_with_no_bundle_for_the_commit_fails_the_staging(histor
     with pytest.raises(stager.StageError, match="reviews"):
         stager.stage(["weblogs", "reviews"], c1, tmp_path / "out", registry)
     assert not (tmp_path / "out").exists()
+
+
+@pytest.fixture
+def changed_demo(history):
+    """``weblogs`` changed under demo/named after the commit its bundle was built from, and a
+    later commit that changes nothing of it."""
+    (_c0, _c1, built), _side = history
+    repo = stager._REPO
+    changed = repo / "demo" / "named" / "weblogs"
+    changed.mkdir(parents=True)
+    (changed / "demo.yaml").write_text("published: true\n")
+    _git(repo, "add", "demo")
+    _git(repo, "commit", "-q", "-m", "weblogs changed")
+    change = _git(repo, "rev-parse", "HEAD")
+    (repo / "f").write_text("later")
+    _git(repo, "commit", "-q", "-a", "-m", "elsewhere")
+    return built, change, _git(repo, "rev-parse", "HEAD")
+
+
+def test_a_release_build_refuses_a_bundle_older_than_its_demos_last_change(
+    changed_demo, tmp_path, monkeypatch, capsys
+):
+    """No demo bundle was published from 11 to 14 December 2026, and every image staged the older
+    ones saying nothing. A release build names them and stops; main's names them and goes on."""
+    built, change, head = changed_demo
+    registry = _Registry({"weblogs": [_v("10000", built)], "reviews": [_v("10000", built)]})
+    monkeypatch.setattr(stager, "offered_demos", lambda: ["weblogs", "reviews"])
+    monkeypatch.setattr(stager.bundles, "Registry", lambda _url: registry)
+
+    release = ["stage", "--release", "--commit", head, "--out", str(tmp_path / "release")]
+    assert stager.main(release) == 2
+    refused = capsys.readouterr().err
+    assert f"weblogs {_v('10000', built)}" in refused and change[:9] in refused
+    assert "reviews" not in refused  # nothing of it changed since its bundle
+    assert not (tmp_path / "release").exists()
+
+    assert stager.main(["stage", "--commit", head, "--out", str(tmp_path / "main")]) == 0
+    printed = capsys.readouterr().err
+    assert f"weblogs {_v('10000', built)}" in printed and change[:9] in printed
+    assert "reviews" not in printed
+
+
+def test_a_release_build_stages_a_bundle_built_at_or_after_its_demos_last_change(
+    changed_demo, tmp_path, capsys
+):
+    _built, change, head = changed_demo
+    registry = _Registry({"weblogs": [_v("10000", change)]})
+    staged = stager.stage(["weblogs"], head, tmp_path / "out", registry, release=True)
+    assert staged.demos == {"weblogs": _v("10000", change)}
+    assert capsys.readouterr().err == ""
+
+
+def test_only_the_release_build_stages_as_a_release():
+    stages = {}
+    for name in ("release-prebuilt.yml", "docker-image.yml"):
+        workflow = yaml.safe_load((_REPO / ".github" / "workflows" / name).read_text())
+        (stages[name],) = [
+            run
+            for job in workflow["jobs"].values()
+            for step in job.get("steps", [])  # a job that calls a workflow has none
+            if "scripts/demo_image.py stage" in (run := str(step.get("run", "")))
+        ]
+    assert "--release" in stages["release-prebuilt.yml"].split()
+    assert "--release" not in stages["docker-image.yml"].split()
+
+
+class _CarryingRegistry(_Registry):
+    """A registry whose bundles are a demo's checkout directory with a seed of built views."""
+
+    def __init__(self, published: dict[str, list[str]], seed: dict[str, dict]) -> None:
+        super().__init__(published)
+        self.seed = seed
+
+    def pull(self, name: str, tag: str, target: Path, running: str) -> None:
+        shutil.copytree(_NAMED / name, target)
+        for path, record in self.seed.items():
+            (target / "seeded" / path).parent.mkdir(parents=True, exist_ok=True)
+            (target / "seeded" / path).write_text(json.dumps(record))
+
+
+_EU_VIEWS = ("eu_customers_pseudonymised", "eu_mail_review", "eu_marketing_audience")
+
+
+@pytest.mark.parametrize(
+    ("name", "old", "now"),
+    [
+        (
+            "reproduce",
+            {"views.json": {"tables": ["mv_view_exposure"]}},
+            {"views.json": {"tables": ["mv_views__view_exposure"]}},
+        ),
+        (
+            "retail",
+            {"regions/eu/record.json": {"views": [f"mv_view_{v}" for v in _EU_VIEWS]}},
+            {
+                "regions/eu/record.json": {"views": [f"mv_views__view_{v}" for v in _EU_VIEWS]},
+                "regions/us/record.json": {"views": []},
+            },
+        ),
+    ],
+)
+def test_a_bundle_whose_views_are_stored_under_other_names_is_not_staged(
+    history, tmp_path, name, old, now
+):
+    """REQ-1162, REQ-2068: what a bundle carries of its views is found by their stored tables'
+    names. reproduce's, provisioning's and retail's published bundles kept the names of before a
+    view was stored by its schema and name: their history was not found, and nothing said so."""
+    (_c0, c1, _c2), _side = history
+    published = {name: [_v("10000", c1)]}
+    with pytest.raises(stager.StageError, match=f"{name} .*must|must.*{name} "):
+        stager.stage([name], c1, tmp_path / "old", _CarryingRegistry(published, old))
+    staged = stager.stage([name], c1, tmp_path / "now", _CarryingRegistry(published, now))
+    assert staged.demos == {name: _v("10000", c1)}
 
 
 def test_a_shallow_clone_cannot_stage(tmp_path, monkeypatch):
@@ -435,43 +549,92 @@ def test_the_templates_prepared_are_those_the_sandbox_tier_serves():
             stager.prepared_demos(partial)
 
 
+@pytest.fixture
+def store_ports():
+    """Two ports the stager can hold and nothing else on the machine is given: chosen by the OS and
+    kept bound for the whole test. Bound on every address with SO_REUSEADDR and never listening,
+    which is what lets the stager's own SO_REUSEADDR bind of 127.0.0.1 share them."""
+    with socket.socket() as first, socket.socket() as second:
+        for reserved in (first, second):
+            reserved.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            reserved.bind(("0.0.0.0", 0))
+        yield first.getsockname()[1], second.getsockname()[1]
+
+
 def test_the_demos_are_opened_on_stores_moved_from_where_the_templates_were_prepared(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, store_ports
 ):
     """Opened where they were prepared -- the same machine, the same ports -- templates holding the
     build's addresses passed, and refused every read on the node (2026-12-12)."""
+    prepared_at, moved_to = store_ports
     prepared = tmp_path / "prepare"
     bundles_dir = prepared / "data" / "demo-bundles"
     version = "202612060132-fc5ee8fc5"
     _bake(bundles_dir, "affirmation", version)
     demo_image.StagedDemos(_COMMIT, {"affirmation": version}).write(bundles_dir)
     where = bundles_dir / "affirmation" / version / "stores.env"
-    where.write_text("AFFIRMATION_PG_HOST=127.0.0.1\nAFFIRMATION_PG_PORT=32768\n")
-    monkeypatch.setattr(stager, "prepared_demos", lambda staged: ["affirmation"])
+    where.write_text(f"AFFIRMATION_PG_HOST=127.0.0.1\nAFFIRMATION_PG_PORT={prepared_at}\n")
+    monkeypatch.setattr(stager, "prepared_demos", lambda staged, listed=None: ["affirmation"])
     monkeypatch.setattr(stager, "_config_vars", lambda *a: [])
 
     class _Nothing:
         stdout = ""
 
     monkeypatch.setattr(stager.subprocess, "run", lambda *a, **k: _Nothing())
-    port = {"next": 32869}
 
     def _start(root):
-        where.write_text(f"AFFIRMATION_PG_HOST=127.0.0.1\nAFFIRMATION_PG_PORT={port['next']}\n")
+        where.write_text(f"AFFIRMATION_PG_HOST=127.0.0.1\nAFFIRMATION_PG_PORT={moved_to}\n")
 
     monkeypatch.setattr(stager, "start_stores", _start)
     opened: list[str] = []
 
     def _open(image, work, passed, command, demos, timeout, *extra):
+        if command != "open":
+            return 0
         home = work / "data" / "demo-bundles" / "affirmation" / version
         opened.append((home / "stores.env").read_text())
         return 0
 
     monkeypatch.setattr(stager, "_in_image", _open)
     stager.open_every_demo(prepared, "provisa/provisa-demo:ci", tmp_path / "open", 60)
-    assert "AFFIRMATION_PG_PORT=32869" in opened[0]
+    assert f"AFFIRMATION_PG_PORT={moved_to}\n" in opened[0]
 
     # One started again where it was proves nothing: refused by name, and no demo is opened.
     with pytest.raises(stager.StageError, match="affirmation.AFFIRMATION_PG_PORT"):
         stager.open_every_demo(prepared, "provisa/provisa-demo:ci", tmp_path / "again", 60)
     assert len(opened) == 1
+
+
+def test_the_regions_demos_are_opened_on_the_regions_tier_whatever_the_other_tier_did(
+    tmp_path, monkeypatch
+):
+    """retail was staged and never opened by the image's check, so an image whose retail bundle
+    lacked what its tour reads was published and deployed (cloud.provisa.dev, 2026-12-13)."""
+    prepared = tmp_path / "prepare"
+    bundles_dir = prepared / "data" / "demo-bundles"
+    offered = stager.offered_demos()
+    demo_image.StagedDemos(_COMMIT, {name: "1-aaaa" for name in offered}).write(_made(bundles_dir))
+    monkeypatch.setattr(stager, "_config_vars", lambda *a: [])
+    monkeypatch.setattr(stager, "move_stores", lambda *a: None)
+    ran: dict[str, list[str]] = {}
+    answers = {"open": 0, "open-regions": 0}
+
+    def _open(image, work, passed, command, demos, timeout, *extra):
+        ran[command] = demos
+        return answers[command]
+
+    monkeypatch.setattr(stager, "_in_image", _open)
+    opened = stager.open_every_demo(prepared, "provisa/provisa-demo:ci", tmp_path / "a", 60)
+    assert "retail" in ran["open-regions"] and "retail" not in ran["open"]
+    assert sorted(opened) == sorted(offered)  # every demo the image carries is opened
+
+    answers.update({"open": 1, "open-regions": 1})
+    ran.clear()
+    with pytest.raises(stager.StageError, match=r"open: 1, open-regions: 1"):
+        stager.open_every_demo(prepared, "provisa/provisa-demo:ci", tmp_path / "b", 60)
+    assert set(ran) == {"open", "open-regions"}
+
+
+def _made(directory: Path) -> Path:
+    directory.mkdir(parents=True)
+    return directory

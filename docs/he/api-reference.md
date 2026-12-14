@@ -66,8 +66,8 @@ GET /auth/provider-type
 - `X-Provisa-Role` — התפקיד שבו לפעול (מצב פיתוח); עם אימות — בקשת תפקיד שמכובדת רק אם התפקיד מוקצה למשתמש
 - `Accept` — פורמט תגובה (ראו משא-ומתן תוכן)
 - `Authorization` — `Bearer <token>` כאשר האימות פעיל
-- `X-Provisa-Redirect-Format` — סוג MIME לפלט הפניית S3
-- `X-Provisa-Redirect-Threshold` — מספר שורות שמעליו מופעלת הפניה
+- `X-Provisa-Redirect-Format` — הפורמט של הקובץ המופנה, לפי שם או סוג MIME; כשהוא נשלח בלי סף, הוא כופה הפניה בכל גודל
+- `X-Provisa-Redirect-Threshold` — מספר השורות שמעליו תוצאה זו מופנית; אינו דורש כותרת נוספת, ואינו יכול להיות גבוה מהסף של המפעיל
 - `X-Provisa-Redirect` — `true` לכפיית הפניה ללא תנאי
 
 **מטמון תגובות:** הצטרפות לפי בקשה באמצעות הנחיית הפעולה `@cached` (`query @cached(ttl: 60) { ... }`, `ttl` אופציונלי); אותה הנחיה חלה על GraphQL הנשלח דרך Arrow Flight. Cypher מצטרף בשורה `// @provisa cache=true` או `// @provisa cache_ttl=N`, SPARQL (`/data/sparql`) בשורה `# @provisa cache=true` או `# @provisa cache_ttl=N`, ו-gRPC במטא-נתוני הקריאה `x-provisa-cache: true` או `x-provisa-cache-ttl: N`. בלעדיה הבקשה אינה קוראת ממטמון התגובות ואינה כותבת אליו. כותרת התגובה `X-Provisa-Cache` מדווחת `HIT` או `MISS`. ראו [מטמון](configuration.md#per-request-opt-in).
@@ -119,15 +119,21 @@ curl -H 'Cache-Control: max-age=120' -H 'X-Provisa-Role: analyst' \
 }
 ```
 
-**תגובה (Multi-Root עם מוטבע/הפניה מעורבים):**
+**תגובה (הפניה ב-Multi-Root):**
 
 ```json
 {
   "data": {
-    "orders": [{"id": 1}],
+    "orders": null,
     "customers": null
   },
   "redirects": {
+    "orders": {
+      "redirect_url": "https://...",
+      "row_count": 50000,
+      "expires_in": 3600,
+      "content_type": "application/vnd.apache.parquet"
+    },
     "customers": {
       "redirect_url": "https://...",
       "row_count": 10000,
@@ -138,7 +144,7 @@ curl -H 'Cache-Control: max-age=120' -H 'X-Provisa-Role: analyst' \
 }
 ```
 
-שאילתות Multi-Root מריצות כל שדה שורש (Root Field) באופן עצמאי. שדות מתחת לסף ההפניה מוחזרים מוטבעים; שדות מעל מוסטים בהפניה. המפתח `redirects` (רבים) ממפה שמות שדות למידע הפניה.
+תשובת Multi-Root מוזרמת מוטבעת בכל גודל של השדות שלה, אלא אם הבקשה מבקשת הפניה. במקרה כזה המפתח `redirects` (רבים) ממפה שמות שדות למידע הפניה.
 
 **כותרות מטמון:**
 
@@ -163,7 +169,16 @@ curl -H 'Cache-Control: max-age=120' -H 'X-Provisa-Role: analyst' \
 
 ### הפניה (Redirect) {: #redirect }
 
-תוצאות מעל סף שורות מוגדר (או כאשר `X-Provisa-Redirect: true`) נכתבות ל-S3 ומוחזר כתובת URL חתומה מראש (Presigned).
+תוצאה נכתבת ל-S3, ומוחזרת כתובת URL חתומה מראש (Presigned), בארבעה מקרים:
+
+- יש בה יותר שורות מהסף שהגדיר המפעיל;
+- יש בה יותר שורות מהסף שהבקשה נוקבת בו, באמצעות `X-Provisa-Redirect-Threshold: N` או הנחיית ה-GraphQL ‏`@redirect(threshold: N)`;
+- הבקשה נוקבת בפורמט ולא בסף, באמצעות `X-Provisa-Redirect-Format` או `@redirect(format: ...)`, בכל גודל;
+- הבקשה שולחת `X-Provisa-Redirect: true`, בכל גודל.
+
+כשיש גם פורמט וגם סף, הסף מכריע והפורמט אומר כיצד הקובץ נכתב. תוצאה שאינה עוברת את הסף של הבקשה עצמה נענית מוטבעת. `X-Provisa-Redirect: true` יחד עם סף מפנה בכל גודל. סף גבוה מזה של המפעיל נדחה עם HTTP 403.
+
+הסף של המפעיל אינו חל על תשובת JSON של GraphQL דרך HTTP. היא מוזרמת מוטבעת בכל גודל, אלא אם הבקשה מבקשת הפניה באחת משלוש הדרכים האחרות. ראו [התאמת גודל Redis לתשובות GraphQL גדולות](configuration.md#size-redis-for-large-graphql-answers).
 
 | פורמט הפניה | נכתב על-ידי | זיכרון |
 | --- | --- | --- |
@@ -233,6 +248,8 @@ X-Provisa-Redirect-Threshold: 1000
 ```
 
 מחזיר `{"data": ...}` עבור GraphQL, `{"columns": [...], "rows": [...]}` עבור SQL ו-Cypher.
+
+הכותרות `X-Provisa-Redirect`, `X-Provisa-Redirect-Format` ו-`X-Provisa-Redirect-Threshold` חלות על שלושתם. ראו [הפניה (Redirect)](#redirect).
 
 ---
 
@@ -682,6 +699,16 @@ X-Provisa-Redirect-Threshold: 1000
 #### `PUT /admin/ai-models`
 
 עדכון שיוכי מודל ה-AI של הארגון, רישום מודלי הווקטור, או מגבלת קצב NL. נכנס לתוקף בבקשה הבאה.
+
+כל רשומה ב-`vector_models` יכולה לקבוע כיצד מבקשים embeddings מהשירות שלה:
+
+| שדה | משמעות | ברירת מחדל |
+|---|---|---|
+| `batch_texts` | המספר המרבי של טקסטים בבקשה אחת | `null`, המגבלה של הספק עצמו |
+| `batch_tokens` | המספר המרבי של טוקנים בבקשה אחת | `null`, המגבלה של הספק עצמו |
+| `concurrent_requests` | כמה בקשות רצות בו-זמנית | `4` |
+
+ערך שאינו מספר שלם הגדול מאפס נדחה עם `400`.
 
 #### `GET /admin/ai-models/vendors/{vendor}/models`
 
@@ -1335,7 +1362,7 @@ grpcurl -plaintext -H 'x-provisa-role: analyst' \
   -d '{}' localhost:50051 provisa.v1.ProvisaService/QueryOrders
 ```
 
-שרת ה-gRPC עולה כאשר המודל שנטען בעת ההפעלה מגדיר שירות gRPC. מכאן כל קריאה מוגשת מהמודל כפי שהוא: טבלה שנרשמה או שונתה בזמן שהשרת פועל מוגשת ומתוארת כבר בקריאה הבאה, ללא הפעלה מחדש.
+שרת ה-gRPC עולה כאשר המודל שנטען בעת ההפעלה מגדיר שירות gRPC. מכאן כל קריאה מוגשת מהמודל שה-worker שלה מחזיק. טבלה שנרשמה או שונתה בזמן שהשרת פועל מוגשת ומתוארת [בתוך מרווח ההפצה](environments.md#changing-the-model-of-a-running-server).
 
 #### RPCs לאגרגציה וקיבוץ {: #aggregate-and-group-by-rpcs }
 
@@ -1434,7 +1461,7 @@ Subscriptions מסוג SSE זמינים בכתובת `GET /data/subscribe/{table
 
 | שיטה | נתיב | תיאור |
 | --- | --- | --- |
-| `GET` | `/admin/glossary/terms` | רשימת מונחים, כל אחד עם ה-`status` שלו ומספר ה-`findings`. פרמטרי שאילתה: `q` (חיפוש שם/הגדרה), `include_deprecated` (ברירת מחדל `true`) |
+| `GET` | `/admin/glossary/terms` | רשימת מונחים, כל אחד עם ה-`status` שלו, ה-`grounding` שלו, `agent_visible` ומספר ה-`findings`. פרמטרי שאילתה: `q` (חיפוש שם/הגדרה), `include_deprecated` (ברירת מחדל `true`) |
 | `GET` | `/admin/glossary/terms/{term_id}` | קבלת פרטי מונח: הגדרה, סטטוס, עיגון, Refs פיזיים, קשתות מוקלדות, מומחים, תגים, ועבור מונח `grounded_pending` הטיוטות שאישורן מעגן אותו (`pending_on`) |
 | `POST` | `/admin/glossary/terms` | יצירת מושג, מונח ללא עמודות או טבלאות |
 | `PATCH` | `/admin/glossary/terms/{term_id}` | שינוי שם, קביעת ההגדרה, קביעת הדומיינים של מושג, או החלפת החרגת ייצוא |

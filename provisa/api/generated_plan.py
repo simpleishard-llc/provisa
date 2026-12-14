@@ -48,6 +48,9 @@ What makes a value safe to take out of the shape:
   time; a value an API source takes as a native argument, a directive's) decides the plan and
   stays in the key, and the others are bound. One with no value to bind, or with too many to
   try, is kept per text — each distinct request text compiled for itself;
+- one value can reach several conditions (a variable used twice): the compiler records each use it
+  made of it (``params.recorded_uses``), and one use it read, to fold a comparison or to write the
+  value itself, makes the value one that decides the plan, though the others were bound;
 - a value is bound by the step the compiler bound the first one by (``CompiledQuery.value_reads``):
   a sized numeric's filter value as the decimal its digits spell (REQ-1961), a timestamp's as
   every engine's cast reads it, a nested limit or offset refused below zero. A value the step
@@ -70,7 +73,7 @@ from typing import Any
 
 from graphql import GraphQLSchema
 
-from provisa.compiler.params import ValueRead
+from provisa.compiler.params import ValueRead, recorded_uses
 from provisa.compiler.parser import parse_query
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_types import CompilationContext, CompiledQuery
@@ -440,10 +443,13 @@ class GraphQLShape:
             all_others[i] = other
         text = _text_with(self._shape, all_others[: self._in_text]) if self._in_text else self._text
         variables = _variables_with(self._skeleton, all_others[self._in_text :])
-        try:
-            twin = compile_text(text, variables)
-        except Exception:  # allow-ble: REQ-1877, the schema or the compiler reads this shape differently for another value: it is kept per text, and no request is refused for its proof
-            return None
+        with recorded_uses() as uses:
+            try:
+                twin = compile_text(text, variables)
+            except Exception:  # allow-ble: REQ-1877, the schema or the compiler reads this shape differently for another value: it is kept per text, and no request is refused for its proof
+                return None
+        if any(_same(use.value, other) for use in uses.deciding() for other in others):
+            return None  # the compiler read that value, though it may bind it at another place
         if len(twin.compiled) != len(own.compiled) or twin.beside != own.beside:
             return None
         seen: set[int] = set()
@@ -495,7 +501,8 @@ def compile_generated_graphql(  # REQ-1877, REQ-1986
             _STAGE,
             role_id,
             row_ids,
-            extra_anchors=(schema, ctx),
+            ctx.exact_decimals,
+            held=(schema, ctx),
             statement=gql_query,
         ),
         gql_query,

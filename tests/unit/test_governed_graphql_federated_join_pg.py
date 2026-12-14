@@ -22,6 +22,8 @@ statement is pinned here, each table read through its governed relation."""
 
 from __future__ import annotations
 
+import re
+
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.parser import parse_query
@@ -146,15 +148,14 @@ def test_the_pg_engine_statement_is_mains_read_through_governed_relations():
         '"t2_read"."_value" AS "orderDoc" '
         'FROM (SELECT "t0"."order_id" AS "order_id", "t0"."amount" AS "amount" '
         'FROM "pg"."perf_bench"."orders" AS "t0") AS "t0" '
-        'LEFT JOIN (SELECT "t1"."order_id" AS "_key0", '
-        'JSON_AGG(JSON_OBJECT(\'eventType\': "t1"."event_type")) '
-        'FILTER(WHERE "t1".__list_rn <= 100) AS "_value" '
-        'FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY "t1"."order_id") AS __list_rn '
-        'FROM (SELECT "t1"."event_id" AS "event_id", "t1"."order_id" AS "order_id", '
-        '"t1"."event_type" AS "event_type" '
+        'LEFT JOIN (SELECT "_key0", JSON_AGG("_rows"."_value") AS "_value" '
+        'FROM (SELECT "t1"."order_id" AS "_key0", '
+        'JSON_OBJECT(\'eventType\': "t1"."event_type") AS "_value", '
+        'ROW_NUMBER() OVER (PARTITION BY "t1"."order_id") AS "_row" '
+        'FROM (SELECT "t1"."order_id" AS "order_id", "t1"."event_type" AS "event_type" '
         'FROM "ch"."perf_bench"."order_events" AS "t1") AS "t1" '
-        'WHERE "t1"."order_id" >= $1 AND "t1"."order_id" <= $2) AS "t1" '
-        'GROUP BY "t1"."order_id") AS "t1_read" ON "t1_read"."_key0" = "t0"."order_id" '
+        'WHERE "t1"."order_id" >= $1 AND "t1"."order_id" <= $2) AS "_rows" '
+        'WHERE "_row" <= 100 GROUP BY "_key0") AS "t1_read" ON "t1_read"."_key0" = "t0"."order_id" '
         'LEFT JOIN (SELECT "_key0", "_value" FROM (SELECT "t2"."order_id" AS "_key0", '
         'JSON_OBJECT(\'status\': "t2"."status") AS "_value", '
         'ROW_NUMBER() OVER (PARTITION BY "t2"."order_id") AS "_row" '
@@ -210,8 +211,12 @@ def test_a_masked_key_still_groups_and_joins_a_list_read():
     )
     governed = apply_governance(compiled.sql, gov)
     key = '"t1"."__key_'
-    # The read's key, its grouping and its join are the real order_id, under its internal name.
-    assert f"SELECT {key}" in governed, governed
-    assert f"GROUP BY {key}" in governed, governed
+    # The read's key, by which its rows are numbered, grouped and joined, is the real order_id,
+    # under its internal name.
+    real = re.search(rf'SELECT ({key}\w+__order_id") AS "_key0"', governed)
+    assert real, governed
+    assert f"OVER (PARTITION BY {real[1]})" in governed, governed
+    assert 'GROUP BY "_key0") AS "t1_read" ON "t1_read"."_key0" = "t0"."order_id"' in governed
+    assert f'"t1"."order_id" AS {real[1].removeprefix('"t1".')}' in governed, governed
     # What the role reads of order_id in each event is what its mask leaves it (null here).
     assert 'NULL AS "order_id"' in governed, governed

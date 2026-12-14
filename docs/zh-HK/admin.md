@@ -40,7 +40,7 @@ GET /admin/config
 PUT /admin/config
 ```
 
-Provisa 會驗證該 YAML、重新載入目錄並重新生成結構描述。毋須重新啟動。
+Provisa 會驗證該 YAML、重新載入目錄並重新生成結構描述。變更會[在傳播間隔內](environments.md#changing-the-model-of-a-running-server)到達執行中伺服器的每個 worker。在生產環境中，請[部署變更並重新啟動](environments.md#changing-a-production-model)。
 
 ### 執行階段設定 {: #runtime-settings }
 

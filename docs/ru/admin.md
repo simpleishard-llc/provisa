@@ -40,7 +40,7 @@ GET /admin/config
 PUT /admin/config
 ```
 
-Provisa проверяет YAML, перезагружает каталоги и заново генерирует схемы. Перезапуск не требуется.
+Provisa проверяет YAML, перезагружает каталоги и заново генерирует схемы. Изменение доходит до каждого воркера работающего сервера [в пределах интервала распространения](environments.md#changing-the-model-of-a-running-server). В production [разверните изменение и выполните перезапуск](environments.md#changing-a-production-model).
 
 ### Настройки времени выполнения {: #runtime-settings }
 

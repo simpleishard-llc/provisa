@@ -26,6 +26,7 @@ import i18n, { i18nReady } from "./i18n/index.ts";
 import { DirectionSync } from "./i18n/direction.tsx";
 import "./index.css";
 import App from "./App.tsx";
+import { SandboxOverPage } from "./pages/demos/SandboxOverPage.tsx";
 import { StorageNotice } from "./components/StorageNotice.tsx";
 import { cacheRestored } from "./apolloClient.ts";
 import { isOrgSubdomainHost, orgFromHost } from "./lib/authHost.ts";
@@ -33,6 +34,7 @@ import { SessionStorageError, setStored, visitorActive } from "./lib/browserStor
 import { startBulkMove } from "./lib/bulkStorage.ts";
 import { inviteInAddress } from "./lib/pendingInvite.ts";
 import { leaveForPublicSandbox } from "./lib/publicInvite.ts";
+import { demoToOpenAgain } from "./lib/sandboxOver.ts";
 import { LOGOUT_PATH, clearSessionState, signOut } from "./lib/session.ts";
 
 declare global {
@@ -61,7 +63,9 @@ const colorSchemeManager = localStorageColorSchemeManager({
 // as soon as the first token state settles — a fresh token written, or cleared when signed
 // out / refresh rejected — and no-ops (resolves immediately) on non-firebase deploys. The
 // Firebase SDK is dynamically imported so it stays in its own chunk, loaded only here.
-async function establishSession(): Promise<"render" | "stop"> {
+//
+// Answers "render", "stop" when the browser is leaving, or the demo whose sandbox is over.
+async function establishSession(): Promise<"render" | "stop" | { sandboxOver: string }> {
   // REQ-1603: /logout is an entry point, not a route — it is where an org subdomain sends the
   // browser to end a session it does not hold. Answer it before React mounts: the app rendered
   // under a still-valid token would fire its signed-in queries during the sign-out it is here to
@@ -77,7 +81,14 @@ async function establishSession(): Promise<"render" | "stop"> {
 
   // REQ-1616: an invitation is addressed to the person, not to a live demo's visitor. Following one
   // in a demo's tab ends the visit, as signing in from it does, so it is redeemed for their login.
-  if (visitorActive() && inviteInAddress() !== null) clearSessionState();
+  if (inviteInAddress() !== null) {
+    if (visitorActive()) clearSessionState();
+  } else {
+    // REQ-2006: a demo sandbox that has ended, or is another tab's, says so. Before the login is
+    // borrowed below: a visitor is never sent to sign in, and a login the browser holds is not used.
+    const demo = await demoToOpenAgain();
+    if (demo !== null) return { sandboxOver: demo };
+  }
 
   // REQ-1348: an org subdomain has no session of its own — sign-in runs only on the control
   // plane (lib/authHost.ts) — so it borrows the bearer from there instead of starting Firebase
@@ -108,8 +119,11 @@ async function establishSession(): Promise<"render" | "stop"> {
 }
 
 async function bootstrap() {
+  let sandboxOver: string | null = null;
   try {
-    if ((await establishSession()) === "stop") return;
+    const outcome = await establishSession();
+    if (outcome === "stop") return;
+    if (outcome !== "render") sandboxOver = outcome.sandboxOver;
   } catch (e) {
     // A session the browser will not keep was logged and noticed where it failed, and is no reason
     // not to start: the app comes up signed out, on the sign-in page. Anything else is a failed boot.
@@ -134,7 +148,7 @@ async function bootstrap() {
           <DirectionSync />
           <Notifications />
           <StorageNotice />
-          <App />
+          {sandboxOver === null ? <App /> : <SandboxOverPage demo={sandboxOver} />}
         </I18nextProvider>
       </MantineProvider>
     </DirectionProvider>,

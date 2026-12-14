@@ -250,7 +250,7 @@ def run_step(client: httpx.Client, step: dict) -> str:
         client.post(
             "/admin/graphql",
             json={
-                "query": f'mutation {{ refreshMv(mvId: "view-view_{view}") {{ success message }} }}'
+                "query": f'mutation {{ refreshMv(mvId: "view-views.view_{view}") {{ success message }} }}'
             },
         ),
         step,

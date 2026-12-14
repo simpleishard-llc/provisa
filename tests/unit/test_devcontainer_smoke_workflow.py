@@ -31,6 +31,7 @@ PATHS = [
     "start-ui-install.sh",
     "rust/build-local.sh",
     "rust/ensure-local-build.sh",
+    "scripts/stage_duckdb_extensions.py",
     "provisa/core/control_plane_pg.py",
     "pyproject.toml",
     "uv.lock",

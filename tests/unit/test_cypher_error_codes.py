@@ -34,6 +34,7 @@ from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
 from provisa.transpiler.transpile import transpile, transpile_to_duckdb
 from tests.unit.test_cypher_junction_relationships import _term_node
+from tests.helpers import stand_in_plan
 
 
 @pytest.fixture
@@ -316,7 +317,7 @@ def _run(monkeypatch, error: BaseException, engine: str):
 
     monkeypatch.setattr(pipeline, "_execute_plan", _refused)
     monkeypatch.setattr(pipeline, "require_governed_plan", lambda _plan: None)
-    plan = SimpleNamespace(physical_sql="SELECT 1", exec_sql=None)
+    plan = stand_in_plan(physical_sql="SELECT 1", exec_sql=None)
     return asyncio.run(_run_plan(plan, SimpleNamespace(federation_engine=_backend(engine))))
 
 

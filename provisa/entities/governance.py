@@ -122,16 +122,13 @@ def edge_inputs(declarations: Iterable[dict], served_domains: Iterable[str]) -> 
     for d in declarations:
         if d["domain_id"] not in domains:
             continue
-        columns = (d["source_column"],)
-        if d["kind_column"] is not None:
-            columns = (*columns, d["kind_column"])
         read = EdgeInput(
             edge_table_id(d["domain_id"]),
             d["table_id"],
             d["domain_id"],
             d["table_name"],
             f"{d['table_name']}#{d['id']}",
-            columns,
+            tuple(d["stated_columns"]),
         )
         out[read] = None  # a text mentioning several entities is one input
     return list(out)

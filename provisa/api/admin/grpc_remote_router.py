@@ -419,8 +419,8 @@ async def _register_schema(  # REQ-322, REQ-325, REQ-599
         ]
         # REQ-325/REQ-194: SQL addresses a table by its alias, else its table_name. The proto's
         # service and method names stay in table_name (the registered name); the alias is the
-        # name the SQL naming convention gives it, as register_table derives one -- left unset,
-        # this write would replace that alias with NULL.
+        # name the SQL naming convention gives it, as register_table derives one. An alias the
+        # model holds is kept (keep_unstated).
         sql_name = apply_sql_name(table_name)
         tbl = Table(
             source_id=source_id,
@@ -430,7 +430,7 @@ async def _register_schema(  # REQ-322, REQ-325, REQ-599
             alias=None if sql_name == table_name else sql_name,
             columns=output_cols + nf_cols,
         )
-        await table_repo.upsert(conn, tbl)
+        await table_repo.upsert(conn, await table_repo.keep_unstated(conn, tbl))
         written += 1
 
     return written

@@ -319,6 +319,9 @@ class ReplicaRecord:
     #: {"for", "wanted": [{"name", "columns", "primary"}], "built": [name], "failed": {name:
     #: {"error", "code", "columns"}}}. None: the landing asked for none.
     index_state: dict | None = None
+    #: REQ-855: what the source's probe answered just before the build this copy came from read
+    #: it; None: the build asked no probe, or the probe gave no token.
+    source_token: str | None = None
 
     @property
     def partial(self) -> bool:
@@ -389,6 +392,7 @@ _COLUMNS = (
     _t.build_progress,
     _t.index_state,
     _t.for_region,
+    _t.source_token,
 )
 
 
@@ -436,6 +440,7 @@ def _record(row: Any) -> ReplicaRecord:
         build_wait=row[32],
         build_progress=row[33],
         index_state=row[34],
+        source_token=row[36],
     )
 
 
@@ -457,11 +462,24 @@ def _is(key: ReplicaKey) -> Any:
 
 
 class ReplicaBuilding(TimeoutError):
-    """A read's deadline passed while the replica it needs was still being built."""
+    """A read's deadline passed while the replica it needs was still being built -- or, given
+    ``unstarted_in``, while its build stood requested in that region (its table's home, REQ-1921)
+    and no node there had started it: the message says which, so a build nobody runs is never
+    reported as one that is running."""
 
-    def __init__(self, replica: str, running_for: float) -> None:
+    def __init__(
+        self, replica: str, running_for: float, *, unstarted_in: str | None = None
+    ) -> None:
         self.replica = replica
         self.running_for = running_for
+        self.unstarted_in = unstarted_in
+        if unstarted_in is not None:
+            super().__init__(
+                f"the replica of {replica} is not built: its build was requested in region "
+                f"{unstarted_in!r} {running_for:.0f}s ago and no node of that region has started "
+                "it; only that region's nodes build it"
+            )
+            return
         super().__init__(
             f"the replica of {replica} is still being built (running for {running_for:.0f}s); "
             "the build continues, and a read succeeds once it has finished"
@@ -925,6 +943,7 @@ async def record_partial(
             .values(
                 completed_at=now,
                 verified_at=None,
+                source_token=None,
                 built_store=store,
                 definition_hash=definition_hash,
                 built_columns=built_columns,
@@ -1013,13 +1032,15 @@ async def record_completed(
     definition_hash: str | None = None,
     built_columns: list | None = None,
     notes: "tuple[BuildNote, ...]" = (),
+    source_token: str | None = None,
     kept_for_good: bool,
 ) -> None:
     """The build finished and its table was swapped in, in the store ``store`` identifies.
     ``definition_hash`` and ``built_columns`` say what it was built from and which columns it
     has (None from a caller that does not track them: the next convergence asks again).
     ``note`` is what the build had to say of its copy; a build with nothing to say clears the
-    note the one before it left.
+    note the one before it left. ``source_token`` is what the source's probe answered before the
+    build read it (REQ-855); None from a build that asked none, which clears the one before.
 
     When this is the first replica in this store of a promoted table, or of one kept for good
     (``kept_for_good``: its cache_ttl never expires, REQ-2031), the replica-state stamp
@@ -1056,6 +1077,7 @@ async def record_completed(
                 build_method=method,
                 completed_at=now,
                 verified_at=None,
+                source_token=source_token,
                 next_refresh_at=next_refresh_at,
                 content_hash=content_hash,
                 built_store=store,
@@ -1229,11 +1251,13 @@ async def record_index_plan(
         if specs
         else None
     )
-    await conn.execute_core(
-        update(replica_state)
-        .where(_is(key), _t.completed_at == landed_at)
-        .values(index_state=state)
-    )
+    async with conn.transaction():
+        await conn.execute_core(
+            update(replica_state)
+            .where(_is(key), _t.completed_at == landed_at)
+            .values(index_state=state)
+        )
+        await config_stamp.advance(conn, config_stamp.INDEXES)
 
 
 async def record_view_index_plan(
@@ -1258,9 +1282,11 @@ async def record_view_index_plan(
         if specs
         else None
     )
-    await conn.execute_core(
-        update(mv_build_state).where(mv_build_state.c.mv_id == mv_id).values(index_state=state)
-    )
+    async with conn.transaction():
+        await conn.execute_core(
+            update(mv_build_state).where(mv_build_state.c.mv_id == mv_id).values(index_state=state)
+        )
+        await config_stamp.advance(conn, config_stamp.INDEXES)
 
 
 @dataclass(frozen=True)
@@ -1310,6 +1336,45 @@ async def due_indexes(conn: "Connection") -> list[DueIndexes]:
     return out
 
 
+def _built(state: dict[str, Any] | None) -> tuple[tuple[str, ...], ...]:
+    """The columns of each index ``state`` records as built."""
+    if state is None:
+        return ()
+    return tuple(tuple(s["columns"]) for s in state["wanted"] if s["name"] in state["built"])
+
+
+async def copies_indexes(
+    conn: "Connection", state: Any
+) -> dict[tuple[str, str], tuple[tuple[str, ...], ...]]:
+    """REQ-2404: the columns of each index built on each standing copy of ``state``'s engine, by
+    the copy's (schema, table) in its store: a replica's, and a materialized view's once it has
+    asked for any. A copy whose indexes are still to build has none."""
+    backend = state.federation_engine.engine.backend
+    found: dict[tuple[str, str], tuple[tuple[str, ...], ...]] = {}
+    replicas = await conn.execute_core(
+        select(_t.source_id, _t.schema_name, _t.table_name, _t.for_region, _t.index_state).where(
+            _t.completed_at.is_not(None), _t.retired_at.is_(None)
+        )
+    )
+    for row in replicas.fetchall():
+        key = _key_of(row.source_id, row.schema_name, row.table_name, row.for_region)
+        address = backend.replica_address(
+            state,
+            source_id=row.source_id,
+            schema_name=row.schema_name,
+            table_name=row.table_name,
+            for_region=calling_region(key),
+        )
+        found[(address.schema, address.table)] = _built(row.index_state)
+    views = await conn.execute_core(
+        select(mv_build_state.c.index_state).where(mv_build_state.c.index_state.is_not(None))
+    )
+    for row in views.fetchall():
+        schema, table = row.index_state["table"]
+        found[(schema, table)] = _built(row.index_state)
+    return found
+
+
 async def settle_index_state(
     conn: "Connection", key: ReplicaKey, landed_at: str, change: "Callable[[dict], None]"
 ) -> bool:
@@ -1325,6 +1390,7 @@ async def settle_index_state(
             return False
         change(state)
         await conn.execute_core(update(table).where(row).values(index_state=state))
+        await config_stamp.advance(conn, config_stamp.INDEXES)
     return True
 
 

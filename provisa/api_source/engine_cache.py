@@ -647,16 +647,18 @@ def rewrite_all_from_cache(  # REQ-318, REQ-309, REQ-327, REQ-913
     """Replace ALL API-backed table references of the statement ``tree`` with their cache table
     equivalents, in place; the statement returned is ``tree``.
 
-    cache_rewrites maps physical table name (tbl.name) → (CacheLocation, cache_table_name).
+    cache_rewrites maps each table's key (``cte_utils.read_tables``) → (CacheLocation,
+    cache_table_name).
     All matching tables in FROM/JOIN clauses are rewritten; unmatched tables are left as-is,
     and so is a CTE of a matching name (REQ-039).
     """
-    from provisa.compiler.cte_utils import names_a_cte_in_scope
+    from provisa.compiler.cte_utils import read_key
 
     for tbl in tree.find_all(exp.Table):
-        if tbl.name in cache_rewrites and not names_a_cte_in_scope(tbl):
+        key = read_key(tbl, cache_rewrites)
+        if key is not None:
             orig_name = tbl.name
-            loc, cache_tbl = cache_rewrites[orig_name]
+            loc, cache_tbl = cache_rewrites[key]
             # Preserve the original table name as an alias when the ref is
             # unaliased, so column qualifiers (e.g. shelter__animalBreeds.name)
             # still resolve after the relation is renamed to the cache table.

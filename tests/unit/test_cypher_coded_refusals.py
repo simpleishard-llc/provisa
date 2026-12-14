@@ -28,6 +28,7 @@ from provisa.compiler.complexity import Complexity, ComplexityLimitExceeded
 from provisa.core.read_refusal import ReadRefused
 from tests.unit.test_far_end_refusal_surfaces import _http, recorded
 from tests.unit.test_far_end_served import _surfaces
+from tests.helpers import stand_in_plan
 
 
 class _Unavailable(ReadRefused):
@@ -76,7 +77,7 @@ def test_a_refusal_at_execution_is_answered_by_its_own_handler(monkeypatch, refu
 
     monkeypatch.setattr(pipeline, "_execute_plan", _refuse)
     monkeypatch.setattr(pipeline, "require_governed_plan", lambda _plan: None)
-    plan = SimpleNamespace(physical_sql="SELECT 1", exec_sql=None)
+    plan = stand_in_plan(physical_sql="SELECT 1", exec_sql=None)
     state = SimpleNamespace(federation_engine=SimpleNamespace())
     with pytest.raises(type(refusal)):
         asyncio.run(cypher_router._run_plan(plan, state))

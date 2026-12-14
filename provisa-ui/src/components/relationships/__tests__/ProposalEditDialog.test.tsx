@@ -57,6 +57,8 @@ describe("ProposalEditDialog", () => {
         name="orders-customers"
         cardinality="many-to-one"
         columns={null}
+        tables={[]}
+        ends={[]}
         edit={undefined}
         onSave={onSave}
         onClose={() => {}}
@@ -74,6 +76,8 @@ describe("ProposalEditDialog", () => {
         name="orders-customers"
         cardinality="many-to-one"
         columns={null}
+        tables={[]}
+        ends={[]}
         edit={{ name: "x" }}
         onSave={onSave}
         onClose={() => {}}
@@ -92,6 +96,8 @@ describe("ProposalEditDialog", () => {
         name="d"
         cardinality={null}
         columns={null}
+        tables={[]}
+        ends={[]}
         edit={undefined}
         onSave={() => {}}
         onClose={() => {}}
@@ -107,6 +113,8 @@ describe("ProposalEditDialog", () => {
         name="a"
         cardinality="many-to-one"
         columns={null}
+        tables={[]}
+        ends={[]}
         edit={undefined}
         onSave={onSave}
         onClose={() => {}}
@@ -150,6 +158,7 @@ describe("a row's Edit action", () => {
         tableDomainById={{ 10: "sales", 20: "sales" }}
         tableNameById={{ 10: "orders", 20: "customers" }}
         tableColumnsById={{ 10: ["id", "customer_id"], 20: ["id", "name"] }}
+        tables={[]}
         newRun={null}
       />,
     );
@@ -186,6 +195,8 @@ describe("a candidate naming no columns", () => {
         name="Orders_Customer"
         cardinality="many-to-one"
         columns={choices}
+        tables={[]}
+        ends={[]}
         edit={undefined}
         onSave={onSave}
         onClose={() => {}}
@@ -234,6 +245,7 @@ describe("a candidate naming no columns", () => {
         tableDomainById={{ 10: "sales", 20: "sales" }}
         tableNameById={{ 10: "orders", 20: "customers" }}
         tableColumnsById={{ 10: ["id", "customer_id"], 20: ["id", "name"] }}
+        tables={[]}
         newRun={null}
       />,
     );

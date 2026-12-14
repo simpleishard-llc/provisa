@@ -74,15 +74,12 @@ async def test_update_table_propagates_column_resolution_error() -> None:
     _info.context = {}
 
     _mock_pool = MagicMock()
-    # track whether acquire() is called — after the fix it must NOT be called because
-    # update_table returns the error immediately, before any DB work.
-    _acquire_call_count: list[int] = [0]
-
-    def _counting_acquire():
-        _acquire_call_count[0] += 1
-        raise AssertionError("pool.acquire must not be called when _build_columns_for_input fails")
-
-    _mock_pool.acquire = MagicMock(side_effect=_counting_acquire)
+    # The one connection taken reads the stored table, whose settings the save keeps (REQ-1320):
+    # update_table returns the error before any write.
+    _conn = AsyncMock()
+    _mock_pool.acquire.return_value.__aenter__ = AsyncMock(return_value=_conn)
+    _mock_pool.acquire.return_value.__aexit__ = AsyncMock(return_value=False)
+    _stored_table = AsyncMock(return_value=None)
 
     # Patch _build_columns_for_input to simulate failed type resolution (no graphql_remote
     # branch in resolve_available_columns_metadata → engine returns nothing → error).
@@ -101,6 +98,7 @@ async def test_update_table_propagates_column_resolution_error() -> None:
             "provisa.api.admin.schema_mutation._get_pool",
             new=AsyncMock(return_value=_mock_pool),
         ),
+        patch("provisa.core.repositories.table.get_by_name", new=_stored_table),
     ):
         from provisa.api.admin.schema_mutation import Mutation
 
@@ -112,9 +110,9 @@ async def test_update_table_propagates_column_resolution_error() -> None:
         "got success=True, meaning the error was silently discarded and an empty column list was used"
     )
     assert "data type" in result.message.lower() or result.code == "schema.column_types_unresolved"
-    assert _acquire_call_count[0] == 0, (
-        "pool.acquire must not be called when _build_columns_for_input returns an error; "
-        "the error must be returned immediately without touching the DB"
+    _stored_table.assert_awaited_once()
+    assert _mock_pool.acquire.call_count == 1 and _conn.mock_calls == [], (
+        "the error must be returned immediately, with the stored table read and nothing written"
     )
 
 

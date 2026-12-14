@@ -566,7 +566,6 @@ async def _upsert_tables_to_semantic_layer(  # REQ-308, REQ-599, REQ-602
                 schema_name="graphql",
                 table_name=_sql_name,
                 description=t.get("description"),
-                alias=None,
                 columns=[
                     _endpoint_column_over_held(
                         _held.get(_sql_name, {}),
@@ -601,7 +600,7 @@ async def _upsert_tables_to_semantic_layer(  # REQ-308, REQ-599, REQ-602
                 ],
             )
             try:
-                await table_repo.upsert(conn, tbl)
+                await table_repo.upsert(conn, await table_repo.keep_unstated(conn, tbl))
             except table_repo.ColumnDropRefused as refused:
                 # The remote dropped a field something here still refers to: the table is left
                 # as it was and reported.

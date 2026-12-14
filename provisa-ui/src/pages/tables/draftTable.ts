@@ -41,6 +41,9 @@ export interface Registration {
 interface ColumnInput {
   name: string;
   dataType?: string;
+  /** REQ-826: dataType while its size is a measured one, and whether the person declared it. */
+  measuredType?: string | null;
+  declareSize?: boolean;
   /** REQ-2171: the subtype of dataType the column registers as. */
   subtype?: string;
   visibleTo?: string[];
@@ -78,6 +81,8 @@ export function draftColumn(c: ColumnInput, i: number): TableColumn {
     computedGqlAlias: c.alias || c.name,
     description: c.description ?? null,
     dataType: c.dataType ?? null,
+    measuredType: c.measuredType ?? null,
+    declareSize: c.declareSize,
     subtype: c.subtype ?? null,
     nativeFilterType: c.nativeFilterType ?? null,
     nativeFilterRequired: c.nativeFilterRequired ?? null,
@@ -179,6 +184,7 @@ export function draftFromRegistration(r: Registration): RegisteredTable {
     productIds: [],
     enableAggregates: true, // REQ-2400: on by default; the Query section turns it off
     enableGroupBy: false,
+    approvalHook: false,
     canDeployToDb: false,
     writeOps: [],
     live: null,

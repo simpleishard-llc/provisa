@@ -287,6 +287,15 @@ def test_trino_defines_these_views_once_over_a_catalog_per_region_store(monkeypa
     assert '"provisa_record__org_acme_rg_eu"."org_acme_rg_eu".query_audit_log' in queries
     assert '"provisa_admin"."org_acme".registered_tables' in queries
 
+    # A new coordinator holds neither the memory catalog nor its views: they are defined on it.
+    defined = list(statements)
+    monkeypatch.setattr("provisa.federation.trino_lifecycle.provision", lambda st, ops_views: None)
+    monkeypatch.setattr("provisa.storage.byo.org_store_dsn", lambda org: None)
+    state.org_id = "acme"
+    backend.provision(state, [])
+    backend.prepare_region_ops(state)
+    assert statements == defined * 2
+
 
 def test_a_node_of_no_region_defines_nothing_on_trino():
     from provisa.federation.backend import TrinoBackend

@@ -26,6 +26,7 @@ import httpx
 
 from provisa.api_source.models import ApiEndpoint
 from provisa.core.paging import PaginationConfig, PaginationType
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 if TYPE_CHECKING:
     from provisa.core.auth_models import ApiAuthOAuth2ClientCredentials
@@ -59,7 +60,8 @@ def _decoded(resp: httpx.Response) -> Any:
         return resp.json()
     except json.JSONDecodeError as exc:
         raise ApiAnswerNotJson(
-            f"{resp.request.method} {resp.request.url} answered {resp.status_code} "
+            f"{resp.request.method} {shown_address(str(resp.request.url))} "
+            f"answered {resp.status_code} "
             f"{resp.headers.get('content-type') or 'with no content type'}, not JSON ({exc}): "
             f"{resp.text[:_QUOTED_CHARS]!r}"
         ) from None
@@ -165,7 +167,7 @@ async def _request_with_retry(
             timeout=timeout,
         )
         if resp.status_code == 404:
-            raise ApiNotFoundError(f"404 Not Found: {resp.url}")
+            raise ApiNotFoundError(f"404 Not Found: {shown_address(str(resp.url))}")
         if resp.status_code == 429 or resp.status_code >= 500:
             asked = resp.headers.get("Retry-After")
             named = "" if asked is None else f" (Retry-After: {asked})"
@@ -750,7 +752,7 @@ async def call_api(  # REQ-295, REQ-297, REQ-298, REQ-316
         return await asyncio.wait_for(_run(), timeout=total_timeout)
     except asyncio.TimeoutError as exc:
         raise ApiCallError(
-            f"API call to {call.url!r} exceeded total_timeout={total_timeout}s "
+            f"API call to {shown_address(call.url)!r} exceeded total_timeout={total_timeout}s "
             f"(source={endpoint.source_id!r}, table={endpoint.table_name!r}) -- "
             f"response kept streaming without idling past a single connect/read op, so httpx's "
             f"per-op timeout={timeout}s never tripped"

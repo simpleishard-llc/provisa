@@ -35,7 +35,7 @@ from provisa.federation.replica_address import ReplicaRoutes
 pytestmark = pytest.mark.unit
 
 BEER = 52
-_READ = 'SELECT * FROM "shelter"."beer" LIMIT 25'
+_READ = 'SELECT * FROM "sparql"."beer" LIMIT 25'
 
 
 def _beer(*, parameterized: bool = False) -> dict:

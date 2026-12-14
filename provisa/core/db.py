@@ -302,13 +302,20 @@ def add_missing_columns(sync_conn, tables, schema: str | None = None) -> None:
 
     postgres = sync_conn.dialect.name == "postgresql"
     if postgres:
+        from provisa.core import database
+
         # One reconcile at a time, and never beside schema.sql (init_schema holds the same key
         # while it runs): a newly provisioned org is initialized by its provisioning AND by the
         # first request that reaches it, and two transactions that each find a table missing
         # both CREATE it — the second fails on the catalog's unique index. Taken before the
         # inspection below, held to this transaction's end, so the second sees what the first
-        # created.
-        sync_conn.exec_driver_sql(f"SELECT pg_advisory_xact_lock({schema_lock_key(schema)})")
+        # created. Waited for and held within the control plane's bounds (REQ-2006).
+        database.take_pg_transaction_lock(
+            sync_conn,
+            schema_lock_key(schema),
+            database.CONTROL_PLANE_LOCK_WAIT_S,
+            database.CONTROL_PLANE_LOCK_HOLD_S,
+        )
     if schema and postgres:
         _validate_schema_name(schema)
         # Transaction-scoped: nothing of it stays on the pooled connection.

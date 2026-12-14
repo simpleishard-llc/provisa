@@ -100,6 +100,7 @@ function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     productIds: [],
     enableAggregates: false,
     enableGroupBy: false,
+    approvalHook: false,
     canDeployToDb: false,
     writeOps: ["delete", "insert", "update"],
     live: null,
@@ -197,7 +198,7 @@ describe("TableEditForm on a Qdrant collection: a vector's model (REQ-2000)", ()
         ).columns as Record<string, unknown>[]
       )[0];
     expect(saved("minilm")).toMatchObject({ embedding: true, embeddingModel: "minilm" });
-    expect(saved("")).toMatchObject({ embedding: undefined, embeddingModel: undefined });
+    expect(saved("")).toMatchObject({ embedding: false, embeddingModel: null });
   });
 
   it("offers no Replicate choice on a live-only kind's table", async () => {

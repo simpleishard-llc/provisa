@@ -47,8 +47,12 @@ def _stored_view_state(monkeypatch):
     view = _view(_OVER_A_SERVED_TABLE, off_peak_window="02:00-04:00", off_peak_tz="UTC")
     state = _build(monkeypatch, view=view, withdrawn=[])
     stored = {
-        f"view-{view['table_name']}": SimpleNamespace(
-            region=None, enabled=True, status="stale", target_table=None
+        f"view-{view['schema_name']}.{view['table_name']}": SimpleNamespace(
+            view=f"{view['schema_name']}.{view['table_name']}",
+            region=None,
+            enabled=True,
+            status="stale",
+            target_table=None,
         )
     }
     monkeypatch.setattr(

@@ -78,6 +78,9 @@ class SchemaInput:
     # REQ-2131: (table id, column) of each column the role reads under a mask, which its schema
     # gives as nullable whatever the column declares.
     masked_columns: frozenset[tuple[int, str]] = frozenset()
+    # REQ-2171 (JSON FORM SETTINGS): responses.exact_decimals when the role's schema and context are
+    # built: a decimal is served as the string of its exact digits, else as the number of them.
+    exact_decimals: bool = False
     metrics: list[dict] = field(
         default_factory=list
     )  # REQ-1319: config metric registry [{name, expression, datatype, description, ai_context, visible_to}]
@@ -130,6 +133,7 @@ class _TableInfo:
     # REQ-2074: the role's write grant on the table for each operation. A mutation field is
     # offered for an operation only when the role holds its grant, with the grant's columns.
     write_grants: dict[str, dict] = field(default_factory=dict)
+    exact_decimals: bool = False  # REQ-2171: SchemaInput.exact_decimals
     modeling_role: str | None = None  # REQ-1320: "fact" | "dimension" | None
     modeling_history: str | None = None  # REQ-1320: SCD mode ("scd2" | "snapshot" | None)
     metrics: list[dict] = field(

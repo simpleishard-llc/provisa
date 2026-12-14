@@ -39,6 +39,10 @@ pub struct Event {
     pub rows: Option<u64>,
     /// The region whose data answered; None: the constant part's.
     pub region: Option<Arc<str>>,
+    /// How old the rows are, in seconds, when the response cache answered the statement.
+    pub cache_age: Option<u64>,
+    /// With it, the replicas that answer was built from, as the JSON its entry keeps.
+    pub cache_replicas: Option<Box<str>>,
 }
 
 /// One record. `C` is what the writer's side defines: the Python objects a record names (the
@@ -49,6 +53,15 @@ pub enum Record<C> {
     Whole(C),
     /// A kept plan's constant part and the request's own.
     Parts(Arc<C>, Event),
+}
+
+/// Whether the writer's thread is woken for a record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Haste {
+    Wake,
+    /// Nothing reads what comes of it soon: it leaves with the next batch, and the writer, which
+    /// looks at the queue by itself, sleeps on unless it makes a whole one.
+    None,
 }
 
 /// Why a record was not accepted. `Display` is the text the writer raises today.
@@ -98,10 +111,10 @@ pub trait Queue<C: Send + Sync>: Send + Sync {
     /// Accepts the record at once when there is room. A full queue is waited on until `deadline`
     /// (None: `Limits::no_deadline_wait`), then refuses. An accepted record is drained exactly
     /// once; a refused one is the caller's failure, never dropped in silence.
-    fn enqueue(&self, record: Record<C>, deadline: Option<Instant>) -> Result<(), Refused>;
+    fn enqueue(&self, record: Record<C>, haste: Haste, deadline: Option<Instant>) -> Result<(), Refused>;
 
     /// Accepts it now or gives it back: for an event loop, which must not block.
-    fn try_enqueue(&self, record: Record<C>) -> Result<(), Box<(Record<C>, Refused)>>;
+    fn try_enqueue(&self, record: Record<C>, haste: Haste) -> Result<(), Box<(Record<C>, Refused)>>;
 
     /// The writer's: up to `most` records in order, and no more than `Limits::batch`, waiting `idle`
     /// for the first and then `Limits::batch_wait` for the rest. Empty when none came. A closed

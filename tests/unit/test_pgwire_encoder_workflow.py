@@ -508,6 +508,7 @@ def test_every_recipe_names_one_toolchain():
         ("release-macos.yml", ("build-macos-core", "build-macos-container")),
         ("release-windows.yml", ("build-windows-core",)),
         ("release-packages.yml", ("build-provisa-wheel",)),
+        ("unit-tests.yml", ("rust",)),
     ):
         for job in jobs:
             install = _steps(_jobs(name)[job])["Install the Rust toolchain"]

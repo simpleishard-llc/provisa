@@ -242,13 +242,17 @@ PAGES: dict[str, PollyPage] = {
     "/admin/container-registries": PollyPage("container registries"),
     "/admin/spark-cluster": PollyPage("the org's default Spark cluster"),
     "/context/health": PollyPage(
-        "context health: the steward summary, whose bulk approval is the page's one action, and a "
+        "context health: the steward summary with its bulk approval, and a "
         "card per health signal (terms, documents, classification, drift, tags lost, sync for a "
         "holder of the Context Sync right, and for an entity steward identifier conflicts "
         "health-vetoes, oversized blocks health-blocks: each entity's blocks past its block "
         "size limit, never compared by fuzzy matching, with key, value and size "
         "health-blocks-block-<n>, and entity tables without a key health-unresolvable: tables "
-        "feeding an entity whose rows cannot be located, each health-unresolvable-table-<i>)"
+        "feeding an entity whose rows cannot be located, each health-unresolvable-table-<i>); in "
+        "health-relationships a glossary curator accepts the suggested term edges of the uncovered "
+        "table relationships together (health-bulk-accept-open previews each, "
+        "health-bulk-accept-accept makes the ticked ones, health-bulk-accept-undo undoes the "
+        "latest bulk accept)"
     ),
     "/context/sync": PollyPage(
         "context sync: the outside systems kept in step with Provisa (data catalogs, ontologies, "
@@ -354,7 +358,9 @@ PAGES: dict[str, PollyPage] = {
         "neighbours. The panel entity-instances-side-panel shows the record picked "
         "(entity-instance-row, its values entity-instance-row-facts, entity-instance-toggle to "
         "expand or collapse it, entity-instance-on-map to show its entity on the map) or the line "
-        "picked (entity-instance-edge: each edge it stands for with its attributes, "
+        "picked (entity-instance-edge: each edge it stands for with the table relationship it "
+        "comes from, entity-instance-edge-relationship-<n>, a junction row's attributes, "
+        "entity-instance-edge-attributes-<n>-<i>, and its own, "
         "entity-instance-edge-facts-<n>, entity-instance-edge-more for the next). "
         "entity-instance-back returns to the map. A refused read says why in "
         "entity-instances-error, entity-instance-row-error, entity-instance-edge-error or "

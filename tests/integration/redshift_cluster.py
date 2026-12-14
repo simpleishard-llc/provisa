@@ -48,8 +48,10 @@ import secrets
 import socket
 import ssl
 import string
+import sys
 import time
 import urllib.request
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -69,13 +71,18 @@ _ADMIN_USER = "provisa"
 _BASE_CAPACITY_RPU = 8  # Serverless minimum; anything larger only raises the per-second rate.
 _AVAILABLE_TIMEOUT_S = 900
 _DELETE_TIMEOUT_S = 900
+_RULE_GONE_TIMEOUT_S = 60
 # GetWorkgroup reporting AVAILABLE means the control plane finished creating the workgroup, not
 # that the data-plane endpoint is reachable yet — DNS + ENI attachment + security-group propagation
 # trail behind that status flip, which was surfacing as a bare `psycopg2.OperationalError: ...
 # Operation timed out` in _seed_redshift() (REQ-1097 seeding). Measured directly (an isolated run of
 # this fixture): a 180s budget was not enough — a fresh public workgroup endpoint took longer than
-# that to become internet-reachable after AVAILABLE. 480s comfortably covers the observed lag.
-_TCP_READY_TIMEOUT_S = 480
+# that to become internet-reachable after AVAILABLE. Run 49285830077: first accepted about 160s in,
+# and still dropping connections 150s after that; the settled time below comes on top.
+_TCP_READY_TIMEOUT_S = 600
+# The endpoint is reachable once it has accepted every new connection for this long.
+_TCP_SETTLED_S = 60
+_CONNECTS_PER_ROUND = 8
 # A run that outlives this is dead, not slow: the whole session (stack boot included) is well
 # under an hour, and anything older is debris from a killed process that is still billing.
 _ORPHAN_AGE = timedelta(hours=2)
@@ -179,37 +186,112 @@ def reap_orphans(rss: Any, *, now: datetime) -> None:
             _delete_namespace(rss, name)
 
 
-def _our_rules(ec2: Any, group_id: str, port: int) -> list[str]:
-    """The CIDRs of the inbound rules on ``port`` that these tests added to ``group_id``: the
-    ones carrying their description, and no other rule."""
+def rule_holder(stamp: str) -> str:
+    """What an inbound rule's description names this run by: its id and its time, ``stamp``."""
+    from tests.integration.cloud_run_tag import run_id
+
+    return f"{run_id()}-{stamp}"
+
+
+def _our_rules(ec2: Any, group_id: str, port: int) -> dict[str, list[str]]:
+    """The inbound rules on ``port`` that these tests added to ``group_id``, and no other rule:
+    the source address of each and the runs holding it (``rule_holder``). One written before
+    rules named their run has none."""
     (group,) = ec2.describe_security_groups(GroupIds=[group_id])["SecurityGroups"]
-    return [
-        r["CidrIp"]
-        for perm in group["IpPermissions"]
-        if perm.get("IpProtocol") == "tcp"
-        and perm.get("FromPort") == port
-        and perm.get("ToPort") == port
-        for r in perm.get("IpRanges", [])
-        if r.get("Description") == _PREFIX
-    ]
+    rules: dict[str, list[str]] = {}
+    for perm in group["IpPermissions"]:
+        if (perm.get("IpProtocol"), perm.get("FromPort"), perm.get("ToPort")) != (
+            "tcp",
+            port,
+            port,
+        ):
+            continue
+        for source in perm.get("IpRanges", []):
+            prefix, *holders = source.get("Description", "").split(" ")
+            if prefix == _PREFIX:
+                rules[source["CidrIp"]] = holders
+    return rules
 
 
-def _revoke(ec2: Any, group_id: str, port: int, cidrs: list[str]) -> None:
-    """Remove these tests' inbound rules for ``cidrs`` on ``port`` from ``group_id``."""
-    if not cidrs:
-        return
-    print(f"== revoking {', '.join(cidrs)} -> {group_id}:{port} ==", flush=True)
-    ec2.revoke_security_group_ingress(
-        GroupId=group_id,
-        IpPermissions=[
-            {
-                "IpProtocol": "tcp",
-                "FromPort": port,
-                "ToPort": port,
-                "IpRanges": [{"CidrIp": c} for c in cidrs],
-            }
-        ],
-    )
+def _live(holders: list[str], now: datetime) -> list[str]:
+    """The holders whose run may still be in progress: those no older than ``_ORPHAN_AGE``."""
+    stamps = [(holder, _stamp_of(holder)) for holder in holders]
+    return [holder for holder, stamp in stamps if stamp and now - stamp <= _ORPHAN_AGE]
+
+
+def _authorize(ec2: Any, group_id: str, port: int, cidr: str, holders: list[str]) -> None:
+    """Let ``cidr`` in to ``port`` of ``group_id``, in the name of ``holders``."""
+    print(f"== authorizing {cidr} -> {group_id}:{port} ==", flush=True)
+    source = {"CidrIp": cidr, "Description": " ".join([_PREFIX, *holders])}
+    try:
+        ec2.authorize_security_group_ingress(
+            GroupId=group_id,
+            IpPermissions=[
+                {"IpProtocol": "tcp", "FromPort": port, "ToPort": port, "IpRanges": [source]}
+            ],
+        )
+    except ClientError as exc:
+        # The address is let in already, by a rule that is not these tests' to change.
+        if exc.response["Error"]["Code"] != "InvalidPermission.Duplicate":
+            raise
+
+
+def _revoke(ec2: Any, group_id: str, port: int, cidr: str) -> None:
+    """Remove the inbound rule for ``cidr`` on ``port`` from ``group_id``."""
+    print(f"== revoking {cidr} -> {group_id}:{port} ==", flush=True)
+    try:
+        ec2.revoke_security_group_ingress(
+            GroupId=group_id,
+            IpPermissions=[
+                {
+                    "IpProtocol": "tcp",
+                    "FromPort": port,
+                    "ToPort": port,
+                    "IpRanges": [{"CidrIp": cidr}],
+                }
+            ],
+        )
+    except ClientError as exc:
+        # Another run starting at the same time removed the same dead rule first.
+        if exc.response["Error"]["Code"] != "InvalidPermission.NotFound":
+            raise
+
+
+def open_rule(ec2: Any, group_id: str, port: int, cidr: str, holder: str, *, now: datetime) -> None:
+    """Let ``cidr`` in to ``port`` of ``group_id`` for the run ``holder``.
+
+    Every run uses the same security group. A rule whose runs are all dead is removed, or the
+    group fills to its rule limit (RulesPerSecurityGroupLimitExceeded); a rule of a run that may
+    be in progress stays. The group holds one rule per address, so a run behind the same address
+    as a live one joins its rule. The rule is replaced to do so: the description is all that
+    changes, and the tests' AWS user may not edit one in place.
+    """
+    rules = _our_rules(ec2, group_id, port)
+    sharing = _live(rules.get(cidr, []), now)
+    for address, holders in rules.items():
+        if address == cidr or not _live(holders, now):
+            _revoke(ec2, group_id, port, address)
+    _authorize(ec2, group_id, port, cidr, [*sharing, holder])
+
+
+def close_rules(ec2: Any, group_ids: list[str], port: int, holder: str, *, now: datetime) -> None:
+    """Take the run ``holder`` off its rules on ``port`` and read them back: a rule no other live
+    run holds is removed. Raises when the run still holds one."""
+    for group_id in group_ids:
+        for cidr, holders in _our_rules(ec2, group_id, port).items():
+            if holder in holders:
+                _revoke(ec2, group_id, port, cidr)
+                others = [h for h in _live(holders, now) if h != holder]
+                if others:
+                    _authorize(ec2, group_id, port, cidr, others)
+        deadline = time.monotonic() + _RULE_GONE_TIMEOUT_S
+        while left := [c for c, hs in _our_rules(ec2, group_id, port).items() if holder in hs]:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"{group_id}:{port} rule for {', '.join(left)} ({holder}) still present: "
+                    "REMOVE IT MANUALLY"
+                )
+            time.sleep(2)
 
 
 def _wait_available(rss: Any, workgroup: str) -> dict:
@@ -230,40 +312,62 @@ def _wait_available(rss: Any, workgroup: str) -> dict:
     )
 
 
+def _refused(addresses: list[str], port: int) -> dict[str, OSError]:
+    """The addresses that did not accept every one of ``_CONNECTS_PER_ROUND`` new connections."""
+    refused: dict[str, OSError] = {}
+    for address in addresses:
+        try:
+            for _ in range(_CONNECTS_PER_ROUND):
+                with socket.create_connection((address, port), timeout=5):
+                    pass
+        except OSError as exc:
+            refused[address] = exc
+    return refused
+
+
 def _wait_tcp_ready(host: str, port: int) -> None:
-    """Block until every address the endpoint resolves to accepts a raw TCP connection.
+    """Block until the endpoint accepts every new connection, for ``_TCP_SETTLED_S`` on end.
 
     Called after GetWorkgroup reports AVAILABLE and the security-group rule is authorized — status
     AVAILABLE only means the control plane is done, not that DNS/ENI/security-group propagation to
-    the data-plane endpoint has finished (see _TCP_READY_TIMEOUT_S above). A public workgroup's
-    name resolves to more than one address; one accepting while another does not let the seeding
-    client through and then timed out the engine's next connect (warehouse run 39087576400: SHOW
-    SCHEMAS answered, SHOW TABLES 13s later "Connect timed out"), so each is waited for.
+    the data-plane endpoint has finished (see _TCP_READY_TIMEOUT_S above). That propagation is not
+    one step: for minutes after the endpoint first accepts a connection it still drops others.
+    Warehouse run 39087576400: SHOW SCHEMAS answered, SHOW TABLES 13s later "Connect timed out".
+    Run 49285830077: the one address the name resolves to accepted this wait's connection and the
+    runtime's first, then dropped its next for the two minutes the client tried. So one accepted
+    connection proves nothing: each address takes several new ones a round (each from its own
+    source port), and one dropped starts the settled time again.
     """
-    deadline = time.monotonic() + _TCP_READY_TIMEOUT_S
-    waiting: dict[str, OSError | None] = {}
+    start = time.monotonic()
+    deadline = start + _TCP_READY_TIMEOUT_S
+    settled_since: float | None = None
+    refused: dict[str, OSError] = {}
+    history: list[str] = []
     while time.monotonic() < deadline:
-        addresses = {
-            info[4][0]
-            for info in socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
-        }
-        waiting = {}
-        for address in sorted(addresses):
-            try:
-                with socket.create_connection((address, port), timeout=5):
-                    pass
-            except OSError as exc:
-                waiting[address] = exc
-        print(
-            f"== {host} resolves to {sorted(addresses)}; not yet accepting: {sorted(waiting)} ==",
-            flush=True,
+        addresses = sorted(
+            {
+                str(info[4][0])
+                for info in socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+            }
         )
-        if not waiting:
-            return
-        time.sleep(5)
+        round_start = time.monotonic()
+        refused = _refused(addresses, port)
+        if refused:
+            if settled_since is not None or not history:
+                history.append(f"dropping at {round_start - start:.0f}s")
+            settled_since = None
+        else:
+            if settled_since is None:
+                settled_since = round_start
+                history.append(f"accepting at {round_start - start:.0f}s")
+            if time.monotonic() - settled_since >= _TCP_SETTLED_S:
+                # At exit, where a passing run's log shows it too.
+                atexit.register(print, f"== {host} reachability: {', '.join(history)} ==")
+                return
+        time.sleep(2)
     raise RuntimeError(
-        f"{host}:{port} not accepting TCP connections at {sorted(waiting)} within "
-        f"{_TCP_READY_TIMEOUT_S}s: {waiting}"
+        f"{host}:{port} did not accept every new connection for {_TCP_SETTLED_S}s on end within "
+        f"{_TCP_READY_TIMEOUT_S}s: {', '.join(history)}; last dropped: {refused}"
     )
 
 
@@ -276,23 +380,37 @@ def _request_workgroup_delete(rss: Any, workgroup: str) -> None:
 
 
 def _finish_delete(rss: Any, workgroup: str, namespace: str) -> None:
-    _delete_workgroup(rss, workgroup)
-    _delete_namespace(rss, namespace)
-    print("== redshift teardown done ==", flush=True)
+    """Both deleted and read back gone; one still there fails the process. Run at interpreter exit,
+    where an exception is printed and the exit code stays the tests' own, so the process is ended
+    with its own failure: a lane never passes over a cluster that may be billing."""
+    try:
+        _delete_workgroup(rss, workgroup)
+        _delete_namespace(rss, namespace)
+    except Exception as exc:  # noqa: BLE001 -- printed, and the process fails
+        print(f"redshift teardown failed: {exc}", flush=True)
+        sys.stderr.flush()
+        os._exit(1)
+    print("== redshift teardown done: workgroup and namespace read back gone ==", flush=True)
+
+
+def _wait_gone(read: Callable[[], object], what: str) -> None:
+    """Until ``read`` answers that ``what`` does not exist; raises when it is still there."""
+    deadline = time.monotonic() + _DELETE_TIMEOUT_S
+    while time.monotonic() < deadline:
+        try:
+            read()
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ResourceNotFoundException":
+                return
+            print(f"reading {what}: {exc}", flush=True)
+        time.sleep(10)
+    raise RuntimeError(f"{what} still present: DELETE IT MANUALLY, it may be billing")
 
 
 def _delete_workgroup(rss: Any, workgroup: str) -> None:
     _request_workgroup_delete(rss, workgroup)
     # The namespace cannot be deleted while a workgroup still references it, so block until gone.
-    deadline = time.monotonic() + _DELETE_TIMEOUT_S
-    while time.monotonic() < deadline:
-        try:
-            rss.get_workgroup(workgroupName=workgroup)
-        except ClientError as exc:
-            if exc.response["Error"]["Code"] == "ResourceNotFoundException":
-                return
-        time.sleep(10)
-    print(f"workgroup {workgroup} still present — DELETE IT MANUALLY", flush=True)
+    _wait_gone(lambda: rss.get_workgroup(workgroupName=workgroup), f"workgroup {workgroup}")
 
 
 def _delete_namespace(rss: Any, namespace: str) -> None:
@@ -302,13 +420,9 @@ def _delete_namespace(rss: Any, namespace: str) -> None:
         # rejected delete would leave the namespace standing and billing for managed storage.
         rss.delete_namespace(namespaceName=namespace)
     except ClientError as exc:
-        if exc.response["Error"]["Code"] == "ResourceNotFoundException":
-            return
-        print(
-            f"namespace {namespace} delete failed ({exc}) — DELETE IT MANUALLY; it accrues "
-            "managed-storage charges while it exists",
-            flush=True,
-        )
+        # Read back below whatever the answer: a delete already asked for is refused too.
+        print(f"delete_namespace {namespace}: {exc}", flush=True)
+    _wait_gone(lambda: rss.get_namespace(namespaceName=namespace), f"namespace {namespace}")
 
 
 @pytest.fixture(scope="session")
@@ -352,7 +466,8 @@ def redshift_cluster():
         tags=_run_tags(),
     )
     prior = {k: os.environ.get(k) for k in _ENV_KEYS}
-    authorized: list[tuple[str, int, str]] = []  # (group, port, cidr): revoked at teardown
+    holder = rule_holder(stamp)
+    opened: list[tuple[str, int]] = []  # (group, port) of this run's rules: closed at teardown
     try:
         print(
             f"== provisioning workgroup {workgroup} ({_BASE_CAPACITY_RPU} RPU, public) ==",
@@ -375,31 +490,8 @@ def redshift_cluster():
         # this same NAT address, so one rule covers both the seeding client and the engine.
         my_ip = _egress_ip()
         for group_id in wg["securityGroupIds"]:
-            # Each run comes from a new egress IP: a rule an aborted earlier run left behind is
-            # removed first, or the group fills to its rule limit (RulesPerSecurityGroupLimitExceeded).
-            _revoke(
-                ec2,
-                group_id,
-                port,
-                [c for c in _our_rules(ec2, group_id, port) if c != f"{my_ip}/32"],
-            )
-            print(f"== authorizing {my_ip}/32 -> {group_id}:{port} ==", flush=True)
-            try:
-                ec2.authorize_security_group_ingress(
-                    GroupId=group_id,
-                    IpPermissions=[
-                        {
-                            "IpProtocol": "tcp",
-                            "FromPort": port,
-                            "ToPort": port,
-                            "IpRanges": [{"CidrIp": f"{my_ip}/32", "Description": "provisa-e2e"}],
-                        }
-                    ],
-                )
-            except ClientError as exc:
-                if exc.response["Error"]["Code"] != "InvalidPermission.Duplicate":
-                    raise
-            authorized.append((group_id, port, f"{my_ip}/32"))
+            opened.append((group_id, port))
+            open_rule(ec2, group_id, port, f"{my_ip}/32", holder, now=datetime.now(timezone.utc))
 
         print(f"== waiting for TCP reachability at {endpoint}:{port} ==", flush=True)
         _wait_tcp_ready(endpoint, port)
@@ -421,8 +513,9 @@ def redshift_cluster():
         # teardown, under that test's own pytest-timeout (warehouse run 39087576400: the
         # BigQuery test after it failed at 900s, blocked here). The delete is asked for now and
         # waited for at interpreter exit, which no test's timeout bounds.
-        for group_id, rule_port, cidr in authorized:
-            _revoke(ec2, group_id, rule_port, [cidr])
         print(f"== deleting {workgroup} / {namespace} (finished at exit) ==", flush=True)
         _request_workgroup_delete(rss, workgroup)
         atexit.register(_finish_delete, rss, workgroup, namespace)
+        # Last, so a rule that will not go fails the run with the cluster's delete already asked for.
+        for group_id, rule_port in opened:
+            close_rules(ec2, [group_id], rule_port, holder, now=datetime.now(timezone.utc))

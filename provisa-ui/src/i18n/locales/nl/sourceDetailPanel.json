@@ -17,6 +17,7 @@
     "profilerFailed": "{{table}}: {{error}}",
     "profilerNotRead": "{{table}}: niet gelezen. Ze vereist {{parameters}} en kan dus niet worden geteld of geprofileerd.",
     "withdrawConsequence": "Geen rol leest een van haar tabellen, geen engine koppelt haar en de replica's van haar tabellen worden verwijderd. Definitie, tabellen en rechten blijven, en Terugzetten herstelt haar zoals ze was.",
-    "withdrawnNote": "Teruggetrokken: geen van haar tabellen bedient een rol totdat ze wordt teruggezet."
+    "withdrawnNote": "Teruggetrokken: geen van haar tabellen bedient een rol totdat ze wordt teruggezet.",
+    "indexesUnread": "De indexen konden niet worden gelezen, dus geneste lijsten worden gelezen alsof de tabellen er geen hebben: {{reason}}"
   }
 }

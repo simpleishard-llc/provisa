@@ -27,8 +27,9 @@ import pytest
 from tests.region_launch import EU_US
 
 from provisa.events import queue
-from provisa.events.app_wiring import registry_marking
+from provisa.events.app_wiring import RegistryMarking
 from provisa.events.processor import MVTableProcessor
+from provisa.mv.models import Definition
 
 
 @asynccontextmanager
@@ -88,15 +89,19 @@ async def test_a_failed_view_tells_its_error(control_plane):
     assert event_type == "error" and "the engine is gone" in payload["error"]
 
 
+#: What :func:`_gold` is defined as: no view's build, so no model says what it reads through.
+_BUILT = Definition(None, None, None)
+
+
 class _Registry:
     def __init__(self) -> None:
         self.calls: list[tuple] = []
 
-    def mark_refreshed(self, mv_id, row_count):
-        self.calls.append(("refreshed", mv_id, row_count))
+    def mark_refreshed(self, mv_id, row_count, built):
+        self.calls.append(("refreshed", mv_id, row_count, built))
 
-    def mark_unchanged(self, mv_id):
-        self.calls.append(("unchanged", mv_id))
+    def mark_unchanged(self, mv_id, built):
+        self.calls.append(("unchanged", mv_id, built))
 
     def mark_refresh_failed(self, mv_id, error):
         self.calls.append(("failed", mv_id, error))
@@ -105,10 +110,13 @@ class _Registry:
 @pytest.mark.parametrize(
     ("change", "call"),
     [
-        (("replace", {"rows": 5, "landed": "x"}), ("refreshed", "view-gold", 5)),
-        (("delta", {"rows": 2, "delta": [], "landed": "x"}), ("refreshed", "view-gold", None)),
-        (("replace", {"window_id": "w", "sealed": True}), ("refreshed", "view-gold", None)),
-        (None, ("unchanged", "view-gold")),
+        (("replace", {"rows": 5, "landed": "x"}), ("refreshed", "view-gold", 5, _BUILT)),
+        (
+            ("delta", {"rows": 2, "delta": [], "landed": "x"}),
+            ("refreshed", "view-gold", None, _BUILT),
+        ),
+        (("replace", {"window_id": "w", "sealed": True}), ("refreshed", "view-gold", None, _BUILT)),
+        (None, ("unchanged", "view-gold", _BUILT)),
         (("error", {"error": "boom"}), ("failed", "view-gold", "boom")),
     ],
     ids=["replace", "delta", "bitemporal-seal", "unchanged", "error"],
@@ -121,9 +129,10 @@ async def test_the_registry_is_told_what_the_refresh_did(
 
     region_launch(EU_US, requested="eu")
     registry = _Registry()
-    await registry_marking(registry, control_plane.org(), control_plane.org(holds="state"))(
-        _gold()
-    )(change)
+    marking = RegistryMarking(registry, control_plane.org(), control_plane.org(holds="state"))
+    mv = _gold()
+    assert marking.started(mv)() is False
+    await marking(mv)(change)
     assert registry.calls == [call]
 
 
@@ -137,9 +146,9 @@ async def test_a_view_marked_refreshed_is_read_as_fresh(control_plane, region_la
     registry.register(mv)
     assert mv.status != MVStatus.FRESH
     region_launch(EU_US, requested="eu")
-    await registry_marking(registry, control_plane.org(), control_plane.org(holds="state"))(mv)(
-        ("replace", {"rows": 5, "landed": "x"})
-    )
+    marking = RegistryMarking(registry, control_plane.org(), control_plane.org(holds="state"))
+    marking.started(mv)()
+    await marking(mv)(("replace", {"rows": 5, "landed": "x"}))
     assert mv.status == MVStatus.FRESH and mv.row_count == 5
     assert registry.get_fresh() == [mv]
 
@@ -172,10 +181,55 @@ async def test_a_build_the_loop_records_outlasts_the_regions_sweep(control_plane
 
     region_launch(EU_US, requested="eu")
     model, state = control_plane.org(), control_plane.org(holds="state")
-    await registry_marking(MVRegistry(), model, state)(_gold())(
-        ("replace", {"rows": 5, "landed": "x"})
-    )
+    marking, mv = RegistryMarking(MVRegistry(), model, state), _gold()
+    marking.started(mv)()
+    await marking(mv)(("replace", {"rows": 5, "landed": "x"}))
     await prune_state_parts(model, state)
     async with state.acquire() as conn:
         rows = (await conn.execute_core(select(mv_build_state.c.mv_id))).fetchall()
     assert [r[0] for r in rows] == ["view-gold"]
+
+
+@pytest.mark.asyncio
+async def test_a_view_redefined_while_the_loop_builds_it_is_not_fresh(control_plane, region_launch):
+    """The loop's build is marked as of the definition it started with; the next one finds the
+    rows held are another definition's, and is told to build whole."""
+    from provisa.mv.models import MVStatus
+    from provisa.mv.registry import MVRegistry
+
+    region_launch(EU_US, requested="eu")
+    registry, mv = MVRegistry(), _gold()
+    mv.semantic_sql = "SELECT 1 AS x"
+    registry.register(mv)
+    marking = RegistryMarking(registry, control_plane.org(), control_plane.org(holds="state"))
+    landed = ("replace", {"rows": 5, "landed": "x"})
+
+    assert marking.started(mv)() is False  # nothing is held yet
+    mv.semantic_sql = "SELECT 2 AS x"
+    await marking(mv)(landed)
+    assert mv.status == MVStatus.STALE
+
+    assert marking.started(mv)() is True
+    await marking(mv)(landed)
+    assert mv.status == MVStatus.FRESH
+    assert marking.started(mv)() is False
+
+
+@pytest.mark.parametrize("another", [True, False])
+@pytest.mark.asyncio
+async def test_rows_of_another_definition_are_built_whole_by_the_loop(control_plane, another):
+    """The output gate compares what is built with what is held, as of one definition: it keeps
+    no rows of another."""
+    forced: list[bool] = []
+
+    async def generate(pending, **kw):
+        forced.append(kw["forced"])
+        return None
+
+    async with _db(control_plane) as db, db.acquire() as conn:
+        up = await queue.post_event(conn, source_table="mv.silver", event_type="replace")
+        await queue.fan_out(conn, up, ["mv.gold"])
+        view = _view(db, generate, [])
+        view._on_started = lambda: another
+        await view.process_pending(conn)
+    assert forced == [another]

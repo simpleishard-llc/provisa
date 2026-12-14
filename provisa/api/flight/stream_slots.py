@@ -51,6 +51,25 @@ class StreamLimitTimeout(RuntimeError):
         )
 
 
+class _HeldSlot:
+    """One slot taken: called, it gives the slot back, once. Dropped without being called (the
+    request's deadline ended it before whoever took the slot had it) it gives it back then."""
+
+    def __init__(self, free: threading.BoundedSemaphore) -> None:
+        self._free = free
+        self._held = threading.Lock()
+
+    def __call__(self) -> None:
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            if self._held.acquire(blocking=False):
+                self._free.release()
+
+    def __del__(self) -> None:
+        self()
+
+
 class StreamSlots:
     """``limit`` slots; ``slot`` holds one for the block, waiting for it if all are taken."""
 
@@ -61,18 +80,16 @@ class StreamSlots:
     def acquire(self, budget: float) -> Callable[[], None]:
         """Take a slot and return what gives it back (once; later calls do nothing). Waits at
         most the current request deadline's remaining time, or ``budget`` (the server's request
-        budget) when the caller has bound no deadline."""
+        budget) when the caller has bound no deadline. Taking it is a section the deadline does
+        not interrupt (REQ-1905): a slot lost there would be one fewer for every later stream."""
         remaining = request_deadline.remaining()
         wait = budget if remaining is None else remaining
-        if not self._free.acquire(timeout=wait):
-            raise StreamLimitTimeout(self.limit, wait)
-        released = threading.Lock()
-
-        def release() -> None:
-            if released.acquire(blocking=False):
-                self._free.release()
-
-        return release
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            if not self._free.acquire(timeout=wait):
+                raise StreamLimitTimeout(self.limit, wait)
+            return _HeldSlot(self._free)
 
     @contextmanager
     def slot(self, budget: float) -> Generator[None]:

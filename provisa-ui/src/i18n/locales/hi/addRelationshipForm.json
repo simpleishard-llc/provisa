@@ -9,6 +9,7 @@
     "sourceTableLabel": "स्रोत टेबल",
     "sourceColumnLabel": "स्रोत कॉलम",
     "selectPlaceholder": "चुनें...",
+    "keySizeLabel": "{{column}} का आकार",
     "targetTypeLabel": "लक्ष्य प्रकार",
     "targetTypeTable": "टेबल",
     "targetTypeFunction": "फ़ंक्शन (परिकलित)",

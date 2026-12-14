@@ -32,6 +32,24 @@ curl -X PATCH https://provisa.example.com/admin/orgs/acme/environments/eu_prod \
 
 יוצר הסביבה רשאי לשנות את השלב שלה, וכך גם מנהל ארגון. כל שינוי נרשם ביומן הביקורת עם השלב שהוא החליף.
 
+## מצב {: #status }
+
+המצב של סביבה אומר אם המודל שלה יכול לענות על שאילתות:
+
+| מצב | משמעות |
+| --- | --- |
+| `absent` | אין בה שום מקור, ולכן אין מה לקשור. |
+| `inert` | המודל שלה קיים ואף אחד מהמקורות שלה אינו קשור. הטבלאות שלה אינן מחזירות נתונים עד שתקשרו מקור. |
+| `ready` | לפחות מקור אחד קשור. מספר המקורות שאינם קשורים מוצג לצידו. |
+
+העמוד סביבות מציג את המצב של כל סביבה, ומחליף הסביבות מסמן את אלה שבמצב `inert`. ‏`provisa env list` ו-`provisa env show` מדפיסות אותו. ה-API מחזיר `status`, `source_count` ו-`unbound_source_count` לכל סביבה:
+
+```bash
+curl https://provisa.example.com/admin/orgs/acme/environments
+```
+
+כדי להביא סביבה במצב `inert` למצב `ready`, קשרו את המקורות שלה (ראו [קישורים](#bindings)).
+
 ## מה עותק נושא {: #what-a-copy-carries }
 
 כל טבלה בסכמת הארגון שייכת למחלקה אחת בדיוק. הסיווג הוא רשימת היתר: טבלה שנוספת מאוחר יותר לא עוברת עד שמישהו מציין כאן את המחלקה שלה, כך ששכחה של טבלה מתגלה כבדיקה אדומה.
@@ -114,6 +132,46 @@ pull נדחה כששני הקווים **התפצלו**, כלומר לכל אחד
 הזריעה ההיא ואינו הולך אל הקומיטים של סביבת ההורה.
 
 הדגלים `can_undo` ו-`can_redo` מגיעים עם התשובה של רשימת הסביבות. שניהם מחזירים `false` כשההיטל לא מחזיק את ה-commit שמאגר המודל מציין, מצב שהתכנון מתיר וקורא לו **סוטה**. צומת שמאגר הקבצים שלו מעולם לא קיבל commit מסוים עדיין מציג את הסביבות שלו; רק התשובות על ההיסטוריה משתנות.
+
+## שינוי מודל ב-production {: #changing-a-production-model }
+
+שנו מודל ב-production באמצעות פריסה:
+
+1. בצעו את השינוי בסביבת פיתוח ובדקו אותו שם.
+2. קדמו אותו. מזגו את הסביבה לסביבה הבאה, או דחפו את הענף שלה ומזגו pull request במארח ה-git שלכם.
+3. פרסו ל-production. מזגו ל-`prod`, או הריצו `provisa env deploy`. אם `prod` [מוגן](#protected-environments), מישהו אחר מאשר קודם את הבקשה.
+4. הפעילו מחדש כל מופע של Provisa שמגיש את המודל.
+
+זו הדרך הנתמכת ל-production. ההפעלה מחדש מבטיחה שהשינוי חל על הכול: כל תהליך מתחיל מחדש עם המודל שנפרס ואינו שומר דבר ממה שבנה תחת המודל הישן.
+
+```bash
+provisa env merge --org acme --from dev --into prod --message "Mask customer email" --dry-run
+provisa env merge --org acme --from dev --into prod --message "Mask customer email"
+```
+
+הפעילו מחדש בפקודה המתאימה להתקנה שלכם:
+
+| התקנה | הפעלה מחדש |
+| --- | --- |
+| [מארח Linux](install-host.md#operate) | `sudo systemctl restart provisa` |
+| [Kubernetes](deployment.md#kubernetes-helm) | `kubectl rollout restart deployment/provisa-provisa --namespace provisa` |
+| מתקין macOS, מתקין Windows, ‏AppImage ל-Linux או `install.sh` | [`provisa restart`](deployment.md#cli-commands) |
+| pip | אין פקודת הפעלה מחדש. הקישו Ctrl+C והריצו שוב [`provisa run`](cli.md) |
+
+### שינוי המודל של שרת פועל {: #changing-the-model-of-a-running-server }
+
+אפשר גם לשנות את המודל בזמן שהשרת פועל, בממשק הניהול או דרך ה-API לניהול. הדבר נתמך. השתמשו בכך לפיתוח, להערכה ובאתר שעורך את המודל שלו במקום. מיזוג או פריסה מגיעים לשרת פועל באותה דרך.
+
+השינוי נמצא אצל כל worker של כל מופע בתוך מרווח ההפצה, 2 שניות כברירת מחדל. בקשה שכבר רצה כשהשינוי מגיע עשויה להסתיים תחת המודל שאיתו התחילה.
+
+כדי להבטיח ששינוי חל על הכול, הפעילו מחדש. עשו זאת תמיד אחרי שלילת גישה.
+
+הגדירו את המרווח בעמוד הגדרות פריסה, תחת מקביליות, בשדה **מרווח טעינה מחדש של ההגדרות**. קובץ התצורה מקבל אותו בתור `server.config_reload_interval`:
+
+```yaml
+server:
+  config_reload_interval: 2
+```
 
 ## הרשאה {: #authorization }
 

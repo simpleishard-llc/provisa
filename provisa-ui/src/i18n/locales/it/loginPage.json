@@ -31,6 +31,7 @@
     "registrationFailed": "Registrazione non riuscita",
     "firebaseSignInFailed": "Accesso Firebase non riuscito",
     "inviteNoLongerValid": "Questo link di invito non è più valido, quindi non è stato usato. Accedere di nuovo per continuare senza.",
+    "inviteAskForNew": "Chiedere un nuovo invito alla persona che ha inviato questo. È comunque possibile accedere senza.",
     "operatorSignIn": "Accesso operatore",
     "operatorSignInTitle": "Accesso operatore",
     "backToSignIn": "Torna all'accesso",

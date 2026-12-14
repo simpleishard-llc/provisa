@@ -958,7 +958,7 @@
     text: One instance can run several worker processes that share the same ports, so every protocol uses
       all the cores of a machine. Each worker holds its own connections and event loop, and the embedded
       DuckDB store is arranged so workers never fight over its file. A change to the model or to governance
-      made in any worker reaches every worker and every instance before the next request is served. A
+      made in any worker reaches every worker and every instance within the propagation interval. A
       deployment can also split roles. Query nodes serve requests and nothing else, while coordinators
       run replica builds, view refreshes and scheduled jobs.
   - id: high-availability-fleet

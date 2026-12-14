@@ -316,12 +316,29 @@ async def require_home_replica(state: Any, table: Any, home: str) -> Any:
         while True:
             waited = time.monotonic() - started
             if _wait_over(own, budget, waited):
-                # The build goes on in the home region.
-                raise replica_state.ReplicaBuilding(".".join(key), waited)
+                raise _not_built_in_time(key, home, record, waited)
             await asyncio.sleep(_BUILD_POLL_S)
             record = await _ask_home(region, table, home, key, retry)
             if _home_answers(record):
                 return record
+
+
+def _not_built_in_time(key: Any, home: str, record: Any, waited: float) -> Exception:
+    """What a read waiting for ``key``'s build in region ``home`` answers when its wait is over: the
+    build goes on there, or no node of that region has started it since it was requested -- logged,
+    since no build runs to log anything of its own."""
+    from provisa.federation import replica_state
+
+    name = ".".join(key)
+    if record is None or record.build_state != replica_state.REQUESTED:
+        return replica_state.ReplicaBuilding(name, waited)
+    unstarted = replica_state.ReplicaBuilding(
+        name,
+        (datetime.now(UTC) - record.requested_at).total_seconds(),
+        unstarted_in=home,
+    )
+    log.warning("read not answered: %s (requested by: %s)", unstarted, record.requested_reason)
+    return unstarted
 
 
 def _home_answers(record: Any) -> bool:
@@ -389,10 +406,10 @@ def require_preview_in_its_region(table_name: str, home: str | None) -> None:
         )
 
 
-async def read_home_replica(state: Any, backend: Any, table: Any, home: str) -> None:
+async def read_home_replica(state: Any, backend: Any, table: Any, home: str) -> Any:
     """Make the read of ``table`` from its replica in region ``home`` possible (REQ-1922): that
     replica is built there (``require_home_replica``), and the engine has attached it for that
-    build. A store that cannot be attached refuses the read like one that cannot be reached."""
+    build. Returns the replica's record there. A store that cannot be attached refuses the read like one that cannot be reached."""
     import asyncio
 
     from provisa.core import process_region
@@ -420,6 +437,7 @@ async def read_home_replica(state: Any, backend: Any, table: Any, home: str) -> 
         )
     except RegionStoreUnreachable as exc:
         raise HomeRegionUnavailable(table.table_name, home, "cannot be reached") from exc
+    return record
 
 
 async def read_home_views(state: Any, backend: Any, table_ids: Iterable[int]) -> set[str]:
@@ -427,19 +445,20 @@ async def read_home_views(state: Any, backend: Any, table_ids: Iterable[int]) ->
     A VIEW MAY NAME A REGION): such a view is read only from its copy there — refused naming the
     region while that copy is not built (that region's record) or its store cannot be reached,
     else that region's views store is attached for it. Returns the regions read."""
+    from provisa.compiler.view_expand import view_key
     from provisa.core.models import DERIVED_SOURCE_ID
     from provisa.federation.registry_view import registered_tables
     from provisa.federation.replica_converge import builds_here
+    from provisa.mv.view_read import build_of
 
-    registry = getattr(state, "mv_registry", None)
     ids = frozenset(table_ids)
-    if registry is None or not ids:
+    if getattr(state, "mv_registry", None) is None or not ids:
         return set()
     homes: set[str] = set()
     for t in await registered_tables(state):
         if t.id not in ids or t.source_id != DERIVED_SOURCE_ID:
             continue
-        mv = registry.get(f"view-{t.table_name}")
+        mv = build_of(view_key(t.schema_name, t.table_name), state)
         if mv is None or builds_here(mv.region):
             continue
         assert mv.region is not None  # builds_here is True for a view naming no region
@@ -484,6 +503,56 @@ async def read_home_view(state: Any, backend: Any, mv: Any, view: str) -> None:
         )
     except RegionStoreUnreachable as exc:
         raise HomeRegionUnavailable(view, home, "cannot be reached", kept_as="copy") from exc
+
+
+async def home_view_builds(state: Any, mvs: Iterable[Any]) -> dict[str, dict[str, Any]]:
+    """The build of each of ``mvs`` another region keeps, by view id, as that region records it:
+    ``status``, ``last_refresh_at``, ``row_count`` and ``last_error``. Such a view is never built
+    here, so this process's registry knows nothing of it (REQ-1921). A region that cannot be
+    reached is the view's error, as a read of it is refused; the others are still told."""
+    from sqlalchemy import select
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from provisa.core.region_stores import HomeRegionUnavailable
+    from provisa.core.schema_org import mv_build_state as built
+    from provisa.federation.replica_converge import builds_here
+
+    kept: dict[str, list[Any]] = {}
+    for mv in mvs:
+        if not builds_here(mv.region):
+            kept.setdefault(mv.region, []).append(mv)
+    out: dict[str, dict[str, Any]] = {}
+    for home, views in sorted(kept.items()):
+        unbuilt = {"status": "stale", "last_refresh_at": None, "row_count": None}
+        out.update({mv.id: {**unbuilt, "last_error": None} for mv in views})
+        try:
+            async with state.foreign_regions[home].state_db.acquire() as conn:
+                rows = (
+                    await conn.execute_core(
+                        select(
+                            built.c.mv_id,
+                            built.c.status,
+                            built.c.last_refresh_at,
+                            built.c.row_count,
+                            built.c.last_error,
+                        ).where(built.c.mv_id.in_([mv.id for mv in views]))
+                    )
+                ).fetchall()
+        except (SQLAlchemyError, OSError):
+            for mv in views:
+                name = mv.view_table or mv.target_table
+                why = HomeRegionUnavailable(name, home, "cannot be reached", kept_as="copy")
+                out[mv.id] = {**unbuilt, "last_error": str(why)}
+            continue
+        for row in rows:
+            at = row.last_refresh_at
+            out[row.mv_id] = {
+                "status": row.status,
+                "last_refresh_at": None if at is None else at.timestamp(),
+                "row_count": row.row_count,
+                "last_error": row.last_error,
+            }
+    return out
 
 
 def other_region_read_catalogs(state: Any) -> set[str]:
@@ -674,8 +743,12 @@ async def ensure_resident(
         # key) and not a parameterized table's (a function of its arguments has no whole).
         if whole_copy(by_id[t.source_id], t, engine):
             tables_by_source.setdefault(t.source_id, []).append(t)
+    # The replicas the statement reads, those another region keeps among them, each with when its
+    # build completed there.
+    replicas_read: dict[ReplicaKey, datetime] = {}
     for t, home in elsewhere:
-        await read_home_replica(state, backend, t, home)
+        record = await read_home_replica(state, backend, t, home)
+        replicas_read[(t.source_id, t.schema_name, t.table_name)] = record.completed_at
     homes = {home for _t, home in elsewhere} | view_homes
     answered_in = next(iter(homes)) if len(homes) == 1 and read_here == 0 else None
     # REQ-826 / REQ-1141: a table the operator's settings put on its replica moves its source's
@@ -686,10 +759,12 @@ async def ensure_resident(
     from provisa.core import request_deadline
     from provisa.core.models import READ_WAIT_NO_ROWS
     from provisa.core.request_context import current_org
-    from provisa.federation import replica_builds, replica_state
+    from provisa.federation import replica_builds, replica_probe, replica_state
+    from provisa.federation.replica_probe import gated_by_probe
     from provisa.federation.replica_routing import live_while_building
     from provisa.federation.replica_state_view import view_for
     from provisa.federation.role_ttl import never_expires, require_landing_ttl
+    from provisa.freshness.source_gate import gate_source, source_subject
 
     # What a replicated source's replica is written into: the engine's own store, or (Trino) the
     # store it reads through its connector. The plan asks for it only for a source the
@@ -758,6 +833,53 @@ async def ensure_resident(
         resident = state_ is not None and state_["last_refresh_at"] is not None
         return _plan(source, is_stale, lambda sid: resident)
 
+    def _asks_probe(source: Any, key_: ReplicaKey, record: Any) -> bool:
+        """REQ-855, REQ-860: whether a read that finds the copy past its reader's tolerance asks
+        the source's probe before it asks for a build: the source's reads are gated on a probe,
+        and the copy can answer the read and has the token it was built from. A copy that is
+        missing, unusable, failed or already being rebuilt is one to build, whatever a probe
+        says."""
+        return (
+            gated_by_probe(source)
+            and record is not None
+            and record.source_token is not None
+            and record.build_state == replica_state.IDLE
+            and record.exists_in(_store())
+            and view.serves(org_id, key_, record)
+        )
+
+    def _verified_since(source: Any, key_: ReplicaKey, record: Any) -> bool:
+        """Whether a probe asked since this read began found the copy unchanged (REQ-855): that
+        answer is this read's, whatever its TTL, and so is one another reader of a burst got."""
+        return (
+            _asks_probe(source, key_, record)
+            and record.verified_at is not None
+            and record.verified_at >= asked_at
+        )
+
+    async def _unchanged_at(source: Any, table: Any, record: Any) -> datetime | None:
+        """REQ-855: when the source was asked, if it still holds what the copy was built from
+        (the gate's own predicate, REQ-860, given the probe's token and the copy's); the copy is
+        current as of then. None when it changed, or its probe gave no token."""
+        asked = datetime.now(UTC)
+        token = await replica_probe.source_token(state, source, table, sources)
+        if token is None:
+            return None
+        subject = source_subject(
+            record.current_at.timestamp(), token=token, baseline=record.source_token
+        )
+        return asked if gate_source(source, subject, asked.timestamp()).is_fresh else None
+
+    async def _request_if_stale(
+        conn: Any, source: Any, table: Any, key_: ReplicaKey, record: Any
+    ) -> Any:
+        """Ask for the build of a copy past its reader's tolerance, and its record as it then
+        stands; ``record`` as it is when the copy needs none."""
+        if not _stale(source, table, record) or never_expires(table, source):
+            return record
+        await replica_state.request_build(conn, key_, replica_state.REASON_READ, retry=retry)
+        return await replica_state.read(conn, key_)
+
     def _answers_while_refreshing(source: Any, key_: ReplicaKey, record: Any) -> bool:
         """Whether a read of a replica past its freshness is answered from the copy it holds
         while the refresh runs (REQ-860): the source gives no freshness guarantee and there is a
@@ -774,7 +896,6 @@ async def ensure_resident(
 
     retry = replica_state.retry_policy()
     waiting: list[tuple[Any, Any, replica_state.ReplicaKey]] = []
-    replicas_read: dict[ReplicaKey, datetime] = {}
     refreshing = False
     # REQ-2224: each table's limit of its own on this read's wait, and those read as empty.
     own_wait: dict[ReplicaKey, float] = {}
@@ -787,11 +908,10 @@ async def ensure_resident(
         )
 
     def _read_from(key: ReplicaKey, record: Any) -> None:
-        """The statement reads this replica: keep the time its copy is current as of (its
-        build's completion, or its probe's later finding that the source had not changed)."""
+        """The statement reads this replica: keep when its build completed (REQ-1920)."""
         if record is None or not record.exists_in(_store()):
             raise ReplicaAgeUnknown(".".join(key))
-        replicas_read[key] = record.current_at
+        replicas_read[key] = record.completed_at
 
     # When the read began, before it first looks at any record: a landing after this answers
     # it whatever its TTL (_landed_since). Taken later, a build that lands between the read's
@@ -826,15 +946,28 @@ async def ensure_resident(
                     # Another reader of this process re-read it while this one waited.
                     _read_from(key, record)
                     continue
+                if known and _verified_since(source, key, record):
+                    _read_from(key, record)  # another reader's probe answered this one too
+                    continue
                 if not (known and _joins(record, view.age(org_id, key))):
                     async with db.acquire() as conn:
                         record = await replica_state.read(conn, key)
-                        if _stale(source, t, record) and not never_expires(t, source):
-                            await replica_state.request_build(
-                                conn, key, replica_state.REASON_READ, retry=retry
-                            )
-                            record = await replica_state.read(conn, key)
+                        probed = _stale(source, t, record) and _asks_probe(source, key, record)
+                        if not probed:
+                            record = await _request_if_stale(conn, source, t, key, record)
+                    if probed:
+                        # No control-plane connection is held while the source is asked.
+                        unchanged_at = await _unchanged_at(source, t, record)
+                        async with db.acquire() as conn:
+                            if unchanged_at is not None:
+                                await replica_state.record_verified(conn, key, now=unchanged_at)
+                                record = await replica_state.read(conn, key)
+                            else:
+                                record = await _request_if_stale(conn, source, t, key, record)
                     view.read(org_id, key, record)
+                    if _verified_since(source, key, record):
+                        _read_from(key, record)
+                        continue
             if not _stale(source, t, record):
                 _read_from(key, record)
                 continue

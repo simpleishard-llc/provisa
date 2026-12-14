@@ -87,10 +87,6 @@ _NULL_ARGUMENT = "It returns NULL for any NULL argument; PostgreSQL skips it."
 _RESULT_TYPE = "Its result type follows its arguments; PostgreSQL's does not."
 _SERVER_CLOCK = "Its clock is the server's zone, not the session's."
 _NO_INTERVAL = "It has no interval type; a labeled duration keeps a date a date."
-_PARAMETER_MARKERS = (
-    "Each $n is written as a positional marker (?), so parameters must appear once each, in order."
-)
-
 _REFUSED: tuple[Feature, ...] = (
     _refused(
         UNLISTED,
@@ -336,21 +332,6 @@ _REFUSED: tuple[Feature, ...] = (
         "a named parameter",
         _both("Its driver's parameters are positional markers (?) only."),
     ),
-    _refused(
-        "a parameter in LIMIT or OFFSET",
-        "LIMIT $1, OFFSET $1.",
-        "a parameter in LIMIT or OFFSET",
-        _both(
-            "Its paging clause is written in another order than PostgreSQL's, so a positional "
-            "marker there binds another parameter."
-        ),
-    ),
-    _refused(
-        "parameters out of order",
-        "$2 before $1, or a parameter used twice.",
-        "parameters not each used once in order",
-        _both(_PARAMETER_MARKERS),
-    ),
 )
 
 _LIMITED: tuple[Feature, ...] = (
@@ -363,10 +344,18 @@ _LIMITED: tuple[Feature, ...] = (
                 "longest: a longer value raises.",
             ),
             HANA: (
-                "text and an unbounded varchar are NVARCHAR(5000), HANA's longest: a longer value "
-                "raises.",
+                "text and an unbounded varchar are NVARCHAR(5000), HANA's longest, in a cast and in "
+                "a replica's column: HANA compares no longer text (NCLOB). Landing a longer value is "
+                "refused by its column's name, never cut; a cast of one, as of two long texts "
+                "joined, cuts it at 5000. A character outside the Basic Multilingual Plane counts "
+                "as two.",
             ),
         },
+    ),
+    _limited(
+        "a NULL in LIMIT or OFFSET",
+        "LIMIT NULL, or LIMIT $1 given a NULL.",
+        {DB2: ("It raises (SQLSTATE 2201W, 2201X); PostgreSQL reads it as no limit.",)},
     ),
     _limited(
         "string comparison",

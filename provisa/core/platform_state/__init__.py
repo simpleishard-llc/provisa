@@ -23,9 +23,12 @@ One module per member:
 - ``nodes``: the cluster's nodes, each with its mode and region (REQ-1916).
 - ``catalogs``: what each coordinator's system catalogs were last created from (REQ-1429).
 - ``sinks``: the client-started Kafka sinks now running, each with its owner (REQ-812).
+- ``mcp_sessions``: the open MCP sessions, which any worker answers (REQ-1900).
 """
 
-from provisa.core.platform_state import catalogs, nodes, sinks
+from provisa.core.platform_state import catalogs, mcp_sessions, nodes, sinks
 
 #: Every platform-state table, across the members.
-TABLES: frozenset[str] = frozenset((*nodes.TABLES, *catalogs.TABLES, *sinks.TABLES))
+TABLES: frozenset[str] = frozenset(
+    (*nodes.TABLES, *catalogs.TABLES, *sinks.TABLES, *mcp_sessions.TABLES)
+)

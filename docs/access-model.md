@@ -115,6 +115,8 @@ What you may do in an environment comes only from the roles assigned to you ther
 
 Production is shaped by who holds which role in it. Suppose a member builds the model in their own environments but must not write data or change the model in production. Assign them Developer in their environments and Analyst in production. A pipeline that writes in production is assigned Data writer in production only.
 
+Rights, column restrictions, row rules and masks are part of the model. To change them in production, [deploy the change and restart](environments.md#changing-a-production-model); on a running server the change arrives [within the propagation interval](environments.md#changing-the-model-of-a-running-server). Assigning a role to a person is done directly in the environment.
+
 ### Inheritance
 
 Rights and role lists inherit differently.

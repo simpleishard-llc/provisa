@@ -148,7 +148,16 @@ async def test_a_columns_change_is_named_by_column_and_field(plane):  # noqa: F8
     ]
     read_at = await _version(plane)
     # Dropped, a column is retired and not deleted: it changed whole all the same.
-    assert (await _save(await as_read(plane, _input()))).success
+    # The key is cleared by sending it: left out, it is kept (REQ-1320).
+    dropped = _input(
+        columns=[
+            ColumnInput(name="id", data_type="integer", visible_to=["support"]),
+            ColumnInput(
+                name="status", data_type="varchar", visible_to=["support"], is_primary_key=False
+            ),
+        ]
+    )
+    assert (await _save(await as_read(plane, dropped))).success
     assert await _changed_since(plane, read_at) == [
         "column status: is_primary_key",
         "column total",

@@ -17,6 +17,9 @@ either caller module.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
+
 import sqlglot.expressions as exp
 from sqlglot.dialects.postgres import Postgres
 
@@ -233,3 +236,54 @@ def is_true(node: exp.Expression) -> bool:  # pyright: ignore[reportPrivateImpor
     while isinstance(node, exp.Paren):
         node = node.this
     return isinstance(node, exp.Boolean) and node.this is True
+
+
+@dataclass(frozen=True)
+class LateralPick:
+    """A to-many field's own pick of each parent's rows (a LATERAL's ORDER BY, OFFSET and LIMIT):
+    its order keys as (SQL column, descending), its offset and its limit."""
+
+    order: tuple[tuple[str, bool], ...]
+    offset: int | None
+    limit: int | None
+
+    def clauses(self, read: Callable[[str], str]) -> str:
+        """The pick after a RETURN, each order key read as ``read`` names its column."""
+        keys = ", ".join(f"{read(c)}{' DESC' if desc else ''}" for c, desc in self.order)
+        order = f" ORDER BY {keys}" if keys else ""
+        offset = f" SKIP {self.offset}" if self.offset is not None else ""
+        return order + offset + (f" LIMIT {self.limit}" if self.limit is not None else "")
+
+
+def lateral_pick(inner: exp.Select, correlation_only: bool) -> LateralPick | None:
+    """``inner``'s pick of the parent's rows, or None when it picks none. Refused
+    (UntranslatableSubquery) where Cypher has no exact form: a condition beside the
+    correlation, DISTINCT (ON), an ordering by anything but a column, or nulls placed other than
+    Cypher places them (last ascending, first descending)."""
+    if not correlation_only:
+        raise UntranslatableSubquery("a to-many field's condition beside its relationship")
+    if inner.args.get("distinct"):
+        raise UntranslatableSubquery("a to-many field's distinct_on")
+    order: list[tuple[str, bool]] = []
+    for item in (inner.args.get("order") or exp.Order(expressions=[])).expressions:
+        key = item.this
+        if not isinstance(key, exp.Column):
+            raise UntranslatableSubquery(f"ordering a to-many field by {key.sql()}")
+        desc = bool(item.args.get("desc"))
+        if bool(item.args.get("nulls_first")) != desc:
+            raise UntranslatableSubquery("a to-many field ordered with its nulls placed otherwise")
+        order.append((key.name, desc))
+
+    def _number(arg: str) -> int | None:
+        node = inner.args.get(arg)
+        value = getattr(node, "expression", None) if node is not None else None
+        if value is None:
+            return None
+        if not isinstance(value, exp.Literal):
+            raise UntranslatableSubquery(f"a to-many field's {arg} {value.sql()}")
+        return int(value.this)
+
+    offset, limit = _number("offset"), _number("limit")
+    if not order and offset is None and limit is None:
+        return None
+    return LateralPick(order=tuple(order), offset=offset, limit=limit)

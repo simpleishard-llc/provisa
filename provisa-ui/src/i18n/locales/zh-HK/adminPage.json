@@ -106,7 +106,8 @@
         "telemetry": "遙測",
         "mcp": "MCP",
         "provisioning": "資源配置",
-        "bootstrap": "引導"
+        "bootstrap": "引導",
+        "responses": "回應"
       },
       "reason": {
         "not_in_choices": "請選擇列出的值之一。",

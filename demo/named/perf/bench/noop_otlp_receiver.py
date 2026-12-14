@@ -135,9 +135,23 @@ def handler(tally: StageTally | None) -> type[BaseHTTPRequestHandler]:
     return _Discard
 
 
+def _read_body(req: BaseHTTPRequestHandler) -> bytes:
+    """The export's body, however it is framed: Python's and Hasura's exporters state its length,
+    Node's sends it in chunks. One left unread is taken for the next request on the connection,
+    which the receiver then closes under the exporter."""
+    if req.headers.get("Transfer-Encoding", "").lower() != "chunked":
+        return req.rfile.read(int(req.headers["Content-Length"]))
+    chunks = []
+    while size := int(req.rfile.readline().split(b";")[0], 16):
+        chunks.append(req.rfile.read(size))
+        req.rfile.readline()  # the line end that closes the chunk
+    while req.rfile.readline().strip():
+        """A trailer: read past, to the empty line that ends the body."""
+    return b"".join(chunks)
+
+
 def _reply(req: BaseHTTPRequestHandler, tally: StageTally | None) -> None:
-    length = int(req.headers.get("Content-Length") or 0)
-    body = req.rfile.read(length) if length else b""
+    body = _read_body(req)
     if tally is not None and req.path == "/v1/traces" and body:
         if req.headers.get("Content-Encoding") == "gzip":
             body = gzip.decompress(body)

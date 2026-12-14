@@ -16,8 +16,13 @@ import functools
 import math
 from dataclasses import dataclass, field
 import re as _re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from decimal import Decimal
 from typing import Any
+
+import sqlglot.expressions as exp
 
 
 class ParametersDoNotFit(ValueError):
@@ -181,6 +186,12 @@ def spelled(text: str, written: Mapping[int, str]) -> str:
     return PLACEHOLDER_SCAN.sub(_value, text)
 
 
+# REQ-531, REQ-740: the key a not-null test a graph pattern implies is marked under (``meta`` of its
+# ``IS``). No statement a client sends carries it: it is set where the pattern is lowered and is
+# never text. Governance reads a masked column's mask in it, so it is no filter on the hidden value.
+IMPLIED_VALUE = "provisa_implied_value"
+
+
 @dataclass(frozen=True)
 class EntryStatement:  # REQ-913, REQ-1877
     """A statement as the compiled pipeline entry takes it.
@@ -190,7 +201,10 @@ class EntryStatement:  # REQ-913, REQ-1877
     governance copies it, and only when no governed plan is kept for ``text`` -- a kept-plan hit
     copies nothing. ``text``: its PostgreSQL rendering, written once where the tree was built, the
     statement's key (kept plans, the pre-key, the audit record); a hit renders nothing.
-    ``params``: this request's bound values, carried beside the shared tree, never on it."""
+    ``params``: this request's bound values, carried beside the shared tree, never on it.
+    ``implied``: whether the tree holds a condition its patterns imply (:data:`IMPLIED_VALUE`),
+    part of the key beside ``text``: a statement whose asker wrote that condition reads the same,
+    and is refused where this one is answered."""
 
     tree: Any
     text: str
@@ -204,6 +218,7 @@ class EntryStatement:  # REQ-913, REQ-1877
     #: What was decided of ``tree`` (``governed_plan.DecisionSlot``), kept with it: a surface that
     #: keeps its statement for a query asked again has its shape read once.
     memo: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
+    implied: bool = False
 
     def as_sent(self, text: str) -> str:
         """``text``, a form of this statement, with the values its caller wrote back in it."""
@@ -221,7 +236,8 @@ def entry_statement(tree: Any, params: Sequence[object] | None) -> EntryStatemen
     """``tree`` with ``params`` as the compiled pipeline entry takes it (:class:`EntryStatement`),
     for a tree built for this request: rendered here, once. A surface that keeps its tree keeps
     its rendering with it and builds the :class:`EntryStatement` from both."""
-    return EntryStatement(tree, tree.sql(dialect="postgres"), tuple(params or ()))
+    implied = any(test.meta.get(IMPLIED_VALUE) for test in tree.find_all(exp.Is))
+    return EntryStatement(tree, tree.sql(dialect="postgres"), tuple(params or ()), implied=implied)
 
 
 def render_with_params(tree: Any, dialect: str = "postgres") -> str:  # noqa: ANN401
@@ -292,6 +308,127 @@ def extract_relationship_guard_comment(sql: str) -> tuple[str, bool]:  # REQ-603
 ValueRead = Callable[[Any], Any]
 
 
+# -- which of a request's values decide its statement (REQ-1877, REQ-2404) -------------------------
+
+
+@dataclass(eq=False)
+class ValueUse:
+    """One use of one of a request's values: the variable it came by (None: written in the text),
+    the value, whether it was bound as a parameter, and the step it was bound by (``ValueRead``;
+    None: as given)."""
+
+    variable: str | None
+    value: Any
+    bound: bool = False
+    read: ValueRead | None = None
+
+
+@dataclass(frozen=True)
+class ValueUses:
+    """Every use a compile made of its request's values."""
+
+    uses: list[ValueUse]
+
+    def deciding(self) -> list[ValueUse]:
+        """The uses whose value the compiler read: a constant folded, a literal written, an
+        operator or a branch chosen. Each use that did not end as a bound parameter is one, so a
+        new place that reads a value is counted with nothing added to it."""
+        return [use for use in self.uses if not use.bound]
+
+    def not_as_given(self) -> list[ValueUse]:
+        """:meth:`deciding`, and the uses bound by a step that may change or refuse the value: what
+        binds another value exactly as a request gives it may bind none of these."""
+        return [use for use in self.uses if not use.bound or use.read is not None]
+
+
+_uses: ContextVar[ValueUses | None] = ContextVar("value_uses", default=None)
+
+
+@contextmanager
+def recorded_uses() -> Iterator[ValueUses]:
+    """Record what the compiles within do with the values of their requests. A statement kept for
+    other values binds none that ``deciding`` names: another value may be another statement."""
+    held = ValueUses([])
+    token = _uses.set(held)
+    try:
+        yield held
+    finally:
+        _uses.reset(token)
+
+
+class _Used:
+    """A value on its way through the compiler, with its use. Whatever is made of it is a plain
+    value, so only the value itself, reaching ``ParamCollector.add``, counts as bound."""
+
+    use: ValueUse
+
+
+class _UsedText(_Used, str):
+    pass
+
+
+class _UsedInt(_Used, int):
+    pass
+
+
+class _UsedFloat(_Used, float):
+    pass
+
+
+class _UsedDecimal(_Used, Decimal):
+    pass
+
+
+_USED: dict[type, Any] = {
+    str: _UsedText,
+    int: _UsedInt,
+    float: _UsedFloat,
+    Decimal: _UsedDecimal,
+}
+
+
+def _with_use(value: Any, use: ValueUse) -> Any:  # noqa: ANN401 -- a str, int, float or Decimal
+    used = _USED[type(value)](value)
+    used.use = use
+    return used
+
+
+def used_value(variable: str | None, value: Any) -> Any:  # noqa: ANN401 -- a request's value
+    """``value`` as the compiler is given it for one use: itself, or while uses are recorded
+    (:func:`recorded_uses`) one whose use is recorded, as is each within a list or an object."""
+    held = _uses.get()
+    if held is None:
+        return value
+    if isinstance(value, dict):
+        return {key: used_value(variable, item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [used_value(variable, item) for item in value]
+    if type(value) not in _USED:
+        return value
+    use = ValueUse(variable, value)
+    held.uses.append(use)
+    return _with_use(value, use)
+
+
+def value_as_given(_variable: str | None, value: Any) -> Any:  # noqa: ANN401 -- a request's value
+    """``value`` itself, for a reader that uses none of it: one after its names alone, or one that
+    hands it on to be used (a variable's default)."""
+    return value
+
+
+def same_use(value: Any, read: Any) -> Any:  # noqa: ANN401 -- a value and what it spells
+    """``read`` in the place of ``value``, which spells it: binding it binds ``value``. For a
+    reading that is the same for every value the statement is kept for."""
+    return _with_use(read, value.use) if isinstance(value, _Used) else read
+
+
+def whole_number(value: Any) -> int:  # noqa: ANN401 -- a limit or an offset as the request gave it
+    """``value`` as an integer to bind."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return int(value)
+
+
 class ParamCollector:
     """Collects parameter values and returns positional placeholders ($1, $2, ...)."""
 
@@ -307,6 +444,9 @@ class ParamCollector:
         """Add a parameter value and return its placeholder string. ``read``: how a request's
         value becomes the one bound, applied here and kept beside the parameter, so a kept
         statement binds another request's value by the same step (REQ-1877); None: as given."""
+        if isinstance(value, _Used):
+            value.use.bound, value.use.read = True, read
+            value = value.use.value if type(value) is not _UsedDecimal else Decimal(value)
         if read is not None:
             self._reads.append((len(self._params), read))
             value = read(value)

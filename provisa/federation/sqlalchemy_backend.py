@@ -16,7 +16,8 @@ from __future__ import annotations
 from typing import Any
 
 from provisa.federation.native_backend import NativeEngineBackend
-from provisa.federation.sqlalchemy_runtime import SqlAlchemyFederationRuntime
+from provisa.federation.sqlalchemy_runtime import SqlAlchemyFederationRuntime, driver_bind_style
+from provisa.transpiler.bind_style import BindStyle
 
 
 class SqlAlchemyBackend(NativeEngineBackend):
@@ -33,12 +34,22 @@ class SqlAlchemyBackend(NativeEngineBackend):
 
         return dbapi_errors(sa)
 
-    def _new_runtime(self) -> Any:
+    @property
+    def bind_style(self) -> BindStyle:  # pyright: ignore[reportIncompatibleVariableOverride]
+        """REQ-913: the markers the driver of the engine's URL reads (``driver_bind_style``)."""
+        return driver_bind_style(self._url())
+
+    @staticmethod
+    def _url() -> str:
         from provisa.federation.engine import configured_engine_url
 
         url = configured_engine_url()
         if not url:
             raise RuntimeError("sqlalchemy engine requires a URL ($PROVISA_ENGINE_URL)")
+        return url
+
+    def _new_runtime(self) -> Any:
+        url = self._url()
         return SqlAlchemyFederationRuntime(url=url, catalog_qualified=self.engine.catalog_qualified)
 
     def session_rows(self, state: Any) -> Any:

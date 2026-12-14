@@ -37,6 +37,7 @@ from provisa.lineage.reported import (
 )
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.repositories import data_product as data_product_repo
+from provisa.core.view_builds import view_build_id
 
 router = APIRouter()
 
@@ -267,6 +268,7 @@ async def _view_rows(conn) -> list[dict]:
     res = await conn.execute_core(
         select(
             registered_tables.c.domain_id,
+            registered_tables.c.schema_name,
             registered_tables.c.table_name,
             registered_tables.c.view_sql,
         ).where(
@@ -521,20 +523,19 @@ def _registry_views(view_rows: list[dict], mv_registry) -> tuple[list[tuple[str,
     relations are materialization boundaries, so cycle characterization sees the version cuts. A
     deployment with no MVs still yields a full graph as long as views exist."""
     views: list[tuple[str, str]] = []
-    name_to_relation: dict[str, str] = {}
+    relation_of: dict[str, str] = {}
     for r in view_rows:
         if not r.get("view_sql"):
             continue
         relation = _view_relation(r)
-        name_to_relation[r["table_name"]] = relation
+        if "schema_name" in r:  # a registered view (_view_rows): it alone has a build here
+            relation_of[view_build_id(r["schema_name"], r["table_name"])] = relation
         views.append((relation, r["view_sql"]))
     mats: set[str] = set()
     for mv in mv_registry.all() if mv_registry is not None else []:
-        # MV id is "view-<table>"; the materialization boundary is that view's user-facing relation.
-        if mv.id.startswith("view-"):
-            bare = mv.id[len("view-") :]
-            if bare in name_to_relation:
-                mats.add(name_to_relation[bare])
+        # The materialization boundary is the user-facing relation of the view the build is of.
+        if mv.id in relation_of:
+            mats.add(relation_of[mv.id])
     return views, mats
 
 

@@ -31,6 +31,7 @@ from typing import Any
 
 from provisa.api.errors import ApiError
 from provisa.core.native_sql import NativeStatement, check_on_source
+from provisa.executor.result import ResultStream
 from provisa.security.mutation_authz import MutationKind, classify_kind
 
 
@@ -61,11 +62,10 @@ _RUNNERS: dict[
 }
 
 
-async def run(state: Any, fn: dict, args: dict) -> list[dict]:
+async def run(state: Any, fn: dict, args: dict) -> ResultStream:
     """Run the native SQL command ``fn`` with ``args`` (by argument name) on its source, and
-    return the last statement's rows."""
+    return the last statement's result."""
     from provisa.core.parameter_values import convert
-    from provisa.executor.serialize import result_records
 
     name = fn["name"]
     source_id = fn["source_id"]
@@ -88,7 +88,4 @@ async def run(state: Any, fn: dict, args: dict) -> list[dict]:
     # A command declared as a query reads: its transaction is READ ONLY, so the source itself
     # stops a write in its text. One declared as a mutation runs read-write.
     reads = classify_kind(fn.get("kind")) is MutationKind.READ
-    result = await _RUNNERS[source_type](
-        state.source_pools.get(source_id), statements, values, reads
-    )
-    return result_records(result)
+    return await _RUNNERS[source_type](state.source_pools.get(source_id), statements, values, reads)

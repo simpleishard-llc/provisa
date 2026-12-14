@@ -25,6 +25,7 @@ import types
 from typing import Any
 
 import pytest
+import strawberry
 from sqlalchemy import insert, select
 
 import provisa.api.app as appmod
@@ -483,7 +484,7 @@ async def test_a_steward_may_not_change_anything_but_hiding(plane):
 async def test_a_stewards_save_keeps_what_its_form_leaves_unset(plane):
     # A form that omits a setting it does not govern (here the modeling role) leaves it as stored.
     edited = await _input(plane.ids["orders"])
-    edited.modeling_role = None
+    edited.modeling_role = strawberry.UNSET
     _column(edited, "amount").masks = _mask_to_null()
     result = await M().update_table(_info(plane.steward), edited)
     assert result.success is True, result.message
@@ -491,6 +492,13 @@ async def test_a_stewards_save_keeps_what_its_form_leaves_unset(plane):
 
     async with plane.db.acquire() as conn:
         assert (await table_repo.get(conn, plane.ids["orders"]))["modeling_role"] == "fact"
+
+
+async def test_a_steward_may_not_clear_what_it_does_not_govern(plane):
+    edited = await _input(plane.ids["orders"])
+    edited.modeling_role = None  # sent, so it clears
+    with pytest.raises(PermissionError, match="modeling_role"):
+        await M().update_table(_info(plane.steward), edited)
 
 
 async def test_a_steward_may_not_set_what_it_does_not_govern(plane):

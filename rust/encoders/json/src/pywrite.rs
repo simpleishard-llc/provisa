@@ -44,12 +44,12 @@ fn duration(out: &mut Vec<u8>, p: &P) {
     }
 }
 
-/// `temporal_text`: `isoformat` with the fraction's trailing zeros dropped; the IR infinities as
-/// `infinity` / `-infinity`.
+/// A date, time or timestamp as PostgreSQL's JSON writes it (REQ-1908, REQ-2171), a timestamptz in
+/// UTC; the IR infinities as `infinity` / `-infinity`.
 pub fn temporal_text(out: &mut Vec<u8>, p: &P) {
     match p {
-        P::Date(d) => text::date_iso(out, *d as i64),
-        P::Dt(dt) => text::dt_iso(out, dt, b'T', true),
+        P::Date(d) => text::date_json(out, *d),
+        P::Dt(dt) => text::dt_json(out, dt),
         P::Time(us) => text::time_iso(out, *us, true),
         P::InfDate(s) | P::InfDt(s, _) => out.extend_from_slice(if *s > 0 { b"infinity" } else { b"-infinity" }),
         _ => unreachable!(),
@@ -75,10 +75,8 @@ pub fn write(out: &mut Vec<u8>, p: &P, depth: usize) -> Res<()> {
         P::Bytes(b) => quoted(out, |t| text::hex_text(t, b)),
         P::Dec(d) => quoted(out, |t| text::decimal_f(t, d)),
         P::DecSpecial(s) => fmt::write_str(out, special_f(s).as_bytes()),
-        P::Date(d) => quoted(out, |t| text::date_iso(t, *d as i64)),
-        P::InfDate(s) | P::InfDt(s, _) => out.extend_from_slice(if *s > 0 { b"\"infinity\"" } else { b"\"-infinity\"" }),
-        P::Dt(dt) => quoted(out, |t| text::dt_iso(t, dt, b'T', false)),
-        P::Time(us) => quoted(out, |t| text::time_iso(t, *us, false)),
+        // A map's entry reaches here with its dates and times unconverted: written as at any depth.
+        P::Date(_) | P::Dt(_) | P::Time(_) | P::InfDate(_) | P::InfDt(..) => quoted(out, |t| temporal_text(t, p)),
         P::Td(..) | P::Iv(..) => quoted(out, |t| duration(t, p)),
         P::Mdn(m, d, n) => {
             out.push(b'[');
@@ -140,7 +138,7 @@ pub fn py_str(out: &mut Vec<u8>, p: &P) {
         P::Float4(f) => text::float_str(out, *f as f64, true),
         P::Dec(d) => text::decimal_str(out, d),
         P::DecSpecial(s) => out.extend_from_slice(s.as_bytes()),
-        P::Date(d) => text::date_iso(out, *d as i64),
+        P::Date(d) => text::date_iso(out, *d),
         P::InfDate(s) => text::inf_date_iso(out, *s),
         P::Dt(dt) => text::dt_iso(out, dt, b' ', false),
         P::InfDt(s, a) => text::dt_iso(out, &text::inf_dt(*s, *a), b' ', false),
@@ -177,7 +175,7 @@ pub fn py_repr(out: &mut Vec<u8>, p: &P) {
             out.extend_from_slice(b"')");
         }
         P::Date(d) => {
-            let (y, m, dd) = fmt::civil(*d as i64);
+            let (y, m, dd) = fmt::civil(*d);
             out.extend_from_slice(format!("datetime.date({y}, {m}, {dd})").as_bytes());
         }
         P::InfDate(s) => out.extend_from_slice(if *s > 0 { b"_InfiniteDate(9999, 12, 31)" } else { b"_InfiniteDate(1, 1, 1)" }),
@@ -293,8 +291,7 @@ fn tz_repr(tz: Tz) -> String {
 }
 
 fn dt_repr(out: &mut Vec<u8>, dt: &Dt) {
-    let day = dt.local_us.div_euclid(86_400_000_000);
-    let tod = dt.local_us.rem_euclid(86_400_000_000);
+    let (day, tod) = text::split_days(dt.local_us);
     let (y, mo, d) = fmt::civil(day);
     let secs = tod / 1_000_000;
     let (h, mi, s, f) = (secs / 3600, (secs / 60) % 60, secs % 60, tod % 1_000_000);
@@ -368,6 +365,11 @@ impl Keyer {
         key.extend_from_slice(&bits.to_le_bytes());
     }
 
+    /// A number's atom, by the digits it is written as.
+    pub fn number_atom(&self, key: &mut Vec<u8>, digits: &[u8]) {
+        Self::bytes(key, K_JNUM, digits);
+    }
+
     /// The atom of a converted value, appended to `key`.
     pub fn atom(&self, key: &mut Vec<u8>, p: &P) {
         match p {
@@ -378,7 +380,7 @@ impl Keyer {
             P::BigInt(s) => Self::bytes(key, K_INT, s.as_bytes()),
             P::Float(f) => self.float_atom(key, *f),
             P::Float4(f) => self.float_atom(key, *f as f64),
-            P::JNum(s) => Self::bytes(key, K_JNUM, s.as_bytes()),
+            P::JNum(s) => self.number_atom(key, s.as_bytes()),
             P::List(v) | P::Tuple(v) => {
                 key.push(if matches!(p, P::List(_)) { K_LIST } else { K_TUPLE });
                 key.extend_from_slice(&(v.len() as u64).to_le_bytes());

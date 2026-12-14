@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import re
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -346,8 +346,8 @@ def test_bound_columns_of_differing_types_take_their_common_supertype(types, exp
 @pytest.fixture
 def built(monkeypatch, request):
     """The real role build over customers and clients and their Class, for two readers: the
-    analyst, granted sales and crm, and the clerk, granted sales only. A parameter names the
-    Class in place of "customer"."""
+    analyst, granted sales and crm, and the clerk, granted sales only; and the outsider, granted
+    neither. None holds glossary_read. A parameter names the Class in place of "customer"."""
     import provisa.api.app as appmod
     from provisa.api import app_loaders
     from provisa.compiler.introspect import ColumnMetadata
@@ -387,6 +387,12 @@ def built(monkeypatch, request):
                 "description": "t",
                 "capabilities": ["usage"],
                 "domain_access": ["sales"],
+            },
+            {
+                "id": "outsider",
+                "description": "t",
+                "capabilities": ["usage"],
+                "domain_access": ["hr"],
             },
         ],
         tables=tables,
@@ -561,6 +567,64 @@ def test_in_cypher_the_class_is_a_label_a_reader_may_match(built) -> None:
     assert not node.traversal_only
 
 
+def _class_statement(state):
+    """MATCH (n:Ontology:Customer) RETURN n._source_table, translated against the analyst's graph."""
+    from provisa.api.role_surface import role_surface
+    from provisa.compiler.sql_rewrite import make_semantic_sql
+    from provisa.cypher.parser import parse_cypher
+    from provisa.gql.label_map import CypherLabelMap
+    from provisa.gql.translator import cypher_to_sql
+
+    ctx = role_surface(state, "analyst").context
+    lm = CypherLabelMap.from_schema(ctx, domain_access=["sales", "crm"], all_tables=state.tables)
+    (node,) = [nm for nm in lm.nodes.values() if nm.table_id == class_table_id(CUSTOMER)]
+    (source,) = [
+        p for p in node.properties if p.strip("_").lower() in ("source_table", "sourcetable")
+    ]
+    tree, _, _ = cypher_to_sql(
+        parse_cypher(f"MATCH (n:Ontology:Customer) RETURN n.{source} AS s", lm), lm, {}
+    )
+    return make_semantic_sql(tree, ctx)
+
+
+@pytest.mark.parametrize("role", ["analyst", "clerk"])
+def test_the_graph_read_check_admits_a_class_to_a_reader_of_its_tables(built, role) -> None:
+    """No glossary_read is asked for: the check the graph surfaces run before the pipeline answers
+    as SQL does, by the read rights of the Class's tables."""
+    from provisa.api.rest.cypher_router import access_violations
+    from provisa.api.role_surface import role_surface
+    from provisa.pgwire.governed_plan import ModelView
+
+    surface = role_surface(built, role)
+    view = ModelView(built, role, surface=surface)
+    refused = access_violations(_class_statement(built), surface, view)
+    assert refused is None, refused.body
+
+
+def test_the_graph_read_check_refuses_a_class_to_a_reader_of_none_of_its_tables(built) -> None:
+    from provisa.api.rest.cypher_router import access_violations
+    from provisa.api.role_surface import role_surface
+    from provisa.pgwire.governed_plan import ModelView
+
+    surface = role_surface(built, "outsider")
+    view = ModelView(built, "outsider", surface=surface)
+    refused = access_violations(_class_statement(built), surface, view)
+    assert refused is not None and refused.status_code == 403
+
+
+def test_the_graph_pages_counts_hold_the_class_of_a_reader_of_its_tables(built) -> None:
+    """Counted as it is matched: the sweep's domain rule is for a label its role only traverses."""
+    from provisa.api.rest.cypher_router import _countable_labels
+    from provisa.api.role_surface import role_surface
+    from provisa.gql.label_map import CypherLabelMap
+
+    ctx = role_surface(built, "clerk").context
+    lm = CypherLabelMap.from_schema(ctx, domain_access=["sales"], all_tables=built.tables)
+    (node,) = [nm for nm in lm.nodes.values() if nm.table_id == class_table_id(CUSTOMER)]
+    labels, _ = _countable_labels(lm, lambda domain: domain == "sales")
+    assert node.label in labels
+
+
 # --- every surface reads the governed Class ------------------------------------------------------
 
 
@@ -605,6 +669,8 @@ def surfaces(built, monkeypatch):
     rows = _DuckRows()
     monkeypatch.setattr(_pipeline, "_optimize_and_route", _route)
     monkeypatch.setattr(_pipeline, "_execute_plan", rows.execute)
+    # A read's result is typed by the model's column types, held by an org's runtime: none is built.
+    monkeypatch.setattr(type(built), "schema_build_cache", {"column_types": {}})
     monkeypatch.setattr("provisa.audit.pipeline.write_audit", AsyncMock(return_value=None))
     return built
 
@@ -640,6 +706,118 @@ async def test_mcp_serves_a_readers_class_rows_from_only_the_tables_it_is_served
     assert [(r["_source_table"], r["customer_name"]) for r in result["rows"]] == [
         ("sales.customers", "Ada")
     ]
+
+
+_BASE = "https://data.example.com"
+
+
+async def _sparql(state, monkeypatch, role: str, query: str) -> list[dict[str, str]]:
+    """The solutions SPARQL answers ``role``."""
+    import json
+
+    from provisa.api.rest import sparql_router
+    from provisa.sparql_query.vocabulary import (
+        build_vocabulary,
+        column_types_of,
+        grounding_from_refs,
+    )
+
+    from tests.unit.graph_session_double import empty_graph_sessions
+
+    empty_graph_sessions(monkeypatch)
+
+    async def vocabulary_for(_state, _role_id, ctx, label_map):
+        grounding = grounding_from_refs(label_map, {}, {}, set(), {})
+        return build_vocabulary(label_map, _BASE, column_types_of(label_map, ctx), grounding)
+
+    monkeypatch.setenv("PROVISA_PUBLIC_URL", _BASE)
+    monkeypatch.setattr(sparql_router, "vocabulary_for", vocabulary_for)
+    request = MagicMock()
+    request.state.role = role
+    request.headers = {}
+    request.method = "GET"
+    request.query_params = {"query": query}
+    answer = await sparql_router.sparql_query(request)
+    body = json.loads(bytes(answer.body))
+    assert answer.status_code == 200, body
+    return [{k: v["value"] for k, v in b.items()} for b in body["results"]["bindings"]]
+
+
+@pytest.mark.parametrize("role", ["clerk", "outsider"])
+async def test_sparql_answers_a_class_as_sql_does(surfaces, monkeypatch, role):
+    """By the rights on its tables: the clerk, who holds no glossary_read, reads the Class's rows
+    from the table it is served; the outsider, served neither table, is answered no row."""
+    from provisa.sparql_query.vocabulary import column_iri
+
+    source = column_iri(_BASE, "ontology", "customer", "sourceTable")
+    read = await _sparql(surfaces, monkeypatch, role, f"SELECT ?s WHERE {{ ?n <{source}> ?s }}")
+    assert read == ([{"s": "sales.customers"}] if role == "clerk" else [])
+
+
+@pytest.mark.parametrize(
+    "condition, kept",
+    [
+        ("FILTER EXISTS { ?s ?p ?o }", True),
+        ("FILTER(EXISTS { ?s ?p ?o })", True),
+        ("FILTER NOT EXISTS { ?s ?p ?o }", False),
+        ("FILTER(NOT EXISTS { ?s ?p ?o })", False),
+        ("FILTER(true && NOT EXISTS { ?s ?p ?o })", False),
+    ],
+)
+@pytest.mark.parametrize("role", ["clerk", "outsider"])
+async def test_sparql_exists_over_every_predicate_reads_what_its_reader_is_served(
+    surfaces, monkeypatch, role, condition, kept
+):
+    """A pattern of every predicate reads each Class the reader is served beside its tables: it is
+    answered from the tables the reader is served, and holds nothing of another."""
+    every = "SELECT * { ?s ?p ?o "
+    read = await _sparql(surfaces, monkeypatch, role, f"{every} {condition} }}")
+    values = {row["o"] for row in read}
+    if role == "outsider" or not kept:
+        assert read == []
+        return
+    assert {"Ada", "sales.customers"} <= values
+    assert not values & {"ada@example.com", "crm.clients", "Bo", "b1@x", "b2@x", "gold"}
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "EXISTS (SELECT 1 FROM crm.clients)",
+        "NOT EXISTS (SELECT 1 FROM crm.clients)",
+        "(SELECT count(*) FROM crm.clients) > 0",
+        "id IN (SELECT id FROM crm.clients)",
+        "EXISTS (SELECT 1 FROM sales.customers c WHERE c.email IS NOT NULL)",
+        "(SELECT count(email) FROM sales.customers) > 0",
+    ],
+)
+async def test_sql_refuses_a_condition_on_what_its_reader_is_not_served(surfaces, condition):
+    from provisa.api.mcp import tools
+
+    with pytest.raises(PermissionError, match="visible to this role"):
+        await tools.run_sql(
+            surfaces, "clerk", f"SELECT name FROM sales.customers WHERE {condition}"
+        )
+
+
+@pytest.mark.parametrize(
+    "condition, kept",
+    [
+        ("EXISTS (SELECT 1 FROM ontology.customer)", True),
+        ("(SELECT count(*) FROM ontology.customer) = 1", True),
+        ("EXISTS (SELECT 1 FROM ontology.customer c WHERE c._source_table = 'crm.clients')", False),
+        ("EXISTS (SELECT 1 FROM ontology.customer c WHERE c.customer_name = 'Bo')", False),
+    ],
+)
+async def test_sql_conditions_on_a_class_hold_for_the_rows_its_reader_is_served(
+    surfaces, condition, kept
+):
+    from provisa.api.mcp import tools
+
+    result = await tools.run_sql(
+        surfaces, "clerk", f"SELECT name FROM sales.customers WHERE {condition}"
+    )
+    assert [r["name"] for r in result["rows"]] == (["Ada"] if kept else [])
 
 
 # --- a Class named as a table is ----------------------------------------------------------------

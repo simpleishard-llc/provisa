@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import threading
 from collections.abc import Callable, Iterator, Sequence
 from decimal import Decimal
@@ -35,6 +36,50 @@ from provisa.federation.runtime_support import (
     release_shielded,
     take_shielded,
 )
+from provisa.transpiler.bind_style import FORMAT, NUMERIC, QMARK, BindStyle
+
+#: REQ-913: how a driver of each PEP 249 paramstyle takes a statement's values as a sequence, the
+#: form this runtime sends them in. A ``pyformat`` driver here (psycopg2, PyMySQL, singlestoredb)
+#: reads ``%s`` by occurrence beside its named form.
+_STYLE_OF_PARAMSTYLE = {"pyformat": FORMAT, "format": FORMAT, "qmark": QMARK, "numeric": NUMERIC}
+#: A ``named`` driver takes a sequence in a form of its own: python-oracledb, ``:k``.
+_STYLE_OF_NAMED_DRIVER = {"oracledb": NUMERIC}
+
+
+def driver_bind_style(url: str) -> BindStyle:
+    """The markers the DBAPI driver of ``url`` reads a statement's values at (REQ-913)."""
+    from sqlalchemy import make_url
+
+    return _drivername_bind_style(make_url(url).drivername)
+
+
+@functools.cache
+def _drivername_bind_style(drivername: str) -> BindStyle:
+    from sqlalchemy import URL
+
+    dialect = URL.create(drivername).get_dialect()
+    paramstyle = dialect.import_dbapi().paramstyle
+    style = (
+        _STYLE_OF_NAMED_DRIVER.get(dialect.driver)
+        if paramstyle == "named"
+        else _STYLE_OF_PARAMSTYLE.get(paramstyle)
+    )
+    if style is None:
+        raise ValueError(
+            f"SQLAlchemy driver {drivername!r} takes values as {paramstyle!r}, "
+            "which this engine has no form for"
+        )
+    return style
+
+
+def _exec_driver_sql(conn: Any, sql: str, params: list | None) -> Any:
+    """``sql`` run by ``conn``'s driver as written for it, its values beside it. A statement with
+    none is sent alone: given an empty set of values, psycopg2 and PyMySQL still format the text
+    and read a ``%`` of its own as a marker."""
+    if params:
+        return conn.exec_driver_sql(sql, tuple(params))
+    return conn.execution_options(no_parameters=True).exec_driver_sql(sql)
+
 
 # Leading keywords of a row-returning statement — the only kind a server-side (streaming) cursor is
 # valid for. Everything else (DDL/DML) is executed buffered; psycopg2 rejects DECLARE CURSOR FOR it
@@ -210,7 +255,7 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
             c = take_shielded(self._sa.connect)
             try:
                 with c.begin():
-                    c.exec_driver_sql(sql, tuple(params) if params else ())
+                    _exec_driver_sql(c, sql, params)
             finally:
                 release_shielded(c.close)
             return QueryResult(rows=[], column_names=[])
@@ -222,7 +267,7 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
             if _driver(dbapi_conn) == "pyodbc":
                 return self._run_sync_pyodbc(conn, dbapi_conn, sql, params)
             with _deadline_bounded(_dbapi_cancel(dbapi_conn, None, self._open_side_conn)):
-                result = conn.exec_driver_sql(sql, tuple(params) if params else ())
+                result = _exec_driver_sql(conn, sql, params)
         except BaseException:
             release_shielded(conn.close)
             raise
@@ -371,8 +416,12 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         import asyncio
 
         from sqlalchemy import inspect
+        from sqlalchemy.sql.elements import quoted_name
 
-        return await asyncio.to_thread(lambda: bool(inspect(self._sa).has_table(table, schema)))
+        # Quoted, as build_table names it: read unquoted, an engine folding to upper case looks
+        # for another table.
+        named = quoted_name(table, quote=True), quoted_name(schema, quote=True)
+        return await asyncio.to_thread(lambda: bool(inspect(self._sa).has_table(*named)))
 
     async def land_table(
         self,
@@ -594,11 +643,17 @@ def _ensure_schema(conn: Any, schema: str) -> None:
     all (there is no ``CREATE SCHEMA IF NOT EXISTS`` in T-SQL), so SQLAlchemy emits that flag's
     literal Postgres/SQLite spelling regardless of dialect — ``Incorrect syntax near the keyword
     'IF'``. ``Inspector.has_schema`` (SQLAlchemy 2.0+) is the portable, dialect-correct existence
-    check every backend implements properly, unlike the DDL flag."""
+    check every backend implements properly, unlike the DDL flag.
+
+    The name is quoted, as ``build_table`` quotes it on the table: an engine folding an unquoted
+    name to upper case (Exasol, SAP HANA) otherwise made PROVISA_VALUES and refused a table of
+    "provisa_values"."""
     from sqlalchemy import inspect
     from sqlalchemy.schema import CreateSchema
+    from sqlalchemy.sql.elements import quoted_name
 
-    if inspect(conn).has_schema(schema):
+    name = quoted_name(schema, quote=True)
+    if inspect(conn).has_schema(name):
         return
     if conn.dialect.name == "oracle":
         # Oracle has no free-standing schema/namespace object — a schema IS a database user
@@ -613,7 +668,7 @@ def _ensure_schema(conn: Any, schema: str) -> None:
         conn.execute(text(f'CREATE USER {ident} IDENTIFIED BY "Provisa_1730x"'))
         conn.execute(text(f"GRANT UNLIMITED TABLESPACE TO {ident}"))
         return
-    conn.execute(CreateSchema(schema))
+    conn.execute(CreateSchema(name))
 
 
 def _ensure_table(conn: Any, table: Any) -> None:

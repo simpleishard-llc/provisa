@@ -26,6 +26,7 @@ from provisa.otel_compat import MemoryUdfTraceSink
 from provisa.executor.result import QueryResult
 from tests.bound_statements import Binds
 from tests.served_names import served_names
+from tests.helpers import stand_in_plan
 
 
 @pytest.fixture
@@ -80,7 +81,7 @@ def governed(monkeypatch):
 
     async def _govern(sql, role_id, **_kw):
         ran.append((sql, role_id))
-        return SimpleNamespace(limit_outcome=None, row_limit=None)  # whole: no row cap cut it
+        return stand_in_plan(limit_outcome=None, row_limit=None)  # whole: no row cap cut it
 
     async def _execute(plan, _state):
         return QueryResult(

@@ -30,7 +30,7 @@ from provisa.transpiler.bind_style import BoundStatement
 from tests.bound_statements import Binds
 
 _TABLES = {"provisa_demo": ["widgets"]}
-_COLUMNS = {("provisa_demo", "widgets"): [("id", "int"), ("name", "varchar")]}
+_COLUMNS = {("provisa_demo", "widgets"): [("id", "int", 10, 0), ("name", "varchar", None, None)]}
 
 
 class _Cursor:
@@ -54,7 +54,12 @@ class _Cursor:
         else:
             parts = sql.split("'")
             self._rows = list(_COLUMNS.get((parts[1], parts[3]), []))
-            self.description = [("COLUMN_NAME",), ("DATA_TYPE",)]
+            self.description = [
+                ("COLUMN_NAME",),
+                ("DATA_TYPE",),
+                ("NUMERIC_PRECISION",),
+                ("NUMERIC_SCALE",),
+            ]
 
     def fetchmany(self, _n):
         rows, self._rows = self._rows, []

@@ -17,10 +17,14 @@ def table_model_from_input(inp, columns, alias):  # REQ-929, REQ-982
     """Convert a TableInput into a core Table model — shared by register/update (identical but for
     ``alias``, which the caller resolves). Keeps the change-detection axes (change_signal, probe_query,
     probe_type, watermark_column) mapped in one place."""
+    from provisa.api.admin._left_out import register_left_out
     from provisa.core.models import Table as TableModel
     from provisa.core.models import UniqueConstraint as UniqueConstraintModel
     from provisa.core.models import ViewMetricsSpec
 
+    # An update has put what it leaves out on the input by here (_left_out.keep_left_out); what is
+    # still left out is a registration's, which starts from a new table's settings.
+    register_left_out(inp)
     view_metrics = getattr(inp, "view_metrics", None)
     if view_metrics is not None:
         # REQ-1318: a view is defined EITHER by free-hand SQL or by a metric spec, never both —

@@ -357,3 +357,27 @@ def test_a_replica_holds_json_so_the_datasource_cast_is_dropped_for_its_columns_
         'FROM "provisa_admin"."org_acme_replicas"."src__public__orders" AS "o" '
         'JOIN "crm"."public"."customers" AS "c" ON "c"."id" = "o"."customer_id"'
     )
+
+
+def test_no_two_views_share_a_stored_table():
+    """A view's stored table is named by its schema and name, as the view is."""
+    from provisa.federation.replica_address import STAGED_SUFFIX, view_table_name
+
+    assert view_table_name("sales", "customer") == "mv_sales__customer"
+    long = "v" * 70
+    views = [
+        ("sales", "customer"),
+        ("hr", "customer"),
+        ("Sales", "customer"),  # an engine that folds case keeps it apart
+        ("a__b", "c"),
+        ("a", "b__c"),
+        ("a_", "_b"),
+        ("a", "__b"),
+        ("a__", "b"),
+        (long, "a"),
+        (long, "b"),
+        ("s", long),
+    ]
+    tables = [view_table_name(*v) for v in views]
+    assert len(set(tables)) == len(views)
+    assert all(t == t.lower() and len((t + STAGED_SUFFIX).encode()) <= 63 for t in tables)

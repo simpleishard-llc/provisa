@@ -21,6 +21,7 @@ def _node(label, domain_id="d", nf=None, required=True):
     nf = nf or {}
     return SimpleNamespace(
         label=label,
+        table_id=1,  # a registered table's, never a Class's
         domain_id=domain_id,
         native_filter_columns=nf,
         # REQ-1986: what its table's metadata states a read must give.

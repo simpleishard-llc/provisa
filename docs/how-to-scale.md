@@ -2,6 +2,8 @@
 
 The Provisa config is a single declaration of the enterprise data estate, and all Provisa instances coordinate from it. Every process reads the same model from the same control plane.
 
+To change the model in production, [deploy the change and restart](environments.md#changing-a-production-model) every node, coordinators included. A change made while the nodes run [reaches each of them within the propagation interval](environments.md#changing-the-model-of-a-running-server).
+
 ---
 
 ## Process modes
