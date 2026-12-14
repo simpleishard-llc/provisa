@@ -33,6 +33,7 @@ from provisa.api.mcp import server as mcp_server
 from provisa.api.mcp import tool_groups
 from tests.role_state import RoleState
 from tests.unit.mcp_local_principal import act_for
+from tests.unit.mcp_session_store import keeping_sessions
 
 _BASE = "http://127.0.0.1:8000"
 
@@ -111,7 +112,7 @@ async def _serving(state: Any) -> AsyncGenerator[tuple[Any, Connect]]:
     from mcp.client.streamable_http import streamable_http_client
 
     mcp = mcp_server.build_mcp_server(state)
-    app = mcp_server._wrap_role_auth(mcp.streamable_http_app(), state, require_token=False)
+    app = mcp_server.mcp_http_app(mcp, state, require_token=False)
 
     @asynccontextmanager
     async def connect(query: str = "", token: str | None = None) -> AsyncGenerator[Any]:
@@ -129,8 +130,9 @@ async def _serving(state: Any) -> AsyncGenerator[tuple[Any, Connect]]:
                     await session.initialize()
                     yield session
 
-    async with mcp.session_manager.run():
-        yield mcp, connect
+    with keeping_sessions(state):
+        async with mcp.session_manager.run():
+            yield mcp, connect
 
 
 @pytest.fixture
