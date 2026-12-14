@@ -331,6 +331,23 @@ def _redactor_forgets_what_a_test_resolved():
 
 
 @pytest.fixture(autouse=True)
+def _a_worker_forgets_the_source_versions_of_a_tests_control_plane():
+    """REQ-1914: a source's version on this worker only rises, as its control plane's does. Each
+    test has a control plane of its own and they share the process's runtimes, so a source saved
+    in one test would stay ahead of the model of every later one. A test's are forgotten when it
+    ends."""
+
+    def _runtimes() -> list:
+        app = sys.modules.get("provisa.api.app")
+        return [] if app is None else list(app.state.org_registry._runtimes.values())
+
+    before = {id(rt): rt.source_versions_now for rt in _runtimes()}
+    yield
+    for rt in _runtimes():
+        rt.source_versions_now = before.get(id(rt), {})
+
+
+@pytest.fixture(autouse=True)
 def _role_probe_events(request):
     """REQ-2076: a role named that the caller does not hold is recorded through the admin plane
     (security.role_probe.record), which a unit test's state does not have. Here the events are
