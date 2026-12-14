@@ -50,6 +50,7 @@ class GraphRefused(RuntimeError):
         super().__init__(f"Microsoft Graph refused {path}: {status} {code}: {message}")
         self.status = status
         self.code = code
+        self.message = message
 
 
 class GraphThrottled(RuntimeError):
@@ -74,6 +75,19 @@ NOT_THERE_CODES = frozenset({"ErrorItemNotFound", FOLDER_NOT_THERE})
 def not_there(refused: "GraphRefused") -> bool:
     """Whether ``refused`` says an item or a folder asked for is not in the mailbox."""
     return refused.status == 404 and refused.code in NOT_THERE_CODES
+
+
+#: What To Do answers, with 400 and the code of any malformed request, for a task asked for in a
+#: list that does not hold it (seen live 2026-12-14). Only the message tells it from those.
+_TASK_NOT_IN_LIST = "Parent folder specified does not contain a Task with given Id"
+
+
+def task_not_in_list(refused: "GraphRefused") -> bool:
+    """Whether ``refused`` says the task list asked does not hold the task asked for."""
+    return (refused.status, refused.code) == (
+        400,
+        "invalidRequest",
+    ) and refused.message.startswith(_TASK_NOT_IN_LIST)
 
 
 @dataclass(frozen=True)

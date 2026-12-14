@@ -53,6 +53,7 @@ class _Client:
     """Answers a query with no row: as Arrow with its schema, and DESCRIBE with its columns."""
 
     server_version = "26.8.46.6"
+    server_settings: dict = {}
 
     def __init__(self, described):
         self.described = described

@@ -63,7 +63,12 @@ from provisa.federation.sql_nodes import (
     table as table_node,
     table_function,
 )
-from provisa.executor.result import QueryResult, ResultStream, StreamingQueryResult
+from provisa.executor.result import (
+    ArrowStreamResult,
+    QueryResult,
+    ResultStream,
+    StreamingQueryResult,
+)
 from provisa.federation.engine import build_pg_engine
 from provisa.federation.psycopg2_reads import read_as_postgresql_writes
 from provisa.federation.replica_decimals import resized, sizes_checked
@@ -1710,6 +1715,18 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                         pool.putconn(con)
 
         return schema, _batches()
+
+    def run_arrow_read(self, statement: BoundStatement) -> ResultStream:
+        """:meth:`run_arrow_stream` as a result, for an answer the response cache does not keep.
+        One it keeps is read by :meth:`run_sync`: ADBC gives a numeric as text, a uuid, a timetz or
+        an inet as its wire bytes, an array of two dimensions as one, a money as its cents, and no
+        column's type name, so no other protocol could be answered from it (REQ-1867)."""
+        from provisa.executor.drivers.arrow_result import arrow_table_rows
+        from provisa.federation.runtime_support import arrow_type_name
+
+        schema, batches = self.run_arrow_stream(statement)
+        types = [arrow_type_name(f.type) for f in schema]
+        return ArrowStreamResult(schema, batches, types, to_rows=arrow_table_rows)
 
     async def run(self, statement: BoundStatement) -> QueryResult:
         """Async variant: MATERIALIZES on the executor (unlike ``run_sync``), because a lazy

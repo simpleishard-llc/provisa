@@ -971,7 +971,9 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         """REQ-899: register a ClickHouse table for the query-time HTTP read. Loads httpfs, creates
         the source's http secret (credentials only there — never in a URL or a log line), and reads
         the table's (name, type) list from ClickHouse's system.columns over the same interface; a
-        table ClickHouse does not have raises here, at attach."""
+        table ClickHouse does not have raises here, at attach. The same read says what turns the
+        server's condition cache off (clickhouse_condition_cache); its every later read carries it."""
+        from provisa.executor.drivers.clickhouse_condition_cache import to_send
         from provisa.federation.clickhouse_http_scan import (
             ClickHouseRelation,
             columns_query,
@@ -987,12 +989,15 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             base_url,
             columns_query(source.schema_name, source.table_name),
             deadline_s=request_deadline.remaining(),
+            settings=(),  # system.columns only, and what the server knows is not known yet
         )
         cur = self._open_cursor(live_http=True)
         try:
             with request_deadline.cancel_on_deadline(cur.interrupt):
                 scan = exp.Anonymous(this="read_parquet", expressions=[literal_node(url)])
-                listing = exp.select("name", "type").from_(exp.Table(this=scan))
+                listing = exp.select(
+                    "name", "type", "cache_value", "cache_readonly", "version"
+                ).from_(exp.Table(this=scan))
                 rows = cur.execute(listing.sql("duckdb", normalize_functions=False)).fetchall()
         finally:
             self._close_cursor(cur)
@@ -1002,11 +1007,14 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 f"{source.id!r}) does not exist or has no columns"
             )
         key = self._phys_key(source)  # REQ-1529: under the catalog of the environment served
+        _name, _type, held, readonly, version = rows[0]
+        sent = to_send(held, readonly=bool(readonly), version=version)
         relation = ClickHouseRelation(
             base_url=base_url,
             database=source.schema_name,
             table=source.table_name,
-            columns=tuple((str(n), str(t)) for n, t in rows),
+            columns=tuple((str(n), str(t)) for n, t, *_ in rows),
+            settings=tuple(sent.items()),
         )
         with self._ch_lock:
             self._ch_relations[key] = relation
@@ -2093,11 +2101,6 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                     to_rows=engine_rows,
                     on_close=_close,
                 )
-
-    def run_read(self, statement: BoundStatement) -> ResultStream:
-        """The statement's answer for a terminal that streams Arrow and keeps the answer (Flight
-        SQL's): the lossless batches, with what reads rows from them."""
-        return self.run_sync(statement)
 
     def describe_sync(self, statement: BoundStatement) -> ResultStream:
         """The statement's result shape without running it: DuckDB's ``DESCRIBE <query>`` binds and

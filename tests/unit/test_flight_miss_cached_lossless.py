@@ -67,8 +67,8 @@ class _DuckDB(RendersTrees):
     def __init__(self, runtime: DuckDBFederationRuntime, sql: str) -> None:
         self._runtime, self._sql = runtime, sql
 
-    def execute_engine_read(self, _statement, *, authorization):
-        return self._runtime.run_read(duck(self._sql))
+    def execute_engine_read(self, _statement, *, kept, authorization):
+        return self._runtime.run_sync(duck(self._sql))
 
     def miss(self) -> ArrowResult:
         """What every other protocol's miss reads."""
@@ -86,7 +86,7 @@ class _Arrow(RendersTrees):
     def __init__(self, result: ArrowResult) -> None:
         self._result = result
 
-    def execute_engine_read(self, _statement, *, authorization):
+    def execute_engine_read(self, _statement, *, kept, authorization):
         table = self._result.table
         return ArrowStreamResult(
             table.schema,

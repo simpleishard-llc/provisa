@@ -100,9 +100,12 @@ def _pgwire(result: Any, fmt: int) -> tuple[str, Any]:
     kinds = [wire_type_name(answer.column(0)[1])]
     described = f"{kinds} {answer.column_type_oid(0)} {answer.column_typmod(0)}"
     try:
+        data = answer.data()
         sent = b"".join(
-            encoder.encode_batch(batch, kinds, [fmt], answer.coercers())
-            for batch in answer.data().take(0)
+            encoder.encode_rows(batch, kinds, [fmt], answer.coercers(), answer.kinds())
+            if data.rows
+            else encoder.encode_batch(batch, kinds, [fmt], answer.coercers())
+            for batch in data.take(0)
         )
     except (ValueError, TypeError, OverflowError) as refused:
         return described, f"refused: {refused}"
@@ -124,17 +127,20 @@ def _refusable(write: Callable[[], Any]) -> Any:
 
 
 async def _grpc(result: Any) -> Any:
-    table = result.table.rename_columns(["payload"])
-    renamed = ArrowResult(table, result.column_types, to_rows=result._to_rows)
+    if isinstance(result, ArrowResult):
+        table = result.table.rename_columns(["payload"])
+        renamed = ArrowResult(table, result.column_types, to_rows=result._to_rows)
+    else:
+        renamed = QueryResult(result.rows, ["payload"], result.column_types)
     try:
         return [m.SerializeToString() for m in await _answered(renamed)]
     except _Aborted as refused:
         return f"refused: {refused.details}"
 
 
-async def _answers(result: ArrowResult) -> dict[str, Any]:
+async def _answers(result: QueryResult) -> dict[str, Any]:
     """What every protocol sends of ``result``'s one column ``v``: the clients that take Python
-    rows (SQL and Cypher over HTTP, Bolt, MCP), and those encoded from its Arrow."""
+    rows (SQL and Cypher over HTTP, Bolt, MCP), and those encoded from its Arrow or its rows."""
     rows = result.rows
     return {
         "types": result.column_types,
