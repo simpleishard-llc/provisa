@@ -1330,6 +1330,10 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS technical_removed BOOLEAN
 -- code table registered from config (seed, rebuild) waits for the first read of its code, which
 -- applies them and sets this; it is never applied twice, so a person's removal sticks.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS source_tags_applied BOOLEAN NOT NULL DEFAULT FALSE;
+-- REQ-1375, REQ-2282: the tags the table's source supplied at its first registration, as
+-- {"table": [...], "columns": {"<column>": [...]}}, those removed before it included. One that is
+-- no longer assigned was removed, which a configuration export states.
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS source_tags JSONB;
 
 -- Closed, enum-typed relationship set (REQ-1387) — free-form edge types are not permitted.
 CREATE TABLE IF NOT EXISTS glossary_term_edges (

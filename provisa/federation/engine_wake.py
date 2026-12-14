@@ -309,9 +309,12 @@ def _run_deferred_steps() -> None:
         context.run(lambda step=step, name=name: spawn_background(_run(step), name=name))
 
 
-def finish_deferred_build(state: Any, org_id: str, env: str) -> None:  # REQ-1619
+def finish_deferred_build(  # REQ-1619
+    state: Any, org_id: str, env: str, *, then: Callable[[], Awaitable[None]] | None = None
+) -> None:
     """An org environment's runtime was built while its engine was not serving, so none of its
-    catalogs are issued: wake the engine behind it and reissue them, exactly as a query would."""
+    catalogs are issued: wake the engine behind it and reissue them, exactly as a query would.
+    ``then``: what the build left to do once the engine serves."""
     from provisa.api.org_runtime import runtime_key
 
     key = runtime_key(org_id, env)
@@ -332,6 +335,8 @@ def finish_deferred_build(state: Any, org_id: str, env: str) -> None:  # REQ-161
                 return
             with detached_trace_context():
                 await ensure_engine_awake(state)
+                if then is not None:
+                    await then()
         finally:
             reset_current_env(env_token)
             reset_current_org(token)

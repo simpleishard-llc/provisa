@@ -42,6 +42,7 @@ from provisa.core.registration_tags import (
     apply_first_registration,
     apply_supplied,
     keeping,
+    removed_by,
 )
 from provisa.core.repositories import data_product as data_product_repo
 from provisa.core.repositories import glossary as glossary_repo
@@ -639,6 +640,8 @@ async def _upsert(
 ) -> int | None:
     domain_id = domain_policy.table_domain_id(table.domain_id, table.table_name)  # REQ-1531
     domain_policy.require_table_name(table.table_name, table.alias)  # REQ-1929
+    for column in table.columns:  # REQ-266
+        domain_policy.refuse_reserved_column(column.name, column.alias)
     await _require_not_retired(conn, table)
     await _require_free_sql_address(conn, table, domain_id)
     await _require_label_not_a_domain(conn, table)
@@ -1170,15 +1173,22 @@ async def _upsert(
         # technical is excluded from them from the start (REQ-1387).
         # REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): and the tags its source supplies,
         # once, as the model's are; a column the source tags technical takes no model tag.
-        _supplied, _settled = await _source_supplied(conn, table, manifest)
+        _offered, _settled = await _source_supplied(conn, table, manifest)
+        _removed = removed_by(table)
+        _supplied = _offered
         # REQ-1923 (amended 2026-12-12): less those the person removed before saving.
         if kept_tags:
             _supplied = keeping(_supplied or SuppliedTags(), kept_tags, table.source_id)
+        # REQ-2282: and less those the configuration says were removed where it was written.
+        if _supplied is not None:
+            _supplied = _supplied.without(_removed)
         await apply_first_registration(
             conn,
             table_id,
             _registered,
-            frozenset() if _supplied is None else _supplied.technical_columns(),
+            # A column whose technical was removed takes no model tag either: the store the
+            # removal was made in, and one its configuration is loaded into, tag it alike.
+            frozenset() if _offered is None else _offered.technical_columns(),
         )
         if _supplied is not None:
             await apply_supplied(
@@ -1187,7 +1197,10 @@ async def _upsert(
         await conn.execute_core(
             update(registered_tables)
             .where(registered_tables.c.id == table_id)
-            .values(source_tags_applied=_settled)
+            .values(
+                source_tags_applied=_settled,
+                source_tags=(_offered or SuppliedTags()).recorded_with(_removed),
+            )
         )
     # REQ-1387: this is the single write path for table_columns, so the glossary term
     # lifecycle (create/link on add, remove-or-deprecate on departure) rides it here —
@@ -1638,17 +1651,20 @@ async def update_values(  # REQ-1919, REQ-2308
     return int(result.rowcount or 0)
 
 
-async def claim_source_tags(conn: "Connection", table_id: int) -> bool:  # REQ-1375, REQ-2308
+async def claim_source_tags(  # REQ-1375, REQ-2308
+    conn: "Connection", table_id: int, source_tags: dict[str, Any] | None
+) -> bool:
     """Mark the registered table ``table_id`` as given its source's tags
-    (``registered_tables.source_tags_applied``) if it was not yet. True: this call claimed it, so
-    the caller applies them; False: they were applied already (or there is no such table)."""
+    (``registered_tables.source_tags_applied``) if it was not yet, recording what they are
+    (``source_tags``). True: this call claimed it, so the caller applies them; False: they were
+    applied already (or there is no such table)."""
     result = await conn.execute_core(
         update(registered_tables)
         .where(
             registered_tables.c.id == table_id,
             registered_tables.c.source_tags_applied.is_(False),
         )
-        .values(source_tags_applied=True)
+        .values(source_tags_applied=True, source_tags=source_tags)
     )
     return bool(result.rowcount)
 

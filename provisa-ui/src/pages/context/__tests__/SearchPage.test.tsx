@@ -9,7 +9,8 @@
 // permission from the copyright holder.
 
 // REQ-2282 (A SEARCH PAGE): the page runs provisa.search_text and lists its rows as they came; the
-// question and the filters are in the address; the navbar's domain filter narrows the search; a
+// question and the tables are in the address; the navbar's Domains picker says which domains are
+// searched, and a link naming domains ticks them there; a
 // result opens its row, a document's its section, a mention its entity; what could not be searched
 // is said in words, and so is what is not set up.
 
@@ -27,6 +28,19 @@ vi.mock("../../../context/DomainFilterContext", async () => ({
   useDomainFilter: (await import("../../../test-utils/navDomains")).useNavDomainFilter,
 }));
 import { navDomains } from "../../../test-utils/navDomains";
+const technical = vi.hoisted(() => ({ error: undefined as Error | undefined }));
+vi.mock("../../../hooks/useTagQueries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../hooks/useTagQueries")>()),
+  useTechnicalScope: () => ({
+    technicalScope: {
+      domains: technical.error ? [] : ["meta", "ops"],
+      builtInDomains: [],
+      removedTableIds: [],
+    },
+    loaded: technical.error === undefined,
+    error: technical.error,
+  }),
+}));
 
 const runSql = vi.hoisted(() => vi.fn());
 vi.mock("../../../api/admin", async (importOriginal) => ({
@@ -138,6 +152,7 @@ const open = (route: string) =>
 beforeEach(() => {
   window.localStorage.clear();
   navDomains.reset();
+  technical.error = undefined;
   auth.actingRoles = "developer";
   auth.capabilities = ["catalog_read", "glossary_read", "org_settings", "table_registration"];
   answers = [...ROWS, SKIPPED];
@@ -198,23 +213,80 @@ describe("the Search page (REQ-2282)", () => {
     ]);
   });
 
-  it("reads the question and filters from the address", async () => {
+  it("reads the question, domains and tables from the address", async () => {
+    navDomains.set(["sales-eu", "crm"], []);
     open("/context/search?q=late&domains=crm&tables=crm.lines");
     await screen.findAllByTestId("search-hit");
     expect(screen.getByTestId("search-question")).toHaveValue("late");
     expect(sent()).toEqual(["select * from provisa.search_text('late', 20, 'crm', 'crm.lines')"]);
   });
 
-  it("puts a chosen domain in the address and searches it alone", async () => {
-    const user = userEvent.setup();
+  // Amended 2026-12-14, THE SEARCH PAGE TAKES THE NAVBAR'S DOMAINS.
+  it("has no domain filter of its own", async () => {
     open("/context/search?q=late");
     await screen.findAllByTestId("search-hit");
-    await user.click(screen.getByLabelText("Domains", { selector: "input" }));
-    await user.click(await screen.findByRole("option", { name: "crm", hidden: true }));
-    await waitFor(() => expect(address().searchParams.get("domains")).toBe("crm"));
+    expect(screen.queryByLabelText("Domains", { selector: "input" })).toBeNull();
+    expect(screen.getByLabelText("Tables", { selector: "input" })).toBeInTheDocument();
+  });
+
+  it("offers only the tables of the ticked domains, and puts a chosen one in the address", async () => {
+    const user = userEvent.setup();
+    navDomains.set(["sales-eu", "crm"], ["crm"]);
+    open("/context/search?q=late");
+    await screen.findAllByTestId("search-hit");
+    await user.click(screen.getByLabelText("Tables", { selector: "input" }));
+    await screen.findByRole("option", { name: "crm.lines", hidden: true });
+    expect(screen.getAllByRole("option", { hidden: true }).map((o) => o.textContent)).toEqual([
+      "crm.library_sections",
+      "crm.lines",
+    ]);
+    await user.click(screen.getByRole("option", { name: "crm.lines", hidden: true }));
+    await waitFor(() => expect(address().searchParams.get("tables")).toBe("crm.lines"));
+    await waitFor(() =>
+      expect(sent().at(-1)).toBe(
+        "select * from provisa.search_text('late', 20, 'crm', 'crm.lines')",
+      ),
+    );
+  });
+
+  it("searches again when the ticked domains change", async () => {
+    navDomains.set(["sales-eu", "crm"], ["sales-eu"]);
+    open("/context/search?q=late");
+    await screen.findAllByTestId("search-hit");
+    act(() => navDomains.set(["sales-eu", "crm"], ["crm"]));
     await waitFor(() =>
       expect(sent().at(-1)).toBe("select * from provisa.search_text('late', 20, 'crm', '')"),
     );
+  });
+
+  // REQ-2141: the Context pages' picker offers no technical domain.
+  it("searches no technical domain, which the picker does not offer", async () => {
+    navDomains.set(["sales-eu", "crm", "meta", "ops"], ["crm", "meta", "ops"]);
+    open("/context/search?q=late");
+    await screen.findAllByTestId("search-hit");
+    expect(sent()).toEqual(["select * from provisa.search_text('late', 20, 'crm', '')"]);
+    // With none it offers ticked there is nothing to search: never every domain.
+    act(() => navDomains.set(["sales-eu", "crm", "meta", "ops"], ["meta", "ops"]));
+    expect(await screen.findByTestId("search-nothing-in-domains")).toBeInTheDocument();
+    expect(sent()).toHaveLength(1);
+  });
+
+  it("shows why the picker's domains could not be read, and searches none", async () => {
+    technical.error = new Error("scope refused");
+    navDomains.set(["sales-eu", "crm"], ["crm"]);
+    open("/context/search?q=late");
+    expect(await screen.findByTestId("search-domains-unread")).toHaveTextContent("scope refused");
+    expect(runSql).not.toHaveBeenCalled();
+  });
+
+  it("says when the ticked domains hold nothing searchable, and names the picker", async () => {
+    navDomains.set(["sales-eu", "crm", "hr"], ["hr"]);
+    open("/context/search");
+    expect(await screen.findByTestId("search-nothing-in-domains")).toHaveTextContent(
+      "Domains picker",
+    );
+    act(() => navDomains.set(["sales-eu", "crm", "hr"], ["hr", "crm"]));
+    expect(screen.queryByTestId("search-nothing-in-domains")).toBeNull();
   });
 
   it("searches only the domains of the navbar's filter", async () => {
@@ -224,16 +296,35 @@ describe("the Search page (REQ-2282)", () => {
     expect(sent()).toEqual(["select * from provisa.search_text('late', 20, 'sales_eu', '')"]);
   });
 
-  it("says when the navbar's filter hides a domain the link names, and shows it", async () => {
-    const user = userEvent.setup();
-    navDomains.set(["sales-eu", "crm"], ["sales-eu"]);
-    open("/context/search?q=late&domains=crm");
-    expect(await screen.findByTestId("search-out-of-view")).toHaveTextContent("crm");
-    // Never widened to every domain.
-    expect(runSql).not.toHaveBeenCalled();
-    await user.click(screen.getByTestId("search-show"));
+  it("ticks the domains a link names in the navbar's picker, once", async () => {
+    navDomains.set(["sales-eu", "crm", "hr"], ["hr"]);
+    open("/context/search?q=late&domains=crm,sales_eu,unknown");
     await screen.findAllByTestId("search-hit");
-    expect(sent()).toEqual(["select * from provisa.search_text('late', 20, 'crm', '')"]);
+    expect([...navDomains.checked()].sort()).toEqual(["crm", "hr", "sales-eu"]);
+    // Searched once, over the ticked domains: never over those ticked before the link's were.
+    expect(sent()).toEqual(["select * from provisa.search_text('late', 20, '', '')"]);
+    // The picker holds them from here: one unticked there stays unticked.
+    expect(address().searchParams.has("domains")).toBe(false);
+    expect(address().searchParams.get("q")).toBe("late");
+    act(() => navDomains.set(["sales-eu", "crm", "hr"], ["hr"]));
+    await waitFor(() =>
+      expect(sent().at(-1)).toBe("select * from provisa.search_text('late', 20, 'hr', '')"),
+    );
+    expect([...navDomains.checked()]).toEqual(["hr"]);
+  });
+
+  it("says when the navbar's picker hides the domain of a chosen table, and shows it", async () => {
+    const user = userEvent.setup();
+    navDomains.set(["sales-eu", "crm", "hr"], ["sales-eu"]);
+    open("/context/search?q=late&tables=crm.lines");
+    expect(await screen.findByTestId("search-out-of-view")).toHaveTextContent("crm");
+    await user.click(screen.getByTestId("search-show"));
+    await waitFor(() =>
+      expect(sent().at(-1)).toBe(
+        "select * from provisa.search_text('late', 20, 'sales_eu,crm', 'crm.lines')",
+      ),
+    );
+    expect(screen.queryByTestId("search-out-of-view")).toBeNull();
   });
 
   it("opens a result's row, read by its key as the reader", async () => {

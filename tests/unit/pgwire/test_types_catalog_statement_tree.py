@@ -94,7 +94,7 @@ def test_address_writes_the_meta_statement_from_the_tree(parsed):
     statement = _read_once("SELECT relname FROM pg_catalog.pg_class", parsed)
     before = statement.tree().sql(dialect="postgres")
     addressed, _asked = address(statement, _REQUEST)
-    assert addressed == ADDRESSED_PG_CLASS
+    assert addressed.sql(dialect="postgres") == ADDRESSED_PG_CLASS
     assert statement.tree().sql(dialect="postgres") == before
     assert statement.text not in parsed
 

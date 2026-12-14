@@ -422,6 +422,8 @@ export interface TableColumn {
   // the column and those of them the person removed; a registered column's are its assignments.
   suppliedTags?: string[];
   declinedTags?: string[];
+  // REQ-2282 (amended 2026-12-12): of a table not yet registered, the text tags stated for it.
+  tags?: string[];
 }
 
 // REQ-1360: metadata-only Kimball measure annotation for a table's implicit_measures.

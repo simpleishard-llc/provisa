@@ -179,7 +179,7 @@ def test_a_nested_where_s_exists_body_is_governed_with_the_target_s_row_rules(sc
     }
     governed = governed_for_role(q.sql, ctx, "admin", rls=rls, column_types=columns)
     related = governed[governed.index(" IN (SELECT") :]
-    assert '"w1"."name" = \'ann\'' in related
+    assert '"_provisa_source"."name" = \'ann\'' in related
 
 
 def test_a_nested_where_without_a_relationship_reads_its_rows_under_the_alias(schema_and_ctx):

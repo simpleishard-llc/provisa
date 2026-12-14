@@ -56,8 +56,9 @@ from provisa.core.models import (
     Tag,
     TagAssignment,
     Webhook,
+    base_tag_id,
 )
-from provisa.core.registration_tags import MODEL, SOURCE
+from provisa.core.registration_tags import MODEL, SOURCE, SuppliedTags, recorded
 from provisa.core.schema_org import (
     glossary_term_domains,
     glossary_term_edges,
@@ -219,13 +220,41 @@ def _profile_result_of(
     return str(member["table_name"]), match[3]
 
 
-def _table(row: dict[str, Any], class_term: str | None) -> dict[str, Any]:
-    fields = _fields(Table, {**row, "class_term": class_term})
+def _removed_source_tags(
+    row: dict[str, Any], held: set[tuple[int, str | None, str]]
+) -> SuppliedTags:  # REQ-1375, REQ-2282
+    """The tags the source of the table ``row`` supplied for it that it no longer holds. ``held``:
+    each tag assigned, by (table id, column or None, base tag)."""
+    table_id = int(row["id"])
+    supplied = recorded(row["source_tags"])
+
+    def kept(column: str | None, tags: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(t for t in tags if (table_id, column, base_tag_id(t)) in held)
+
+    return supplied.without(
+        SuppliedTags(
+            table=kept(None, supplied.table),
+            columns={c: kept(c, tags) for c, tags in supplied.columns.items()},
+        )
+    )
+
+
+def _table(row: dict[str, Any], class_term: str | None, removed: SuppliedTags) -> dict[str, Any]:
+    fields = _fields(
+        Table, {**row, "class_term": class_term, "removed_source_tags": list(removed.table)}
+    )
     if fields.get("view_metrics") is not None:
         # REQ-1318: registration stores a metrics view's declaration and the SQL it compiles to;
         # a configuration states the declaration alone, and loading it compiles the SQL again.
         fields.pop("view_sql", None)
-    fields["columns"] = [{**c, "name": c["column_name"]} for c in row["columns"]]
+    fields["columns"] = [
+        {
+            **c,
+            "name": c["column_name"],
+            "removed_source_tags": list(removed.columns.get(c["column_name"], ())),
+        }
+        for c in row["columns"]
+    ]
     fields["columns"] = [
         {k: v for k, v in c.items() if v is not None and k != "column_name"}
         for c in fields["columns"]
@@ -514,12 +543,16 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
         rls_rules.append(_written(RLSRule.model_validate(rule)))
 
     tag_assignments = []
+    held_tags: set[tuple[int, str | None, str]] = set()
     for row in await tag_repo.list_assignments(conn):
+        if row["object_type"] in ("table", "column"):
+            held_tags.add((int(row["table_id"]), row["column_name"], base_tag_id(row["tag_id"])))
         if row.get("table_id") is not None and int(row["table_id"]) in system:
             continue
         # REQ-2141 (FIRST REGISTRATION TAGS): a tag the model applied, or the table's source
         # supplied (REQ-1375 SOURCE-SUPPLIED TAGS), is applied again by its table's first
-        # registration, so the configuration carries only a person's.
+        # registration, so the configuration carries only a person's, and names each of the
+        # source's that was removed (``removed_source_tags``).
         if row["tag_origin"] in (MODEL, SOURCE):
             continue
         fields = _fields(TagAssignment, row)
@@ -571,7 +604,11 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
         ],
         "glossary_terms": await _glossary_terms(conn, name_of),
         "tables": [
-            _named_by_member(_table(t, class_terms.get(int(t["id"]))), t, by_id)
+            _named_by_member(
+                _table(t, class_terms.get(int(t["id"])), _removed_source_tags(t, held_tags)),
+                t,
+                by_id,
+            )
             for t in tables
             if int(t["id"]) not in internal
         ],

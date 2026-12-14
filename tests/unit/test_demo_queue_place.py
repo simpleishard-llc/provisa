@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -73,6 +74,47 @@ async def test_a_sandbox_process_waiting_to_start_has_its_place_from_the_supervi
     assert await sandbox_process.queue_place(SANDBOX) == PLACE
 
 
+async def test_a_template_waiting_for_its_turn_has_its_place_from_the_supervisor(monkeypatch):
+    up = {"org": TEMPLATE, "port": 8200, "pid": 7, "ready": True, "queued": None, "turn": PLACE}
+    _supervisor_answering(monkeypatch, {TEMPLATE: httpx.Response(200, json=up)})
+    assert await sandbox_process.template_turn(TEMPLATE) == PLACE
+
+
+@pytest.mark.parametrize("under_supervisor", [True, False])
+async def test_the_status_of_a_demo_whose_template_waits_for_its_turn_says_its_place(
+    monkeypatch, under_supervisor
+):
+    """Its own process up, its template not yet given its turn: the visitor waits in line, and was
+    told only that the demo was starting (cloud.provisa.dev, 2026-12-14)."""
+    from types import SimpleNamespace
+
+    from provisa.api import demo_templates
+
+    builds = demo_templates.TemplateBuilds()
+    for name in ("another", DEMO):
+        builds.add(SimpleNamespace(name=name, order=None), build=True)
+    monkeypatch.setattr(demo_templates, "template_builds", builds)
+    monkeypatch.setattr(demo_sandbox, "supervised", lambda: under_supervisor)
+    asked: list[str] = []
+
+    async def turn(org_id: str) -> dict:
+        asked.append(org_id)
+        return PLACE
+
+    monkeypatch.setattr(sandbox_process, "template_turn", turn)
+    demo = demo_templates.PublishedDemo(name=DEMO, title="Weblogs", directory=Path("/d/v1"))
+    if under_supervisor:
+        # Its process holds its own template alone: the line is the supervisor's.
+        assert await demo_sandbox._turn_place(demo) == PLACE
+        assert asked == [TEMPLATE]
+    else:
+        assert await demo_sandbox._turn_place(demo) == {"position": 2, "estimated_seconds": None}
+        assert asked == []
+    builds.record(DEMO, True)
+    builds._waiting.clear()
+    assert await demo_sandbox._turn_place(demo) is None
+
+
 async def test_a_sandbox_process_not_yet_asked_for_has_no_place(monkeypatch):
     _supervisor_answering(
         monkeypatch,
@@ -111,7 +153,11 @@ async def test_the_open_under_way_with_a_ticket_is_asked_its_place(monkeypatch):
         asked.append(org_id)
         return PLACE
 
+    async def none_ahead(_demo: str) -> None:
+        return None
+
     monkeypatch.setattr(sandbox_process, "queue_place", place)
+    monkeypatch.setattr(sandbox_process, "claim", none_ahead)
     seen: dict[str, object] = {}
     release = asyncio.Event()
 

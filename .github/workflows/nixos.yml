@@ -653,7 +653,7 @@ jobs:
         run: |
           packaging/nixos/vm-run '
             uv run --no-sync python scripts/stage_duckdb_extensions.py
-            uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file --only splunk
+            uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file --only splunk --only salesforce
           '
 
       # The runner holds the tarball the restore leaves in ~/zaychik-image; the guest's own docker

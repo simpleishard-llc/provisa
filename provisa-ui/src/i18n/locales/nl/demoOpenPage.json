@@ -15,7 +15,7 @@
     "serverStarting": "De demoserver wordt gestart…",
     "connecting": "Verbinding maken met de server…",
     "elapsed": "{{time}} tot nu toe",
-    "coldStart": "Een inactieve demo heeft ongeveer een minuut nodig om te starten.",
+    "coldStart": "Een inactieve demo start meestal binnen een minuut, of binnen maximaal drie minuten als de demoserver druk is.",
     "gaveUp": "De demo is niet binnen {{minutes}} minuten geopend. Probeer het later opnieuw.",
     "queuedHeadline": "Onze demo's zijn op dit moment erg populair.",
     "queuedPlaceEta_one": "U bent nr. {{position}} in de wachtrij — uw demo start vanzelf over ongeveer {{count}} minuut.",

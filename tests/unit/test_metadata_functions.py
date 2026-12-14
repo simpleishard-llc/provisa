@@ -640,7 +640,8 @@ def _relation_wheres(governed: str) -> dict[str, exp.Expression]:
     ),
 )
 def test_a_scope_survives_governance_on_an_aliased_read(view, column):
-    """The predicate reaches the statement a role sends, on the alias it reads the view by."""
+    """The predicate reaches the statement a role sends, whatever alias it reads the view by."""
+    from provisa.compiler.governed_relation import SOURCE_NAME
     from provisa.compiler.stage2 import build_governance_context
     from tests.sql_text import apply_governance
 
@@ -656,14 +657,16 @@ def test_a_scope_survives_governance_on_an_aliased_read(view, column):
     )
     governed = apply_governance(f"SELECT c.{column} FROM meta.{view} AS c", gov)
     assert "COALESCE" in governed and "provisa.catalog.scope" in governed
-    # REQ-039: the scope is the row rule of the view's governed relation, read under its alias.
+    # REQ-039: the scope is the row rule of the view's governed relation, over the view
+    # under governance's name for it.
     (where,) = _relation_wheres(governed).values()
     for reference in where.find_all(exp.Column):
-        assert reference.table == "c", reference.sql()
+        assert reference.table == SOURCE_NAME, reference.sql()
 
 
 def test_a_scope_is_qualified_on_a_join_of_two_views():
     """Unqualified, ``oid`` would be ambiguous on the join every client writes."""
+    from provisa.compiler.governed_relation import SOURCE_NAME
     from provisa.compiler.stage2 import build_governance_context
     from tests.sql_text import apply_governance
 
@@ -684,8 +687,8 @@ def test_a_scope_is_qualified_on_a_join_of_two_views():
     )
     wheres = _relation_wheres(governed)
     assert "c" in wheres
-    for alias, where in wheres.items():
-        assert {reference.table for reference in where.find_all(exp.Column)} == {alias}
+    for where in wheres.values():
+        assert {reference.table for reference in where.find_all(exp.Column)} == {SOURCE_NAME}
 
 
 def _schema_input_with_views():

@@ -340,3 +340,13 @@ def test_read_views_at_reads_a_non_default_orgs_bitemporal_view_at_its_time() ->
     sql = f'SELECT e.desk FROM "{_ORG_DERIVED}"."views"."v1" AS e'
     out = read_views_at(sql, state, Travel(default=None, by_alias={"e": _AT}))
     assert "mv_v1" in out
+    # REQ-039: governed, the view stands in its relation under governance's name; its time is
+    # still the one said of the name the statement reads it by.
+    governed = (
+        f'SELECT e.desk FROM (SELECT _provisa_source.desk FROM "{_ORG_DERIVED}"."views"."v1" '
+        "AS _provisa_source) AS e"
+    )
+    travel = Travel(default=None, by_alias={"e": _AT})
+    read = read_views_at(governed, state, travel)
+    assert "mv_v1" in read and "2026-01-01" in read
+    assert "AS _provisa_source) AS e" in read
