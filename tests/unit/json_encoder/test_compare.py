@@ -281,17 +281,17 @@ ERRORS = {
     "json-deep-250": (pa.array(["[" * 250 + "1" + "]" * 250]), {"json": True}, "ok"),
     "json-deep-251": (pa.array(["[" * 251 + "1" + "]" * 251]), {"json": True}, "raise"),
     "json-deep-2000": (pa.array(["[" * 2000 + "]" * 2000]), {"json": True}, "raise"),
-    "date-out-of-range": (pa.array([2932897], pa.date32()), {}, "raise"),
-    "timestamp-out-of-range": (pa.array([253402300800_000_000], pa.timestamp("us")), {}, "raise"),
+    "date-past-9999": (pa.array([2932897], pa.date32()), {}, "ok"),
+    "timestamp-past-9999": (pa.array([253402300800_000_000], pa.timestamp("us")), {}, "ok"),
     "timestamp-offset-past-9999": (
         pa.array([253402300799_000_000], pa.timestamp("us", tz="+05:30")),
         {},
-        "raise",
+        "ok",
     ),
     "timestamp-zone-past-9999": (
         pa.array([253402300799_000_000], pa.timestamp("us", tz="Asia/Tokyo")),
         {},
-        "raise",
+        "ok",
     ),
     "duration-overflow": (pa.array([10**15], pa.duration("s")), {}, "raise"),
     "duration-floor-days": (pa.array([-(999_999_999 * 86_400 + 1)], pa.duration("s")), {}, "raise"),
@@ -305,7 +305,7 @@ ERRORS = {
         {},
         "raise",
     ),
-    "date64-out-of-range": (pa.array([253402300800_000], pa.date64()), {}, "raise"),
+    "date64-past-9999": (pa.array([253402300800_000], pa.date64()), {}, "ok"),
 }
 
 
@@ -334,7 +334,7 @@ def test_refusal_in_repeated_row():
     assert gql_of_one_root(t, [C("id"), C("v", "rel", "many-to-one", json=True)]) == "raise"
     t = pa.table({"id": [1, 1], "v": ["1", "[" * 300 + "]" * 300]})
     assert gql_of_one_root(t, [C("id"), C("v", "rel", "many-to-one", json=True)]) == "ok"
-    t = pa.table({"id": [1, 1], "d": pa.array([0, 2932897], pa.date32())})
+    t = pa.table({"id": [1, 1], "d": pa.array([0, 10**15], pa.duration("s"))})
     assert gql_of_one_root(t, [C("id"), C("d", "rel", "many-to-one")]) == "raise"
 
 

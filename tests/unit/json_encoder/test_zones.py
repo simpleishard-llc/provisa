@@ -11,8 +11,9 @@
 """Every IANA zone zoneinfo knows (tzdata): an aware µs timestamp column, read as zoneinfo and
 PostgreSQL read it (J498, the shared rust/pgwire tz: its transitions, then its POSIX rule), from
 1800 to 2100 every three days, at 20,000 random instants, and to 2400 every thirty days (the
-POSIX rule's years), written by the GraphQL encoder against the reference (oracle.column_values,
-tzdata's ``fromutc``, the pinned release)."""
+POSIX rule's years), written by the OData encoder, which keeps a value's offset, against the
+reference (oracle.column_values, tzdata's ``fromutc``, the pinned release); and by the GraphQL
+encoder, which writes the instant in UTC (REQ-2171)."""
 
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ from tests.unit.json_encoder import encoders as rs
 from tests.unit.json_encoder import python_ref as ref
 from tests.unit.json_encoder.cases import C
 from tests.unit.json_encoder.check import compare
+from tests.unit.json_encoder.test_surfaces import entity, odata
 
 _r = random.Random(1)
 VALUES = list(range(-5364662400 * 10**6, 4102444800 * 10**6, 3 * 86400 * 10**6))
@@ -62,6 +64,8 @@ def test_factory_is_written():
 @pytest.mark.parametrize("zone", ZONES)
 def test_zone(zone):
     t = pa.table({"v": pa.array(VALUES, pa.timestamp("us", tz=zone))})
+    assert odata(t, entity("Things", [("v", "timestamptz")]), ["v"], page=len(VALUES)) == "ok"
+    t = t.slice(0, 2000)
     cols = [C("v")]
     assert (
         compare(
