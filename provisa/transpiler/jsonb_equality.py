@@ -22,8 +22,8 @@ becomes ``"sx"`` and each number ``1.50`` becomes ``"n1.50"``, so a number reach
 its own digits. The document is then read one level at a time, each level's values once: a level's
 lambda holds no other level's, as DuckDB binds a lambda's body twice at each depth.
 
-Trino's JSON type (``_on_trino``) has already dropped the repeated keys and read the numbers, so each
-part is read by its path and compared with the same constant read by Trino."""
+Trino's JSON type (``_on_trino``) has already dropped the repeated keys and keeps a number's digits,
+so each part is read by its path."""
 
 # Requirements: REQ-2398, REQ-2236
 
@@ -207,19 +207,27 @@ def _test(engine: _ByLevel, dialect: str, place: int, part: Any) -> exp.Expr:
         return fill(engine.text, dialect=dialect, i=place, s=_text("true" if part else "false"))
     if isinstance(part, str):
         return fill(engine.text, dialect=dialect, i=place, s=_text(f"s{part}"))
-    sign, digits, exponent = part.as_tuple()
-    written = "".join(map(str, digits)).lstrip("0")
-    kept = written.rstrip("0")
-    if not kept:
+    sign, digits, power = _digits(part)
+    if not digits:
         return fill(engine.zero, dialect=dialect, i=place, s=_text(_ZERO))
     return fill(
         engine.number,
         dialect=dialect,
         i=place,
-        sign=_text("-" if sign else ""),
-        digits=_text(kept),
-        e=exp.Literal.number(exponent + len(written) - len(kept)),
+        sign=_text(sign),
+        digits=_text(digits),
+        e=exp.Literal.number(power),
     )
+
+
+def _digits(number: Decimal) -> tuple[str, str, int]:
+    """A number's sign ("-" or nothing), its digits without leading and last zeros (none of zero),
+    and the power of ten of the last of them."""
+    sign, digits, exponent = number.as_tuple()
+    assert isinstance(exponent, int)  # _refuse_constant refuses NaN and Infinity
+    written = "".join(map(str, digits)).lstrip("0")
+    kept = written.rstrip("0")
+    return "-" if sign else "", kept, exponent + len(written) - len(kept)
 
 
 def _on_trino(value: exp.Expr, constant: Any, dialect: str, path: str = "$") -> exp.Expr:
@@ -241,20 +249,42 @@ def _on_trino(value: exp.Expr, constant: Any, dialect: str, path: str = "$") -> 
             for at, element in enumerate(constant)
         ]
         return exp.and_(*tests, copy=False)
-    texts = _trino_numbers(constant) if isinstance(constant, Decimal) else [json.dumps(constant)]
-    parsed = [exp.ParseJSON(this=_text(text)) for text in texts]
-    return exp.In(this=part.copy(), expressions=parsed)
+    if isinstance(constant, Decimal):
+        return _trino_number(part, constant, dialect)
+    return exp.EQ(this=part.copy(), expression=exp.ParseJSON(this=_text(json.dumps(constant))))
 
 
-def _trino_numbers(constant: Decimal) -> list[str]:
-    """The JSON texts of every number Trino reads as equal to ``constant``: its whole digits, which
-    Trino keeps, and its double, which is what Trino reads any other number as."""
-    if constant.is_zero():
-        return ["0", "0.0", "-0.0"]
-    if constant != constant.to_integral_value():
-        return [str(constant)]
-    whole = f"{constant:f}".partition(".")[0]
-    return [whole, f"{whole}.0"] if Decimal(float(constant)) == constant else [whole]
+#: A number's JSON text in Trino, named ``_x``: the test ``_ByLevel.number`` is.
+_TRINO_NUMBER = (
+    "element_at(transform(ARRAY[json_format(__v)], _x -> "
+    "regexp_extract(_x, __pattern, 1) = __sign "
+    "AND trim(BOTH '0' FROM regexp_extract(_x, __pattern, 2) || regexp_extract(_x, __pattern, 3)) "
+    "= __digits AND COALESCE(TRY_CAST(regexp_extract(_x, __pattern, 4) AS BIGINT), 0) "
+    "+ length(regexp_extract(_x, __pattern, 2)) - length(trim(TRAILING '0' FROM "
+    "regexp_extract(_x, __pattern, 2) || regexp_extract(_x, __pattern, 3))) = __e), 1)"
+)
+
+
+def _trino_number(part: exp.Expr, constant: Decimal, dialect: str) -> exp.Expr:
+    """``part`` a number equal to ``constant``: by its digits, which Trino keeps, or as the
+    constant reads there, where an older JSON type (Presto's) has rounded both to a double."""
+    read = exp.ParseJSON(this=_text(str(constant)))
+    sign, digits, power = _digits(constant)
+    if not digits:
+        zero = _text(_ZERO.replace("^n", "^"))
+        return fill("regexp_like(json_format(__v), __s)", dialect=dialect, v=part, s=zero)
+    by_digits = fill(
+        _TRINO_NUMBER,
+        dialect=dialect,
+        v=part,
+        pattern=_text(_MARKED.replace("^n", "^")),
+        sign=_text(sign),
+        digits=_text(digits),
+        e=exp.Literal.number(power),
+    )
+    return fill(
+        "(__v = __read OR __by_digits)", dialect=dialect, v=part, read=read, by_digits=by_digits
+    )
 
 
 def constant(node: exp.Expr) -> str | None:

@@ -74,7 +74,8 @@ def test_the_groups_are_postgresqls(docker_postgres):
 
 @pytest.mark.requires_trino
 def test_on_trino(trino_conn):
-    rows = [f"({i}, JSON_PARSE({_literal(text)}))" for i, _, text in numbered(GROUPS)]
+    groups = GROUPS + LONG_DECIMALS
+    rows = [f"({i}, JSON_PARSE({_literal(text)}))" for i, _, text in numbered(groups)]
     docs = f"WITH docs (i, doc) AS (VALUES {', '.join(rows)}, (-1, CAST(NULL AS JSON))) "
 
     def run(sql: str) -> list[tuple]:
@@ -82,7 +83,7 @@ def test_on_trino(trino_conn):
         cursor.execute(docs + transpile(sql, "trino", generated=True))
         return cursor.fetchall()
 
-    assert _wrong(GROUPS, run) == []
+    assert _wrong(groups, run) == []
 
 
 @pytest.mark.requires_clickhouse

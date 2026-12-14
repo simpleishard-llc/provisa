@@ -72,8 +72,7 @@ GROUPS: list[list[str]] = [
     ],
     ['{"k\\"q\'.$[0]":"a\\\\b\\nA 1.5 {,"}'],
 ]
-#: Decimals a double holds as one: equal on no engine that keeps a number's digits (Trino's JSON
-#: type reads each as a double).
+#: Decimals a double holds as one: equal on no engine, as each keeps a number's digits.
 LONG_DECIMALS = [["0.1234567890123456789012"], ["0.1234567890123456789013"]]
 
 
