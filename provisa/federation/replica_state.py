@@ -1242,11 +1242,13 @@ async def record_index_plan(
         if specs
         else None
     )
-    await conn.execute_core(
-        update(replica_state)
-        .where(_is(key), _t.completed_at == landed_at)
-        .values(index_state=state)
-    )
+    async with conn.transaction():
+        await conn.execute_core(
+            update(replica_state)
+            .where(_is(key), _t.completed_at == landed_at)
+            .values(index_state=state)
+        )
+        await config_stamp.advance(conn, config_stamp.INDEXES)
 
 
 async def record_view_index_plan(
@@ -1271,9 +1273,11 @@ async def record_view_index_plan(
         if specs
         else None
     )
-    await conn.execute_core(
-        update(mv_build_state).where(mv_build_state.c.mv_id == mv_id).values(index_state=state)
-    )
+    async with conn.transaction():
+        await conn.execute_core(
+            update(mv_build_state).where(mv_build_state.c.mv_id == mv_id).values(index_state=state)
+        )
+        await config_stamp.advance(conn, config_stamp.INDEXES)
 
 
 @dataclass(frozen=True)
@@ -1323,6 +1327,45 @@ async def due_indexes(conn: "Connection") -> list[DueIndexes]:
     return out
 
 
+def _built(state: dict[str, Any] | None) -> tuple[tuple[str, ...], ...]:
+    """The columns of each index ``state`` records as built."""
+    if state is None:
+        return ()
+    return tuple(tuple(s["columns"]) for s in state["wanted"] if s["name"] in state["built"])
+
+
+async def copies_indexes(
+    conn: "Connection", state: Any
+) -> dict[tuple[str, str], tuple[tuple[str, ...], ...]]:
+    """REQ-2404: the columns of each index built on each standing copy of ``state``'s engine, by
+    the copy's (schema, table) in its store: a replica's, and a materialized view's once it has
+    asked for any. A copy whose indexes are still to build has none."""
+    backend = state.federation_engine.engine.backend
+    found: dict[tuple[str, str], tuple[tuple[str, ...], ...]] = {}
+    replicas = await conn.execute_core(
+        select(_t.source_id, _t.schema_name, _t.table_name, _t.for_region, _t.index_state).where(
+            _t.completed_at.is_not(None), _t.retired_at.is_(None)
+        )
+    )
+    for row in replicas.fetchall():
+        key = _key_of(row.source_id, row.schema_name, row.table_name, row.for_region)
+        address = backend.replica_address(
+            state,
+            source_id=row.source_id,
+            schema_name=row.schema_name,
+            table_name=row.table_name,
+            for_region=calling_region(key),
+        )
+        found[(address.schema, address.table)] = _built(row.index_state)
+    views = await conn.execute_core(
+        select(mv_build_state.c.index_state).where(mv_build_state.c.index_state.is_not(None))
+    )
+    for row in views.fetchall():
+        schema, table = row.index_state["table"]
+        found[(schema, table)] = _built(row.index_state)
+    return found
+
+
 async def settle_index_state(
     conn: "Connection", key: ReplicaKey, landed_at: str, change: "Callable[[dict], None]"
 ) -> bool:
@@ -1338,6 +1381,7 @@ async def settle_index_state(
             return False
         change(state)
         await conn.execute_core(update(table).where(row).values(index_state=state))
+        await config_stamp.advance(conn, config_stamp.INDEXES)
     return True
 
 

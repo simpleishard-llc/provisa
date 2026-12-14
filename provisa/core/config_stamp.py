@@ -34,6 +34,9 @@ Kinds, and where their row lives:
   (REQ-826). It has no trigger. ``replica_state`` is state, written on every build and refresh;
   only two of its changes move a table between live and its replica, and the code that makes
   each advances the row itself (:func:`advance`, called by ``federation/replica_state.py``).
+* ``indexes`` — the tenant plane: which indexes the replicas and materialized views carry
+  (REQ-2015, REQ-2404), what the PostgreSQL engine's nested reads are stated by. No trigger, as
+  ``replica``: the code that changes a copy's index record advances it.
 * ``access`` — both planes: who may do what (REQ-2404). On the platform plane memberships,
   accounts, access tokens and the administrator slot; on the tenant plane role grants, and the
   tables of the model that say what a role or a person may do (:data:`ALSO_ACCESS`). A process
@@ -60,11 +63,12 @@ MODEL = "model"
 BUILD = "build"
 SETTINGS = "settings"
 REPLICA = "replica"
+INDEXES = "indexes"
 ACCESS = "access"
 
 # Tenant-plane kinds no trigger advances: the code that makes the change calls :func:`advance`
 # in the same transaction. Seeded beside the trigger-advanced kinds of TENANT_TABLES.
-TENANT_ADVANCED: tuple[str, ...] = (REPLICA,)
+TENANT_ADVANCED: tuple[str, ...] = (REPLICA, INDEXES)
 
 # Tenant-plane tables and the kind a write to each advances. ``model`` is every table the governed
 # model is built from (what ``_rebuild_schemas`` reads). Tables a reload itself writes, and runtime
