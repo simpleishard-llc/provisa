@@ -350,12 +350,19 @@ def _duckdb_digits(depth: int) -> str:
     return _duckdb_typed(f"typeof(__v) LIKE 'DECIMAL%{dims}'", f"CAST(__v AS VARCHAR{dims})")
 
 
+#: The numbers in quotes of the JSON of an array of decimals. Its value is the array, or the JSON of
+#: it with its digits in quotes already (``native_json``, a replica's).
+_POSTGRES_DECIMALS = (
+    "CAST(regexp_replace(CAST(to_jsonb(__v) AS TEXT), "
+    r"""'([[ ])(-?[0-9][0-9.eE+-]*)', '\1"\2"', 'g') AS JSON)"""
+)
+
 #: REQ-2171: an array of sized decimals (its kind its element's and a ``[]`` for each dimension),
 #: on the engines that read one as their own array (``ir_arrays.read_natively``): each element as a
 #: decimal of its own is written. Any other engine hands the array over as JSON written so already
 #: (``native_json``).
 for _depth in range(1, 7):  # six dimensions: the most PostgreSQL's own arrays have
-    FORMS["postgres"]["numeric" + "[]" * _depth] = "CAST(__v AS TEXT[])"
+    FORMS["postgres"]["numeric" + "[]" * _depth] = _POSTGRES_DECIMALS
     for _kind in ("numeric", DIGITS):
         FORMS["duckdb"][_kind + "[]" * _depth] = _duckdb_digits(_depth)
 

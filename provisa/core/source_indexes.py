@@ -97,11 +97,20 @@ KINDS = {
     "bool": "bool",
 }
 
+#: The types of PostgreSQL's whose values are equal by the same rule across them, losing nothing: a
+#: double equals every bigint it rounds, a char ignores the spaces a varchar ends with, and a
+#: timestamp is taken to a zone to equal a timestamptz.
+_ALIKE = {
+    **dict.fromkeys(("int2", "int4", "int8", "numeric"), "number"),
+    **dict.fromkeys(("text", "varchar"), "text"),
+}
+
 #: The columns of PostgreSQL's own types, a domain's and an extension's left out. A session that writes a date
 #: in another style than ISO is told of no column of one.
 _COLUMNS = """
 SELECT n.nspname::text AS schema_name, c.relname::text AS table_name,
-       a.attname::text AS column_name, t.typname::text AS type_name
+       a.attname::text AS column_name, t.typname::text AS type_name,
+       a.attcollation::bigint AS collation_id
 FROM pg_catalog.pg_attribute a
 JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -116,7 +125,8 @@ WHERE a.attnum > 0 AND NOT a.attisdropped
 """
 
 #: The keys that name one row of their table at every moment: not a deferred one, nor one of a
-#: table others inherit from, whose rows it does not cover.
+#: table others inherit from, whose rows it does not cover. A column its index compares by another
+#: collation than its own is as an expression.
 _UNIQUE = """
 SELECT n.nspname::text AS schema_name, c.relname::text AS table_name,
        i.indexrelid::bigint AS index_id, a.attname::text AS column_name
@@ -126,6 +136,7 @@ JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, place)
 LEFT JOIN pg_catalog.pg_attribute a
   ON a.attrelid = c.oid AND a.attnum = k.attnum AND k.attnum > 0
+  AND a.attcollation = i.indcollation[(k.place - 1)::int]
 WHERE i.indisunique AND i.indimmediate AND i.indisvalid AND i.indisready AND i.indpred IS NULL
   AND k.place <= i.indnkeyatts
   AND NOT (c.relkind = 'r' AND c.relhassubclass)
@@ -140,6 +151,8 @@ class TableValues:
 
     #: How the encoder reads each column (:data:`KINDS`) whose text it reads, by the column's name.
     kinds: Mapping[str, str]
+    #: What each column's values are equal by, by its name: two columns of one compare exactly.
+    compares: Mapping[str, str]
     #: The columns of each key that names one row.
     unique: tuple[tuple[str, ...], ...] = ()
 
@@ -223,10 +236,16 @@ async def read_values(conn: _Fetches) -> dict[tuple[str, str], TableValues]:
     """What states a nested read as rows, of every table of a PostgreSQL database that has a column
     the encoder reads."""
     kinds: dict[tuple[str, str], dict[str, str]] = {}
+    compares: dict[tuple[str, str], dict[str, str]] = {}
     for row in await conn.fetch(_COLUMNS):
-        if row["type_name"] in KINDS:
-            table = kinds.setdefault((row["schema_name"], row["table_name"]), {})
-            table[row["column_name"]] = KINDS[row["type_name"]]
+        table, column, typed = (
+            (row["schema_name"], row["table_name"]),
+            row["column_name"],
+            row["type_name"],
+        )
+        if typed in KINDS:
+            kinds.setdefault(table, {})[column] = KINDS[typed]
+        compares.setdefault(table, {})[column] = f"{_ALIKE.get(typed, typed)} {row['collation_id']}"
     keys: dict[tuple[str, str], dict[int, list[str | None]]] = {}
     for row in await conn.fetch(_UNIQUE):
         table_keys = keys.setdefault((row["schema_name"], row["table_name"]), {})
@@ -234,6 +253,7 @@ async def read_values(conn: _Fetches) -> dict[tuple[str, str], TableValues]:
     return {
         table: TableValues(
             named,
+            compares[table],
             tuple(
                 tuple(c for c in key if c is not None)
                 for key in keys.get(table, {}).values()
