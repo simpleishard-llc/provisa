@@ -906,3 +906,32 @@ async def test_the_bound_statement_is_the_one_written(orders, where):
     for value in (1, 2, 3, 4):
         sql = "SELECT o.id FROM sales.orders o WHERE " + where.replace("{}", str(value))
         assert (await governed(sql, explain=False)).endswith(await governed(sql)), value
+
+
+@pytest.mark.parametrize("ask", [_sql, _built])
+@pytest.mark.parametrize(
+    "where",
+    [
+        "o._name_ = '{0}'",
+        "o.region = '{0}' OR o._name_ = '{0}'",
+        "o._name_ = '{0}' OR o.region = '{0}'",
+        "o.region = '{0}' AND o._domain_ <> '{0}'",
+        "o._domain_ IN ('{0}', 'x') AND o.region = '{0}'",
+        "o.region = '{0}' AND '{0}' = 'orders'",
+    ],
+)
+async def test_a_value_compared_with_a_name_or_a_constant_is_its_own_statement_s(
+    orders, ask, where
+):
+    """One value written where a column decides and where it is bound (REQ-1877)."""
+
+    async def outcome(made):
+        try:
+            return _spelled_back(await made)
+        except Exception as refused:  # noqa: BLE001 -- compared: a refusal is the text's own too
+            return f"{type(refused).__name__}: {refused}"
+
+    for value in ("foo", "bar", "baz", "orders", "sales", "Orders", "sales_analytics", "qq"):
+        sql = f"SELECT o.id FROM sales.orders AS o WHERE {where.format(value)}"
+        own = await outcome(on_its_own_text(orders, ask, sql))
+        assert await outcome(ask(orders, sql)) == own, value
