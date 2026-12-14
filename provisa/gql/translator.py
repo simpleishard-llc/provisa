@@ -784,8 +784,8 @@ def _steps_where(
     first. A WHERE after an OPTIONAL MATCH is that match's condition and never removes a row,
     whatever it names: returned with the variables the OPTIONAL MATCH introduces, whose join it
     conditions (_fold_where_into_optional_joins). Every OPTIONAL MATCH is returned, with its WHERE
-    or None and the places of its patterns among the segment's: its pattern -- every comma-separated part of it -- matches whole or not at all
-    (_optional_step_matches_whole)."""
+    or None and the places of its patterns among the segment's: its pattern -- every
+    comma-separated part of it -- matches whole or not at all (_optional_step_matches_whole)."""
     required: list[CypherExpr] = []
     optional: list[tuple[set[str], WhereClause | None, range]] = []
     seen: set[str] = set()
