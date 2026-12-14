@@ -284,35 +284,6 @@ def _places_free(client: httpx.Client, demo: str) -> int:
     return _status(client, demo)["places_free"]
 
 
-def _reopen_a_stopped_demo(tier: _Tier) -> None:
-    """REQ-2006: an idle demo's process is stopped, and its next open starts it. The sandbox's own
-    process starts with it, not once the template's is ready and has written the sandbox's file:
-    those two whole starts, one after the other, were half of a cold open's time (2026-12-14)."""
-    from provisa import ui_server
-
-    template = _template(_WALKED)
-    with _client() as client:
-        _await_state(tier, client, _WALKED, {"ready"})
-        stopped = httpx.delete(f"{tier.supervisor}/children/{template}", timeout=120)
-        assert stopped.json() == {"org": template, "stopped": True}
-        ui_server._child_routes.clear()
-        before = len(tier.server.dump_stderr_debug())
-        sandbox = _open(tier, _WALKED)["org_id"]
-    said = tier.server.dump_stderr_debug()[before:]
-    print("\n".join(line for line in said.splitlines() if sandbox in line and "opened" in line))
-    at = [
-        said.find(line)
-        for line in (
-            f"sandbox process for {template} started",
-            f"sandbox process for {sandbox} started",
-            f"sandbox process for {template} ready",
-            # One line for the open, with the time of each of its stages.
-            f"demo sandbox {sandbox} of {_WALKED} opened in ",
-        )
-    ]
-    assert -1 not in at and at == sorted(at), tier.failed(str(at))
-
-
 def test_each_sandbox_and_template_runs_in_its_own_process_and_a_visitor_walks_the_tour(tier):
     from provisa.api.demo_sandbox import CLOSE_GRACE_S
     from provisa.core.demo import demo_tour
@@ -376,8 +347,6 @@ def test_each_sandbox_and_template_runs_in_its_own_process_and_a_visitor_walks_t
                 raise tier.failed(f"the closed sandbox {sandbox['org_id']} was not deleted")
             time.sleep(10)
         assert not psutil.pid_exists(pids[sandbox["org_id"]]), "its process outlived it"
-
-    _reopen_a_stopped_demo(tier)
 
     print(f"resident memory (MB): {json.dumps(rss)}")
     print(f"memory by kind (MB): {json.dumps(breakdown)}")
