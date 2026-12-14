@@ -30,7 +30,7 @@ import pytest
 
 from provisa.api import app as app_module
 from provisa.api.app import AppState
-from provisa.api.app_loaders import _setup_approval_hook
+from provisa.api.app_loaders import _setup_approval_hook, hooked_tables
 from provisa.auth.approval_hook import GrpcApprovalHook, WebhookApprovalHook
 
 
@@ -87,6 +87,19 @@ def test_hook_is_built_from_the_loaded_config(st) -> None:
     assert isinstance(st.approval_hook, GrpcApprovalHook)
     assert st.approval_hook_config.url == "127.0.0.1:50999"
     assert st.source_approval_hooks == {"pg1": True}
+    assert st.table_approval_hooks == {"7": True}
+
+
+def test_a_table_is_flagged_by_its_id_whatever_its_names_are(st) -> None:
+    row = {
+        "id": 7,
+        "domain_id": "sales",
+        "table_name": "orders",
+        "original_table_name": "ORDERS_V2",
+    }
+    row |= {"source_id": "pg2", "approval_hook": True, "source_approval_hook": False}
+    st.config = _config(_GRPC)
+    _setup_approval_hook(st, hooked_tables([row]), _SOURCES)
     assert st.table_approval_hooks == {"7": True}
 
 

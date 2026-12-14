@@ -11,11 +11,21 @@
 """The source types the federation engine reaches that have no package of their own: its
 connectors' types, and the derived source's relations it computes (REQ-2251)."""
 
-# Requirements: REQ-2251, REQ-2069
+# Requirements: REQ-2251, REQ-1954, REQ-2069
 from __future__ import annotations
 
+from typing import Any
+
+from provisa.core.registration_tags import PROSE_TAG, SuppliedTags, on_columns
 from provisa.core.source_type_descriptor import SourceDescriptor
+from provisa.federation import servicenow
 from provisa.federation.jira import supplied_tags as jira_supplied_tags
+
+
+def _servicenow_tags(table: Any, manifest: Any) -> SuppliedTags:  # no code: manifest is None
+    """A ServiceNow table's prose columns are natural language (REQ-1954, REQ-2282)."""
+    return on_columns(table, PROSE_TAG, servicenow.prose_columns(table))
+
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
     SourceDescriptor(
@@ -83,6 +93,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         row_fetch_by_keys="provisa.federation.pgwire_replica:make_pgwire_keyed_loader",
         pgwire_server_written=True,
         pgwire_server_returns_rows=True,
+        supplied_tags=_servicenow_tags,
     ),
     SourceDescriptor(
         "jira",

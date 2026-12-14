@@ -365,6 +365,8 @@
       "rights_not_held": "भूमिका {{role}} में {{rights}} हैं, जो आपके पास नहीं हैं"
     },
     "schema": {
+      "registration_tag": "कॉलम {{column}}: पंजीकरण किसी कॉलम पर केवल natural_language और nl_timestamp लगाता है। तालिका पंजीकृत करें, फिर उस पर '{{tag}}' लगाएँ।",
+      "tags_at_registration": "कॉलम {{column}}: टैग तालिका के पंजीकरण के समय लगाए जाते हैं। पंजीकृत तालिका पर टैग को सीधे लगाएँ या हटाएँ।",
       "allowed_domains_updated": "स्रोत '{{source}}' के लिए अनुमत डोमेन अपडेट किए गए",
       "analyze_completed": "स्रोत '{{source}}' पर {{count}} टेबल के लिए ANALYZE पूरा हुआ",
       "analyze_errors": "ANALYZE त्रुटियों के साथ पूरा हुआ। OK={{ok}} errors={{errors}}",

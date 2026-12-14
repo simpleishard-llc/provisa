@@ -365,6 +365,8 @@
       "rights_not_held": "Il ruolo {{role}} include {{rights}}, che non detieni"
     },
     "schema": {
+      "registration_tag": "Colonna {{column}}: una registrazione mette solo natural_language e nl_timestamp su una colonna. Registri la tabella, poi vi metta '{{tag}}'.",
+      "tags_at_registration": "Colonna {{column}}: i tag si mettono quando si registra una tabella. Su una tabella registrata, metta o tolga invece il singolo tag.",
       "allowed_domains_updated": "Domini consentiti aggiornati per l'origine '{{source}}'",
       "analyze_completed": "ANALYZE completata per {{count}} tabella/e sull'origine '{{source}}'",
       "analyze_errors": "ANALYZE completata con errori. OK={{ok}} errori={{errors}}",

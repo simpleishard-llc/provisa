@@ -365,6 +365,8 @@
       "rights_not_held": "El rol {{role}} incluye {{rights}}, que usted no tiene"
     },
     "schema": {
+      "registration_tag": "Columna {{column}}: un registro solo pone natural_language y nl_timestamp en una columna. Registre la tabla y después póngale '{{tag}}'.",
+      "tags_at_registration": "Columna {{column}}: las etiquetas se ponen al registrar una tabla. En una tabla registrada, ponga o quite la etiqueta directamente.",
       "allowed_domains_updated": "Dominios permitidos actualizados para el origen '{{source}}'",
       "analyze_completed": "ANALYZE completado para {{count}} tabla(s) en el origen '{{source}}'",
       "analyze_errors": "ANALYZE completado con errores. OK={{ok}} errores={{errors}}",

@@ -408,6 +408,7 @@ class TestRegisterTableNow:  # REQ-1799
             success = True
             message = "registered"
             code = "schema.table_registered"
+            registered = None
 
         class _FakeMutation:
             async def register_table(self, info, input):
