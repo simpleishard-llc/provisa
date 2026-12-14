@@ -418,16 +418,16 @@ Fields run one after another, as they do now.
 
 `tests/unit/test_http_graphql_adapter.py` sends each request to both paths and compares status, headers other than `Date`, body and audit records, with callers anonymous and signed in. It answers kept reads while a thread holds the GIL for four seconds, and measures the processor's time.
 
-What a kept read of the trips_1 shape (one row of nine columns, its LIMIT a variable) costs `[measured]`, server process only, mean of 4,000 requests on one connection to a PostgreSQL on the same machine (the Linux development server, 2026-12-12):
+What a kept read of the trips_1 shape (one row of nine columns, its LIMIT a variable) costs `[measured]`, server process only, mean of 4,000 requests on one connection to a PostgreSQL on the same machine (the Linux development server, 2026-12-14):
 
 | Callers | `audit.query_log` | CPU | Elapsed |
 |---|---|---|---|
-| Anonymous | on | 0.23 ms | 0.16 ms |
-| Anonymous | off | 0.14 ms | 0.14 ms |
-| Signed in | on | 0.29 ms | 0.25 ms |
-| Signed in | off | 0.18 ms | 0.23 ms |
+| Anonymous | on | 0.25 ms | 0.20 ms |
+| Anonymous | off | 0.15 ms | 0.14 ms |
+| Signed in | on | 0.26 ms | 0.16 ms |
+| Signed in | off | 0.17 ms | 0.18 ms |
 
-A signed-in caller's request reads the access stamps first, a second statement on the control plane's connection.
+A signed-in caller's request compares the access stamps in memory. With the stamps read by each request, the same machine took 0.33 ms of CPU and 0.31 ms elapsed with the log on, 0.20 ms and 0.26 ms with it off.
 
 What a parent by id with its first N children in order costs `[measured]`, server process only, mean of 500 requests on one connection, `audit.query_log` on, PostgreSQL on the same machine (the Linux development server, 2026-12-13). `tests/unit/test_http_graphql_large_reads.py` prints it:
 

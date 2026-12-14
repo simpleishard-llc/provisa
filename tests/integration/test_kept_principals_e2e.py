@@ -53,6 +53,8 @@ _AUTH = {
     "provider": "basic",
     "jwt_secret": "kept-principals-signing-key-not-a-secret",
     "assignments_source": "provisa",
+    # A wire sign-in wants one named; nobody here holds it, so nobody acts as it.
+    "default_role": "analyst",
     "superuser": {"username": "operator", "password": "kept-principals-operator"},
 }
 _people = itertools.count()

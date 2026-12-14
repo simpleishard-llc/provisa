@@ -54,6 +54,8 @@ _AUTH = {
     "provider": "basic",
     "jwt_secret": "within-the-bound-signing-key-not-a-secret",
     "assignments_source": "provisa",
+    # A wire sign-in wants one named. Whoever loses the role is not given it back for that.
+    "default_role": "analyst",
     "superuser": {"username": "operator", "password": "within-the-bound-operator"},
 }
 _serial = itertools.count()
