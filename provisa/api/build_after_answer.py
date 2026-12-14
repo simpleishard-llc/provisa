@@ -22,6 +22,10 @@ build's :class:`Pass`, run after the answer:
 * a phase that raises ends the pass: it is recorded on the pass with the phase and logged with
   its traceback. The write it followed was already answered and stands. Nothing is put in its
   place: the next build's pass runs every phase again;
+* a pass is held until it ends, and no longer. Its steps hold the runtime it is for and what its
+  build read: held past its end, a runtime no longer served was never freed, and a process that
+  opened and deleted demo sandboxes grew by each one's whole model until the machine's memory ran
+  out (REQ-2006, REQ-2149; Docker Image run 49225080847);
 * at lifespan startup (``run_lifecycle_work``'s rule: off a connection loop) the build runs its
   pass itself, up to the warm-up, so boot stays ordered and a failure there fails the boot build.
 
@@ -79,7 +83,7 @@ class Pass:
 
 
 _guard = threading.Lock()
-_latest: dict[str, Pass] = {}  # the pass of the newest build published, per runtime
+_latest: dict[str, Pass] = {}  # the newest build's pass, per runtime, until it ends
 _draining: dict[str, concurrent.futures.Future[None]] = {}  # the worker running a runtime's passes
 
 
@@ -100,6 +104,7 @@ def superseded(held: Pass) -> bool:
 
 
 def _end(held: Pass, outcome: str) -> None:
+    """``held`` has ended so, and is let go. Called with ``_guard`` held."""
     record = held.record
     now = time.perf_counter()
     began = held._began if held._began is not None else now
@@ -108,6 +113,8 @@ def _end(held: Pass, outcome: str) -> None:
     if outcome == rebuild_trace.SUPERSEDED:
         record.stopped_before = rebuild_trace.AFTER_PHASES[held._done]
     record.outcome = outcome
+    if _latest.get(held.key) is held:
+        del _latest[held.key]
     rebuild_trace.pass_ended(record, slow_s=SLOW_PASS_S)
 
 
@@ -135,17 +142,20 @@ async def run(held: Pass, *, before: str | None = None) -> None:
                 # place runs its own pass.
                 held.record.phases.append((name, time.perf_counter() - began))
                 left_to_the_next_runtime(gone, f"the after-answer pass ({name})")
-                _end(held, rebuild_trace.SUPERSEDED)
+                with _guard:
+                    _end(held, rebuild_trace.SUPERSEDED)
                 return
             except BaseException as failure:
                 held.record.phases.append((name, time.perf_counter() - began))
                 held.record.failed_in = name
                 held.record.error = repr(failure)
-                _end(held, rebuild_trace.FAILED)
+                with _guard:
+                    _end(held, rebuild_trace.FAILED)
                 raise
             held.record.phases.append((name, time.perf_counter() - began))
             held._done += 1
-        _end(held, rebuild_trace.RAN)
+        with _guard:
+            _end(held, rebuild_trace.RAN)
     finally:
         with _guard:
             held._running = False
