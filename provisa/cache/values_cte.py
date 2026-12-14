@@ -106,15 +106,10 @@ def unsized_numeric_columns(columns: Iterable[Mapping[str, Any]], engine_dialect
 
 def _unsized(column: Mapping[str, Any]) -> bool:
     """Whether the registered ``column`` is one numeric value that declares no size."""
-    from provisa.core.ir_arrays import array_of
-    from provisa.core.ir_types import unsized_numeric
+    from provisa.core.ir_types import unsized_numeric_column
 
-    data_type = column["data_type"]
-    return (
-        column.get("subtype") != "money"
-        and not column.get("array_depth")
-        and array_of(data_type) is None
-        and unsized_numeric(data_type)
+    return unsized_numeric_column(
+        column["data_type"], column.get("subtype"), column.get("array_depth") or 0
     )
 
 

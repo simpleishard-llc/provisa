@@ -189,6 +189,7 @@
     "numericPrecision": "Точность",
     "numericScale": "Масштаб",
     "numericSizeNone": "Размер не задан: читается как приближённое число",
+    "numericSizeKey": "Ключевому столбцу нужен размер: укажите точность и масштаб",
     "numericSizeExact": "Точно: читается с этими разрядами",
     "numericSizeInvalid": "Точность — от 1 до {{max}}; масштаб — от 0 до точности",
     "sqlAliasHeader": "SQL-псевдоним",
