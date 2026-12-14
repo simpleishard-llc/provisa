@@ -247,7 +247,10 @@ def test_importing_the_package_installs_it():
 _FIRST = {
     "the package": "import provisa, sqlglot",
     "sqlglot": "import sqlglot, provisa",
-    "sqlglot, in part": "import sqlglot.errors, provisa, sqlglot",
+    "a module of sqlglot's": "import sqlglot.errors, provisa, sqlglot",
+    "the package, then a module of sqlglot's": (
+        "import provisa\nfrom sqlglot.expressions import core\nimport sqlglot"
+    ),
     "twice": "import provisa; provisa.statement_text.install(); import sqlglot",
     "loaded again": (
         "import provisa, sqlglot\n"
@@ -283,8 +286,12 @@ def test_a_sqlglot_that_reads_comments_another_way_fails_to_load():
 
     from provisa.core import statement_text
 
-    class _Reads(exp.Expression):
-        def add_comments(self, comments=None, prepend=False):
+    class _Reads:
+        def __init__(self):
+            self.meta, self.comments = {}, []
+
+        def add_comments(self, comments):
+            self.comments.extend(comments)
             self.meta["probe"] = True
 
     with pytest.raises(RuntimeError, match="no longer fits"):

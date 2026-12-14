@@ -23,7 +23,7 @@ it: the ``sqlglot.parse_one`` calls, the parser and dialect classes, the builder
 string (``exp.condition``, ``Select.where``) and the comments moved between nodes after the parse.
 Importing :mod:`provisa` installs it, so every Provisa process has it before its first parse. The
 package root is also imported in a Python that holds no sqlglot (REQ-1494), and by commands that
-parse nothing: sqlglot is not imported here, its module is changed when something else loads it."""
+parse nothing: sqlglot is not imported here, its keyword is changed when something else loads it."""
 
 from __future__ import annotations
 
@@ -34,9 +34,12 @@ from collections.abc import Sequence
 from importlib.machinery import ModuleSpec
 from types import ModuleType
 
-#: The sqlglot module that puts a comment on a node.
+#: The package whose load is followed: each of its modules loads it first, whole.
+_PACKAGE = "sqlglot"
+#: Its module that puts a comment on a node. Its own load is not the one followed: on sqlglot's
+#: compiled build another module loads it without asking ``sys.meta_path``.
 _COMMENTS_MODULE = "sqlglot.expressions.core"
-#: The name of its metadata keyword in it.
+#: The name of the metadata keyword in that module.
 _KEYWORD = "SQLGLOT_META"
 
 
@@ -56,13 +59,13 @@ def _seal(core: ModuleType) -> None:
 
 
 class _SealOnLoad:
-    """The ``sys.meta_path`` entry that seals sqlglot's comments module as it is loaded. It finds
-    nothing itself: the module is the one the other finders name."""
+    """The ``sys.meta_path`` entry that has sqlglot sealed as it is loaded. It finds nothing
+    itself: the package is the one the other finders name."""
 
     def find_spec(
         self, fullname: str, path: Sequence[str] | None, target: ModuleType | None = None
     ) -> ModuleSpec | None:
-        if fullname != _COMMENTS_MODULE:
+        if fullname != _PACKAGE:
             return None
         for finder in sys.meta_path:
             if finder is self:
@@ -75,25 +78,27 @@ class _SealOnLoad:
 
 
 def _sealing(spec: ModuleSpec) -> None:
-    """Have ``spec``'s loader seal the module once it has run it."""
+    """Have ``spec``'s loader seal sqlglot once it has run the package. No other import of it
+    returns before that, in this thread or another."""
     loader = spec.loader
     if loader is None:
-        raise ImportError(f"{_COMMENTS_MODULE} has no loader", name=_COMMENTS_MODULE)
+        raise ImportError(f"{_PACKAGE} has no loader", name=_PACKAGE)
     run = loader.exec_module
 
     def exec_module(module: ModuleType) -> None:
         run(module)
-        if module.__name__ == _COMMENTS_MODULE:  # a loader may serve other modules too
-            _seal(module)
+        if module.__name__ == _PACKAGE:  # a loader may serve other modules too
+            _seal(sys.modules[_COMMENTS_MODULE])
 
     setattr(loader, "exec_module", exec_module)
 
 
 def install() -> None:
-    """Seal sqlglot's comments module: now when it is loaded, otherwise as it loads. Idempotent."""
+    """Seal sqlglot: now when it is loaded, otherwise as it loads. Idempotent."""
     if any(isinstance(finder, _SealOnLoad) for finder in sys.meta_path):
         return
     sys.meta_path.insert(0, _SealOnLoad())
-    if _COMMENTS_MODULE in sys.modules:
+    if sys.modules.get(_PACKAGE) is not None:
         # import_module, not the entry itself: it waits for another thread still loading it.
-        _seal(importlib.import_module(_COMMENTS_MODULE))
+        importlib.import_module(_PACKAGE)
+        _seal(sys.modules[_COMMENTS_MODULE])
