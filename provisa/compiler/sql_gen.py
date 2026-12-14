@@ -274,6 +274,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     ctx.array_columns,
                     ctx.postgraphile_tables,
                     ctx.where_values,
+                    ctx.virtual_columns,
                 )
                 join_clauses.append(lateral)
                 if sel.selection_set:
