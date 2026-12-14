@@ -31,7 +31,9 @@ _SQL_GAP = rf"(?:\s|--[^\n]*(?:\n|$)|{_BLOCK_COMMENT})"
 _LEADING = rf"(?:\s|--[^\n]*(?:\n|$)|//[^\n]*(?:\n|$)|{_BLOCK_COMMENT})*"
 _QUOTED = r'"(?:[^"]|"")*"'
 
+# REQ-913: client-statement a pattern the client's own text is told SQL from Cypher by, unchanged
 _WITH = re.compile(rf"{_LEADING}WITH\b", re.IGNORECASE)
+# REQ-913: client-statement a pattern the client's own text is told SQL from Cypher by, unchanged
 _COMMON_TABLE_EXPRESSION = re.compile(
     rf"{_SQL_GAP}*(?:RECURSIVE\b{_SQL_GAP}*)?"
     rf"(?:[^\W\d][\w$]*|{_QUOTED}){_SQL_GAP}*"
