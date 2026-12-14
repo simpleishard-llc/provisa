@@ -241,9 +241,9 @@ def test_a_nan_a_decimal_column_cannot_hold_is_refused_not_stored_as_null(tmp_pa
 
 def test_a_decimal_finer_than_the_first_thousands_keeps_its_digits(tmp_path):
     """DuckDB reads a column of Decimals at the scale it finds in a sample of them."""
-    rows = [{"v": Decimal("1")}] * 5000 + [{"v": _FINE}] + [{"v": Decimal("2")}] * 5000
+    rows = [{"v": Decimal("1")}] * 5003 + [{"v": _FINE}] + [{"v": Decimal("2")}] * 5000
     stored = _stored(tmp_path, [("v", "numeric(20,5)")], rows)
-    assert stored[5000] == (_FINE,)
+    assert stored[5003] == (_FINE,)
 
 
 # -- a materialized view's own table ---------------------------------------------------------------
@@ -426,11 +426,12 @@ def _model(dialect: str = "duckdb", **fields) -> SimpleNamespace:
 
 
 def _hit(sql: str, view: MVDefinition, state: SimpleNamespace):
-    from provisa.mv.exactness import held_on
-    from provisa.mv.view_reinject import reinject
+    """What the optimize stage answers ``sql`` from, with ``view`` the one fresh view."""
+    from provisa.pgwire._pipeline import _view_answering
 
+    state.mv_registry = SimpleNamespace(get_fresh=lambda: [view])
     tree = sqlglot.parse_one(sql, read="postgres")
-    return reinject(tree, [view], _ctx(), held=held_on(state, _ctx()))
+    return _view_answering(tree, _ctx(), state, is_mutation=False)
 
 
 @pytest.mark.parametrize(

@@ -227,6 +227,11 @@ def _covered(
     return None
 
 
+def _stored_name(prefix: str, column: str) -> str:
+    """The view's name for ``column`` of a covered table (:func:`_covered`)."""
+    return f"{prefix}__{column}" if prefix else column
+
+
 def _read_exactly(
     select: exp.Select, root: exp.Table, joins: list[_Join], prefixes: dict[str, str],
     covered: list[int], held: Callable[[Relation], ColumnsHeld | None],
@@ -249,7 +254,7 @@ def _read_exactly(
         if column.name.lower() in columns.inexact:
             return None
         if column.name.lower() in columns.floats:
-            floats.add(f"{prefix}__{column.name}" if prefix else column.name)
+            floats.add(_stored_name(prefix, column.name))
     return frozenset(floats)
 
 
@@ -280,8 +285,7 @@ def _rewrite_join(
             if (p := tables.get(id(relation_named(c)))) is not None]  # fmt: skip
     alias = root.alias_or_name
     for column, prefix in read:
-        name = f"{prefix}__{column.name}" if prefix else column.name
-        on_view = exp.column(name, table=alias, quoted=True)
+        on_view = exp.column(_stored_name(prefix, column.name), table=alias, quoted=True)
         column.replace(on_view)
         if relation_named(on_view) is not root:
             # A nested query reads a relation of its own by the name the view is read by: the
