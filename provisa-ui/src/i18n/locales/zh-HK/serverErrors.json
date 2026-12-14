@@ -141,6 +141,7 @@
       "unknown_command": "未知命令「{{name}}」",
       "write_not_admitted": "角色 '{{role}}' 不能執行此寫入：寫入需要寫入權限、對所寫每一欄的寫入權限，以及該角色的行過濾器允許的行。",
       "write_not_supported": "'{{table}}' 不接受 {{operation}}：其資料來源無法執行",
+      "source_being_rebuilt": "來源 '{{source}}' 已變更，正在據此重建模型：請稍後再試",
       "source_unbound": "來源 '{{source}}' 在環境 '{{env}}' 中沒有連線：請綁定它，或從父環境重新複製",
       "system_catalog_unavailable": "引擎的目錄 '{{catalog}}' 正在註冊。請稍後重試。",
       "domain_not_accessible": "角色「{{role_id}}」無法存取網域「{{domain}}」",

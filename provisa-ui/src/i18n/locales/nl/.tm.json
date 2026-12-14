@@ -7923,6 +7923,7 @@
   "nl/serverErrors.json::serverErrors.data.signal_table_not_found": "Source '{{source}}' has no registered table '{{table}}'.",
   "nl/serverErrors.json::serverErrors.data.source_starting": "The source {{source}} is still starting. Try again in a moment.",
   "nl/serverErrors.json::serverErrors.data.source_unavailable": "The source {{source}} could not answer. Try again shortly.",
+  "nl/serverErrors.json::serverErrors.data.source_being_rebuilt": "Source '{{source}}' has changed and the model is being rebuilt with it: try again in a moment",
   "nl/serverErrors.json::serverErrors.data.source_unbound": "Source '{{source}}' has no connection in environment '{{env}}': bind it, or re-copy it from the parent",
   "nl/serverErrors.json::serverErrors.data.sql_generation_failed": "Could not generate valid SQL after 3 attempts: {{error}}",
   "nl/serverErrors.json::serverErrors.data.sql_parameters_do_not_fit": "The parameter values do not fit the statement: {{reason}}",
