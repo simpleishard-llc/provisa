@@ -20,11 +20,13 @@ where snowflake-connector-python is not installed (REQ-988).
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from typing import Any
 
 from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 from provisa.executor.drivers.arrow_result import source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
+from provisa.executor.drivers.row_load import BatchLimits, RowLoad
 from provisa.executor.result import QueryResult
 
 
@@ -48,9 +50,12 @@ class SnowflakeDriver(DirectDriver):  # REQ-988
     #: REQ-913: the connector's default paramstyle, pyformat: ``%(pN)s`` by name, formatted by
     #: the client, so a literal ``%`` is doubled.
     bind_style = PYFORMAT
+    #: REQ-586: a statement is at most 1 MB of text.
+    load_limits = BatchLimits(characters=400_000)
 
     def __init__(self) -> None:
         self._conn: Any = None
+        self._open: Callable[[], Any] | None = None
         self._extra: dict[str, str] = {}
 
     def configure(self, extra: dict[str, str]) -> None:
@@ -86,6 +91,7 @@ class SnowflakeDriver(DirectDriver):  # REQ-988
                 arrow_number_to_decimal=True,
             )
 
+        self._open = _open
         self._conn = await asyncio.to_thread(_open)
 
     async def execute(self, statement: BoundStatement) -> QueryResult:
@@ -104,6 +110,30 @@ class SnowflakeDriver(DirectDriver):  # REQ-988
                 cur.close()
 
         return await asyncio.to_thread(_run)
+
+    async def load(self, load: RowLoad) -> None:  # REQ-586
+        """The rows in INSERTs of many, in one transaction on a connection of the load's own: the
+        driver's one connection is shared, and other requests' statements on it would join the
+        transaction."""
+        opener = self._open
+        if opener is None:
+            raise RuntimeError("SnowflakeDriver is not connected")
+
+        def _run() -> None:
+            conn = opener()
+            try:
+                conn.autocommit(False)
+                with conn.cursor() as cur:
+                    for statement in load.statements(self.load_limits):
+                        cur.execute(*statement.args(self.bind_style))
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+
+        await asyncio.to_thread(_run)
 
     @property
     def supports_streaming(self) -> bool:  # REQ-1190

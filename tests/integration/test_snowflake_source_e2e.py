@@ -134,3 +134,29 @@ async def test_snowflake_named_source_reads_through_source_pool(seeded):
 
 if __name__ == "__main__":
     pytest.main([__file__, "-q"])
+
+
+@pytest.mark.asyncio
+async def test_a_bulk_load_is_whole_or_not_at_all(seeded):  # REQ-586
+    from tests.integration.bulk_load_checks import load_and_fail
+
+    pool = SourcePool()
+    await pool.add(
+        source_id=_SID,
+        source_type="snowflake",
+        host=os.environ["SNOWFLAKE_ACCOUNT"],
+        port=443,
+        database=_DB,
+        user=os.environ["SNOWFLAKE_USER"],
+        password=os.environ["SNOWFLAKE_PASSWORD"],
+        extra={
+            "account": os.environ["SNOWFLAKE_ACCOUNT"],
+            "warehouse": os.environ.get("SNOWFLAKE_WAREHOUSE", "COMPUTE_WH"),
+        },
+    )
+    try:
+        await load_and_fail(
+            pool, _SID, _SCHEMA, _TABLE, ("ID", "NAME"), ["not a number", "x"], count=1500
+        )
+    finally:
+        await pool.close_all()

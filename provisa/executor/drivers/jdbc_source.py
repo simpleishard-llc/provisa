@@ -26,6 +26,7 @@ from typing import Any
 
 from provisa.core import request_deadline
 from provisa.executor.drivers.base import DirectResultStream
+from provisa.executor.drivers.row_load import RowLoad, RowsMayRemain
 from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
 from provisa.executor.result import QueryResult
 from provisa.jdbc_source.settings import JdbcSourceSettings, parse
@@ -121,6 +122,36 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
             loop = asyncio.get_running_loop()
             return await loop.run_in_executor(None, self._jdbc_run, statement)
         return await super().execute(statement)
+
+    def _load(self, load: RowLoad) -> None:  # REQ-586
+        if self._jdbc is None:
+            super()._load(load)
+            return
+        # A JDBC batch, one statement and many rows to a call, in one transaction where the
+        # database has them (its driver's own metadata says so).
+        text = load.one_row().text
+        with self._jdbc_lock:
+            conn = self._jdbc._jcx
+            transacts = bool(conn.getMetaData().supportsTransactions())
+            if transacts:
+                conn.setAutoCommit(False)
+            try:
+                cursor = self._jdbc.cursor()
+                try:
+                    for batch in load.batches(self.load_limits):
+                        cursor.executemany(text, [list(row) for row in batch])
+                finally:
+                    cursor.close()
+                if transacts:
+                    conn.commit()
+            except Exception as failure:
+                if not transacts:
+                    raise RowsMayRemain(load, failure) from failure
+                conn.rollback()
+                raise
+            finally:
+                if transacts:
+                    conn.setAutoCommit(True)
 
     async def open_stream(self, statement: BoundStatement) -> DirectResultStream:
         if self._jdbc is not None:

@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 276404e0-ac59-4427-a35d-fcb4c1f82bb6
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -159,14 +160,168 @@ def test_a_copy_writes_every_row(source, monkeypatch):
     assert len(source.rows()) == len(rows)
 
 
+def test_postgresql_is_written_by_its_own_copy(pg, monkeypatch):
+    written = _copied(monkeypatch)
+    _load(pg, _GOOD, monkeypatch)
+    assert written == [len(_GOOD)]
+
+
+@pytest.fixture
+def _cut(pg):
+    """Tables a COPY would write otherwise than an INSERT does, or not at all."""
+    pg.sql("CREATE VIEW bulk_view AS SELECT id, region FROM bulk_load")
+    pg.sql("CREATE TABLE bulk_copied (id int, region text)")
+    pg.sql("DROP TABLE IF EXISTS bulk_ruled, bulk_secured, bulk_numbered CASCADE")
+    pg.sql("CREATE TABLE bulk_ruled (id int, region text)")
+    pg.sql(
+        "CREATE RULE elsewhere AS ON INSERT TO bulk_ruled "
+        "DO ALSO INSERT INTO bulk_copied VALUES (NEW.id, NEW.region)"
+    )
+    pg.sql("CREATE TABLE bulk_secured (id int, region text)")
+    pg.sql("ALTER TABLE bulk_secured ENABLE ROW LEVEL SECURITY")
+    pg.sql("CREATE TABLE bulk_numbered (id int GENERATED ALWAYS AS IDENTITY, region text)")
+    yield pg
+    pg.sql("DROP TABLE bulk_copied, bulk_ruled, bulk_secured, bulk_numbered CASCADE")
+
+
+def _copied(monkeypatch) -> list[int]:
+    """The rows each COPY the driver runs is given, as it runs them."""
+    from provisa.executor.drivers import postgresql
+
+    real, written = postgresql._Held.copy_in, []
+
+    def _copy_in(held, copy, rows):
+        written.append(len(rows))
+        real(held, copy, rows)
+
+    monkeypatch.setattr(postgresql._Held, "copy_in", _copy_in)
+    return written
+
+
+@pytest.mark.parametrize(
+    ("table", "holds"),
+    [("bulk_view", "bulk_load"), ("bulk_ruled", "bulk_copied"), ("bulk_secured", "bulk_secured")],
+)
+def test_a_table_a_copy_does_not_write_as_an_insert_does_takes_inserts(
+    _cut, table, holds, monkeypatch
+):
+    written = _copied(monkeypatch)
+    with pytest.raises(Exception, match="not a number"):
+        _load(_cut, _BAD, monkeypatch, table=table)
+    assert _cut.sql(f"SELECT count(*) FROM {holds}") == [(0,)]
+    _load(_cut, _GOOD, monkeypatch, table=table)
+    assert _cut.sql(f"SELECT count(*) FROM {holds}") == [(len(_GOOD),)]
+    assert written == []
+
+
+def test_a_column_postgresql_numbers_itself_is_refused_a_value_and_left_to_it(_cut, monkeypatch):
+    with pytest.raises(Exception, match="cannot insert a non-DEFAULT value"):
+        _load(_cut, [["7", "a"]], monkeypatch, table="bulk_numbered")
+    _load(_cut, [["a"], ["b"]], monkeypatch, columns=["region"], table="bulk_numbered")
+    assert _cut.sql("SELECT id, region FROM bulk_numbered ORDER BY id") == [(1, "a"), (2, "b")]
+
+
+def test_a_connection_whose_load_failed_writes_the_next_one(pg):
+    async def _run() -> None:
+        pools = SourcePool()
+        await pools.add_driver("src", await pg.driver(), "postgres")  # one connection
+        try:
+            with pytest.raises(Exception, match="not a number"):
+                await pools.load("src", "public", "bulk_load", _COLUMNS, _BAD)
+            await pools.load("src", "public", "bulk_load", _COLUMNS, _GOOD)
+        finally:
+            await pools.close_all()
+
+    asyncio.run(_run())
+    assert len(pg.rows()) == len(_GOOD)
+
+
+# -- a source that cannot roll back (REQ-586) ------------------------------------------------------
+
+
+class _Refused(Exception):
+    sqlstate = "23505"
+
+
+def _through_its_server(rows: list[list], refused_from: int) -> tuple[list[int], BaseException]:
+    """A load through a source's own pgwire server that refuses its statement ``refused_from``:
+    the count of values of each statement it took, and the load's error."""
+    from provisa.executor.drivers.pgwire_server import PgwireServerDriver
+
+    taken: list[int] = []
+
+    class _Server(PgwireServerDriver):
+        async def execute(self, statement):
+            if len(taken) == refused_from:
+                raise _Refused("duplicate key")
+            taken.append(len(statement.values))
+
+    async def _run() -> None:
+        pools = SourcePool()
+        await pools.add_driver("sf", _Server(), "postgres")
+        await pools.load("sf", "sf_sales", "Account", _COLUMNS, rows)
+
+    with pytest.raises(Exception) as failed:
+        asyncio.run(_run())
+    return taken, failed.value
+
+
+def test_a_load_a_source_cannot_roll_back_says_rows_may_remain():
+    from provisa.executor.drivers.row_load import RowsMayRemain
+    from provisa.pgwire.server import _sqlstate_of
+
+    taken, failed = _through_its_server(_GOOD, refused_from=2)
+    assert taken == [400, 400]  # 200 rows to a statement, the server's own batch
+    assert isinstance(failed, RowsMayRemain)
+    assert "duplicate key" in str(failed)
+    assert "rows written before the failure may remain" in str(failed)
+    assert _sqlstate_of(failed) == "23505"  # the source's own
+
+
+def test_the_client_is_told_that_rows_may_remain():
+    from provisa.pgwire.server import ProvisaHandler
+
+    _, failed = _through_its_server(_GOOD, refused_from=1)
+    sent: list[tuple] = []
+    handler = ProvisaHandler.__new__(ProvisaHandler)
+    handler._deadline = None
+    handler._send_pg_error = lambda *said: sent.append(said)  # type: ignore[method-assign]
+    handler.send_error(failed, None)
+    ((_severity, sqlstate, said, *_),) = sent
+    assert sqlstate == "23505"
+    assert said.startswith("duplicate key")
+    assert "may remain" in said
+
+
+# -- what one statement holds ----------------------------------------------------------------------
+
+
+def test_a_batch_is_cut_at_each_limit_and_a_row_is_never_split():
+    from provisa.executor.drivers.row_load import BatchLimits, RowLoad
+
+    def _cut_at(loaded: list[list], /, **limits: int) -> list[int]:
+        load = RowLoad("s", "t", _COLUMNS, loaded, lower=None, style=None)  # type: ignore[arg-type]
+        return [len(batch) for batch in load.batches(BatchLimits(**limits))]
+
+    rows = [["1", "ab"]] * 5
+    assert _cut_at(rows) == [5]
+    assert _cut_at(rows, rows=2) == [2, 2, 1]
+    assert _cut_at(rows, values=6) == [3, 2]
+    assert _cut_at(rows, values=1) == [1] * 5
+    assert _cut_at(rows, characters=22) == [2, 2, 1]  # 11 to a row: 3 characters and 4 a value
+    assert _cut_at([["1", "x" * 100], *rows[:1]], characters=22) == [1, 1]
+    assert _cut_at([]) == []
+
+
 # -- the events of one ingest request (REQ-335) ----------------------------------------------------
 
 _INGESTED = [{"column_name": "id"}, {"column_name": "region"}]
 
 
 class _Ingest:
-    def __init__(self, client: TestClient, source: Any) -> None:
+    def __init__(self, client: TestClient, source: Any, engine: Any) -> None:
         self.client = client
+        self.engine = engine
         self.rows = source.rows
 
     def post(self, body: Any) -> Any:
@@ -197,7 +352,7 @@ def ingest(request, tmp_path, monkeypatch):
     monkeypatch.setattr(state, "ingest_engines", {"src": engine}, raising=False)
     app = FastAPI()
     app.include_router(router)
-    yield _Ingest(TestClient(app, raise_server_exceptions=False), source)
+    yield _Ingest(TestClient(app, raise_server_exceptions=False), source, engine)
     engine.dispose()
 
 
@@ -227,3 +382,15 @@ def test_a_post_saves_every_event(ingest):
     answer = ingest.post(_events(2500))
     assert (answer.status_code, answer.json()) == (202, {"status": "accepted", "inserted": "2500"})
     assert ingest.rows() == [(n, f"r{n}") for n in range(2500)]
+
+
+def test_a_subscription_gives_every_event_of_a_post_longer_than_its_page(ingest):
+    """The events of one post carry one time: the page a poll reads ends with it, not inside it."""
+    from datetime import datetime, timezone
+
+    from provisa.ingest.provider import IngestPollingProvider
+
+    assert ingest.post(_events(250)).status_code == 202
+    since = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    page = asyncio.run(IngestPollingProvider(ingest.engine)._poll("bulk_load", since))
+    assert [row["id"] for row in page] == list(range(250))

@@ -24,6 +24,7 @@ from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.source_type_descriptor import dialects
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.registry import create_driver
+from provisa.executor.drivers.row_load import RowLoad
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import BindStyle, BoundStatement
 
@@ -32,7 +33,7 @@ if TYPE_CHECKING:
 
     from provisa.transpiler.transpile import Lowered
 
-# Requirements: REQ-027, REQ-031, REQ-052, REQ-053
+# Requirements: REQ-027, REQ-031, REQ-052, REQ-053, REQ-586
 
 
 class SourcePool:  # REQ-052, REQ-053
@@ -174,6 +175,31 @@ class SourcePool:  # REQ-052, REQ-053
         driver = self._drivers[source_id]
         try:
             return await driver.execute(statement)
+        except (FileLocked, UnprotectedWrite) as refused:
+            raise refused.of(source_id) from None  # REQ-1997: the refusal names the source
+
+    async def load(
+        self,
+        source_id: str,
+        schema: str,
+        table: str,
+        columns: Sequence[str],
+        rows: Sequence[Sequence[object]],  # object-ok: the rows' values
+    ) -> None:  # REQ-586
+        """Write ``rows`` into a table of the source in bulk (:meth:`DirectDriver.load`): all of
+        them, or none where the source can roll back."""
+        from provisa.federation.file_locks import FileLocked, UnprotectedWrite
+
+        load = RowLoad(
+            schema,
+            table,
+            columns,
+            rows,
+            lower=lambda insert: self.lowered(source_id, insert),
+            style=self.bind_style(source_id),
+        )
+        try:
+            await self._drivers[source_id].load(load)
         except (FileLocked, UnprotectedWrite) as refused:
             raise refused.of(source_id) from None  # REQ-1997: the refusal names the source
 

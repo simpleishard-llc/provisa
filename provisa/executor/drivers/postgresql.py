@@ -32,7 +32,7 @@ when all connections are out, and every blocking statement is cancelled through 
 the request's deadline fires.
 """
 
-# Requirements: REQ-052, REQ-053, REQ-068, REQ-550, REQ-1882, REQ-2404
+# Requirements: REQ-052, REQ-053, REQ-068, REQ-550, REQ-586, REQ-1882, REQ-2404
 
 from __future__ import annotations
 
@@ -78,6 +78,7 @@ from provisa.core.ir_types import (
 from provisa.core.pg_money import cash_in
 from provisa.core.session_time_zone import current_zone, told_as
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
+from provisa.executor.drivers.row_load import RowLoad
 from provisa.executor.result import QueryResult
 
 if TYPE_CHECKING:
@@ -466,6 +467,14 @@ class _Held:
         query = PostgresQuery(Transformer.from_context(self.conn))
         query.convert(sql if isinstance(sql, pg_sql.Composed) else _q(sql), args)
         return query.query, query.params, query.types, query.formats
+
+    def copy_in(self, copy: pg_sql.Composed, rows: Sequence[Sequence[object]]) -> None:
+        """``rows`` sent through ``copy``, a COPY ... FROM STDIN, cancelled at the request's
+        deadline. psycopg writes each value as COPY's text form has it."""
+        with self.conn.cursor() as cur, request_deadline.cancel_on_deadline(self.conn.cancel):
+            with cur.copy(copy) as sent:
+                for row in rows:
+                    sent.write_row(row)
 
     def tell_zone(self, sql: str) -> None:
         """Set the session zone (REQ-2171) ``sql`` is to run in, when there is one, for the open
@@ -1012,6 +1021,24 @@ SELECT name, position FROM (
 """
 
 
+#: REQ-586: the first version whose catalog says all that :data:`_TAKES_COPY` asks.
+_COPY_ANSWERED_FROM = 100_000
+
+#: REQ-586: whether a COPY into a table does what an INSERT of the same rows does. It does not into a
+#: view or a foreign table, past a rule (COPY applies none), into a table with row-level security
+#: (COPY is refused there) or into a GENERATED ALWAYS identity column (COPY writes the value an
+#: INSERT is refused for). The table is named as an INSERT names it.
+_TAKES_COPY = """
+SELECT c.relkind IN ('r', 'p') AND NOT c.relhasrules AND NOT c.relrowsecurity
+   AND NOT EXISTS (
+       SELECT 1 FROM pg_attribute a
+       WHERE a.attrelid = c.oid AND a.attidentity = 'a' AND a.attname::text IN ({columns})
+   )
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = {schema} AND c.relname = {table}
+"""
+
+
 class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     # Bounded wait for a pooled connection when all are checked out (request deadline permitting).
     _ACQUIRE_TIMEOUT = 10.0
@@ -1308,6 +1335,39 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
             for sql, params in before:
                 held.run(sql, params)
             return self._result(held, held.run(last_sql, last_params))
+
+    # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
+    async def load(self, load: RowLoad) -> None:  # REQ-586
+        """The rows by one COPY where it does what an INSERT does (:data:`_TAKES_COPY`), else in
+        INSERTs of many, in one transaction: all land or, on any failure, none does."""
+        with self._borrow() as held:
+            if self._takes_copy(held, load):
+                copy = pg_sql.SQL("COPY {}.{} ({}) FROM STDIN").format(
+                    pg_sql.Identifier(load.schema),
+                    pg_sql.Identifier(load.table),
+                    pg_sql.SQL(", ").join(pg_sql.Identifier(name) for name in load.columns),
+                )
+                with held.transaction():
+                    held.tell_zone(copy.as_string(held.conn))
+                    held.copy_in(copy, load.rows)
+                return
+            with held.transaction():
+                for at, statement in enumerate(load.statements(self.load_limits)):
+                    sql, args = _exec_args(statement)
+                    if at == 0:
+                        held.tell_zone(sql)
+                    held.run(sql, args)
+
+    def _takes_copy(self, held: _Held, load: RowLoad) -> bool:
+        if held.conn.info.server_version < _COPY_ANSWERED_FROM:
+            return False
+        asked = pg_sql.SQL(_TAKES_COPY).format(
+            columns=pg_sql.SQL(", ").join(pg_sql.Literal(name) for name in load.columns),
+            schema=pg_sql.Literal(load.schema),
+            table=pg_sql.Literal(load.table),
+        )
+        # No row: no such table, which the INSERT's own error says.
+        return held.rows(held.run(asked)) == [(True,)]
 
     def _column_types(self, held: _Held, oids: list[int], shapes: Shapes) -> list[str]:
         """``_type_names``, a nested list's rows being its JSON."""

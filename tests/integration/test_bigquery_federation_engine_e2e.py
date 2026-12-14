@@ -563,6 +563,33 @@ async def test_the_bigquery_source_driver_sends_a_null_typed_by_the_statement(ru
 
 
 @pytest.mark.asyncio
+async def test_a_bulk_load_of_the_bigquery_source_is_whole_or_not_at_all(runtime):  # REQ-586
+    from provisa.executor.pool import SourcePool
+
+    await runtime.land_table(
+        schema=_DS,
+        table="bulk",
+        columns=[("id", "text"), ("region", "text")],
+        rows=[{"id": "1", "region": "west"}],
+    )
+    pool = SourcePool()
+    await pool.add("bq", "bigquery", "", 0, _PROJ, "", "")
+    rows = [[str(n), f"r{n}"] for n in range(1500)]
+    try:
+        # A date where the column is text: BigQuery refuses the statement that holds it.
+        refused = [[date(2026, 1, 1), "x"]] * 1000
+        with pytest.raises(Exception) as failed:
+            await pool.load("bq", _DS, "bulk", ["id", "region"], [*rows[:1000], *refused])
+        assert "may remain" not in str(failed.value)
+        counted = pool.bound("bq", f'SELECT COUNT(*) AS n FROM "{_DS}"."bulk"', ())
+        assert [tuple(r) for r in (await pool.execute("bq", counted)).rows] == [(1,)]
+        await pool.load("bq", _DS, "bulk", ["id", "region"], rows)
+        assert [tuple(r) for r in (await pool.execute("bq", counted)).rows] == [(1501,)]
+    finally:
+        await pool.close_all()
+
+
+@pytest.mark.asyncio
 async def test_bigquery_gcs_external_link_is_zero_copy(runtime):
     import io
 

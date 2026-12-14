@@ -268,6 +268,7 @@
     "ingest": {
       "engine_unavailable": "Nessun motore disponibile per l'origine di ingestione '{{source_id}}'",
       "invalid_json": "Il corpo della richiesta deve essere JSON valido",
+      "item_not_object": "L'elemento {{position}} della richiesta non è un oggetto JSON; nessun evento è stato salvato",
       "source_not_found": "Origine di ingestione '{{source_id}}' non trovata",
       "table_not_found": "Tabella di ingestione '{{table}}' non trovata per l'origine '{{source_id}}'"
     },

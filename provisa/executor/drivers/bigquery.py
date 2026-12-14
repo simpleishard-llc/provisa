@@ -26,6 +26,7 @@ from typing import Any
 from provisa.transpiler.bind_style import BIGQUERY, BoundStatement
 from provisa.executor.drivers.arrow_result import arrow_table_rows, source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
+from provisa.executor.drivers.row_load import RowLoad
 from provisa.executor.result import QueryResult
 
 
@@ -115,16 +116,23 @@ def _statement_types(client: Any, sql: str, names: list[str]) -> dict[str, Any]:
     return {p.name: p for p in job.undeclared_query_parameters}
 
 
-def query_job(client: Any, sql: str, params: dict[str, Any] | None) -> Any:
+def query_job(
+    client: Any, sql: str, params: dict[str, Any] | None, *, session: str | None = None
+) -> Any:
     """The query job of ``sql`` on ``client``, the source's or the engine's (REQ-913), ``params``
     (``BIGQUERY``'s ``{"pN": value}``) sent beside it as named query parameters, each typed by its
     value as the client's DB-API types it. A value that does not say its type is sent with the
     statement's own for it (:func:`_statement_types`); one of a kind the client has no type for is
-    refused, the parameter named, as BigQuery refuses a statement."""
-    if params is None:
-        return client.query(sql)
+    refused, the parameter named, as BigQuery refuses a statement. ``session`` is the BigQuery
+    session to run it in, when it is one of a transaction's statements."""
     from google.api_core.exceptions import BadRequest
     from google.cloud import bigquery
+
+    within = [] if session is None else [bigquery.ConnectionProperty("session_id", session)]
+    if params is None:
+        if not within:
+            return client.query(sql)
+        return client.query(sql, job_config=bigquery.QueryJobConfig(connection_properties=within))
     from google.cloud.bigquery.dbapi import ProgrammingError
 
     untyped = {name: value for name, value in params.items() if _untyped(value)}
@@ -140,7 +148,10 @@ def query_job(client: Any, sql: str, params: dict[str, Any] | None) -> Any:
         types = _statement_types(client, sql, list(untyped))
         sent |= {n: _typed_parameter(n, v, types.get(n)) for n, v in untyped.items()}
     ordered = [sent[name] for name in params if name in sent]
-    return client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=ordered))
+    config = bigquery.QueryJobConfig(query_parameters=ordered)
+    if within:
+        config.connection_properties = within
+    return client.query(sql, job_config=config)
 
 
 def _named_values(statement: BoundStatement) -> dict[str, Any] | None:
@@ -214,6 +225,29 @@ class BigQueryDriver(DirectDriver):
             return source_arrow_result(job.to_arrow())
 
         return await asyncio.to_thread(_run)
+
+    async def load(self, load: RowLoad) -> None:  # REQ-586
+        """The rows in INSERTs of many, in one transaction, which BigQuery keeps in a session of
+        the load's own. Ending the session rolls back what was not committed."""
+
+        def _run() -> None:
+            from google.cloud import bigquery
+
+            begun = self._client.query(
+                "BEGIN TRANSACTION", job_config=bigquery.QueryJobConfig(create_session=True)
+            )
+            begun.result()
+            session = begun.session_info.session_id
+            try:
+                for statement in load.statements(self.load_limits):
+                    query_job(
+                        self._client, statement.text, _named_values(statement), session=session
+                    ).result()
+                query_job(self._client, "COMMIT TRANSACTION", None, session=session).result()
+            finally:
+                query_job(self._client, "CALL BQ.ABORT_SESSION()", None, session=session).result()
+
+        await asyncio.to_thread(_run)
 
     @property
     def supports_streaming(self) -> bool:  # REQ-1190

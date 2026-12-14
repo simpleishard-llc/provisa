@@ -47,6 +47,7 @@ from pyathena.model import AthenaQueryExecution
 from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 from provisa.executor.drivers.arrow_result import source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
+from provisa.executor.drivers.row_load import BatchLimits
 from provisa.executor.result import QueryResult
 
 #: The hints a source may set, beside its region.
@@ -176,6 +177,8 @@ class AthenaDriver(DirectDriver):
     #: REQ-913: PyAthena's ``%(pN)s`` by name; it formats the statement, so a literal ``%`` is
     #: doubled.
     bind_style = PYFORMAT
+    #: REQ-586: a statement is at most 262,144 bytes, its values written into it by PyAthena.
+    load_limits = BatchLimits(values=20_000, characters=60_000)
 
     def __init__(self) -> None:
         self._conn: Any = None

@@ -93,3 +93,19 @@ async def test_detect_runs_through_the_driver_and_offers_no_attach(hints):
     assert checks["attach"].reason == "a jdbc URL never attaches"
     for capability in ("predicate", "join", "aggregate", "key_range"):
         assert checks[capability].passed, checks[capability].reason
+
+
+async def test_a_bulk_load_through_the_driver_is_whole_or_not_at_all(hints):  # REQ-586
+    from tests.integration.bulk_load_checks import load_and_fail
+
+    pool = SourcePool()
+    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints)
+    try:
+        await pool.execute(
+            "shop",
+            pool.bound("shop", "CREATE UNIQUE INDEX one_order ON orders (id)", ()),
+        )
+        # An id the load holds twice: SQLite takes any value in an INTEGER column.
+        await load_and_fail(pool, "shop", "main", "orders", ("id", "region"), ["100", "x"])
+    finally:
+        await pool.close_all()

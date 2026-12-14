@@ -24,6 +24,7 @@ from typing import Any
 
 from provisa.core import request_deadline
 from provisa.executor.drivers.pooled import SingleStatementConnectionDriver
+from provisa.executor.drivers.row_load import RowLoad
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import INLINE, BoundStatement
 
@@ -92,6 +93,24 @@ class ExasolDriver(SingleStatementConnectionDriver):
             cols = list(stmt.column_names())
             rows = stmt.fetchall()
         return QueryResult(rows=[tuple(r) for r in rows], column_names=cols)
+
+    # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
+    async def load(self, load: RowLoad) -> None:  # REQ-586
+        """The rows in INSERTs of many, in one transaction."""
+        if self._pool is None:
+            raise RuntimeError("ExasolDriver is not connected")
+        with self._pool.connection(is_broken=self._is_broken) as conn:
+            conn.set_autocommit(False)
+            try:
+                for statement in load.statements(self.load_limits):
+                    self._run(conn, statement)
+                conn.commit()
+            except BaseException as exc:
+                if not self._is_broken(exc) and not request_deadline.interrupted(exc):
+                    conn.rollback()
+                    conn.set_autocommit(True)
+                raise
+            conn.set_autocommit(True)
 
     # -- REQ-1190: pyexasol is not DB-API; its statement is read through a cursor-shaped adapter --
 

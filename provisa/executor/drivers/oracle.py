@@ -29,6 +29,7 @@ from provisa.core.sync_pool import BlockingPool
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.cursor_stream import FETCH_CHUNK_ROWS, PooledCursorStream
 from provisa.executor.drivers.oracle_arrow import arrow_statement, arrow_table, oracle_rows
+from provisa.executor.drivers.row_load import RowLoad
 from provisa.executor.drivers.zoned import oracle_connection
 from provisa.executor.result import ArrowResult, QueryResult
 from provisa.transpiler.bind_style import NUMERIC, BindStyle, BoundStatement
@@ -184,6 +185,23 @@ class OracleDriver(DirectDriver):  # REQ-052, REQ-229, REQ-550
                     conn.rollback()
                 raise
         return result
+
+    # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
+    async def load(self, load: RowLoad) -> None:  # REQ-586
+        """The rows through python-oracledb's array bind -- one statement and a batch of rows to a
+        call, as Oracle takes many rows (its VALUES holds one before 23ai) -- in one
+        transaction."""
+        text = load.one_row().text
+        with self._require_pool().connection(is_broken=_is_broken) as conn:
+            try:
+                with request_deadline.cancel_on_deadline(conn.cancel), conn.cursor() as cur:
+                    for batch in load.batches(self.load_limits):
+                        cur.executemany(text, [list(row) for row in batch])
+                conn.commit()
+            except BaseException as exc:
+                if not _is_broken(exc) and not request_deadline.interrupted(exc):
+                    conn.rollback()
+                raise
 
     @property
     def supports_streaming(self) -> bool:  # REQ-1190

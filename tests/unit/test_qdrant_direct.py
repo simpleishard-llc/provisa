@@ -255,6 +255,17 @@ async def test_an_insert_writes_new_points_and_refuses_an_id_held(qdrant):
             )
 
 
+async def test_an_insert_that_gives_an_id_twice_is_refused(qdrant):
+    """REQ-586: a bulk load writes many rows to a statement, and Qdrant would keep one point of
+    the two, the other lost in silence."""
+    driver, client = qdrant
+    with pytest.raises(WriteRefused, match=r"gives point\(s\) \[7\] more than once"):
+        await driver.execute(
+            _unbound('INSERT INTO "default"."docs" ("id", "title") VALUES (7, \'x\'), (7, \'y\')')
+        )
+    assert client.retrieve("docs", ids=[7]) == []
+
+
 async def test_a_text_written_to_a_vector_is_embedded_by_the_columns_model(qdrant):
     driver, client = qdrant
     model = type("M", (), {"id": "stub", "dimensions": 2})()
