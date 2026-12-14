@@ -272,7 +272,16 @@ def test_an_array_of_exact_decimals_is_its_digits_wherever_it_is_read(types, pla
                 '"public"."vals" AS',
                 f'(SELECT {columns}, {_TOLLS[held]} AS "tolls" FROM "public"."vals") AS',
             )
-        return je.result_batches(_Result(types.streamed(types.stated(sql, rows=rows))))
+        batches = types.streamed(types.stated(sql, rows=rows))
+        cells = [
+            b.pg_result.get_value(r, c) or b""
+            for b in batches
+            for r in range(b.pg_result.ntuples)
+            for c in range(b.pg_result.nfields)
+        ]
+        # Spaced as at the top level; a row doubles the quotes of its values.
+        assert any(b'["1.10",null,"-2.00"]' in c.replace(b'""', b'"') for c in cells), cells
+        return je.result_batches(_Result(batches))
 
     read = nested_values("tolls", run, place, exact_decimals=True)
     assert read[1] == ["1.10", None, "-2.00"] and read[2] is None
