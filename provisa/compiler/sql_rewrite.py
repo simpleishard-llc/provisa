@@ -697,10 +697,11 @@ def refuse_ungoverned_reads(tree: exp.Expr, ctx: CompilationContext) -> None:  #
     by a later rewrite, and no row filter, mask or hidden column was applied to it. Not refused:
     the table a write writes (its admission governs it) and one governance ruled rule-free
     (:data:`RULE_FREE`). An unqualified name is refused alike, whatever it names: each table the
-    model knows is named in full by now, so one that is no CTE's in scope and no temporary table's
-    is a name that lost what it read there, and a source would read its own table of it. A statement is judged once, as governance left it and
-    before optimization answers its relations from elsewhere: the mark is taken off. What a later
-    stage brings in is judged there (:func:`refuse_brought_in`)."""
+    model knows is named in full by now, so one that is no CTE's in scope and no temporary
+    table's lost what it read there, and a source would read its own table of that name. A
+    statement is judged once, as governance left it and before optimization answers its relations
+    from elsewhere: the mark is taken off. What a later stage brings in is judged there
+    (:func:`refuse_brought_in`)."""
     if tree.meta.pop(GOVERNED_STATEMENT, None):
         refuse_brought_in(tree, ctx)
 

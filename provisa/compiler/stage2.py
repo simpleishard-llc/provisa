@@ -73,7 +73,7 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     table_map: dict[str, int] = field(default_factory=dict)
     # table_id → the schema and the name a statement names it in full by (its domain's, and its
     # semantic name): what governance writes for a table it names itself where a CTE of the
-    # statement could take its bare name (named_in_full, REQ-039).
+    # statement could take its bare name (_name_in_full, REQ-039).
     full_names: dict[int, tuple[str, str]] = field(default_factory=dict)
     # table_id → [(col_name, data_type)]
     all_columns: dict[int, list[tuple[str, str]]] = field(default_factory=dict)
