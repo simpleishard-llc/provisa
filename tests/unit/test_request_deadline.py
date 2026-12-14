@@ -295,6 +295,56 @@ def test_an_expired_request_stays_expired_across_a_clock_restart():
     assert dl.ended_early
 
 
+def _overrun(deadline: request_deadline.Deadline) -> None:
+    """Wait, inside a stopped clock, until the watchdog has acted on the expiry the wait overran."""
+    ends = time.monotonic() + 5
+    while not deadline._cancelled:
+        assert time.monotonic() < ends, "the watchdog never acted"
+        time.sleep(0.005)
+
+
+@pytest.mark.parametrize("ended_by", ["the client disconnected", "the clock"])
+def test_a_request_that_carries_on_after_an_overrun_wait_has_its_statement_cancelled(
+    monkeypatch, ended_by
+) -> None:
+    """A wait overran its own limit and what was left of the request, and succeeded before the
+    watchdog's raise: the request carries on, and its next statement is cancelled as any other."""
+    monkeypatch.setattr(request_deadline, "_EXPIRY_GRACE_S", 5.0)
+    cancels: list[int] = []
+    cancelled = threading.Event()
+
+    def cancel() -> None:
+        cancels.append(1)
+        cancelled.set()
+
+    with request_deadline.within(0.3) as deadline:
+        with request_deadline.clock_stopped(0.05):
+            _overrun(deadline)
+        assert not deadline.fired
+        with pytest.raises(TimeoutError), request_deadline.cancel_on_deadline(cancel):
+            if ended_by != "the clock":
+                assert deadline.expire(ended_by)
+            assert cancelled.wait(2)
+    assert cancels == [1]
+
+
+def test_a_statement_cancelled_in_an_overrun_wait_is_not_cancelled_again(monkeypatch) -> None:
+    """The statement the wait ran inside was cancelled when the wait overran. An end after the
+    clock restarts cancels the one begun since, and not that one again."""
+    monkeypatch.setattr(request_deadline, "_CANCEL_GRACE_S", 5.0)
+    cancels: list[str] = []
+    with request_deadline.within(0.3) as deadline:
+        with (
+            pytest.raises(TimeoutError),
+            request_deadline.cancel_on_deadline(lambda: cancels.append("around")),
+        ):
+            with request_deadline.clock_stopped(0.05):
+                _overrun(deadline)
+            with request_deadline.cancel_on_deadline(lambda: cancels.append("after")):
+                assert deadline.expire("the client disconnected")
+    assert cancels == ["around", "after"]
+
+
 def test_timing_out_follows_a_stopped_clock():
     async def run():
         with request_deadline.within(0.2) as dl:

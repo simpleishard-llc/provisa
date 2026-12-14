@@ -322,6 +322,18 @@ def _ranking(
     )
 
 
+async def of_companion[T](store: Store, companion: Companion, rows: Awaitable[T]) -> T:
+    """``rows``, a read of ``companion``. Raises :class:`NotReady` where the companion does not
+    stand: asked only of a read that failed, so a search pays nothing for it."""
+    try:
+        return await rows
+    except Exception as exc:
+        request_deadline.check()
+        if await store.exists(companion.schema_name, companion.name):
+            raise
+        raise NotReady(f"{companion.schema_name}.{companion.name} does not stand yet") from exc
+
+
 async def _ranked(  # REQ-2282
     store: Store,
     companion: Companion,
@@ -332,15 +344,9 @@ async def _ranked(  # REQ-2282
     keys: Sequence[str] | None = None,
 ) -> dict[str, float]:
     """The similarity to the question of the ``limit`` rows of ``companion`` nearest it, nearest
-    first, by row key: computed and ranked by the store. Raises :class:`NotReady` where the
-    companion does not stand: asked only of a read that failed, so a search pays nothing for it."""
-    try:
-        rows = await store.read(_ranking(store, companion, question, limit, exact=exact, keys=keys))
-    except Exception as exc:
-        request_deadline.check()
-        if await store.exists(companion.schema_name, companion.name):
-            raise
-        raise NotReady(f"{companion.schema_name}.{companion.name} does not stand yet") from exc
+    first, by row key: computed and ranked by the store."""
+    ranking = _ranking(store, companion, question, limit, exact=exact, keys=keys)
+    rows = await of_companion(store, companion, store.read(ranking))
     return {str(key): _similarity(distance) for key, distance in rows}
 
 

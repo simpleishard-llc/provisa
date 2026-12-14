@@ -62,6 +62,8 @@ class Databases:
         self.refused: set[str] = set()
         # The sources whose read the role is refused as it runs.
         self.denied: set[str] = set()
+        # The sources deleted from the model store, which this process's model still holds.
+        self.deleted: set[str] = set()
         self.answers_at_once = False
         self.pipeline: Any = None
 
@@ -104,7 +106,7 @@ class Databases:
             raise PermissionError(SECRET)
 
     async def source_kinds(self, _conn: Any, ids: Any) -> dict[str, tuple[str, dict]]:
-        return {source: self.kinds[source] for source in ids}
+        return {source: self.kinds[source] for source in ids if source not in self.deleted}
 
     def none_running(self) -> bool:
         ends = time.monotonic() + 5
@@ -487,6 +489,28 @@ async def test_a_role_that_may_not_call_the_command_is_refused(databases, app):
     assert b"notes" not in client.raw and databases.began == []
 
 
+async def test_a_source_deleted_since_the_model_was_built_is_left_out(databases, app):
+    databases.tables = {"broken_notes": "broken", "quick_notes": "quick"}
+    databases.deleted = {"broken"}
+    client, request = _ask(app, {"question": QUESTION})
+    await asyncio.wait_for(request, 10)
+    assert client.status == 200, client.raw
+    start, quick, done = client.messages
+    assert start["sources"] == ["PostgreSQL"]
+    assert (quick["source"], len(quick["rows"]), quick["remaining"]) == ("PostgreSQL", 2, [])
+    assert done == {"type": "done"}
+    assert databases.began == ["quick"]
+    assert b"broken" not in client.raw
+
+
+async def test_a_search_of_deleted_sources_alone_finds_nothing(databases, app):
+    databases.deleted = set(databases.kinds)
+    client, request = _ask(app, {"question": QUESTION})
+    await asyncio.wait_for(request, 10)
+    assert client.messages == [{"type": "start", "sources": [], "rows": []}, {"type": "done"}]
+    assert databases.began == []
+
+
 # -- a column whose embeddings table does not stand yet ---------------------------------------------
 
 
@@ -642,9 +666,10 @@ async def test_a_sources_type_and_brand_are_read_from_the_model_store(tmp_path):
             {"id": "code", "type": "graphql_remote", "federation_hints": {"brand": "github"}},
             {"id": "crm", "type": "postgresql", "federation_hints": {}},
             {"id": "other", "type": "mysql", "federation_hints": {}},
+            {"id": "gone", "type": "mysql", "federation_hints": {}, "retired": True},
         ):
             await conn.execute_core(insert(schema_org.sources).values(**row))
-        assert await text_runtime.source_kinds(conn, ["code", "crm"]) == {
+        assert await text_runtime.source_kinds(conn, ["code", "crm", "gone"]) == {
             "code": ("graphql_remote", {"brand": "github"}),
             "crm": ("postgresql", {}),
         }
