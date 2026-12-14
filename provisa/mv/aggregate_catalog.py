@@ -50,6 +50,7 @@ from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
+from provisa.mv.exactness import Relation
 from provisa.transpiler.kept_on_tree import kept_on
 
 if TYPE_CHECKING:
@@ -57,8 +58,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: (catalog, schema, table), lowercased: the one table a view pre-aggregates.
-Relation = tuple[str, str, str]
 #: (aggregate, column lowercased or "*").
 Measure = tuple[str, str]
 
@@ -73,6 +72,16 @@ class AggregateShape:
     relation: Relation
     dims: dict[str, str]  # base column (lowercased) -> view column
     measures: dict[Measure, str]  # measure -> view column
+
+    def holding(self, columns: frozenset[str]) -> frozenset[str]:
+        """The view's columns that hold values of the table's ``columns`` (lowercased): each as a
+        dimension and in its sum, minimum and maximum. A count holds none."""
+        dims = {name for column, name in self.dims.items() if column in columns}
+        return frozenset(dims) | {
+            name
+            for (kind, column), name in self.measures.items()
+            if kind != "count" and column in columns
+        }
 
 
 def _plain_column(node: exp.Expression) -> str | None:

@@ -26,6 +26,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.helpers import engine_state
 from provisa.codesource import source as code_source
 from provisa.codesource import table as code_table
 from provisa.codesource import worker as w
@@ -310,7 +311,7 @@ def test_the_hosts_hello_offers_the_generated_items_and_not_the_handlers(prepare
 
 
 async def test_a_generated_table_is_read_through_its_handler_called_with_its_name(prepared):
-    read = await code_table.read(None, _customers(), {"region": "EU"})
+    read = await code_table.read(engine_state(), _customers(), {"region": "EU"})
     assert [(r["id"], r["name"]) for r in read.rows] == [(1, "customers:EU")]
 
 
@@ -352,7 +353,7 @@ async def test_a_generated_tables_loader_batches_the_join_keys_by_its_declared_s
     accounts = prepared.manifest.export("accounts")
     assert accounts.loader and accounts.loader_batch == 2
     sets = [{"account_id": str(i)} for i in range(5)]
-    read = await code_table.read_each(None, _accounts(), sets, joined=True)
+    read = await code_table.read_each(engine_state(), _accounts(), sets, joined=True)
     rows = read.rows
     assert sorted(r["account_id"] for r in rows) == ["0", "1", "2", "3", "4"]
     assert sorted(r["batch"] for r in rows) == [1, 2, 2, 2, 2]
@@ -595,7 +596,7 @@ async def test_a_read_cut_at_its_page_limit_carries_the_built_in_sources_warning
     from provisa.core.statement_warnings import ServerWarning, collecting
 
     with collecting() as warnings:
-        read = await code_table.read(None, _customers(), {"region": "cut"})
+        read = await code_table.read(engine_state(), _customers(), {"region": "cut"})
     assert [(r["id"], r["name"]) for r in read.rows] == [(1, "customers:cut")]
     assert warnings == [
         answer_cut_warning("customers", AnswerCut(max_pages=3, rows=1)),
@@ -607,7 +608,7 @@ async def test_a_read_whose_code_says_nothing_carries_no_warning(prepared):
     from provisa.core.statement_warnings import collecting
 
     with collecting() as warnings:
-        await code_table.read(None, _customers(), {"region": "EU"})
+        await code_table.read(engine_state(), _customers(), {"region": "EU"})
     assert warnings == []
 
 
