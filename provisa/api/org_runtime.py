@@ -1147,6 +1147,9 @@ def _retire(
     makes a new EngineRuntime, so one left open leaked its connection, its sources' pools and its
     file per rebuild, and a retired sandbox org kept its DuckDB file open after the org was gone.
 
+    REQ-2149: its kept plans are dropped, which would hold it whole for the process's life
+    (``CompiledQueryCache.close``).
+
     REQ-1316: the engine is in ``retired`` until it is closed. The process's shutdown cancels the
     background work that closes it here, or refuses it, and closes what is left there itself."""
     from provisa.core.connection_loop import BackgroundShuttingDown, spawn_background
@@ -1157,6 +1160,7 @@ def _retire(
         engine = _RetiredEngine(runtime, retired)
     for hook in retire_hooks:
         hook(runtime)
+    runtime.compiled_query_cache.close()
     live, runtime.live_engine = runtime.live_engine, None
     try:
         if live is not None:

@@ -298,6 +298,8 @@ def test_a_summary_built_on_the_writers_thread_reads_the_requests_org():
     kept = plans.Registry(8)
 
     class OrgBoundCache:
+        closed = False
+
         @property
         def plans(self):
             require_current_org()

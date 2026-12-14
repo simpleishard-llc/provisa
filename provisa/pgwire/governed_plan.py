@@ -171,6 +171,10 @@ class Slot:
     def keep(self, value: Any) -> None:
         if self.may_keep():
             self._plans.keep(self._key, self._under, value)
+            self.ended()
+
+    def ended(self) -> None:
+        """This request has kept what it built, if it was to be kept."""
 
 
 class PlanSlot(Slot):
@@ -195,7 +199,8 @@ class PlanSlot(Slot):
         runtime = _acting_runtime(state)
         self._state = state
         # The store of the org whose objects the plan is anchored to.
-        self._plans = runtime.compiled_query_cache.plans
+        self._store = runtime.compiled_query_cache
+        self._plans = self._store.plans
         self._key = plans.Key(
             stage, role_id, *reader_scoped_body(state, stage, role_id, list(body))
         )
@@ -216,10 +221,17 @@ class PlanSlot(Slot):
     def may_keep(self) -> bool:
         state = self._state
         return (
-            not self._rebuilding_at_miss
+            not self._store.closed
+            and not self._rebuilding_at_miss
             and not _rebuild_in_progress()
             and _generation(state, _acting_runtime(state)) == self._generation
         )
+
+    def ended(self) -> None:
+        # Kept as the runtime was retired (CompiledQueryCache.close): after may_keep was asked,
+        # perhaps after the store was cleared.
+        if self._store.closed:
+            self._plans.clear()
 
     def beside(self, values: Iterable[tuple[str, str | None]]) -> "PlanSlot":
         """The slot of the same plan in its form for ``values``, kept under the same rules."""
@@ -313,10 +325,12 @@ def _end(slot: Slot, ticket: "plans.Ticket | None", plan: Any, shared: bool) -> 
     if ticket is None:
         if shared:
             slot.keep(plan)
-    elif shared:
+        return
+    if shared:
         ticket.plan(plan, keep=slot.may_keep())
     else:
         ticket.not_kept(keep=slot.may_keep())
+    slot.ended()
 
 
 async def _landed(flight: plans.Flight) -> None:

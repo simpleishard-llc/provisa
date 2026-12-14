@@ -15,15 +15,17 @@ turn. Requests that miss on one statement at the same time build its plan once, 
 after a model change; a build that fails or is cancelled is never kept and one of those waiting
 builds next; each waiter keeps its own deadline; and every request is given a stamp of its own."""
 
-# Requirements: REQ-2404, REQ-1877, REQ-1176, REQ-1905
+# Requirements: REQ-2404, REQ-1877, REQ-1176, REQ-1905, REQ-2149
 
 from __future__ import annotations
 
 import asyncio
 import contextvars
 import datetime
+import gc
 import threading
 import time
+import weakref
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -501,3 +503,52 @@ async def test_a_statement_that_is_not_kept_is_built_by_each_request():
     async with asyncio.timeout(10):
         built = await asyncio.gather(*(planned(_slot(state), beside) for _ in range(3)))
     assert len(set(map(id, built))) == 3
+
+
+# -- a runtime served no more ---------------------------------------------------------------------
+
+
+def test_a_retired_runtime_is_freed_with_the_plans_kept_on_it(monkeypatch):
+    """REQ-2149: a plan holds its surface, whose model holds the runtime, which holds the plans:
+    the collector does not see into the compiled registry, so every closed demo sandbox that had
+    answered one statement stayed whole in memory (Docker Image run 49225080847)."""
+    from provisa.api.org_runtime import OrgRegistry, OrgRuntime
+
+    registry = OrgRegistry()
+    runtime = OrgRuntime(org_id="sbx1")
+    registry.set("sbx1", runtime)
+    under = plans.Under((runtime,), ("boot", 1))
+    runtime.compiled_query_cache.plans.keep(plans.Key("sql", "analyst", _SQL), under, [runtime])
+    gone = weakref.ref(runtime)
+    del runtime, under
+    registry.invalidate("sbx1")
+    gc.collect()
+    assert gone() is None
+
+
+async def test_a_plan_built_while_its_runtime_is_retired_answers_and_is_not_kept():
+    state = _state()
+    store = state.compiled_query_cache
+
+    async def _retired_meanwhile():
+        store.close()
+        return "plan", True
+
+    assert await governed_plan.planned(_slot(state), _retired_meanwhile) == "plan"
+    assert len(store) == 0
+    _slot(state).keep("plan")
+    assert len(store) == 0
+
+
+def test_a_plan_kept_as_its_runtime_is_retired_is_dropped(monkeypatch):
+    """The store is closed after the request asked whether to keep its plan."""
+    state = _state()
+    slot = _slot(state)
+
+    def _closes_next() -> bool:
+        state.compiled_query_cache.close()
+        return True
+
+    monkeypatch.setattr(slot, "may_keep", _closes_next)
+    slot.keep("plan")
+    assert len(state.compiled_query_cache) == 0
