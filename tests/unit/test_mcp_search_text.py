@@ -67,10 +67,10 @@ class DuckStore:
         return exp.Table(db=exp.to_identifier(schema_name, quoted=True))
 
     async def run(self, statement: exp.Expr) -> None:
-        self.db.execute(transpile(statement, "duckdb", generated=False))
+        self.db.cursor().execute(transpile(statement, "duckdb", generated=False))
 
     async def read(self, statement: exp.Expr) -> list[tuple]:
-        return self.db.execute(transpile(statement, "duckdb", generated=False)).fetchall()
+        return self.db.cursor().execute(transpile(statement, "duckdb", generated=False)).fetchall()
 
 
 async def _stub_embed(texts: list[str]) -> list[list[float]]:
@@ -115,7 +115,7 @@ def _caller(visible: set[str], *, links: list[tuple] = ()) -> tuple[list[str], o
 
     async def read(sql: str) -> list[tuple]:
         sent.append(sql)
-        return db.execute(transpile(sql, "duckdb", generated=False)).fetchall()
+        return db.cursor().execute(transpile(sql, "duckdb", generated=False)).fetchall()
 
     return sent, read
 
@@ -146,6 +146,7 @@ def _column(state: str = "plain", link: LinkRef | None = None) -> SearchColumn:
         column_sql=_col("body"),
         key_sql=(_col("id"),),
         state=state,  # type: ignore[arg-type]
+        source="s",
         link=link,
     )
 
