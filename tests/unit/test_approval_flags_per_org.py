@@ -145,6 +145,10 @@ async def _build(state, place: tuple[str, str | None], flagged: set[str] | None 
         await _rebuild_schemas(_config(_FLAGGED[_DEPLOYMENT]), converge=False)
 
 
+class _Routed(Exception):
+    """The statement was governed, and let through to be routed."""
+
+
 class _Denies:
     async def evaluate(self, request):
         from provisa.auth.approval_hook import ApprovalResponse
@@ -170,6 +174,10 @@ async def _refused(state, place: tuple[str, str | None]) -> set[str]:
                 )
             except _pipeline.ApprovalDenied:
                 refused.add(table)
+            except _Routed:
+                continue
+            else:
+                raise AssertionError(f"the read of {table} was never routed")
     return refused
 
 
@@ -178,7 +186,7 @@ async def test_a_hook_is_asked_for_what_each_orgs_environment_flags(state, monke
     from provisa.pgwire import _pipeline
 
     async def _routed(*_a, **_k) -> None:
-        return None
+        raise _Routed
 
     monkeypatch.setattr(_pipeline, "_route_compiled", _routed)
     for place in _FLAGGED:
