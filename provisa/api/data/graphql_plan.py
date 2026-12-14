@@ -103,6 +103,7 @@ class PlanRequest:
         schema: Any,
         query: str,
         variables: dict | None,
+        exact_decimals: bool,
         eligible: bool,
     ) -> None:
         """``surface``: the role's, as the request took it; ``schema``: the one it is served by,
@@ -118,6 +119,7 @@ class PlanRequest:
                 role_id,
                 query,
                 variables or {},
+                exact_decimals,
                 held=(surface, schema),
             )
 

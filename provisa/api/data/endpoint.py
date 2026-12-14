@@ -30,7 +30,6 @@ from __future__ import annotations
 import asyncio
 import copy
 import inspect
-import json
 import logging
 import time as _time
 from collections.abc import AsyncGenerator
@@ -50,6 +49,7 @@ from provisa.core.parameter_binding import ParameterBindingRefused
 from provisa.core.statement_warnings import collecting, raised, warn
 from provisa.api.engine_error_names import client_text, client_value
 from provisa.api.errors import ApiError
+from provisa.api.json_response import loads
 from provisa.cache import encoded
 from provisa.cache.middleware import build_cache_headers
 from provisa.federation.replica_state import ReplicaBuilding
@@ -435,8 +435,15 @@ async def _answer_graphql(
     # Legacy comment hints (kept for backwards compat)
     _legacy_hints = extract_graphql_hints(request.query)
 
+    output_format = _parse_accept(accept)
     schema = surface.schema
-    ctx = surface.context
+    # REQ-2171: a file that is not JSON holds a relationship's JSON as text, with a decimal's
+    # exact digits under either value of the setting.
+    ctx = (
+        surface.context
+        if output_format in ("json", "ndjson")
+        else surface.context.with_exact_decimals()
+    )
     rls = surface.rls
 
     # REQ-259: the role the org's subgraph serves as is served the federated form of its own
@@ -464,6 +471,7 @@ async def _answer_graphql(
         schema=schema,
         query=request.query,
         variables=request.variables,
+        exact_decimals=ctx.exact_decimals,
         eligible=(x_provisa_normalized or "").lower() != "true",
     )
     plan = plan_request.cached()
@@ -593,7 +601,6 @@ async def _answer_graphql(
             directives=directives,
         )
 
-    output_format = _parse_accept(accept)
     redirect_format, effective_threshold, force_redirect = _build_redirect_params(
         x_provisa_redirect, x_provisa_redirect_threshold, x_provisa_redirect_format, directives
     )
@@ -649,7 +656,7 @@ async def _answer_graphql(
                         directives=directives,
                         streamed=False,
                     )
-                    response = JSONResponse(fed_read.answer(json.loads(bytes(governed.body))))
+                    response = JSONResponse(fed_read.answer(loads(bytes(governed.body))))
                 else:
                     response = await _handle_query(
                         document,

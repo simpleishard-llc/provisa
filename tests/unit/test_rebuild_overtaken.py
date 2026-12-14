@@ -343,6 +343,7 @@ async def test_a_graphql_plan_is_kept_for_the_surface_it_was_made_over(state) ->
             schema=schema,
             query="{ a }",
             variables=None,
+            exact_decimals=False,
             eligible=True,
         )
         return asked.document(schema, "{ a }", None, lambda *_a, **_k: made)

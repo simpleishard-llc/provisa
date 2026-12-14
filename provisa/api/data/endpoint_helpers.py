@@ -17,7 +17,6 @@ injection. No dependency on the endpoint route handlers or source executors.
 
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 
 
@@ -244,7 +243,9 @@ def _inject_stats_into_response(response, stats_dict: dict):
         response.document.setdefault("extensions", {})["provisa_stats"] = stats_dict
         return response.rebuilt()
     if isinstance(response, JSONResponse):
-        body = json.loads(bytes(response.body))
+        from provisa.api.json_response import loads
+
+        body = loads(bytes(response.body))
         body.setdefault("extensions", {})["provisa_stats"] = stats_dict
         skip = {"content-length", "content-type"}
         extra = {k: v for k, v in response.headers.items() if k.lower() not in skip}
@@ -269,7 +270,9 @@ def _inject_warnings_into_response(response, warnings: list):
         response.document.setdefault("extensions", {}).setdefault("warnings", []).extend(entries)
         return response.rebuilt()
     if isinstance(response, JSONResponse):
-        body = json.loads(bytes(response.body))
+        from provisa.api.json_response import loads
+
+        body = loads(bytes(response.body))
         body.setdefault("extensions", {}).setdefault("warnings", []).extend(entries)
         skip = {"content-length", "content-type"}
         extra = {k: v for k, v in response.headers.items() if k.lower() not in skip}

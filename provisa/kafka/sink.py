@@ -15,7 +15,6 @@ new rows to Kafka through a live output instead (live.outputs, REQ-565).
 
 from __future__ import annotations
 
-import json
 import logging
 
 from provisa.kafka.producer import Producer, shared
@@ -62,21 +61,16 @@ class KafkaProducer:  # REQ-812
         self._ensure_producer()
         count = 0
 
-        from decimal import Decimal as _Decimal
-
-        def _serial(o):
-            if isinstance(o, _Decimal):
-                return float(o)
-            return str(o)
+        from provisa.api.json_response import dumps_plain
 
         for row in rows:
             # Build message value
             if isinstance(row, dict):
-                value = json.dumps(row, default=_serial).encode("utf-8")
+                value = dumps_plain(row).encode("utf-8")
             else:
                 # Row is a tuple — zip with column names
                 row_dict = dict(zip(columns, row))
-                value = json.dumps(row_dict, default=_serial).encode("utf-8")
+                value = dumps_plain(row_dict).encode("utf-8")
 
             # Build message key
             key = None

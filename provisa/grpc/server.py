@@ -1050,7 +1050,8 @@ class ProvisaServicer:  # REQ-045, REQ-143
         if surface is None:
             await context.abort(grpc.StatusCode.NOT_FOUND, f"No schema for role {role_id!r}")
             return
-        ctx = surface.context
+        # A sized numeric is a string field: its exact digits, at every depth (REQ-1961).
+        ctx = surface.context.with_exact_decimals()
 
         msg_cls = getattr(self._pb2, type_name, None)
         if msg_cls is None:
@@ -1539,7 +1540,8 @@ class ProvisaServicer:  # REQ-045, REQ-143
         if surface is None:
             await context.abort(grpc.StatusCode.NOT_FOUND, f"No schema for role {role_id!r}")
             return None
-        ctx = surface.context
+        # A sized numeric is a string field: its exact digits, at every depth (REQ-1961).
+        ctx = surface.context.with_exact_decimals()
         schema = surface.schema
 
         msg_cls = getattr(self._pb2, f"{type_name}AggregateResult", None)
@@ -1628,7 +1630,8 @@ class ProvisaServicer:  # REQ-045, REQ-143
         if surface is None:
             await context.abort(grpc.StatusCode.NOT_FOUND, f"No schema for role {role_id!r}")
             return
-        ctx = surface.context
+        # A sized numeric is a string field: its exact digits, at every depth (REQ-1961).
+        ctx = surface.context.with_exact_decimals()
         schema = surface.schema
 
         row_cls = getattr(self._pb2, f"{type_name}GroupByRow", None)

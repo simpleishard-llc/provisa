@@ -49,6 +49,7 @@ from fastapi import APIRouter, WebSocket
 from starlette.types import Message, Scope
 
 from provisa.api.engine_error_names import client_text
+from provisa.api.json_response import dumps, loads
 
 log = logging.getLogger(__name__)
 
@@ -152,7 +153,7 @@ def sse_data_frames(text: str) -> tuple[list[Any], str]:
                 raise ProtocolError(1011, f"Unexpected server-sent event field {field!r}")
             data.append(value[1:] if value.startswith(" ") else value)
         if data:
-            frames.append(json.loads("\n".join(data)))
+            frames.append(loads("\n".join(data)))
     return frames, rest
 
 
@@ -268,7 +269,7 @@ async def answer_operation(
         if content_type == "text/event-stream" and 200 <= status < 300:
             return
         if content_type == "application/json" or content_type.endswith("+json"):
-            parsed = json.loads(bytes(whole))
+            parsed = loads(bytes(whole))
             errors = _request_errors(status, parsed)
             out.put_nowait(("error", errors) if errors is not None else ("next", parsed))
         elif not 200 <= status < 300:
@@ -313,7 +314,7 @@ class _Connection:
 
     async def send(self, message: dict) -> None:
         async with self._send_lock:
-            await self.ws.send_text(json.dumps(message))
+            await self.ws.send_text(dumps(message).decode())
 
     async def run(self) -> None:
         loop = asyncio.get_running_loop()
