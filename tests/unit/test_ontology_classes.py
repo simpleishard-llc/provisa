@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import re
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -346,8 +346,8 @@ def test_bound_columns_of_differing_types_take_their_common_supertype(types, exp
 @pytest.fixture
 def built(monkeypatch, request):
     """The real role build over customers and clients and their Class, for two readers: the
-    analyst, granted sales and crm, and the clerk, granted sales only. A parameter names the
-    Class in place of "customer"."""
+    analyst, granted sales and crm, and the clerk, granted sales only; and the outsider, granted
+    neither. None holds glossary_read. A parameter names the Class in place of "customer"."""
     import provisa.api.app as appmod
     from provisa.api import app_loaders
     from provisa.compiler.introspect import ColumnMetadata
@@ -387,6 +387,12 @@ def built(monkeypatch, request):
                 "description": "t",
                 "capabilities": ["usage"],
                 "domain_access": ["sales"],
+            },
+            {
+                "id": "outsider",
+                "description": "t",
+                "capabilities": ["usage"],
+                "domain_access": ["hr"],
             },
         ],
         tables=tables,
@@ -561,6 +567,59 @@ def test_in_cypher_the_class_is_a_label_a_reader_may_match(built) -> None:
     assert not node.traversal_only
 
 
+def _class_statement(state):
+    """MATCH (n:Ontology:Customer) RETURN n._source_table, translated against the analyst's graph."""
+    from provisa.api.role_surface import role_surface
+    from provisa.compiler.sql_rewrite import make_semantic_sql
+    from provisa.cypher.parser import parse_cypher
+    from provisa.gql.label_map import CypherLabelMap
+    from provisa.gql.translator import cypher_to_sql
+
+    ctx = role_surface(state, "analyst").context
+    lm = CypherLabelMap.from_schema(ctx, domain_access=["sales", "crm"], all_tables=state.tables)
+    (node,) = [nm for nm in lm.nodes.values() if nm.table_id == class_table_id(CUSTOMER)]
+    (source,) = [
+        p for p in node.properties if p.strip("_").lower() in ("source_table", "sourcetable")
+    ]
+    tree, _, _ = cypher_to_sql(
+        parse_cypher(f"MATCH (n:Ontology:Customer) RETURN n.{source} AS s", lm), lm, {}
+    )
+    return make_semantic_sql(tree, ctx)
+
+
+@pytest.mark.parametrize("role", ["analyst", "clerk"])
+def test_the_graph_read_check_admits_a_class_to_a_reader_of_its_tables(built, role) -> None:
+    """No glossary_read is asked for: the check the graph surfaces run before the pipeline answers
+    as SQL does, by the read rights of the Class's tables."""
+    from provisa.api.rest.cypher_router import access_violations
+    from provisa.api.role_surface import role_surface
+
+    refused = access_violations(_class_statement(built), role_surface(built, role), role, built)
+    assert refused is None, refused.body
+
+
+def test_the_graph_read_check_refuses_a_class_to_a_reader_of_none_of_its_tables(built) -> None:
+    from provisa.api.rest.cypher_router import access_violations
+    from provisa.api.role_surface import role_surface
+
+    surface = role_surface(built, "outsider")
+    refused = access_violations(_class_statement(built), surface, "outsider", built)
+    assert refused is not None and refused.status_code == 403
+
+
+def test_the_graph_pages_counts_hold_the_class_of_a_reader_of_its_tables(built) -> None:
+    """Counted as it is matched: the sweep's domain rule is for a label its role only traverses."""
+    from provisa.api.rest.cypher_router import _countable_labels
+    from provisa.api.role_surface import role_surface
+    from provisa.gql.label_map import CypherLabelMap
+
+    ctx = role_surface(built, "clerk").context
+    lm = CypherLabelMap.from_schema(ctx, domain_access=["sales"], all_tables=built.tables)
+    (node,) = [nm for nm in lm.nodes.values() if nm.table_id == class_table_id(CUSTOMER)]
+    labels, _ = _countable_labels(lm, lambda domain: domain == "sales")
+    assert node.label in labels
+
+
 # --- every surface reads the governed Class ------------------------------------------------------
 
 
@@ -642,6 +701,44 @@ async def test_mcp_serves_a_readers_class_rows_from_only_the_tables_it_is_served
     assert [(r["_source_table"], r["customer_name"]) for r in result["rows"]] == [
         ("sales.customers", "Ada")
     ]
+
+
+@pytest.mark.parametrize("role", ["clerk", "outsider"])
+async def test_sparql_answers_a_class_as_sql_does(surfaces, monkeypatch, role):
+    """By the rights on its tables: the clerk, who holds no glossary_read, reads the Class's rows
+    from the table it is served; the outsider, served neither table, is answered no row."""
+    import json
+
+    from provisa.api.rest import sparql_router
+    from provisa.sparql_query.vocabulary import (
+        build_vocabulary,
+        column_iri,
+        column_types_of,
+        grounding_from_refs,
+    )
+
+    from tests.unit.graph_session_double import empty_graph_sessions
+
+    empty_graph_sessions(monkeypatch)
+    base = "https://data.example.com"
+
+    async def vocabulary_for(_state, _role_id, ctx, label_map):
+        grounding = grounding_from_refs(label_map, {}, {}, set(), {})
+        return build_vocabulary(label_map, base, column_types_of(label_map, ctx), grounding)
+
+    monkeypatch.setenv("PROVISA_PUBLIC_URL", base)
+    monkeypatch.setattr(sparql_router, "vocabulary_for", vocabulary_for)
+    source = column_iri(base, "ontology", "customer", "sourceTable")
+    request = MagicMock()
+    request.state.role = role
+    request.headers = {}
+    request.method = "GET"
+    request.query_params = {"query": f"SELECT ?s WHERE {{ ?n <{source}> ?s }}"}
+    answer = await sparql_router.sparql_query(request)
+    body = json.loads(bytes(answer.body))
+    assert answer.status_code == 200, body
+    read = [b["s"]["value"] for b in body["results"]["bindings"]]
+    assert read == (["sales.customers"] if role == "clerk" else [])
 
 
 # --- a Class named as a table is ----------------------------------------------------------------

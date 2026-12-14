@@ -67,6 +67,7 @@ from provisa.compiler.sql_where import (
     _order_items,
     junction_hop,
     where_names_relationship,
+    _as_list,
     native_arg_conditions,
     native_args,
     _VIRTUAL_COLS,
@@ -462,7 +463,12 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
     # Native filter args (any arg not handled by SQL compilation): each a _nf_-prefixed condition
     # of the root's WHERE, so the SQL/CQL preview shows the filter. nf_extractor strips them before
     # the engine runs the statement; endpoint.py uses api_args for the REST call.
-    api_args = native_args(args, _STANDARD_ARGS, ctx.parameter_names.get(table.table_id, {}))
+    api_args = native_args(
+        args,
+        _STANDARD_ARGS,
+        ctx.parameter_names.get(table.table_id, {}),
+        ctx.native_filter_columns.get(table.table_id, {}),
+    )
 
     # WHERE
     where_parts: list[exp.Expr] = []
@@ -861,7 +867,7 @@ def _similarity_expr(
     column = str(spec["column"])
     physical = ctx.exposed_to_physical.get((table.table_id, column), column)
     sql_name = ctx.physical_to_sql.get((table.table_id, physical), physical)
-    query = param(collector, text if text is not None else list(vector))  # pyright: ignore[reportArgumentType]
+    query = param(collector, text if text is not None else _as_list(vector))
     return exp.Anonymous(this="cosine_similarity", expressions=[col(sql_name, root_alias), query])
 
 

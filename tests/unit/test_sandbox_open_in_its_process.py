@@ -272,7 +272,7 @@ def _refresh_records(folder: Path) -> list[tuple[str, str]]:
 
     return [
         (r["trace_id"], r["tenant_id"])
-        for r in native_traces.refresh_records(str(folder / "parquet" / "traces"), ["view-v"])
+        for r in native_traces.refresh_records(str(folder / "parquet" / "traces"), ["mv_v"])
     ]
 
 
@@ -291,7 +291,11 @@ def _carry_refresh(path: Path, trace_id: str) -> None:
         parent_span_id=None,
         name=MV_REFRESH_LINEAGE_SPAN,
         kind=1,
-        attributes={"mv.id": "view-v", "lineage.definition_version": "sha256:d"},
+        attributes={
+            "mv.id": "view-v",
+            "mv.target_table": "mv_v",
+            "lineage.definition_version": "sha256:d",
+        },
         resource_attributes={"service.name": "provisa"},
         scope_name="provisa",
         start_ns=1_790_000_000 * 1_000_000_000,

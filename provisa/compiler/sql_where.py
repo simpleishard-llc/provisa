@@ -32,6 +32,7 @@ from graphql import (
     EnumValueNode,
     FieldNode,
     FloatValueNode,
+    GraphQLList,
     IntValueNode,
     ListValueNode,
     NullValueNode,
@@ -75,12 +76,12 @@ META_QUERY_NAME = "table_query_name"
 SERVED_WITH_EVERY_TABLE = _VIRTUAL_COLS | {META_QUERY_NAME}
 
 
-def _parameter_of(argument: str, names: Mapping[str, str]) -> str:  # REQ-1986
-    """The parameter (its column without ``_nf_``) a native argument fills. The schema names the
+def _parameter_column_of(argument: str, names: Mapping[str, str]) -> str:  # REQ-1986
+    """The parameter column a native argument fills. The schema names the
     argument by the parameter's alias where it has one, else its own name, and ``_<name>`` when
     ``<name>`` is also one of the field's own (schema_gen ``_build_native_filter_args``): each is
     a name the parameter is bound under (``names``, core.parameters.parameter_names)."""
-    from provisa.core.parameters import NF_PREFIX, parameter_column, parameter_name
+    from provisa.core.parameters import NF_PREFIX, parameter_column
 
     column = parameter_column(names, argument)
     if column is None and argument.startswith("_"):
@@ -88,14 +89,28 @@ def _parameter_of(argument: str, names: Mapping[str, str]) -> str:  # REQ-1986
         column = parameter_column(names, f"{NF_PREFIX}{argument[1:]}")
     if column is None:
         raise ValueError(f"argument {argument!r} is not a parameter of the table")
-    return parameter_name({"column_name": column})
+    return column
 
 
-def native_args(args: dict, standard: frozenset[str], names: Mapping[str, str]) -> dict:  # REQ-1986
+def native_args(  # REQ-1986
+    args: dict, standard: frozenset[str], names: Mapping[str, str], types: Mapping[str, str]
+) -> dict:
     """A root field's native arguments (a table's parameters, every argument but ``standard``),
     by parameter name. ``names``: every name the table's parameters are bound under
-    (``CompilationContext.parameter_names``)."""
-    return {_parameter_of(k, names): v for k, v in args.items() if k not in standard}
+    (``CompilationContext.parameter_names``); ``types``: each parameter column's type
+    (``CompilationContext.native_filter_columns``). An array parameter (a query vector) given one
+    element is the list of it, as its argument is declared a list (REQ-2398)."""
+    from provisa.compiler.type_map import array_graphql_type
+    from provisa.core.parameters import parameter_name
+
+    given: dict = {}
+    for argument, value in args.items():
+        if argument in standard:
+            continue
+        column = _parameter_column_of(argument, names)
+        listed = isinstance(array_graphql_type(types[column]), GraphQLList)
+        given[parameter_name({"column_name": column})] = _as_list(value, 1 if listed else 0)
+    return given
 
 
 def native_arg_conditions(  # REQ-1986, REQ-913
