@@ -175,7 +175,10 @@ async def test_an_apply_leaves_the_orgs_policy_its_own(runtime, monkeypatch):
     monkeypatch.setattr(
         "provisa.api.app.state",
         types.SimpleNamespace(
-            model_db=runtime.model_db, federation_engine=None, source_catalogs={}
+            model_db=runtime.model_db,
+            federation_engine=None,
+            source_catalogs={},
+            _active_runtime=lambda: runtime,
         ),
     )
     monkeypatch.setattr(config_loader, "apply_config", _apply)

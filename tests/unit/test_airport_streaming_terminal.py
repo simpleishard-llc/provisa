@@ -111,6 +111,7 @@ def _plan(route, **kwargs):
         tier_plan=None,
         warnings=[],  # REQ-1350: what the statement's answer says about itself (nothing here)
         refuse_moved=lambda: None,  # as _Plan: its sources are where its model has them (REQ-1914)
+        sources_read=None,  # as _Plan: minted under no model
         answered_in=None,  # REQ-1922: this node's region answers (residency puts it on the plan)
         # REQ-913: the DIRECT statement written for the source's driver at the terminal.
         bound_statement=lambda pools, values=None: authored("SELECT id FROM orders"),
