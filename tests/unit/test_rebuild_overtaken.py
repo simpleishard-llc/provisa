@@ -574,10 +574,13 @@ async def test_a_build_the_hook_is_set_under_asks_it_for_its_own_tables(state, m
         lower(st)
         st.config = parse_config_dict(_config(False, hook=True))
 
+    await _build(state, changed=False, hook=True)  # the org's own row flags the table
+    state.config = parse_config_dict(_config(False))
+    state.org_registry.deploy_approval_hook(None, None)
     monkeypatch.setattr(app_module, "lower_view_sql", _meanwhile)
-    await _build(state, changed=False)
+    await app_module._rebuild_schemas(_config(False), converge=False)
     assert state.approval_hook is not None
-    (table,) = (t["id"] for t in state.tables if t["table_name"] == "orders")
+    (table,) = (str(t["id"]) for t in state.tables if t["table_name"] == "orders")
     assert state.table_approval_hooks == {table: True}
 
 

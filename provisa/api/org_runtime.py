@@ -393,7 +393,7 @@ class OrgRuntime:
     class_bodies = ModelPart[dict]()
     approval_hook = ModelPart[Any]()
     approval_hook_config = ModelPart[Any]()
-    table_approval_hooks = ModelPart[dict[int, bool]]()
+    table_approval_hooks = ModelPart[dict[str, bool]]()
     source_approval_hooks = ModelPart[dict[str, bool]]()
     replica_stamp = ModelPart[int | None]()
     read_at = ModelPart[int | None]()

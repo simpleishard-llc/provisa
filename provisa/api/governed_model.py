@@ -153,7 +153,7 @@ class GovernedModel:
     # tables and sources of this model it is asked for (app_loaders._setup_approval_hook).
     approval_hook: Any = None
     approval_hook_config: Any = None
-    table_approval_hooks: dict[int, bool] = field(default_factory=dict)
+    table_approval_hooks: dict[str, bool] = field(default_factory=dict)
     source_approval_hooks: dict[str, bool] = field(default_factory=dict)
     # REQ-1912: the tables served from a replica on the bound engine, by the name a lowered
     # statement gives them. A table's reads leave its synthetic copy for its source (REQ-1939) with
