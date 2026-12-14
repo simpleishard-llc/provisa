@@ -141,8 +141,8 @@ async def get_schema_version():  # REQ-537
         from provisa.api.app import state as _state  # type: ignore[assignment]
 
     version = (
-        f"{_state.schema_boot_id}-{_state.schema_version}"
-        if _state.schema_boot_id
+        f"{_state.boot_id}-{_state.schema_version}"
+        if _state.boot_id
         else str(_state.schema_version)
     )
     return JSONResponse({"version": version})

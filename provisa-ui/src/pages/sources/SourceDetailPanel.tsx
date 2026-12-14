@@ -108,6 +108,12 @@ export function SourceDetailPanel({
           {t("sourceDetailPanel.withdrawnNote")}
         </Text>
       )}
+      {/* REQ-2404: a nested list is read per parent only where an index is known to serve it. */}
+      {s.indexesUnread && (
+        <Text size="xs" c="dimmed" data-testid="source-detail-indexes-unread">
+          {t("sourceDetailPanel.indexesUnread", { reason: s.indexesUnread })}
+        </Text>
+      )}
       {fields}
       {/* In a panel these sit in its pinned head, beside the source's name. */}
       <PanelActions>

@@ -138,7 +138,7 @@ def test_a_renamed_argument_fills_its_parameter():
     assert compiled.api_args == {"region": "EU", "status": "open"}
 
 
-def _array_schema(required: bool):
+def _array_schema(required: bool, enable_aggregates: bool = False):
     si = SchemaInput(
         tables=[
             {
@@ -147,6 +147,7 @@ def _array_schema(required: bool):
                 "domain_id": "sales",
                 "schema_name": "films",
                 "table_name": "similar_movies",
+                "enable_aggregates": enable_aggregates,
                 "columns": [
                     {"column_name": "id", "visible_to": ["admin"]},
                     {

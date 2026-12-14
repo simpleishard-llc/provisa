@@ -1314,6 +1314,13 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         with self._borrow() as held:
             return await fetch_source_enums(_RowFetcher(held))
 
+    # Async only as fetch_enums is; queries synchronously in-thread.
+    async def fetch_indexes(self) -> dict:  # REQ-2404
+        from provisa.core.source_indexes import read_catalog
+
+        with self._borrow() as held:
+            return await read_catalog(_RowFetcher(held))
+
     # Async only for the DirectDriver awaitable contract; closes synchronously in-thread.
     async def close(self) -> None:
         pool, self._pool = self._pool, None

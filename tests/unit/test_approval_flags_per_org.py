@@ -101,6 +101,7 @@ def _bound(place: tuple[str, str | None]):
 @pytest.fixture
 async def state(control_plane, monkeypatch):
     from provisa.api import app as app_module
+    from provisa.api import startup_seed
     from provisa.api.org_runtime import OrgRuntime, runtime_key
     from provisa.cache.store import NoopCacheStore
     from provisa.core.config_loader import parse_config_dict
@@ -111,7 +112,9 @@ async def state(control_plane, monkeypatch):
     monkeypatch.setenv("TENANT_DATABASE_URL", control_plane.url)
     made: Any = app_module.AppState()
     made.admin_db = control_plane.platform
+    # startup_seed keeps the state it was imported with: imported first, then given this one too.
     monkeypatch.setattr(app_module, "state", made)
+    monkeypatch.setattr(startup_seed, "state", made)
     monkeypatch.setattr(
         app_module,
         "_after_answer_steps",

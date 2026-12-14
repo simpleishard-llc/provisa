@@ -37,6 +37,7 @@ from provisa.compiler.stage2 import GovernanceContext
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import domains, registered_tables, sources
 from tests.sql_text import statement_tree
+from provisa.mv.coordination import record_build
 from provisa.mv.view_read import statement_as_read
 from tests.sql_text import semantic_statement
 from provisa.reference_library import domain_tables, library
@@ -577,7 +578,7 @@ def registered(api, monkeypatch):
         state.tracked_functions = {}
         state.tables = []
         state.model_db = api.db
-        state.tenant_db = None
+        state.tenant_db = api.db
         async with api.db.acquire() as conn:
             assert await domain_tables.sync(conn)
             await app_rebuild._register_user_views_in_state(conn, None, [], [])
@@ -633,12 +634,74 @@ async def test_no_periodic_full_rebuild_is_scheduled_for_a_domain_table(
     assert not [j for j in jobs if j.startswith("poll:")], jobs
 
 
+async def test_the_event_loop_makes_no_library_table_its_first_build_would_take_as_built(
+    api, registered, monkeypatch
+):
+    """The banksecrecy demo's library views were never ready (demo-bundles run 49241011688): the
+    event loop's wiring made their stored tables, empty, before their first build, which takes a
+    table that is there as built. They read as empty in every org opened with a library."""
+    import logging
+
+    from provisa.events.app_wiring import _reconcile_mv_store_schemas
+    from provisa.events.nodes import view_node
+
+    await _add(api, "policy.md", POLICY, ["a"], monkeypatch)
+    state = await registered()
+    owned = domain_tables.owned_builds(state)
+    assert len(owned) == 2
+    made: list[str] = []
+
+    class _Engine:
+        async def reconcile_mv_table(self, *, schema, table, columns, pk_columns):
+            made.append(table)
+
+    columns = {view_node(mv): [("id", "integer")] for mv in owned}
+    await _reconcile_mv_store_schemas(_Engine(), owned, columns, logging.getLogger(__name__))
+    assert made == []
+
+
+async def test_a_table_an_earlier_process_built_is_fresh_and_an_unrecorded_one_is_built(
+    api, registered, monkeypatch
+):
+    """A library table has no refresh cadence, so a runtime that finds it built says so: nothing
+    later would, and it was listed as stale for good. One that is stored with no build recorded
+    holds no one's rows, and is built."""
+    import provisa.mv.refresh as refresh
+    from provisa.mv.models import MVStatus
+
+    await _add(api, "policy.md", POLICY, ["a"], monkeypatch)
+    state = await registered()
+    [recorded, unrecorded] = domain_tables.owned_builds(state)
+    await record_build(api.db, recorded.id, row_count=3)
+
+    class _Stored:
+        def __init__(self, engine: Any, purpose: str) -> None:
+            pass
+
+        async def built(self, mv: Any) -> bool:
+            return True
+
+    ran: list[str] = []
+
+    async def _refresh_mv(engine, mv, registry, **kw):
+        ran.append(mv.id)
+
+    monkeypatch.setattr(domain_tables, "OwnedStore", _Stored)
+    monkeypatch.setattr(refresh, "refresh_mv", _refresh_mv)
+
+    assert await domain_tables.first_builds(state) == ran == [unrecorded.id]
+    assert (recorded.status, recorded.row_count) == (MVStatus.FRESH, 3)
+    assert recorded.last_refresh_at is not None
+
+
 async def test_a_table_is_built_whole_once_when_it_is_first_created(api, registered, monkeypatch):
     import provisa.mv.refresh as refresh
 
     await _add(api, "policy.md", POLICY, ["a", "b"], monkeypatch)
     state = await registered()
     built = {f"view-views.{domain_tables.table_name(domain_tables.DOCUMENTS, 'a')}"}
+    for mv_id in built:
+        await record_build(api.db, mv_id, row_count=1)
     ran: list[str] = []
 
     class _Built:
@@ -651,6 +714,7 @@ async def test_a_table_is_built_whole_once_when_it_is_first_created(api, registe
     async def _refresh_mv(engine, mv, registry, **kw):
         ran.append(mv.id)
         built.add(mv.id)
+        await record_build(kw["ledger"], mv.id, row_count=1)
 
     monkeypatch.setattr(domain_tables, "OwnedStore", _Built)
     monkeypatch.setattr(refresh, "refresh_mv", _refresh_mv)

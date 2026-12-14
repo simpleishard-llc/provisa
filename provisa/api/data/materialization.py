@@ -63,13 +63,12 @@ def _inlined_exactly(entry: Any, state: Any) -> bool:
 
 class _StatementHot:
     """The hot tier as one statement sees it (REQ-230, REQ-236): the hot rows of the tables it
-    reads — the ids the pipeline resolved for it — by the name its SQL carries for each, and
-    rows it fetched held under the reading table's id for the next statement. A name the
-    statement's tables do not carry exactly once is not held: the rows are substituted into this
-    statement only."""
+    reads — the ids the pipeline resolved for it — each under its table's id, and rows it fetched
+    held under the reading table's id for the next statement. A name the tables do not carry
+    exactly once is not held: the rows are substituted into this statement only."""
 
     def __init__(self, hot_mgr: Any, state: Any, table_ids: Iterable[int]) -> None:
-        self._mgr = hot_mgr
+        self.manager = hot_mgr
         read = set(table_ids)
         index = _table_index(state)
         names: dict[str, set[int]] = {}
@@ -78,7 +77,7 @@ class _StatementHot:
                 names.setdefault(name, set()).add(int(row["id"]))
         self._ids = {name: next(iter(ids)) for name, ids in names.items() if len(ids) == 1}
         held = hot_mgr.entries_for(read) if hot_mgr is not None else {}
-        self.entries = {tn: e for tn, e in held.items() if e.is_api or _inlined_exactly(e, state)}
+        self.entries = {i: e for i, e in held.items() if e.is_api or _inlined_exactly(e, state)}
 
     def table_id(self, tn: str) -> int | None:
         """The id of the table the statement reads under the name ``tn``, when exactly one does."""
@@ -86,7 +85,7 @@ class _StatementHot:
 
     def holds(self, tn: str) -> bool:
         """Whether rows fetched for ``tn`` are held for the next statement."""
-        return self._mgr is not None and tn in self._ids
+        return self.manager is not None and tn in self._ids
 
     def hold(
         self,
@@ -121,7 +120,7 @@ class _StatementHot:
             column_types=column_types,
             is_api=True,
         )
-        self._mgr.hold(entry)
+        self.manager.hold(entry)
         return entry
 
 
@@ -250,6 +249,58 @@ class _TableIndex:
         return {table["table_name"], self.sql_name(table)}
 
 
+@dataclass(frozen=True)
+class _TableRead:
+    """One table a statement reads: its key in it (``cte_utils.read_tables``), what its rows are
+    put in under; the name its references carry (a call the statement names for itself carries its
+    own, ``nf_extractor.bind_parameters``); and its registered row, None for a relation that is
+    no registered table (a view's store table, a session's temporary table)."""
+
+    key: str
+    name: str
+    row: dict | None
+
+
+def _is_read_of(state, node: exp.Table, row: dict) -> bool:
+    """Whether the reference ``node``, of ``row``'s table name, is of that table: each part of its
+    address the statement writes is the table's own, its catalog as the lowering names it
+    (``naming.lowered_catalog``)."""
+    from provisa.compiler import temp_tables
+    from provisa.compiler.naming import lowered_catalog
+
+    if not node.db:
+        # REQ-615: the session's own temporary table, ahead of a model table of its name.
+        return node.name not in temp_tables.names()
+    if node.db != row["schema_name"]:
+        return False
+    catalogs = getattr(state, "source_catalogs", None)
+    return not node.catalog or node.catalog == lowered_catalog(catalogs, row["source_id"])
+
+
+def statement_reads(
+    state, tree: exp.Expr, table_ids: Iterable[int], read_args: dict | None = None
+) -> list[_TableRead]:
+    """Each table the statement ``tree`` (read, never changed) reads, in the order it names them,
+    as the registered table its full name is (REQ-232): among ``table_ids``, the tables the
+    pipeline resolved for it, two may have one name in two schemas or sources. ``read_args``: as
+    :func:`_materialize_api_to_engine_cache` takes them."""
+    from provisa.compiler.cte_utils import read_tables
+
+    by_name: dict[str, list[dict]] = {}
+    index = _table_index(state)
+    for row in index.read(table_ids):
+        # A Class table (negative id) is served of no registration (_registered_reads).
+        if row["id"] > 0:
+            for name in index.names(row):
+                by_name.setdefault(name, []).append(row)
+    reads: list[_TableRead] = []
+    for key, (node, *_) in read_tables(tree).items():
+        table = (read_args or {}).get(node.name, (node.name,))[0]
+        rows = [r for r in by_name.get(table, ()) if _is_read_of(state, node, r)]
+        reads.append(_TableRead(key, node.name, rows[0] if len(rows) == 1 else None))
+    return reads
+
+
 # The indexes of the lists recently published, by the list's id: one per runtime serving reads
 # (an org each), the oldest dropped past the bound.
 _TABLE_INDEXES: dict[int, _TableIndex] = {}
@@ -338,9 +389,8 @@ def _pipeline_tables(state, table_ids: Iterable[int]) -> dict[str, dict]:
     }
 
 
-def _unlanded_code_tables(state, table_ids: Iterable[int], exec_tree: exp.Expr) -> dict[str, dict]:
-    """REQ-2100: the code tables the statement reads that are not landed for it, by their sql
-    names: those the engine attaches (codesource.attach), and those of a statement read DIRECT
+def _unlanded_code_tables(state, table_ids: Iterable[int], exec_tree: exp.Expr) -> dict[int, dict]:
+    """REQ-2100: the code tables the statement reads that are not landed for it, by their ids: those the engine attaches (codesource.attach), and those of a statement read DIRECT
     from its code (codesource.direct). Their parameters' conditions stay in the statement."""
     from provisa.codesource.attach import attached
     from provisa.codesource.direct import direct_tables
@@ -348,7 +398,7 @@ def _unlanded_code_tables(state, table_ids: Iterable[int], exec_tree: exp.Expr) 
     ids = set(table_ids)
     direct = {t["id"] for t in direct_tables(state, ids, exec_tree)}
     return {
-        _sql_name(t["table_name"]): t
+        t["id"]: t
         for t in (getattr(state, "tables", None) or [])
         if t.get("id") in ids and (t["id"] in direct or attached(state, t))
     }
@@ -374,8 +424,7 @@ def _registered_reads(state, table_ids: Iterable[int]) -> list[dict]:
     negative id -- is none of them: keyed by its sql name, a Class named for its table (``animal
     breed`` over ``animal_breed``) would stand in for the registered table of that name, its
     columns no remote selection and no parameter of it."""
-    ids = set(table_ids)
-    return [t for t in (getattr(state, "tables", None) or []) if t.get("id") in ids and t["id"] > 0]
+    return [t for t in _table_index(state).read(table_ids) if t["id"] > 0]
 
 
 def _registrations(state, table_ids: Iterable[int]) -> dict[str, dict]:
@@ -466,7 +515,9 @@ async def _join_keys(join, ctx, role_id: str) -> list:
         metas = [
             m
             for m in ctx.tables.values()
-            if m.table_name == table.name and table.db in ("", m.schema_name)
+            if m.table_name == table.name
+            and table.db in ("", m.schema_name)
+            and table.catalog in ("", m.catalog_name)
         ]
         if not metas:
             raise LookupError(
@@ -743,6 +794,16 @@ def tables_landed_direct(state, table_ids: Iterable[int], exec_tree: exp.Expr) -
     return [t for t in direct_tables(state, table_ids, exec_tree) if not attached(state, t)]
 
 
+def _put_in_for(
+    read: _TableRead, landed: dict, inline: dict, cache_rewrites: dict, values_cte_entries: dict
+) -> None:
+    """Hand the statement what one table's read answered -- ``landed`` (its cache table) or
+    ``inline`` (its rows), each holding that table's alone -- under the table's key in it."""
+    for answered, into in ((landed, cache_rewrites), (inline, values_cte_entries)):
+        for answer in answered.values():
+            into[read.key] = answer
+
+
 async def land_direct_reads(
     exec_tree: exp.Expr, params: list | None, state, table_ids: Iterable[int]
 ) -> tuple[exp.Expr, list | None]:
@@ -752,7 +813,7 @@ async def land_direct_reads(
     as a landed read's are, in place (REQ-913); and its parameters, renumbered with them."""
     from provisa.api_source.engine_cache import rewrite_all_from_cache
     from provisa.cache.values_cte import with_values_ctes
-    from provisa.compiler.nf_extractor import extract_nf_args, find_api_table_names
+    from provisa.compiler.nf_extractor import extract_nf_args
     from provisa.core.parameters import is_parameter
 
     tables = tables_landed_direct(state, table_ids, exec_tree)
@@ -760,19 +821,23 @@ async def land_direct_reads(
         return exec_tree, params
     names = {c["column_name"] for t in tables for c in t["columns"] if is_parameter(c)}
     exec_tree, clean, given = extract_nf_args(exec_tree, params or [], names)
-    named = {_sql_name(tn): tn for tn in find_api_table_names(exec_tree)}
+    reads = {r.row["id"]: r for r in statement_reads(state, exec_tree, table_ids) if r.row}
     cache_rewrites: dict = {}
     values_cte_entries: dict = {}
     for table in tables:
+        read = reads[table["id"]]
+        landed: dict = {}
+        inline: dict = {}
         await _mat_pipeline_table(
-            named[_sql_name(table["table_name"])],
+            read.name,
             table,
             state,
-            cache_rewrites,
-            values_cte_entries,
+            landed,
+            inline,
             given or None,
             exec_tree,  # REQ-913: the statement's tree (connector_contract.Read.statement)
         )
+        _put_in_for(read, landed, inline, cache_rewrites, values_cte_entries)
     exec_tree = with_values_ctes(exec_tree, values_cte_entries)
     rewrite_all_from_cache(exec_tree, cache_rewrites)
     # The bound values the conditions held went with them.
@@ -780,23 +845,26 @@ async def land_direct_reads(
 
 
 async def mat_live_part(
-    tn: str, part, state, cache_rewrites: dict, values_cte_entries: dict
+    table_read: _TableRead, part, state, cache_rewrites: dict, values_cte_entries: dict
 ) -> None:
     """REQ-2000: a live-only table's part of an engine-answered statement
     (``federation.live_only``), read live from its source and landed for the engine under the
     part's text, as a pipeline table's rows are under its arguments."""
     from provisa.federation.live_only import read
 
+    landed: dict = {}
+    inline: dict = {}
     await _land_per_statement(
-        tn,
+        table_read.name,
         part.table,
         state,
-        cache_rewrites,
-        values_cte_entries,
+        landed,
+        inline,
         # The landing's key, the part as PostgreSQL text: a name for its rows, never read as SQL.
         {"part": part.tree.sql(dialect="postgres")},
         lambda: read(state, part),
     )
+    _put_in_for(table_read, landed, inline, cache_rewrites, values_cte_entries)
 
 
 def _naming_the_source(source_id: str, answer):
@@ -1102,41 +1170,46 @@ async def _mat_fed_table(
     await _land_per_statement(tn, table, state, cache_rewrites, values_cte_entries, key, answer)
 
 
-def _refuse_or_drop(exec_tree: exp.Expr, tn: str, missing: list[str], dropped_tables: dict) -> None:
-    """A read of ``tn`` lacking ``missing``: refused, naming the table and the parameters --
-    unless ``tn`` is only a branch of a UNION (a multi-label sweep), whose branch is dropped."""
-    from provisa.compiler.nf_extractor import (
-        drop_union_branches_for_table,
-        find_api_table_names,
-    )
+def _refuse_or_drop(
+    exec_tree: exp.Expr, read: _TableRead, missing: list[str], dropped_tables: dict
+) -> None:
+    """A ``read`` lacking ``missing``: refused, naming the table and the parameters -- unless it is
+    only a branch of a UNION (a multi-label sweep), whose branch is dropped."""
+    from provisa.compiler.nf_extractor import drop_union_branches_for_table, reads_table
     from provisa.core.parameter_binding import ParameterRequired
     from provisa.core.parameters import missing_reason
 
     reason = missing_reason(missing)
     # Probed on a copy: the branch is dropped by the optimize stage, after every table is weighed.
-    if tn in find_api_table_names(drop_union_branches_for_table(exec_tree.copy(), tn)):
-        raise ParameterRequired(tn, missing)
-    log.warning("[MAT] %s lacks required parameter(s) %s — dropping its union branch", tn, missing)
-    dropped_tables[tn] = reason
+    if reads_table(drop_union_branches_for_table(exec_tree.copy(), read.key), read.key):
+        raise ParameterRequired(read.name, missing)
+    log.warning(
+        "[MAT] %s lacks required parameter(s) %s — dropping its union branch", read.key, missing
+    )
+    dropped_tables[read.key] = reason
 
 
-def _lookup_gql_remote_table(state, table_name: str):
-    """Find a graphql_remote table registration by SQL table name (snake_case or camelCase)."""
+def _lookup_gql_remote_table(state, table_name: str, source_id: str | None = None):
+    """Find a graphql_remote table registration by SQL table name (snake_case or camelCase), of
+    ``source_id`` alone when it is given: another source may hold a table of the name."""
     from provisa.compiler.naming import apply_sql_name as _asn
 
     normalised = _asn(table_name)
     gql_srcs = getattr(state, "graphql_remote_sources", {})
-    for reg in gql_srcs.values():
+    for held_by, reg in gql_srcs.items():
+        if source_id not in (None, held_by):
+            continue
         for tbl in reg.get("tables", []):
             if tbl["sql_name"] == table_name or tbl["sql_name"] == normalised:
                 return reg, tbl
     return None, None
 
 
-def _lookup_grpc_remote_table(state, table_name: str):
+def _lookup_grpc_remote_table(state, table_name: str, source: str | None = None):
     """Find a grpc_remote query registration by its landed table name (<ns__>service__method) or
     by the SQL name the naming convention gives it (REQ-325, REQ-194): SQL addresses the table by
-    its alias, so a read names it that way.
+    its alias, so a read names it that way. Of ``source`` alone when it is given: another source
+    may hold a table of the name.
 
     Returns (source_id, reg, query) — the registration dict (see grpc_remote_router.py) carries
     no "source_id" key of its own, only its channel/queries/etc., so the source_id must come from
@@ -1144,6 +1217,8 @@ def _lookup_grpc_remote_table(state, table_name: str):
     """
     grpc_srcs = getattr(state, "grpc_remote_sources", {})
     for source_id, reg in grpc_srcs.items():
+        if source not in (None, source_id):
+            continue
         prefix = f"{reg.get('namespace', '')}__" if reg.get("namespace") else ""
         for q in reg.get("queries", []):
             landed = f"{prefix}{q.service}__{q.method}"
@@ -2047,8 +2122,13 @@ def would_materialize_optimize(
         # can stand in for a read's.
         if hot_manager is None or not hot_manager.entries_for(table_ids):
             return False
-    hot = _StatementHot(hot_manager, state, table_ids)
-    endpoints = _statement_endpoints(state, table_ids)
+    hot = {
+        name
+        for entry in _StatementHot(hot_manager, state, table_ids).entries.values()
+        for name in (entry.table_name, _sql_name(entry.table_name))
+    }
+    # One table at a time: two of them may have one name (statement_reads).
+    endpoints = {name for i in table_ids for name in _statement_endpoints(state, (i,))}
     row_materialize_table_names = _table_index(state).row_materialize
     pipelines = _pipeline_tables(state, table_ids)
     for tn in table_names:
@@ -2056,7 +2136,7 @@ def would_materialize_optimize(
             continue
         if _sql_name(tn) in pipelines:  # REQ-1980: run on every read, kept for its TTL
             return True
-        if tn in hot.entries:
+        if tn in hot:
             return True
         if tn in endpoints:
             return True
@@ -2089,26 +2169,19 @@ def _key_fetch_of(state, ep, args: dict) -> dict | None:
     return next((f for f in fetches if f["input"] == given), None)
 
 
-async def _fill_bound_reads_by_keys(
-    state,
-    read_args: dict | None,
-    endpoints: dict,
-    registrations: dict,
-    *,
-    skip: set,
-) -> None:
-    """REQ-2100: an OpenAPI table the statement reads once per key of a join (``read_args``,
-    nf_extractor.bind_parameters), each read giving only the parameter its key fetch takes, is
+async def _fill_bound_reads_by_keys(state, reads: list[tuple[Any, dict, dict]]) -> None:
+    """REQ-2100: an OpenAPI table the statement reads once per key of a join (``reads``, each its
+    endpoint, its registered table and its arguments: nf_extractor.bind_parameters), each read giving only the parameter its key fetch takes, is
     fetched a batch of keys a call -- at most one page, or the parameter's maxItems -- and each
     key's answer kept as that read's own fill (fill_cache.fill_by_keys), so each read is then
-    answered from its fill without a call of its own. ``skip``: tables answered another way."""
+    answered from its fill without a call of its own."""
     from provisa.api_source import fill_cache
 
-    grouped: dict[str, tuple[Any, dict, list]] = {}
-    for table, given in (read_args or {}).values():
-        ep = endpoints.get(table)
-        if ep is None or table in skip:
-            continue
+    grouped: dict[int, tuple[Any, dict, list]] = {}
+    registrations: dict[int, dict] = {}
+    for ep, registration, given in reads:
+        table = registration["id"]
+        registrations[table] = registration
         args = fill_cache.endpoint_args(ep, given)
         fetch = _key_fetch_of(state, ep, args)
         if fetch is None:
@@ -2120,7 +2193,7 @@ async def _fill_bound_reads_by_keys(
     for table, (ep, fetch, values) in grouped.items():
         if len(values) < 2:
             continue  # one key is one call either way
-        ttl = landing_ttl(registrations[_sql_name(table)], state, endpoint_ttl=ep.ttl)
+        ttl = landing_ttl(registrations[table], state, endpoint_ttl=ep.ttl)
         await fill_cache.fill_by_keys(
             state, ep, state.api_sources.get(ep.source_id), fetch, values, ttl
         )
@@ -2146,8 +2219,10 @@ async def _materialize_api_to_engine_cache(
     Reads the fills the API stage keeps in the store (a compiled GraphQL read fills them first,
     ``hydration._hydrate_api_tables_before_engine``), and fetches over REST on a miss.
     Returns (cache_rewrites, values_cte_entries, dropped_tables):
-      cache_rewrites: {physical_table_name: (CacheLocation, cache_tbl)}
-      values_cte_entries: {physical_table_name: rows} — inlined as VALUES CTEs
+      cache_rewrites: {table key: (CacheLocation, cache_tbl)}
+      values_cte_entries: {table key: rows} — inlined as VALUES CTEs
+    Each is keyed by the table's key in the statement (``cte_utils.read_tables``): its name, or
+    its full name where the statement reads another table of that name (REQ-232).
 
     ``table_ids`` are the registered tables the statement reads, as the pipeline resolved them:
     the hot rows substituted are theirs, and rows fetched here are held under them. A view read
@@ -2160,234 +2235,285 @@ async def _materialize_api_to_engine_cache(
     ``read_args``: each call the statement names for itself (nf_extractor.bind_parameters -- one
     table read under several sets of arguments), as (the table it reads, its arguments).
     Such a read is answered under its own arguments and put in for itself alone.
-      dropped_tables: {physical_table_name: reason} whose UNION branches should be dropped -- a
+      dropped_tables: {table key: reason} whose UNION branches should be dropped -- a
         table the query cannot address because it gives none of the table's required filter /
         path parameters. A table with no UNION to drop from survives the branch-drop, and
         ``nf_extractor.apply_dropped_tables`` raises the reason for it. A remote that fails is
         never dropped: its error fails the query (REQ-1661, amended 2026-09-30).
     """
-    from provisa.codesource.table import is_code_table
-    from provisa.compiler.nf_extractor import find_api_table_names
-    from provisa.qdrant.table import is_search
-    from provisa.quickbooks import pushdown as quickbooks_pushdown
-    from provisa.sparql import pushdown as sparql_pushdown
-
     cache_rewrites: dict = {}
     values_cte_entries: dict = {}
     dropped_tables: dict[str, str] = {}
+    table_ids = tuple(table_ids)
     hot_mgr = getattr(state, "hot_manager", None)
-    table_names = find_api_table_names(exec_tree)
-    if not table_names:
+    reads = [r for r in statement_reads(state, exec_tree, table_ids, read_args) if r.row]
+    if not reads:
         return cache_rewrites, values_cte_entries, dropped_tables
-    hot = _StatementHot(hot_mgr, state, table_ids)
-    endpoints = _statement_endpoints(state, table_ids)
-
-    _META_COLS = {"_params_hash", "_cached_at"}
-    _hot_threshold = hot_mgr.auto_threshold if hot_mgr is not None else 500
-    # REQ-1865: a row_materialize=True table's residency is governed EXCLUSIVELY by the
-    # row-level cache (ensure_rows_resident, invoked later once routing/pk_bounds resolve) --
-    # never by this whole-table API-cache materialize, which has no keyed/filtered fetch concept
-    # at all and would otherwise fetch every row via REST on every cache miss regardless of how
-    # narrow the query's own predicate is. Confirmed live: a single-key point lookup against a
-    # row_materialize-enabled neo4j table (itself registered as an ApiEndpoint, REQ-1668) paid the
-    # full-table REST fetch cost here, entirely bypassing the row cache -- this runs earlier in the
-    # pipeline (_optimize_and_route, before routing) than ensure_resident/ensure_rows_resident ever
-    # get a chance to engage.
-    _row_materialize_table_names = {
-        t.get("table_name")
-        for t in (getattr(state, "tables", None) or [])
-        if t.get("row_materialize")
-    }
-
-    params_of = _parameter_tables(state, table_ids)
-    registrations = _registrations(state, table_ids)
-    pipelines = _pipeline_tables(state, table_ids)
-    attached_tables = _unlanded_code_tables(state, table_ids, exec_tree)
-    # REQ-2100: a table read one call per key of a join is fetched a batch of keys a call first.
-    await _fill_bound_reads_by_keys(
-        state,
-        read_args,
-        endpoints,
-        registrations,
-        skip=_row_materialize_table_names | set(hot.entries) | set(pipelines),
+    stage = _ApiStage(
+        state=state,
+        tree=exec_tree,
+        table_ids=table_ids,
+        ctx=ctx,
+        role_id=role_id,
+        hot=_StatementHot(hot_mgr, state, table_ids),
+        hot_threshold=hot_mgr.auto_threshold if hot_mgr is not None else 500,
+        attached=_unlanded_code_tables(state, table_ids, exec_tree),
+        extra_selections=gql_remote_extra_selections or {},
+        dropped=dropped_tables,
     )
-    statement_args = nf_args
-    for tn in table_names:
-        # A read named for itself is its table's, under its own arguments; its rows are put in
-        # under its own name, so the statement's other reads of the table keep theirs.
-        table, nf_args = (read_args or {}).get(tn, (tn, statement_args))
-        attached_table = attached_tables.get(_sql_name(table))
+    # REQ-2100: a table read one call per key of a join is fetched a batch of keys a call first.
+    given = {r.key: (read_args or {}).get(r.name, (r.name, nf_args))[1] for r in reads}
+    bound = [(r, stage.endpoint(r)) for r in reads if r.name in (read_args or {})]
+    await _fill_bound_reads_by_keys(
+        state, [(ep, r.row, given[r.key]) for r, ep in bound if ep is not None and r.row]
+    )
+    for read in reads:
+        landed: dict = {}
+        inline: dict = {}
+        await stage.materialize(read, given[read.key], landed, inline)
+        _put_in_for(read, landed, inline, cache_rewrites, values_cte_entries)
+    return cache_rewrites, values_cte_entries, dropped_tables
+
+
+@dataclass(frozen=True)
+class _ApiStage:
+    """The API stage of one statement (:func:`_materialize_api_to_engine_cache`): what every table
+    it reads is answered under."""
+
+    state: Any
+    tree: exp.Expr  # read, never changed (REQ-913)
+    table_ids: tuple[int, ...]
+    ctx: Any
+    role_id: str | None
+    hot: _StatementHot
+    hot_threshold: int
+    attached: dict[int, dict]
+    extra_selections: dict
+    dropped: dict[str, str]
+
+    def endpoint(self, read: _TableRead) -> Any:
+        """The endpoint ``read``'s table is fetched from, or None: it has none, or its rows are
+        answered another way."""
+        row = read.row
+        assert row is not None
+        # REQ-1865: a row_materialize=True table's residency is governed EXCLUSIVELY by the
+        # row-level cache (ensure_rows_resident, invoked later once routing/pk_bounds resolve) --
+        # never by this whole-table API-cache materialize, which has no keyed/filtered fetch
+        # concept at all and would otherwise fetch every row via REST on every cache miss
+        # regardless of how narrow the query's own predicate is. Confirmed live: a single-key
+        # point lookup against a row_materialize-enabled neo4j table (itself registered as an
+        # ApiEndpoint, REQ-1668) paid the full-table REST fetch cost here, entirely bypassing the
+        # row cache -- this runs earlier in the pipeline (_optimize_and_route, before routing)
+        # than ensure_resident/ensure_rows_resident ever get a chance to engage.
+        if row.get("row_materialize") or row["id"] in self.hot.entries:
+            return None
+        if _pipeline_tables(self.state, (row["id"],)):
+            return None
+        return _statement_endpoints(self.state, (row["id"],)).get(row["table_name"])
+
+    def feed(self, table: dict, nf_args: dict | None) -> _Feed | None:
+        return _feed_of(self.state, self.ctx, table, self.table_ids, nf_args)
+
+    def lacks(
+        self, read: _TableRead, endpoint: Any, nf_args: dict | None, feed: _Feed | None
+    ) -> bool:
+        """REQ-1986: whether ``read`` gives a required parameter of its table no value. It is then
+        refused before anything is sent to its source -- every source kind, one rule -- or its
+        UNION branch is dropped (:func:`_refuse_or_drop`)."""
+        row = read.row
+        assert row is not None
+        params_of = _parameter_tables(self.state, (row["id"],))
+        missing = _missing_parameters(
+            params_of, row["table_name"], endpoint, nf_args, self.ctx, feed
+        )
+        if missing:
+            _refuse_or_drop(self.tree, read, missing, self.dropped)
+        return bool(missing)
+
+    async def materialize(
+        self, read: _TableRead, nf_args: dict | None, landed: dict, inline: dict
+    ) -> None:
+        """Answer ``read``'s table, under its arguments ``nf_args``, into ``landed`` or
+        ``inline``, where this stage answers it at all."""
+        table = read.row
+        assert table is not None
+        if table["id"] in self.attached:
+            await self._attached(read, table, nf_args, landed, inline)
+            return
+        if _pipeline_tables(self.state, (table["id"],)):
+            await self._pipeline(read, table, nf_args, landed, inline)
+            return
+        endpoint = _statement_endpoints(self.state, (table["id"],)).get(table["table_name"])
+        if self.lacks(read, endpoint, nf_args, None) or table.get("row_materialize"):
+            return
+        # Hot cache: inline rows as VALUES CTE — avoids cross-catalog JOIN entirely
+        entry = self.hot.entries.get(table["id"])
+        if entry is not None:
+            inline[read.name] = entry
+            log.warning("[MAT] hot VALUES CTE for %s (%d rows inline)", read.key, len(entry.rows))
+            return
+        if endpoint is None:
+            await self._remote(read, table, nf_args, landed, inline)
+            return
+        await self._endpoint_rows(read, table, endpoint, nf_args, landed, inline)
+
+    async def _attached(
+        self, read: _TableRead, table: dict, nf_args: dict | None, landed: dict, inline: dict
+    ) -> None:
         # REQ-2099: a code table the statement joins to a table whose relationship feeds its
         # parameters is given them by the join -- called once per argument set and landed -- even
         # where the engine would attach it (REQ-2267): an attached read takes its arguments only
         # from the statement's own conditions, which a fed join does not hold.
-        attached_feed = (
-            _feed_of(state, ctx, attached_table, table_ids, nf_args)
-            if attached_table is not None
-            else None
+        feed = self.feed(table, nf_args)
+        if feed is not None:
+            if not self.lacks(read, None, nf_args, feed):
+                await self._fed(read, table, feed, nf_args, landed, inline)
+            return
+        # REQ-2100: read from its code, DIRECT or by the engine attaching its host: its
+        # parameters' conditions are left in the statement, whose arguments they are.
+        self.lacks(read, None, {**(nf_args or {}), **_given_in_statement(self.tree, table)}, None)
+
+    async def _fed(
+        self,
+        read: _TableRead,
+        table: dict,
+        feed: _Feed,
+        nf_args: dict | None,
+        landed: dict,
+        inline: dict,
+    ) -> None:
+        assert self.role_id is not None
+        await _mat_fed_table(
+            read.name, table, feed, self.role_id, self.state, landed, inline, nf_args
         )
-        if attached_feed is not None:
-            assert attached_table is not None and role_id is not None
-            missing = _missing_parameters(params_of, table, None, nf_args, ctx, attached_feed)
-            if missing:
-                _refuse_or_drop(exec_tree, tn, missing, dropped_tables)
-                continue
-            await _mat_fed_table(
-                tn,
-                attached_table,
-                attached_feed,
-                role_id,
-                state,
-                cache_rewrites,
-                values_cte_entries,
-                nf_args,
-            )
-            continue
-        if attached_table is not None:
-            # REQ-2100: read from its code, DIRECT or by the engine attaching its host: its
-            # parameters' conditions are left in the statement, whose arguments they are.
-            given = {**(nf_args or {}), **_given_in_statement(exec_tree, attached_table)}
-            missing = _missing_parameters(params_of, table, None, given, ctx, None)
-            if missing:
-                _refuse_or_drop(exec_tree, tn, missing, dropped_tables)
-            continue
-        pipeline_table = pipelines.get(_sql_name(table))
+
+    async def _pipeline(
+        self, read: _TableRead, table: dict, nf_args: dict | None, landed: dict, inline: dict
+    ) -> None:
+        from provisa.codesource.table import is_code_table
+        from provisa.qdrant.table import is_search
+
         # REQ-2099: a code table or a Qdrant search the statement joins to a table whose
         # relationship feeds its parameters is given them by the join.
-        feed = (
-            _feed_of(state, ctx, pipeline_table, table_ids, nf_args)
-            if pipeline_table is not None
-            and (
-                is_code_table(pipeline_table, state.source_types)
-                or is_search(pipeline_table, state.source_types)
-            )
-            else None
-        )
-        # REQ-1986: a table read without a value for a required parameter is refused before
-        # anything is sent to its source -- every source kind, one rule.
-        missing = _missing_parameters(params_of, table, endpoints.get(table), nf_args, ctx, feed)
-        if missing:
-            _refuse_or_drop(exec_tree, tn, missing, dropped_tables)
-            continue
-        if table in _row_materialize_table_names:
-            continue
+        types = self.state.source_types
+        feeds = is_code_table(table, types) or is_search(table, types)
+        feed = self.feed(table, nf_args) if feeds else None
+        endpoint = _statement_endpoints(self.state, (table["id"],)).get(table["table_name"])
+        if self.lacks(read, endpoint, nf_args, feed) or table.get("row_materialize"):
+            return
         # REQ-1980: a MongoDB pipeline table is run by the native reader on every engine; no
         # engine connector runs a pipeline.
         if feed is not None:
-            assert pipeline_table is not None and role_id is not None
-            await _mat_fed_table(
-                tn,
-                pipeline_table,
-                feed,
-                role_id,
-                state,
-                cache_rewrites,
-                values_cte_entries,
-                nf_args,
+            await self._fed(read, table, feed, nf_args, landed, inline)
+            return
+        # REQ-2100 (amended 2026-10-23): a code table's rows are landed, its arguments a
+        # pre-filter, and the engine runs the statement over them.
+        await _mat_pipeline_table(
+            read.name,
+            table,
+            self.state,
+            landed,
+            inline,
+            nf_args,
+            self.tree,  # REQ-913: the statement's tree (connector_contract.Read.statement)
+        )
+
+    async def _remote(
+        self, read: _TableRead, table: dict, nf_args: dict | None, landed: dict, inline: dict
+    ) -> None:
+        """A remote GraphQL or gRPC table's rows; nothing for a table the engine reads. A remote
+        that fails fails the whole query (REQ-1661, amended 2026-09-30): its UNION branch is never
+        dropped to return the rest as complete."""
+        from provisa.compiler.naming import apply_sql_name as _apply_sql_name
+
+        name, source_id = table["table_name"], table["source_id"]
+        gql_reg, gql_tbl = _lookup_gql_remote_table(self.state, name, source_id)
+        if gql_reg is not None and gql_tbl is not None:
+            assert isinstance(gql_tbl, dict)
+            # The arguments carry the REMOTE name (e.g. ``name``, ``breedName``); the
+            # extracted nf_args are keyed by the GraphQL schema arg, which Provisa prefixes
+            # with ``_`` when it collides with a scalar field and stores in sql convention
+            # (``breedName`` → ``_breed_name``). Match through the naming authority: both
+            # sides reduce to the same sql name once the disambiguation ``_`` is dropped.
+            # A required one left without a value was refused above (REQ-1986).
+            _nf_canon = {_apply_sql_name(k.lstrip("_")): v for k, v in (nf_args or {}).items()}
+            # Every nf_arg the query pushed down for this table must distinguish the
+            # materialized cache entry — an argument resolves to its REMOTE name (so it is
+            # also forwarded to the remote fetch); any other filter still keyed here under
+            # its canonical name so two queries that differ only by that filter never
+            # collide on the same cache_table_name (REQ-848/REQ-941).
+            resolved = dict(_nf_canon)
+            for a in remote_arguments(gql_tbl):
+                canon = _apply_sql_name(a["name"].lstrip("_"))
+                if canon in _nf_canon:
+                    resolved[a["name"]] = resolved.pop(canon)
+            await _mat_gql_remote_table(
+                read.name,
+                gql_reg,
+                gql_tbl,
+                self.state,
+                self._held(table),
+                self.hot_threshold,
+                landed,
+                inline,
+                extra_selections=self.extra_selections.get(read.name),
+                variables=resolved or None,
+                registration=table,
             )
-            continue
-        if pipeline_table is not None:
-            # REQ-2100 (amended 2026-10-23): a code table's rows are landed, its arguments a
-            # pre-filter, and the engine runs the statement over them.
-            await _mat_pipeline_table(
-                tn,
-                pipeline_table,
-                state,
-                cache_rewrites,
-                values_cte_entries,
-                nf_args,
-                exec_tree,  # REQ-913: the statement's tree (connector_contract.Read.statement)
+            return
+        grpc_source_id, grpc_reg, grpc_query = _lookup_grpc_remote_table(
+            self.state, name, source_id
+        )
+        if grpc_reg is not None and grpc_query is not None:
+            assert grpc_source_id is not None
+            await _mat_grpc_remote_table(
+                read.name,
+                grpc_source_id,
+                grpc_reg,
+                grpc_query,
+                self.state,
+                self._held(table),
+                self.hot_threshold,
+                landed,
+                inline,
+                nf_args=nf_args,
+                registration=table,
             )
-            continue
-        # Hot cache: inline rows as VALUES CTE — avoids cross-catalog JOIN entirely
-        entry = hot.entries.get(table)
-        if entry is not None:
-            values_cte_entries[tn] = entry
-            log.warning("[MAT] hot VALUES CTE for %s (%d rows inline)", tn, len(entry.rows))
-            continue
 
-        ep = endpoints.get(table)
-        if ep is None:
-            gql_reg, gql_tbl = _lookup_gql_remote_table(state, table)
-            if gql_reg is not None:
-                assert gql_tbl is not None
-                assert isinstance(gql_tbl, dict)
-            if gql_reg is not None and gql_tbl is not None:
-                # The arguments carry the REMOTE name (e.g. ``name``, ``breedName``); the
-                # extracted nf_args are keyed by the GraphQL schema arg, which Provisa prefixes
-                # with ``_`` when it collides with a scalar field and stores in sql convention
-                # (``breedName`` → ``_breed_name``). Match through the naming authority: both
-                # sides reduce to the same sql name once the disambiguation ``_`` is dropped.
-                # A required one left without a value was refused above (REQ-1986).
-                from provisa.compiler.naming import apply_sql_name as _apply_sql_name
+    def _held(self, table: dict) -> _StatementHot:
+        """The hot tier for rows fetched for ``table``: held under its own id, whatever other table
+        of its name the statement reads."""
+        return _StatementHot(self.hot.manager, self.state, (table["id"],))
 
-                _nf_canon = {_apply_sql_name(k.lstrip("_")): v for k, v in (nf_args or {}).items()}
-                # Every nf_arg the query pushed down for this table must distinguish the
-                # materialized cache entry — an argument resolves to its REMOTE name (so it is
-                # also forwarded to the remote fetch); any other filter still keyed here under
-                # its canonical name so two queries that differ only by that filter never
-                # collide on the same cache_table_name (REQ-848/REQ-941).
-                resolved = dict(_nf_canon)
-                for a in remote_arguments(gql_tbl):
-                    canon = _apply_sql_name(a["name"].lstrip("_"))
-                    if canon in _nf_canon:
-                        resolved[a["name"]] = resolved.pop(canon)
-                # REQ-1661 (amended 2026-09-30): an unreachable remote fails the whole query --
-                # its UNION branch is never dropped to return the rest as complete.
-                await _mat_gql_remote_table(
-                    tn,
-                    gql_reg,
-                    gql_tbl,
-                    state,
-                    hot,
-                    _hot_threshold,
-                    cache_rewrites,
-                    values_cte_entries,
-                    extra_selections=(gql_remote_extra_selections or {}).get(tn),
-                    variables=resolved or None,
-                    registration=registrations[_sql_name(table)],
-                )
-                continue
-
-            grpc_source_id, grpc_reg, grpc_query = _lookup_grpc_remote_table(state, table)
-            if grpc_reg is not None and grpc_query is not None:
-                assert grpc_source_id is not None
-                await _mat_grpc_remote_table(  # a failed fetch fails the query (REQ-1661)
-                    tn,
-                    grpc_source_id,
-                    grpc_reg,
-                    grpc_query,
-                    state,
-                    hot,
-                    _hot_threshold,
-                    cache_rewrites,
-                    values_cte_entries,
-                    nf_args=nf_args,
-                    registration=registrations[_sql_name(table)],
-                )
-                continue
-
-            continue
+    async def _endpoint_rows(
+        self,
+        read: _TableRead,
+        table: dict,
+        endpoint: Any,
+        nf_args: dict | None,
+        landed: dict,
+        inline: dict,
+    ) -> None:
+        from provisa.quickbooks import pushdown as quickbooks_pushdown
+        from provisa.sparql import pushdown as sparql_pushdown
 
         await _mat_api_ep_table(
-            tn,
-            ep,
-            state,
-            hot,
-            _hot_threshold,
-            _META_COLS,
-            cache_rewrites,
-            values_cte_entries,
+            read.name,
+            endpoint,
+            self.state,
+            self._held(table),
+            self.hot_threshold,
+            {"_params_hash", "_cached_at"},
+            landed,
+            inline,
             nf_args=nf_args,
-            ctx=ctx,
+            ctx=self.ctx,
             pushed=(
-                sparql_pushdown.pushed_arguments(ep, exec_tree, tn)
-                or quickbooks_pushdown.pushed_arguments(ep, exec_tree, tn)  # REQ-2197
+                sparql_pushdown.pushed_arguments(endpoint, self.tree, read.name)
+                or quickbooks_pushdown.pushed_arguments(endpoint, self.tree, read.name)  # REQ-2197
             ),
-            registration=registrations[_sql_name(table)],
+            registration=table,
         )
-        if tn not in cache_rewrites and tn not in values_cte_entries:
-            log.warning("[MAT] %s could not be materialized — dropping union branch", tn)
-            dropped_tables[tn] = "could not be materialized"
-
-    return cache_rewrites, values_cte_entries, dropped_tables
+        if not landed and not inline:
+            log.warning("[MAT] %s could not be materialized — dropping union branch", read.key)
+            self.dropped[read.key] = "could not be materialized"

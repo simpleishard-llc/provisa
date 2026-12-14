@@ -25,6 +25,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import insert, select
 
+from provisa.api.org_runtime import OrgRuntime
 from provisa.auth import role_grants
 from provisa.core import offer_hooks, settings_catalog
 from provisa.core.schema_org import (
@@ -284,12 +285,8 @@ async def test_the_one_run_sweeps_the_grants_and_records_the_entries(control_pla
         return {}
 
     monkeypatch.setattr("provisa.core.org_settings.resolve_org_config", _settings)
-    reloaded: list = []
-    monkeypatch.setattr(
-        type(state),
-        "held_entitlements",
-        property(lambda s: None, lambda s, held: reloaded.append(held)),
-    )
+    runtime = OrgRuntime(org_id="acme")
+    monkeypatch.setattr(type(state), "_active_runtime", lambda _s: runtime)
     # REQ-2219: a removed grant recomputes its holder's effective rows from the org's runtime.
     # The model store above stands in for that runtime's, so the recompute is recorded here.
     recomputed: list[str] = []
@@ -301,7 +298,9 @@ async def test_the_one_run_sweeps_the_grants_and_records_the_entries(control_pla
     monkeypatch.setattr("provisa.entitlements.effective_store.write_person", _write_person)
     outcome = await expiry_run.run_org("acme")
     assert recomputed == ["ada"]
-    assert list(reloaded[-1]) == ["bob"]  # the runtime reads the store as the run left it
+    assert list(runtime.held_entitlements) == [
+        "bob"
+    ]  # the runtime reads the store as the run left it
     assert [(g.user_id, g.role_id) for g in outcome.grants.expired] == [("ada", "org_admin")]
     assert [d.rule.rule_key for d in outcome.entries.expired] == [entry]
     async with db.acquire() as conn:

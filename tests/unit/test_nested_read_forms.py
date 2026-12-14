@@ -54,7 +54,19 @@ def duck():
 
 
 @pytest.fixture(scope="module")
-def postgres(embedded_postgres):
+def postgres(_city_on_postgres):
+    """PostgreSQL whose keys are indexed: each read is stated per row of its parent."""
+    return _city_on_postgres(city_rows.on_postgres)
+
+
+@pytest.fixture(scope="module")
+def unindexed(_city_on_postgres):
+    """PostgreSQL with no index: each read is grouped."""
+    return _city_on_postgres(city_rows.unindexed)
+
+
+@pytest.fixture(scope="module")
+def _city_on_postgres(embedded_postgres):
     name = f"nested_forms_{uuid.uuid4().hex[:8]}"
     with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as admin:
         admin.execute(f"CREATE DATABASE {name}")  # pyright: ignore[reportArgumentType]
@@ -70,18 +82,21 @@ def postgres(embedded_postgres):
                         CITY[table],
                     )
 
-            def read(tree, params):
-                cur = psycopg.RawCursor(con)
-                cur.execute(city_rows.on_postgres(tree), params)
-                return cur.fetchall()
+            def read_by(written):
+                def read(tree, params):
+                    cur = psycopg.RawCursor(con)
+                    cur.execute(written(tree), params)
+                    return cur.fetchall()
 
-            yield read
+                return read
+
+            yield read_by
         admin.execute(f"DROP DATABASE {name}")  # pyright: ignore[reportArgumentType]
 
 
 @pytest.mark.parametrize("roots", ROOTS)
 @pytest.mark.parametrize("case", list(QUERIES))
-@pytest.mark.parametrize("engine", ["postgres", "duck"])
+@pytest.mark.parametrize("engine", ["postgres", "unindexed", "duck"])
 def test_the_answer_is_the_flat_rowsanswer(request, engine, case, roots):
     read = request.getfixturevalue(engine)
     query = f"{{ zones({roots}) {{ id kind {QUERIES[case]} }} }}"
@@ -90,7 +105,7 @@ def test_the_answer_is_the_flat_rowsanswer(request, engine, case, roots):
     assert len(nested) == (9 if "limit" in roots else 40)
 
 
-@pytest.mark.parametrize("engine", ["postgres", "duck"])
+@pytest.mark.parametrize("engine", ["postgres", "unindexed", "duck"])
 def test_a_to_one_s_answer_is_the_flat_rowsanswer(request, engine):
     read = request.getfixturevalue(engine)
     query = (
@@ -161,7 +176,7 @@ def test_the_roots_are_chosen_before_a_read_runs_for_each():
     assert tree.sql("postgres").endswith(f" {tree.args['limit'].sql('postgres').strip()}")
 
 
-@pytest.mark.parametrize("engine", ["postgres", "duck"])
+@pytest.mark.parametrize("engine", ["postgres", "unindexed", "duck"])
 def test_a_name_selected_twice_is_one_member(request, engine):
     read = request.getfixturevalue(engine)
     root, tree = compiled("{ zones { id trips { fare id fare } } }")
@@ -339,7 +354,7 @@ _HOSTILE = [
 ]
 
 
-@pytest.mark.parametrize("engine", ["postgres", "duck"])
+@pytest.mark.parametrize("engine", ["postgres", "unindexed", "duck"])
 def test_hostile_strings_are_read_back_as_they_are(engine, embedded_postgres):
     root, sql = statement(model(["txt"]), "{ vals { children(order_by: [{id: asc}]) { id txt } } }")
     tree = sqlglot.parse_one(sql, read="postgres")
