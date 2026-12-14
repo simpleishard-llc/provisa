@@ -94,7 +94,7 @@ escape; `fromisoformat` text with a UTC offset that has a fraction of a second.
 
 ## Tests
 
-- `rust/encoders/grpc/test.sh`: the crate's own tests (`cargo test`; the JSON reader and writer,
+- `rust/test.sh encoders/grpc`: the crate's own tests (`cargo test`; the JSON reader and writer,
   `int()` / `float()` / `fromisoformat` of text).
 - `tests/unit/grpc_encoder/test_differential.py`: the differential above.
 - `tests/unit/test_grpc_values_exact.py`: REQ-1965's values through the servicer's own query path,

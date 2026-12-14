@@ -16,6 +16,7 @@ mod pyrows;
 // A named zone's offset at an instant, as zoneinfo finds it: the pgwire crate's zone code, read
 // in by path so both encoders answer from one tz database (J498).
 #[path = "../../../pgwire/src/tz.rs"]
+#[allow(dead_code)] // Zone::names: the pgwire module lists the zones
 mod tz;
 #[path = "../../../pgwire/src/tz_rules.rs"]
 #[allow(dead_code)] // TZDB_VERSION: the pgwire module reports it
