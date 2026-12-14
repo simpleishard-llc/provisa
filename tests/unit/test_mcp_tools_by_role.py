@@ -111,7 +111,7 @@ async def _serving(state: Any) -> AsyncGenerator[tuple[Any, Connect]]:
     from mcp.client.streamable_http import streamable_http_client
 
     mcp = mcp_server.build_mcp_server(state)
-    app = mcp_server._wrap_role_auth(mcp.streamable_http_app(), state, require_token=False)
+    app = mcp_server.mcp_http_app(mcp, state, require_token=False)
 
     @asynccontextmanager
     async def connect(query: str = "", token: str | None = None) -> AsyncGenerator[Any]:

@@ -72,7 +72,7 @@ async def _serving(state: Any) -> AsyncGenerator[tuple[Any, Connect]]:
     from mcp.client.streamable_http import streamable_http_client
 
     mcp = mcp_server.build_mcp_server(state)
-    app = mcp_server._wrap_role_auth(mcp.streamable_http_app(), state, require_token=False)
+    app = mcp_server.mcp_http_app(mcp, state, require_token=False)
 
     @asynccontextmanager
     async def connect(query: str = "", notes: list | None = None) -> AsyncGenerator[Any]:
@@ -220,7 +220,7 @@ async def test_the_setting_defaults_to_full():
 async def test_an_unknown_mode_is_refused_by_name():
     state = _state()
     mcp = mcp_server.build_mcp_server(state)
-    app = mcp_server._wrap_role_auth(mcp.streamable_http_app(), state, require_token=False)
+    app = mcp_server.mcp_http_app(mcp, state, require_token=False)
     async with mcp.session_manager.run():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=_BASE) as h:
             response = await h.post(

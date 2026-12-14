@@ -1926,6 +1926,12 @@ def _wrap_role_auth(app: Any, state: Any, *, require_token: bool) -> Any:
     return _middleware
 
 
+def mcp_http_app(mcp: Any, state: Any, *, require_token: bool) -> Any:
+    """The ASGI app of the MCP server ``mcp``: each request authenticated (:func:`_wrap_role_auth`),
+    then answered by the Streamable-HTTP transport."""
+    return _wrap_role_auth(mcp.streamable_http_app(), state, require_token=require_token)
+
+
 def _uvicorn_config(app: Any, fd: int, ssl_kwargs: dict[str, Any]) -> Any:
     """The MCP server's uvicorn config, one that leaves the process's loggers alone.
 
@@ -2006,12 +2012,11 @@ def start_mcp_server(state: Any, log_: logging.Logger | None = None) -> Any | No
         mcp.settings.transport_security = TransportSecuritySettings(
             enable_dns_rebinding_protection=False
         )
-    app = mcp.streamable_http_app()
     # REQ-1105: map each remote request's bearer token to a role before it reaches a tool. A
     # non-loopback bind exposes MCP off-box, so a bearer is REQUIRED there (no anonymous off-loopback
     # access); a loopback bind keeps the pinned-role stdio posture but still honors a bearer if sent.
     require_token = host not in ("127.0.0.1", "localhost", "::1")
-    app = _wrap_role_auth(app, state, require_token=require_token)
+    app = mcp_http_app(mcp, state, require_token=require_token)
 
     # REQ-1900/1901: `uvicorn.run(host=, port=)` binds its own socket with no SO_REUSEPORT (unlike
     # the bolt/pgwire fix in this same requirement), so under `--workers N` every worker but the
