@@ -1,0 +1,120 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""What a tier the demo image's check runs was doing while it did not answer (REQ-2006).
+
+Docker Image run 49190164019: every thread of the tier stood still for about 70 seconds, the
+control plane ended the transactions they held open, and the open in progress was answered 500.
+Nothing in the tier's log said whether its process or the whole machine had stopped. This watch,
+in the check's own process, asks the tier ``/live`` on a timer. A tier that does not answer has
+every thread's stack written to its log (SIGUSR1, main.py: written without the GIL, so a thread
+that keeps it is named too), and the machine's memory is printed beside it. A watch that was
+itself held up says so: then the machine stopped, not the tier."""
+
+# Requirements: REQ-2006
+
+from __future__ import annotations
+
+import signal
+import subprocess
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import httpx
+
+#: How often the tier is asked, and how long it has to answer before its stacks are written.
+_ASK_EVERY_S = 2.0
+_ANSWER_WITHIN_S = 5.0
+#: The memory lines the check prints: the machine's, which a container's /proc shows.
+_MEMINFO = ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree")
+_VMSTAT = ("oom_kill", "pgmajfault", "pswpout")
+
+
+def machine_memory(proc: Path = Path("/proc")) -> dict[str, int]:
+    """The machine's memory in MiB and its counts of killed processes, major faults and pages
+    swapped out since boot."""
+    read = {}
+    for line in (proc / "meminfo").read_text().splitlines():
+        name, value = line.split(":", 1)
+        if name in _MEMINFO:
+            read[name] = int(value.split()[0]) // 1024
+    for line in (proc / "vmstat").read_text().splitlines():
+        name, value = line.split()
+        if name in _VMSTAT:
+            read[name] = int(value)
+    return read
+
+
+class TierWatch:
+    """Watches the tier ``process`` at ``base`` on a thread of its own, from entry to exit."""
+
+    def __init__(
+        self,
+        base: str,
+        process: subprocess.Popen,
+        *,
+        ask_every: float = _ASK_EVERY_S,
+        answer_within: float = _ANSWER_WITHIN_S,
+        memory: Callable[[], dict[str, int]] = machine_memory,
+        say: Callable[[str], None] = lambda line: print(line, flush=True),
+    ) -> None:
+        self._base = base
+        self._process = process
+        self._ask_every = ask_every
+        self._answer_within = answer_within
+        self._memory = memory
+        self._say = say
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="demo-tier-watch", daemon=True)
+        self._least: dict[str, int] = {}
+
+    def __enter__(self) -> TierWatch:
+        self._say(f"memory as the demos open: {self._memory()}")
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._stop.set()
+        self._thread.join()
+        self._say(f"memory when the demos ended: {self._memory()}; least available: {self._least}")
+
+    def _answers(self) -> bool:
+        try:
+            httpx.get(f"{self._base}/live", timeout=self._answer_within)
+        except httpx.TransportError:
+            return False
+        return True
+
+    def _run(self) -> None:
+        silent_since: float | None = None
+        asked = time.monotonic()
+        while not self._stop.wait(self._ask_every):
+            woke = time.monotonic()
+            late = woke - asked - self._ask_every
+            if late > self._answer_within:
+                self._say(f"the watch itself was held up {late:.0f}s: the machine stopped")
+            answered = self._answers()
+            now = time.monotonic()
+            memory = self._memory()
+            if not self._least or memory["MemAvailable"] < self._least["MemAvailable"]:
+                self._least = memory
+            if answered:
+                if silent_since is not None:
+                    self._say(f"the tier answers again after {now - silent_since:.0f}s: {memory}")
+                silent_since = None
+            elif self._process.poll() is None:
+                silent_since = woke if silent_since is None else silent_since
+                self._say(
+                    f"the tier has not answered for {now - silent_since:.0f}s; its threads are in "
+                    f"its log: {memory}"
+                )
+                self._process.send_signal(signal.SIGUSR1)
+            asked = time.monotonic()

@@ -56,6 +56,7 @@ from pathlib import Path
 import httpx
 import yaml
 
+from provisa.api.demo_tier_watch import TierWatch
 from provisa.core.demo_image import TEMPLATES_ENV, StagedDemos
 from provisa.core.fake_redis_server import FakeRedisServer
 
@@ -363,21 +364,42 @@ def _open_and_read(
             bundles = work / "data" / "demo-bundles"
             versions = StagedDemos.read(bundles).demos
             directories = {name: bundles / name / versions[name] for name in demos}
-            with httpx.Client(base_url=base) as client:
-                failed = open_each(
-                    client,
-                    demos,
-                    timeout,
-                    read=lambda name, visitor: read_stores(
-                        client, directories[name], visitor, timeout
-                    ),
-                )
+            with TierWatch(base, tier), tier_client(base) as client:
+                try:
+                    failed = open_each(
+                        client,
+                        demos,
+                        timeout,
+                        read=lambda name, visitor: read_stores(
+                            client, directories[name], visitor, timeout
+                        ),
+                    )
+                except httpx.TransportError as lost:
+                    raise PrepareError(_lost(lost, tier, log)) from lost
             if failed:
                 raise PrepareError("demos not opened: " + "; ".join(failed) + f"\n{_tail(log)}")
     finally:
         if redis is not None:
             redis.stop()
         _stop_control_plane(work)
+
+
+def tier_client(base: str) -> httpx.Client:
+    """A client of the tier at ``base`` that sends each request on a connection of its own. The
+    server closes a connection once a request on it raised, after its 500 is sent: the next request
+    sent on that connection is dropped unanswered, so a demo refused by a 500 ended the run as
+    "Server disconnected", unnamed, with the demos after it never opened (Docker Image run
+    49190164019)."""
+    return httpx.Client(base_url=base, limits=httpx.Limits(max_keepalive_connections=0))
+
+
+def _lost(lost: httpx.TransportError, tier: subprocess.Popen, log: Path) -> str:
+    """Why a run ends on a request the tier did not answer: the request, whether the tier had
+    exited and with what code, and its log's tail."""
+    code = tier.poll()
+    state = "the tier is still running" if code is None else f"the tier exited ({code})"
+    request = lost.request
+    return f"{request.method} {request.url.path}: {lost!r}; {state}:\n{_tail(log)}"
 
 
 def _wait_for_place(
