@@ -50,6 +50,10 @@ def _seed(db: Path) -> None:
         con.executemany(
             "INSERT INTO items VALUES (?, ?)", [(i, f"item {i}") for i in range(1, _ROWS + 1)]
         )
+        con.execute("CREATE TABLE shelves (id INTEGER, shelf_code TEXT)")
+        con.executemany(
+            "INSERT INTO shelves VALUES (?, ?)", [(i, f"shelf {i}") for i in range(1, _ROWS + 1)]
+        )
         con.commit()
     finally:
         con.close()
@@ -91,7 +95,22 @@ def start_server(work: Path):
                     {"name": "id", "data_type": "integer", "visible_to": [_ROLE]},
                     {"name": "name", "data_type": "varchar", "visible_to": [_ROLE]},
                 ],
-            }
+            },
+            {
+                "source_id": "items-sqlite",
+                "domain_id": "store",
+                "schema": "default",
+                "table": "shelves",
+                "columns": [
+                    {
+                        "name": "id",
+                        "data_type": "integer",
+                        "visible_to": [_ROLE],
+                        "is_primary_key": True,
+                    },
+                    {"name": "shelf_code", "data_type": "varchar", "visible_to": [_ROLE]},
+                ],
+            },
         ],
     }
     cfg_path = work / "config.yaml"
@@ -182,13 +201,15 @@ def landed(server, handle: dict) -> Path:
     return path
 
 
-def assert_served_to_owner_only(server, handle: dict, rows: int) -> None:
+def assert_served_to_owner_only(
+    server, handle: dict, rows: int, columns: tuple[str, ...] = ("id", "name")
+) -> None:
     url = handle["redirect_url"]
     owner = httpx.get(url, headers=login(server, "ada"), timeout=60)
     assert owner.status_code == 200, owner.text
     assert owner.headers["content-type"].startswith("text/csv")
     body = list(csv.reader(owner.text.splitlines()))
-    assert body[0] == ["id", "name"]
+    assert body[0] == list(columns)
     assert len(body) - 1 == rows == handle["row_count"]
     assert owner.content == landed(server, handle).read_bytes()
 
@@ -210,7 +231,85 @@ def test_a_result_over_the_threshold_lands_in_the_org_folder(server):
     assert handle["content_type"] == "text/csv"
     assert handle["expires_in"] > 0
     landed(server, handle)
-    assert_served_to_owner_only(server, handle, _ROWS)
+    # REQ-1630: every row of a registered table carries its table's name and domain, and a REST
+    # read that names no fields answers them inline too (the parity test below).
+    assert_served_to_owner_only(server, handle, _ROWS, ("id", "name", "_name_", "_domain_"))
+
+
+def _rest_rows(body: dict) -> list[dict]:
+    return body["data"]
+
+
+def _jsonapi_rows(body: dict) -> list[dict]:
+    return [{"id": r["id"], **r["attributes"]} for r in body["data"]]
+
+
+def _cypher_rows(body: dict) -> list[dict]:
+    assert all(list(r) == body["columns"] for r in body["rows"]), body
+    return body["rows"]
+
+
+def _get(path: str):
+    return lambda server, headers: httpx.get(
+        f"{server.base_url}{path}", headers=headers, timeout=120
+    )
+
+
+def _cypher(server, headers: dict[str, str]):
+    query = "MATCH (s:Shelves) RETURN s.id AS id, s.shelf_code AS code ORDER BY s.id LIMIT 5"
+    return httpx.post(
+        f"{server.base_url}/data/cypher", json={"query": query}, headers=headers, timeout=120
+    )
+
+
+# One read of five rows per buffered surface: the request, the rows of its inline answer, and
+# where its answer carries the delivery's handle.
+_READS = {
+    "rest": (
+        _get("/data/rest/store/shelves?limit=5&order_by.id=asc"),
+        _rest_rows,
+        lambda body: body["meta"]["redirect"],
+    ),
+    "rest_fields": (
+        _get("/data/rest/store/shelves?limit=5&order_by.id=asc&fields=id,shelf_code"),
+        _rest_rows,
+        lambda body: body["meta"]["redirect"],
+    ),
+    "jsonapi": (
+        _get("/data/jsonapi/store/shelves?page[size]=5&sort=id"),
+        _jsonapi_rows,
+        lambda body: body["meta"]["redirect"],
+    ),
+    "cypher": (_cypher, _cypher_rows, lambda body: body["redirect"]),
+}
+_ASKS = {
+    "forced": {"X-Provisa-Redirect": "true", "X-Provisa-Redirect-Format": "csv"},
+    "over_its_threshold": {
+        "X-Provisa-Redirect-Threshold": "2",
+        "X-Provisa-Redirect-Format": "csv",
+    },
+}
+
+
+@pytest.mark.parametrize("ask", _ASKS)
+@pytest.mark.parametrize("surface", _READS)
+def test_the_saved_file_holds_what_the_inline_answer_holds(server, surface, ask):
+    """The same read, answered inline and saved: the same columns, in the same order, and rows."""
+    read, rows_of, handle_of = _READS[surface]
+    headers = login(server, "ada")
+    resp = read(server, headers)
+    assert resp.status_code == 200, resp.text
+    inline = rows_of(resp.json())
+    assert len(inline) == 5, inline
+    if surface == "rest":
+        assert (inline[0]["_name_"], inline[0]["_domain_"]) == ("shelves", "store")
+
+    resp = read(server, {**headers, **_ASKS[ask]})
+    assert resp.status_code == 200, resp.text
+    handle = handle_of(resp.json())
+    saved = list(csv.reader(landed(server, handle).read_text().splitlines()))
+    assert saved == [list(inline[0]), *[[str(v) for v in r.values()] for r in inline]]
+    assert handle["row_count"] == 5
 
 
 def test_a_graphql_result_over_the_threshold_it_names_lands_in_the_org_folder(server):
