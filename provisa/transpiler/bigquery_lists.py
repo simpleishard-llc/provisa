@@ -128,7 +128,13 @@ def _of_elements(
     if membership:
         form: exp.Expr = exp.In(this=value.copy(), expressions=elements)
         return exp.Paren(this=exp.Not(this=form) if every else form)
-    each = [type(comparison)(this=value.copy(), expression=element) for element in elements]
+    # BigQuery refuses a comparison with NULL written out, whose answer is null.
+    each = [
+        _null()
+        if isinstance(element, exp.Null)
+        else type(comparison)(this=value.copy(), expression=element)
+        for element in elements
+    ]
     joined = (exp.and_ if every else exp.or_)(*each, copy=False)
     return exp.Paren(this=joined)
 

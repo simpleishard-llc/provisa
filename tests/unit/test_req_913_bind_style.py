@@ -200,6 +200,7 @@ def test_the_statement_is_written_for_each_drivers_bind_style(
             "a > ALL(ARRAY['1', NULL]::int[])",
             "(a > CAST('1' AS INT64) AND a > CAST(NULL AS INT64))",
         ),
+        ("a > ANY(ARRAY[1, NULL])", "(a > 1 OR CAST(NULL AS BOOL))"),
         ("a < SOME(VALUES (1), (2))", "(a < 1 OR a < 2)"),
         ("a = ANY('{x,\"y,z\",NULL}')", "(a IN ('x', 'y,z', NULL))"),
         ("a = ANY('{1,2}'::int[])", "(a IN (CAST('1' AS INT64), CAST('2' AS INT64)))"),

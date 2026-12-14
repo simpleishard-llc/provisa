@@ -72,6 +72,11 @@ _AGGREGATED = Limitation(
     "either would be of the list's elements.",
     AGGREGATED,
 )
+_CORRELATED = Limitation(
+    "A comparison other than = ANY and <> ALL whose left side is a query that reads the row around "
+    "it fails with BigQuery's own error (it cannot be de-correlated), unless the statement writes "
+    "the elements."
+)
 _VOLATILE = Limitation(
     "A left side that answers anew each time it is asked (random()) is asked once for each "
     "element, where PostgreSQL asks it once."
@@ -99,7 +104,7 @@ OF_ROWS = Feature(
     read=Side(
         rules=(Rule(None, _WRITTEN),),
         limitations={
-            "bigquery": (_AGGREGATED, _JOINED, _VOLATILE, _NAN),
+            "bigquery": (_AGGREGATED, _CORRELATED, _JOINED, _VOLATILE, _NAN),
             "clickhouse": _not_had(
                 "= ANY and <> ANY of a query fail with ClickHouse's syntax error.",
                 "The ordered comparisons (>, >=, <, <=) pass over a NULL among the rows, where "
@@ -137,7 +142,7 @@ OF_A_LIST = Feature(
     read=Side(
         rules=(Rule(None, _WRITTEN),),
         limitations={
-            "bigquery": (_AGGREGATED, _UNTYPED, _VOLATILE, _NAN),
+            "bigquery": (_AGGREGATED, _CORRELATED, _UNTYPED, _VOLATILE, _NAN),
             "duckdb": _not_had(
                 "A NULL list is read as an empty one: ANY of it is false and ALL true, where "
                 "PostgreSQL's are NULL. ALL of a natively array column is NULL of a NULL array."
