@@ -336,7 +336,9 @@ async def test_registration_suggests_json_for_a_native_array_struct_or_map(
 async def test_a_column_that_is_json_at_its_source_carries_no_hidden_attribute(monkeypatch):
     from provisa.api.admin.schema_query import resolve_available_columns_metadata
 
-    answers = {"PRIMARY": [], "KEY": [], "pk": [], "": [("id", "int"), ("doc", "json")]}
+    # MySQL's catalog reports a column's precision and scale beside its type.
+    listed = [("id", "int", 10, 0), ("doc", "json", None, None)]
+    answers = {"PRIMARY": [], "KEY": [], "pk": [], "": listed}
     _state(
         monkeypatch,
         _source(stype=SourceType.mysql, replicate=0, cache_ttl=60),
