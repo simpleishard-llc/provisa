@@ -134,7 +134,7 @@ def _bolt(boot, role: str) -> set[int]:
         driver.close()
 
 
-def _grpc(boot, role: str) -> set[int]:
+def _grpc(boot, role: str, metadata: tuple[tuple[str, str], ...] = ()) -> set[int]:
     import grpc
     from google.protobuf.message_factory import GetMessageClass
 
@@ -157,7 +157,8 @@ def _grpc(boot, role: str) -> set[int]:
             request_serializer=req_cls.SerializeToString,
             response_deserializer=resp_cls.FromString,
         )
-        return {m.id for m in rpc(req_cls(), metadata=(("x-provisa-role", role),), timeout=120)}
+        sent = (("x-provisa-role", role), *metadata)
+        return {m.id for m in rpc(req_cls(), metadata=sent, timeout=120)}
     finally:
         channel.close()
 

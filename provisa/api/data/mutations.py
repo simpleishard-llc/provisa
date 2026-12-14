@@ -425,6 +425,26 @@ def _split_action_fields(document, state) -> tuple[list, list]:
     return action_sels, regular_names
 
 
+async def _planned_write(mutation, role_id, state):
+    """The governed plan of ``mutation``'s statement. A refusal is its 403: the approval hook's
+    denial under its own code and reason (REQ-203), as a read's is; any other as not admitted."""
+    from provisa.compiler.directives import NO_CACHE_HINT
+    from provisa.pgwire._pipeline import ApprovalDenied, _govern_and_route_compiled
+
+    try:
+        return await _govern_and_route_compiled(
+            mutation.pipeline_statement(),
+            role_id,
+            state=state,
+            cache_hint=NO_CACHE_HINT,
+            sdl_joins=True,
+        )
+    except ApprovalDenied as exc:
+        raise ApiError(403, exc.code, str(exc), reason=exc.reason) from exc
+    except PermissionError as exc:
+        raise ApiError(403, "data.write_not_admitted", str(exc), role=role_id) from exc
+
+
 async def _handle_mutation(
     document, ctx, state, variables, role_id, request=None
 ):  # REQ-032, REQ-033, REQ-034, REQ-035, REQ-036, REQ-172, REQ-173, REQ-176
@@ -458,24 +478,14 @@ async def _handle_mutation(
     # goes through — the admission (the role's write right and its write grant: columns,
     # presets, rows touched and rows left behind, REQ-2074), the lowering to the source,
     # the execution, and the steps after a write (pgwire._pipeline._after_write).
-    from provisa.compiler.directives import NO_CACHE_HINT
-    from provisa.pgwire._pipeline import _execute_plan, _govern_and_route_compiled
+    from provisa.pgwire._pipeline import _execute_plan
 
     from provisa.compiler.mutation_gen import mutation_answer
     from provisa.executor.serialize import result_records
 
     data: dict = {}
     for mutation in mutations:
-        try:
-            plan = await _govern_and_route_compiled(
-                mutation.pipeline_statement(),
-                role_id,
-                state=state,
-                cache_hint=NO_CACHE_HINT,
-                sdl_joins=True,
-            )
-        except PermissionError as exc:
-            raise ApiError(403, "data.write_not_admitted", str(exc), role=role_id) from exc
+        plan = await _planned_write(mutation, role_id, state)
         try:
             result = await _execute_plan(plan, state)
         except Exception as e:  # allow-ble: request boundary — a source or driver error of any type is this mutation's outcome, answered as a 500

@@ -508,21 +508,41 @@ def admit_rows(
     if rows is None or _every_row(check):
         return
     assert check is not None
+    hold_rows(
+        gov,
+        table_id,
+        name,
+        check,
+        columns,
+        rows,
+        session_vars or {},
+        kind="COPY into",
+        label=_label(grant, "check"),
+    )
+
+
+def hold_rows(
+    gov: "GovernanceContext",
+    table_id: int,
+    name: str,
+    check: Rule,
+    columns: list[str],
+    rows: list[list],
+    session_vars: dict[str, str],
+    *,
+    kind: str,
+    label: str,
+) -> None:
+    """Refuse rows given as values, each in the order of ``columns``, unless every one of them
+    passes ``check``; nothing is written yet."""
+    read = {c.name for c in check.find_all(exp.Column)}
     for row in rows:
         supplied: dict[str, exp.Expression] = {
             column: exp.convert(value)  # pyright: ignore[reportAssignmentType]  # sqlglot stub types convert as Expr
             for column, value in zip(columns, row, strict=False)
+            if column in read
         }
-        _admit_row(
-            gov,
-            table_id,
-            name,
-            check,
-            supplied,
-            session_vars or {},
-            kind="COPY into",
-            label=_label(grant, "check"),
-        )
+        _admit_row(gov, table_id, name, check, supplied, session_vars, kind=kind, label=label)
 
 
 def _admit_new_values(

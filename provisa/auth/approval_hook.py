@@ -56,13 +56,39 @@ class ApprovalRequest:  # REQ-555
 class ApprovalResponse:  # REQ-555
     """Result from the approval hook (REQ-203).
 
-    ``additional_filter`` is an optional raw SQL predicate that the caller ANDs into
-    the query's WHERE clause after governance, narrowing the result further.
+    ``additional_filter`` is an optional SQL condition held on every covered table of the request
+    (``compiler.approval_filter``).
+
+    Only True approves. An answer that says neither true nor false, or whose filter is no text, is
+    a denial that says so, whichever hook gave it: read as truth, ``"false"`` would approve.
     """
 
     approved: bool
     reason: str = ""
     additional_filter: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.approved, bool):
+            self.approved, self.reason = False, "its answer is neither true nor false"
+        elif self.approved and self.additional_filter is not None:
+            if not isinstance(self.additional_filter, str) or not self.additional_filter.strip():
+                self.approved, self.reason = False, "its filter is not one condition"
+
+
+def _answered(response: httpx.Response) -> ApprovalResponse:
+    """What an HTTP hook answered. A body that is no JSON object approves nothing: it is an answer,
+    so the fallback, which is for a hook that gives none, does not stand in for it."""
+    try:
+        answer = response.json()
+    except ValueError:
+        answer = None
+    if not isinstance(answer, dict):
+        return ApprovalResponse(approved=False, reason="its answer is not a JSON object")
+    return ApprovalResponse(
+        approved=answer.get("approved"),  # pyright: ignore[reportArgumentType]  # judged there
+        reason=str(answer.get("reason", "")),
+        additional_filter=answer.get("additional_filter"),
+    )
 
 
 @dataclass
@@ -72,7 +98,7 @@ class ApprovalHookConfig:  # REQ-247
     type: HookType = HookType.WEBHOOK
     url: str = ""
     socket_path: str = ""
-    timeout_ms: int = 5000
+    timeout_ms: int = 500
     fallback: FallbackPolicy = FallbackPolicy.DENY
     scope: str = ""
     circuit_breaker_threshold: int = 5
@@ -80,13 +106,27 @@ class ApprovalHookConfig:  # REQ-247
 
 
 class CircuitBreaker:  # REQ-556
-    """Track consecutive failures; open after threshold, half-open after cooldown."""
+    """Track consecutive failures; open after threshold, half-open after cooldown.
+
+    Half-open, one call is let through as a trial: it closes the breaker, or opens it for another
+    cooldown. A hook is asked from many threads at once (REQ-1882)."""
 
     def __init__(self, threshold: int = 5, cooldown_s: float = 30.0) -> None:
         self._threshold = threshold
         self._cooldown_s = cooldown_s
         self._consecutive_failures = 0
         self._opened_at: float | None = None
+        self._lock = threading.Lock()
+
+    def admits(self) -> bool:
+        """Whether a call may be made now. The trial of a half-open breaker is taken by asking:
+        every other call finds it open until the trial ends, or another cooldown passes."""
+        with self._lock:
+            if self.is_open:
+                return False
+            if self.is_half_open:
+                self._opened_at = time.monotonic()
+            return True
 
     @property
     def is_open(self) -> bool:
@@ -108,13 +148,15 @@ class CircuitBreaker:  # REQ-556
         return (time.monotonic() - self._opened_at) >= self._cooldown_s
 
     def record_success(self) -> None:
-        self._consecutive_failures = 0
-        self._opened_at = None
+        with self._lock:
+            self._consecutive_failures = 0
+            self._opened_at = None
 
     def record_failure(self) -> None:
-        self._consecutive_failures += 1
-        if self._consecutive_failures >= self._threshold and self._opened_at is None:
-            self._opened_at = time.monotonic()
+        with self._lock:
+            self._consecutive_failures += 1
+            if self._consecutive_failures >= self._threshold:
+                self._opened_at = time.monotonic()
 
 
 class ApprovalHook(ABC):  # REQ-203
@@ -136,7 +178,7 @@ class WebhookApprovalHook(ApprovalHook):  # REQ-246
         )
 
     async def evaluate(self, request: ApprovalRequest) -> ApprovalResponse:
-        if self._breaker.is_open and not self._breaker.is_half_open:
+        if not self._breaker.admits():
             return self._fallback_response("circuit breaker open")
 
         payload = _request_to_dict(request)
@@ -144,16 +186,11 @@ class WebhookApprovalHook(ApprovalHook):  # REQ-246
             async with httpx.AsyncClient() as client:
                 resp = await client.post(self._url, json=payload, timeout=self._timeout)
                 resp.raise_for_status()
-                data = resp.json()
-                self._breaker.record_success()
-                return ApprovalResponse(
-                    approved=data.get("approved", False),
-                    reason=data.get("reason", ""),
-                    additional_filter=data.get("additional_filter"),
-                )
         except Exception:
             self._breaker.record_failure()
             return self._fallback_response("webhook call failed")
+        self._breaker.record_success()
+        return _answered(resp)
 
     def _fallback_response(self, reason: str) -> ApprovalResponse:
         if self._fallback == FallbackPolicy.ALLOW:
@@ -194,7 +231,7 @@ class GrpcApprovalHook(ApprovalHook):  # REQ-246, REQ-555
                 raise RuntimeError("grpcio required for gRPC approval hook")
 
     async def evaluate(self, request: ApprovalRequest) -> ApprovalResponse:
-        if self._breaker.is_open and not self._breaker.is_half_open:
+        if not self._breaker.admits():
             return self._fallback_response("circuit breaker open")
 
         try:
@@ -215,15 +252,16 @@ class GrpcApprovalHook(ApprovalHook):  # REQ-246, REQ-555
             proto_resp = await asyncio.to_thread(
                 self._stub.Evaluate, proto_req, timeout=self._timeout
             )
-            self._breaker.record_success()
-            return ApprovalResponse(
-                approved=proto_resp.approved,
-                reason=proto_resp.reason,
-                additional_filter=proto_resp.additional_filter or None,
-            )
         except Exception:
             self._breaker.record_failure()
             return self._fallback_response("grpc call failed")
+        self._breaker.record_success()
+        return ApprovalResponse(
+            approved=proto_resp.approved,
+            reason=proto_resp.reason,
+            # proto3 has no unset string: an empty one is no filter.
+            additional_filter=proto_resp.additional_filter or None,
+        )
 
     def _fallback_response(self, reason: str) -> ApprovalResponse:
         if self._fallback == FallbackPolicy.ALLOW:
@@ -244,7 +282,7 @@ class UnixSocketApprovalHook(ApprovalHook):  # REQ-246
         )
 
     async def evaluate(self, request: ApprovalRequest) -> ApprovalResponse:
-        if self._breaker.is_open and not self._breaker.is_half_open:
+        if not self._breaker.admits():
             return self._fallback_response("circuit breaker open")
 
         payload = _request_to_dict(request)
@@ -253,16 +291,11 @@ class UnixSocketApprovalHook(ApprovalHook):  # REQ-246
             async with httpx.AsyncClient(transport=transport) as client:
                 resp = await client.post(self._url, json=payload, timeout=self._timeout)
                 resp.raise_for_status()
-                data = resp.json()
-                self._breaker.record_success()
-                return ApprovalResponse(
-                    approved=data.get("approved", False),
-                    reason=data.get("reason", ""),
-                    additional_filter=data.get("additional_filter"),
-                )
         except Exception:
             self._breaker.record_failure()
             return self._fallback_response("unix socket call failed")
+        self._breaker.record_success()
+        return _answered(resp)
 
     def _fallback_response(self, reason: str) -> ApprovalResponse:
         if self._fallback == FallbackPolicy.ALLOW:
@@ -292,7 +325,7 @@ def load_approval_hook_config(block: dict | None) -> ApprovalHookConfig | None: 
         type=HookType(block.get("type", "webhook")),
         url=block.get("url", ""),
         socket_path=block.get("socket_path", ""),
-        timeout_ms=int(block.get("timeout_ms", 5000)),
+        timeout_ms=int(block.get("timeout_ms", 500)),
         fallback=FallbackPolicy(block.get("fallback", "deny")),
         scope=block.get("scope", ""),
         circuit_breaker_threshold=int(block.get("circuit_breaker_threshold", 5)),

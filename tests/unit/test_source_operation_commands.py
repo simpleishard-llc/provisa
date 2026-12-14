@@ -637,7 +637,11 @@ async def test_the_hook_is_shown_who_calls_what_with_which_arguments(state):
     state.approval_hook = hook
     await invoke_tracked_function("create_issue", {"input": {"title": "x"}}, state, "dev")
     (asked,) = hook.asked
-    assert (asked.user, asked.roles, asked.operation) == ("dev", ["dev"], "command")
+    assert (asked.user, asked.roles, asked.operation) == (
+        "",
+        ["dev"],
+        "command",
+    )  # no user is signed in here
     assert (asked.command, asked.arguments) == ("create_issue", {"input": {"title": "x"}})
 
 

@@ -613,11 +613,12 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         """``gov`` once the approval hook has been asked for the load, with any filter it adds
         among its rules."""
         from provisa.audit.context import with_audit_identity
+        from provisa.compiler.approval_filter import narrowed
         from provisa.pgwire import server as _srv
         from provisa.pgwire._pipeline import approved_load
 
         session: Any = ctx.session
-        return run_on_connection_loop(
+        rule = run_on_connection_loop(
             _srv._run_with_org(
                 session.org_id,
                 with_audit_identity(
@@ -628,6 +629,7 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
             ),
             timeout=request_timeout_for("pgwire"),
         )
+        return gov if rule is None else narrowed(gov, {table_id: rule})
 
     def _read_copy_in(self) -> bytes:
         """Every CopyData the client sends up to its CopyDone; a CopyFail ends the COPY."""

@@ -132,15 +132,19 @@ async def test_a_filter_holds_in_every_branch_on_the_tables_own_rows(pipeline, a
 
 @pytest.mark.asyncio
 @_every_path
-@pytest.mark.parametrize("predicate", ["o.region = 'us-east'", "orders.region = 'us-east'"])
-async def test_a_filter_may_name_the_table_or_its_alias(pipeline, asked_of, path, predicate):  # noqa: F811
+@pytest.mark.parametrize(
+    "predicate", ["orders.region = 'us-east'", "sales.orders.region = 'us-east'"]
+)
+async def test_a_filter_may_name_the_table_as_it_is_registered(pipeline, asked_of, path, predicate):  # noqa: F811
     asked_of(_Hook(additional_filter=predicate))
     assert "us-east" in (await _PATHS[path](pipeline)).sql
 
 
 @pytest.mark.asyncio
 @_every_path
-@pytest.mark.parametrize("predicate", ["tenant = 1", "x.region = 'a'", "region = = 'a'"])
+@pytest.mark.parametrize(
+    "predicate", ["tenant = 1", "x.region = 'a'", "o.region = 'a'", "region = = 'a'"]
+)
 async def test_a_filter_that_cannot_be_applied_refuses(pipeline, asked_of, path, predicate):  # noqa: F811
     asked_of(_Hook(additional_filter=predicate))
     with pytest.raises(pipeline.mod.ApprovalDenied):

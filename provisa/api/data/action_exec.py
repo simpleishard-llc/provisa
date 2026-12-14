@@ -646,6 +646,7 @@ async def _require_approval(fn: dict, args: dict, state, role_id: str | None, ro
     """REQ-1924: a command that needs approval runs only when the deployment's approval hook
     (REQ-203) approves the call -- who calls it, as which role, with what arguments. A
     deployment with no hook cannot approve one, so the call is refused."""
+    from provisa.audit.context import asking_user
     from provisa.auth.approval_hook import ApprovalRequest
     from provisa.core.request_context import session_vars_for
 
@@ -659,7 +660,7 @@ async def _require_approval(fn: dict, args: dict, state, role_id: str | None, ro
         )
     verdict = await hook.evaluate(
         ApprovalRequest(
-            user=role_id or "",
+            user=asking_user(),
             roles=[role_id] if role_id else [],
             tables=[],
             columns=[],
@@ -669,11 +670,14 @@ async def _require_approval(fn: dict, args: dict, state, role_id: str | None, ro
             arguments=args,
         )
     )
-    if not verdict.approved:
+    reason = None if verdict.approved else str(verdict.reason)
+    if verdict.approved and verdict.additional_filter is not None:
+        reason = "its filter cannot be applied to a command, which reads no table"
+    if reason is not None:
         raise ApiError(
             403,
             "functions.approval_denied",
-            f"Approval denied for {fn['name']!r}: {verdict.reason}",
+            f"Approval denied for {fn['name']!r}: {reason}",
             name=fn["name"],
-            reason=str(verdict.reason),
+            reason=reason,
         )

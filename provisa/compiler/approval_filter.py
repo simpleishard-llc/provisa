@@ -10,12 +10,13 @@
 
 """The filter an approval hook adds to a statement, as row rules of the tables it reads (REQ-203).
 
-The hook answers one predicate for the whole statement and names no table in it. Put on the
-statement's outer WHERE it would read what the statement calls its columns: a constant the caller
+The hook answers one predicate for the whole statement. Put on the statement's outer WHERE it would read what the statement calls its columns: a constant the caller
 aliased to a column's name would satisfy it, and it would hold for one branch of a UNION alone. So
-each of its conjuncts becomes a row rule of the tables it is about, and the statement is governed
-with them: it holds wherever a table is read, on the table's own values, and a write is admitted by
-it as by any row rule."""
+each of its conjuncts becomes a row rule of every table the hook was asked for, or of the table it
+names, and the statement is governed with them: it holds wherever a table is read, on the table's
+own values, and a write is admitted by it as by any row rule. A filter one of those tables cannot
+hold refuses the statement: which tables a statement reads is the caller's choice, and one left out
+would be read unfiltered."""
 
 # Requirements: REQ-203
 
@@ -38,104 +39,155 @@ class FilterNotApplicable(ValueError):
     """An added filter that cannot be held to the statement's tables."""
 
 
+_NOT_ONE_CONDITION = "its filter is not one condition"
+
+# What a condition on a row is, outermost: a comparison, a connective, a truth value, a boolean
+# column, or a call (EXISTS, CASE and a cast among them).
+_CONDITIONS = (
+    exp.Predicate,
+    exp.Connector,
+    exp.Not,
+    exp.Boolean,
+    exp.Column,
+    exp.Func,
+    exp.Escape,
+)
+# What no condition holds at any depth: a write or a definition, and a parameter, which would read
+# the value the caller bound.
+_NEVER_HELD = (exp.DML, exp.DDL, exp.Drop, exp.Command, exp.Parameter, exp.Placeholder)
+# What is not read of one row.
+_NOT_OF_A_ROW = (exp.AggFunc, exp.Window, exp.Star)
+
+
+def _condition(text: str) -> Rule:
+    """The one condition the hook's filter ``text`` is."""
+    try:
+        condition = read_rule(text)
+    except SqlglotError as unreadable:
+        raise FilterNotApplicable(_NOT_ONE_CONDITION) from unreadable
+    if (
+        not isinstance(condition.unnest(), _CONDITIONS)
+        or condition.find(*_NEVER_HELD) is not None
+        or any(n.find_ancestor(exp.Query) is None for n in condition.find_all(*_NOT_OF_A_ROW))
+    ):
+        raise FilterNotApplicable(_NOT_ONE_CONDITION)
+    return condition
+
+
 def _own_columns(predicate: Rule) -> list[exp.Column]:
     """The columns ``predicate`` reads of the row; one inside a subquery of it is the subquery's."""
     return [c for c in predicate.find_all(exp.Column) if c.find_ancestor(exp.Query) is None]
 
 
-def _physical(gov: "GovernanceContext", table_id: int, name: str) -> str | None:
-    """The name a row rule of ``table_id`` reads its column ``name`` by, whichever of its names
-    the filter gave; None when the table has no such column."""
+def _registered(gov: "GovernanceContext", table_id: int, name: str) -> str | None:
+    """The registered column of ``table_id`` that ``name`` is, by whichever of its names; None
+    when the table has no such column."""
     from provisa.compiler.naming import apply_sql_name
     from provisa.compiler.stage2 import registered_name
 
     registered = registered_name(gov, table_id, name)
     for physical, _type in gov.all_columns.get(table_id, []):
-        if name == physical or name.lower() == apply_sql_name(physical).lower():
-            return name if name == physical else apply_sql_name(physical)
-        if registered == physical:
+        if registered == physical or name.lower() == apply_sql_name(physical).lower():
             return physical
     return None
 
 
-def _as_rule_of(conjunct: Rule, gov: "GovernanceContext", table_id: int) -> Rule | None:
+def _rule_name(gov: "GovernanceContext", table_id: int, name: str) -> str | None:
+    """The name a row rule of ``table_id`` reads its column ``name`` by, whichever of its names
+    the filter gave; None when the table has no such column."""
+    from provisa.compiler.naming import apply_sql_name
+    from provisa.compiler.stage2 import registered_name
+
+    physical = _registered(gov, table_id, name)
+    if physical is None or registered_name(gov, table_id, name) == physical:
+        return physical
+    return apply_sql_name(physical)
+
+
+def _as_rule_of(conjunct: Rule, gov: "GovernanceContext", table_id: int) -> Rule:
     """``conjunct`` as a row rule of ``table_id``: its columns by the table's own names, bare as a
-    row rule's are. None when the table lacks one of them."""
+    row rule's are."""
     rule = conjunct.copy()
     for column in _own_columns(rule):
-        name = _physical(gov, table_id, column.name)
+        name = _rule_name(gov, table_id, column.name)
         if name is None:
-            return None
+            raise FilterNotApplicable(
+                "its filter reads a column that a table of the statement does not have"
+            )
         column.set("this", exp.to_identifier(name, quoted=True))
         for part in ("table", "db", "catalog"):
             column.set(part, None)
     return rule
 
 
-def _tables_called(qualifier: str, tree: exp.Expr | None, gov: "GovernanceContext") -> set[int]:  # pyright: ignore[reportPrivateImportUsage]
-    """The tables ``qualifier`` names: those registered under the name, else those the statement
-    ``tree`` reads under it as an alias."""
-    from provisa.compiler.stage2 import _table_id_for_node
-
-    said = qualifier.lower()
-    named = {
+def _tables_named(column: exp.Column, gov: "GovernanceContext") -> set[int]:
+    """The tables registered under the name ``column`` is qualified with. What the statement calls
+    a table is the caller's word and names none here."""
+    said = ".".join(part.lower() for part in (column.db, column.table) if part)
+    return {
         table_id
         for name, table_id in gov.table_map.items()
-        if name.rpartition(".")[2].lower() == said
+        if f".{name.lower()}".endswith(f".{said}")
     }
-    if tree is None:
-        return named
-    read: dict[int, set[str]] = {}
-    for table in tree.find_all(exp.Table):
-        table_id = _table_id_for_node(table, gov)
-        if table_id is not None:
-            read.setdefault(table_id, set()).add(table.alias_or_name.lower())
-    by_name = named & read.keys()
-    return by_name or {tid for tid, aliases in read.items() if said in aliases} or named
+
+
+def _gives(source: Rule, column: exp.Column, gov: "GovernanceContext") -> bool:
+    """Whether ``column`` is read of ``source``, a relation of a subquery."""
+    from provisa.compiler.naming import table_id_of
+
+    if column.table:
+        return column.table.lower() == source.alias_or_name.lower()
+    if isinstance(source, exp.Table):
+        table_id = table_id_of(source, gov.table_map)
+        return table_id is not None and _registered(gov, table_id, column.name) is not None
+    return isinstance(source, exp.Subquery) and column.name.lower() in {
+        name.lower() for name in source.this.named_selects
+    }
+
+
+def _refuse_reads_of_the_row_outside(condition: Rule, gov: "GovernanceContext") -> None:
+    """Refuse a subquery that reads the row it stands beside. A name it does not resolve itself is
+    resolved by what surrounds it in the statement, which is the caller's to write."""
+    for column in condition.find_all(exp.Column):
+        query = column.find_ancestor(exp.Query)
+        if query is None:
+            continue
+        given = False
+        while query is not None and not given:
+            given = any(
+                _gives(relation.this, column, gov)
+                for relation in query.find_all(exp.From, exp.Join)
+                if relation.find_ancestor(exp.Query) is query
+            )
+            query = query.find_ancestor(exp.Query)
+        if not given:
+            raise FilterNotApplicable("a subquery of its filter reads the row outside it")
 
 
 def filter_rules(
-    text: str,
-    gov: "GovernanceContext",
-    *,
-    tree: exp.Expr | None,  # pyright: ignore[reportPrivateImportUsage]
-    covered: Collection[int],
-    read: Collection[int],
+    text: str, gov: "GovernanceContext", *, covered: Collection[int], read: Collection[int]
 ) -> dict[int, Rule]:
-    """The row rules the hook's filter ``text`` is, by table. A conjunct naming a table (by its
-    name, or the alias the statement gave it) is that table's; one naming none is every
-    ``covered`` table's that holds its columns -- the tables the hook was asked for -- else every
-    table of the statement's (``read``) that does; one reading no column is every covered table's.
-    Raises :class:`FilterNotApplicable` for a filter that cannot be read, or a conjunct no one
-    table holds."""
-    try:
-        predicate = read_rule(text)
-    except SqlglotError as unreadable:
-        raise FilterNotApplicable("its filter is not a predicate") from unreadable
+    """The row rules the hook's filter ``text`` is, by table. A conjunct that names its table, by a
+    name it is registered under, is that table's, which the statement must read (``read``); every
+    other holds on every table the hook was asked for (``covered``). Raises
+    :class:`FilterNotApplicable` for a filter that is not one condition on a row, and for one a
+    table it must hold on cannot hold."""
+    condition = _condition(text)
+    _refuse_reads_of_the_row_outside(condition, gov)
     rules: dict[int, Rule] = {}
-    for conjunct in predicate.flatten() if isinstance(predicate, exp.And) else [predicate]:
+    condition = condition.unnest()
+    for conjunct in condition.flatten() if isinstance(condition, exp.And) else [condition]:
         conjunct = conjunct.unnest()
         if every_row(conjunct):
             continue
-        qualifiers = {c.table for c in _own_columns(conjunct) if c.table}
-        held: dict[int, Rule] = {}
-        if qualifiers:
-            named = [_tables_called(q, tree, gov) for q in sorted(qualifiers)]
-            groups = [set.intersection(*named) & set(read)]
-        else:
-            groups = [set(covered), set(read)]
-        for group in groups:
-            held = {
-                tid: rule for tid in group if (rule := _as_rule_of(conjunct, gov, tid)) is not None
-            }
-            if held:
-                break
-        if not held:
-            raise FilterNotApplicable("its filter names no column of a table the statement reads")
-        for tid, rule in held.items():
-            both = all_of([rules.get(tid), rule])
-            assert both is not None  # ``rule`` is one of them
-            rules[tid] = both
+        named = [_tables_named(c, gov) for c in _own_columns(conjunct) if c.table]
+        holders = set.intersection(*named) & set(read) if named else set(covered)
+        if not holders:
+            raise FilterNotApplicable("its filter names no one table the statement reads")
+        for table_id in holders:
+            both = all_of([rules.get(table_id), _as_rule_of(conjunct, gov, table_id)])
+            assert both is not None  # the conjunct is one of them
+            rules[table_id] = both
     return rules
 
 
@@ -177,3 +229,27 @@ def columns_read(tree: exp.Expr) -> list[str]:  # pyright: ignore[reportPrivateI
         exposed = set(derived.this.named_selects)
         read.update((physical, None) for out, physical in relation.columns if out in exposed)
     return list(read)
+
+
+def columns_written(tree: exp.Expression, gov: "GovernanceContext") -> list[str]:
+    """The registered columns of its target the statement ``tree``, a write, sets, or reads outside
+    a relation it selects from: in its WHERE, its SET values or its RETURNING."""
+    from provisa.compiler.write_admission import (
+        target_table,
+        the_write,
+        written_columns,
+        written_table_id,
+    )
+
+    write = the_write(tree)
+    assert write is not None  # the caller asks of a write
+    table_id = written_table_id(write, gov)
+    target = target_table(write)
+    called = {"", target.name.lower(), target.alias.lower()}
+    names = written_columns(write, gov, table_id)
+    names += [c.name for c in write.find_all(exp.Column) if c.table.lower() in called]
+    returning = write.args.get("returning")
+    if returning is not None and returning.find(exp.Star) is not None:
+        names += [physical for physical, _type in gov.all_columns.get(table_id, [])]
+    registered = (_registered(gov, table_id, name) for name in names)
+    return list(dict.fromkeys(name for name in registered if name is not None))

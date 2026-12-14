@@ -13,12 +13,12 @@ REQ-204), on every protocol.
 
 One real deployment of two workers (one for MCP, whose sessions each worker holds for itself) over
 a PostgreSQL source, whose ``auth.approval_hook`` is a
-webhook this test serves and whose one flagged table is ``orders``. The policy approves, denies or
-adds a filter as the test says. Every protocol reads the table while the policy approves -- so its
-plan is kept, and an opted-in answer is cached -- and is then denied or narrowed on the very next
-call. A write is judged on the rows at the source."""
+webhook this test serves and whose flagged tables are ``orders`` and ``pushed_events``, an ingest
+table. The policy approves, denies or adds a filter as the test says. Every protocol reads the table
+while the policy approves -- so its plan is kept, and an opted-in answer is cached -- and is then
+denied or narrowed on the very next call. A write is judged on the rows at the source."""
 
-# Requirements: REQ-203, REQ-204
+# Requirements: REQ-203, REQ-204, REQ-335, REQ-544
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ import pytest
 import sqlalchemy as sa
 
 from tests.helpers import config_write_grants
-from tests.integration.test_row_filter_every_transport import _TRANSPORTS, _http
+from tests.integration.test_row_filter_every_transport import _HEADER_BOUND, _TRANSPORTS, _http
 from tests.integration.test_write_admission_every_surface import _ALL as _WRITERS
 from tests.integration.test_write_admission_every_surface import _SURFACES, _copy_in, _pgwire
 from tests.integration.worker_boot_harness import WorkerBoot, _config
@@ -48,6 +48,19 @@ _IDS = {1, 2, 3, 4}
 _EAST = {1, 3}
 _WORKERS = 2
 _REASON = "not under this policy"
+
+
+_PUSHED = {
+    "source_id": "pushed",
+    "domain_id": "sales",
+    "schema": "org_default",  # the org's control-plane schema, where ingest writes (REQ-1771)
+    "table": "pushed_events",
+    "approval_hook": True,
+    "columns": [
+        {"name": "ext_id", "data_type": "text", "visible_to": [_ROLE], "is_primary_key": True},
+        {"name": "region", "data_type": "text", "visible_to": [_ROLE]},
+    ],
+}
 
 
 class _Policy:
@@ -112,7 +125,7 @@ def _booted(served_policy, workers: int) -> WorkerBoot:
         pg_host=_PG_HOST,
         pg_port=_PG_PORT,
         extra_config={
-            "tables": [orders],
+            "tables": [orders, _PUSHED],
             "auth": {
                 "provider": "none",
                 "approval_hook": {
@@ -147,6 +160,8 @@ def _booted(served_policy, workers: int) -> WorkerBoot:
         },
         env={"PROVISA_REDIRECT_ENABLED": "false", "PROVISA_PUBLIC_URL": "http://policy.test"},
     )
+    sources = _config(_PG_HOST, _PG_PORT, boot.database)["sources"]
+    boot._extra_config["sources"] = [*sources, {"id": "pushed", "type": "ingest"}]
     try:
         boot.create_database()
         boot.start()
@@ -222,6 +237,13 @@ def _union(boot, role: str) -> set[int]:
         "SELECT id FROM sales.orders WHERE id < 3 UNION ALL "
         "SELECT id FROM sales.orders WHERE id >= 3",
     )
+
+
+def _cached(transport: str):
+    """``transport``'s read, its answer opted in to the response cache as that protocol says it."""
+    if transport == "grpc":
+        return lambda boot, role: _TRANSPORTS["grpc"](boot, role, (("x-provisa-cache", "true"),))
+    return lambda boot, role: _TRANSPORTS[transport](boot, role, {"Cache-Control": "max-stale=300"})
 
 
 def _under_a_cte(boot, role: str) -> set[int]:
@@ -312,6 +334,10 @@ _READERS = {
     "pgwire_copy_out": _copy_out,
     "sparql": _sparql,
     "subscription": _subscription,
+    **{
+        f"{transport}_opted_in": _cached(transport)
+        for transport in (*(t for t in _HEADER_BOUND if t != "sql_http"), "grpc")
+    },
 }
 
 
@@ -331,13 +357,17 @@ def _refusal(read, boot) -> str:
 def test_a_read_is_refused_once_the_policy_denies_it(server, policy, transport):
     read = _READERS[transport]
     for _ in range(2 * _WORKERS):  # kept, and cached where it opts in, on either worker
+        policy.asked.clear()
         assert read(server, _ROLE) == _IDS
-    assert policy.asked, "the policy was not asked"
+        assert policy.asked, "the policy was not asked"
     policy.asked.clear()
     policy.deny()
     for _ in range(2 * _WORKERS):
         assert _REASON in _refusal(read, server)
-    assert all(a["operation"] == "query" and a["roles"] == [_ROLE] for a in policy.asked)
+    # A view may be built in the background meanwhile: the server's own work, asked for as that.
+    asked = [a for a in policy.asked if a["operation"] != "build"]
+    assert asked and all(a["operation"] == "query" and a["roles"] == [_ROLE] for a in asked)
+    assert all(a["user"] for a in asked), "the policy was not told who asks"
     # The decision is the call's own: nothing of a denial is kept either.
     policy.approve()
     assert read(server, _ROLE) == _IDS
@@ -353,6 +383,58 @@ def test_a_read_is_narrowed_by_the_filter_the_policy_adds(server, policy, transp
         assert read(server, _ROLE) == _EAST
     policy.approve()
     assert read(server, _ROLE) == _IDS
+
+
+_FILTERED = {
+    "graphql": (
+        "POST",
+        "/data/graphql",
+        {"query": '{ s__orders(where: {region: {eq: "east"}}) { id } }'},
+    ),
+    "sql": ("POST", "/data/sql", {"sql": "SELECT id FROM sales.orders ORDER BY region"}),
+    "cypher": (
+        "POST",
+        "/data/cypher",
+        {"query": "MATCH (n:Orders) WHERE n.region = 'east' RETURN n.id AS id"},
+    ),
+}
+
+
+@pytest.mark.parametrize("protocol", list(_FILTERED))
+def test_the_policy_is_told_a_column_only_a_filter_or_a_sort_reads(server, policy, protocol):
+    status, body = _http(server, _ROLE, *_FILTERED[protocol])
+    assert status == 200, body
+    (asked,) = [a for a in policy.asked if a["operation"] == "query"]
+    assert sorted(asked["columns"]) == ["id", "region"]
+
+
+def test_a_push_to_an_ingest_table_is_asked_for(server, policy):
+    engine = sa.create_engine(server.url, isolation_level="AUTOCOMMIT")
+
+    def rows() -> list[tuple]:
+        with engine.connect() as conn:
+            read = "SELECT ext_id, region FROM org_default.pushed_events ORDER BY ext_id"
+            return [tuple(r) for r in conn.execute(sa.text(read))]
+
+    def push(*events: tuple[str, str]) -> tuple[int, str]:
+        body = [{"ext_id": i, "region": r} for i, r in events]
+        return _http(server, _ROLE, "POST", "/data/ingest/pushed/pushed_events", body)
+
+    try:
+        policy.deny()
+        status, answer = push(("a", "east"))
+        assert status == 403 and _REASON in answer, answer
+        asked = policy.asked[-1]
+        assert (asked["operation"], asked["roles"]) == ("mutation", [_ROLE])
+        assert sorted(asked["columns"]) == ["ext_id", "region"]
+        policy.narrow("region = 'east'")
+        status, answer = push(("b", "east"), ("c", "west"))
+        assert status == 403, answer
+        assert rows() == []
+        assert push(("d", "east"))[0] == 202
+        assert rows() == [("d", "east")]
+    finally:
+        engine.dispose()
 
 
 def test_a_materialized_view_of_a_covered_table_is_asked_for(server, policy):

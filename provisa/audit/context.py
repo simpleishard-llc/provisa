@@ -75,6 +75,14 @@ def current_audit_identity() -> AuditIdentity | None:
     return _current_identity.get()
 
 
+def asking_user() -> str:
+    """Who the approval hook is told asks (REQ-203): the authenticated principal, or no one
+    (empty) for the server's own work, which no user asked for. Never a role: a policy that names
+    users would judge it as one."""
+    identity = _current_identity.get()
+    return "" if identity is None else identity.user_id
+
+
 @contextmanager
 def audit_identity_scope(user_id: str, surface: str):
     """Bind ``user_id``/``surface`` for the duration of the block."""

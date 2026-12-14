@@ -385,6 +385,7 @@ class TestGrpcApprovalHook:
         mock_proto_resp = MagicMock()
         mock_proto_resp.approved = True
         mock_proto_resp.reason = "policy pass"
+        mock_proto_resp.additional_filter = ""  # proto3: unset
 
         mock_stub = MagicMock()
         mock_stub.Evaluate = MagicMock(return_value=mock_proto_resp)

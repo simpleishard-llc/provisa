@@ -779,11 +779,15 @@ The hook fires only when a query touches a scoped table or source, so every othe
 
 | Config | Effect |
 | -------- | -------- |
-| `auth.approval_hook.scope: all` | Every query triggers the hook |
+| `auth.approval_hook.scope: all` | Every registered table triggers the hook |
 | `sources[].approval_hook: true` | All tables on that source trigger the hook |
 | `tables[].approval_hook: true` | That table triggers the hook |
 
-A flagged table triggers the hook on every protocol, for reads and writes, and when it is read through a view. The hook is asked once for each execution, including a repeat of a prepared statement or a cached answer. Building a materialized view over the table is asked for too.
+A covered table triggers the hook on every protocol, for reads and writes, and when it is read through a view. Rows pushed to `POST /data/ingest/{source}/{table}` are asked for before any is written. A statement that reads no registered table, such as `SELECT 1`, is not asked for.
+
+While a hook is set, nothing Provisa keeps is answered without asking. A repeat of a prepared statement is asked for again, and so is a request whose answer is in the response cache. In an environment whose mutations are Reversible, an update or delete is asked for as a `mutation`, and the read of the rows it would change as a `query`.
+
+Building a materialized view over a covered table is asked for as a `build`. If your policy denies roles or operations it does not know, allow `build` in it, or those views stop being refreshed and are read through their definitions.
 
 ### Protocols
 
@@ -816,6 +820,7 @@ message ApprovalRequest {
 message ApprovalResponse {
   bool approved = 1;
   string reason = 2;
+  string additional_filter = 3;  // a condition on the rows; empty for none
 }
 ```
 
@@ -827,17 +832,32 @@ All three transports carry the same payload:
 
 | Field | Type | Description |
 | ------- | ------ | ------------- |
-| `user` | string | Authenticated user identity |
-| `roles` | string[] | User's Provisa roles |
+| `user` | string | The authenticated user; `anonymous` where no sign-in is configured (pgwire and Bolt give the name the client sent), and empty for the server's own work, such as a build no user started |
+| `roles` | string[] | The Provisa role the request acts as |
 | `tables` | string[] | IDs of the tables the query reads or writes, including tables behind a view |
-| `columns` | string[] | Columns the query reads or writes |
-| `operation` | string | `"query"` or `"mutation"`; `"command"` for a command call |
+| `columns` | string[] | Registered names of the columns the query reads or writes, including those used only in a filter or a sort |
+| `operation` | string | `"query"`, `"mutation"`, `"build"` for the build of a materialized view, or `"command"` for a command call |
 | `command` | string | The command's name for a command call; empty for a query |
 | `arguments` | object | The arguments a command is called with; empty for a query |
 
-The webhook and Unix socket transports exchange JSON, with `command` and `arguments` as keys. On gRPC the arguments travel as the JSON text `arguments_json`. Response must include `approved` (bool) and optionally `reason` (string) and `additional_filter` (string).
+The webhook and Unix socket transports exchange JSON, with `command` and `arguments` as keys. On gRPC the arguments travel as the JSON text `arguments_json`. The response must include `approved` and may include `reason` (string) and `additional_filter` (string). Only the JSON boolean `true` approves. Any other value, such as `"true"` or `1`, is a denial that says so, whatever `fallback` is set to. A body that is not a JSON object is a denial too.
 
-`additional_filter` is a SQL predicate such as `region = 'east'`. It acts as a row filter on the flagged tables that hold its columns, wherever the statement reads them, and it limits which rows a write may touch. A column may be qualified with a table name. The query is refused if the filter cannot be applied, for example because no table in the statement has the column, or if the query builds a materialized view.
+A denied query is refused with 403 and the code `data.approval_denied`. The reason is in the message.
+
+### Added filters
+
+`additional_filter` is one SQL condition on a row, such as `region = 'east'`. Omit it, or send `null`, to add none.
+
+The condition holds on every covered table the statement reads or writes, in every branch, subquery and view, and it limits which rows a write may touch. Each part joined by `AND` is applied separately. To put a part on one table only, qualify its columns with the table's registered name, with or without its domain: `orders.region = 'east'` or `sales.orders.region = 'east'`. An alias the statement gives a table is not a name the filter can use.
+
+The request is refused when the filter cannot hold:
+
+- A covered table in the statement lacks a column the filter reads, and the filter does not name its table. With `scope: all` a view is a covered table too.
+- The filter names a table the statement does not read.
+- A covered table is read through a view answered from its own stored rows: a bitemporal view, a view of a column transform or a code command, or a copy another region keeps. This applies even if the statement also reads the table directly.
+- The filter is not one condition: a statement, several statements, a value, an aggregate, or a condition with a parameter such as `$1`.
+- A subquery in the filter reads the row outside it. `id IN (SELECT order_id FROM sales.payments)` works; `EXISTS (SELECT 1 FROM sales.payments p WHERE p.order_id = orders.id)` does not.
+- The request is a `build`, whose rows are stored for every reader, or a `command`.
 
 ### Command calls
 
@@ -845,7 +865,7 @@ A command with `requires_approval` set (the **Requires approval** switch on the 
 
 ```json
 {
-  "user": "analyst",
+  "user": "dana@example.com",
   "roles": ["analyst"],
   "tables": [],
   "columns": [],
@@ -858,7 +878,7 @@ A command with `requires_approval` set (the **Requires approval** switch on the 
 Two refusals, both 403:
 
 - `functions.approval_unavailable`: no hook is configured. Unlike a query, a command that needs approval is never let through without one.
-- `functions.approval_denied`: the hook answered `approved: false`. The reason is in the message.
+- `functions.approval_denied`: the hook did not approve, or it added a filter, which a command cannot hold. The reason is in the message.
 
 ### Timeout and Fallback
 
@@ -867,12 +887,12 @@ auth:
   approval_hook:
     type: grpc          # webhook | grpc | unix_socket
     url: "localhost:50051"
-    timeout_ms: 500     # default 5000
+    timeout_ms: 500     # default 500
     fallback: deny      # allow | deny — applied on timeout or error
-    scope: ""           # "" = use per-table/per-source flags; "all" = every query
+    scope: ""           # "" = use per-table/per-source flags; "all" = every registered table
 ```
 
-On timeout or transport error, the `fallback` policy applies. A circuit breaker (default: open after 5 consecutive failures, half-open after 30s) prevents cascading failures from a slow hook endpoint.
+On timeout or transport error, the `fallback` policy applies. A circuit breaker keeps a slow hook endpoint from holding up every request. It opens after 5 consecutive failures, and the `fallback` policy answers while it is open. After 30 seconds one call is let through as a trial: if it succeeds the breaker closes, and if it fails the breaker opens for another 30 seconds.
 
 ### Configuration Example
 
