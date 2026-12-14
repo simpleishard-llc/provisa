@@ -2224,12 +2224,39 @@ def test_a_mssql_odbc_cache_hit_installs_offline():
     assert "ACCEPT_EULA=Y" in hit["run"]
 
 
+def test_the_mssql_odbc_cache_is_looked_up_without_the_network():
+    """packages.microsoft.com answered 403 to every retry (run 49298153167) and failed the lane
+    before the cache was asked, though the .deb set was cached: nothing before the cache lookup
+    may reach a package archive."""
+    steps = _odbc_steps()
+    lookup = next(
+        i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/cache")
+    )
+    assert lookup > 0
+    for step in steps[:lookup]:
+        code = "\n".join(
+            line for line in step["run"].splitlines() if not line.lstrip().startswith("#")
+        )
+        assert not re.search(r"curl|https?://|apt-get [^\n]*update", code), step["name"]
+        for line in code.replace("\\\n", " ").splitlines():
+            assert "apt-get" not in line or " install -s " in line, line
+
+
 def test_the_mssql_odbc_cache_key_includes_the_package_versions():
     steps = _odbc_steps()
     resolve = next(s for s in steps if s.get("id") == "resolve")
     cache = next(s for s in steps if str(s.get("uses", "")).startswith("actions/cache"))
     assert cache["with"]["key"] == "${{ steps.resolve.outputs.key }}"
-    assert "apt-cache policy msodbcsql18" in resolve["run"]
+    assert re.fullmatch(r"18(\.\d+){3}-\d+", resolve["env"]["MSODBC_VERSION"])
+    assert 'msodbc_version="$MSODBC_VERSION"' in resolve["run"]
+    miss = next(s for s in steps if "!= 'true'" in s.get("if", ""))
+    assert miss["env"]["MSODBC_VERSION"] == "${{ steps.resolve.outputs.version }}"
+    installs = [line for line in miss["run"].splitlines() if " install -y" in line]
+    assert len(installs) == 2
+    for line in installs:
+        assert '"msodbcsql18=$MSODBC_VERSION"' in line, (
+            "the cached set is the version its key names"
+        )
     assert "msodbcsql18-${msodbc_version}" in resolve["run"]
     assert "install -s" in resolve["run"] and "sha256sum" in resolve["run"]
     assert "deps-${deps_hash}" in resolve["run"]
