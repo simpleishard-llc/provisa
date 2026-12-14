@@ -46,7 +46,6 @@ from typing import Any
 import httpx
 import psutil
 import pytest
-import yaml
 
 from provisa.core.sandbox_pg_budget import CHILD_POOL_FLOOR, child_connections
 from scripts.demo_walk import Walk, all_roles
@@ -56,8 +55,7 @@ from tests.integration.sandbox_rss import (
     memory_breakdown,
     rss_mb,
 )
-from tests.integration.test_demo_sandboxes_e2e import _deployment_config
-from tests.integration.test_sandbox_visitor_walk import _AUTH, _CLOUD_TIER_CONFIG, _bundle
+from tests.integration.test_sandbox_visitor_walk import _AUTH, _bundle, _cloud_tier_config
 
 # local_platform: the control plane is the local platform's. demo_walk: the demos' bundles are
 # built and walked as demo-bundles.yml walks them, never in a default lane.
@@ -213,10 +211,7 @@ def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
         print(synced.stdout, synced.stderr)
         assert synced.returncode == 0, (synced.stdout, synced.stderr)
         config = work / "config.yaml"
-        _deployment_config(config)
-        served = yaml.safe_load(config.read_text())
-        served["naming"] = yaml.safe_load(_CLOUD_TIER_CONFIG.read_text())["naming"]
-        config.write_text(yaml.safe_dump(served))
+        _cloud_tier_config(config)
         first = lease_run(_PROCESSES)
         # One lease run (at most 50 ports): 8 a child, worldcup's template's 4 servers.
         pgwire_count = 48
