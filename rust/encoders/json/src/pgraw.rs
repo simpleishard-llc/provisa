@@ -12,7 +12,8 @@
 //! it (drivers.postgresql._raw_kinds): a type oid of `RAW_OIDS`, read by that type's rule below;
 //! `TEXT_KIND` for a type psycopg reads as its text (a range, an enum, a type with no loader); or
 //! the negated element kind for an array of them. A column whose loader this reader does not
-//! mirror keeps psycopg's rows.
+//! mirror keeps psycopg's rows. A nested list that comes as its rows has their shape for a kind
+//! (`rows::RowsShape`), and its cell is the text of its JSON.
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -25,6 +26,7 @@ use pyo3::types::PyList;
 
 use crate::pyrows::{clock_us, days, Cells, DAY_US};
 use crate::pyval::{Dec, Dt, Error, Res, Tz, Zone, P};
+use crate::rows::Kind;
 
 /// The column type oids this reader reads (`pg_type.oid`), each with the rule below.
 pub const RAW_OIDS: &[u32] = &[
@@ -97,14 +99,14 @@ pub fn prepare_pg(path: &str) -> PyResult<()> {
 pub struct PgBatches {
     results: Vec<Py<PyAny>>,
     zone: Option<String>,
-    kinds: Vec<i64>,
+    kinds: Vec<Kind>,
 }
 
 #[pymethods]
 impl PgBatches {
     #[new]
     #[pyo3(signature = (results, zone, kinds))]
-    fn new(results: Bound<'_, PyList>, zone: Option<String>, kinds: Vec<i64>) -> Self {
+    fn new(results: Bound<'_, PyList>, zone: Option<String>, kinds: Vec<Kind>) -> Self {
         PgBatches {
             results: results.iter().map(Bound::unbind).collect(),
             zone,
@@ -150,7 +152,7 @@ pub struct PgRead {
     libpq: &'static Libpq,
     results: Vec<Ptr>,
     aware: Aware,
-    kinds: Vec<i64>,
+    kinds: Vec<Kind>,
 }
 
 impl PgBatches {
@@ -168,7 +170,7 @@ impl PgRead {
     pub fn of<'a>(
         results: impl Iterator<Item = &'a RawResult>,
         zone: Option<&str>,
-        kinds: Vec<i64>,
+        kinds: Vec<Kind>,
     ) -> Result<PgRead, String> {
         Ok(PgRead {
             libpq: ops_pgexec::libpq::libpq()?,
@@ -250,7 +252,8 @@ impl Arena {
 /// What a column of `kind` can put in the arena per byte of its text, at most: a numeric's
 /// digits, a bytea's bytes (both no longer than the text), an array's elements unescaped and
 /// then read (each step no longer than its input).
-fn arena_factor(kind: i64) -> usize {
+fn arena_factor(kind: &Kind) -> usize {
+    let Kind::Type(kind) = *kind else { return 0 };
     match kind {
         k if k < 0 => 2,
         790 => 2,
@@ -276,7 +279,7 @@ impl PgRead {
                     return Err(refused(format!("the result has {width} columns, the kinds {}", self.kinds.len())));
                 }
                 let mut room = 0usize;
-                for (j, &kind) in self.kinds.iter().enumerate() {
+                for (j, kind) in self.kinds.iter().enumerate() {
                     let factor = arena_factor(kind);
                     if factor > 0 {
                         for i in 0..rows {
@@ -290,7 +293,7 @@ impl PgRead {
                     if (l.fformat)(res, j) != 0 {
                         return Err(refused("the PostgreSQL reader reads text results; this column is binary"));
                     }
-                    let kind = self.kinds[j as usize];
+                    let kind = &self.kinds[j as usize];
                     let delim = delimiter((l.ftype)(res, j));
                     let mut column = Vec::with_capacity(rows as usize);
                     for i in 0..rows {
@@ -301,7 +304,10 @@ impl PgRead {
                         let p = (l.getvalue)(res, i, j) as *const u8;
                         let n = (l.getlength)(res, i, j) as usize;
                         let text: &'static [u8] = std::slice::from_raw_parts(p, n);
-                        column.push(value(kind, delim, text, self.aware, &mut arena)?);
+                        column.push(match kind {
+                            Kind::Type(kind) => value(*kind, delim, text, self.aware, &mut arena)?,
+                            Kind::Rows(rows) => rows.cell(text)?,
+                        });
                     }
                     columns.push(column);
                 }
@@ -458,13 +464,14 @@ fn era(text: &[u8]) -> (&[u8], bool) {
     }
 }
 
-/// `YYYY-MM-DD`, its year of four digits or more, as days from 1970-01-01.
+/// `YYYY-MM-DD`, its year of four digits or more, as days from 1970-01-01. The last year an Arrow
+/// timestamp in seconds holds has twelve.
 fn ymd(t: &[u8], bc: bool) -> Res<i64> {
     let y = t.len().saturating_sub(6);
-    if !(4..=9).contains(&y) || t[y] != b'-' || t[y + 3] != b'-' {
+    if !(4..=12).contains(&y) || t[y] != b'-' || t[y + 3] != b'-' {
         return Err(refused("not PostgreSQL's ISO text of a date"));
     }
-    let year = digits(&t[..y])? as i32;
+    let year = digits(&t[..y])?;
     Ok(days(if bc { 1 - year } else { year }, digits(&t[y + 1..y + 3])? as u8, digits(&t[y + 4..])? as u8))
 }
 
