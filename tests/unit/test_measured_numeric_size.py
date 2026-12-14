@@ -29,6 +29,7 @@ from provisa.api.admin.import_typing import _typed
 from provisa.api.admin.types import AvailableColumnType
 from provisa.api.data.materialization import _registered_types
 from provisa.cache.values_cte import inexact_columns, measured_numeric_columns
+from provisa.core import store_config
 from provisa.core.ir_types import ColumnTyping, landing_type, size_measured
 from provisa.core.models import Column, Table
 from provisa.core.native_types import natively_nested
@@ -241,3 +242,106 @@ async def test_the_model_keeps_the_record_until_another_size_is_declared(org_pla
     assert await _saved("numeric(38,2)") is True  # another setting saved, the type restated
     assert await _saved("numeric(20,5)") is False
     assert await _saved("numeric(38,2)") is False  # declared
+
+
+def _held(column: Column) -> Table:
+    return Table(
+        source_id="pg",
+        domain_id="net",
+        schema_name="public",
+        table_name="hosts",
+        original_table_name="hosts",
+        columns=[column],
+    )
+
+
+async def _stored(db, table: Table) -> dict[str, Any]:
+    """``table`` saved, and its one column as the model then holds it."""
+    async with db.acquire() as conn:
+        await table_repo.upsert(conn, table)
+        row = await table_repo.get_by_name(conn, "pg", "public", "hosts")
+    assert row is not None
+    (column,) = row["columns"]
+    return column
+
+
+def _judged(column: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """What promotion refuses the table's copy for, and what its summary calls measured."""
+    return inexact_columns([column], [], "duckdb"), measured_numeric_columns([column], "duckdb")
+
+
+async def test_a_measured_size_is_declared_as_it_stands(org_plane):
+    """REQ-826, A MEASURED SIZE CAN BE DECLARED."""
+
+    def _ratio(**stated: Any) -> Table:
+        return _held(
+            Column(name="ratio", data_type="numeric(38,2)", visible_to=["admin"], **stated)
+        )
+
+    registered = await _stored(
+        org_plane, _ratio(native_type="numeric", native_platform="postgresql")
+    )
+    assert _judged(registered) == (["ratio"], ["ratio"])
+    assert _judged(await _stored(org_plane, _ratio())) == (["ratio"], ["ratio"])
+    declared = await _stored(org_plane, _ratio(declare_size=True))
+    assert _judged(declared) == ([], [])
+    assert declared["data_type"] == "numeric(38,2)"
+    assert landing_type("numeric(38,2)", "postgres", declared["native_type"]) == "numeric(38,2)"
+    # Another setting saved later: the declaration stands.
+    assert _judged(await _stored(org_plane, _ratio())) == ([], [])
+
+
+async def test_a_measured_size_is_declared_at_registration(org_plane):
+    column = Column(
+        name="ratio",
+        data_type=MEASURED.data_type,
+        native_type=MEASURED.native_type,
+        native_platform=MEASURED.native_platform,
+        declare_size=True,
+        visible_to=["admin"],
+    )
+    assert _judged(await _stored(org_plane, _held(column))) == ([], [])
+
+
+@pytest.mark.parametrize("declared", [True, False])
+async def test_a_configuration_carries_whether_the_size_is_declared(org_plane, declared):
+    """Exported, and applied to a model that holds the opposite."""
+
+    def _ratio(declare: bool) -> Table:
+        return _held(
+            Column(
+                name="ratio",
+                data_type="numeric(38,2)",
+                native_type="numeric",
+                native_platform="postgresql",
+                declare_size=declare,
+                visible_to=["admin"],
+            )
+        )
+
+    await _stored(org_plane, _ratio(declared))
+    async with org_plane.acquire() as conn:
+        row = await table_repo.get_by_name(conn, "pg", "public", "hosts")
+    assert row is not None
+    exported = store_config._table(row, None)
+    await _stored(org_plane, _ratio(not declared))
+    imported = await _stored(org_plane, Table.model_validate(exported))
+    assert size_measured(imported["data_type"], imported["native_type"]) is not declared
+
+
+@pytest.mark.parametrize("data_type", [None, "text", "numeric", "numeric(5,9)"])
+def test_a_size_the_type_does_not_give_cannot_be_declared(data_type):
+    with pytest.raises(ValueError, match=r"column 'ratio': declaring its size needs"):
+        Column(name="ratio", data_type=data_type, declare_size=True, visible_to=[])
+
+
+def test_the_registration_form_is_told_which_sizes_are_measured():
+    def _offered(data_type: str, native_type: str | None) -> Any:
+        return AvailableColumnType(
+            name="ratio", data_type=data_type, comment=None, native_type=native_type
+        ).measured_type()
+
+    assert _offered("numeric(38,2)", "numeric") == "numeric(38,2)"
+    assert _offered("numeric(10,2)", "numeric(10,2)") is None
+    assert _offered("numeric(10,2)", None) is None
+    assert _offered("text", "varchar(20)") is None

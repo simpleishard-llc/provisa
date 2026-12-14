@@ -3107,10 +3107,8 @@ def test_the_nightly_runs_the_unit_suite_with_coverage_per_test_in_the_unit_shar
     # The same split as Unit Tests: its shard list, its seconds, its plugin, -n auto as there.
     assert shard["strategy"]["matrix"]["shard"] == unit["shard"]["strategy"]["matrix"]["shard"]
     assert shard["needs"] == "coverage-map-plan"
-    plan_run = _step_running(jobs["coverage-map-plan"]["steps"], "unit_shard.py timings")["run"]
-    unit_plan_run = _step_running(unit["plan"]["steps"], "unit_shard.py timings")["run"]
-    for line in unit_plan_run.splitlines():
-        assert line.strip() in plan_run
+    plan_run = _step_running(jobs["coverage-map-plan"]["steps"], "unit_seconds.sh")["run"]
+    assert plan_run == _step_running(unit["plan"]["steps"], "unit_seconds.sh")["run"]
     tests = _step_running(shard["steps"], "pytest")
     run = " ".join(tests["run"].split())
     assert "pytest -p unit_shard -p coverage_map_plugin tests/unit " in run and "-n auto" in run
@@ -4029,8 +4027,8 @@ def test_the_nixos_unit_tests_run_in_shards_that_fit_the_guest():
     assert "PROVISA_UNIT_SHARD=${{ matrix.shard }}/${{ strategy.job-total }}" in run
     plan_runs = "\n".join(s.get("run") or "" for s in jobs["unit-plan"]["steps"])
     ubuntu_runs = "\n".join(s.get("run") or "" for s in ubuntu["plan"]["steps"])
-    assert "unit_shard.py timings unit-seconds.json" in plan_runs
-    assert "unit_shard.py timings unit-seconds.json" in ubuntu_runs
+    assert "scripts/ci/unit_seconds.sh unit-seconds.json" in plan_runs
+    assert "scripts/ci/unit_seconds.sh unit-seconds.json" in ubuntu_runs
     download = next(s for s in steps if s.get("uses") == "actions/download-artifact@v4")
     boot = next(i for i, s in enumerate(steps) if s.get("uses") == "./.github/actions/nixos-vm")
     assert steps.index(download) < boot

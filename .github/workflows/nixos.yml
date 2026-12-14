@@ -197,7 +197,7 @@ jobs:
           path: ${{ runner.temp }}/vm-console.log
           if-no-files-found: ignore
 
-  # The seconds each unit test file took in the last green Unit Tests run on main, for the shards
+  # The seconds each unit test file took in the newest green Unit Tests run, for the shards
   # below to split by, as unit-tests.yml's plan reads them.
   unit-plan:
     name: plan the unit shards
@@ -206,15 +206,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Times from the last green run on main
+      - name: Times from the newest green Unit Tests run
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow unit-tests.yml --branch main --status success --limit 1 --json databaseId -q '.[0].databaseId')
-          [ -n "$run" ] || { echo "::error::no successful Unit Tests run on main to take the times from"; exit 1; }
-          echo "times from run $run"
-          gh run download "$run" -R "$GITHUB_REPOSITORY" --pattern 'unit-junit-*' --dir junit
-          python3 scripts/ci/unit_shard.py timings unit-seconds.json junit/*/unit-junit.xml
+        run: scripts/ci/unit_seconds.sh unit-seconds.json
 
       - uses: actions/upload-artifact@v4
         with:
@@ -222,7 +217,7 @@ jobs:
           path: unit-seconds.json
           if-no-files-found: error
 
-  # tests/unit in the guest, in unit-tests.yml's eight shards. In one guest the suite took over an
+  # tests/unit in the guest, in unit-tests.yml's nine shards. In one guest the suite took over an
   # hour and the job's limit cut it off, and four xdist workers of 3 to 4.5 GB each outgrew the
   # guest's 12 GB: the kernel killed them ("node down: Not properly terminated", runs 45680556710
   # and 45720472876). Two workers per shard fit.
@@ -234,7 +229,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@v4
 

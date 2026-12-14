@@ -869,6 +869,9 @@ class TableColumnType:  # REQ-040, REQ-041, REQ-393, REQ-399
     computed_gql_alias: str  # REQ-1634: this column's field name in the compiled GraphQL schema
     description: str | None
     data_type: str | None = None
+    # REQ-826: data_type while its size is one measured from the values and not declared, which
+    # ColumnInput.declareSize declares as it stands; null for any other column.
+    measured_type: str | None = None
     # REQ-2171: the subtype the column was registered as; data_type is its base.
     subtype: str | None = None
     native_filter_type: str | None = None
@@ -1092,6 +1095,14 @@ class AvailableColumnType:  # REQ-533
     element_type: strawberry.Private[str | None] = None
     native_type: strawberry.Private[str | None] = None
     native_platform: strawberry.Private[str | None] = None
+
+    @strawberry.field
+    def measured_type(self) -> str | None:
+        """data_type when its size was measured from the values and not declared (REQ-826), which
+        ColumnInput.declareSize declares as it stands; null for any other column."""
+        from provisa.core.ir_types import measured_type
+
+        return measured_type(self.data_type, self.native_type)
 
 
 @strawberry.type
@@ -1532,6 +1543,10 @@ class ColumnInput:  # REQ-040, REQ-041, REQ-393, REQ-399
     # a manually-defined column (a non-SQL source the engine can't introspect); the landing write
     # face maps IR → the store's physical type. Null when the type is filled by introspection.
     data_type: str | None = _kept_when_left_out()
+    # REQ-826 (A MEASURED SIZE CAN BE DECLARED): declares the size data_type gives as it stands,
+    # though it was measured. Left out or false, a measured size stays measured: saving the
+    # column unchanged does not declare it. A size other than the measured one declares itself.
+    declare_size: bool = False
     # REQ-2171: the subtype of data_type the column registers as, when it has one.
     subtype: str | None = _kept_when_left_out()
     # REQ-1739: dot-notation JSON extraction path (e.g. "payload.order_id") for an `ingest` push

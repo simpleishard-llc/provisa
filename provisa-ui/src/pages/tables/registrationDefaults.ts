@@ -53,6 +53,7 @@ export function discoveredColumns(
       nativeFilterType: c.nativeFilterType ?? null,
       nativeFilterRequired: c.nativeFilterRequired ?? null,
       dataType: c.dataType,
+      measuredType: c.measuredType ?? null, // REQ-826
       subtype: c.subtype ?? null, // REQ-2171
       isPrimaryKey: c.isPrimaryKey ?? false,
       // REQ-1959: nothing is public by default. A parameter column is an argument, not

@@ -503,6 +503,7 @@
       "registry_field_required": "מקור '{{source}}': שיטת האימות '{{method}}' של רישום הסכמות דורשת {{field}}",
       "registry_path_not_absolute": "מקור '{{source}}': {{field}} חייב להיות נתיב מוחלט, התקבל '{{path}}'",
       "column_scope_invalid": "לעמודה '{{column}}' יש היקף '{{scope}}'; היקף של עמודה הוא אחד מ-{{scopes}}",
+      "declared_size_missing": "עמודה '{{column}}': כדי להצהיר על הגודל שלה נדרש טיפוס מספרי עם דיוק ומספר ספרות אחרי הנקודה",
       "column_alias_taken": "לעמודות {{columns}} בטבלה '{{table}}' יש כולן את הכינוי '{{alias}}'; כינוי של עמודה הוא ייחודי בטבלה שלה",
       "column_field_name_taken": "העמודות {{columns}} בטבלה '{{table}}' יהיו כולן שדה ה-GraphQL '{{field}}'; תנו לאחת מהן כינוי משלה",
       "microsoft_365_invalid": "מקור Microsoft 365 {{source}}: {{error}}",
