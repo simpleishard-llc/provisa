@@ -347,25 +347,25 @@ def _null_bound_matches(ast: CypherAST) -> CypherAST:
     return out
 
 
-def _projected_order(with_clause: WithClause) -> list[tuple[str, bool]] | None:
-    """A WITH's ORDER BY as (column, descending) of what it projects -- ORDER BY value where it
-    carries value -- or None where it orders by anything else, or not at all."""
+def _projected_order(with_clause: WithClause) -> list[tuple[str, bool, bool]] | None:
+    """A WITH's ORDER BY as (column, descending, nulls first) of what it projects -- ORDER BY
+    value where it carries value -- or None where it orders by anything else, or not at all."""
     if not with_clause.order_by:
         return None
     names = {
         i.alias or (i.expression.name if isinstance(i.expression, Variable) else None)
         for i in with_clause.items
     }
-    order: list[tuple[str, bool]] = []
+    order: list[tuple[str, bool, bool]] = []
     for item in with_clause.order_by:
         if not (isinstance(item.expression, Variable) and item.expression.name in names):
             return None
-        order.append((item.expression.name, item.direction == "DESC"))
+        order.append((item.expression.name, item.descending, item.null_leads))
     return order
 
 
 def _order_collects(
-    select_exprs: list[exp.Expr], carried: str, order: list[tuple[str, bool]] | None
+    select_exprs: list[exp.Expr], carried: str, order: list[tuple[str, bool, bool]] | None
 ) -> None:
     """Each collect() a stage takes of the rows a WITH ... ORDER BY carries, in that order: the
     ORDER BY into the ARRAY_AGG, as an engine reading the rows in parallel keeps no order
@@ -381,9 +381,11 @@ def _order_collects(
                 continue  # a distinct list orders by its values alone
             keys = [
                 exp.Ordered(
-                    this=exp.column(name, table=carried, quoted=True), desc=desc, nulls_first=desc
+                    this=exp.column(name, table=carried, quoted=True),
+                    desc=desc,
+                    nulls_first=nulls_first,
                 )
-                for name, desc in order
+                for name, desc, nulls_first in order
             ]
             agg.set("expressions", [exp.Order(this=value, expressions=keys)])
 
@@ -979,7 +981,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._param_vars: dict[str, str] = {}
         # A WITH stage's CTE -> its ORDER BY, where that orders by columns the stage projects:
         # a collect() over its rows collects in that order (_order_collects).
-        self._stage_orders: dict[str, list[tuple[str, bool]] | None] = {}
+        self._stage_orders: dict[str, list[tuple[str, bool, bool]] | None] = {}
         # REQ-2173: a $param a client gives a temporal value -> its kind, and the zone it names
         self._param_kinds: dict[str, str] = {}
         self._param_zones: dict[str, str] = {}
@@ -1552,7 +1554,6 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 columns[r.expression.name] = name
         out: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         for n, item in enumerate(self._ast.order_by):
-            desc = item.direction == "DESC"
             if isinstance(item.expression, Variable) and item.expression.name in columns:
                 held = item.expression.name
                 key: exp.Expression = exp.Column(this=columns[held].copy())  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -1565,7 +1566,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 select_exprs.append(exp.alias_(value, f"{_KEY_PREFIX}{n}"))
                 key = exp.column(f"{_KEY_PREFIX}{n}", table="_union")
                 self._answered = answered
-            out.append(exp.Ordered(this=key, desc=desc, nulls_first=desc))
+            out.append(exp.Ordered(this=key, desc=item.descending, nulls_first=item.null_leads))
         return out
 
     def _apply_order_limit(
@@ -2361,9 +2362,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             ):
                 # Values of several types, each its JSON, in openCypher's order (json_order_key).
                 inner = exp.Anonymous(this="json_order_key", expressions=[inner])
-            # Cypher orders null as the largest value: last ascending, first descending.
-            desc = item.direction == "DESC"
-            exprs.append(exp.Ordered(this=inner, desc=desc, nulls_first=desc))
+            exprs.append(exp.Ordered(this=inner, desc=item.descending, nulls_first=item.null_leads))
         return exprs
 
     def _carried_map_keys(self, expr: CypherExpr, alias: str) -> list[exp.Expr]:

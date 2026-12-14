@@ -552,6 +552,34 @@ def test_a_nested_list_is_filtered_by_its_tables_virtual_columns(server, column,
         assert rows == [{"id": n, "alike": [{"id": n}] if kept else []} for n in (1, 2, 3)]
 
 
+@pytest.mark.parametrize("role", ["analyst", "masked"])
+def test_an_aggregate_is_answered_beside_rows_with_a_nested_list(server, role):
+    """#422: a role's row limit numbers the rows a count or a sum is asked beside."""
+
+    def read(aggregate: str) -> dict[str, Any]:
+        answer = _ask(
+            server,
+            "{ trips_aggregate { %s nodes { id alike(order_by: {id: asc}) { id } } } }" % aggregate,
+            role=role,
+        )
+        assert answer.status == 200 and b'"errors"' not in answer.body, answer
+        return json.loads(answer.body)["data"]["trips_aggregate"]
+
+    nodes = read("")["nodes"]
+    assert nodes
+    ids = [n["id"] for n in nodes]
+    answered = read("aggregate { count sum { id } min { id } max { id } }")
+    assert answered == {
+        "aggregate": {
+            "count": len(ids),
+            "sum": {"id": sum(ids)},
+            "min": {"id": min(ids)},
+            "max": {"id": max(ids)},
+        },
+        "nodes": nodes,
+    }
+
+
 def test_a_kept_read_is_the_roles_own(server):
     query, *_ = READS["rows"]
     _kept(server, query, role="analyst")

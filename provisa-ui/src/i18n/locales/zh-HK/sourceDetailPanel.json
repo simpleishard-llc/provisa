@@ -17,6 +17,7 @@
     "profilerFailed": "{{table}}：{{error}}",
     "profilerNotRead": "{{table}}：未讀取。它需要 {{parameters}}，因此無法計數或產生概要。",
     "withdrawConsequence": "任何角色都無法讀取其任何數據表，任何引擎都不會掛載它，其數據表的副本將被移除。其定義、數據表和授權保留不變，「恢復」會將其回復原狀。",
-    "withdrawnNote": "已撤回：在恢復之前，其任何數據表都不為任何角色提供服務。"
+    "withdrawnNote": "已撤回：在恢復之前，其任何數據表都不為任何角色提供服務。",
+    "indexesUnread": "無法讀取其索引，因此巢狀清單會按其數據表沒有索引的方式讀取：{{reason}}"
   }
 }

@@ -35,6 +35,7 @@ from provisa.transpiler.transpile import transpile_to_duckdb
 from tests.unit.test_group_by import _build_schema_and_ctx as _group_by_model
 from tests.unit.test_sql_gen import _build_schema_and_ctx as _sales_model
 from tests.unit.test_where_relationships import RELATIONSHIPS
+from tests.helpers import stand_in_plan
 
 
 @pytest.fixture
@@ -123,7 +124,7 @@ async def test_a_list_of_exactly_the_ceiling_says_it_may_have_more():
     from provisa.pgwire._pipeline import _warn_if_cut
 
     def plan() -> Any:
-        return SimpleNamespace(list_limit=RowLimit(2, "role"), row_limit=None, warnings=[])
+        return stand_in_plan(list_limit=RowLimit(2, "role"), row_limit=None, warnings=[])
 
     def answer(rows: list[tuple]) -> Any:
         return SimpleNamespace(rows=rows, redirect=None)

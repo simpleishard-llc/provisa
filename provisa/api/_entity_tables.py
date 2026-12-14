@@ -442,7 +442,11 @@ async def build_golden_records(names: set[str]) -> None:
     async with state.model_db.acquire() as conn:
         rows = (
             await conn.execute_core(
-                select(registered_tables.c.table_name, registered_tables.c.golden_record).where(
+                select(
+                    registered_tables.c.schema_name,
+                    registered_tables.c.table_name,
+                    registered_tables.c.golden_record,
+                ).where(
                     registered_tables.c.golden_record.is_not(None),
                     registered_tables.c.retired.is_(False),
                     registered_tables.c.withdrawn.is_(False),
@@ -451,7 +455,7 @@ async def build_golden_records(names: set[str]) -> None:
         ).fetchall()
     for row in rows:
         if row.golden_record["entity"] in names:
-            await activate_view_mv(row.table_name)
+            await activate_view_mv(row.schema_name, row.table_name)
 
 
 async def _declared() -> list[dict]:

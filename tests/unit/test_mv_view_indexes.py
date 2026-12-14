@@ -114,6 +114,7 @@ def _view(**fields) -> MVDefinition:
         "target_catalog": "store",
         "target_schema": "mv_cache",
         "target_table": "mv_gold",
+        "view_schema": "derived",
         "view_table": "gold",
         "sql": "SELECT * FROM orders",
         "semantic_sql": "SELECT * FROM orders",
@@ -451,7 +452,7 @@ async def test_a_refresh_that_changed_nothing_asks_for_nothing(control_plane, _r
 
 
 async def test_the_event_loops_landing_plans_the_views_indexes(control_plane):
-    from provisa.events.app_wiring import registry_marking
+    from provisa.events.app_wiring import RegistryMarking
 
     model, state = control_plane.org(), control_plane.org(holds="state")
     registry = MVRegistry()
@@ -462,7 +463,9 @@ async def test_the_event_loops_landing_plans_the_views_indexes(control_plane):
     async def plan_indexes(view):
         planned.append(view.id)
 
-    mark = registry_marking(registry, model, state, plan_indexes=plan_indexes)(mv)
+    marking = RegistryMarking(registry, model, state, plan_indexes=plan_indexes)
+    marking.started(mv)()
+    mark = marking(mv)
     await mark(("replace", {"rows": 5, "landed": "x"}))
     await mark(("delta", {"rows": 2, "delta": [], "landed": "x"}))
     assert planned == ["view-gold", "view-gold"]

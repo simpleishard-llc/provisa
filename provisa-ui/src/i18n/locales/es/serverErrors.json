@@ -141,6 +141,7 @@
       "unknown_command": "Comando desconocido: '{{name}}'",
       "write_not_admitted": "El rol '{{role}}' no puede realizar esta escritura: una escritura requiere el derecho de escritura, acceso de escritura a cada columna que escribe y filas que admita el filtro de filas del rol.",
       "write_not_supported": "'{{table}}' no admite {{operation}}: su origen no puede realizarlo",
+      "source_being_rebuilt": "El origen '{{source}}' ha cambiado y el modelo se está reconstruyendo con él: vuelva a intentarlo en un momento",
       "source_unbound": "El origen '{{source}}' no tiene conexión en el entorno '{{env}}': vincúlelo o vuelva a copiarlo del entorno principal",
       "system_catalog_unavailable": "El catálogo '{{catalog}}' del motor se está registrando. Vuelva a intentarlo en breve.",
       "domain_not_accessible": "El rol '{{role_id}}' no tiene acceso al dominio '{{domain}}'",
@@ -503,7 +504,6 @@
       "registry_field_required": "Origen '{{source}}': la autenticación del registro de esquemas '{{method}}' requiere {{field}}",
       "registry_path_not_absolute": "Origen '{{source}}': {{field}} debe ser una ruta absoluta, se recibió '{{path}}'",
       "column_scope_invalid": "La columna '{{column}}' tiene el ámbito '{{scope}}'; el ámbito de una columna es uno de {{scopes}}",
-      "declared_size_missing": "Columna '{{column}}': para declarar su tamaño se necesita un tipo numérico con precisión y escala",
       "column_alias_taken": "Las columnas {{columns}} de la tabla '{{table}}' tienen todas el alias '{{alias}}'; un alias de columna es único dentro de su tabla",
       "column_field_name_taken": "Las columnas {{columns}} de la tabla '{{table}}' serían todas el campo GraphQL '{{field}}'; asigne a una de ellas un alias propio",
       "microsoft_365_invalid": "Origen de Microsoft 365 {{source}}: {{error}}",
@@ -596,7 +596,8 @@
       "numeric_size_invalid": "La columna {{table}}.{{column}} está declarada como '{{declared}}', un tamaño que una columna numérica no puede tener: la precisión va de 1 a 76 y la escala, de 0 a la precisión.",
       "role_request_approved": "Rol {{role}} aprobado para {{user}}",
       "column_request_approved": "Lectura concedida a {{roles}} en {{domain}}",
-      "relationship_same_entity_unpaired": "La relación '{{relationship}}' no se puede marcar como la misma entidad: sus columnas se emparejan en orden, y {{source_columns}} de {{source}} y {{target_columns}} de {{target}} no son el mismo número de columnas"
+      "relationship_same_entity_unpaired": "La relación '{{relationship}}' no se puede marcar como la misma entidad: sus columnas se emparejan en orden, y {{source_columns}} de {{source}} y {{target_columns}} de {{target}} no son el mismo número de columnas",
+      "declared_size_missing": "Columna '{{column}}': para declarar su tamaño se necesita un tipo numérico con precisión y escala"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",

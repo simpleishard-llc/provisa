@@ -141,6 +141,7 @@
       "unknown_command": "अज्ञात कमांड '{{name}}'",
       "write_not_admitted": "भूमिका '{{role}}' यह लेखन नहीं कर सकती: लेखन के लिए लेखन अधिकार, लिखे जाने वाले हर कॉलम पर लेखन पहुँच, और ऐसी पंक्तियाँ चाहिए जिन्हें भूमिका का पंक्ति फ़िल्टर स्वीकार करे।",
       "write_not_supported": "'{{table}}' {{operation}} स्वीकार नहीं करता: इसका स्रोत इसे नहीं कर सकता",
+      "source_being_rebuilt": "स्रोत '{{source}}' बदल गया है और मॉडल उसके साथ फिर से बनाया जा रहा है: थोड़ी देर में पुनः प्रयास करें",
       "source_unbound": "स्रोत '{{source}}' का परिवेश '{{env}}' में कोई कनेक्शन नहीं है: इसे बाइंड करें या पैरेंट से दोबारा कॉपी करें",
       "system_catalog_unavailable": "इंजन का '{{catalog}}' कैटलॉग पंजीकृत किया जा रहा है। थोड़ी देर में फिर प्रयास करें।",
       "domain_not_accessible": "भूमिका '{{role_id}}' की डोमेन '{{domain}}' तक पहुँच नहीं है",
@@ -503,7 +504,6 @@
       "registry_field_required": "स्रोत '{{source}}': स्कीमा रजिस्ट्री प्रमाणीकरण '{{method}}' के लिए {{field}} आवश्यक है",
       "registry_path_not_absolute": "स्रोत '{{source}}': {{field}} निरपेक्ष पथ होना चाहिए, मिला '{{path}}'",
       "column_scope_invalid": "कॉलम '{{column}}' का स्कोप '{{scope}}' है; कॉलम का स्कोप इनमें से एक होता है: {{scopes}}",
-      "declared_size_missing": "कॉलम '{{column}}': इसका आकार घोषित करने के लिए परिशुद्धता और स्केल वाला संख्यात्मक प्रकार चाहिए",
       "column_alias_taken": "तालिका '{{table}}' के कॉलम {{columns}} सभी का उपनाम '{{alias}}' है; कॉलम उपनाम अपनी तालिका में अद्वितीय होता है",
       "column_field_name_taken": "तालिका '{{table}}' के कॉलम {{columns}} सभी GraphQL फ़ील्ड '{{field}}' बन जाएँगे; उनमें से एक को अपना उपनाम दें",
       "microsoft_365_invalid": "Microsoft 365 स्रोत {{source}}: {{error}}",
@@ -596,7 +596,8 @@
       "numeric_size_invalid": "कॉलम {{table}}.{{column}} को '{{declared}}' घोषित किया गया है, जो किसी संख्यात्मक कॉलम का आकार नहीं हो सकता: परिशुद्धता 1 से 76 तक और स्केल 0 से परिशुद्धता तक होता है।",
       "role_request_approved": "{{user}} के लिए रोल {{role}} स्वीकृत",
       "column_request_approved": "{{domain}} में {{roles}} को पढ़ने की अनुमति दी गई",
-      "relationship_same_entity_unpaired": "संबंध '{{relationship}}' को एक ही इकाई के रूप में चिह्नित नहीं किया जा सकता: कॉलम क्रम से जोड़े जाते हैं, और {{source}} के {{source_columns}} तथा {{target}} के {{target_columns}} में कॉलमों की संख्या समान नहीं है"
+      "relationship_same_entity_unpaired": "संबंध '{{relationship}}' को एक ही इकाई के रूप में चिह्नित नहीं किया जा सकता: कॉलम क्रम से जोड़े जाते हैं, और {{source}} के {{source_columns}} तथा {{target}} के {{target_columns}} में कॉलमों की संख्या समान नहीं है",
+      "declared_size_missing": "कॉलम '{{column}}': इसका आकार घोषित करने के लिए परिशुद्धता और स्केल वाला संख्यात्मक प्रकार चाहिए"
     },
     "secrets": {
       "env_reference_object_locked": "यह ऑब्जेक्ट ऑपरेटर का है: यह सर्वर के अपने एनवायरनमेंट को पढ़ता है और इसे यहाँ बदला नहीं जा सकता। इसके बजाय अपना ऑब्जेक्ट जोड़ें।",

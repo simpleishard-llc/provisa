@@ -53,6 +53,25 @@ class ApiError(HTTPException):
         self.params = params
 
 
+class SourceBeingRebuilt(ApiError):
+    """REQ-1914: a read of a source whose connection has changed since the model the read is
+    governed by was built. The source already answers from where it is now, and that model's masks
+    and row filters were not written for it: the read is refused until the model read with the
+    change is in force."""
+
+    def __init__(self, source: str) -> None:
+        super().__init__(
+            503,
+            "data.source_being_rebuilt",
+            f"source {source!r} has changed and the model is being rebuilt with it: try again in "
+            "a moment",
+            source=source,
+        )
+
+    def __str__(self) -> str:
+        return str(self.detail)
+
+
 class RowLevelFilterNotPushable(ApiError):
     """REQ-1915: a row-level table was read through a filter its source cannot apply itself.
 

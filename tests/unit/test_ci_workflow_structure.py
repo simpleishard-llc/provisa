@@ -25,6 +25,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -1886,7 +1887,7 @@ def test_the_reusable_workflows_are_checked_only_after_every_action_is():
     assert level_zero == {
         job for job, body in jobs.items() if str(body.get("name", "")).startswith("action / ")
     }
-    assert len(level_zero) == 20
+    assert len(level_zero) == 21
     assert jobs["level-1"]["needs"] == ["lane-results", "release-results"]
 
 
@@ -2628,6 +2629,169 @@ def test_main_keeps_the_trino_plugins_every_branch_restores():
         )
     # For the cache alone: the run's artifact is only a priming job's.
     assert steps["Upload the run's Trino plugins"]["if"] == "inputs.phase == 'prime'"
+
+
+_MAVEN_JARS = "./.github/actions/maven-jars"
+
+
+def _maven_jar_steps(job: dict) -> list[dict]:
+    return [s["with"] for s in job.get("steps") or [] if s.get("uses") == _MAVEN_JARS]
+
+
+def test_the_warehouse_lane_fetches_no_govdata_jar():
+    """Nothing has read lib/calcite-govdata-all.jar since a80e576f02: an AskAmerica source is served
+    by the pgwire-govdata bundle, which carries the engine. The lane fetched the 460 MB jar in every
+    run, and lost one to Maven Central's 404 for it (run 49200873062)."""
+    for where, step in _steps():
+        assert "calcite-govdata" not in str(step) and "fetch_govdata" not in str(step), where
+    lanes = yaml.safe_load((REPO / ".github/workflows/integration-suite-lanes.yml").read_text())
+    warehouse = lanes["jobs"]["warehouse"]
+    assert _maven_jar_steps(warehouse) == []
+    assert _pgwire_step(warehouse["steps"], "restore")
+
+
+def test_the_maven_jars_are_checked_on_a_hit_and_on_a_miss():
+    """The entry is named by the jars' sums, and every jar is checked whether or not it was there."""
+    steps = yaml.safe_load((REPO / ".github/actions/maven-jars/action.yml").read_text())["runs"][
+        "steps"
+    ]
+    names = [s["name"] for s in steps]
+    restore = steps[names.index("Restore the Maven jars")]
+    check = steps[names.index("Fetch what is missing and check every jar")]
+    save = steps[names.index("Cache the Maven jars")]
+    assert check["if"] == "inputs.phase == 'keep'"  # whether or not the entry was there
+    assert save["if"] == "steps.own.outputs.save == 'true'"
+    assert save["with"] == {k: restore["with"][k] for k in ("path", "key")}
+    assert names.index(restore["name"]) < names.index(check["name"]) < names.index(save["name"])
+
+
+def test_main_keeps_the_maven_jars_every_branch_restores():
+    """Each entry a lane restores is one main holds, by the same script and path, staged when a pin
+    changes and restored every hour."""
+    doc = yaml.safe_load((REPO / ".github/workflows/pgwire-bundle-cache.yml").read_text())
+    kept = [w for job in doc["jobs"].values() for w in _maven_jar_steps(job)]
+    assert {w["phase"] for w in kept} == {"keep"}
+    held = {(w["script"], w["path"]) for w in kept}
+    restored = {
+        (w["script"], w["path"])
+        for name in ("lane.yml", "integration-suite-lanes.yml")
+        for job in yaml.safe_load((REPO / ".github/workflows" / name).read_text())["jobs"].values()
+        for w in _maven_jar_steps(job)
+    }
+    assert restored == held and len(held) == 1
+    assert {
+        ".github/actions/maven-jars/**",
+        "provisa/core/demo_spark.py",
+        "provisa/sparql/reasoner_bundle.py",
+        *(script for script, _ in held),
+    } <= set(doc[True]["push"]["paths"])
+    suite = yaml.safe_load((REPO / ".github/workflows/integration-suite-lanes.yml").read_text())
+    assert suite["jobs"]["suite"]["with"]["maven-jars"] is True
+
+
+@pytest.mark.parametrize(
+    "ref, mains, saved",
+    [
+        ("main", "", "true"),
+        ("fix/x", "ours", "false"),
+        ("fix/x", "another", "true"),
+        ("fix/x", "", "true"),
+    ],
+    ids=["main", "branch-with-mains-script", "branch-with-its-own", "a-script-main-lacks"],
+)
+def test_a_branch_saves_the_maven_jars_only_when_its_pin_script_differs_from_mains(
+    tmp_path, ref, mains, saved
+):
+    """The cache store holds 10 GB and was at 9.9: a branch with main's pins saves no copy."""
+    script = "tests/maven_jars.py"
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "git").write_text(f'#!/bin/sh\n[ "$*" = "rev-parse HEAD:{script}" ] && echo ours\n')
+    (tools / "gh").write_text(
+        '#!/bin/sh\ncase "$*" in *"repos/o/r/contents/tests?ref=main"*) '
+        f"echo {mains} ;; "
+        "*) exit 1 ;; esac\n"
+    )
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    env = {
+        "PATH": f"{tools}:{os.environ['PATH']}",
+        "GITHUB_REF": f"refs/heads/{ref}",
+        "GITHUB_REPOSITORY": "o/r",
+        "SCRIPT": script,
+    }
+    assert _action_step_outputs(tmp_path, "maven-jars", "own", script, "", env) == {"save": saved}
+
+
+_RUNTIME_WHEELS = "./.github/actions/python-runtime-wheels"
+_WHEEL_PINS = "provisa/runtime_deps/python_runtime_wheels.py"
+_WHEEL_BUILDER = "packaging/python-runtime/build_wheels.py"
+
+
+@pytest.mark.parametrize(
+    "ref, mains, saved",
+    [
+        ("main", {}, "true"),
+        ("fix/x", {_WHEEL_PINS: "ours", _WHEEL_BUILDER: "ours"}, "false"),
+        ("fix/x", {_WHEEL_PINS: "another", _WHEEL_BUILDER: "ours"}, "true"),
+        ("fix/x", {_WHEEL_PINS: "ours", _WHEEL_BUILDER: "another"}, "true"),
+    ],
+    ids=["main", "branch-with-mains-files", "branch-with-its-own-pins", "its-own-builder"],
+)
+def test_a_branch_saves_the_runtime_wheels_only_when_what_they_are_built_from_differs_from_mains(
+    tmp_path, ref, mains, saved
+):
+    """2026-12-14: main held no entry, and eleven branches each held the same 181 MB in the 10 GB
+    store, which evicts what was used longest ago."""
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "git").write_text(
+        f'#!/bin/sh\ncase "$*" in "rev-parse HEAD:{_WHEEL_PINS}"|"rev-parse HEAD:{_WHEEL_BUILDER}") '
+        "echo ours ;; *) exit 1 ;; esac\n"
+    )
+    # `gh` lists main's directory through the step's own jq filter; on main it refuses every call.
+    cases = []
+    for number, (path, sha) in enumerate(mains.items()):
+        listing = tmp_path / f"listing-{number}.json"
+        listing.write_text(json.dumps([{"path": "other", "sha": "0"}, {"path": path, "sha": sha}]))
+        url = f"repos/o/r/contents/{path.rpartition('/')[0]}?ref=main"
+        cases.append(f'"api {url} --jq") jq -r "$4" \'{listing}\' ;;')
+    (tools / "gh").write_text(
+        f'#!/bin/sh\ncase "$1 $2 $3" in {" ".join(cases)} *) exit 1 ;; esac\n'
+    )
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    env = {
+        "PATH": f"{tools}:{os.environ['PATH']}",
+        "GITHUB_REF": f"refs/heads/{ref}",
+        "GITHUB_REPOSITORY": "o/r",
+    }
+    outputs = _action_step_outputs(tmp_path, "python-runtime-wheels", "own", _WHEEL_PINS, "", env)
+    assert outputs == {"save": saved}
+
+
+def test_main_keeps_the_runtime_wheels_every_branch_restores():
+    """The workflow that holds the other shared entries in main's cache holds the wheels beside
+    them: built when an input of the build changes, restored every hour. A ref saves them only when
+    its own step says so."""
+    action = yaml.safe_load((REPO / ".github/actions/python-runtime-wheels/action.yml").read_text())
+    steps = action["runs"]["steps"]
+    [restore] = [s for s in steps if s.get("uses") == "actions/cache/restore@v4"]
+    [save] = [s for s in steps if s.get("uses") == "actions/cache/save@v4"]
+    [own] = [s for s in steps if s.get("id") == "own"]
+    miss = "steps.restore.outputs.cache-hit != 'true'"
+    assert own["if"] == miss and save["if"] == "steps.own.outputs.save == 'true'"
+    assert save["with"] == restore["with"]
+    built_from = set(re.findall(r"'([^']+)'", restore["with"]["key"]))
+    assert built_from == {_WHEEL_PINS, _WHEEL_BUILDER} == set(own["run"].split()[1:])
+    doc = yaml.safe_load((REPO / ".github/workflows/pgwire-bundle-cache.yml").read_text())
+    assert {".github/actions/python-runtime-wheels/**", *built_from} <= set(
+        doc[True]["push"]["paths"]
+    )
+    kept = [
+        s for job in doc["jobs"].values() for s in job["steps"] if s.get("uses") == _RUNTIME_WHEELS
+    ]
+    assert len(kept) == 1
 
 
 _ZAYCHIK_ACTION = "./.github/actions/zaychik-image"
@@ -4688,3 +4852,145 @@ def test_no_workflow_reaches_the_real_purview_service():
     reaching = [w.name for w in WORKFLOWS if "purview" in w.read_text().lower()]
     assert not reaching, reaching
     assert not (REPO / ".github" / "workflows" / "purview-legacy-cleanup.yml").exists()
+
+
+# ── the Rust crates' own tests (rust/test.sh, unit-tests.yml) ─────────────────
+
+
+def _rust_crates_with_tests(rust: Path) -> set[str]:
+    """Each crate under ``rust`` with a test of its own, by its directory."""
+    crates = {
+        path.parent.relative_to(rust).as_posix()
+        for path in rust.rglob("Cargo.toml")
+        if "target" not in path.relative_to(rust).parts
+    }
+    found = set()
+    for source in rust.rglob("*.rs"):
+        if "target" in source.relative_to(rust).parts:
+            continue
+        if re.search(r"^\s*#\[(tokio::)?test\b", source.read_text(), re.M):
+            # A crate inside another's directory (rust/encoders/grpc) owns its own files.
+            owner = next(
+                d.relative_to(rust).as_posix()
+                for d in source.parents
+                if d.relative_to(rust).as_posix() in crates
+            )
+            found.add(owner)
+    return found
+
+
+def _rust_crates_tested(rust: Path) -> set[str]:
+    """Each crate rust/test.sh runs when it is given none: its CRATES, and the members of one
+    that is a workspace."""
+    (listed,) = re.findall(r"^CRATES=\((.*)\)$", (rust / "test.sh").read_text(), re.M)
+    tested = set()
+    for crate in listed.split():
+        cargo = tomllib.loads((rust / crate / "Cargo.toml").read_text())
+        tested.add(crate)
+        for member in cargo.get("workspace", {}).get("members", []):
+            tested.add((rust / crate / member).resolve().relative_to(rust.resolve()).as_posix())
+    return tested
+
+
+def test_every_rust_crate_with_tests_runs_them_in_a_job():
+    rust = REPO / "rust"
+    assert _rust_crates_with_tests(rust) - _rust_crates_tested(rust) == set()
+    running = [
+        (workflow, job)
+        for workflow, job, body in _jobs()
+        for step in body.get("steps") or []
+        if re.search(r"(^|\s)rust/test\.sh$", step.get("run") or "", re.M)
+    ]
+    assert running == [("unit-tests.yml", "rust")]
+
+
+def test_a_rust_crate_with_tests_that_is_in_no_job_is_named(tmp_path):
+    for crate, source in {
+        "a": "#[test]\nfn t() {}\n",
+        "a/inner": "    #[tokio::test]\n    async fn t() {}\n",
+        "ops/b": "#[test]\nfn t() {}\n",
+        "quiet": "fn f() {}\n",
+    }.items():
+        (tmp_path / crate / "src").mkdir(parents=True)
+        (tmp_path / crate / "Cargo.toml").write_text("[package]\nname = 'x'\n")
+        (tmp_path / crate / "src" / "lib.rs").write_text(source)
+    (tmp_path / "root").mkdir()
+    (tmp_path / "root" / "Cargo.toml").write_text("[workspace]\nmembers = ['../ops/b']\n")
+    (tmp_path / "test.sh").write_text("CRATES=(a root)\n")
+    assert _rust_crates_with_tests(tmp_path) - _rust_crates_tested(tmp_path) == {"a/inner"}
+
+
+def test_the_rust_tests_run_on_the_wheels_toolchain_and_uvs_python():
+    jobs = _workflow_jobs("unit-tests.yml")
+    job = jobs["rust"]
+    assert job["needs"] == "rust-changed"
+    assert job["if"] == "needs.rust-changed.outputs.run == 'true'"
+    (install,) = [s["run"] for s in job["steps"] if "rustup toolchain" in (s.get("run") or "")]
+    wheel = _workflow_jobs("release-packages.yml")["build-provisa-wheel"]["steps"]
+    assert install in [s.get("run") for s in wheel]
+    (run,) = [s for s in job["steps"] if "rust/test.sh" in (s.get("run") or "")]
+    assert run["env"]["RUSTUP_TOOLCHAIN"] in install
+    assert "uv python find --no-project --managed-python 3.12" in run["run"]
+    (changed,) = [s for s in jobs["rust-changed"]["steps"] if s.get("id") == "changed"]
+    assert changed["run"] == 'scripts/ci/rust_changed.sh >> "$GITHUB_OUTPUT"'
+    # Every night starts this workflow by a dispatch, which runs them whatever changed.
+    assert '"unit-tests.yml",' in (REPO / "scripts" / "release_gate.py").read_text()
+
+
+@pytest.mark.parametrize(
+    ("event", "green", "touched", "run"),
+    [
+        ("workflow_dispatch", "", "docs/a.md", "true"),
+        ("push", "base", "rust/pgwire/src/lib.rs", "true"),
+        ("push", "base", ".github/workflows/unit-tests.yml", "true"),
+        ("push", "base", "docs/a.md", "false"),
+        ("push", "", "docs/a.md", "true"),  # no green run yet
+        ("pull_request", "", "rust/pgwire/src/lib.rs", "true"),
+        ("pull_request", "", "docs/a.md", "false"),
+    ],
+)
+def test_the_rust_tests_run_when_rust_files_changed_since_the_last_green_run(
+    tmp_path, event, green, touched, run
+):
+    """A push is compared with the newest green run's commit, two pushes back here: the push
+    between them was cancelled or red."""
+    origin, work, fake = tmp_path / "origin", tmp_path / "work", tmp_path / "bin"
+
+    def git(*args: str, cwd: Path = origin) -> str:
+        who = ("-c", "user.name=t", "-c", "user.email=t@example.test")
+        done = subprocess.run(
+            ["git", *who, *args], cwd=cwd, check=True, capture_output=True, text=True
+        )
+        return done.stdout.strip()
+
+    origin.mkdir()
+    git("init", "-q", "-b", "main")
+    git("commit", "-q", "--allow-empty", "-m", "base")
+    base = git("rev-parse", "HEAD")
+    (origin / touched).parent.mkdir(parents=True)
+    (origin / touched).write_text("x")
+    git("add", ".")
+    git("commit", "-q", "-m", "the change")
+    git("commit", "-q", "--allow-empty", "-m", "a push after it")
+    # As actions/checkout leaves it: the tip alone.
+    git("clone", "-q", "--depth=1", origin.as_uri(), str(work), cwd=tmp_path)
+    fake.mkdir()
+    (fake / "gh").write_text(
+        '#!/bin/sh\ncase "$*" in *"--branch main --status success"*) ;; *) exit 9 ;; esac\n'
+        f'echo "{base if green else ""}"\n'
+    )
+    (fake / "gh").chmod(0o755)
+    done = subprocess.run(
+        [str(REPO / "scripts" / "ci" / "rust_changed.sh")],
+        cwd=work,
+        env={
+            "PATH": f"{fake}:{os.environ['PATH']}",
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_EVENT_NAME": event,
+            "GITHUB_REF_NAME": "main",
+            "PR_BASE": base if event == "pull_request" else "",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert (done.returncode, done.stdout) == (0, f"run={run}\n"), done.stderr

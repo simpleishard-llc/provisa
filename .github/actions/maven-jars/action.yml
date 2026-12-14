@@ -1,0 +1,81 @@
+name: pinned Maven jars
+description: >-
+  Maven Central jars pinned by SHA-256 that a lane's tests load, kept in the Actions cache under
+  their sums. `script` holds the pins: `<script> --key` prints the cache key, and `<script> <path>`
+  fetches what <path> lacks and checks every jar there (tests/maven_jars.py).
+  It needs the project's Python environment (setup-python) first.
+
+  A lane that fetched a jar from Maven Central in every run was answered 404 once for a jar
+  published weeks before, and was lost before any test (run 49200873062).
+
+  `phase: keep` restores the jars, fetches them on a miss, and checks them whichever it was. A fetch
+  waits out a 429, a 503 or a 404 a bounded number of times, then fails naming the address. main
+  holds the entry every branch restores (.github/workflows/pgwire-bundle-cache.yml runs this phase
+  every hour); another ref saves what it fetched only when its `script` is not main's, so branches
+  do not fill the 10 GB cache store with copies of one entry.
+  `phase: restore` only restores: for parallel lanes, in which the one test that loads a jar checks
+  it, and fetches it the same way when the entry is gone.
+inputs:
+  phase:
+    description: keep | restore
+    required: true
+  script:
+    description: The script that holds the pins, from the repository's root.
+    required: true
+  path:
+    description: Where the jars are, as <script> takes it; part of what the cache entry is found by.
+    required: true
+outputs:
+  cache-hit:
+    description: Whether the jars came from the cache.
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Maven jar pins
+      id: pins
+      shell: bash
+      env:
+        PHASE: ${{ inputs.phase }}
+        SCRIPT: ${{ inputs.script }}
+      run: |
+        set -euo pipefail
+        if [ "$PHASE" != keep ] && [ "$PHASE" != restore ]; then
+          echo "::error::phase must be keep or restore, not '$PHASE'"; exit 1
+        fi
+        key="$(uv run --no-sync python "$SCRIPT" --key)"
+        echo "key=$key" | tee -a "$GITHUB_OUTPUT"
+
+    - name: Restore the Maven jars
+      id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ steps.pins.outputs.key }}
+        fail-on-cache-miss: false
+
+    - name: Whether this ref saves its own copy
+      id: own
+      if: inputs.phase == 'keep' && steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SCRIPT: ${{ inputs.script }}
+      run: |
+        "$GITHUB_ACTION_PATH/own.sh" "$SCRIPT"
+
+    # On a hit too: the sums are checked on every use.
+    - name: Fetch what is missing and check every jar
+      if: inputs.phase == 'keep'
+      shell: bash
+      env:
+        SCRIPT: ${{ inputs.script }}
+        JARS: ${{ inputs.path }}
+      run: uv run --no-sync python "$SCRIPT" "${JARS/#\~/$HOME}"
+
+    - name: Cache the Maven jars
+      if: steps.own.outputs.save == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ steps.pins.outputs.key }}

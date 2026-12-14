@@ -220,7 +220,7 @@ def _hot_rows(rows: list[dict], column: dict) -> dict[str, HotTableEntry]:
         tables=[{"id": 1, "table_name": "orders", "columns": columns}],
         federation_engine=SimpleNamespace(engine=build_engine("duckdb")),
     )
-    manager = SimpleNamespace(entries_for=lambda _ids: {"orders": entry})
+    manager = SimpleNamespace(entries_for=lambda _ids: {1: entry})
     return _StatementHot(manager, state, [1]).entries
 
 

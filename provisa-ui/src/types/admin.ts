@@ -50,6 +50,7 @@ export interface Source {
   dialect: string | null;
   isSystem: boolean; // a source Provisa runs for itself: not offered by Register table
   withdrawn: boolean; // REQ-1921: out of production until put back
+  indexesUnread: string | null; // REQ-2404: why its tables' indexes could not be read; null = they were
   setupOutcomes: SourceSetupOutcomes; // REQ-2262: the setup stepper's record
   cacheEnabled: boolean;
   cacheTtl: number | null;

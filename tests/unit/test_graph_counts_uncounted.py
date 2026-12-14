@@ -21,6 +21,7 @@ import sqlglot.expressions as exp
 
 from tests.sql_text import entry_parts
 from provisa.api.rest.cypher_router import _total, _uncounted, cypher_error
+from tests.helpers import stand_in_plan
 
 
 def test_an_uncounted_label_says_why_and_is_logged(caplog):
@@ -116,7 +117,7 @@ async def test_a_parameterized_table_is_uncounted_and_the_other_labels_are_count
         # The pipeline's own refusal of a read that leaves a required parameter without a value.
         if "assignments_by_breed" in sql:
             apply_dropped_tables(sql, {"assignments_by_breed": ["breed_name"]})
-        return SimpleNamespace(sql=sql)
+        return stand_in_plan(sql=sql)
 
     async def _run(plan, st):
         return QueryResult(rows=[(4,)], column_names=["cnt"])
@@ -178,7 +179,7 @@ async def test_a_label_governance_refuses_is_uncounted_and_the_other_labels_are_
         sql, _ = entry_parts(statement)
         if "kept" in sql:
             raise GovernanceRefused([ValidationViolation("V006", refusal)])
-        return SimpleNamespace(sql=sql)
+        return stand_in_plan(sql=sql)
 
     async def _run(plan, st):
         return QueryResult(rows=[(4,)], column_names=["cnt"])
