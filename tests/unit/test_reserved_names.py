@@ -256,3 +256,19 @@ def test_a_temporary_table_is_not_made_under_a_reserved_name(sql):
             temp_tables.action_of(sql)
     finally:
         temp_tables.unbind(token)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("table", "column"), [("_provisa_source", "id"), ("t", "_provisa_source")])
+async def test_a_clients_ingest_or_graph_lands_no_table_under_a_reserved_name(table, column):
+    """A Flight SQL ingest and a session's graph land the tables the client names this way."""
+    from provisa.pgwire import temp_exec
+
+    session = temp_tables.TempSession()
+    with pytest.raises(domain_policy.ReservedPrefixName):
+        await temp_exec.reland(MagicMock(), session, table, [(column, "integer")], [])
+    with pytest.raises(domain_policy.ReservedPrefixName):
+        await temp_exec.alter(
+            session, "t", [("add", "_provisa_source", "integer")], [], MagicMock()
+        )
+    assert not session.tables

@@ -30,6 +30,7 @@ import sqlglot.expressions as exp
 
 from provisa.compiler import temp_tables
 from provisa.compiler.temp_tables import Action, TempSession, TempTable
+from provisa.core.domain_policy import refuse_reserved_name
 from provisa.executor.result import QueryResult
 
 
@@ -438,6 +439,7 @@ async def alter(
 ) -> None:
     """Make ``changes`` (ephemeral.types.alteration) to the session's table ``name`` in place, so
     it has ``columns``."""
+    refuse_reserved_name("Column", *(column for _change, column, _kind in changes))  # REQ-266
     for change, column, kind in changes:
         # The type as a landing of the table lands it (reland takes the same columns).
         if change == "add":
@@ -574,6 +576,8 @@ async def reland(
     """Land the session's table ``name`` again whole, as ``columns`` holding ``rows`` (REQ-2176):
     created on its first landing, its shape changed where ``columns`` differ. The caller builds
     ``rows`` from what the table holds (:func:`held_rows`)."""
+    refuse_reserved_name("Temporary table", name)  # REQ-266: a client names it, and its columns
+    refuse_reserved_name("Column", *(column for column, _type in columns))
     table = session.tables.get(name)
     if table is None:
         _within_tables(session, name)
