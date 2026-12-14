@@ -228,14 +228,14 @@ def test_a_url_engine_binds_as_its_driver_does(
     assert params == ["x", 7, "x"]
 
 
-def test_a_hana_engine_binds_its_values_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Apart from the others: HANA's dialect refuses a value used twice or out of order by name."""
-    from provisa.federation.engine import build_engine
+@pytest.mark.parametrize("dialect", ["saphana", "db2"])
+def test_hana_and_db2_bind_their_values_in_order(dialect: str) -> None:
+    """hdbcli and ibm_db declare ``qmark``, each in an extra of its own, so the form is written
+    here without its driver. Both dialects refuse a value used twice or out of order by name."""
+    from provisa.transpiler.transpile import Lowered
 
-    monkeypatch.setenv("PROVISA_ENGINE_URL", "hana+hdbcli://h/d")
-    backend = build_engine("sqlalchemy").backend
     tree = _tree("SELECT a FROM t WHERE a = $1 AND b > $2 AND d <> 'x%'")
-    text, params = runtime_args(backend.bound_physical(tree, ["x", 7]))
+    text, params = runtime_args(Lowered(tree, dialect).bound(bind_style.QMARK, ["x", 7]))
     assert text.replace('"', "") == "SELECT a FROM t WHERE a = ? AND b > ? AND d <> 'x%'"
     assert params == ["x", 7]
 
