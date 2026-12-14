@@ -47,6 +47,28 @@ def _job_cancel(job: Any):
     return _cancel
 
 
+def _untyped(value: Any) -> bool:
+    """Whether ``value`` does not say its own BigQuery type: a null, or a list of none (empty, or
+    one whose first item, the one the client reads the type from, is a null)."""
+    return value is None or (isinstance(value, (list, tuple)) and (not value or value[0] is None))
+
+
+def _typed_parameter(name: str, value: Any, declared: Any) -> Any:
+    """The query parameter of an untyped ``value``, with the type BigQuery gave ``name`` in the
+    statement (``declared``, None when it gave none). One it gave no type, or the type of a list
+    for a null or of a single value for a list, is refused by name."""
+    from google.api_core.exceptions import BadRequest
+    from google.cloud import bigquery
+
+    said = "a null" if value is None else "a list that names no type"
+    if value is None and isinstance(declared, bigquery.ScalarQueryParameter):
+        return bigquery.ScalarQueryParameter(name, declared.type_, None)
+    if value is not None and isinstance(declared, bigquery.ArrayQueryParameter):
+        return bigquery.ArrayQueryParameter(name, declared.array_type, list(value))
+    taken = "gives it no type" if declared is None else "takes another kind of value there"
+    raise BadRequest(f"parameter {name} is {said}, and the statement {taken}")
+
+
 class BigQueryFederationRuntime:  # REQ — BigQuery federation engine
     def __init__(self, *, url: str | None = None) -> None:
         # bigquery://<project>?location=US  — project/location fall back to the standard GCP env.
@@ -314,7 +336,7 @@ class BigQueryFederationRuntime:  # REQ — BigQuery federation engine
 
     # -- execution -------------------------------------------------------------
 
-    def run_sync(self, sql: str, params: list | None = None) -> ResultStream:
+    def run_sync(self, sql: str, params: dict[str, Any] | None = None) -> ResultStream:
         """Execute BigQuery-dialect SQL (transpiled by the backend seam) and STREAM it.
 
         Built on the lazy ``to_arrow_iterable`` terminal (``run_arrow_stream``) so the pgwire ENGINE
@@ -322,20 +344,55 @@ class BigQueryFederationRuntime:  # REQ — BigQuery federation engine
         schema, batches = self.run_arrow_stream(sql, params)
         return stream_rows_from_arrow(schema, batches)
 
-    async def run(self, sql: str, params: list | None = None) -> QueryResult:
+    async def run(self, sql: str, params: dict[str, Any] | None = None) -> QueryResult:
         return await run_async_materialized(self.run_sync, sql, params)
 
     # -- Arrow transport -------------------------------------------------------
 
-    def run_arrow(self, sql: str, params: list | None = None) -> Any:
+    def _query_job(self, sql: str, params: dict[str, Any] | None) -> Any:
+        """The query job of ``sql``, ``params`` (``BIGQUERY``'s ``{"pN": value}``) sent beside it
+        as named query parameters, each typed by its value as the client's DB-API types it. A
+        value that does not say its type is sent with the statement's own for it
+        (:meth:`_statement_types`)."""
+        if params is None:
+            return self._client.query(sql)
+        from google.cloud import bigquery
+        from google.cloud.bigquery.dbapi._helpers import to_query_parameters
+
+        untyped = {name: value for name, value in params.items() if _untyped(value)}
+        typed = {name: value for name, value in params.items() if name not in untyped}
+        sent = to_query_parameters(typed, {})
+        if untyped:
+            types = self._statement_types(sql, sent, list(untyped))
+            sent += [_typed_parameter(n, v, types.get(n)) for n, v in untyped.items()]
+        config = bigquery.QueryJobConfig(query_parameters=sent)
+        return self._client.query(sql, job_config=config)
+
+    def _statement_types(self, sql: str, typed: list[Any], names: list[str]) -> dict[str, Any]:
+        """The type BigQuery reads each parameter of ``names`` as where ``sql`` uses it, by name:
+        a dry run sent with the ``typed`` parameters alone, which reads no data, is not billed
+        and reports every parameter it was not sent."""
+        from google.api_core.exceptions import BadRequest
+        from google.cloud import bigquery
+
+        config = bigquery.QueryJobConfig(query_parameters=typed, dry_run=True)
+        try:
+            job = self._client.query(sql, job_config=config)
+        except BadRequest as exc:
+            raise BadRequest(
+                f"BigQuery read no type for parameter {', '.join(names)}, whose value names "
+                f"none: {exc.message}"
+            ) from exc
+        return {p.name: p for p in job.undeclared_query_parameters}
+
+    def run_arrow(self, sql: str, params: dict[str, Any] | None = None) -> Any:
         """Execute BigQuery-dialect SQL and return a ``pyarrow.Table`` — BigQuery delivers Arrow
         natively via the Storage Read API (``to_arrow``), so no Python rows are materialized."""
-        del params
-        job = self._client.query(sql)
+        job = self._query_job(sql, params)
         with request_deadline.cancel_on_deadline(_job_cancel(job)):
             return job.to_arrow()
 
-    def run_arrow_stream(self, sql: str, params: list | None = None) -> tuple[Any, Any]:
+    def run_arrow_stream(self, sql: str, params: dict[str, Any] | None = None) -> tuple[Any, Any]:
         """Execute BigQuery-dialect SQL and return ``(schema, batch_generator)`` for lazy record-batch
         streaming through the Flight server's GeneratorStream (REQ-1216, REQ-1217).
 
@@ -344,8 +401,7 @@ class BigQueryFederationRuntime:  # REQ — BigQuery federation engine
         zero-row result yields an empty-schema stream (column names from the query schema, no rows)."""
         import pyarrow as pa
 
-        del params
-        job = self._client.query(sql)
+        job = self._query_job(sql, params)
         with request_deadline.cancel_on_deadline(_job_cancel(job)):
             it = job.result()
             batch_iter = iter(it.to_arrow_iterable())

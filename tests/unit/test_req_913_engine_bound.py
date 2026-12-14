@@ -204,7 +204,7 @@ def test_bigquery_engine_binds_by_the_names_its_client_takes() -> None:
         [7, "x"],
     )
     assert runtime_args(statement) == (
-        "SELECT `a` FROM `t` WHERE `a` = @p2 AND `b` > @p1 AND `c` <> '$2 @p1' AND `d` LIKE 'x%'",
+        "SELECT a FROM t WHERE a = @p2 AND b > @p1 AND c <> '$2 @p1' AND d LIKE 'x%'",
         {"p1": 7, "p2": "x"},
     )
 

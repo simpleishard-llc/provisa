@@ -16,18 +16,25 @@ from __future__ import annotations
 from typing import Any
 
 from provisa.federation.native_backend import NativeEngineBackend
+from provisa.transpiler.bind_style import BIGQUERY
 
 
 class BigQueryBackend(NativeEngineBackend):
     """A partial-federator warehouse: object/lake sources attach as external tables (SCAN), the rest
     land, and governed SQL runs against BigQuery with Arrow-native reads (Storage Read API)."""
 
+    #: REQ-913: BigQuery's named query parameters, as the direct driver's (``BigQueryDriver``):
+    #: ``@pN`` by name, sent typed beside the statement.
+    bind_style = BIGQUERY
+
     def _driver_errors(
         self,
     ) -> tuple[tuple[type[BaseException], ...], tuple[type[BaseException], ...]]:
         """REQ-778: BigQuery answers a statement it refuses with 400 (BadRequest) and an
-        unavailable service with 5xx or a transport error."""
+        unavailable service with 5xx or a transport error; its client refuses a value it has no
+        BigQuery type for with its DB-API's ProgrammingError, which names the parameter."""
         import google.api_core.exceptions as gapi
+        from google.cloud.bigquery.dbapi import ProgrammingError
 
         return (
             (
@@ -36,7 +43,7 @@ class BigQueryBackend(NativeEngineBackend):
                 gapi.GatewayTimeout,
                 ConnectionError,
             ),
-            (gapi.BadRequest,),
+            (gapi.BadRequest, ProgrammingError),
         )
 
     @property
