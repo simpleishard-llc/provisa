@@ -394,7 +394,7 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
                 raise NotAvailableHere(
                     f"COPY FROM STDIN does not read FORMAT {fmt}: it reads text and csv"
                 )
-            return self._handle_copy_from(ctx, schema, table, explicit_cols, fmt, role_id)
+            return self._handle_copy_from(ctx, sql, schema, table, explicit_cols, fmt, role_id)
 
         raise ValueError(f"Cannot parse COPY statement: {sql!r}")
 
@@ -536,7 +536,8 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
 
     def _handle_copy_from(
         self,
-        _ctx: BVContext,  # pyright: ignore[reportUnusedParameter]
+        _ctx: BVContext,
+        sql: str,
         schema: str | None,
         table: str,
         explicit_cols: list[str] | None,
@@ -570,6 +571,7 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         _surface = built_surface(_state.surfaces[role_id])  # one snapshot: parts of one build
         _gov = role_governance(_state, _surface, role_id)
         admit_rows(_gov, tm.table_id, table, use_cols)
+        _gov = self._approved(_ctx, sql, _state, _gov, tm.table_id, use_cols, role_id)
 
         self._send_copy_in_response(fmt)
 
@@ -597,6 +599,37 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
             timeout=request_timeout_for("pgwire"),
         )
         return inserted
+
+    def _approved(
+        self,
+        ctx: BVContext,
+        sql: str,
+        state: Any,
+        gov: Any,
+        table_id: int,
+        columns: list[str],
+        role_id: str,
+    ) -> Any:  # REQ-203
+        """``gov`` once the approval hook has been asked for the load, with any filter it adds
+        among its rules."""
+        from provisa.audit.context import with_audit_identity
+        from provisa.compiler.approval_filter import narrowed
+        from provisa.pgwire import server as _srv
+        from provisa.pgwire._pipeline import approved_load
+
+        session: Any = ctx.session
+        rule = run_on_connection_loop(
+            _srv._run_with_org(
+                session.org_id,
+                with_audit_identity(
+                    session.user_id,
+                    "pgwire",
+                    approved_load(sql, role_id, state, gov, table_id, columns),
+                ),
+            ),
+            timeout=request_timeout_for("pgwire"),
+        )
+        return gov if rule is None else narrowed(gov, {table_id: rule})
 
     def _read_copy_in(self) -> bytes:
         """Every CopyData the client sends up to its CopyDone; a CopyFail ends the COPY."""

@@ -355,7 +355,7 @@ Pending creation requests, visible to callers holding the relevant create capabi
 
 #### `approvalHook → ApprovalHookStatusType!`
 
-Whether an [approval hook](security.md#abac-approval-hook) is in force (`configured`) and whether its scope is every query (`coversAll`). The table and source forms show it beside the approval flag. Requires `table_registration` or `source_registration`.
+Whether an [approval hook](security.md#abac-approval-hook) is in force (`configured`) and whether its scope is every registered table (`coversAll`). The table and source forms show it beside the approval flag. Requires `table_registration` or `source_registration`.
 
 ---
 
