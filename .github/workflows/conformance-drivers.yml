@@ -75,6 +75,8 @@ jobs:
       PGJDBC_SHA256: ffcb07c7f25c5f4d67c904e434767b75e0d7c5cb11646bf5e565ce6dfbe17284
       # A JUnit 5 test waiting on an answer that never comes fails alone, by name.
       PGJDBC_TEST_TIMEOUT: "60 s"
+      # The seconds before each new start of a build Maven Central refused (scripts/ci/pgjdbc_suite.sh).
+      PGJDBC_FETCH_WAITS_S: "60 120 240"
     services:
       postgres:
         image: postgres:17.11
@@ -136,20 +138,34 @@ jobs:
           privilegedPassword=$CONFORMANCE_PASSWORD
           EOF
 
+      # What Gradle fetches (its own distribution, the build's plugins and libraries) is fixed by the
+      # pinned source, so one complete fetch answers every later run. Asked of Maven Central in each
+      # run, it was refused with a 429 before any test (run 49092703753).
+      - name: Restore pgjdbc's dependencies
+        id: dependencies
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: pgjdbc-gradle-${{ env.PGJDBC_SHA256 }}
+
       # A failing test is data: Gradle's own exit status is not the result (driver_suite.py's is).
-      # Autostyle stays on: with every style check skipped pgjdbc registers no `style` task, and
-      # benchmarks/build.gradle.kts, which names it, does not compile. :postgresql:test runs none
-      # of autostyle's tasks.
       - name: Run pgjdbc's suite
+        id: suite
         continue-on-error: true
         timeout-minutes: 90
-        run: |
-          cd "$RUNNER_TEMP/pgjdbc"
-          ./gradlew --no-daemon --no-parallel --continue :postgresql:test \
-            -PskipCheckstyle -PskipForbiddenApis -PskipJavadoc -PskipOpenrewrite \
-            -Porg.gradle.java.installations.auto-download=false \
-            "-Djunit.jupiter.execution.timeout.default=$PGJDBC_TEST_TIMEOUT" || true
-          test -n "$(ls pgjdbc/build/test-results/test/*.xml)"
+        run: scripts/ci/pgjdbc_suite.sh "$RUNNER_TEMP/pgjdbc"
+
+      # An entry is never rewritten: only a run that fetched everything, so ran the suite, saves one.
+      - name: Keep pgjdbc's dependencies
+        if: ${{ !cancelled() && steps.suite.outcome == 'success' && steps.dependencies.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: pgjdbc-gradle-${{ env.PGJDBC_SHA256 }}
 
       - name: Summarise
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
@@ -196,8 +212,6 @@ jobs:
       PYTEST_TIMEOUT_VERSION: 2.3.1
       # One test waiting on an answer that never comes fails alone, by name.
       PSYCOPG_TEST_TIMEOUT_S: 60
-      # The pure-Python implementation over the runner's libpq, as psycopg's own CI's python leg.
-      PSYCOPG_IMPL: python
     services:
       postgres:
         image: postgres:17.11
@@ -224,7 +238,13 @@ jobs:
 
       # The suite and its test dependencies in a virtualenv of their own, as psycopg's CI installs
       # them (./psycopg[test] ./psycopg_pool), with the optional modules its tests skip without.
+      # PSYCOPG_IMPL is the suite's setting, the pure-Python implementation over the runner's libpq as
+      # in psycopg's own CI's python leg. It is set on the steps that run the suite's side and never
+      # on the job: the server reads PostgreSQL through the libpq psycopg[binary] bundles and does
+      # not start on another implementation.
       - name: Fetch psycopg
+        env:
+          PSYCOPG_IMPL: python
         run: |
           curl -sSfL -o "$RUNNER_TEMP/psycopg.tar.gz" \
             "https://github.com/psycopg/psycopg/archive/refs/tags/$PSYCOPG_VERSION.tar.gz"
@@ -259,6 +279,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 120
         env:
+          PSYCOPG_IMPL: python
           PSYCOPG_TEST_DSN: host=127.0.0.1 port=${{ env.PROVISA_PGWIRE_PORT }} dbname=provisa user=${{ env.CONFORMANCE_USER }} password=${{ env.CONFORMANCE_PASSWORD }} sslmode=disable
         run: |
           cd "$RUNNER_TEMP/psycopg"
@@ -278,7 +299,10 @@ jobs:
       # connect included). Timed against the PostgreSQL service on this runner, over TCP with
       # SCRAM as Provisa is: ~4x before the lowering lookups were derived once per context, ~2x
       # after; 3x fails a return to the former and leaves room for a runner's variance.
+      # Both sides are timed with the implementation the ratio was set with.
       - name: Connect latency against PostgreSQL
+        env:
+          PSYCOPG_IMPL: python
         run: |
           .venv/bin/python scripts/conformance/connect_latency.py --ratio 3.0 \
             --provisa "host=127.0.0.1 port=$PROVISA_PGWIRE_PORT dbname=provisa user=$CONFORMANCE_USER password=$CONFORMANCE_PASSWORD sslmode=disable" \
