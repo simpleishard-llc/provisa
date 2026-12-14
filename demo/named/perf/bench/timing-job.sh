@@ -59,6 +59,9 @@ bench() {
     --out ~/out/"$name" --mem-limit "$MEM_LIMIT" --months $MONTHS $PRODUCTS "$@"
 }
 
+# The cores of the nested run's scaling table: 8 CPUs for the product under test.
+WIDE="--postgresql-cores 7 --product-cores 4 --harness-cores 4"
+
 step setup setup
 for stage in $STAGES; do
   case $stage in
@@ -82,28 +85,50 @@ for stage in $STAGES; do
   nested)
     export PATH="$HOME/.local/bin:$PATH"
     step profilers profilers
-    step smoke-nested bench nested_bench.py smoke-nested --parts restricted flags paths --largest 100 \
+    SMOKE=restricted
+    for part in flags statements; do
+      case " $PARTS " in *" $part "*) SMOKE="$SMOKE $part";; esac
+    done
+    # shellcheck disable=SC2086
+    step smoke-nested bench nested_bench.py smoke-nested --parts $SMOKE paths --largest 100 \
       --clients 1 16 --warm-s 1 --window-s 1 --mix-warm-s 5 --trace-s 2
+    case " $STAGES " in *" nested-detail "*)
+      # shellcheck disable=SC2086
+      step smoke-nested-scaling bench nested_bench.py smoke-nested-scaling --parts scaling $WIDE \
+        --cpus 1 --clients 1 --warm-s 1 --window-s 1;;
+    esac
     # A step each: what is finished is fetched, whatever becomes of the VM.
     for part in $PARTS; do
       step "nested-$part" bench nested_bench.py "nested-$part" --parts "$part" \
         --window-s 4
     done;;
   nested-detail)
-    EARLIER=$SRC/demo/named/perf/bench/results/competitor-timing/2026-12-13/lean
     export PATH="$HOME/.local/bin:$PATH"
     step profilers profilers
     mkdir -p ~/out/nested
-    tar -xzf ~/nested-tables.tgz -C ~/out/nested  # the tables of the stage "nested"
+    if [ -f ~/nested-tables.tgz ]; then
+      tar -xzf ~/nested-tables.tgz -C ~/out/nested  # the tables of the stage "nested"
+      CARRIED=carried
+      EARLIER="--earlier $SRC/demo/named/perf/bench/results/competitor-timing/2026-12-13/lean"
+    else  # that stage ran on this VM; the table of a part that failed holds only some of its rows
+      CARRIED="" EARLIER=""
+      for part in $PARTS; do
+        ! grep -q "^nested-$part rc=0 " ~/out/rc ||
+          cp ~/out/nested-"$part"/nested-"$part".json ~/out/nested/
+      done
+    fi
     for part in $PARTS; do  # a table the run before did not finish
       [ -f ~/out/nested/nested-"$part".json ] ||
         step "nested-$part" bench nested_bench.py nested --parts "$part" --window-s 4
     done
-    step nested bench nested_bench.py nested --earlier "$EARLIER" --parts carried paths
-    step nested-slower nested nested_slower.py ~/out/nested --earlier "$EARLIER"
-    step nested-scaling bench nested_bench.py nested-scaling --parts scaling \
-      --postgresql-cores 7 --product-cores 4 --harness-cores 4
-    step nested-report nested nested_report.py ~/out/nested --earlier "$EARLIER" \
+    # shellcheck disable=SC2086
+    step nested bench nested_bench.py nested $EARLIER --parts $CARRIED paths
+    # shellcheck disable=SC2086
+    step nested-slower nested nested_slower.py ~/out/nested $EARLIER
+    # shellcheck disable=SC2086
+    step nested-scaling bench nested_bench.py nested-scaling --parts scaling $WIDE
+    # shellcheck disable=SC2086
+    step nested-report nested nested_report.py ~/out/nested $EARLIER \
       --scaling ~/out/nested-scaling;;
   *)
     step "smoke-$stage" bench competitor_timing.py "smoke-$stage" --configuration "$stage" \

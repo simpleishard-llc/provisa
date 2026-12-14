@@ -11,6 +11,8 @@
 # n2-standard-32 too). One VM lives four hours at most, so each of these is a run of its own, and
 # "nested" is two, one after the other: its tables, then, over them, the breakdown of every slower
 # case and the scaling table ("nested-detail", which TABLES=DIR starts alone over fetched tables).
+# --stages 'nested nested-detail' is both on one VM, with --parts the tables it needs ('lean
+# statements' fits the four hours; all of them do not): without the cases of an earlier run.
 #
 #   demo/named/perf/bench/timing.sh --ref SHA [--machine n2-standard-16] [--mem-limit 16g]
 #                                   [--months '2024-01'] [--product P ...]
