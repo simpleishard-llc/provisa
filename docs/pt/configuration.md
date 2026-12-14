@@ -55,7 +55,7 @@ Todas as fontes compartilham um conjunto comum de campos.
 | `password` | `""` | Suporta referências de credencial `${env:VAR}` e `${secret:NAME}` — veja [Segredos](secrets.md) |
 | `path` | `null` | Caminho de arquivo ou URI para fontes baseadas em arquivo |
 | `base_url` | `null` | URL base para fontes de API |
-| `pool_min` / `pool_max` | `1` / `10` | Limites do pool de conexão |
+| `pool_min` / `pool_max` | `1` / `10` | O mínimo e o máximo de conexões que cada processo worker mantém com esta fonte; veja [Conexões com uma fonte](how-to-scale.md#connections-to-a-source) |
 | `cache_enabled` | `true` | Alterna o cache para todas as tabelas desta fonte |
 | `cache_ttl` | `null` | Segundos; `null` herda o padrão global; `-1` nunca expira |
 | `federation_hints` | `{}` | Parâmetros estendidos por conector (dict[str,str]); ver referência de tipos abaixo. Também guarda os hints de motor `join`, `reorder` e `broadcast_size`, as únicas chaves enviadas à sessão do motor. Toda outra chave é uma configuração do driver ou do conector da fonte, então uma propriedade de sessão bruta do motor aqui não tem efeito. |
