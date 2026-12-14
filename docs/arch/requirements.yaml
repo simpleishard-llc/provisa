@@ -881,7 +881,7 @@
     statement it governs (validate_sql) as the raw-SQL stage does: a masked column in a filter, a hidden
     column, an unregistered relation and, outside the SDL''s joins, an unapproved join (REQ-603) are
     refused before routing. REST and JSON:API, which compile a generated GraphQL document, now answer such
-    a request with the refusal (403 naming the V-rule) where the masked value used to be filtered on.'
+    a request with the refusal (403 naming the V-rule) where the masked value used to be filtered on. (Amended 2026-12-13, RESERVED NAMES.) Lead decision 2026-12-13, open to the maintainer. Names that begin with _provisa_ , in any letter case and quoted or not, are Provisa''s own in SQL. A client''s statement that gives a table, a column, a CTE or an output such a name is refused, naming the name and the reserved prefix, and so is the registration of a table or a column under such a name. Names that Provisa itself writes into a statement are not affected.'
   use_case: Stage 2 as standalone SQL transformer ensures no client can bypass governance without bypassing
     the server.
   code:
@@ -50573,7 +50573,7 @@
     holder''s activity map is still only its own. PRECONDITION for running a provisioning deployment (the
     cloud node) with more than one worker process - the last-activity record must be shared by every process
     (the control plane), and the reaper must judge idleness from the shared record. Not yet built. Until
-    it is, such a deployment runs one worker process.'
+    it is, such a deployment runs one worker process. (Amended 2026-12-13, NOTHING BUT A QUERY WAITS FOR THE ENGINE.) Start-up, sign-in, creating an organization and building its runtime do not wait for the query engine and do not wake it. What needs the engine (catalogs, hot tables, background loops, warm-ups) is kept and run once it serves, and a failed wake drops none of it. A query wakes the engine and waits within its own time limit; when that runs out or the wake fails it is refused with 503 query.engine_starting, which names the engine. Readiness does not wait for the kept steps.'
   use_case: An org that queries for two hours a day pays for two hours of engine time, and an org that
     wants a permanently warm engine keeps it awake by using it and pays accordingly.
   code:
@@ -59401,7 +59401,7 @@
     so the first query pays for the wake and the restore. The catch is narrow on purpose - the provisioner''s
     own K8sProvisioningError, only on a deployment that provisions engines, logged at ERROR with its traceback
     - because a control plane that reports itself healthy while queries fail is the outcome this must
-    not produce. (Amended 2026-11-28, maintainer, wake trino async.) On a deployment that provisions engines, boot starts the engine wake in the background and never waits for it; the control plane serves once its own phases finish. One wake serves the boot and any early query, which waits on that same wake. Writing the engine''s address and restoring the shared terminal happen when the wake completes. Nothing on a demo''s path waits on the engine; demos run on their own embedded engine.'
+    not produce. (Amended 2026-11-28, maintainer, wake trino async.) On a deployment that provisions engines, boot starts the engine wake in the background and never waits for it; the control plane serves once its own phases finish. One wake serves the boot and any early query, which waits on that same wake. Writing the engine''s address and restoring the shared terminal happen when the wake completes. Nothing on a demo''s path waits on the engine; demos run on their own embedded engine. (Amended 2026-12-13.) A start with no engine serving follows REQ-1448, NOTHING BUT A QUERY WAITS FOR THE ENGINE.'
   code:
   - provisa/api/app.py
   - provisa/api/app_loaders.py
@@ -69983,7 +69983,7 @@
     likeInsensitive, notLikeInsensitive, similarTo, notSimilarTo, contains, containedBy, containsKey,
     containsAnyKeys, containsAllKeys and the rest), so a PostGraphile client''s filters run unchanged.) (Amended 2026-12-10, lead decision on the recommended option: a jsonb column also offers
     _eq and _neq of a JSON value, compiled to PostgreSQL''s exact jsonb equality; an array column offers _eq and _neq of
-    a list value, compared element by element in order, with a polyfill-grid row (REQ-2236) for each engine.)'
+    a list value, compared element by element in order, with a polyfill-grid row (REQ-2236) for each engine.) (Amended 2026-12-13, NULLS AND EMPTY LISTS.) Lead decision 2026-12-13, open to the maintainer. An empty _in keeps no row and an empty _nin keeps every row. A null given to _in, _nin, _is_null, a pattern operator or a jsonb key test is refused by name, written in the query or given as a variable, so a missing variable never widens a read, an update or a delete. A null inside a jsonb value is the JSON null.'
   use_case: Hasura v2 and PostGraphile clients that filter with these operators run unchanged against Provisa.
   scenario: 'Given a table with text, jsonb and array columns, When a role filters with each operator, Then the rows
     returned equal those of the same predicate run directly in PostgreSQL.'
@@ -90237,7 +90237,7 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     value other than NULL on a non-text column is refused by name, since it can only read as NULL. A column
     that a reader sees under a mask is reported nullable to that reader in every catalog the surfaces expose
     (for example pgwire''s attnotnull, GraphQL and Flight schemas), even when the column is declared NOT
-    NULL. (Amended 2026-11-23:) "The input''s registered relationship to the view" includes each end of a single-column junction through the view (a code resolver''s saved junction): the stored view rows are filtered by the reader''s row rule on that end''s table through the junction''s column. A junction through another table, or on a composite key, is no such relationship and the read is refused (V003).'
+    NULL. (Amended 2026-11-23:) "The input''s registered relationship to the view" includes each end of a single-column junction through the view (a code resolver''s saved junction): the stored view rows are filtered by the reader''s row rule on that end''s table through the junction''s column. A junction through another table, or on a composite key, is no such relationship and the read is refused (V003). (Amended 2026-12-13, VIEWS THAT KEEP THEIR HISTORY.) Lead decision 2026-12-13, open to the maintainer. A bitemporal view is read from its kept history, whose rows were written before any reader''s rules on the view''s inputs applied. A role that a rule on any input narrows, at any depth, is therefore treated as it is for a stored transform view: the history is filtered by that rule where the rule''s columns are in it, and the read is refused by name where they are not. This holds for the current rows and for a read as of an earlier time. A role that nothing narrows reads the history as before. A view that names a region stays under REQ-1921.'
   use_case: >-
     A data team cleanses free-text supplier addresses with one @columns function that sends each batch
     of rows to the org's LLM and returns street, city and country; the cleansed columns sit in a

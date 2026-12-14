@@ -1788,7 +1788,7 @@ async def _load_and_build(
     # provisioner reads it from the ready pod), so nothing below may ask for it before the wake.
     # On any deployment that does not provision engines — desktop, self-hosted, tests — there is
     # no wake and the engine is addressed as configured.
-    from provisa.federation.engine_wake import boot_shard, start_boot_wake
+    from provisa.federation.engine_wake import boot_shard, defer_to_engine, start_boot_wake
     from provisa.federation.k8s_provisioner import provisioning_available
 
     # REQ-1619: set where the boot has no coordinator address, and read by every boot step below
@@ -2039,7 +2039,8 @@ async def _load_and_build(
         state.config = config
         # REQ-147: the Kafka sources the store holds — their topics' windows and discriminators,
         # and the engine's Kafka catalogs.
-        _process_kafka_sources(raw_config, register_catalogs=apply)
+        # REQ-1619: with no coordinator yet, restore_shared_terminal issues the catalogs.
+        _process_kafka_sources(raw_config, register_catalogs=apply and not engine_deferred)
         _populate_source_catalog_names(config)
         # Every launch reissues the engine catalog of each source the store holds: an engine's
         # catalogs do not outlive it (REQ-1900). REQ-1619: with no coordinator they are reissued
@@ -2186,11 +2187,21 @@ async def _load_and_build(
     # Initialize hot tables (Phase AD6)
     from provisa.cache.hot_tables import init_hot_tables
 
-    hot_mgr = await init_hot_tables(
-        raw_config, state.federation_engine, state.tables, state.api_endpoints, state.api_sources
-    )
-    if hot_mgr is not None:
-        state.hot_manager = hot_mgr
+    async def _load_hot_tables() -> None:
+        hot_mgr = await init_hot_tables(
+            raw_config,
+            state.federation_engine,
+            state.tables,
+            state.api_endpoints,
+            state.api_sources,
+        )
+        if hot_mgr is not None:
+            state.hot_manager = hot_mgr
+
+    # REQ-1619: a hot table is read through the engine, so a deferred boot loads them once it
+    # serves; until then every read of one goes to its source.
+    if not defer_to_engine("hot tables", _load_hot_tables):
+        await _load_hot_tables()
 
     _mark("hot_tables")
 
@@ -2935,25 +2946,27 @@ async def _build_org_runtime(
     # coordinator as holding catalogs that were issued to the one it replaced.
     from provisa.federation.engine_wake import generation as _engine_generation
 
-    # REQ-1448: every use of a shard's address is preceded by a wake, and this build has two —
-    # _seed_built_in_sources below resolves the engine endpoint to write it into the org's built-in
-    # source rows, and the catalog statements dial it. The address is recorded only between a wake
-    # and the next idle-to-zero, so an org built after the shared lane was released — the first
-    # sign-in of a session — resolves nothing unless the shard comes back first. Boot does exactly
-    # this for the default org (_load_and_build); nothing else covers an org built later. The wake
-    # precedes the generation sample below so the runtime is stamped with the coordinator that
-    # actually receives its catalogs. An org on its own coordinator (REQ-1412/1418) is not served
-    # by a shard this control plane operates, so there is nothing here to wake.
+    # REQ-1448: an org on a shard this control plane operates is built against a coordinator that is
+    # serving: _seed_built_in_sources below resolves the engine endpoint to write it into the org's
+    # built-in source rows, and the catalog statements dial it. REQ-1619: the build never waits for
+    # one. A cold shard is minutes of node provision, or never comes when the cluster has no
+    # capacity, and this build is behind a sign-in, every page of the org, and the start itself
+    # (the sandbox org's administrators are seated through it) -- none of which read the engine.
+    # With no shard serving the build is deferred as the boot's is (_load_and_build): the engine
+    # steps below are skipped, the generation is left unstamped, and the runtime is built again
+    # with its catalogs once the engine serves (engine_wake.finish_deferred_build), or by the first
+    # query, which waits for the wake. An org on its own coordinator (REQ-1412/1418) is not served
+    # by a shard this control plane operates, so there is nothing here to ask about.
     effective_shard = shard
+    engine_deferred = False
     if external_engine is None and engine_url is None:
         from provisa.federation.k8s_provisioner import provisioning_available
 
         if provisioning_available():
             from provisa.federation.engine_wake import (
                 boot_shard,
-                ensure_shard_awake,
-                isolated_wake_size,
-                restore_shared_terminal,
+                restore_replaced_terminal,
+                shard_serves,
             )
 
             if isolated_engine:
@@ -2964,35 +2977,33 @@ async def _build_org_runtime(
                 from provisa.federation.k8s_provisioner import isolated_shard
 
                 effective_shard = isolated_shard(org_id)
-                await ensure_shard_awake(
-                    effective_shard,
-                    lane="isolated",
-                    size=await isolated_wake_size(state, org_id),
-                )
+                engine_deferred = not await shard_serves(effective_shard)
             else:
-                await ensure_shard_awake(shard or boot_shard())
-            # REQ-1448: the wake brought a NEW coordinator up, and this build's own CREATE CATALOG
-            # statements go out over the SHARED terminal — which is still connected to the pod that
-            # was released while the lane sat idle. ensure_engine_awake restores it, but that runs
-            # at _execute_plan, after this build; without the restore here the build itself dials
-            # the released pod IP and every source registration times out before any query is ever
-            # dispatched. The terminal belongs to the control plane's own shard, so that is the
-            # generation to compare. The default org owns the terminal and is stamped by boot, so
+                # The shared terminal, which this build's statements go out over, is the control
+                # plane's own shard's.
+                engine_deferred = not (
+                    await shard_serves(shard or boot_shard()) and await shard_serves(boot_shard())
+                )
+            # REQ-1448: a shard that went and came back is a NEW coordinator, and this build's own
+            # CREATE CATALOG statements go out over the SHARED terminal — which is still connected
+            # to the pod that was released while the lane sat idle. ensure_engine_awake restores it,
+            # but that runs at _execute_plan, after this build; without the restore here the build
+            # itself dials the released pod IP and every source registration times out before any
+            # query is ever dispatched. The default org owns the terminal and is stamped by boot, so
             # it is not restored from inside its own rebuild.
-            boot = boot_shard()
-            default_rt = state.org_registry.get(state.org_id)
             if (
                 # REQ-1510: an isolated org issues its catalogs over its OWN terminal, so the shared
                 # one is neither used by this build nor restored by it.
                 not isolated_engine
+                and not engine_deferred
                 and org_id != state.org_id
-                and default_rt is not None
-                and default_rt.engine_generation != _engine_generation(boot)
+                and state.org_registry.get(state.org_id) is not None
             ):
-                await restore_shared_terminal(state, boot, _engine_generation(boot))
+                await restore_replaced_terminal(state)
 
     rt.shard = effective_shard
-    rt.engine_generation = _engine_generation(effective_shard)
+    if not engine_deferred:
+        rt.engine_generation = _engine_generation(effective_shard)
     # REQ-1048: recorded before anything below can materialize, since materialize_store() reads it
     # off the bound runtime to decide whose disk the org's bytes land on.
     rt.storage_url = storage_url
@@ -3083,7 +3094,8 @@ async def _build_org_runtime(
                 # REQ-1048: the org's own store, whoever the engine's first user is.
                 rt.federation_engine.engine.pin_materialize_store(storage_url)
             rt.federation_engine.engine.temp_org = org_id
-            rt.federation_engine.bind_terminal()
+            if not engine_deferred:
+                rt.federation_engine.bind_terminal()
         from provisa.federation.k8s_provisioner import provisioning_available as _provisions
 
         if not _provisions():
@@ -3137,6 +3149,7 @@ async def _build_org_runtime(
             env=env,
             cloned=model_cloned,
             provisioned=provisioned,
+            engine_addressable=not engine_deferred,
         )
         clock.mark("its built-in sources")
         state.source_dsns["provisa-admin"] = colocation_key(
@@ -3236,18 +3249,20 @@ async def _build_org_runtime(
                 unserved = unbound | await _withdrawn_sources(state)
                 rt.kept_unconnected = set(kept - unserved)
                 uncontacted = unserved | kept
-                async with bound_to_request_org():
-                    failed_catalogs = await attach_store_sources(
-                        org_config.model_copy(
-                            update={
-                                "sources": [
-                                    s for s in org_config.sources if s.id not in uncontacted
-                                ]
-                            }
-                        ),
-                        state.federation_engine,
-                        catalog_names=rt.source_catalogs,
-                    )
+                failed_catalogs = []
+                if not engine_deferred:
+                    async with bound_to_request_org():
+                        failed_catalogs = await attach_store_sources(
+                            org_config.model_copy(
+                                update={
+                                    "sources": [
+                                        s for s in org_config.sources if s.id not in uncontacted
+                                    ]
+                                }
+                            ),
+                            state.federation_engine,
+                            catalog_names=rt.source_catalogs,
+                        )
                 # REQ-1448: this build IS the repair a wake performs — a source whose catalog did not
                 # come back leaves the org dispatching at a coordinator that has never heard of it, and
                 # the next query answers a raw CATALOG_NOT_FOUND naming the source rather than the wake.
@@ -3376,6 +3391,10 @@ async def _build_org_runtime(
         reset_current_org(token)
     clock.mark("its wiring")
     state.org_registry.end_build(build, built=True)
+    if engine_deferred:
+        from provisa.federation.engine_wake import finish_deferred_build
+
+        finish_deferred_build(state, org_id, env)
     return rt
 
 

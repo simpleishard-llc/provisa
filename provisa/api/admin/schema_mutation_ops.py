@@ -1098,6 +1098,11 @@ async def register_table(
         from provisa.api.admin.schema_common import activate_view_mv
 
         await activate_view_mv(input.table_name)
+    # REQ-2282: text a source's registration tagged is embedded from now on, in the background.
+    from provisa.api.app import state as _text_state
+    from provisa.vector.text_runtime import table_registered
+
+    await table_registered(_text_state, pool, table_id)
     from provisa.dq.scan import reschedule_org_checkers
 
     await reschedule_org_checkers()  # REQ-1443: a checker table scans from now on
