@@ -2165,7 +2165,9 @@ async def _prepare(demo: PublishedDemo, build: bool) -> bool:
         # REQ-2281: its entities, before its views: a golden record's view reads its entity's hub.
         failed_entities = await build_entities(template_seed(org_id), org_id)
         if failed_entities:
-            log.error("demo template %s: entities not built: %s", demo.name, failed_entities)
+            log.error(
+                "demo template %s: entities not built: %s", demo.name, "; ".join(failed_entities)
+            )
             return False
     if not exporting and not regional():
         # REQ-2006 (amended 2026-11-30): and every view a sandbox is handed built. Nothing else
