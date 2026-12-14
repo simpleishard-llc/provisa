@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 import strawberry
 
 from provisa.api.admin.types import MutationResult
+from provisa.core.repositories.key_size import KeyColumnUnsized
 from provisa.core.repositories.retirement import NameHeld, RetiredNameTaken
 
 if TYPE_CHECKING:
@@ -230,7 +231,12 @@ async def restore(
         if domains is None:
             return _not_retired(kind, key)
         require_domains(info, domains)
-        done = await rel_repo.restore(conn, key)
+        try:
+            done = await rel_repo.restore(conn, key)
+        except KeyColumnUnsized as unsized:  # REQ-826
+            return MutationResult(
+                success=False, message=str(unsized), code=unsized.code, params=unsized.params
+            )
     elif kind == "tag":
         held = await tag_repo.get(conn, key)
         if held is not None and held.get("sensitive"):

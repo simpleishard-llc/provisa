@@ -1,6 +1,7 @@
 //! `serialize_rows` and `serialize_aggregate`: flat JOIN rows nested into GraphQL objects, kept as
 //! a tree of Python-like dicts and lists until it is written.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 
@@ -174,6 +175,10 @@ pub enum LeafKind {
     Str,
     Int,
     Bool,
+    /// A number in its own digits (a decimal's, REQ-2171), never read through a float.
+    Num,
+    /// JSON text an engine built (`Mode::Built`), an object or a list, as it wrote it.
+    Built,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -249,6 +254,10 @@ impl Tree {
                 fmt::write_int(b, i);
                 Ok(())
             })?,
+            P::JNum(s) => self.leaf(LeafKind::Num, |b| {
+                b.extend_from_slice(s.as_bytes());
+                Ok(())
+            })?,
             P::Bool(x) => self.leaf(LeafKind::Bool, |b| {
                 b.extend_from_slice(if x { b"true" } else { b"false" });
                 Ok(())
@@ -311,6 +320,12 @@ impl Tree {
     }
     pub fn cell(&mut self, c: &Cell, row: usize, k: &mut Keyer) -> Res<V> {
         let _ = k;
+        if let Some(text) = c.built(row)? {
+            return self.leaf(LeafKind::Built, |b| {
+                b.extend_from_slice(&text);
+                Ok(())
+            });
+        }
         let mut scratch = std::mem::take(&mut self.scratch);
         let fast = c.fast(row, &mut scratch);
         let v = match fast {
@@ -328,6 +343,10 @@ impl Tree {
                 })?,
                 Fast::Text(t) => self.leaf(LeafKind::Str, |b| pywrite::write_text(b, t))?,
                 Fast::Scratch => self.leaf(LeafKind::Str, |b| pywrite::write_text(b, &scratch))?,
+                Fast::Digits => self.leaf(LeafKind::Num, |b| {
+                    b.extend_from_slice(&scratch);
+                    Ok(())
+                })?,
             },
             None => {
                 let p = c.value(row)?;
@@ -395,9 +414,10 @@ impl Tree {
             V::Leaf { start, len, kind } => {
                 let b = &self.buf[start as usize..start as usize + len as usize];
                 match kind {
-                    LeafKind::Int => out.extend_from_slice(b),
+                    LeafKind::Int | LeafKind::Num => out.extend_from_slice(b),
                     LeafKind::Bool => out.extend_from_slice(if b == b"true" { b"True" } else { b"False" }),
                     LeafKind::Str => unescape(b, out),
+                    LeafKind::Built => pywrite::py_repr(out, &self.to_p(v)),
                 }
             }
             V::Float(f) => crate::text::float_str(out, f, false),
@@ -416,11 +436,13 @@ impl Tree {
                 match kind {
                     LeafKind::Int => P::Int(std::str::from_utf8(b).unwrap().parse().unwrap()),
                     LeafKind::Bool => P::Bool(b == b"true"),
+                    LeafKind::Num => P::JNum(String::from_utf8(b.to_vec()).expect("digits are ASCII").into()),
                     LeafKind::Str => {
                         let mut t = Vec::new();
                         unescape(b, &mut t);
                         P::Str(t.into())
                     }
+                    LeafKind::Built => crate::json::parse_column_text(b, "").expect("an engine's JSON").into_owned(),
                 }
             }
             V::Float(f) => P::Float(f),
@@ -512,13 +534,23 @@ impl Cell {
     pub fn value(&self, row: usize) -> Res<P<'_>> {
         column_value(self.r.get(row)?, &self.mode, &self.field)
     }
+    /// The text of a `Mode::Built` column's value, to be written as it is; None for any other value.
+    pub fn built(&self, row: usize) -> Res<Option<Cow<'_, [u8]>>> {
+        let Mode::Built { checked, .. } = self.mode else { return Ok(None) };
+        let P::Str(text) = self.r.get(row)? else { return Ok(None) };
+        if text.is_empty() || (checked && crate::json::suspect(&text)) {
+            crate::json::parse_column_text(&text, &self.field)?;
+        }
+        Ok(Some(text))
+    }
     /// A scalar of a common column type converted without building its Python value (text in
     /// `scratch` for `Fast::Scratch`); None for any other column.
     pub fn fast<'s>(&'s self, row: usize, scratch: &mut Vec<u8>) -> Option<Res<Fast<'s>>> {
-        if matches!(self.mode, Mode::Json(_)) {
+        if matches!(self.mode, Mode::Json(_) | Mode::Built { .. }) {
             return None;
         }
-        let convert = matches!(self.mode, Mode::Convert);
+        let convert = matches!(self.mode, Mode::Convert | Mode::Digits);
+        let digits = matches!(self.mode, Mode::Digits);
         if self.r.is_null(row) {
             return Some(Ok(Fast::Null));
         }
@@ -537,7 +569,11 @@ impl Cell {
                 let mut b = itoa::Buffer::new();
                 let d = crate::pyval::Dec { neg: c < 0, coef: std::borrow::Cow::Borrowed(b.format(c.unsigned_abs())), exp: -*sc };
                 crate::text::decimal_f(scratch, &d);
-                Fast::Scratch
+                if digits {
+                    Fast::Digits
+                } else {
+                    Fast::Scratch
+                }
             }
             // A row result's cell (pyrows, pgraw) of a scalar kind: `column_value` passes these
             // through, or (`_convert_value`) writes a Decimal or a date/time as its text.
@@ -550,7 +586,11 @@ impl Cell {
                 P::Dec(d) if convert => {
                     scratch.clear();
                     crate::text::decimal_f(scratch, d);
-                    Fast::Scratch
+                    if digits {
+                        Fast::Digits
+                    } else {
+                        Fast::Scratch
+                    }
                 }
                 p @ (P::Date(_) | P::Dt(_) | P::Time(_) | P::InfDate(_) | P::InfDt(..)) if convert => {
                     scratch.clear();
@@ -585,11 +625,17 @@ impl Cell {
                 Fast::Float4(x) => k.float_atom(key, x as f64),
                 Fast::Text(t) => k.str_atom(key, t),
                 Fast::Scratch => k.str_atom(key, &scratch),
+                Fast::Digits => k.number_atom(key, &scratch),
             }
             *self.scratch.borrow_mut() = scratch;
             return Ok(());
         }
         *self.scratch.borrow_mut() = scratch;
+        if let Some(text) = self.built(row)? {
+            // Equal rows are told by the text: one engine writes one value one way.
+            k.str_atom(key, &text);
+            return Ok(());
+        }
         if let Mode::Json(_) = self.mode {
             if let P::Str(s) = self.r.get(row)? {
                 let mut last = self.last.borrow_mut();
@@ -617,6 +663,8 @@ pub enum Fast<'a> {
     Text(&'a [u8]),
     /// Text left in the caller's scratch buffer.
     Scratch,
+    /// A decimal's digits left there, a JSON number.
+    Digits,
     Int(i128),
     Bool(bool),
     Float(f64),

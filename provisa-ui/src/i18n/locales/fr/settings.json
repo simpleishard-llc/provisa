@@ -924,6 +924,16 @@
         "label": "Objectif de couverture de l'ontologie",
         "help": "La part des colonnes non techniques, en pourcentage, que l'ontologie doit couvrir. Non définie tant que vous ne la définissez pas : Context Health affiche la couverture dans tous les cas et ne la compare à l'objectif que lorsqu'un objectif est défini."
       }
+    },
+    "responses": {
+      "exact_decimals": {
+        "label": "Décimaux exacts en JSON",
+        "help": "Désactivé, un décimal dans une réponse JSON est un nombre, avec les chiffres que PostgreSQL écrit. Activé, c'est une chaîne de ses chiffres exacts. NaN et Infinity sont des chaînes dans les deux cas. Cela s'applique à toutes les réponses JSON, au premier niveau et dans les valeurs imbriquées. OData et RDF gardent les formes de leurs propres standards.",
+        "confirm": {
+          "on": "Activer les décimaux exacts envoie chaque décimal sous forme de chaîne. Les clients qui attendent des nombres doivent les convertir, les réponses sont plus volumineuses et les valeurs imbriquées demandent plus de travail à écrire.",
+          "off": "Désactiver les décimaux exacts envoie chaque décimal sous forme de nombre. Les chiffres envoyés restent exacts, mais un client qui lit les nombres en double précision, comme JavaScript, arrondit au-delà d'environ 15 chiffres."
+        }
+      }
     }
   }
 }

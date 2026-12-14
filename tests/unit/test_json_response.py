@@ -43,6 +43,7 @@ def test_serving_a_response_raises_no_deprecation_warning():
         AppJSONResponse({"ok": True})
 
 
+@pytest.mark.usefixtures("exact_decimals")
 def test_the_body_matches_what_jsonable_encoder_would_produce():
     # A route that returns this response directly skips FastAPI's jsonable_encoder pass over the
     # rows; the body has to be exactly what that pass would have produced.
@@ -88,8 +89,8 @@ def test_the_body_matches_what_jsonable_encoder_would_produce():
     # Except an interval: its ISO 8601 duration, as on every surface, not jsonable_encoder's total
     # seconds (test_interval_bytea_types).
     expected["data"]["pets"][0]["wait"] = "PT1M30S"
-    # And a Decimal: the string of its exact digits (REQ-1867, amended 2026-11-02), not
-    # jsonable_encoder's float. A Pydantic model's fields are still jsonable_encoder's.
+    # And a Decimal: the string of its exact digits (REQ-1867, amended 2026-11-02), where the
+    # setting is on (REQ-2171), not jsonable_encoder's float. A Pydantic model's fields are still jsonable_encoder's.
     expected["data"]["pets"][0]["price"] = "12.50"
     expected["data"]["pets"][0]["whole"] = "3"
     assert json.loads(AppJSONResponse(body).body) == expected

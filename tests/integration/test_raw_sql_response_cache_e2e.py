@@ -93,6 +93,9 @@ def _start_server(work: Path, org: str, source_extra: dict, **server_opts):
         await_flight=True,
         config=str(cfg_path),
         control_plane="postgres",
+        # Past the start's own GraphQL read (REQ-2403), which lands its answer as a part
+        # (REQ-2399) and deletes it: an entry a test finds is then one of its own requests'.
+        health="/ready",
         **server_opts,
     )
     srv.start()

@@ -40,6 +40,7 @@ from provisa.compiler.naming import (
 from provisa.compiler.type_map import JSONScalar
 from provisa.core.ir_types import to_ir
 from provisa.core.models import queried_name
+from provisa.core.numeric_type import numeric_size
 from provisa.security.mutation_authz import command_reachable
 from provisa.compiler.schema_types import SchemaInput, _TableInfo, offers_domain  # noqa: F401  (annotations)
 
@@ -104,9 +105,25 @@ def _json_columns(output_columns: list[dict] | None) -> frozenset[str]:
     return frozenset(queried_name(c) for c in output_columns or () if to_ir(c["type"]) == _IR_JSON)
 
 
-def _json_schema_to_gql_type(schema: dict, type_name: str, json_columns: frozenset[str]):
+def _number_columns(output_columns: list[dict] | None, exact_decimals: bool) -> frozenset[str]:
+    """The declared output columns answered as numbers whatever their JSON Schema says: a sized
+    decimal, where exact decimals are off (REQ-2171)."""
+    if exact_decimals:
+        return frozenset()
+    return frozenset(
+        queried_name(c) for c in output_columns or () if numeric_size(c["type"]) is not None
+    )
+
+
+def _json_schema_to_gql_type(
+    schema: dict,
+    type_name: str,
+    json_columns: frozenset[str],
+    number_columns: frozenset[str] = frozenset(),
+):
     """Convert a JSON Schema object/array definition to a GraphQL return type. An object or array
-    property, and each of ``json_columns``, holds any JSON value (REQ-1924)."""
+    property, and each of ``json_columns``, holds any JSON value (REQ-1924); each of
+    ``number_columns`` a number."""
     if not schema:
         return None
     top = schema.get("type", "object")
@@ -128,6 +145,8 @@ def _json_schema_to_gql_type(schema: dict, type_name: str, json_columns: frozens
         k: GraphQLField(
             cast(GraphQLScalarType, JSONScalar)
             if k in json_columns
+            else GraphQLFloat
+            if k in number_columns
             else _JS_MAP.get(
                 (v.get("type") if isinstance(v, dict) else "string") or "string", GraphQLString
             )
@@ -327,7 +346,12 @@ def _build_action_fields(  # REQ-205, REQ-206, REQ-207, REQ-208, REQ-209, REQ-21
                 type_name = to_pascal_case(func["name"]) + "ReturnType"
                 json_columns = _json_columns(func.get("output_columns"))
                 gql_return = (
-                    _json_schema_to_gql_type(return_schema, type_name, json_columns)
+                    _json_schema_to_gql_type(
+                        return_schema,
+                        type_name,
+                        json_columns,
+                        _number_columns(func.get("output_columns"), si.exact_decimals),
+                    )
                     or GraphQLString
                 )
             else:
@@ -350,10 +374,13 @@ def _build_action_fields(  # REQ-205, REQ-206, REQ-207, REQ-208, REQ-209, REQ-21
         elif inline:
             wh_type_name = to_pascal_case(wh["name"]) + "ReturnType"
             json_columns = _json_columns(inline)
+            number_columns = _number_columns(inline, si.exact_decimals)
             inline_fields = {
                 f["name"]: GraphQLField(
                     cast(GraphQLScalarType, JSONScalar)
                     if f["name"] in json_columns
+                    else GraphQLFloat
+                    if f["name"] in number_columns
                     else _gql_scalar(f.get("type", "String"))
                 )
                 for f in inline

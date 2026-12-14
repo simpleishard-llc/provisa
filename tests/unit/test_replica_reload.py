@@ -42,7 +42,12 @@ def worker(monkeypatch):
     plane = SimpleNamespace(stamp=7, routes=ReplicaRoutes(), reads=0, rebuilds=0)
 
     async def _read(_db):
-        return {config_stamp.MODEL: 1, config_stamp.SETTINGS: 1, config_stamp.REPLICA: plane.stamp}
+        return {
+            config_stamp.MODEL: 1,
+            config_stamp.BUILD: 1,
+            config_stamp.SETTINGS: 1,
+            config_stamp.REPLICA: plane.stamp,
+        }
 
     async def _routes(_state):
         plane.reads += 1

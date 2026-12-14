@@ -353,7 +353,9 @@ fn truthy(t: &Tree, v: V) -> bool {
             match kind {
                 LeafKind::Str => b != b"\"\"",
                 LeafKind::Int => b != b"0",
+                LeafKind::Num => b.iter().any(|c| (b'1'..=b'9').contains(c)),
                 LeafKind::Bool => b == b"true",
+                LeafKind::Built => b != b"[]" && b != b"{}",
             }
         }
         V::Float(f) => f != 0.0,

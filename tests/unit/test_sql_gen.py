@@ -841,11 +841,14 @@ class TestNestedRelationship:
         assert not validate(schema, doc)
         results = compile_query(doc, ctx)
         sql = results[0].sql
-        # REQ-2405: each row the lateral join reads says it is one.
-        assert 'LATERAL (SELECT *, 1 AS "__provisa_row_t1" FROM "public"."orders"' in sql
-        assert 'WHERE "customer_id" = "t0"."id" AND ("amount" > $1)' in sql
-        assert 'ORDER BY "amount" DESC LIMIT $2 OFFSET $3) AS "t1" ON TRUE' in sql
-        assert results[0].params == [100, 2, 1]
+        # REQ-2404: one list per customer, its rows numbered in the order asked for.
+        assert (
+            'ROW_NUMBER() OVER (PARTITION BY "t1"."customer_id" ORDER BY "t1"."amount" DESC)'
+            in (sql)
+        )
+        assert '"t1"."amount" > $1' in sql
+        assert 'WHERE "_row" - $2 <= $3 AND "_row" > $2 GROUP BY "_key0"' in sql
+        assert results[0].params == [100, 1, 2]
 
     def test_a_root_limit_counts_root_rows_over_a_lateral_join(self):
         """A lateral join repeats each root row once per joined row, so the root's WHERE, ORDER BY
@@ -910,18 +913,18 @@ class TestNestedRelationship:
             }
         """)
         assert not validate(schema, doc)
-        [compiled] = compile_query(doc, ctx)
-        assert compiled.sql.startswith("SELECT ")
+        [compiled] = compile_query(doc, ctx, flat=True)
         assert (
-            'FROM (SELECT *, ROW_NUMBER() OVER (ORDER BY "t0"."id" ASC) AS "__provisa_row_t0" FROM '
-            '(SELECT * FROM "public"."customers" AS "t0" WHERE "t0"."name" = $2 '
-            'ORDER BY "t0"."id" ASC LIMIT 2) AS "t0" ORDER BY "__provisa_row_t0" ASC) AS "t0" '
-            "LEFT JOIN LATERAL"
+            'FROM (SELECT * FROM "public"."customers" AS "t0" WHERE "t0"."name" = $2 '
+            'ORDER BY "t0"."id" ASC LIMIT 2) AS "t0" LEFT JOIN LATERAL'
         ) in compiled.sql
-        assert compiled.sql.endswith(
-            'ON TRUE ORDER BY "t0"."__provisa_row_t0" ASC, "t1"."amount" DESC'
-        )
+        assert compiled.sql.endswith('ON TRUE ORDER BY "t0"."id" ASC, "t1"."amount" DESC')
         assert compiled.result_limit == 2
+        # Where the answer holds a list per customer no root row is repeated (REQ-2404).
+        [listed] = compile_query(doc, ctx)
+        assert "LATERAL" not in listed.sql
+        assert listed.sql.endswith('ORDER BY "t0"."id" ASC LIMIT $3')
+        assert listed.params[2] == 2
 
     def test_one_to_many_flat_false_uses_array_agg(self):
         """flat=False on a one-to-many join (no args, no default_limit) → ARRAY_AGG subquery."""

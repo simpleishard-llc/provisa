@@ -430,6 +430,35 @@ async def test_the_admin_summary_is_told_the_numerics_that_declare_no_size(world
     assert on_postgresql.unsized == () and on_postgresql.inexact == ()
 
 
+async def test_the_admin_summary_names_a_measured_numeric_and_never_a_parameter(world):
+    from provisa.federation.replica_hot import NOT_WHOLE, hot_view
+
+    def _column(name: str, data_type: str, **stated) -> dict:
+        plain = {"subtype": None, "array_depth": 0, "native_filter_type": None}
+        return {"column_name": name, "data_type": data_type, **plain, **stated}
+
+    key = {"source_id": "pg", "schema_name": "public", "table_name": "orders"}
+    measured = _column("ratio", "numeric(38,1)", native_type="numeric")
+    given = _column("_nf_min_total", "numeric", native_filter_type="query_param")
+    world.state.replica_routes = SimpleNamespace(promoted=frozenset(), serving=frozenset())
+
+    world.state.tables = [{"id": 1, **key, "columns": [measured, _column("share", "numeric")]}]
+    view = hot_view(world.state, world.registry.source, _reg(1, "orders"))
+    assert view.skipped == INEXACT
+    assert (view.unsized, view.measured, view.inlined) == (("ratio", "share"), ("ratio",), False)
+    world.state.api_endpoints = {("pg", "orders"): object()}
+    assert hot_view(world.state, world.registry.source, _reg(1, "orders")).inlined is True
+
+    world.state.tables = [{"id": 1, **key, "columns": [_column("id", "integer"), given]}]
+    # As the admin asks: the table it describes names no columns.
+    asked = _reg(1, "orders", columns=[])
+    view = hot_view(world.state, world.registry.source, asked)
+    assert view.skipped == NOT_WHOLE
+    assert view.unsized == () and view.inexact == ()
+    always = _reg(1, "orders", columns=[], replicate=0)
+    assert hot_view(world.state, world.registry.source, always).unsized == ()
+
+
 def test_the_special_value_test_finds_nan_and_both_infinities_and_no_finite_float():
     import duckdb
 

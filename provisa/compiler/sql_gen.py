@@ -51,6 +51,7 @@ from provisa.compiler.params import ParamCollector, value_as_given, whole_number
 from provisa.core.source_type_descriptor import types_with
 
 from provisa.compiler.sql_types import (
+    BuiltJson,
     ColumnRef,
     CompilationContext,
     CompiledQuery,
@@ -71,8 +72,6 @@ from provisa.compiler.sql_where import (
     _VIRTUAL_COLS,
     _extract_value,
     _has_joins,
-    _below_takes_lateral_args,
-    _grouped_read_refuses,
     _has_lateral_force_args,
     _joins_row_level_to_one,
 )
@@ -90,6 +89,7 @@ from provisa.compiler.sql_selection import (
     identify_rows,
     join_sides,
     joined_order,
+    json_decimals,
     left_join,
     param,
     relation,
@@ -253,18 +253,9 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                 else exp.EQ(this=tgt_expr.copy(), expression=src_expr.copy())
             )
             lateral: exp.Join | None = None
-            _below = _below_takes_lateral_args(sel, ctx, join_meta.target.type_name)
-            _use_agg = (
-                not flat
-                and not _grouped_read_refuses(sel)
-                and not _below
-                and not _joins_row_level_to_one(sel, join_meta, ctx)
-            )
+            _use_agg = not flat and not _joins_row_level_to_one(sel, join_meta, ctx)
             if (
-                join_meta.default_limit is not None
-                or _has_lateral_force_args(sel)
-                # A to-many field whose descendants are joined is joined as they are.
-                or (_below and join_meta.cardinality == "one-to-many")
+                join_meta.default_limit is not None or _has_lateral_force_args(sel)
             ) and not _use_agg:
                 # A lateral join repeats each root row once per joined row, so the root's own
                 # WHERE, ORDER BY and LIMIT are applied to the root rows before it.
@@ -284,6 +275,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     ctx.array_columns,
                     ctx.postgraphile_tables,
                     ctx.where_values,
+                    ctx.virtual_columns,
                 )
                 join_clauses.append(lateral)
                 if sel.selection_set:
@@ -320,7 +312,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     has_lateral_ops_joins |= _child_lateral
             elif _use_agg and sel.selection_set:
                 _rel_key = sel.alias.value if sel.alias else sel_name
-                _json_text: set[str] = set()
+                _built = BuiltJson()
                 json_expr, read_join, alias_counter = grouped_read(
                     sel,
                     join_meta,
@@ -333,7 +325,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     alias_counter,
                     sources,
                     variables,
-                    json_text=_json_text,
+                    built=_built,
                     collector=collector,
                 )
                 join_clauses.append(read_join)
@@ -346,8 +338,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                         nested_in=None,
                         cardinality=join_meta.cardinality,
                         is_agg=True,
-                        json=True,
-                        json_text=frozenset(_json_text),
+                        **_built.stated(),
                     )
                 )
             else:
@@ -436,6 +427,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     field_name=gql_field_name,
                     nested_in=None,
                     json=(table.table_id, phys_name.lower()) in ctx.json_columns,
+                    json_decimals=json_decimals(ctx, table.table_id, phys_name),
                     integer=(table.table_id, phys_name.lower()) in ctx.integer_columns,
                     number=(table.table_id, phys_name.lower()) in ctx.number_columns,
                     data_type=registered_type(ctx, table.table_id, phys_name),
@@ -726,6 +718,7 @@ def _compile_connection_field(  # REQ-218
                 sel_name,
                 None,
                 json=(table.table_id, phys_name.lower()) in ctx.json_columns,
+                json_decimals=json_decimals(ctx, table.table_id, phys_name),
                 integer=(table.table_id, phys_name.lower()) in ctx.integer_columns,
                 number=(table.table_id, phys_name.lower()) in ctx.number_columns,
                 data_type=registered_type(ctx, table.table_id, phys_name),
@@ -971,4 +964,12 @@ def compile_query(  # REQ-007, REQ-009, REQ-010, REQ-011, REQ-262, REQ-263, REQ-
                     span.set_attribute("db.statement", compiled.sql[:1000])
                 results.append(compiled)
 
-    return results
+    if not ctx.exact_decimals:
+        return results
+    return [_with_exact_decimals(compiled) for compiled in results]  # REQ-2171
+
+
+def _with_exact_decimals(compiled: CompiledQuery) -> CompiledQuery:
+    """``compiled`` with each column's decimal written as the string of its exact digits."""
+    columns = [dataclasses.replace(c, exact_decimals=True) for c in compiled.columns]
+    return dataclasses.replace(compiled, columns=columns)

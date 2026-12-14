@@ -47,6 +47,8 @@ const filled: RelForm = {
 function page(form: RelForm) {
   return {
     form,
+    tables: [],
+    saveKeySizes: async () => null,
     setForm: vi.fn(),
     setShowForm: vi.fn(),
     setSaveProblem: vi.fn(),

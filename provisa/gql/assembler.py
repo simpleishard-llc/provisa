@@ -749,9 +749,10 @@ def to_serializable(obj: Any, *, keep_values: bool = False) -> Any:  # REQ-349, 
 
         return cypher_text(obj)
     if isinstance(obj, Decimal):
-        # REQ-1961 (amended 2026-11-24): every JSON surface carries a sized numeric as the string
-        # of its exact digits, as Bolt, GraphQL and gRPC do; never rounded through a float.
-        from provisa.core.numeric_type import decimal_text
+        # REQ-1961, REQ-2171: its exact digits, never rounded through a float; a JSON answer
+        # writes them as its setting says (a number, or their string), any other as their string.
+        from provisa.core.numeric_type import DecimalText, decimal_text
 
-        return decimal_text(obj)
+        text = decimal_text(obj)
+        return DecimalText(text) if obj.is_finite() else text
     return obj

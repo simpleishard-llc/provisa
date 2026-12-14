@@ -591,6 +591,8 @@
       "table_not_in_graphql": "{{table}} n'est exposée dans le schéma GraphQL compilé d'aucun rôle",
       "table_not_in_cypher": "{{table}} n'est pas exposée dans le schéma de graphe Cypher compilé",
       "relationship_column_not_registered": "La relation « {{relationship}} » joint sur une colonne non enregistrée dans la table « {{table}} » : {{columns}}. Enregistrez d'abord la colonne dans la table.",
+      "key_column_unsized": "La table « {{table}} » a une clé sur une colonne numérique sans précision ni échelle : {{columns}}. Donnez une taille à la colonne.",
+      "numeric_size_invalid": "La colonne {{table}}.{{column}} est déclarée « {{declared}} », une taille impossible pour une colonne numérique : la précision va de 1 à 76 et l'échelle de 0 à la précision.",
       "role_request_approved": "Rôle {{role}} approuvé pour {{user}}",
       "column_request_approved": "Lecture accordée à {{roles}} dans {{domain}}",
       "relationship_same_entity_unpaired": "La relation '{{relationship}}' ne peut pas être marquée comme même entité : ses colonnes sont appariées dans l'ordre, et {{source_columns}} de {{source}} et {{target_columns}} de {{target}} ne comptent pas le même nombre de colonnes"

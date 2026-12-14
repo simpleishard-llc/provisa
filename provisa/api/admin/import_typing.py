@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from provisa.api.admin.introspect import native_column_typings
+from provisa.api.admin.introspect import native_column_typings, sized_decimal
 from provisa.core.ir_types import ColumnTyping, column_typing, to_ir
 from provisa.core.models import (
     Column,
@@ -45,7 +45,8 @@ _SQL_KINDS = {"postgresql", "mysql"}
 # REQ-913: authored once in PostgreSQL SQL, lowered for the source and written for its driver
 # with the schema and table as values.
 _COLUMNS_SQL = (
-    "SELECT column_name, data_type FROM information_schema.columns "
+    "SELECT column_name, data_type, numeric_precision, numeric_scale "
+    "FROM information_schema.columns "
     "WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position"
 )
 
@@ -60,9 +61,11 @@ async def _discover(pool: Any, source: Source, schema: str, table: str) -> dict[
         return dict(typings or [])
     result = await pool.execute(source.id, pool.bound(source.id, _COLUMNS_SQL, [schema, table]))
     found: dict[str, ColumnTyping] = {}
-    for name, native in result.rows:
-        typing = column_typing(str(native), kind)
-        found[str(name)] = typing if typing.native_type else ColumnTyping(to_ir(str(native), kind))
+    for name, native, precision, scale in result.rows:
+        sized = sized_decimal(str(native), precision, scale)  # REQ-826: its declared size is kept
+        typing = column_typing(sized, kind)
+        kept = typing.native_type or sized != str(native)
+        found[str(name)] = typing if kept else ColumnTyping(to_ir(str(native), kind))
     return found
 
 
