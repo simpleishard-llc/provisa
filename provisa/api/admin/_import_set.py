@@ -57,6 +57,47 @@ async def table_import_set_refusal(conn: Any, model: Any) -> MutationResult | No
     return None
 
 
+def _not_a_form(model: Any) -> MutationResult | None:
+    """A failing MutationResult when the Jira table ``model`` is no form (REQ-2069): its arguments
+    are its project and issue type; None otherwise."""
+    from provisa.federation.jira import form_of
+
+    try:
+        form_of(model)
+    except ValueError as exc:
+        return MutationResult(
+            success=False,
+            message=str(exc),
+            code="schema.jira_table_not_a_form",
+            params={"table": model.table_name, "source": model.source_id},
+        )
+    return None
+
+
+async def jira_form_refusal(source_type: str | None, model: Any) -> MutationResult | None:
+    """Complete ``model`` where it is a Jira form (REQ-2069): its project and issue type, and each
+    column's field, from the account's form and field lists -- the steward picks a form and its
+    columns. A failing MutationResult when they do not name one; None otherwise."""
+    if source_type != "jira":
+        return None
+    from provisa.api.admin.introspect import complete_jira_form
+
+    if model.arguments:
+        refused = _not_a_form(model)
+        if refused is not None:
+            return refused
+    try:
+        await complete_jira_form(model)
+    except ValueError as exc:
+        return MutationResult(
+            success=False,
+            message=str(exc),
+            code="schema.jira_form_unresolved",
+            params={"table": model.table_name, "source": model.source_id},
+        )
+    return None
+
+
 async def table_arguments_refusal(conn: Any, model: Any) -> MutationResult | None:  # REQ-2061
     """A failing MutationResult when ``model`` fixes arguments and its source takes none by name
     (config_loader.takes_arguments), or is a Jira table that is no form (REQ-2069): its
@@ -67,18 +108,7 @@ async def table_arguments_refusal(conn: Any, model: Any) -> MutationResult | Non
     row = await source_repo.get(conn, model.source_id)
     stype = None if row is None else row["type"]
     if stype == "jira":
-        from provisa.federation.jira import form_of
-
-        try:
-            form_of(model)
-        except ValueError as exc:
-            return MutationResult(
-                success=False,
-                message=str(exc),
-                code="schema.jira_table_not_a_form",
-                params={"table": model.table_name, "source": model.source_id},
-            )
-        return None
+        return _not_a_form(model)
     if not model.arguments:
         return None
     if takes_arguments(stype):

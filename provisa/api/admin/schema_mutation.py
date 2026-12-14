@@ -5902,22 +5902,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     await record_source_definition(
                         model, _app_state.source_types.get(model.source_id)
                     )
-                    if _app_state.source_types.get(model.source_id) == "jira":
-                        # REQ-2069: a form's project and issue type, and each column's field, from the
-                        # account's form and field lists -- the steward picks a form and its columns.
-                        from provisa.api.admin.introspect import complete_jira_form
+                    from provisa.api.admin._import_set import jira_form_refusal
 
-                        try:
-                            await complete_jira_form(model)
-                        except ValueError as exc:
-                            raise TableSaveRefused(
-                                MutationResult(
-                                    success=False,
-                                    message=str(exc),
-                                    code="schema.jira_form_unresolved",
-                                    params={"table": model.table_name, "source": model.source_id},
-                                )
-                            )
+                    _form_refusal = await jira_form_refusal(  # REQ-2069
+                        _app_state.source_types.get(model.source_id), model
+                    )
+                    if _form_refusal is not None:
+                        raise TableSaveRefused(_form_refusal)
 
                     from provisa.api.admin._import_set import table_import_set_refusal
 
