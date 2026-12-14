@@ -195,6 +195,37 @@ def test_a_kept_object_is_named_by_what_keeps_it():
     assert "dict[1]['acme']" in chain and "held_sizes['_plans_of_test']" in chain[-1], chain
 
 
+def test_an_object_held_where_the_collector_does_not_see_is_told():
+    """A running function's variable is no referrer: what it holds is told by its count."""
+    import threading
+
+    class Runtime:
+        pass
+
+    class Surface:
+        def __init__(self, runtime):
+            self.runtime = runtime
+
+    go, held = threading.Event(), threading.Event()
+
+    def _hold(box):
+        surface = box.pop()
+        held.set()
+        go.wait()
+        del surface
+
+    runtime = Runtime()
+    thread = threading.Thread(target=_hold, args=([Surface(runtime)],))
+    thread.start()
+    held.wait()
+    try:
+        told = leak_probe.holders(runtime)
+    finally:
+        go.set()
+        thread.join()
+    assert any(t.startswith("unseen x1") and t.endswith("Surface") for t in told), told
+
+
 def test_runtimes_answers_the_ones_kept_after_they_are_served_no_more(monkeypatch):
     """REQ-2006: a runtime dropped from the registry and still referenced is listed as kept."""
     from provisa.api.app import state

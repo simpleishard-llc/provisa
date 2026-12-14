@@ -21,10 +21,12 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import gc
+import importlib
 import logging
 import threading
 import time
 import weakref
+from types import SimpleNamespace
 
 import pytest
 
@@ -420,3 +422,42 @@ async def test_an_idle_worker_keeps_nothing_of_the_work_it_finished():
         await asyncio.sleep(0.02)  # the worker ends its turn just after the future resolves
         gc.collect()
     assert gone() is None
+
+
+@pytest.mark.parametrize(
+    ("module", "each"),
+    [
+        ("provisa.api.admin.term_finding_router", "give_up_on_left_behind"),
+        ("provisa.api.graph_session", "sweep"),
+        ("provisa.pgwire.temp_keeper", "_reap_here"),
+    ],
+)
+async def test_a_keeper_waiting_for_its_next_pass_holds_no_runtime(monkeypatch, module, each):
+    """REQ-2149: a keeper's loop held the last runtime it looked at until its next pass."""
+
+    class _Runtime:
+        org_id = "sbx1"
+        env = "prod"
+
+    looked_at: list[str] = []
+
+    async def _look(*_args):
+        looked_at.append(each)
+        return []
+
+    keeper = importlib.import_module(module)
+    monkeypatch.setattr(keeper, each, _look)
+    served = [_Runtime()]
+    gone = weakref.ref(served[0])
+    state = SimpleNamespace(
+        org_registry=SimpleNamespace(runtimes=lambda: list(served)), model_db=None
+    )
+    task = asyncio.ensure_future(keeper.keep(state))
+    await asyncio.sleep(0.05)
+    assert looked_at == [each]
+    served.clear()
+    gc.collect()
+    assert gone() is None
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task

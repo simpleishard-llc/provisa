@@ -28,6 +28,7 @@ import collections
 import gc
 import os
 import re
+import sys
 import threading
 import time
 import tracemalloc
@@ -112,12 +113,26 @@ def _link(holder: Any, held: Any) -> str:
 
 def holders(target: Any, depth: int = 16, ignore: tuple[Any, ...] = ()) -> list[str]:
     """The shortest chain of objects keeping ``target`` alive, nearest first: up to a module, a
-    frame, or the last object a tracked one holds. ``ignore``: the caller's own containers of it."""
+    frame, or the last one found, then what is held from where the collector does not see.
+    ``ignore``: the caller's own containers of it."""
+    walked, held_by, rooted = _walk(target, depth, ignore)
+    chain, place = [], len(walked) - 1
+    while place:
+        chain.append(_link(walked[place], walked[held_by[place]]))
+        place = held_by[place]
+    chain.reverse()
+    return chain if rooted else [*chain, *_held_unseen(walked)]
+
+
+def _walk(
+    target: Any, depth: int, ignore: tuple[Any, ...]
+) -> tuple[list[Any], dict[int, int], bool]:
+    """What refers to ``target``, nearest first, each with the place of what it holds; and whether
+    the last of them is a module or a frame, where the walk ends."""
     walked: list[Any] = [target]  # kept alive, so no id below is reused during the walk
     held_by: dict[int, int] = {}
     place = {id(target): 0}
     front: list[Any] = [target]
-    last = 0
     for _ in range(depth):
         referrers = gc.get_referrers(*front)
         own = {id(walked), id(front), id(referrers), id(place), id(held_by), id(ignore)}
@@ -132,22 +147,40 @@ def holders(target: Any, depth: int = 16, ignore: tuple[Any, ...] = ()) -> list[
             place[id(holder)] = len(walked)
             held_by[len(walked)] = of
             walked.append(holder)
-            last = len(walked) - 1
             if isinstance(holder, types.FrameType) or (
                 isinstance(holder, dict) and "__spec__" in holder
             ):
+                return walked, held_by, True
+        front = walked[begun:]
+        if not front:
+            break
+    return walked, held_by, False
+
+
+def _held_unseen(walked: list[Any], most: int = 12) -> list[str]:
+    """Of ``walked``, nearest first, the objects with more references than the collector can see:
+    what a running function's variable or a native library's object holds, which no referrer names."""
+    seen = dict.fromkeys(map(id, walked), 0)
+    for holder in gc.get_objects():
+        for held in gc.get_referents(holder):
+            if id(held) in seen:
+                seen[id(held)] += 1
+    unseen = []
+    for place in range(len(walked)):
+        # Its own argument is the one reference getrefcount adds; ``walked`` is seen above.
+        more = sys.getrefcount(walked[place]) - 1 - seen[id(walked[place])]
+        if more > 0 and not isinstance(walked[place], (type, types.ModuleType)):
+            unseen.append(f"unseen x{more}: {_told(walked[place])}")
+            if len(unseen) == most:
                 break
-        else:
-            front = walked[begun:]
-            del referrers
-            if front:
-                continue
-        break
-    chain = []
-    while last:
-        chain.append(_link(walked[last], walked[held_by[last]]))
-        last = held_by[last]
-    return chain[::-1]
+    return unseen
+
+
+def _told(held: Any) -> str:
+    """``held`` in a line: its type, its name where it has one, a map's first keys."""
+    name = getattr(held, "__qualname__", None)
+    said = f"{type(held).__module__}.{type(held).__qualname__}" + (f" {name}" if name else "")
+    return f"{said} {[str(k)[:40] for k in list(held)[:5]]}" if isinstance(held, dict) else said
 
 
 def _runtimes() -> dict[str, Any]:
