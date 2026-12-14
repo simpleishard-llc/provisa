@@ -291,11 +291,80 @@ def test_distinct_is_distinct_over_every_relationship(con):
     assert sorted(got) == [(10, 1), (10, 2), (11, 1), (11, 2), (12, 3)]
 
 
+@pytest.mark.parametrize("columns", PAIRS)
+@pytest.mark.parametrize(
+    ("returned", "answer"),
+    [
+        # A key returned, one not returned, one read through a name the RETURN gives.
+        ("v.id AS at, p.id ORDER BY v.id DESC, p.id", lambda p, v: (v, p)),
+        ("p.id ORDER BY v.id DESC, p.id", lambda p, v: (p,)),
+        ("v.id AS v, p.id AS x ORDER BY v * 100 - x DESC", lambda p, v: (v, p)),
+        ("{at: v.id} AS m ORDER BY m.at DESC, p.id", lambda p, v: ({"at": v},)),
+    ],
+)
+def test_order_by_orders_the_rows_of_every_relationship(con, columns, returned, answer):
+    """Issue #419: the key reads a pattern's variable, which each relationship's rows have and
+    the rows put together have not."""
+    match = f"MATCH (p:Papers)-[:MOVES]->(v:Venues) RETURN {returned}"
+    ordered = sorted(((p, v) for p, v, _ in _edges(columns)), key=lambda e: (-e[1], e[0]))
+    expected = [answer(p, v) for p, v in ordered]
+    assert _answer(con, columns, match) == expected
+    assert _answer(con, columns, f"{match} SKIP 1 LIMIT 3") == expected[1:4]
+
+
+def test_order_by_a_nodes_property_answers_the_node_alone(con):
+    got = _answer(
+        con,
+        ("a", "b"),
+        "MATCH (p:Papers)-[r:MOVES]->(v:Venues) RETURN v, r ORDER BY v.name DESC, p.id LIMIT 3",
+    )
+    assert [(v.properties["name"], r.start_node.properties["id"]) for v, r in got] == [
+        ("z", 12),
+        ("z", 12),
+        ("y", 10),
+    ]
+    _sql_text, graph_vars = _sql(
+        ("a", "b"), "MATCH (p:Papers)-[:MOVES]->(v:Venues) RETURN v ORDER BY v.name"
+    )
+    assert set(graph_vars) == {"v"}
+
+
+def test_order_by_a_property_one_relationship_has(con):
+    """The foreign key has no g: its rows' key is null, which sorts last ascending."""
+    got = _answer(
+        con,
+        ("a", "f"),
+        "MATCH (p:Papers)-[r:MOVES]->(v:Venues) RETURN p.id, r.g ORDER BY r.g, p.id",
+    )
+    edges = _edges(("a", "f"))
+    assert got == sorted(((p, g) for p, _, g in edges), key=lambda e: (e[1] is None, e[1], e[0]))
+
+
+def test_distinct_rows_of_every_relationship_are_ordered(con):
+    got = _answer(
+        con,
+        ("a", "b"),
+        "MATCH (p:Papers)-[:MOVES]->(v:Venues) RETURN DISTINCT v.id ORDER BY v.id DESC LIMIT 2",
+    )
+    assert got == [(3,), (2,)]
+
+
+def test_the_first_part_of_a_union_is_ordered_before_the_next_is_added(con):
+    got = _answer(
+        con,
+        ("a", "b"),
+        "MATCH (p:Papers)-[:MOVES]->(v:Venues) RETURN p.id AS id ORDER BY v.id DESC LIMIT 1 "
+        "UNION ALL MATCH (v:Venues) RETURN v.id AS id",
+    )
+    assert sorted(got) == [(1,), (2,), (3,), (12,)]
+
+
 @pytest.mark.parametrize(
     "rest",
     [
         "RETURN count(*)",
         "RETURN v.id, count(p) AS n",
+        "RETURN v.id ORDER BY count(p)",
         "WITH v, count(p) AS n RETURN v.id, n",
         "WITH DISTINCT p RETURN p.id",
         "WITH p LIMIT 1 RETURN p.id",

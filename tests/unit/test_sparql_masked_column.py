@@ -105,11 +105,21 @@ def test_the_implied_condition_reads_the_mask():
         "SELECT ?t ?n WHERE {{ ?c {TIER} ?t OPTIONAL {{ ?c {NAME} ?n }} }}",
         "SELECT (COUNT(?n) AS ?c) WHERE {{ ?x {NAME} ?n }}",
         "SELECT ?n WHERE {{ ?c {NAME} ?n }} ORDER BY ?n",
+        "CONSTRUCT {{ ?c {NAME} ?n . ?c {TIER} ?t }} WHERE {{ ?c {NAME} ?n ; {TIER} ?t }} "
+        "ORDER BY ?n ?t LIMIT 1",
         "SELECT ?n WHERE {{ ?c {NAME} ?n ; {TIER} ?t FILTER(?t = 'gold') }}",
         "SELECT ?s ?p ?o WHERE {{ ?s ?p ?o }}",
         "SELECT ?t ?p ?o WHERE {{ ?c {TIER} ?t OPTIONAL {{ ?c ?p ?o }} }}",
     ],
-    ids=["optional", "count", "order", "filter-on-another", "open", "open-optional"],
+    ids=[
+        "optional",
+        "count",
+        "order",
+        "construct-order",
+        "filter-on-another",
+        "open",
+        "open-optional",
+    ],
 )
 def test_a_pattern_over_a_masked_column_is_answered(query):
     rows = Masked(STARS).values(query.format(NAME=NAME, TIER=TIER))

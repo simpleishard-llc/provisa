@@ -38,7 +38,7 @@ from typing import Any, TypeVar
 from provisa.compiler.sql_types import ColumnRef
 from provisa.executor.result import is_arrow
 from provisa.core.json_refusal import JsonResponseRefused, JsonValueRefused
-from provisa.transpiler.json_member import DIGITS, FORMS
+from provisa.transpiler.json_member import DIGITS, PRODUCT_FORMS, WRITTEN_WITH
 
 _T = TypeVar("_T")
 
@@ -84,19 +84,20 @@ def _encoded(call: Callable[[], _T]) -> _T:
 
 
 def written_by(plan: Any, result: Any = None) -> str | None:  # noqa: ANN401 — _Plan, QueryResult
-    """The dialect ``plan``'s statement wrote its rows in, as ``plan_tuples`` takes it; None for a
+    """The dialect ``plan``'s statement wrote its rows in, or its product where that has JSON forms
+    of its own (``json_member.PRODUCT_FORMS``), as ``plan_tuples`` takes it; None for a
     ``result`` the response cache served, which another route may have written. No ``result``: the
     rows are read of the source or the engine as they are written."""
     if plan.cache_hit is not None or (result is not None and result.cache_entry is not None):
         return None
-    return plan.dialect
+    return plan.product if plan.product in PRODUCT_FORMS else plan.dialect
 
 
 def _as_written(column: ColumnRef, written_by: str | None) -> bool | None:
     """``plan_tuples``' ``built`` of ``column``."""
-    if column.built is None or written_by not in FORMS:
+    if column.built is None or written_by not in WRITTEN_WITH:
         return None
-    if column.json_decimals and DIGITS in FORMS[written_by]:
+    if column.json_decimals and DIGITS in WRITTEN_WITH[written_by]:
         return None
     return column.built == "checked"
 
@@ -106,9 +107,10 @@ def plan_tuples(columns: list[ColumnRef], written_by: str | None = None) -> list
     exact_decimals, json_decimals, built)`` per column: everything of it that shapes the bytes
     written, so an answer kept beside these is never given for a column written another way.
 
-    ``written_by`` is the dialect of the statement the rows are of. JSON that statement builds
-    (``ColumnRef.built``) is the answer's as it is in each dialect of ``json_member.FORMS``, which
-    spells every value as the answer does, so it is written as its bytes: no parse, no tree, no
+    ``written_by`` is the dialect, or the product of it, whose forms the statement the rows are of
+    is written with. JSON that statement builds (``ColumnRef.built``) is the answer's as it is in
+    each of ``json_member.WRITTEN_WITH``, which spells every value as the answer does, so it is
+    written as its bytes: no parse, no tree, no
     second write (REQ-2404). ``built`` is then whether it is first looked through for what only a
     stored value brings. Any other dialect's, and that of a caller that reaches into the value or
     does not know the dialect (None), is parsed: ``built`` is None. So is one holding a decimal the

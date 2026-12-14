@@ -26,6 +26,7 @@ from provisa.bolt.session import (
 )
 from provisa.compiler.metric_expand import metric_semantic_sql
 from provisa.core.models import Metric
+from tests.helpers import stand_in_plan
 
 _asyncio = pytest.mark.asyncio(loop_scope="session")
 
@@ -96,7 +97,7 @@ def test_parse_metric_dimensions_forms():
 
 @_asyncio
 async def test_metric_call_executes_governed_path():
-    plan = object()
+    plan = stand_in_plan()
     result = SimpleNamespace(column_names=["region", "value"], rows=[("east", 10), ("west", 5)])
     with (
         patch(
