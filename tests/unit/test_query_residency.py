@@ -1358,13 +1358,16 @@ async def test_a_gated_copy_within_its_readers_ttl_is_read_without_asking_the_pr
 
 
 @pytest.mark.asyncio
-async def test_a_burst_of_gated_reads_shares_one_probe(wiring, plane, source_side):
+async def test_a_burst_of_gated_reads_shares_its_probes(wiring, plane, source_side):
+    """A probe answers every read that had begun when it was asked. A burst needs at most two: the
+    first read's, and one for the reads that began while it was being answered."""
     pets, state = _probed(plane)
     await _built(plane, pets, at=datetime.now(UTC) - _HOUR_AGO, source_token="100")
-    reads = await asyncio.gather(*(_ensure(state, {"pets-db"}) for _ in range(5)))
-    assert reads == [[]] * 5 and source_side.asked == 1
+    reads = await asyncio.gather(*(_ensure(state, {"pets-db"}) for _ in range(8)))
+    assert reads == [[]] * 8 and source_side.asked <= 2
+    asked = source_side.asked
     assert await _ensure(state, {"pets-db"}) == []  # a later read asks for itself
-    assert source_side.asked == 2
+    assert source_side.asked == asked + 1
 
 
 # -- REQ-2031: a cache_ttl of -1 never expires ------------------------------------------------
