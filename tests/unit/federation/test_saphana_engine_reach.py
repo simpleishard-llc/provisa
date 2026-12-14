@@ -66,3 +66,39 @@ def test_saphana_engine_reads_no_other_regions_replicas(hana: engine_mod.Federat
 def test_saphana_engine_names_tables_schema_qualified(hana: engine_mod.FederationEngine) -> None:
     # A three-part name reaches another tenant database only with cross-database access enabled.
     assert hana.catalog_qualified is False
+
+
+def test_a_schema_is_made_by_the_name_its_tables_are_made_in(monkeypatch) -> None:
+    """HANA and Exasol fold an unquoted name to upper case, and a replica's table is quoted: run
+    49207650997 made PROVISA_VALUES, then refused a table of "provisa_values"."""
+    import sqlalchemy
+    from sqlalchemy.dialects import registry
+
+    from provisa.federation.materialize_exec import build_table
+    from provisa.federation.sqlalchemy_runtime import _ensure_schema, _ensure_table
+
+    dialect = registry.load("hana.hdbcli")()
+    asked: list[str] = []
+    ran: list[str] = []
+
+    class _Inspector:
+        def has_schema(self, schema: str) -> bool:
+            asked.append(dialect.denormalize_name(schema))
+            return False
+
+        def has_table(self, table: str, schema: str) -> bool:
+            asked.append(dialect.denormalize_name(schema))
+            return False
+
+    class _Conn:
+        def execute(self, statement) -> None:
+            ran.append(str(statement.compile(dialect=dialect)))
+
+    conn = _Conn()
+    conn.dialect = dialect
+    monkeypatch.setattr(sqlalchemy, "inspect", lambda _conn: _Inspector())
+    _ensure_schema(conn, "provisa_values")
+    _ensure_table(conn, build_table("provisa_values", "items", [("id", "integer")]))
+    assert asked == ["provisa_values", "provisa_values"]
+    assert ran[0] == 'CREATE SCHEMA "provisa_values"'
+    assert 'TABLE "provisa_values"."items"' in ran[1]

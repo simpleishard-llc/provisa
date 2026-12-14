@@ -416,8 +416,12 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         import asyncio
 
         from sqlalchemy import inspect
+        from sqlalchemy.sql.elements import quoted_name
 
-        return await asyncio.to_thread(lambda: bool(inspect(self._sa).has_table(table, schema)))
+        # Quoted, as build_table names it: read unquoted, an engine folding to upper case looks
+        # for another table.
+        named = quoted_name(table, quote=True), quoted_name(schema, quote=True)
+        return await asyncio.to_thread(lambda: bool(inspect(self._sa).has_table(*named)))
 
     async def land_table(
         self,
@@ -639,11 +643,17 @@ def _ensure_schema(conn: Any, schema: str) -> None:
     all (there is no ``CREATE SCHEMA IF NOT EXISTS`` in T-SQL), so SQLAlchemy emits that flag's
     literal Postgres/SQLite spelling regardless of dialect — ``Incorrect syntax near the keyword
     'IF'``. ``Inspector.has_schema`` (SQLAlchemy 2.0+) is the portable, dialect-correct existence
-    check every backend implements properly, unlike the DDL flag."""
+    check every backend implements properly, unlike the DDL flag.
+
+    The name is quoted, as ``build_table`` quotes it on the table: an engine folding an unquoted
+    name to upper case (Exasol, SAP HANA) otherwise made PROVISA_VALUES and refused a table of
+    "provisa_values"."""
     from sqlalchemy import inspect
     from sqlalchemy.schema import CreateSchema
+    from sqlalchemy.sql.elements import quoted_name
 
-    if inspect(conn).has_schema(schema):
+    name = quoted_name(schema, quote=True)
+    if inspect(conn).has_schema(name):
         return
     if conn.dialect.name == "oracle":
         # Oracle has no free-standing schema/namespace object — a schema IS a database user
@@ -658,7 +668,7 @@ def _ensure_schema(conn: Any, schema: str) -> None:
         conn.execute(text(f'CREATE USER {ident} IDENTIFIED BY "Provisa_1730x"'))
         conn.execute(text(f"GRANT UNLIMITED TABLESPACE TO {ident}"))
         return
-    conn.execute(CreateSchema(schema))
+    conn.execute(CreateSchema(name))
 
 
 def _ensure_table(conn: Any, table: Any) -> None:
