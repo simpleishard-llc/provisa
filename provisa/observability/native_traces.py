@@ -536,19 +536,19 @@ def _landed(root: str) -> pa.Table:
     return pa.concat_tables(tables) if tables else TRACES_SCHEMA.empty_table()
 
 
-def refresh_records(root: str, mv_ids: Sequence[str]) -> list[dict]:
-    """REQ-862: the refresh records landed under ``root`` of the materialized views ``mv_ids``,
-    oldest first: what each refresh was built from, as its span recorded it."""
+def refresh_records(root: str, tables: Sequence[str]) -> list[dict]:
+    """REQ-862: the refresh records landed under ``root`` of the materialized views stored in
+    ``tables``, oldest first: what each refresh was built from, as its span recorded it."""
     import json
 
     from provisa.observability.ops_schema import MV_REFRESH_LINEAGE_SPAN
 
-    wanted = set(mv_ids)
+    wanted = set(tables)
     rows = [
         r
         for r in _landed(root).to_pylist()
         if r["span_name"] == MV_REFRESH_LINEAGE_SPAN
-        and json.loads(r["span_attributes"] or "{}").get("mv.id") in wanted
+        and json.loads(r["span_attributes"] or "{}").get("mv.target_table") in wanted
     ]
     return sorted(rows, key=lambda r: r["timestamp"])
 

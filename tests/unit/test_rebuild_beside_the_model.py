@@ -91,6 +91,7 @@ async def _nothing() -> None:
 def state(request, control_plane, monkeypatch):
     """The process's state over a control plane of this test's own, one org environment bound."""
     from provisa.api import app as app_module
+    from provisa.api import startup_seed
     from provisa.api.org_runtime import OrgRuntime, runtime_key
 
     monkeypatch.setenv("TENANT_DATABASE_URL", control_plane.url)
@@ -106,7 +107,9 @@ def state(request, control_plane, monkeypatch):
         lambda _self, _state: "mat_store",
     )
     made.org_registry.set(runtime_key("default", request.param), runtime)
+    # startup_seed keeps the state it was imported with: imported first, then given this one too.
     monkeypatch.setattr(app_module, "state", made)
+    monkeypatch.setattr(startup_seed, "state", made)
     monkeypatch.setattr(
         app_module,
         "_after_answer_steps",

@@ -225,7 +225,7 @@ def _registers(registry):  # type: ignore[no-untyped-def]
 
 
 def _becomes_fresh(registry):  # type: ignore[no-untyped-def]
-    registry.mark_refreshed("v1", 10)
+    registry.mark_refreshed("v1", 10, built=registry.get("v1").definition)
 
 
 def _is_set_directly(registry):  # type: ignore[no-untyped-def]
@@ -266,7 +266,7 @@ async def test_a_stale_view_is_offered_to_the_repeat_once_refreshed(kept, monkey
 
     monkeypatch.setattr(view_reinject, "reinject", reinject)
     await _plan(state, compiled)
-    state.mv_registry.mark_refreshed("v3", 1)
+    state.mv_registry.mark_refreshed("v3", 1, built=state.mv_registry.get("v3").definition)
     await _plan(state, compiled)
     await _plan(state, compiled)
     assert compared == [["v1"], ["v1", "v3"]]

@@ -54,6 +54,7 @@ from sqlglot import exp
 from provisa.compiler.naming import library_table_alias
 from provisa.compiler.sql_literals import literal_expr
 from provisa.core.models import DERIVED_SOURCE_ID
+from provisa.core.view_builds import view_build_id
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -462,7 +463,7 @@ class OwnedStore:
         from provisa.mv.refresh import _target_columns
 
         # Its build is named for its table (:func:`table_name`).
-        sections = mv.id.startswith(f"view-{SECTIONS}__")
+        sections = (mv.view_table or "").startswith(f"{SECTIONS}__")
         columns = SECTION_COLUMNS if sections else DOCUMENT_COLUMNS
         held = await _target_columns(self._engine, mv, self._purpose)
         # A store that folds names to upper case lists them so.
@@ -515,8 +516,8 @@ def _owned_builds(state: Any) -> list["MVDefinition"]:
     ``<schema>.<table>``), each registered with its view (``app_rebuild``)."""
     out = []
     for key in sorted(state.owned_view_reads):
-        _schema, table = key.split(".", 1)
-        mv = state.mv_registry.get(f"view-{table}")
+        schema, table = key.split(".", 1)
+        mv = state.mv_registry.get(view_build_id(schema, table))
         assert mv is not None, f"owned table {key} is served with no build registered"
         out.append(mv)
     return out
@@ -561,7 +562,9 @@ async def refresh_document(document_id: int, before: Iterable[str]) -> None:
             conn,
             document_id,
             before,
-            builds=lambda kind, domain: state.mv_registry.get(f"view-{table_name(kind, domain)}"),
+            builds=lambda kind, domain: state.mv_registry.get(
+                view_build_id(VIEW_SCHEMA, table_name(kind, domain))
+            ),
             store=OwnedStore(state.federation_engine, f"library document {document_id} refresh"),
         )
     if changed:
