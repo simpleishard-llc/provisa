@@ -1171,6 +1171,7 @@ async def _answer_of_parts(  # REQ-2399
     field_args: dict,  # noqa: ANN401
 ) -> Response:
     """:func:`_streamed_answer`'s answer, each root field added to ``fields`` once governed."""
+    from provisa.audit.provenance import replicas_read
     from provisa.cache.parts import ListRoot, Unanswered, answer_keep, answer_parts
     from provisa.pgwire._pipeline import (
         _response_cache_org_id,
@@ -1200,10 +1201,12 @@ async def _answer_of_parts(  # REQ-2399
     if keep is not None:
         kept = await parts.kept(keep.key)
         if kept is not None:
-            for f in fields:
+            for n, f in enumerate(fields):
                 f.drop_unread()
                 note_request_route("cache")  # REQ-074: the field is answered by the cache
-                await finalize_audit(f.plan, 200, state, cache_hit=True, cache_entry=kept.cached)
+                await finalize_audit(
+                    f.plan, 200, state, cache_hit=True, cache_entry=kept.cached, cache_statement=n
+                )
             note_request_rows(kept.rows)  # REQ-074: the rows the kept answer holds
             # Answered under this request's root names: an alias reads the same answer (REQ-544).
             named = kept.named([c.root_field for c in prepared])
@@ -1222,6 +1225,7 @@ async def _answer_of_parts(  # REQ-2399
     except Unanswered as exc:
         raise exc.error from exc.__cause__  # the request's answer, as a buffered answer's
     landing.rows = sum(f.rows_written for f in fields)
+    landing.replicas = [replicas_read(f.plan) for f in fields]  # REQ-1920: every root has been read
     # A warned answer (a to-one cut to its first row) is the request's, never kept as the
     # statements' answer: a hit would answer it without its warnings.
     if [w for w in raised() if w not in before]:

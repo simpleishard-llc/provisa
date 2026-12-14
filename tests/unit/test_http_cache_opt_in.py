@@ -62,7 +62,14 @@ def _stored(age_seconds: int):
     from provisa.cache.store import CachedResult
 
     # As check_cache returns a hit: named by the key and tenant it was read under (REQ-1867).
-    return CachedResult(data=b"", cached_at=_NOW - age_seconds, ttl=300, key="k", tenant_id=None)
+    return CachedResult(
+        data=b"",
+        cached_at=_NOW - age_seconds,
+        ttl=300,
+        replicas=[[]],
+        key="k",
+        tenant_id=None,
+    )
 
 
 # -- the standard header ---------------------------------------------------------------------------

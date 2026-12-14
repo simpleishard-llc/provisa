@@ -1071,7 +1071,9 @@ async def test_a_read_only_of_what_another_region_keeps_is_answered_in_that_regi
 
     async def _read_home_replica(_state, _backend, table, home):
         read_there.append((table.table_name, home))
+        return SimpleNamespace(completed_at=built_there)
 
+    built_there = datetime(2026, 1, 2, tzinfo=UTC)
     monkeypatch.setattr(query_residency, "read_home_replica", _read_home_replica)
     pets = _table("pets-db", "pets")
     pets.region = "eu"
@@ -1081,7 +1083,9 @@ async def test_a_read_only_of_what_another_region_keeps_is_answered_in_that_regi
             "eu", "postgresql://eu/db", plane, "snowflake", "postgresql://eu/db", "replicas"
         )
     }
-    assert (await _residency(state, {"pets-db"})).answered_in == "eu"
+    read = await _residency(state, {"pets-db"})
+    assert read.answered_in == "eu"
+    assert read.replicas_read == {_key(pets): built_there}  # REQ-1920: the replica read there
     assert read_there == [("pets", "eu")]
 
     owners = _table("pets-db", "owners")
@@ -1284,13 +1288,17 @@ async def test_a_gated_probe_that_finds_the_source_unchanged_keeps_the_copy(
     wiring, plane, source_side, signal
 ):
     pets, state = _probed(plane, signal)
-    await _built(plane, pets, at=datetime.now(UTC) - _HOUR_AGO, source_token="100")
+    built_at = datetime.now(UTC) - _HOUR_AGO
+    await _built(plane, pets, at=built_at, source_token="100")
     before = datetime.now(UTC)
     read = await _residency(state, {"pets-db"})
     assert read.built == [] and wiring.built == [] and wiring.kicks == 0
     assert source_side.asked == 1
-    # the copy is current as of the probe, and the answer's data age says so
-    assert read.replicas_read[_key(pets)] >= before
+    # the copy is current as of the probe; the read records when the copy was built (REQ-1920)
+    record = await _record(plane, pets)
+    assert record.current_at >= before
+    assert read.replicas_read == {_key(pets): record.completed_at}
+    assert record.completed_at == built_at
     assert (await _record(plane, pets)).build_state == "idle"
 
 

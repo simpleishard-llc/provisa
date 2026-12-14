@@ -856,6 +856,24 @@ def test_a_writer_whose_thread_was_stopped_from_outside_accepts_nothing(store):
     assert "stopped" in writer.status()
 
 
+def test_an_idle_writer_stops_at_once_after_the_process_clock_was_set_ahead_and_back(
+    store, monkeypatch
+):
+    """A test that replaced ``time.monotonic`` for the process moved the idle writer's clock too.
+    Its wait, begun on a clock ahead of the real one, ended only when the real one caught up, and
+    a background shutdown waited its whole bound for a thread that did not see its cancel."""
+    writer = AuditWriter(insert=store.insert).start()
+    real = time.monotonic
+    with monkeypatch.context() as ahead:
+        ahead.setattr(time, "monotonic", lambda: real() + 3600)
+        time.sleep(0.3)  # several of the writer's waits begin on it
+    assert writer._thread is not None  # noqa: SLF001
+    writer._thread.cancel()  # noqa: SLF001 - what shutdown_background does to it
+    stopped = writer._thread.join(5.0)  # noqa: SLF001
+    writer.close(1.0)  # ends it either way
+    assert stopped, "the idle writer did not see its cancel"
+
+
 def test_start_replaces_a_process_writer_whose_thread_has_ended():
     from provisa.audit import writer as writer_mod
     from provisa.core.connection_loop import shutdown_background

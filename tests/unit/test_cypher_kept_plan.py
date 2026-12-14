@@ -484,7 +484,12 @@ def _stored(age_seconds: int = 7):
 
     # As check_cache returns a hit: named by the key and tenant it was read under (REQ-1867).
     return CachedResult(
-        data=b"", cached_at=time.time() - age_seconds, ttl=300, key="k", tenant_id=None
+        data=b"",
+        cached_at=time.time() - age_seconds,
+        ttl=300,
+        replicas=[[]],
+        key="k",
+        tenant_id=None,
     )
 
 
