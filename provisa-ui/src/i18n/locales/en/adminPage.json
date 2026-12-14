@@ -106,7 +106,8 @@
         "telemetry": "Telemetry",
         "mcp": "MCP",
         "provisioning": "Provisioning",
-        "bootstrap": "Bootstrap"
+        "bootstrap": "Bootstrap",
+        "responses": "Responses"
       },
       "reason": {
         "not_in_choices": "Choose one of the listed values.",

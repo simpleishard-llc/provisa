@@ -898,7 +898,7 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
     )
 
     assert isinstance(si, SchemaInput)
-    ctx = CompilationContext(role_id=si.role["id"])
+    ctx = CompilationContext(role_id=si.role["id"], exact_decimals=si.exact_decimals)
 
     from provisa.compiler.naming import domain_alias_map as _domain_alias_map
 

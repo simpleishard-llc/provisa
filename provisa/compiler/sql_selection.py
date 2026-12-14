@@ -30,6 +30,7 @@ from graphql import (
 )
 
 from provisa.compiler.params import ParamCollector
+from provisa.core.numeric_type import numeric_size
 from provisa.core.source_type_descriptor import types_with
 from provisa.compiler.sql_types import (
     BuiltJson,
@@ -82,7 +83,7 @@ from provisa.compiler.sql_where import (
     junction_hop,
     where_names_relationship,
 )
-from provisa.transpiler.json_member import member_kind, member_marker
+from provisa.transpiler.json_member import DIGITS, array_kind, member_kind, member_marker
 
 
 # --- Nodes ---------------------------------------------------------------------------------
@@ -138,25 +139,25 @@ def identify_rows(
     beside or above another field its rows are repeated by that field's, and each carries its
     number in its parent's list; otherwise every row is another element, and carries that it is
     one (an unmatched LEFT JOIN reads null)."""
-    for field in fields:
-        if field.cardinality != "one-to-many":
+    for joined in fields:
+        if joined.cardinality != "one-to-many":
             continue
-        assert field.lateral is not None, "a to-many field joined row by row is joined laterally"
-        rows = field.lateral.this.this.this  # LATERAL (rows) alias
+        assert joined.lateral is not None, "a to-many field joined row by row is joined laterally"
+        rows = joined.lateral.this.this.this  # LATERAL (rows) alias
         repeated = any(
-            other is not field and not field.path.startswith(f"{other.path}.") for other in fields
+            other is not joined and not joined.path.startswith(f"{other.path}.") for other in fields
         )
-        name = f"{ROW_ID}_{field.alias}"
+        name = f"{ROW_ID}_{joined.alias}"
         value = row_number() if repeated else exp.Literal.number(1)
         rows.append("expressions", as_(value, name))
-        select_parts.append(as_(col(name, field.alias), name))
+        select_parts.append(as_(col(name, joined.alias), name))
         columns.append(
             ColumnRef(
-                alias=field.alias,
+                alias=joined.alias,
                 column=name,
                 field_name=name,
-                nested_in=field.path,
-                cardinality=field.cardinality,
+                nested_in=joined.path,
+                cardinality=joined.cardinality,
                 row_id="number" if repeated else "row",
             )
         )
@@ -427,6 +428,8 @@ def _build_rel_json_kv(
                 phys_col = ctx.exposed_to_physical.get((table_meta.table_id, name), name)
                 sql_col = ctx.physical_to_sql.get((table_meta.table_id, phys_col), phys_col)
                 value = json_member(ctx, table_meta, phys_col, col(sql_col, table_alias), built)
+                if built is not None and holds_decimals(ctx, table_meta.table_id, phys_col):
+                    built.decimals.add(f"{key_prefix}{key}")
                 kv_pairs.append(key_value(key, value))
 
     return kv_pairs, alias_counter
@@ -443,16 +446,45 @@ def json_member(
     marked with its type where the engine is to spell it as the top level does
     (``transpiler.json_member``: a decimal, a date, a timestamp, binary, a float ...), so it reads
     alike at every depth and on every engine (REQ-1867, REQ-2171). ``built`` is told its type."""
+    data_type = registered_type(ctx, table.table_id, physical)
+    if built is not None:
+        built.member(data_type)
+    array = ctx.array_columns.get(table.table_id, {}).get(physical)
+    if array is not None:
+        if built is not None and holds_decimals(ctx, table.table_id, physical):
+            built.parsed = True
+        kind = array_kind(array, exact=ctx.exact_decimals)
+        return column if kind is None else member_marker(column, kind)
     named = (table.schema_name.lower(), table.table_name.lower())
     name = physical.lower()
     subtype = ctx.subtype_columns.get(named, {}).get(name) or ctx.read_columns.get(named, {}).get(
         name
     )
-    data_type = registered_type(ctx, table.table_id, physical)
-    if built is not None:
-        built.member(data_type)
     kind = member_kind(data_type, subtype)
+    if kind == "numeric" and not ctx.exact_decimals:
+        kind = DIGITS  # REQ-2171: the number of its digits, which PostgreSQL writes unformatted
     return column if kind is None else member_marker(column, kind)
+
+
+def holds_decimals(ctx: CompilationContext, table_id: int, physical: str) -> bool:
+    """Whether the registered column is a decimal, or an array of them, whose digits an engine may
+    hand over as a string while the answer writes them as a number (REQ-2171: exact decimals off).
+    """
+    if ctx.exact_decimals:
+        return False
+    array = ctx.array_columns.get(table_id, {}).get(physical)
+    if array is not None:
+        return array.split("(", 1)[0].split("[", 1)[0] == "numeric"
+    registered = registered_type(ctx, table_id, physical)
+    return registered is not None and numeric_size(registered) is not None
+
+
+def json_decimals(ctx: CompilationContext, table_id: int, physical: str) -> frozenset[str]:
+    """ColumnRef.json_decimals of a column answered as the JSON it holds: the value itself, for an
+    array of decimals."""
+    if (table_id, physical.lower()) not in ctx.json_columns:
+        return frozenset()
+    return frozenset({""}) if holds_decimals(ctx, table_id, physical) else frozenset()
 
 
 #: A list field with no rows is [], never null: json_agg of no rows is NULL (#286). Each engine's
@@ -991,6 +1023,7 @@ def _collect_nested_columns(
                     nested_in=nesting_path,
                     cardinality=cardinality,
                     json=(parent_table.table_id, nested_phys.lower()) in ctx.json_columns,
+                    json_decimals=json_decimals(ctx, parent_table.table_id, nested_phys),
                     integer=(parent_table.table_id, nested_phys.lower()) in ctx.integer_columns,
                     number=(parent_table.table_id, nested_phys.lower()) in ctx.number_columns,
                     data_type=registered_type(ctx, parent_table.table_id, nested_phys),

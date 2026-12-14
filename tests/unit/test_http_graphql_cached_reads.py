@@ -13,7 +13,7 @@ Python answers it: the bytes, the headers, the rights and the audit records, for
 cache holds it. The server and the way a request is sent both ways are
 ``test_http_graphql_adapter``'s; the cache is in a Redis reached over TCP."""
 
-# Requirements: REQ-2404, REQ-2399, REQ-544
+# Requirements: REQ-2404, REQ-2399, REQ-544, REQ-2171
 
 from __future__ import annotations
 
@@ -52,6 +52,7 @@ from tests.unit.test_http_graphql_adapter import (
     _launched,
     _query_log,
     _send,
+    _set,
     _signed_in,
     _state,
     _write,
@@ -189,6 +190,24 @@ def test_each_value_of_a_variable_is_an_answer_of_its_own(server):
         for _ in range(4):
             answer = json.loads(_ask(server, query, {"id": value}).body)
             assert [r["id"] for r in answer["data"]["s__orders"]] == ids
+
+
+def test_a_cached_answer_is_in_the_decimal_form_in_force(server):
+    """REQ-2171: an answer kept under one value of ``responses.exact_decimals`` is never given under
+    the other, by Python or by the adapter, and is found again when the setting is turned back."""
+    query = "query @cached { trips(order_by: {id: asc}, limit: 1) { id fare } }"
+    asked = set()
+    try:
+        for exact in (False, True, False, True):
+            _set(server, responses__exact_decimals=exact)
+            expected = b'"fare":"17.70"' if exact else b'"fare":17.70'
+            first = _is_pythons(server, query)
+            assert expected in first.body, (exact, first)
+            assert ("x-provisa-cache", "HIT" if exact in asked else "MISS") in first.headers
+            asked.add(exact)
+            assert _hit(server, query).body == first.body
+    finally:
+        _set(server, responses__exact_decimals=None)
 
 
 def test_another_name_of_a_root_field_reads_the_same_answer(server):

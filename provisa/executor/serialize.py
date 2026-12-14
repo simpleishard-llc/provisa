@@ -9,8 +9,8 @@
 # permission from the copyright holder.
 
 """A result value as a Python consumer of rows takes it (REQ-1867): ``column_value`` (a DECIMAL's
-exact digits, PostgreSQL's infinities, JSON parsed only from a json/jsonb column, integers by
-type), ``result_records`` and the Relay connection (REQ-218).
+exact digits as the column's answer writes them, PostgreSQL's infinities, JSON parsed only from a
+json/jsonb column, integers by type), ``result_records`` and the Relay connection (REQ-218).
 
 The JSON surfaces (GraphQL, REST, JSON:API, OData) do not come here: their answers are written by
 the Rust encoders from the engine's Arrow batches (executor/json_encoders.py, REQ-2194), the
@@ -40,7 +40,7 @@ from provisa.core.ir_types import (
     json_instant,
 )
 from provisa.core.json_refusal import JsonValueRefused
-from provisa.core.numeric_type import decimal_text
+from provisa.core.numeric_type import DecimalText, decimal_text
 from provisa.core.statement_warnings import ServerWarning
 from provisa.compiler.sql_gen import ColumnRef, CompiledQuery
 from provisa.executor.result import QueryResult
@@ -77,6 +77,41 @@ class JsonNumber(float):
         return Decimal(self.text)
 
 
+def decimal_value(val: Decimal, exact: bool | None) -> object:
+    """A decimal as JSON writes it (REQ-2171): the string of its exact digits when ``exact``, else
+    the number of them, its NaN and infinities their string under either. ``exact`` None leaves it
+    to what writes the answer (:class:`DecimalText`)."""
+    text = decimal_text(val)
+    if exact or not val.is_finite():
+        return text
+    return DecimalText(text) if exact is None else JsonNumber(text)
+
+
+def json_decimals(
+    val: object,  # object-ok: an answer's value, of any shape
+) -> object:
+    """``val`` with each decimal in it, at any depth, as the setting writes it now: for an answer
+    pydantic writes (an MCP tool's result), which spells a number as its nearest double."""
+    from provisa.core.settings_catalog_responses import exact_decimals
+
+    exact = exact_decimals()
+
+    def walk(v: object) -> object:  # object-ok: as ``val``
+        if isinstance(v, Decimal):
+            return decimal_value(v, exact)
+        if isinstance(v, DecimalText):
+            return str(v) if exact else JsonNumber(v)
+        if isinstance(v, dict):
+            return {k: walk(x) for k, x in v.items()}
+        if type(v) is tuple:
+            return tuple(walk(x) for x in v)
+        if isinstance(v, list):
+            return [walk(x) for x in v]
+        return v
+
+    return walk(val)
+
+
 def integer_value(
     val: object,  # object-ok: an integer column's value — int | Decimal | None
     field: str,
@@ -92,16 +127,11 @@ def integer_value(
 
 def number_value(
     val: object,  # object-ok: a Float-declared column's value — float | Decimal | None
-    field: str,
 ) -> object:
     """A column declared a GraphQL Float (money, an unsized numeric) as the JSON number it is
     declared (REQ-2171), whatever a reader represented it as: a direct PostgreSQL read of money is a
-    Decimal, written as its exact digits. A Decimal NaN or infinity is refused by name."""
-    if isinstance(val, Decimal):
-        if not val.is_finite():
-            raise JsonValueRefused(field, f"holds {val}, a number JSON cannot carry")
-        return JsonNumber(decimal_text(val))
-    return val
+    Decimal, written as its exact digits, its NaN and infinities as their string."""
+    return decimal_value(val, False) if isinstance(val, Decimal) else val
 
 
 #: REQ-2171: the engine type names of a real (float4), an array of reals with them
@@ -167,11 +197,13 @@ def _floats(
 
 def _convert_value(
     val: object,  # object-ok: arbitrary SQL column value — Decimal | date | str | int | dict | list | None
+    exact: bool | None = True,
 ) -> object:
-    """Convert database types to JSON-safe Python types. Text is the string it is, even when it
-    reads as JSON (REQ-1867): only a JSON-typed column's text is JSON (:func:`column_value`)."""
+    """Convert database types to JSON-safe Python types, a decimal as :func:`decimal_value` writes
+    it. Text is the string it is, even when it reads as JSON (REQ-1867): only a JSON-typed
+    column's text is JSON (:func:`column_value`)."""
     if isinstance(val, Decimal):
-        return decimal_text(val)
+        return decimal_value(val, exact)
     if isinstance(val, (timedelta, relativedelta)):
         return iso8601_duration(val)  # an IR interval's canonical text form
     if isinstance(val, (bytes, bytearray, memoryview)):
@@ -187,9 +219,9 @@ def _convert_value(
     # A native nested value (a struct, a list, a JSON value a driver already parsed): each
     # element converted as a column value is.
     if isinstance(val, dict):
-        return {k: _convert_value(v) for k, v in val.items()}
+        return {k: _convert_value(v, exact) for k, v in val.items()}
     if isinstance(val, list):
-        return [_convert_value(v) for v in val]
+        return [_convert_value(v, exact) for v in val]
     return val
 
 
@@ -240,24 +272,39 @@ def _parse_json_text(text: str, field: str) -> object:
 
 def _json_walk(
     val: object,  # object-ok: a JSON value — dict | list | str | number | bool | None
-    field: str,
-    json_text: frozenset[str],
+    col: ColumnRef,
     path: str,
+    exact: bool | None,
 ) -> object:
-    """A JSON value's elements as JSON writes them. A string at one of ``json_text``'s key paths
-    (a list's elements share their list's path) is JSON text the engine wrote and is parsed; any
-    other string is text."""
+    """A JSON value's elements as JSON writes them, at the key path ``path`` (a list's elements
+    share their list's). A string at one of the column's ``json_text`` paths is JSON text the
+    engine wrote and is parsed; one at its ``json_decimals`` paths is a decimal's digits, its
+    number; any other string is text."""
     if isinstance(val, dict):
         out: dict = {}
         for k, v in val.items():
-            at = f"{path}{k}"
-            if isinstance(v, str) and at in json_text:
-                v = _parse_json_text(v, field)
-            out[k] = _json_walk(v, field, json_text, f"{at}.")
+            at = f"{path}.{k}" if path else k
+            if isinstance(v, str) and at in col.json_text:
+                v = _parse_json_text(v, col.field_name)
+            out[k] = _json_walk(v, col, at, exact)
         return out
     if isinstance(val, list):
-        return [_json_walk(v, field, json_text, path) for v in val]
-    return _convert_value(val)
+        return [_json_walk(v, col, path, exact) for v in val]
+    if isinstance(val, str) and path in col.json_decimals and val not in FLOAT_SPECIALS:
+        return JsonNumber(val)
+    return _convert_value(val, exact)
+
+
+def _json_value(
+    val: object,  # object-ok: a JSON column's value — JSON text, or a value a driver parsed
+    col: ColumnRef,
+    exact: bool | None,
+) -> object:
+    """A JSON-typed value (a json or jsonb column, a relationship built as JSON) as the JSON it
+    holds: its text parsed, refused by name where JSON cannot carry it (REQ-1867)."""
+    if isinstance(val, str):
+        val = _parse_json_text(val, col.field_name)
+    return _json_walk(val, col, "", exact)
 
 
 def json_value(
@@ -265,11 +312,9 @@ def json_value(
     field: str,
     json_text: frozenset[str] = frozenset(),
 ) -> object:
-    """A JSON-typed value (a json or jsonb column, a relationship built as JSON) as the JSON it
-    holds: its text parsed, refused by name where JSON cannot carry it (REQ-1867)."""
-    if isinstance(val, str):
-        val = _parse_json_text(val, field)
-    return _json_walk(val, field, json_text, "")
+    """The JSON a json or jsonb value holds (:func:`_json_value`), read outside a JSON answer: a
+    decimal in it is the string of its exact digits."""
+    return _json_value(val, ColumnRef(None, field, field, None, json_text=json_text), True)
 
 
 def column_value(
@@ -278,21 +323,30 @@ def column_value(
 ) -> object:
     """One result value of ``col`` as JSON writes it: a JSON-typed column's as its JSON, an
     integer-typed column's as its number, any other as :func:`_convert_value` converts it
-    (REQ-1867)."""
+    (REQ-1867), a decimal as the column's answer writes it (``exact_decimals``, REQ-2171)."""
+    return _column_value(val, col, col.exact_decimals)
+
+
+def _column_value(
+    val: object,  # object-ok: arbitrary SQL column value
+    col: ColumnRef,
+    exact: bool | None,
+) -> object:
     if col.json:
-        return json_value(val, col.field_name, col.json_text)
+        return _json_value(val, col, exact)
     if col.integer:
         return integer_value(val, col.field_name)
     if col.number:
-        return number_value(val, col.field_name)
-    return _convert_value(val)
+        return number_value(val)
+    return _convert_value(val, exact)
 
 
 def result_records(result: QueryResult) -> list[dict]:
     """A result's rows as ``{column: value}``, each value as JSON writes it: a column the engine
     types json or jsonb as its JSON, one it types an integer as its number (by the engine's type,
     not its reader's representation), any other as :func:`_convert_value` converts it; a float
-    as its shortest JSON number (:func:`float_value`)."""
+    as its shortest JSON number (:func:`float_value`); a decimal as its digits, which what
+    writes the answer writes as the setting says (:class:`DecimalText`)."""
     names = result.column_names
     types = result.column_types or [None] * len(names)
     cols = [
@@ -303,7 +357,7 @@ def result_records(result: QueryResult) -> list[dict]:
     # text, not the null orjson writes of them; a real at its own width.
     return [
         {
-            col.field_name: _floats(column_value(v, col), is_float4_type(t))
+            col.field_name: _floats(_column_value(v, col, None), is_float4_type(t))
             for (col, t), v in zip(cols, r, strict=True)
         }
         for r in result.rows

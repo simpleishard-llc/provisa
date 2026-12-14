@@ -924,6 +924,16 @@
         "label": "Doel voor de dekking van de ontologie",
         "help": "Het aandeel niet-technische kolommen, in procenten, dat de ontologie moet dekken. Niet ingesteld totdat u het instelt: Context Health toont de dekking altijd en vergelijkt die alleen met het doel als er een is ingesteld."
       }
+    },
+    "responses": {
+      "exact_decimals": {
+        "label": "Exacte decimalen in JSON",
+        "help": "Uit: een decimaal in een JSON-antwoord is een getal, met de cijfers die PostgreSQL schrijft. Aan: het is een tekenreeks van de exacte cijfers. NaN en Infinity zijn in beide gevallen tekenreeksen. Dit geldt voor elk JSON-antwoord, op het hoogste niveau en in geneste waarden. OData en RDF behouden de vormen van hun eigen standaarden.",
+        "confirm": {
+          "on": "Als u exacte decimalen inschakelt, wordt elke decimaal als tekenreeks verzonden. Clients die getallen verwachten moeten ze omzetten, antwoorden zijn groter en geneste waarden kosten meer werk om te schrijven.",
+          "off": "Als u exacte decimalen uitschakelt, wordt elke decimaal als getal verzonden. De verzonden cijfers zijn nog steeds exact, maar een client die getallen als double leest, zoals JavaScript, rondt af na ongeveer 15 cijfers."
+        }
+      }
     }
   }
 }
