@@ -83,6 +83,8 @@ def call_webhook(
         return _REAL_CLIENT(*a, transport=endpoint.transport(), **k)
 
     monkeypatch.setattr(action_exec.httpx, "AsyncClient", _client)
+    # The stand-in has no record database to write the call's audit row to.
+    monkeypatch.setattr("provisa.audit.pipeline.enqueue_audit", lambda *_a, **_k: None)
     state = SimpleNamespace(
         tracked_functions={},
         # As the loader registers it: the stored row, a plain dict.

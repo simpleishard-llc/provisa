@@ -178,7 +178,10 @@ def _grpc_mutation(method: str):
 
 @pytest.fixture
 def state(monkeypatch) -> SimpleNamespace:
+    # The stand-in has no record database: a call's audit row is not this module's subject.
+    monkeypatch.setattr("provisa.audit.pipeline.enqueue_audit", lambda *_a, **_k: None)
     st = SimpleNamespace(
+        model_stamp=1,
         # A deployment of one organization: its sources reach what they name (sandbox_egress).
         multitenancy=False,
         source_types={

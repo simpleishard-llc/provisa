@@ -34,6 +34,7 @@ from provisa.pgwire.minted import CallTokenRefused, MintedCall, MintedTokenStore
 from provisa.pgwire.minted_server import start_minted_pgwire_server
 from provisa.pgwire.server import ProvisaSession, stop_pgwire_server
 from provisa.pgwire.client_statement import ClientStatement
+from tests.unit.asked_as import _a_person_asks  # noqa: F401
 
 pytestmark = pytest.mark.unit
 
