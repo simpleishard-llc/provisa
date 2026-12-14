@@ -594,7 +594,9 @@
       "relationship_column_not_registered": "關係「{{relationship}}」透過未在表「{{table}}」中註冊的欄進行連接：{{columns}}。請先在該表中註冊該欄。",
       "role_request_approved": "已為 {{user}} 批准角色 {{role}}",
       "column_request_approved": "已在 {{domain}} 中授予 {{roles}} 讀取權限",
-      "relationship_same_entity_unpaired": "關係 '{{relationship}}' 不能標記為同一實體：欄按順序配對，而 {{source}} 的 {{source_columns}} 與 {{target}} 的 {{target_columns}} 欄數不同"
+      "relationship_same_entity_unpaired": "關係 '{{relationship}}' 不能標記為同一實體：欄按順序配對，而 {{source}} 的 {{source_columns}} 與 {{target}} 的 {{target_columns}} 欄數不同",
+      "key_column_unsized": "表「{{table}}」的鍵使用了沒有精度和小數位數的數值欄：{{columns}}。請為該欄指定大小。",
+      "numeric_size_invalid": "欄 {{table}}.{{column}} 宣告為「{{declared}}」，數值欄不能使用該大小：精度為 1 至 76，小數位數為 0 至精度值。"
     },
     "secrets": {
       "env_reference_object_locked": "此物件屬於營運方：它讀取伺服器自身的環境，無法在此更改。請改為新增您自己的物件。",

@@ -206,7 +206,7 @@ def _serialize_for_redirect(  # REQ-047, REQ-048, REQ-049, REQ-050, REQ-139
         return body.encode("utf-8"), content_type, ext
 
     # JSON / NDJSON — works with plain column_names, no ColumnRef needed.
-    # REQ-1961: use json_response.dumps so Decimal values are their exact digit strings.
+    # REQ-1961: use json_response.dumps so a Decimal is its exact digits.
     from provisa.api.json_response import dumps as _json_dumps
 
     col_names = result.column_names
@@ -254,7 +254,7 @@ def _serialize_arrow_table(
         return buf.getvalue(), "text/csv", ".csv"
 
     # JSON/NDJSON — convert through Python dicts.
-    # REQ-1961: use json_response.dumps so Decimal values are their exact digit strings.
+    # REQ-1961: use json_response.dumps so a Decimal is its exact digits.
     from provisa.api.json_response import dumps as _json_dumps
 
     rows_as_dicts = table.to_pylist()

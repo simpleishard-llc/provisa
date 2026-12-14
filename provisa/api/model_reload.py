@@ -50,6 +50,7 @@ from provisa.core.runtime_gone import RuntimeNotBuilt, left_to_the_next_runtime
 if TYPE_CHECKING:
     from provisa.api.org_runtime import OrgRuntime
     from provisa.core.models import ProvisaConfig
+    from provisa.federation.replica_address import ReplicaRoutes
 
 log = logging.getLogger(__name__)
 
@@ -116,7 +117,14 @@ async def reconcile_sources(rows: dict[str, dict]) -> None:
     hidden column, a row filter or a mask in force on this worker, and that must not wait on a
     source's credentials or reachability. The failure is logged with its traceback, the recorded
     rows are left as they were, and the next build tries the same sources again.
+
+    What the model in force may no longer read of a source comes first, before any pool is taken
+    down: with no pool a read goes to the engine the org's environments share. Not read, it fails
+    the build, as any other read of the model does.
     """
+    from provisa.api.app import state
+
+    await _take_off_source(state._active_runtime())
     try:
         await _reconcile_sources(rows)
     except Exception:  # allow-ble: governance reload must not depend on source connection state
@@ -127,17 +135,17 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
     from provisa.api.admin.schema_common import _drop_source_on_engine
     from provisa.api.app import state
     from provisa.api.app_loaders import forget_source_enums
-    from provisa.core.env_classes import BINDING_COLUMN, SYNTHETIC, UNBOUND
+    from provisa.core.env_classes import BINDING_COLUMN, OWN, SYNTHETIC, UNBOUND
     from provisa.core.models import BUILT_IN_SOURCE_IDS
     from provisa.core.repositories.source import source_from_row
 
     rt = state._active_runtime()
     # REQ-1942: first, and whatever happens to the pools below -- what a read is refused by.
-    rt.unbound_sources = (
-        frozenset()
-        if rt.env == PROD
-        else frozenset(sid for sid, row in rows.items() if row[BINDING_COLUMN] == UNBOUND)
-    )
+    if rt.env != PROD:
+        rt.take_bindings(
+            frozenset(sid for sid, row in rows.items() if row[BINDING_COLUMN] == UNBOUND),
+            {sid: rt.env for sid, row in rows.items() if row[BINDING_COLUMN] == OWN},
+        )
     seen = {sid: _connection(row) for sid, row in rows.items() if sid not in BUILT_IN_SOURCE_IDS}
     known = rt.source_rows
     if known is None:
@@ -344,23 +352,57 @@ async def prune_region_state(rt: "OrgRuntime") -> None:
 
 
 async def publish_replica_routes(rt: "OrgRuntime") -> None:
-    """Read which tables ``rt``'s engine serves from a replica and publish it on ``rt`` (REQ-1912,
-    REQ-826). Called with ``rt``'s org and environment bound — by the schema build, and by the
-    watcher when the ``replica`` stamp moved.
+    """Read which tables ``rt``'s engine serves from a replica into the model the calling schema
+    build makes (REQ-1912, REQ-826), in force when that model is. Called with ``rt``'s org and
+    environment bound.
 
     The stamp is read BEFORE the registry, so a promotion that lands during the read is picked up
     by the next check. The routes are replaced, and the generation the routing cache is keyed on
     advances, only when what they say changed: a stamp can move for a table this engine does not
     serve, or for a state this process already holds."""
+    _put_routes(rt, *await _read_routes(rt))
+
+
+async def _read_routes(rt: "OrgRuntime") -> "tuple[int, ReplicaRoutes]":
     from provisa.api.app import state
     from provisa.federation.replica_routing import replica_routes
 
     assert rt.tenant_db is not None, "an org's replica state lives in its tenant plane"
     stamp = (await config_stamp.read(rt.tenant_db))[config_stamp.REPLICA]
-    routes = await replica_routes(state)
+    return stamp, await replica_routes(state)
+
+
+def _put_routes(rt: "OrgRuntime", stamp: int, routes: "ReplicaRoutes") -> None:
     if routes != rt.replica_routes:
         rt.replica_routes = dataclasses.replace(routes, generation=rt.replica_routes.generation + 1)
     rt.replica_stamp = stamp
+
+
+async def _republish_replica_routes(rt: "OrgRuntime") -> None:
+    """Publish ``rt``'s replica routes beside the model in force: what was promoted or demoted
+    since, and what the stored model takes off its source (``OrgRuntime.take_routes``)."""
+    assert rt.model_db is not None, "an org's tables are its model"
+    stamp, routes = await _read_routes(rt)
+    # After the rows: they hold no change past this stamp that a build at it has not read.
+    read_at = (await config_stamp.read(rt.model_db))[config_stamp.BUILD]
+    rt.take_routes(stamp, routes, read_at)
+
+
+async def _take_off_source(rt: "OrgRuntime") -> None:
+    """Put in force, in the model requests are governed by now, what the stored model takes off
+    its source: a table given a synthetic copy is read from it, one with none is refused
+    (REQ-1939, REQ-1942). Synthetic rows under the masks of the model before show nothing real.
+    The way back, from a copy to the source, waits for the model being built and its masks."""
+    from provisa.api.app import state
+    from provisa.federation.replica_routing import taken_off_source
+
+    served = rt.served_model
+    if not served.tables:
+        return  # this runtime's first build: nothing is read yet
+    assert rt.model_db is not None, "a runtime with tables was built from its model"
+    async with rt.model_db.acquire() as conn:
+        lost = await taken_off_source(state, conn, served.tables, served.replica_routes)
+    rt.take_off_source(lost)
 
 
 async def publish_routes_over_declared_rows(rt: "OrgRuntime") -> None:
@@ -397,12 +439,12 @@ async def publish_routes_over_declared_rows(rt: "OrgRuntime") -> None:
     await publish_replica_routes(rt)
 
 
-async def reload_replicas(rt: "OrgRuntime") -> None:
+async def reload_replicas(rt: "OrgRuntime") -> object:
     """Republish ``rt``'s replica routes after the ``replica`` stamp moved: a busy table was
     promoted or demoted, or a promoted table's first replica completed (REQ-826). Neither is a
     change to the model: nothing is rebuilt, and every other cache stays as it is."""
     if not _held(rt):
-        return
+        return NOT_RELOADED
 
     async def _publish() -> None:
         from provisa.api.app import state
@@ -411,7 +453,7 @@ async def reload_replicas(rt: "OrgRuntime") -> None:
         from provisa.federation.replica_converge import converge_logged
         from provisa.federation.replica_state_view import view_for
 
-        await publish_replica_routes(rt)
+        await _republish_replica_routes(rt)
         # This process's copies of replica records were taken before the change.
         view_for(state).forget(rt.org_id)
         # The replicator's set follows the promoted tables: a promoted table is built and kept,
@@ -421,6 +463,7 @@ async def reload_replicas(rt: "OrgRuntime") -> None:
             spawn_background(converge_logged(state), name="replica-converge")
 
     await _bound(rt, _publish)
+    return None
 
 
 async def load_org_settings(rt: "OrgRuntime") -> None:

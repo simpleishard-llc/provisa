@@ -367,6 +367,11 @@ impl Keyer {
         key.extend_from_slice(&bits.to_le_bytes());
     }
 
+    /// A number's atom, by the digits it is written as.
+    pub fn number_atom(&self, key: &mut Vec<u8>, digits: &[u8]) {
+        Self::bytes(key, K_JNUM, digits);
+    }
+
     /// The atom of a converted value, appended to `key`.
     pub fn atom(&self, key: &mut Vec<u8>, p: &P) {
         match p {
@@ -377,7 +382,7 @@ impl Keyer {
             P::BigInt(s) => Self::bytes(key, K_INT, s.as_bytes()),
             P::Float(f) => self.float_atom(key, *f),
             P::Float4(f) => self.float_atom(key, *f as f64),
-            P::JNum(s) => Self::bytes(key, K_JNUM, s.as_bytes()),
+            P::JNum(s) => self.number_atom(key, s.as_bytes()),
             P::List(v) | P::Tuple(v) => {
                 key.push(if matches!(p, P::List(_)) { K_LIST } else { K_TUPLE });
                 key.extend_from_slice(&(v.len() as u64).to_le_bytes());

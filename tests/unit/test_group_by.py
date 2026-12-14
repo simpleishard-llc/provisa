@@ -662,7 +662,7 @@ class TestGroupByNodes:
         # REQ-196: one statement, each group's rows aggregated in it -- never a second statement
         # joined back to the groups on their key.
         _, ctx = schema_and_ctx
-        compiled = self._compiled(ctx)
+        compiled = self._compiled(ctx.with_exact_decimals())
         assert compiled.has_nodes
         assert compiled.sql == (
             'SELECT "region", COUNT(*), COALESCE(JSON_AGG(JSON_OBJECT(\'id\': "id", '

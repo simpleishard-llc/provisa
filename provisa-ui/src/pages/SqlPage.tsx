@@ -1078,6 +1078,7 @@ export function SqlPage() {
                 sampleSize={sampleSize}
                 setSampleSize={setSampleSize}
                 roles={roleOptions}
+                allRoles={allRolesValue.includes(",") ? allRolesValue : null}
                 setRole={setRole}
                 asOf={asOf}
                 setAsOf={(v) => {

@@ -208,6 +208,39 @@ def test_the_aggregate_and_rest_write_them_too():
     assert _SPACED.encode() in je.rest(batches(), [_column("plain")], None, "duckdb")[0]
 
 
+def _decimals(text: str, by: str, exact: bool) -> list[dict]:
+    """``text``, a list whose ``a`` is a decimal, as the answer of either setting holds it."""
+    paths = frozenset() if exact else frozenset({"a"})
+    column = _column("plain", json_decimals=paths, exact_decimals=exact)
+    batches = je._encoders().RowBatches([[(text,)]], None)
+    body = je.graphql_field(batches, [column], None, by).body
+    return json.loads(body, parse_float=lambda digits: ("number", digits))[0]["trips"]
+
+
+@pytest.mark.parametrize("by", ["duckdb", "trino", "clickhouse"])
+def test_digits_an_engine_hands_over_as_a_string_are_the_number_the_setting_asks_for(by):
+    """REQ-2171: exact decimals off, such an engine's JSON is not yet the answer's."""
+    text = '[{"a":"1.50"},{"a":null}]'
+    assert _decimals(text, by, exact=False) == [{"a": ("number", "1.50")}, {"a": None}]
+    assert _decimals(text, by, exact=True) == [{"a": "1.50"}, {"a": None}]
+
+
+def test_postgresql_s_own_number_is_written_as_its_bytes():
+    column = _column("plain", json_decimals=frozenset({"a"}), exact_decimals=False)
+    batches = je._encoders().RowBatches([[(_SPACED,)]], None)
+    body = je.graphql_field(batches, [column], None, "postgres").body.decode()
+    assert body == '[{"trips":' + _SPACED + "}]"
+
+
+@pytest.mark.parametrize("exact, built", [(False, None), (True, "checked")])
+def test_json_holding_an_array_of_decimals_is_parsed_where_they_are_numbers(exact, built):
+    """REQ-2171: an array read as its JSON form holds its decimals as strings on every engine."""
+    root, _ = statement(model(["tolls"], exact), "{ vals { children { tolls } } }")
+    (column,) = [c for c in root.columns if c.json]
+    assert column.built == built
+    assert column.json_decimals == (frozenset() if exact else {"tolls"})
+
+
 @pytest.mark.parametrize("built, by", [(None, "postgres"), ("plain", None), ("plain", "snowflake")])
 def test_a_value_no_kept_form_wrote_is_parsed(built, by):
     """A stored json column's, a cached result's and an engine's with no form of its own."""

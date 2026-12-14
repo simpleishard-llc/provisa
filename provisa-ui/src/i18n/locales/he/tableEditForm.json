@@ -189,6 +189,7 @@
     "numericPrecision": "דיוק",
     "numericScale": "ספרות אחרי הנקודה",
     "numericSizeNone": "ללא גודל: נקרא כמספר מקורב",
+    "numericSizeKey": "עמודת מפתח חייבת בגודל: יש לציין דיוק וקנה מידה",
     "numericSizeExact": "מדויק: נקרא עם ספרות אלה",
     "numericSizeInvalid": "הדיוק הוא 1 עד {{max}}; מספר הספרות אחרי הנקודה הוא 0 עד הדיוק",
     "sqlAliasHeader": "כינוי SQL",

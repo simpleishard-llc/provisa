@@ -604,6 +604,8 @@ def surfaces(built, monkeypatch):
     rows = _DuckRows()
     monkeypatch.setattr(_pipeline, "_optimize_and_route", _route)
     monkeypatch.setattr(_pipeline, "_execute_plan", rows.execute)
+    # A read's result is typed by the model's column types, held by an org's runtime: none is built.
+    monkeypatch.setattr(type(built), "schema_build_cache", {"column_types": {}})
     monkeypatch.setattr("provisa.audit.pipeline.write_audit", AsyncMock(return_value=None))
     return built
 

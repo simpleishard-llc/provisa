@@ -70,6 +70,7 @@ from provisa.api.admin.capabilities import require_capability, require_right_in_
 from provisa.security.rights import ALL_DOMAINS
 from provisa.api.admin._retired_objects import restore as restore_retired
 from provisa.api.admin._retired_objects import retired_name_result
+from provisa.core.repositories.key_size import KeyColumnUnsized
 from provisa.core.repositories.retirement import RetiredNameTaken
 from provisa.api.admin.types import (
     SetupQueryOutcome,
@@ -1658,6 +1659,8 @@ async def save_relationship(
             from provisa.api.admin.schema_mutation_ops import column_not_registered_result
 
             return column_not_registered_result(absent)
+        except KeyColumnUnsized as unsized:  # REQ-826
+            return _ops.key_column_unsized_result(unsized)
         except rel_repo.ReservedRelationshipPrefix as reserved:
             return MutationResult(
                 success=False,
@@ -6043,6 +6046,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                                 },
                             )
                         )
+                    except KeyColumnUnsized as _key:  # REQ-826: a key column declares its size
+                        raise TableSaveRefused(_ops.key_column_unsized_result(_key))
                     except table_repo.ColumnDropRefused as _drop:
                         # REQ-1918, REQ-1969: a column something still refers to is not dropped,
                         # or is dropped only on confirmation.

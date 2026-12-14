@@ -68,7 +68,8 @@ CREATE TABLE public.parcels (
 INSERT INTO public.parcels VALUES
     (1, '00000000-0000-0000-0000-000000000007', '\\x00ff', '{"a": [1, "x"]}', '1 day 02:00:00', '08:30', 123456789012345678.000000000001, 1234567890123456789012345),
     (2, 'ffffffff-ffff-ffff-ffff-ffffffffffff', '\\x61', '{"b": 2}', '3 days', '17:45:30.5', 123456789012345678.000000000002, 9223372036854775808),
-    (3, NULL, NULL, NULL, NULL, NULL, NULL, NULL)
+    (3, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+    (4, NULL, NULL, '{"b": null}', NULL, NULL, NULL, NULL)
 """
 _PARCELS_COLUMNS = {
     "id": "integer",
@@ -99,6 +100,7 @@ def _launched(
     database: str,
     env: dict[str, str] | None = None,
     setup: str = _TRIPS_TABLE,
+    columns: tuple[dict[str, Any], ...] = (),
     tables: tuple[dict[str, Any], ...] = (),
     **more: Any,
 ) -> Iterator[WorkerBoot]:
@@ -131,7 +133,8 @@ def _launched(
                 **({"masks": distance_masks} if name == "distance" else {}),
             }
             for name, data_type in _TRIPS_COLUMNS.items()
-        ],
+        ]
+        + [{**column, "visible_to": ["org_admin", "analyst", "masked"]} for column in columns],
     }
     boot = WorkerBoot(
         1,
@@ -194,6 +197,12 @@ def server(postgres):
         "cardinality": "one-to-many",
         "graphql_alias": "alike",
     }
+    parcels_alike = {
+        **alike,
+        "id": "parcels-alike",
+        "source_table_id": "parcels",
+        "target_table_id": "parcels",
+    }
     parcels = {
         "source_id": "fares-pg",
         "domain_id": "sales",
@@ -209,7 +218,7 @@ def server(postgres):
         "provisa_kept_reads",
         setup=_TRIPS_TABLE + ";" + _PARCELS_TABLE,
         tables=(parcels,),
-        relationships=[alike],
+        relationships=[alike, parcels_alike],
     ) as boot:
         yield boot
 
@@ -477,6 +486,14 @@ _TWICE = {
     "order_by: {id: asc}) { id } b: trips(where: {zone: {_neq: $v}}, order_by: {id: asc}) { id } }",
     "beside a nested list": "{ trips(where: {COLUMN: {_eq: $v}}, order_by: {id: asc}) "
     "{ id alike(where: {zone: {_neq: $v}}) { id distance } } }",
+    "in a nested list": "{ trips(order_by: {id: asc}) { id alike(where: "
+    "{_or: [{zone: {_eq: $v}}, {COLUMN: {_eq: $v}}]}, order_by: {id: asc}) { id distance } } }",
+    "in a list nested in a nested list": "{ trips(order_by: {id: asc}) { id alike(order_by: "
+    "{id: asc}) { id alike(where: {COLUMN: {_eq: $v}}, order_by: {id: asc}) { id } } } }",
+    "in a nested list's relationship": "{ trips(order_by: {id: asc}) { id alike(where: "
+    "{alike: {COLUMN: {_eq: $v}}}, order_by: {id: asc}) { id } } }",
+    "in a list nested in an aggregate's rows": "{ trips_aggregate { nodes "
+    "{ id alike(where: {COLUMN: {_eq: $v}}, order_by: {id: asc}) { id } } } }",
 }
 
 
@@ -513,6 +530,26 @@ def test_a_value_the_compiler_read_is_not_another_requests(server, form, role, c
             assert rows(query, {"v": value}, **how) == right, (value, how)
     assert _state(server)["served"] > served, "the adapter answered none of them"
     assert any(right != answers[0] for right in answers), "no value changed the answer"
+
+
+@pytest.mark.parametrize("written", ["in the query", "in a variable"])
+@pytest.mark.parametrize("column", ["_name_", "_domain_"])
+def test_a_nested_list_is_filtered_by_its_tables_virtual_columns(server, column, written):
+    """REQ-2174: a nested list's where compares the name and the domain of the list's own table,
+    which no source has a column for, as a root field's where does."""
+    [held] = json.loads(_ask(server, "{ trips(limit: 1) { %s } }" % column).body)["data"]["trips"]
+    for compared, value, kept in (
+        ("_eq", held[column], True),
+        ("_eq", "x", False),
+        ("_neq", held[column], False),
+        ("_neq", "x", True),
+    ):
+        given = "$v" if written == "in a variable" else json.dumps(value)
+        head = "query($v: String!) " if written == "in a variable" else ""
+        query = head + "{ trips(order_by: {id: asc}) { id alike(where: {%s: {%s: %s}}) { id } } }"
+        variables = {"v": value} if written == "in a variable" else None
+        rows = _is_kept_as_pythons(server, query % (column, compared, given), variables)["trips"]
+        assert rows == [{"id": n, "alike": [{"id": n}] if kept else []} for n in (1, 2, 3)]
 
 
 def test_a_kept_read_is_the_roles_own(server):
@@ -634,6 +671,8 @@ _FARES: list[tuple[str, Any, list[int]]] = [
     ("_lte", "17.69999999999999999999", [3]),
     ("_in", ["17.70", "2", "-0.5"], [1, 3]),
     ("_nin", ["17.70", "2"], [3]),
+    ("_in", [], []),  # #412: no value is any column's
+    ("_nin", [], [1, 2, 3]),
 ]
 
 
@@ -673,6 +712,9 @@ def test_a_read_compared_with_a_decimal_is_kept(server, compared, value, ids, wr
         ("seal", "String", "_eq", "a", [2]),
         ("tags", "JSON", "_eq", {"a": [1, "x"]}, [1]),
         ("tags", "JSON", "_contains", {"b": 2}, [2]),
+        ("tags", "JSON", "_contains", {"b": None}, [4]),  # #413: the JSON null
+        ("tags", "JSON", "_eq", {"b": None}, [4]),
+        ("tags", "JSON", "_neq", {"b": None}, [1, 2]),
         ("held", "Interval", "_gt", "P2D", [2]),
         ("due", "Time", "_lt", "12:00:00", [1]),
         ("weight", "String", "_gt", "123456789012345678.000000000001", [2]),
@@ -683,16 +725,23 @@ def test_a_read_compared_with_a_decimal_is_kept(server, compared, value, ids, wr
 def test_a_read_compared_with_a_value_graphql_has_no_type_for_is_kept(
     server, column, declared, compared, value, ids, written
 ):
-    """Such a value reaches the statement as text, as JSON written in it, or as a decimal."""
-    ask = "{{ parcels(where: {{{}: {{{}: {}}}}}, order_by: {{id: asc}}) {{ id }} }}"
+    """Such a value reaches the statement as text, as JSON written in it, or as a decimal, on a
+    root field and on a list nested in one."""
+    where = "where: {{{}: {{{}: {}}}}}, order_by: {{id: asc}}"
+    ask = (
+        f"{{{{ parcels({where}) {{{{ id }}}} "
+        f"all: parcels(order_by: {{{{id: asc}}}}) {{{{ id alike({where}) {{{{ id }}}} }}}} }}}}"
+    )
+    compares = (column, compared)
     if written == "in a variable":
         declared = f"[{declared}!]" if isinstance(value, list) else declared
-        query = f"query($v: {declared}!) " + ask.format(column, compared, "$v")
+        query = f"query($v: {declared}!) " + ask.format(*compares, "$v", *compares, "$v")
         rows = _is_kept_as_pythons(server, query, {"v": value})
     else:
         literal = re.sub(r'"(\w+)": ', r"\1: ", json.dumps(value))
-        rows = _is_kept_as_pythons(server, ask.format(column, compared, literal), None)
+        rows = _is_kept_as_pythons(server, ask.format(*compares, literal, *compares, literal), None)
     assert rows["parcels"] == [{"id": n} for n in ids]
+    assert [r["id"] for r in rows["all"] if r["alike"]] == ids
 
 
 def test_the_sources_failure_is_answered_as_python_answers_it(server):

@@ -13,8 +13,9 @@ its declared type as the source returned it, then written as that type is on eve
 
 The order matters for a number: a Decimal, and a float's NaN or infinity, is written as text, and
 text is not of a declared number type. A numeric with no declared size is floating point (REQ-1961):
-a finite one a JSON number, a special its text (REQ-2171). A sized one is the string of its exact
-digits, and money is a number.
+a finite one a JSON number, a special its text (REQ-2171). A sized one is its exact digits, a number
+or their string as the setting says (REQ-2171, JSON FORM SETTINGS), and money is a number. A column
+declared text is text under either value.
 """
 
 # Requirements: REQ-1159, REQ-1961, REQ-2171
@@ -30,7 +31,13 @@ from provisa.core.ir_types import subtype_of, to_ir
 from provisa.core.json_refusal import JsonValueRefused
 from provisa.core.numeric_type import decimal_text, numeric_size
 from provisa.executor.result import QueryResult, ResultStream
-from provisa.executor.serialize import FLOAT_SPECIALS, float_value, number_value, result_records
+from provisa.executor.serialize import (
+    FLOAT_SPECIALS,
+    decimal_value,
+    float_value,
+    number_value,
+    result_records,
+)
 
 #: What a command's implementation answers: rows as a service gave them, or a statement's result,
 #: whose values are still the source's own.
@@ -48,11 +55,13 @@ def _is_floating(declared: str) -> bool:
 
 
 def _decimal_as(value: Decimal, field: str, declared: str) -> object:
-    """A source's Decimal as JSON writes a column of the number type ``declared``."""
-    if subtype_of(declared) == "money":
-        return number_value(value, field)
-    if not _is_floating(declared):
+    """A source's Decimal as JSON writes a column of the type ``declared``, a number type or text."""
+    if to_ir(declared) == "text":
         return decimal_text(value)
+    if subtype_of(declared) == "money":
+        return number_value(value)
+    if not _is_floating(declared):
+        return decimal_value(value, None)  # what writes the answer reads the setting
     number = float(value)
     if value.is_finite() and math.isinf(number):
         raise JsonValueRefused(field, f"holds {value:E}, past the range of its type, {declared}")
@@ -90,7 +99,7 @@ def written_rows(result: ResultStream, types: Mapping[str, str]) -> tuple[list[d
             if declared is None:
                 continue
             check[name] = _checked(value, record[name], declared)
-            if isinstance(value, Decimal) and to_ir(declared) in (*_FLOATS, "numeric"):
+            if isinstance(value, Decimal) and to_ir(declared) in (*_FLOATS, "numeric", "text"):
                 record[name] = _decimal_as(value, name, declared)
         checked.append(check)
     return checked, written

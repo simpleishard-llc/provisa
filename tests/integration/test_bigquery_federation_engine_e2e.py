@@ -16,6 +16,7 @@ zero-copy. Skipped without GCP creds (GOOGLE_CLOUD_PROJECT + GOOGLE_APPLICATION_
 from __future__ import annotations
 
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -153,12 +154,94 @@ async def test_bigquery_engine_land_govern_read_and_rls(runtime):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("terminal", ["arrow", "arrow stream", "rows", "async rows"])
+async def test_bigquery_engine_binds_a_statements_values(runtime, terminal):
+    """REQ-913: a statement with two values over a registered table, run as the engine runs it
+    (``bound_physical``, then the backend's own terminal). Each value is bound where its ``$N``
+    stood; a ``$2``, a ``%`` or an ``@p1`` inside a string is that string's, never a value."""
+    from provisa.federation.engine import build_bigquery_engine
+
+    await runtime.land_table(
+        schema=_DS,
+        table="orders",
+        columns=[("id", "bigint"), ("region", "text"), ("amount", "double")],
+        rows=[
+            {"id": 1, "region": "west", "amount": 100.0},
+            {"id": 2, "region": "east", "amount": 200.0},
+            {"id": 3, "region": "east", "amount": 50.0},
+        ],
+    )
+    si = _si()
+    gql = '{ orders(where: { region: { eq: "east" }, amount: { gt: 150 } }) { id region amount } }'
+    ctx = build_context(si)
+    compiled = compile_query(parse_query(generate_schema(si), gql, {}, ctx=ctx), ctx)[0]
+    assert sorted(compiled.params, key=str) == [150, "east"]
+    rls = RLSContext(
+        rules={1: "region <> '$2' AND region NOT LIKE '%w%' AND region <> '@p1'"},
+        domain_rules={},
+    )
+    gov_ctx = build_governance_context("admin", rls, {}, ctx, si.tables, role=_ADMIN)
+    physical_pg = rewrite_semantic_to_catalog_physical(apply_governance(compiled.sql, gov_ctx), ctx)
+
+    backend = build_bigquery_engine().backend
+    backend._runtime = runtime  # the fixture's project, which holds the registered table
+    tree = backend.lower_physical(backend.statement(physical_pg), generated=True)
+    state = SimpleNamespace(config=None)
+    statement = backend.bound_physical(tree, compiled.params)
+    assert "'$2'" in statement.text and "'%w%'" in statement.text
+    if terminal == "arrow":
+        rows = backend.execute_arrow(state, statement).to_pylist()
+    elif terminal == "arrow stream":
+        _schema, batches = backend.execute_stream(state, statement)
+        rows = [row for batch in batches for row in batch.to_pylist()]
+    elif terminal == "rows":
+        result = backend.execute_sync(state, statement)
+        rows = [dict(zip(result.column_names, row)) for row in result.iter_rows()]
+    else:
+        result = await backend.execute(state, statement)
+        rows = [dict(zip(result.column_names, row)) for row in result.rows]
+    assert [(int(r["id"]), r["region"], float(r["amount"])) for r in rows] == [(2, "east", 200.0)]
+
+
+@pytest.mark.asyncio
+async def test_bigquery_types_a_null_and_an_empty_list_by_the_statement(runtime):
+    """REQ-913: a null or an empty list says no type of its own, and is sent with the type its
+    column gives it in the statement, beside values that do say theirs. One the statement gives
+    no type is refused, its parameter named."""
+    from google.api_core.exceptions import BadRequest
+
+    await runtime.land_table(
+        schema=_DS,
+        table="typed",
+        columns=[("id", "bigint"), ("region", "text"), ("placed", "date")],
+        rows=[
+            {"id": 1, "region": "west", "placed": "2026-01-01"},
+            {"id": 2, "region": None, "placed": "2026-01-02"},
+            {"id": 3, "region": "east", "placed": None},
+        ],
+    )
+
+    def ids(where: str, params: dict) -> list[int]:
+        sql = f"SELECT id FROM `{_PROJ}`.`{_DS}`.`typed` WHERE {where} ORDER BY id"
+        return runtime.run_arrow(sql, params).column("id").to_pylist()
+
+    assert ids("region IS NOT DISTINCT FROM @p1", {"p1": None}) == [2]
+    assert ids("placed IS NOT DISTINCT FROM @p1 AND id > @p2", {"p1": None, "p2": 1}) == [3]
+    assert ids("region = @p1", {"p1": None}) == []
+    assert ids("region IN UNNEST(@p1)", {"p1": []}) == []
+    assert ids("id NOT IN UNNEST(@p1) AND id < @p2", {"p1": [], "p2": 3}) == [1, 2]
+    with pytest.raises(BadRequest, match="parameter p1"):
+        runtime.run_arrow("SELECT x FROM UNNEST(@p1) AS x", {"p1": []})
+    with pytest.raises(BadRequest, match="parameter p1"):
+        ids("region IN UNNEST(@p1)", {"p1": None})
+
+
+@pytest.mark.asyncio
 async def test_bigquery_gcs_external_link_is_zero_copy(runtime):
     import io
 
     import pyarrow as pa
     import pyarrow.parquet as pq
-    from types import SimpleNamespace
 
     from google.cloud import storage
     from provisa.core.models import SourceType

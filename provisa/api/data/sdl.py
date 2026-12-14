@@ -82,6 +82,7 @@ def require_reached_domains(role_id: str, role: dict, domain_ids: list[str]) -> 
 
 def _build_domain_schema(role: dict, domain_ids: list[str], cache: dict):
     from provisa.api.app import state
+    from provisa.core.settings_catalog_responses import exact_decimals
     from provisa.compiler.schema_gen import SchemaInput, generate_schema
 
     tables = cache["tables"]
@@ -124,6 +125,7 @@ def _build_domain_schema(role: dict, domain_ids: list[str], cache: dict):
             if tbl.get("gql_type_name")
         },
         metrics=cache["metrics"],  # REQ-1319
+        exact_decimals=exact_decimals(),  # REQ-2171
     )
     return generate_schema(si)
 

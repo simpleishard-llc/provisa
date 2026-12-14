@@ -17,7 +17,8 @@ DuckDB, a statement reading one is given the table through ``postgres_query``: P
 casts the column to ``numeric(38, s)``, which DuckDB holds exactly as ``DECIMAL(38, s)``. Only
 the columns the statement names are read, as the attached scan reads them. PostgreSQL filters are
 already applied in DuckDB on this route (``duckdb_extensions``: filter pushdown is off), so
-nothing is read that the scan would not have read.
+nothing is read that the scan would not have read. A domain over a sized numeric, which DuckDB
+reads as text, is cast to the numeric the same way.
 """
 
 from __future__ import annotations
@@ -66,7 +67,8 @@ def wide_tables_of_build(state: Any) -> Addressed:
 
 def wide_numeric_tables(state: Any) -> Addressed:
     """``(catalog, schema, table) -> WideTable`` for every registered table of a PostgreSQL-read
-    source holding a column registration sized from an unsized numeric."""
+    source holding a column registration sized from an unsized numeric, or typed by the sized
+    numeric under its domain (which records a native type: ``introspect._domain_bases``)."""
     found: Addressed = {}
     for table in state.schema_build_cache.get("tables", []):
         if state.source_types.get(table["source_id"]) not in _POSTGRES_KINDS:
@@ -74,7 +76,8 @@ def wide_numeric_tables(state: Any) -> Addressed:
         wide = {
             c["column_name"]: c["data_type"]
             for c in table["columns"]
-            if (numeric_size(c["data_type"] or "") or (None,))[0] == _WIDE_PRECISION
+            if (size := numeric_size(c["data_type"])) is not None
+            and (size[0] == _WIDE_PRECISION or c.get("native_type") is not None)
         }
         if wide:
             key = (state.catalog_for(table["source_id"]), table["schema_name"], table["table_name"])

@@ -594,7 +594,9 @@
       "relationship_column_not_registered": "La relación '{{relationship}}' se une por una columna no registrada en la tabla '{{table}}': {{columns}}. Registre primero la columna en la tabla.",
       "role_request_approved": "Rol {{role}} aprobado para {{user}}",
       "column_request_approved": "Lectura concedida a {{roles}} en {{domain}}",
-      "relationship_same_entity_unpaired": "La relación '{{relationship}}' no se puede marcar como la misma entidad: sus columnas se emparejan en orden, y {{source_columns}} de {{source}} y {{target_columns}} de {{target}} no son el mismo número de columnas"
+      "relationship_same_entity_unpaired": "La relación '{{relationship}}' no se puede marcar como la misma entidad: sus columnas se emparejan en orden, y {{source_columns}} de {{source}} y {{target_columns}} de {{target}} no son el mismo número de columnas",
+      "key_column_unsized": "La tabla '{{table}}' tiene una clave sobre una columna numérica sin precisión ni escala: {{columns}}. Asigne un tamaño a la columna.",
+      "numeric_size_invalid": "La columna {{table}}.{{column}} está declarada como '{{declared}}', un tamaño que una columna numérica no puede tener: la precisión va de 1 a 76 y la escala, de 0 a la precisión."
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",

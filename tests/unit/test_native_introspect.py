@@ -320,7 +320,7 @@ async def test_native_tables_mysql_uses_the_drivers_placeholder():
 
 @pytest.mark.asyncio
 async def test_native_columns_mysql():
-    pool = _pool([("id", "int"), ("name", "varchar")], "mysql")
+    pool = _pool([("id", "int", 10, 0), ("name", "varchar", None, None)], "mysql")
     result = await native_columns("src", "mysql", "verify_db", "widgets", pool)
     assert result == [("id", "int"), ("name", "varchar")]
     statement = _sent(pool)
@@ -330,7 +330,7 @@ async def test_native_columns_mysql():
 
 @pytest.mark.asyncio
 async def test_native_columns_mariadb():
-    pool = _pool([("id", "int")], "mariadb")
+    pool = _pool([("id", "int", 10, 0)], "mariadb")
     result = await native_columns("src", "mariadb", "verify_db", "widgets", pool)
     assert result == [("id", "int")]
 
@@ -370,7 +370,7 @@ async def test_native_tables_tidb_uses_the_drivers_placeholder():
 
 @pytest.mark.asyncio
 async def test_native_columns_tidb():
-    pool = _pool([("id", "int"), ("name", "varchar")], "tidb")
+    pool = _pool([("id", "int", 10, 0), ("name", "varchar", None, None)], "tidb")
     result = await native_columns("src", "tidb", "verify_db", "widgets", pool)
     assert result == [("id", "int"), ("name", "varchar")]
     statement = _sent(pool)
@@ -410,7 +410,7 @@ async def test_native_tables_saphana_uses_the_drivers_placeholder():
 
 @pytest.mark.asyncio
 async def test_native_columns_saphana():
-    pool = _pool([("ID", "INTEGER"), ("NAME", "NVARCHAR")], "saphana")
+    pool = _pool([("ID", "INTEGER", 10, 0), ("NAME", "NVARCHAR", 40, None)], "saphana")
     result = await native_columns("src", "saphana", "SYSTEM", "WIDGETS", pool)
     assert result == [("ID", "INTEGER"), ("NAME", "NVARCHAR")]
     statement = _sent(pool)
@@ -816,14 +816,15 @@ async def test_native_columns_pg_wire_family_reports_ir_types(source_type):
     """information_schema's ANSI spellings resolve through the IR table (provisa.core.ir_types) —
     every downstream type map (GraphQL, proto) keys on canonical names, not "character varying"."""
     # A catalog row: name, data_type, udt_name, then format_type and typtype where the kind is a
-    # PostgreSQL fork whose pg_catalog is read (REQ-1965).
+    # PostgreSQL fork whose pg_catalog is read (REQ-1965); the others' rows end with the
+    # precision and scale information_schema reports (REQ-826).
     pool = _pool(
         [
-            ("id", "integer", "int4", "integer", "b"),
-            ("name", "character varying", "varchar", "character varying", "b"),
-            ("price", "double precision", "float8", "double precision", "b"),
-            ("seen_at", "timestamp without time zone", "timestamp", None, None),
-            ("opens", "time without time zone", "time", None, None),
+            ("id", "integer", "int4", "integer", "b", 32, 0),
+            ("name", "character varying", "varchar", "character varying", "b", None, None),
+            ("price", "double precision", "float8", "double precision", "b", 53, None),
+            ("seen_at", "timestamp without time zone", "timestamp", None, None, None, None),
+            ("opens", "time without time zone", "time", None, None, None, None),
         ],
         source_type,
     )

@@ -594,7 +594,9 @@
       "relationship_column_not_registered": "Die Beziehung '{{relationship}}' verknüpft über eine Spalte, die in der Tabelle '{{table}}' nicht registriert ist: {{columns}}. Registrieren Sie zuerst die Spalte in der Tabelle.",
       "role_request_approved": "Rolle {{role}} für {{user}} genehmigt",
       "column_request_approved": "Lesezugriff für {{roles}} in {{domain}} gewährt",
-      "relationship_same_entity_unpaired": "Die Beziehung '{{relationship}}' kann nicht als dieselbe Entität markiert werden: Die Spalten werden der Reihe nach gepaart, und {{source_columns}} von {{source}} und {{target_columns}} von {{target}} sind nicht gleich viele Spalten"
+      "relationship_same_entity_unpaired": "Die Beziehung '{{relationship}}' kann nicht als dieselbe Entität markiert werden: Die Spalten werden der Reihe nach gepaart, und {{source_columns}} von {{source}} und {{target_columns}} von {{target}} sind nicht gleich viele Spalten",
+      "key_column_unsized": "Die Tabelle '{{table}}' hat einen Schlüssel auf einer numerischen Spalte ohne Genauigkeit und Skalierung: {{columns}}. Geben Sie der Spalte eine Größe.",
+      "numeric_size_invalid": "Die Spalte {{table}}.{{column}} ist als '{{declared}}' deklariert. Diese Größe kann eine numerische Spalte nicht haben: Die Genauigkeit liegt zwischen 1 und 76, die Skalierung zwischen 0 und der Genauigkeit."
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",

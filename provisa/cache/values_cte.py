@@ -72,10 +72,13 @@ def inexact_columns(
     rows) whose values an engine of ``engine_dialect`` cannot hold exactly, so a hot table with any
     is not inlined there and is read direct instead: a numeric that declares no size
     (:func:`unsized_numeric_columns`) or one wider than the engine's decimal, money, interval, an
-    array (its lower bounds), and a float column whose ``rows`` hold NaN or an infinity."""
+    array (its lower bounds), and a float column whose ``rows`` hold NaN or an infinity. A
+    parameter is an argument of the read, not a value a copy holds: it is never one of them."""
+    from provisa.core.parameters import is_parameter
+
     if engine_dialect in _EXACT_ENGINE_DIALECTS:
         return []
-    return [c["column_name"] for c in columns if not _held_exactly(c, rows)]
+    return [c["column_name"] for c in columns if not is_parameter(c) and not _held_exactly(c, rows)]
 
 
 def value_judged_columns(columns: Iterable[Mapping[str, Any]], engine_dialect: str) -> list[str]:
@@ -83,13 +86,14 @@ def value_judged_columns(columns: Iterable[Mapping[str, Any]], engine_dialect: s
     ``engine_dialect`` holds them exactly (:func:`inexact_columns`): each float, inexact where it
     holds NaN or an infinity. A nested field (``path``) is read from JSON, which holds neither."""
     from provisa.core.ir_types import type_name
+    from provisa.core.parameters import is_parameter
 
     if engine_dialect in _EXACT_ENGINE_DIALECTS:
         return []
     return [
         c["column_name"]
         for c in columns
-        if not c["path"] and type_name(c["data_type"]) in _FLOAT_TYPES
+        if not is_parameter(c) and not c["path"] and type_name(c["data_type"]) in _FLOAT_TYPES
     ]
 
 
@@ -98,23 +102,38 @@ def unsized_numeric_columns(columns: Iterable[Mapping[str, Any]], engine_dialect
     ``engine_dialect`` holds a copy of one as a double (REQ-826, A NUMERIC WITH NO SIZE IS NOT
     EXACT). A direct read serves the bare column as a double too (REQ-1961), but its filters,
     joins, aggregates and expressions compute on the source's exact value, which the copy does
-    not hold. Money and an array of numerics are inexact for their own reasons, not for this."""
+    not hold. Money and an array of numerics are inexact for their own reasons, not for this, and
+    a parameter is no value of the table."""
+    from provisa.core.parameters import is_parameter
+
     if engine_dialect in _EXACT_ENGINE_DIALECTS:
         return []
-    return [c["column_name"] for c in columns if _unsized(c)]
+    return [c["column_name"] for c in columns if not is_parameter(c) and _unsized(c)]
+
+
+def measured_numeric_columns(
+    columns: Iterable[Mapping[str, Any]], engine_dialect: str
+) -> list[str]:
+    """Those of :func:`unsized_numeric_columns` registered with a size measured from their values
+    (``ir_types.size_measured``): a copy that must be made holds them with that size."""
+    columns = list(columns)
+    unsized = set(unsized_numeric_columns(columns, engine_dialect))
+    return [c["column_name"] for c in columns if c["column_name"] in unsized and _measured(c)]
+
+
+def _measured(column: Mapping[str, Any]) -> bool:
+    from provisa.core.ir_types import size_measured
+
+    return size_measured(column["data_type"], column.get("native_type"))
 
 
 def _unsized(column: Mapping[str, Any]) -> bool:
-    """Whether the registered ``column`` is one numeric value that declares no size."""
-    from provisa.core.ir_arrays import array_of
-    from provisa.core.ir_types import unsized_numeric
+    """Whether the registered ``column`` is one numeric value that declares no size: it has none,
+    or one registration measured (REQ-826, A MEASURED SIZE IS NOT A DECLARED ONE)."""
+    from provisa.core.ir_types import unsized_numeric_column
 
-    data_type = column["data_type"]
-    return (
-        column.get("subtype") != "money"
-        and not column.get("array_depth")
-        and array_of(data_type) is None
-        and unsized_numeric(data_type)
+    return _measured(column) or unsized_numeric_column(
+        column["data_type"], column.get("subtype"), column.get("array_depth") or 0
     )
 
 

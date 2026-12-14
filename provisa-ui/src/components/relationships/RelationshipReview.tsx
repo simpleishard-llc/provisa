@@ -65,6 +65,7 @@ function Review({
       start={start}
       onDone={onDone}
       suggestions={{
+        tables,
         tableDomainById: Object.fromEntries(tables.map((t) => [t.id, domainToSqlName(t.domainId)])),
         tableNameById: Object.fromEntries(tables.map((t) => [t.id, t.tableName])),
         tableColumnsById: Object.fromEntries(
