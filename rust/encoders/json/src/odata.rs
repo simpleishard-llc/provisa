@@ -599,7 +599,7 @@ pub fn write_edm(out: &mut Vec<u8>, p: &P, edm: Edm, depth: usize) -> Res<()> {
 /// 64 bits, a lone surrogate or nesting past orjson's limit raise.
 fn orjson_default_str(out: &mut Vec<u8>, p: &P, depth: usize) -> Res<()> {
     match p {
-        P::None | P::Bool(_) | P::Float(_) | P::Float4(_) | P::Time(_) | P::Uuid(_) | P::InfDate(_) | P::InfDt(..) => pywrite::write(out, p, depth)?,
+        P::None | P::Bool(_) | P::Float(_) | P::Float4(_) | P::Uuid(_) | P::InfDate(_) | P::InfDt(..) => pywrite::write(out, p, depth)?,
         P::Int(i) => {
             if *i < i64::MIN as i128 || *i > u64::MAX as i128 {
                 return err("JSONEncodeError: Integer exceeds 64-bit range");
@@ -607,11 +607,12 @@ fn orjson_default_str(out: &mut Vec<u8>, p: &P, depth: usize) -> Res<()> {
             pywrite::write(out, p, depth)?
         }
         P::BigInt(_) => return err("JSONEncodeError: Integer exceeds 64-bit range"),
-        P::Date(_) | P::Dt(_) => {
+        P::Date(_) | P::Dt(_) | P::Time(_) => {
             out.push(b'"');
             match p {
                 P::Date(d) => text::date_iso(out, *d),
                 P::Dt(dt) => text::dt_iso(out, dt, b'T', false),
+                P::Time(us) => text::time_iso(out, *us, false),
                 _ => unreachable!(),
             }
             out.push(b'"');

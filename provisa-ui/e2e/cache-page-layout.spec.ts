@@ -55,9 +55,9 @@ const ANSWERS: Record<string, unknown> = {
     mvList: [
       {
         ...MV,
-        id: "view-monthly_revenue_by_region",
+        id: "view-views.monthly_revenue_by_region",
         sourceTables: ["orders", "order_line_items"],
-        targetTable: "mv_monthly_revenue_by_region",
+        targetTable: "mv_views__monthly_revenue_by_region",
         refreshInterval: 300,
         status: "fresh",
         lastRefreshAt: 1765500000,
@@ -66,9 +66,9 @@ const ANSWERS: Record<string, unknown> = {
       },
       {
         ...MV,
-        id: "view-support_load",
+        id: "view-views.support_load",
         sourceTables: ["customer_support_ticket_interactions"],
-        targetTable: "mv_support_load",
+        targetTable: "mv_views__support_load",
         refreshInterval: 3600,
         status: "stale",
         lastRefreshAt: null,
@@ -129,7 +129,7 @@ for (const { locale, skipped } of [
       }, testInfo) => {
         await openCachePage(page, width);
         await page.getByTestId("cache-tab-materialized").click({ timeout: 90_000 });
-        await expect(page.getByTestId("mv-refresh-btn-view-support_load")).toBeVisible();
+        await expect(page.getByTestId("mv-refresh-btn-view-views.support_load")).toBeVisible();
         await testInfo.attach(`cache-materialized-${locale}-${width}.png`, {
           body: await page.screenshot(),
           contentType: "image/png",

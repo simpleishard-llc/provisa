@@ -478,8 +478,9 @@ def _mvs_read(state: Any, scope: CatalogScope) -> list[Any]:
     reads = _names_read(state, scope)
 
     def _readable(mv: Any) -> bool:
-        over = [mv.id[len("view-") :]] if mv.id.startswith("view-") else mv.source_tables
-        return all(reads(name) for name in over)
+        if mv.table_id is not None:  # a registered view's build: read as that view is
+            return scope.whole or scope.lists_table(mv.table_id)
+        return all(reads(name) for name in mv.source_tables)
 
     return [mv for mv in state.mv_registry.all() if _readable(mv)]
 

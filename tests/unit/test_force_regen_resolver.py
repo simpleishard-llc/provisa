@@ -136,7 +136,7 @@ async def test_a_landed_source_table_regens_at_source_scope(wire, posted, monkey
 async def test_a_derived_view_regens_at_node_scope(wire, posted, monkeypatch):
     """A view's rows come from its own SQL, so recomputing it must not re-land every input it reads."""
     view = SimpleNamespace(target_schema="org_acme_mv_cache", target_table="revenue")
-    wire(row=("marts", "revenue", "wh"), views={"view-revenue": view})
+    wire(row=("marts", "revenue", "wh"), views={"view-marts.revenue": view})
     res = await Mutation().force_regen(_info(monkeypatch), table_id=9, reason="changed the SQL")
     assert res.success is True
     assert posted[0]["scope"] == "node"

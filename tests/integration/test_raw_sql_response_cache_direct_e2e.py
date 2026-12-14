@@ -54,6 +54,9 @@ def server():
         await_flight=True,
         config="tests/fixtures/sample_config.yaml",
         control_plane="postgres",
+        # Past the start's own GraphQL read (REQ-2403), whose answer is a part in this org's
+        # cache (REQ-2399) until it is sent.
+        health="/ready",
     )
     try:
         srv.start()

@@ -35,7 +35,7 @@ import psycopg
 
 URL = os.environ["PROVISA_URL"]
 ADMIN = {"X-Provisa-Role": "org_admin"}
-MV_ID = "view-view_eod_totals"
+MV_ID = "view-views.view_eod_totals"
 #: The bank's close, as config.yaml's calendar "bank" declares it.
 CLOSE = time(18, 0)
 ZONE = ZoneInfo("Europe/London")

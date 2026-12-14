@@ -444,19 +444,20 @@ async def read_home_views(state: Any, backend: Any, table_ids: Iterable[int]) ->
     A VIEW MAY NAME A REGION): such a view is read only from its copy there — refused naming the
     region while that copy is not built (that region's record) or its store cannot be reached,
     else that region's views store is attached for it. Returns the regions read."""
+    from provisa.compiler.view_expand import view_key
     from provisa.core.models import DERIVED_SOURCE_ID
     from provisa.federation.registry_view import registered_tables
     from provisa.federation.replica_converge import builds_here
+    from provisa.mv.view_read import build_of
 
-    registry = getattr(state, "mv_registry", None)
     ids = frozenset(table_ids)
-    if registry is None or not ids:
+    if getattr(state, "mv_registry", None) is None or not ids:
         return set()
     homes: set[str] = set()
     for t in await registered_tables(state):
         if t.id not in ids or t.source_id != DERIVED_SOURCE_ID:
             continue
-        mv = registry.get(f"view-{t.table_name}")
+        mv = build_of(view_key(t.schema_name, t.table_name), state)
         if mv is None or builds_here(mv.region):
             continue
         assert mv.region is not None  # builds_here is True for a view naming no region

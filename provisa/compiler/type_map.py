@@ -53,7 +53,8 @@ def _iso_temporal(kind: str, value: object) -> str:  # object-ok: an engine's da
     or anything else is a wrong type for this column and raises (a GraphQL field error).
     PostgreSQL's infinite date or timestamp is its own text, ``infinity`` or ``-infinity``
     (ir_types.infinite_date), never the edge date the IR holds it at. A BC date or one past year
-    9999 (ir_types.CalendarText) is ISO 8601 with an expanded year (``-0043-03-15``)."""
+    9999 (ir_types.CalendarText) is as PostgreSQL's JSON writes it (``0044-03-15 BC``,
+    ``10000-01-01``; REQ-1908, amended 2026-12-12)."""
     from datetime import date
 
     if sign := infinity_of(value):

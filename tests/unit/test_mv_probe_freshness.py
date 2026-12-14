@@ -71,7 +71,7 @@ def test_probe_mode_is_always_due_ignoring_ttl():
     reg = MVRegistry()
     mv = _mv("p", freshness_mode="probe", refresh_interval=99999)
     reg.register(mv)
-    reg.mark_refreshed("p", 5)  # just refreshed — TTL not elapsed
+    reg.mark_refreshed("p", 5, built=reg.get("p").definition)  # just refreshed — TTL not elapsed
     assert any(m.id == "p" for m in reg.get_due_for_refresh())
 
 
@@ -79,7 +79,7 @@ def test_ttl_probe_still_respects_ttl_floor():
     reg = MVRegistry()
     mv = _mv("t", freshness_mode="ttl_probe", refresh_interval=99999)
     reg.register(mv)
-    reg.mark_refreshed("t", 5)
+    reg.mark_refreshed("t", 5, built=reg.get("t").definition)
     assert not any(m.id == "t" for m in reg.get_due_for_refresh())  # within TTL → not due
 
 
@@ -87,9 +87,9 @@ def test_mark_unchanged_resets_ttl_keeps_rows():
     reg = MVRegistry()
     mv = _mv("m", freshness_mode="probe")
     reg.register(mv)
-    reg.mark_refreshed("m", 42)
+    reg.mark_refreshed("m", 42, built=reg.get("m").definition)
     mv.last_input_token = "iceberg_snapshot:7"
-    reg.mark_unchanged("m")
+    reg.mark_unchanged("m", built=reg.get("m").definition)
     assert mv.status == MVStatus.FRESH
     assert mv.row_count == 42  # rows preserved
     assert mv.last_input_token == "iceberg_snapshot:7"  # token preserved
@@ -128,7 +128,7 @@ async def test_refresh_skips_when_token_unchanged():
     reg = MVRegistry()
     mv = _mv("agg", freshness_mode="probe", source_tables=["orders"])
     reg.register(mv)
-    reg.mark_refreshed("agg", 10)
+    reg.mark_refreshed("agg", 10, built=reg.get("agg").definition)
     mv.last_input_token = "iceberg_snapshot:555"  # matches the fake snapshot below
 
     conn = _FakeEngine(snapshot=555)
@@ -145,7 +145,7 @@ async def test_refresh_rebuilds_and_stores_token_when_changed():
     reg = MVRegistry()
     mv = _mv("agg2", freshness_mode="probe", source_tables=["orders"])
     reg.register(mv)
-    reg.mark_refreshed("agg2", 10)
+    reg.mark_refreshed("agg2", 10, built=reg.get("agg2").definition)
     mv.last_input_token = "iceberg_snapshot:1"  # stale — source is now 999
 
     conn = _FakeEngine(snapshot=999)

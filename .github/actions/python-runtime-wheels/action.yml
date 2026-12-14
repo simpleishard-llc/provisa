@@ -10,7 +10,9 @@ description: >-
   This action builds the wheels of this commit's pins with packaging/python-runtime/build_wheels.py
   (the release's own builder: each archive from python-build-standalone checked against its pinned
   sum, each wheel against its pinned sum, so the bytes are the ones the release uploads), from the
-  cache keyed by the pins and the builder, and on a miss builds and saves them. It names the
+  cache keyed by the pins and the builder, and on a miss builds them. main holds the entry every
+  branch restores (.github/workflows/pgwire-bundle-cache.yml runs this every hour); another ref
+  saves what it built only when its pins or its builder are not main's. It names the
   directory in PIP_FIND_LINKS for the job's later steps, where pip finds the pinned wheel; the
   hash check still decides what is accepted.
 inputs:
@@ -40,6 +42,15 @@ runs:
         path: ~/.cache/provisa-python-runtime-wheels
         key: python-runtime-wheels-${{ hashFiles('provisa/runtime_deps/python_runtime_wheels.py', 'packaging/python-runtime/build_wheels.py') }}
 
+    - name: Whether this ref saves its own copy
+      id: own
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        "$GITHUB_ACTION_PATH/../maven-jars/own.sh" provisa/runtime_deps/python_runtime_wheels.py packaging/python-runtime/build_wheels.py
+
     - name: Build provisa-python-runtime wheels
       if: steps.restore.outputs.cache-hit != 'true'
       shell: bash
@@ -48,7 +59,7 @@ runs:
       run: ${{ inputs.python }} packaging/python-runtime/build_wheels.py build "$OUT"
 
     - name: Cache provisa-python-runtime wheels
-      if: steps.restore.outputs.cache-hit != 'true'
+      if: steps.own.outputs.save == 'true'
       uses: actions/cache/save@v4
       with:
         path: ~/.cache/provisa-python-runtime-wheels

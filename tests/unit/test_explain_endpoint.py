@@ -30,6 +30,7 @@ from provisa.executor.result import QueryResult
 from provisa.pgwire import _pipeline
 from provisa.pgwire._pipeline import ExplainStages
 from provisa.transpiler.router import Route
+from tests.helpers import stand_in_plan
 
 _PG_PLAN = json.dumps(
     [{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders", "Total Cost": 10.0}}]
@@ -64,8 +65,8 @@ _ORDERS_READ = {"address": "pg/public/orders", "domain": "sales", "table": "orde
 _RETURNS_READ = {"address": "pg/public/returns", "domain": "sales", "table": "returns"}
 
 
-def _plan() -> SimpleNamespace:
-    return SimpleNamespace(
+def _plan() -> _pipeline._Plan:
+    return stand_in_plan(
         route=Route.DIRECT,
         route_reason="one source",
         dialect="postgres",

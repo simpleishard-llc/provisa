@@ -45,6 +45,16 @@ _ROW = "_r"
 _NAME_BYTES = 63
 
 
+#: Greenplum answers a read stated per row of its parent without some of the parents' rows
+#: (verified live, tests/integration/test_nested_values_on_pg_wire_databases.py): there each read
+#: stays the grouped one.
+GROUPED_ONLY = frozenset({"greenplum"})
+#: The engines of PostgreSQL's dialect whose nested reads are written with json_build_object, its
+#: JSON verified live: none parses PostgreSQL 16's JSON_OBJECT('k': v). Not openGauss, which parses
+#: the calls and writes several types otherwise than the top level reads them.
+BUILDS_WITH_CALLS = frozenset({"cockroachdb", "greenplum", "yugabytedb"})
+
+
 @dataclass
 class _Read:
     """What a grouped read states: the select its rows are read by, its keys with the parent's
@@ -275,6 +285,8 @@ def _roots_first(select: exp.Select, reads: set[str]) -> None:
         return
     if any(select.args.get(part) for part in ("group", "having", "distinct", "windows", "qualify")):
         return
+    if any(a.find_ancestor(exp.Select) is select for a in select.find_all(exp.AggFunc)):
+        return  # The limit is of the one row the aggregates answer, not of the rows they read.
     if len(reads) != len(select.args.get("joins") or []):
         return
     root = _source(select)
@@ -298,6 +310,24 @@ def _roots_first(select: exp.Select, reads: set[str]) -> None:
             if part in ("where", "offset"):
                 select.set(part, None)
     select.set("from_", exp.From(this=subquery(base, alias)))
+
+
+def _without_keys(select: exp.Select, reads: set[str]) -> None:
+    """``select`` carrying no join key of ``reads``, which read per row have none. The source a
+    role's row limit numbers the rows of carries every column of what it joins
+    (``compiler.list_cap``: a list beside another aggregate), and nothing reads a key from it."""
+    select.set(
+        "expressions",
+        [
+            p
+            for p in select.expressions
+            if not (
+                isinstance(p.unalias(), exp.Column)
+                and p.unalias().table in reads
+                and p.unalias().name.startswith(READ_KEY)
+            )
+        ],
+    )
 
 
 def per_parent_row(tree: exp.Expr, *, rows_as_objects: bool) -> exp.Expr:
@@ -325,6 +355,7 @@ def per_parent_row(tree: exp.Expr, *, rows_as_objects: bool) -> exp.Expr:
         if not reads:
             continue
         select.set("joins", restated)
+        _without_keys(select, reads)
         if select is tree:
             _roots_first(select, reads)
     return tree
