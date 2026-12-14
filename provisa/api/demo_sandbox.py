@@ -53,7 +53,7 @@ from provisa.api.errors import ApiError
 from provisa.api.sandbox_process import supervised
 from provisa.api.sandbox_tier import new_sandbox_org_id
 from provisa.core import model_change, request_deadline, settings_registry, step_clock
-from provisa.core.schema_admin import demo_sandboxes, orgs, user_profiles
+from provisa.core.schema_admin import demo_sandboxes, ended_sandboxes, orgs, user_profiles
 
 log = logging.getLogger(__name__)
 
@@ -976,6 +976,39 @@ async def vm_last_active(since: datetime) -> datetime:
             await conn.execute_core(select(func.max(sandbox_tier_use.c.last_used_at)))
         ).scalar_one()
     return max(t for t in (mine, latest) if t is not None)
+
+
+async def record_ended(conn: Any, org_id: str) -> None:
+    """Before ``org_id`` is deleted: when it is a visitor's sandbox, keep which demo it was of, which
+    is what its address is answered from afterwards (:func:`visitors_demo`). Any other org: nothing."""
+    row = (
+        await conn.execute_core(
+            select(demo_sandboxes.c.demo).where(
+                demo_sandboxes.c.org_id == org_id, demo_sandboxes.c.kind == VISITOR
+            )
+        )
+    ).fetchone()
+    if row is not None:
+        await conn.upsert(
+            ended_sandboxes, {"org_id": org_id, "demo": row[0]}, index_elements=["org_id"]
+        )
+
+
+async def visitors_demo(org_id: str) -> tuple[str | None, bool]:
+    """The demo the visitor's sandbox ``org_id`` is or was of, and whether it has ended. A named
+    sandbox, a demo's template and any other org, existing or not, are all ``(None, False)``: the
+    answer is public, and tells none of them from another (REQ-2006)."""
+    from provisa.api.admin.orgs_router import _admin_pool
+
+    async with _admin_pool().acquire() as conn:
+        for table, ended in ((demo_sandboxes, False), (ended_sandboxes, True)):
+            of_it = select(table.c.demo).where(table.c.org_id == org_id)
+            if table is demo_sandboxes:
+                of_it = of_it.where(demo_sandboxes.c.kind == VISITOR)
+            row = (await conn.execute_core(of_it)).fetchone()
+            if row is not None:
+                return row[0], ended
+    return None, False
 
 
 async def reap(org_id: str) -> None:

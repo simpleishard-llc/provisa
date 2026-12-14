@@ -88,7 +88,11 @@ class _Pipeline:
         sql, exec_params = entry_parts(statement)
         self.statements.append((sql, list(exec_params or [])))
         return SimpleNamespace(
-            sql=sql, params=list(exec_params or []), dialect="postgres", cache_hit=None
+            sql=sql,
+            params=list(exec_params or []),
+            dialect="postgres",
+            product=None,
+            cache_hit=None,
         )
 
     async def execute(self, plan, state):

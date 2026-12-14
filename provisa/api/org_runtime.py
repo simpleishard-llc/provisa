@@ -514,6 +514,12 @@ class OrgRuntime:
                     self._unpublished.remove(build)
                     self._take_rights_read(build)
 
+    def every_model(self) -> list[GovernedModel]:
+        """The model in force and each one a build makes aside: what changes the surfaces of the
+        model in force for a reason of its own changes the next one's too."""
+        with self._saving:
+            return [self.served_model, *(build.model for build in self._unpublished)]
+
     def _build_here(self, name: str) -> "_Bound":
         bound = self._bound_here()
         if bound is None or not bound.builds:
@@ -909,6 +915,10 @@ class OrgRegistry:
         """Every runtime this process holds that is built, each an org environment (REQ-1926: a
         worker's keeper of temporary tables walks them). One being rebuilt is left out."""
         return [rt for org_id, rt in list(self._runtimes.items()) if org_id not in self._building]
+
+    def every_runtime(self) -> list["OrgRuntime"]:
+        """Every runtime held here, one being rebuilt included."""
+        return list(self._runtimes.values())
 
     async def _build(
         self, org_id: str, builder: Callable[[str], Awaitable[OrgRuntime]]

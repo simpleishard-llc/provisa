@@ -537,7 +537,7 @@ def _make_app(state) -> FastAPI:
 
 def _patch_pipeline(monkeypatch, rows, redirect=None):
     async def fake_govern(*args, **kwargs):
-        return SimpleNamespace(dialect="postgres", cache_hit=None)
+        return SimpleNamespace(dialect="postgres", product=None, cache_hit=None)
 
     async def fake_execute(plan, state):
         # A column for each of a row's values, as an engine answers: the encoder reads the result

@@ -55,6 +55,31 @@ The settings surface covers large-result redirect, default sampling and row limi
 
 The **Connector servers** card names, for each connector with a bundled server (File Crawler, SharePoint, Salesforce, ServiceNow, Cloud Inventory, Splunk, AskAmerica), a folder holding a server bundle built for this host (`connectors.<connector>.bundle_dir`, environment variable `PROVISA_PGWIRE_BUNDLE_<CONNECTOR>`). Empty, the connector's server is fetched from the pinned `simpleishard-llc/calcite` release. Set, the folder is used as it is: its launcher must be at `bin/pgwire-<connector>`, and a folder without it stops that connector's server from starting with an error naming the setting; the release is never fetched in its place. The setting is read each time a connector's server starts.
 
+**Decimals in JSON.** `responses.exact_decimals`, on the **Responses** card of Admin → Settings, says how a decimal is written in a JSON answer. It is off as shipped.
+
+| `responses.exact_decimals` | `numeric(10,2)` holding 12.5 | What a client does |
+| --- | --- | --- |
+| off | `12.50` | Reads it as a number. A client that reads numbers as doubles, as JavaScript does, rounds it past about 15 digits. |
+| on | `"12.50"` | Reads the exact digits, and converts the string where it needs a number. |
+
+The digits are the same either way: the ones PostgreSQL writes, with the zeros of the column's scale and no exponent. `NaN` and the infinities are strings under both. The form applies to GraphQL, `/data/sql`, Cypher over HTTP, REST, JSON:API and the event streams, at the top level and inside nested objects and lists. The GraphQL schema and the OpenAPI documents declare a decimal `Float` or `number` when the setting is off, and `String` or `string` when it is on, so clients generated from them need generating again after a change.
+
+These keep their own form:
+
+- OData and RDF write the form their standards name.
+- gRPC, Bolt, Arrow Flight and pgwire don't answer in JSON and are unchanged.
+- JSON your own SQL builds (`to_json`, `json_build_object`, `json_agg`) is PostgreSQL's.
+- An MCP tool result spells a decimal as its nearest double while the setting is off.
+- A node or relationship that a Cypher query returns whole (`RETURN n`) writes its properties as numbers under both. `RETURN n.amount` follows the setting.
+
+A change applies to the next request, and no answer cached under one value is given under the other. Admin → Settings asks you to confirm it. Where nobody signs in (`auth.provider: none`), set it in the config file or with `PROVISA_EXACT_DECIMALS`:
+
+```yaml
+server:
+  responses:
+    exact_decimals: true
+```
+
 The security posture, `security.mode` (`standard` | `high`), is applied on restart:
 
 ```http

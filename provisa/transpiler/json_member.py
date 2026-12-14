@@ -20,7 +20,7 @@ The form is PostgreSQL's own JSON of the value, its session in UTC: a timestamp 
 offset's minutes, a BC one with its era (``0044-03-15 BC``), binary as ``\\x00ff``, NaN and the
 infinities as text. Beside it, as a column of the answer itself is written: a sized decimal is the
 string of its exact digits, money a number, an interval its ISO 8601 duration, and a timetz's
-offset has its minutes.
+offset has its minutes. A sized decimal the answer writes as a number is marked ``DIGITS``.
 
 ``FORMS`` names a kind only where the engine's own JSON of it is not already that form (on
 ClickHouse a timetz, which it holds as text). A form casts what it reads where a masked column may
@@ -54,6 +54,13 @@ KINDS = frozenset(
         "bytea",
     }
 )
+
+
+#: REQ-2171 (JSON FORM SETTINGS): a decimal answered as the JSON number of its exact digits. Only
+#: PostgreSQL's own JSON writes them all (and a NaN or an infinity as its string), so it formats
+#: nothing; an engine that would round them or drop a trailing zero hands them over as its string
+#: form, and the encoder writes that string's digits (ColumnRef.json_decimals).
+DIGITS = "digits"
 
 
 class JsonText(str):
@@ -333,6 +340,25 @@ FORMS: dict[str, dict[str, str]] = {
     },
 }
 
+for _dialect in ("duckdb", "trino", "clickhouse"):
+    FORMS[_dialect][DIGITS] = FORMS[_dialect]["numeric"]
+
+
+def _duckdb_digits(depth: int) -> str:
+    dims = "[]" * depth
+    # REQ-913: template a form authored at import from this module's constants
+    return _duckdb_typed(f"typeof(__v) LIKE 'DECIMAL%{dims}'", f"CAST(__v AS VARCHAR{dims})")
+
+
+#: REQ-2171: an array of sized decimals (its kind its element's and a ``[]`` for each dimension),
+#: on the engines that read one as their own array (``ir_arrays.read_natively``): each element as a
+#: decimal of its own is written. Any other engine hands the array over as JSON written so already
+#: (``native_json``).
+for _depth in range(1, 7):  # six dimensions: the most PostgreSQL's own arrays have
+    FORMS["postgres"]["numeric" + "[]" * _depth] = "CAST(__v AS TEXT[])"
+    for _kind in ("numeric", DIGITS):
+        FORMS["duckdb"][_kind + "[]" * _depth] = _duckdb_digits(_depth)
+
 #: CockroachDB's text of an exponent where PostgreSQL writes its digits: below 1e-6 a sized decimal
 #: is 1.0E-9. One more than it has the digits after its point.
 _COCKROACH_DIGITS = (
@@ -349,6 +375,8 @@ _COCKROACH_STAMP = "regexp_replace(CAST(__v AS TEXT), ' ', 'T')"
 PRODUCT_FORMS: dict[str, dict[str, str]] = {
     "cockroachdb": {
         "numeric": _COCKROACH_DIGITS,
+        # REQ-2171: its JSON number has that exponent too, so it hands the digits over.
+        DIGITS: _COCKROACH_DIGITS,
         "date": "CAST(__v AS TEXT)",
         "timestamp": _COCKROACH_STAMP,
         # REQ-913: template a form authored at import from this module's constants
@@ -356,6 +384,13 @@ PRODUCT_FORMS: dict[str, dict[str, str]] = {
             f"regexp_replace({_COCKROACH_STAMP}, '([+-][0-9][0-9])( BC)?$', '\\1:00\\2')"
         ),
     },
+}
+
+#: The forms a statement's JSON is written with, by the dialect it is of or, where its product has
+#: forms of its own, by that product.
+WRITTEN_WITH: dict[str, dict[str, str]] = {
+    **FORMS,
+    **{product: FORMS["postgres"] | own for product, own in PRODUCT_FORMS.items()},
 }
 
 
@@ -370,6 +405,15 @@ def member_kind(data_type: str | None, subtype: str | None) -> str | None:
     if kind == "numeric" and "(" not in data_type:
         return None  # an unsized numeric is a number (REQ-1961)
     return kind if kind in KINDS else None
+
+
+def array_kind(array_type: str, *, exact: bool) -> str | None:
+    """The kind of a typed array column (``numeric(18,2)[]``) of sized decimals, written as
+    strings where ``exact``; None for an array of anything else."""
+    element, _, dims = array_type.partition("[")
+    if not element.startswith("numeric("):
+        return None
+    return ("numeric" if exact else DIGITS) + f"[{dims}"
 
 
 def member_marker(value: exp.Expr, kind: str) -> exp.Anonymous:

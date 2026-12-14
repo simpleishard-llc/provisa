@@ -25,6 +25,7 @@ import asyncio
 import os
 import time
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import psycopg
@@ -190,11 +191,24 @@ def _on_source(source_type: str, *, port: int, database: str, user: str, passwor
 
     try:
         assert pool.dialect_for("src") == "postgres"
-        said = differences(held, run)
-        as_engine = differences(
-            held, lambda root, sql: run(root, sql, as_engine=True), ("to-one", "ordered list")
-        )
-        return refused, said + [f"as the engine: {d}" for d in as_engine]
+        product = direct_engine_kind("postgres", source_type)
+        plan = SimpleNamespace(dialect="postgres", product=product, cache_hit=None)
+        by = je.written_by(plan)
+        assert by is not None
+        said = []
+        # Exact decimals off, which is the default, and on (REQ-2171, JSON FORM SETTINGS).
+        for exact in (False, True):
+            as_source = differences(held, run, exact_decimals=exact, written_by=by)
+            as_engine = differences(
+                held,
+                lambda root, sql: run(root, sql, as_engine=True),
+                ("to-one", "ordered list"),
+                exact_decimals=exact,
+                written_by=by,
+            )
+            said += [f"exact decimals {exact}: {d}" for d in as_source]
+            said += [f"exact decimals {exact}, as the engine: {d}" for d in as_engine]
+        return refused, said
     finally:
         loop.run_until_complete(pool.close_all())
         loop.close()

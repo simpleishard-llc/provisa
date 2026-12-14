@@ -350,6 +350,7 @@ def test_simultaneous_first_graphql_requests_parse_and_compile_once():
             query="{ orders { id } }",
             variables=None,
             eligible=True,
+            exact_decimals=False,
         )
         assert asked.cached() is None
         document = asked.document(schema, "{ orders { id } }", None, parse)

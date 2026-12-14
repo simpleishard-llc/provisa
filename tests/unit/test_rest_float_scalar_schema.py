@@ -50,7 +50,9 @@ _FLOATS = ["cFloat8", "cFloat4", "cNative", "cRequired", "cNumeric"]
 
 @pytest.fixture(scope="module")
 def spec() -> dict[str, Any]:
+    # The decimals' schemas below are their strings': the setting is on (REQ-2171).
     si = SchemaInput(
+        exact_decimals=True,
         tables=[
             {
                 "id": 1,
@@ -154,7 +156,7 @@ def test_the_sum_of_a_sized_numeric_is_declared_the_string_of_its_digits(spec):
     total = declared["properties"]["sum"]["properties"]
     (key,) = [k for k in total if k.lower().replace("_", "") == "csized"]
     # No data type: a SUM's is not known when it is compiled (aggregates._result_type).
-    selected = [ColumnRef(None, key, key, "aggregate.sum")]
+    selected = [ColumnRef(None, key, key, "aggregate.sum", exact_decimals=True)]
     for value, written in ((Decimal("12.75"), "12.75"), (Decimal("NaN"), "NaN"), (None, None)):
         body = serialize_aggregate([(value,)], selected, "t")["data"]["t"]["aggregate"]
         assert body == {"sum": {key: written}}

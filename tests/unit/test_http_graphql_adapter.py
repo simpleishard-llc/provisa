@@ -100,6 +100,7 @@ def _launched(
     database: str,
     env: dict[str, str] | None = None,
     setup: str = _TRIPS_TABLE,
+    columns: tuple[dict[str, Any], ...] = (),
     tables: tuple[dict[str, Any], ...] = (),
     **more: Any,
 ) -> Iterator[WorkerBoot]:
@@ -132,7 +133,8 @@ def _launched(
                 **({"masks": distance_masks} if name == "distance" else {}),
             }
             for name, data_type in _TRIPS_COLUMNS.items()
-        ],
+        ]
+        + [{**column, "visible_to": ["org_admin", "analyst", "masked"]} for column in columns],
     }
     boot = WorkerBoot(
         1,
