@@ -16,8 +16,13 @@ credential stands (REQ-2087, amended 2026-12-14). Every value here is made up.""
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 import re
+import subprocess
+import sys
+import tomllib
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, quote_plus
@@ -103,6 +108,29 @@ def test_the_rule_is_asked_when_a_value_is_registered_and_never_as_text_is_writt
     asked.clear()
     assert redaction.redact(f"{RANDOM} {WORD} password={WORD}", "acme").count("REDACTED") == 2
     assert asked == []
+
+
+def test_a_value_is_classed_where_no_dictionary_package_is_installed():
+    """A data quality checker runs in an environment of its own, without the product's packages."""
+    code = (
+        "import sys; sys.modules['lemminflect'] = None\n"
+        "from provisa.security.redaction import client_redact, note_secret_value\n"
+        f"note_secret_value('pw', 'harvest-lamp'); note_secret_value('pw', {RANDOM!r})\n"
+        f"print(client_redact('harvest-lamp ' + {RANDOM!r}))"
+    )
+    ran = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert (ran.stdout, ran.returncode) == ("harvest-lamp [REDACTED]\n", 0), ran.stderr
+
+
+def test_the_word_list_is_what_its_script_writes_and_ships_with_the_package():
+    spec = spec_from_file_location("gen_words", ROOT / "scripts/gen_credential_words.py")
+    assert spec is not None and spec.loader is not None
+    script = module_from_spec(spec)
+    spec.loader.exec_module(script)
+    assert gzip.decompress(script.OUT.read_bytes()).decode().split("\n") == script.words()
+    shipped = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    data = shipped["tool"]["setuptools"]["package-data"]["provisa.security"]
+    assert "data/words.txt.gz" in data
 
 
 def test_the_rule_is_stated_in_one_place():

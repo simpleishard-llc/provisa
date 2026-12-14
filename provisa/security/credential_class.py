@@ -28,8 +28,9 @@ from __future__ import annotations
 import functools
 import gzip
 import re
-from importlib.util import find_spec
 from pathlib import Path
+
+_WORDS = Path(__file__).parent / "data" / "words.txt.gz"
 
 #: A value of fewer characters than this is short.
 SHORT = 8
@@ -65,19 +66,11 @@ zxcvbn zxcvbnm
 
 @functools.cache
 def _words() -> frozenset[str]:
-    """Every word of the English dictionary the product ships (lemminflect's tables, which
-    :mod:`provisa.core.inflection` reads too), with the two lists above. The files are read
-    without importing their package, which is slow."""
-    spec = find_spec("lemminflect")
-    assert spec is not None and spec.origin is not None  # a dependency of the product
-    tables = Path(spec.origin).parent / "resources"
-    listed: set[str] = set()
-    for table in ("lemma_lu.csv.gz", "infl_lu.csv.gz"):
-        with gzip.open(tables / table, "rt", encoding="utf-8") as rows:
-            listed.update(row.partition(",")[0].lower() for row in rows)
-    return frozenset(
-        {*(word for word in listed if len(word) > 2), *_FUNCTION_WORDS.split(), *_DEFAULTS.split()}
-    )
+    """The English words of ``data/words.txt.gz`` (scripts/gen_credential_words.py), with the two
+    lists above. The file is the product's own: a credential is registered in a data quality
+    checker's environment too, where no dictionary package is installed."""
+    listed = gzip.decompress(_WORDS.read_bytes()).decode("ascii").split("\n")
+    return frozenset({*listed, *_FUNCTION_WORDS.split(), *_DEFAULTS.split()})
 
 
 def _is_words(letters: str) -> bool:
