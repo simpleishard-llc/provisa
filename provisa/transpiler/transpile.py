@@ -26,6 +26,7 @@ from sqlglot.dialects.postgres import Postgres
 from provisa.compiler.cte_utils import cte_in_scope, names_a_cte_in_scope
 from provisa.core.pg_error import MARK, raising
 from provisa.transpiler import (
+    bigquery_lists,
     clickhouse_case_fold,
     dialects,
     distinct_rows,
@@ -2845,6 +2846,8 @@ def _lowered(
     if target_dialect == "postgres":
         tree = pg_syntax.overlaps_restored(tree)
     tree = ported.restored(tree)
+    if target_dialect == "bigquery":
+        tree = bigquery_lists.memberships(tree)  # REQ-913: after every step that writes one
     if target_dialect == "clickhouse":
         # REQ-2236: last, so a lower() or upper() any step wrote folds every letter as PostgreSQL's
         # does, in the form the ClickHouse product (engine_kind) runs.
