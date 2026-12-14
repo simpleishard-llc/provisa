@@ -31,6 +31,8 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
+import sqlglot.expressions as exp
+
 from provisa.core.change_signal import APPEND, REPLACE
 
 if TYPE_CHECKING:
@@ -155,24 +157,27 @@ def resolve_probe_type(
 # -- transports (probe_type → freshness_token) ---------------------------------
 # A transport is ``async () -> str | None`` — the current opaque token, or None when the source cannot
 # produce one this call (→ TTL degrade). SQL transports are built over an injected scalar query runner
-# so they are engine-agnostic and unit-testable without a live engine.
+# so they are engine-agnostic and unit-testable without a live engine. The query is a tree (REQ-913):
+# whoever runs it writes it in the dialect of the engine or of the source's own driver.
 
-QueryScalar = Callable[[str], Awaitable[Any]]
+QueryScalar = Callable[[exp.Expr], Awaitable[Any]]
 
 
 async def sql_watermark_token(
-    query_scalar: QueryScalar, ref: str, watermark_column: str
+    query_scalar: QueryScalar, ref: exp.Table, watermark_column: str
 ) -> str | None:
     """MAX(watermark) and COUNT(*) as the token (REQ-982 watermark probe). The maximum moves when a
     row is added or edited; only the count moves when one is deleted (REQ-926)."""
-    value = await query_scalar(f'SELECT MAX("{watermark_column}") FROM {ref}')
+    value = await query_scalar(
+        exp.select(exp.Max(this=exp.column(watermark_column, quoted=True))).from_(ref.copy())
+    )
     return None if value is None else f"{value}|{await sql_count_token(query_scalar, ref)}"
 
 
-async def sql_count_token(query_scalar: QueryScalar, ref: str) -> str | None:
+async def sql_count_token(query_scalar: QueryScalar, ref: exp.Table) -> str | None:
     """COUNT(*) as the token — a cheap coarse change signal (REQ-982 count probe). Misses same-count
     updates (delete+insert / in-place); pair with the REQ-981 output hash as the exact backstop."""
-    value = await query_scalar(f"SELECT COUNT(*) FROM {ref}")
+    value = await query_scalar(exp.select(exp.Count(this=exp.Star())).from_(ref.copy()))
     return None if value is None else str(value)
 
 
@@ -240,7 +245,7 @@ def build_probe(
     probe_type: str,
     *,
     query_scalar: QueryScalar | None = None,
-    ref: str | None = None,
+    ref: exp.Table | None = None,
     watermark_column: str | None = None,
     sentinel_path: str | None = None,
     source_path: str | None = None,
