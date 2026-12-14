@@ -50,6 +50,7 @@ from urllib.parse import quote, unquote, urlsplit
 import httpx
 
 from provisa.api.admin.secret_redaction import redact_url_password  # REQ-1575
+from provisa.security.redaction import note_live_credential
 
 API = "https://api.github.com"
 #: The release-asset address on github.com this module replaces.
@@ -122,6 +123,7 @@ def _headers(accept: str) -> dict[str, str]:
     headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28"}
     token = os.environ.get("GITHUB_TOKEN")
     if token:
+        note_live_credential("env:GITHUB_TOKEN", token, platform=True)
         headers["Authorization"] = f"Bearer {token}"
     return headers
 

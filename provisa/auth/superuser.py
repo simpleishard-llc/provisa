@@ -27,6 +27,7 @@ from provisa.auth.models import AuthIdentity
 from provisa.auth.token_check import session_claims
 from provisa.security.rights import ORG_ADMIN_ROLE, PLATFORM_ADMIN_ROLE
 from provisa.core.secrets import resolve_secrets
+from provisa.security.redaction import note_live_credential
 
 if TYPE_CHECKING:
     from provisa.core.database import Database
@@ -210,7 +211,9 @@ def ensure_breakglass(db: "Database") -> str | None:
 
     if deployment_settings.get(BREAKGLASS_STATE) is not None:
         return None
-    password = secrets.token_urlsafe(_GENERATED_BYTES)
+    password = note_live_credential(
+        "breakglass", secrets.token_urlsafe(_GENERATED_BYTES), platform=True
+    )
     record = {"hash": _hash(password), "rotate": True}
     if not deployment_settings.create(db, BREAKGLASS_STATE, record, updated_by="platform"):
         return None  # another process of this launch created it; its password is the one shown

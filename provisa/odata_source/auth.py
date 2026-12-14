@@ -30,6 +30,7 @@ import time
 
 from provisa.graphql_remote.discovered import AUTH_CREDENTIAL as _GRAPHQL_CREDENTIAL
 from provisa.core.url_redaction import shown_address  # REQ-1575
+from provisa.security.redaction import note_token_answer
 
 #: The OAuth client-credentials auth kind.
 OAUTH = "oauth2_client_credentials"
@@ -88,6 +89,7 @@ def _token(auth: dict) -> str:
             f"answered {resp.status_code}: {resp.text}"
         )
     body = resp.json()
+    note_token_answer(body, f"{auth['token_url']} {auth['client_id']}")
     token = body["access_token"]
     if "expires_in" in body:
         with _lock:

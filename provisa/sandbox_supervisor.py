@@ -137,6 +137,7 @@ from datetime import UTC, date, datetime, timedelta
 from provisa.core.org_ids import TEMPLATE_PREFIX, is_org_id, is_sandbox_tier_org, is_template_org
 from provisa.core.sandbox_pg_budget import BUDGET_ENV, CHILD_POOL_ENV, child_pool
 from provisa.sandbox_template_order import TemplateOrder
+from provisa.security.redaction import note_live_credential
 
 log = logging.getLogger(__name__)
 
@@ -293,7 +294,9 @@ class Supervisor:
         self._max = max_children
         self._ready_timeout = ready_timeout_s
         self._env = dict(os.environ if env is None else env)
-        self._env[OPEN_KEY_ENV] = secrets.token_urlsafe(32)
+        self._env[OPEN_KEY_ENV] = note_live_credential(
+            "sandbox_key", secrets.token_urlsafe(32), platform=True
+        )
         #: The tier's telemetry folder: each child's own is a folder of it, named by its org.
         self._telemetry_root = telemetry_root
         self._children: dict[str, Child] = {}

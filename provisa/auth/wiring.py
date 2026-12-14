@@ -77,9 +77,7 @@ def _construct_provider(auth_config: dict, admin_pool) -> AuthProvider:
         jwt_secret = auth_config.get("jwt_secret")
         if not jwt_secret:
             raise ValueError("auth.jwt_secret is required for provider 'simple'")
-        if jwt_secret.startswith("${env:"):
-            env_key = jwt_secret[6:-1]
-            jwt_secret = os.environ[env_key]
+        jwt_secret = resolve_secrets(jwt_secret, credential=True)
         if admin_pool is None:
             # The users' ids live on the platform plane; without it there is nowhere to keep them.
             raise ValueError("auth.provider 'simple' needs the platform control plane")

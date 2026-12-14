@@ -23,7 +23,11 @@ list:
   (its ``org_settings`` block ``redaction``), edited on the Redaction page;
 - the automatic rule: every secret the model can reach -- the names Provisa's own vault holds,
   every ``${secret:...}`` the org's stored model and settings reference (on any backend), and each
-  ``${user:...}`` value as it resolves -- matched by value, listed by name only.
+  ``${user:...}`` value as it resolves -- matched by value, listed by name only;
+- the credentials the server obtains or makes itself (an access token, a temporary key, a
+  generated password), each given to :func:`note_live_credential` where it is obtained, before
+  its first use. Values stay matched for as long as they are in use and no longer: a replaced
+  token leaves with the one after it, and what resolved longest ago leaves past a limit.
 
 Patterns are best effort, and the built-ins are a start: an org adds rules for its own sensitive
 formats (account numbers, internal ids).
@@ -42,12 +46,16 @@ environment (``${env:...}``): the redaction of a probe word would tell it the va
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
+import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
+from urllib.parse import quote, unquote
 
 from provisa.security.bounded_pattern import (
     BoundedPattern,
@@ -67,6 +75,15 @@ AUTO = "auto"
 #: would rewrite every word holding those two letters in every log line and span, making the
 #: records unreadable without protecting a value that short (REQ-2087).
 MIN_SECRET_LENGTH = 4
+#: How many values that resolved are matched for one org. Each use of a value notes it again, so
+#: what leaves past the limit is the value that has gone unused longest (REQ-2087).
+NOTED_LIMIT = 4096
+#: How many credentials the server obtained are matched at once, over every org: the one renewed
+#: longest ago leaves past it.
+LIVE_LIMIT = 4096
+#: How many values one live credential keeps matched: the one in use and the one it replaced, which
+#: a call begun before the replacement may still hold.
+LIVE_PER_HOLDER = 2
 #: The marker in text sent to a client: it names no rule and no variable (REQ-2087).
 CLIENT_MARKER = "[REDACTED]"
 #: A marker that names its rule, as the records carry it.
@@ -136,7 +153,23 @@ BUILTINS: tuple[Rule, ...] = (
     Rule("us_ssn", r"\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b", source="builtin"),
     # A token is 16 or more token characters, so prose ("a bearer credential") is not one.
     Rule("bearer_token", r"(?i)\bbearer\s+[A-Za-z0-9\-._~+/]{16,}=*", source="builtin"),
-    Rule("provisa_access_token", r"provisa_pat_[A-Za-z0-9_\-]{20,}", source="builtin"),
+    # Its own access tokens, and the token a code source's call signs in to pgwire with.
+    Rule("provisa_access_token", r"provisa_(?:pat|call)_[A-Za-z0-9_\-]{20,}", source="builtin"),
+    # A signed token (RFC 7519): a browser session's, an identity provider's, a cloud's.
+    Rule(
+        "json_web_token",
+        r"\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{16,}",
+        source="builtin",
+    ),
+    # A signed address's signature (S3, Google Cloud Storage, Azure storage): with it the address
+    # opens the object. The rest of the address stays readable.
+    Rule(
+        "signed_address",
+        r"(?i)(?<![A-Za-z0-9])(?:signature|x-amz-security-token|sig)"
+        r"=[A-Za-z0-9%+/_\-]{16,}=*",
+        source="builtin",
+    ),
+    Rule("gcp_access_token", r"\bya29\.[A-Za-z0-9_\-.]{20,}", source="builtin"),
     Rule("aws_access_key_id", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", source="builtin"),
     Rule(
         "aws_secret_access_key",
@@ -288,7 +321,8 @@ class Redactor:
 
 # --- the rule list, held by the process ---------------------------------------------------------
 
-_lock = threading.Lock()
+#: Re-entrant: a reference rule resolves under it, and what resolves is noted under it.
+_lock = threading.RLock()
 _deployment: list[Rule] = []
 _orgs: dict[str, list[Rule]] = {}
 #: Reference rules' resolved values (value -> rule name): per org, and "" for the deployment's.
@@ -299,7 +333,16 @@ _secrets: dict[str, dict[str, str]] = {}
 _auto_names: dict[str, list[str]] = {}
 #: ``${secret:...}`` / ``${user:...}`` values as they resolve (value -> ``auto:...``), by the org
 #: bound when they resolved; "" when none was.
-_noted: dict[str, dict[str, str]] = {}
+_noted: dict[str, OrderedDict[str, str]] = {}
+
+
+class _Live(NamedTuple):
+    value: str
+    lapses: float | None  # on the monotonic clock; None when its issuer states no life
+
+
+#: The credentials the server obtained or made, newest first: (org, kind, holder) -> values.
+_live: OrderedDict[tuple[str, str, str], tuple[_Live, ...]] = OrderedDict()
 #: Pattern rules that exceeded the matcher's step limit, per org ("" for no org's records).
 _exceeded: dict[str, set[str]] = {}
 _process = Redactor(list(BUILTINS), {})
@@ -322,9 +365,14 @@ def _exceeded_once(org_id: str | None, name: str, exc: StepLimitExceeded) -> Non
 def _rebuild() -> None:
     """Swap in new redactors built from what is held now. Called under ``_lock``."""
     global _process, _per_org
-    shared = {**_references.get("", {}), **_noted.get("", {})}
+    live: dict[str, dict[str, str]] = {}
+    for (org, kind, _holder), held in _live.items():
+        live.setdefault(org, {}).update(
+            {form: f"{AUTO}:{kind}" for one in held for form in _forms(one.value)}
+        )
+    shared = {**live.get("", {}), **_references.get("", {}), **_noted.get("", {})}
     every_secret: dict[str, str] = {}
-    for values in [*_secrets.values(), *_noted.values()]:
+    for values in [*live.values(), *_secrets.values(), *_noted.values()]:
         every_secret.update(values)
     _process = Redactor([*BUILTINS, *_deployment], {**shared, **every_secret})
     _per_org = {
@@ -332,6 +380,7 @@ def _rebuild() -> None:
             [*BUILTINS, *_deployment, *rules],
             {
                 **shared,
+                **live.get(org, {}),
                 **_references.get(org, {}),
                 **_secrets.get(org, {}),
                 **_noted.get(org, {}),
@@ -387,15 +436,165 @@ def note_secret_value(reference: str, value: str) -> None:
     _note(value, f"{AUTO}:{reference}")
 
 
+#: A login in an address, as far as the last ``@`` before its path: a password may hold one.
+_ADDRESS_LOGIN = re.compile(r"://([^:/@\s]*):([^/?#\s]+)@")
+#: Text that may hold a credential in a part of it: an address, a connection string, a key file.
+_MAY_HOLD = re.compile(r"://|;|^\s*\{|(?i:password=)")
+#: A credential given by name in a connection string or an address's query.
+_NAMED_PART = re.compile(
+    r"(?i)(?:password|passwd|pwd|secret|token|accountkey|accesskey|access_key|api_key|apikey)"
+    r"\s*=\s*([^;&\s'\"]+)"
+)
+
+
+def _key_file_parts(value: str) -> Iterable[str]:
+    """The credentials of a JSON key file (a service account's, a client's)."""
+    from provisa.core.secrets import holds_secret
+
+    try:
+        held = json.loads(value)
+    except ValueError:
+        return  # not a key file: nothing inside it to match
+    pending = [held]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, list):
+            pending += item
+        elif isinstance(item, dict):
+            for key, inner in item.items():
+                if isinstance(inner, str) and holds_secret(key):
+                    yield inner
+                elif isinstance(inner, (dict, list)):
+                    pending.append(inner)
+
+
+def credential_parts(value: str) -> list[str]:
+    """The credentials inside ``value``: an address's password, as written and decoded; one a
+    connection string or a query gives by name; a key file's. A driver names the part, not the
+    whole, when it fails. A password that is the login's own name is none: every line that names
+    the login says it."""
+    found: list[str] = []
+    for login, password in _ADDRESS_LOGIN.findall(value):
+        if unquote(password) != unquote(login):
+            found.append(password)
+    found += _NAMED_PART.findall(value)
+    if value.lstrip()[:1] == "{":
+        found += _key_file_parts(value)
+    return [*found, *(unquote(part) for part in found if "%" in part)]
+
+
+def _forms(value: str) -> list[str]:
+    """How a credential is written out: as it is, and as a form or a query carries it."""
+    encoded = quote(value, safe="")
+    return [value] if encoded == value else [value, encoded]
+
+
 def _note(value: str, name: str) -> None:
     from provisa.core.request_context import current_org
 
-    org = current_org.get() or ""
-    if not value or len(value) < MIN_SECRET_LENGTH or value in _noted.get(org, {}):
+    if value and len(value) >= MIN_SECRET_LENGTH:
+        _keep(current_org.get() or "", [value, *credential_parts(value)], name)
+
+
+def note_credential_parts(reference: str, value: str) -> None:
+    """The credentials inside ``value`` (:func:`credential_parts`), where the whole is no secret:
+    an address or a connection string whose host and database stay readable."""
+    from provisa.core.request_context import current_org
+
+    if _MAY_HOLD.search(value) is not None:
+        _keep(current_org.get() or "", credential_parts(value), f"{AUTO}:{reference}")
+
+
+def _keep(org: str, values: list[str], name: str) -> None:
+    usable = [v for v in values if len(v) >= MIN_SECRET_LENGTH]
+    if not usable:
         return
     with _lock:
-        _noted.setdefault(org, {})[value] = name
+        noted = _noted.setdefault(org, OrderedDict())
+        new = False
+        for value in usable:
+            if value in noted:
+                noted.move_to_end(value)
+            else:
+                noted[value] = name
+                new = True
+        while len(noted) > NOTED_LIMIT:
+            noted.popitem(last=False)
+        if new:
+            _rebuild()
+
+
+def note_live_credential(
+    kind: str,
+    value: str,
+    *,
+    holder: str = "",
+    expires_in: float | None = None,
+    platform: bool = False,
+) -> str:
+    """``value``, a credential this server obtained or made, matched from now on, and returned:
+    call it where the value is obtained, before anything else is done with it (REQ-2087).
+
+    ``kind`` names it in the records' marker (``oauth_access_token``). ``holder`` is what it is
+    for (a source and account, an issuer and client): the next value of the same kind and holder
+    replaces it, and it leaves with the one after that (:data:`LIVE_PER_HOLDER`), or once the
+    ``expires_in`` seconds its issuer gave it have passed. ``platform``: it is the server's own and
+    not the bound org's, so it is matched in every org's text."""
+    from provisa.core.request_context import current_org
+
+    if len(value) < MIN_SECRET_LENGTH:
+        return value
+    now = time.monotonic()
+    one = _Live(value, None if expires_in is None else now + expires_in)
+    slot = ("" if platform else current_org.get() or "", kind, holder)
+    with _lock:
+        before = _live.get(slot, ())
+        if before and before[0].value == value:
+            _live[slot] = (one, *before[1:])
+            _live.move_to_end(slot)
+            return value
+        for other, held in list(_live.items()):
+            kept = tuple(h for h in held if h.lapses is None or h.lapses > now)
+            if kept:
+                _live[other] = kept
+            else:
+                del _live[other]
+        others = tuple(h for h in _live.get(slot, ()) if h.value != value)
+        _live[slot] = (one, *others)[:LIVE_PER_HOLDER]
+        _live.move_to_end(slot)
+        while len(_live) > LIVE_LIMIT:
+            _live.popitem(last=False)
         _rebuild()
+    return value
+
+
+#: The credentials a token endpoint's answer may carry (RFC 6749 section 5.1, OpenID Connect).
+_ANSWERED = ("access_token", "refresh_token", "id_token")
+
+
+def note_token_answer(body: dict, holder: str) -> None:
+    """Have central redaction match every credential of a token endpoint's answer ``body``, as it
+    is read and before anything uses it (REQ-2087). ``holder`` is what they were issued for."""
+    life = float(body["expires_in"]) if "expires_in" in body else None
+    for name in _ANSWERED:
+        if body.get(name):
+            note_live_credential(
+                f"oauth_{name}",
+                str(body[name]),
+                holder=holder,
+                # A refresh token outlives the access token it came with, by a life not stated.
+                expires_in=None if name == "refresh_token" else life,
+            )
+
+
+def forget_live_credential(kind: str, *, holder: str, platform: bool = False) -> None:
+    """A credential that was withdrawn and opens nothing now: no longer matched."""
+    from provisa.core.request_context import current_org
+
+    slot = ("" if platform else current_org.get() or "", kind, holder)
+    with _lock:
+        if _live.pop(slot, None) is not None:
+            _rebuild()
 
 
 def is_loaded(org_id: str) -> bool:
@@ -443,7 +642,11 @@ def set_org(
     with _lock:
         _orgs[org_id] = rules
         _references[org_id] = _resolved(rules, resolve, server_references=server_references)
-        _secrets[org_id] = {value: f"{AUTO}:{name}" for name, value in secrets.items()}
+        _secrets[org_id] = {
+            part: f"{AUTO}:{name}"
+            for name, value in secrets.items()
+            for part in [*credential_parts(value), value]
+        }
         _auto_names[org_id] = sorted(secrets)
         _exceeded.pop(org_id, None)
         _rebuild()
@@ -480,6 +683,7 @@ def reset() -> None:
         _secrets.clear()
         _auto_names.clear()
         _noted.clear()
+        _live.clear()
         _exceeded.clear()
         _process = Redactor(list(BUILTINS), {})
         _per_org = {}

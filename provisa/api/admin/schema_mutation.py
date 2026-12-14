@@ -4444,7 +4444,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
         from provisa.api.app import state
         from provisa.executor.drivers.registry import has_driver
-        from provisa.core.secrets import resolve_secrets
+        from provisa.core.secrets import resolve_secret_fields, resolve_secrets
         from provisa.core.secrets_store import bound_to_request_org
 
         if has_driver(input.type):
@@ -4465,7 +4465,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         # certificate pin, a warehouse's account/http_path), as create_source's
                         # pool and the boot pool pass them: without them an edited source dialled
                         # unpinned and its discovery failed (REQ-1731, REQ-986/987/988).
-                        extra={k: resolve_secrets(v) for k, v in model.federation_hints.items()},
+                        extra=resolve_secret_fields(model.federation_hints),
                     )
             except Exception:
                 logging.getLogger(__name__).exception(

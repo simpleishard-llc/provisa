@@ -63,6 +63,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from provisa.security.redaction import note_live_credential
+
 
 def _server(datadir: str):
     import pixeltable_pgserver  # lazy — optional dep; ImportError signals "not available"
@@ -105,17 +107,22 @@ def _refuse_root() -> None:
         raise EmbeddedPostgresAsRoot()
 
 
+def _noted(password: str) -> str:
+    """``password``, a login of the embedded server, matched by central redaction (REQ-2087)."""
+    return note_live_credential("embedded_pg", password, holder=password, platform=True)
+
+
 def _password(datadir: str) -> str | None:
     path = Path(datadir) / PASSWORD_FILE
-    return path.read_text().strip() if path.exists() else None
+    return _noted(path.read_text().strip()) if path.exists() else None
 
 
 def source_password(datadir: str) -> str:
     """The source login's password: the data directory's own, generated on its first start."""
     path = Path(datadir) / SOURCE_PASSWORD_FILE
     if path.exists():
-        return path.read_text().strip()
-    password = secrets.token_hex(24)
+        return _noted(path.read_text().strip())
+    password = _noted(secrets.token_hex(24))
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as out:
         out.write(password)
@@ -269,7 +276,7 @@ def start(datadir: str, init_sql: str | None = None) -> tuple[str, int, str]:
     :func:`source_password`."""
     _refuse_root()
     _stage_bundled_extensions()  # REQ-1158: make the PyPI-delivered FDWs loadable by the pg fed engine
-    password = _password(datadir) or secrets.token_hex(24)
+    password = _password(datadir) or _noted(secrets.token_hex(24))
     with _signed_in(password):
         with _postmaster_environment():
             srv = _server(datadir)

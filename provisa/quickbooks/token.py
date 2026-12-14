@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Any
 from provisa.core.auth_models import ApiAuthOAuth2RefreshToken
 from provisa.core.secrets import resolve_secrets
 from provisa.quickbooks.settings import ACCOUNTING_SCOPE
+from provisa.security.redaction import note_token_answer
 
 if TYPE_CHECKING:
     from provisa.core.database import Database
@@ -70,6 +71,7 @@ def exchange(auth: ApiAuthOAuth2RefreshToken, refresh_token: str) -> Grant:
         raise CredentialRefused(f"The QuickBooks approval for app {client_id}", _refusal(resp))
     resp.raise_for_status()
     body = resp.json()
+    note_token_answer(body, f"{auth.token_url} {client_id}")
     return Grant(
         access_token=body["access_token"],
         expires_in=float(body["expires_in"]) if "expires_in" in body else None,

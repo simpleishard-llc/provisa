@@ -898,6 +898,9 @@ def _platform_db_materialize_default() -> str | None:
     url = os.environ.get("TENANT_DATABASE_URL")
     if not url:
         return None
+    from provisa.security.redaction import note_credential_parts
+
+    note_credential_parts("env:TENANT_DATABASE_URL", url)
     scheme, sep, rest = url.partition("://")
     return f"{scheme.split('+', 1)[0]}://{rest}" if sep else None
 

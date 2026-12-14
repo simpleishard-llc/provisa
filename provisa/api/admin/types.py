@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 import enum
@@ -1334,6 +1335,17 @@ class SourceCdcConfigInput:  # REQ-824
     )
 
 
+def _json_object(block: str | None) -> dict | None:
+    """``block`` as the object it writes; None when it writes none, which the save refuses."""
+    if not block:
+        return None
+    try:
+        held = json.loads(block)
+    except ValueError:
+        return None
+    return held if isinstance(held, dict) else None
+
+
 @strawberry.input
 class SourceInput:  # REQ-012
     id: str
@@ -1381,6 +1393,16 @@ class SourceInput:  # REQ-012
     # and an update keeps the stored one; null is refused.
     approval_hook: bool | None = strawberry.UNSET
     cdc: SourceCdcConfigInput | None = None  # REQ-824: source-level CDC transport
+
+    def __post_init__(self) -> None:
+        """REQ-2087: a secret typed into the form is matched by central redaction from here on."""
+        from provisa.core.secrets import note_entered
+
+        note_entered({"password": self.password})
+        for block in (self.mapping_json, self.federation_hints_json):
+            fields = _json_object(block)
+            if fields is not None:
+                note_entered(fields)
 
 
 @strawberry.input

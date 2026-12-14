@@ -51,6 +51,7 @@ from sqlalchemy import delete, insert, select, update
 
 from provisa.core import secrets_store
 from provisa.core.schema_admin import source_sign_ins
+from provisa.security.redaction import note_live_credential, note_token_answer
 
 if TYPE_CHECKING:
     from provisa.core.database import Database
@@ -251,6 +252,10 @@ async def start(
     address = redirect_address(public_address)
     authorization_endpoint = _address(kind.authorization_endpoint, _addressing(settings))
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    for made in (state, verifier):
+        note_live_credential(
+            "sign_in", made, holder=_digest(made), expires_in=float(STATE_LIFETIME)
+        )
     async with admin_db.acquire() as conn:
         await conn.execute_core(
             insert(source_sign_ins).values(
@@ -355,6 +360,7 @@ async def _client_secret(admin_db: "Database", kind: SignInKind, pending: dict) 
 
 
 async def _exchange(admin_db: "Database", kind: SignInKind, pending: dict, code: str) -> dict:
+    note_live_credential("sign_in", code, holder=_digest(code), expires_in=float(STATE_LIFETIME))
     client_secret = await _client_secret(admin_db, kind, pending)
     form = {
         "grant_type": "authorization_code",
@@ -380,7 +386,9 @@ async def _exchange(admin_db: "Database", kind: SignInKind, pending: dict, code:
             f"The issuer refused the sign-in: {_issuer_error(answer)}",
             error=_issuer_error(answer),
         )
-    return answer.json()
+    answered = answer.json()
+    note_token_answer(answered, f"{pending['source_id']} {pending['account'].lower()}")
+    return answered
 
 
 async def complete(

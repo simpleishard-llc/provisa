@@ -2327,13 +2327,16 @@ async def _read_org_flags(org_id: str) -> OrgLane:
     # REQ-1048: the BYO materialization-store DSN gets exactly the same treatment — encrypted at
     # rest, decrypted once here, carried on the runtime so no write path decrypts per landing.
     from provisa.encryption.runtime import encryption_service
+    from provisa.security.redaction import note_credential_parts
 
     engine_url = None
     if row[5] is not None:
         engine_url = encryption_service().decrypt(bytes(row[5])).decode("utf-8")
+        note_credential_parts("engine_url", engine_url)
     storage_url = None
     if row[7] is not None:
         storage_url = encryption_service().decrypt(bytes(row[7])).decode("utf-8")
+        note_credential_parts("storage_url", storage_url)
     return OrgLane(bool(row[0]), bool(row[1]), external, row[4], engine_url, row[6], storage_url)
 
 

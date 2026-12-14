@@ -647,7 +647,7 @@ class NativeEngineBackend(EngineBackend):
         Caller holds ``_walk_lock``."""
         from provisa.core.operator_floor import floor_setting
         from provisa.core.request_context import active_env, current_org
-        from provisa.core.secrets import resolve_secrets
+        from provisa.core.secrets import resolve_secret_fields, resolve_secrets
         from provisa.federation.codehost_connectors import CodeHost, is_dev
         from provisa.jdbc_source.attach import attach_type, attach_view
 
@@ -707,8 +707,8 @@ class NativeEngineBackend(EngineBackend):
                 download_from=_rs_dict["download_from"],
             )
 
-        def _rs(v: Any) -> Any:
-            return resolve_secrets(v) if isinstance(v, str) else v
+        def _rs(v: Any, *, credential: bool = False) -> Any:
+            return resolve_secrets(v, credential=credential) if isinstance(v, str) else v
 
         def _resolved(src: Any) -> dict[str, Any]:
             """The fields of ``src`` that say what it connects to, their secrets resolved."""
@@ -724,13 +724,11 @@ class NativeEngineBackend(EngineBackend):
                 base_url=_rs(getattr(src, "base_url", None)),
                 database=_rs(getattr(src, "database", None)),
                 username=_rs(getattr(src, "username", None)),
-                password=_rs(getattr(src, "password", None)),
+                password=_rs(getattr(src, "password", None), credential=True),
                 path=_rs(getattr(src, "path", None)),
                 # Connection extras (e.g. object-store credentials for a warehouse external link) —
                 # secrets resolved so a connector's attach can read them (REQ-987).
-                federation_hints={
-                    k: _rs(v) for k, v in (getattr(src, "federation_hints", {}) or {}).items()
-                },
+                federation_hints=resolve_secret_fields(getattr(src, "federation_hints", {}) or {}),
                 # REQ-1742: DuckDBGsheetsConnector.details() (connector_duckdb.py) reads
                 # source.mapping["credentials_json"] directly (not via getattr) — omitting it here
                 # raised AttributeError inside the connector at real query-time attach, the exact

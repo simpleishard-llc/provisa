@@ -129,3 +129,7 @@ def install_on_every_handler() -> None:
         for handler in getattr(logger, "handlers", ()) or ():
             if _FILTER not in handler.filters:
                 handler.addFilter(_FILTER)
+    # What writes a warning where no handler was configured, as uvicorn leaves the root logger.
+    last = logging.lastResort
+    if last is not None and _FILTER not in last.filters:
+        last.addFilter(_FILTER)

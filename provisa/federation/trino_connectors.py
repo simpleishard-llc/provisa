@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 from provisa.codesource.languages import ATTACHED_CODE_TYPES
 from provisa.federation.connector_base import Capability, Connector, Mechanism
 from provisa.federation.codehost_connectors import CodeHost, is_dev, trino_details
+from provisa.security.redaction import note_live_credential
 
 # --- Trino: a broad federator (many source types, all ATTACH via catalogs) ---
 
@@ -321,7 +322,9 @@ class TrinoPgBackedConnector(_TrinoConnector):
         return {
             "connection-url": jdbc,
             "connection-user": os.environ["PG_USER"],
-            "connection-password": os.environ["PG_PASSWORD"],
+            "connection-password": note_live_credential(
+                "env:PG_PASSWORD", os.environ["PG_PASSWORD"], platform=True
+            ),
             "statistics.enabled": "false",
         }
 
@@ -520,9 +523,9 @@ def _hive_s3_props(source: Source, props: dict, err_ctx: str = "hive S3 storage"
     hive source with no S3 mapping is a misconfiguration, so this fails loud (no fallback). ``err_ctx``
     names the requirement in the error (``hive_s3`` for the dedicated type, ``hive S3 storage`` for the
     storage-mapping path on the generic ``hive`` type)."""
-    from provisa.core.secrets import resolve_secrets
+    from provisa.core.secrets import resolve_secret_fields
 
-    m = {k: resolve_secrets(v) if isinstance(v, str) else v for k, v in source.mapping.items()}
+    m = resolve_secret_fields(source.mapping)
     endpoint = m.get("s3_endpoint") or m.get("endpoint")
     access = m.get("access_key_id") or m.get("aws_access_key_id")
     secret = m.get("secret_access_key") or m.get("aws_secret_access_key")
@@ -549,9 +552,9 @@ def _hive_adls_props(source: Source, props: dict) -> dict:
     azure.*) for a Hive lake whose tables live on ADLS Gen2. The storage account + credential (shared
     access key or SAS token) come from source.mapping — a missing account/credential is a
     misconfiguration, so this fails loud (no fallback)."""
-    from provisa.core.secrets import resolve_secrets
+    from provisa.core.secrets import resolve_secret_fields
 
-    m = {k: resolve_secrets(v) if isinstance(v, str) else v for k, v in source.mapping.items()}
+    m = resolve_secret_fields(source.mapping)
     account = m.get("storage_account")
     access_key = m.get("access_key")
     sas_token = m.get("sas_token")
@@ -886,11 +889,9 @@ class TrinoSharepointConnector(_TrinoConnector):
         return Capability(predicate_pushdown=True)
 
     def details(self, source: Source) -> dict:
-        from provisa.core.secrets import resolve_secrets
+        from provisa.core.secrets import resolve_secret_fields, resolve_secrets
 
-        mapping = {
-            k: resolve_secrets(v) if isinstance(v, str) else v for k, v in source.mapping.items()
-        }
+        mapping = resolve_secret_fields(source.mapping)
         props: dict = {
             "site-url": resolve_secrets(source.base_url or source.host or ""),
             "auth-type": mapping.get("auth_type", "CLIENT_CREDENTIALS"),
@@ -1024,12 +1025,10 @@ class TrinoSalesforceConnector(_TrinoConnector):
         return Capability(predicate_pushdown=True)
 
     def details(self, source: Source) -> dict:
-        from provisa.core.secrets import resolve_secrets
+        from provisa.core.secrets import resolve_secret_fields, resolve_secrets
         from provisa.federation.salesforce import salesforce_login_url
 
-        mapping = {
-            k: resolve_secrets(v) if isinstance(v, str) else v for k, v in source.mapping.items()
-        }
+        mapping = resolve_secret_fields(source.mapping)
         props: dict = {
             "login-url": salesforce_login_url(source),
             # Same sql-normalization pgwire_replica.schema_name() applies — inlined, as
@@ -1109,11 +1108,9 @@ class TrinoSplunkConnector(_TrinoConnector):
         return Capability(predicate_pushdown=True)
 
     def details(self, source: Source) -> dict:
-        from provisa.core.secrets import resolve_secrets
+        from provisa.core.secrets import resolve_secret_fields, resolve_secrets
 
-        mapping = {
-            k: resolve_secrets(v) if isinstance(v, str) else v for k, v in source.mapping.items()
-        }
+        mapping = resolve_secret_fields(source.mapping)
         host = resolve_secrets(source.host or "")
         port = source.port or 8089
         pw = resolve_secrets(source.password or "", credential=True)

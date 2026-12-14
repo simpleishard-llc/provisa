@@ -41,6 +41,7 @@ from typing import Any
 from urllib.parse import unquote
 
 from provisa.otel_compat import get_tracer, stage
+from provisa.security.redaction import forget_live_credential, note_live_credential
 
 log = logging.getLogger(__name__)
 
@@ -167,6 +168,7 @@ def is_reference(value: str) -> bool:
 def issue(grant: ServiceGrant) -> str:
     """A new token for ``grant``, good until :func:`revoke`."""
     token = secrets.token_urlsafe(32)
+    note_live_credential("services_token", token, holder=token, platform=True)
     with _lock:
         _grants[token] = grant
     return token
@@ -175,6 +177,7 @@ def issue(grant: ServiceGrant) -> str:
 def revoke(token: str) -> None:
     with _lock:
         _grants.pop(token, None)
+    forget_live_credential("services_token", holder=token, platform=True)
 
 
 def address(token: str) -> str:
