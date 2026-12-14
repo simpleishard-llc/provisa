@@ -126,12 +126,20 @@ def governance_settings(state: Any) -> tuple[int, bool]:
     return (default_row_limit(), bool(getattr(state, "security_high", False)))
 
 
+#: Set while a statement Provisa wrote itself is governed (``own_statement``).
+OWN_STATEMENT: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "governs_an_own_statement", default=False
+)
+
+
 def reader_scoped_body(state: Any, stage: str, role_id: str, body: list[Any]) -> list[Any]:
     """``body`` with what governance reads of the request beside its statement, role and session
     variables, so a plan governed for one reader is never read for another:
 
     - the model build's measurement of the values behind fakes, which reads them as they are
       (REQ-1942, ``stage2._bind_fakes``): its plan never answers a reader, who is given the fake;
+    - whether Provisa wrote the statement from one it had judged (REQ-266, ``own_statement``): a
+      client's statement of the same words is refused for the names this one holds as Provisa's;
     - the reader's entitlement mask (REQ-2219). One that narrows nothing leaves the body as it
       was. The governance context is built once per role and narrowed per read, so it holds no
       mask."""
@@ -141,6 +149,8 @@ def reader_scoped_body(state: Any, stage: str, role_id: str, body: list[Any]) ->
         body = [*body, ("provisa.measuring", "1")]
     if stage == "governance":
         return body
+    if OWN_STATEMENT.get():
+        body = [*body, ("provisa.own_statement", "1")]
     from provisa.entitlements import runtime  # noqa: PLC0415
 
     mask_hash = runtime.current_mask_hash(state, role_id)

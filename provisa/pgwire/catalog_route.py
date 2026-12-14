@@ -28,6 +28,7 @@ import re
 import zoneinfo
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import sqlglot
 import sqlglot.expressions as exp
@@ -47,6 +48,9 @@ from provisa.transpiler.metadata_arguments import read_oid_literals, strict_null
 from provisa.transpiler.metadata_facts import CatalogFacts
 from provisa.transpiler.metadata_functions import expand
 from provisa.transpiler.metadata_views import catalog_view_name
+
+if TYPE_CHECKING:
+    from provisa.pgwire._pipeline import _Plan
 
 _META = "meta"
 _PG = "pg_catalog"
@@ -1098,7 +1102,7 @@ def _server_state(tree: exp.Expr, extra: Mapping) -> exp.Expr:
 
 def address(
     statement: ClientStatement, request: CatalogRequest
-) -> tuple[str, frozenset[str] | None]:
+) -> tuple[exp.Expr, frozenset[str] | None]:
     """``statement``, a client's statement on PostgreSQL's catalog, read on its one tree
     (REQ-913), as a statement on the meta domain, and the relations it is about where it says
     (:mod:`provisa.pgwire.catalog_pin`)."""
@@ -1120,14 +1124,25 @@ def address(
         )
         asked = asked_relations(routed)
         narrow_kinds(routed)
-        return (
-            _server_state(expand(routed, request.facts), _surface_rows()).sql(dialect="postgres"),
-            asked,
-        )
+        return _server_state(expand(routed, request.facts), _surface_rows()), asked
     finally:
         _ENUMS.reset(token)
 
 
 def addressed_statement(statement: ClientStatement, request: CatalogRequest) -> str:
-    """``statement`` as :func:`address` writes it."""
-    return address(statement, request)[0]
+    """``statement`` as :func:`address` writes it, as text."""
+    return address(statement, request)[0].sql(dialect="postgres")
+
+
+async def govern_addressed(tree: exp.Expr, role_id: str, request: CatalogRequest) -> "_Plan":
+    """Govern a client's catalog statement, judged and addressed to the meta domain
+    (:func:`address`), as any read of it (REQ-2190): row scope and column rules hold, the
+    relationship guard does not (a client's join on oids is no registered relationship), and its
+    terminal is told who asks."""
+    from provisa.pgwire.own_statement import govern_own_statement
+
+    token = current_request.set(request)
+    try:
+        return await govern_own_statement(tree, role_id)
+    finally:
+        current_request.reset(token)
