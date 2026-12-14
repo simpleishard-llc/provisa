@@ -191,6 +191,8 @@
     "numericSizeNone": "Sans taille : lu comme un nombre approché",
     "numericSizeKey": "Une colonne de clé doit avoir une taille : indiquez sa précision et son échelle",
     "numericSizeExact": "Exact : lu avec ces chiffres",
+    "numericSizeMeasured": "Mesuré à partir des données : une valeur ultérieure peut avoir plus de décimales",
+    "numericSizeDeclare": "Déclarer cette taille",
     "numericSizeInvalid": "La précision va de 1 à {{max}} ; l'échelle de 0 à la précision",
     "sqlAliasHeader": "Alias SQL",
     "descriptionHeader": "Description",
