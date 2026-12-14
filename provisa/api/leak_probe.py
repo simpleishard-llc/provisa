@@ -15,7 +15,9 @@ does -- because what it answers is the process's own: its asyncio tasks across e
 threads, how many entries each org-kept map holds (``org_forget.sizes``, the same set an org's
 deletion clears) and each process-wide map (``held_sizes``), each connection pool's open and
 checked-out connections, and, when the process was started under ``PYTHONTRACEMALLOC``, the memory its
-Python allocations hold and the allocation sites that grew since the last call. Resident memory, file descriptors and
+Python allocations hold and the allocation sites that grew since the last call. ``?runtimes=true``
+answers the org runtimes the process still holds, the ones it serves no more by what keeps them
+(REQ-2006). Resident memory, file descriptors and
 sockets the test reads of the process from outside.
 """
 
@@ -27,7 +29,9 @@ import gc
 import os
 import re
 import threading
+import time
 import tracemalloc
+import types
 from typing import Any
 
 #: The flag that mounts the probe.
@@ -91,6 +95,88 @@ def _thread_stacks() -> list[dict[str, Any]]:
     ]
 
 
+def _link(holder: Any, held: Any) -> str:
+    """``holder`` and what it holds ``held`` under, in a line: a module by its name, a map by the
+    key, an object by its type and attribute."""
+    if isinstance(holder, types.FrameType):
+        return f"frame {holder.f_code.co_filename}:{holder.f_lineno} {holder.f_code.co_name}"
+    if isinstance(holder, dict):
+        key = next((k for k, v in holder.items() if v is held), None)
+        named = f"module {holder['__name__']}" if "__spec__" in holder else f"dict[{len(holder)}]"
+        return f"{named}[{str(key)[:80]!r}]"
+    name = getattr(holder, "__qualname__", None)
+    said = f"{type(holder).__module__}.{type(holder).__qualname__}" + (f" {name}" if name else "")
+    under = next((k for k, v in getattr(holder, "__dict__", {}).items() if v is held), None)
+    return f"{said}.{under}" if under else said
+
+
+def holders(target: Any, depth: int = 16, ignore: tuple[Any, ...] = ()) -> list[str]:
+    """The shortest chain of objects keeping ``target`` alive, nearest first: up to a module, a
+    frame, or the last object a tracked one holds. ``ignore``: the caller's own containers of it."""
+    walked: list[Any] = [target]  # kept alive, so no id below is reused during the walk
+    held_by: dict[int, int] = {}
+    place = {id(target): 0}
+    front: list[Any] = [target]
+    last = 0
+    for _ in range(depth):
+        referrers = gc.get_referrers(*front)
+        own = {id(walked), id(front), id(referrers), id(place), id(held_by), id(ignore)}
+        own.update(map(id, ignore))
+        begun = len(walked)
+        for holder in referrers:
+            if id(holder) in place or id(holder) in own:
+                continue
+            of = next((place[id(r)] for r in gc.get_referents(holder) if id(r) in place), None)
+            if of is None:
+                continue
+            place[id(holder)] = len(walked)
+            held_by[len(walked)] = of
+            walked.append(holder)
+            last = len(walked) - 1
+            if isinstance(holder, types.FrameType) or (
+                isinstance(holder, dict) and "__spec__" in holder
+            ):
+                break
+        else:
+            front = walked[begun:]
+            del referrers
+            if front:
+                continue
+        break
+    chain = []
+    while last:
+        chain.append(_link(walked[last], walked[held_by[last]]))
+        last = held_by[last]
+    return chain[::-1]
+
+
+def _runtimes() -> dict[str, Any]:
+    """The org runtimes this process serves, and the ones it keeps though it serves them no more,
+    each with the objects that keep it (:func:`holders`); and what a full collection costs, which
+    stops every thread: its seconds, and how many objects it walks."""
+    from provisa.api.app import state
+    from provisa.api.org_runtime import OrgRuntime
+
+    # What the process froze once it was ready (app_startup) is walked too: it may be what holds.
+    gc.unfreeze()
+    gc.collect()
+    began = time.monotonic()
+    gc.collect()
+    took = time.monotonic() - began
+    served = {id(rt) for rt in state.org_registry.every_runtime()}
+    every = [o for o in gc.get_objects() if type(o) is OrgRuntime]
+    kept = [rt for rt in every if id(rt) not in served]
+    return {
+        "served": sorted(f"{rt.org_id}/{rt.env}" for rt in every if id(rt) in served),
+        "kept": [
+            {"org": f"{rt.org_id}/{rt.env}", "held_by": holders(rt, ignore=(every, kept))}
+            for rt in kept
+        ],
+        "collection_s": took,
+        "objects": len(gc.get_objects()),
+    }
+
+
 def mount(app: Any) -> None:
     """Mount ``/debug/leak-probe`` on ``app`` when :data:`ENV` is set; otherwise nothing."""
     if not enabled():
@@ -108,11 +194,15 @@ def mount(app: Any) -> None:
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="leak-probe")
 
     @app.get("/debug/leak-probe")
-    async def leak_probe(top: int = 15, stacks: bool = False, hold: bool = False) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    async def leak_probe(  # pyright: ignore[reportUnusedFunction]
+        top: int = 15, stacks: bool = False, hold: bool = False, runtimes: bool = False
+    ) -> dict[str, Any]:
         if stacks:
             # What each thread is doing, without a snapshot: the next growth reading still
             # compares against the last one.
             return {"stacks": _thread_stacks()}
+        if runtimes:
+            return await asyncio.get_running_loop().run_in_executor(worker, _runtimes)
         # Garbage first: cyclic garbage awaiting its collection is not held, and counted as if it
         # were it looked like growth (a SPARQL request's vocabulary is freed only by a full pass).
         # The snapshot walks every traced block: off the loop, which goes on serving.
