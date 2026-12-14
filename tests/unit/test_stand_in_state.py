@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import sys
 
+import provisa.licensing.state
 from provisa.api import app, startup_seed
 from tests.stand_in_state import give_back_the_state
 
@@ -44,3 +45,16 @@ def test_a_module_given_the_stand_in_by_the_test_is_not_named(monkeypatch):
         replaced.setattr(startup_seed, "state", made)
     assert startup_seed.state is app.state
     assert give_back_the_state() == []
+
+
+def test_a_packages_own_state_submodule_is_neither_named_nor_replaced():
+    # ``provisa.licensing`` has a state.py, so its ``state`` is that module, not the process's state.
+    submodule = sys.modules["provisa.licensing.state"]
+    assert provisa.licensing.state is submodule
+    assert give_back_the_state() == []
+    assert provisa.licensing.state is submodule
+
+
+def test_a_package_with_a_state_submodule_that_holds_a_stand_in_is_named(monkeypatch):
+    monkeypatch.setattr(provisa.licensing, "state", app.AppState())
+    assert give_back_the_state() == ["provisa.licensing"]

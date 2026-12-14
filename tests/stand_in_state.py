@@ -28,7 +28,8 @@ import pytest
 
 def give_back_the_state() -> list[str]:
     """The product modules whose ``state`` is not the process's, each given the process's here so it
-    is reported once and reaches no other test. (pgwire's modules hold None until a test says.)"""
+    is reported once and reaches no other test. (pgwire's modules hold None until a test says. The
+    ``state`` of a package with a state.py, ``provisa.licensing``, is that submodule.)"""
     app = sys.modules.get("provisa.api.app")
     if app is None:
         return []
@@ -38,6 +39,7 @@ def give_back_the_state() -> list[str]:
         if name.startswith("provisa.")
         and vars(module).get("state") is not None
         and vars(module)["state"] is not app.state
+        and vars(module)["state"] is not sys.modules.get(f"{name}.state")
     ]
     for name in left:
         setattr(sys.modules[name], "state", app.state)
