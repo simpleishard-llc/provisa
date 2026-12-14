@@ -174,7 +174,8 @@
       "view_awaits_rule_rebuild": "התצוגה {{view}} נבנית מחדש בעקבות שינוי בכללי השורות של הקלטים שלה. תפקיד זה יוכל לקרוא אותה לאחר שהבנייה תפורסם.",
       "parameter_required": "הטבלה '{{table}}' דורשת את הפרמטר או הפרמטרים {{parameters}}: תנו לכל אחד ערך (תנאי WHERE על העמודה שלו ב-SQL, ארגומנט ב-GraphQL).",
       "parameter_wrong_type": "הפרמטר {{parameter}} מקבל ערך מסוג {{type}}; '{{value}}' אינו כזה.",
-      "statement_failed": "ההצהרה נכשלה בתוך השרת ({{kind}}): {{error}}"
+      "statement_failed": "ההצהרה נכשלה בתוך השרת ({{kind}}): {{error}}",
+      "view_being_rebuilt": "התצוגה {{view}} נבנית מחדש: היא, או תצוגה שהיא קוראת, הוגדרה מחדש מאז שנבנו השורות שלה. ניתן יהיה לקרוא אותה לאחר שהבנייה תסתיים."
     },
     "discovery": {
       "adapter_missing_discover_schema": "המתאם עבור '{{source_type}}' אינו מממש discover_schema",
@@ -598,7 +599,9 @@
       "role_request_approved": "התפקיד {{role}} אושר עבור {{user}}",
       "column_request_approved": "קריאה הוענקה ל-{{roles}} ב-{{domain}}",
       "relationship_same_entity_unpaired": "לא ניתן לסמן את הקשר '{{relationship}}' כאותה ישות: העמודות מותאמות לפי הסדר, ומספר העמודות {{source_columns}} של {{source}} שונה ממספר העמודות {{target_columns}} של {{target}}",
-      "declared_size_missing": "עמודה '{{column}}': כדי להצהיר על הגודל שלה נדרש טיפוס מספרי עם דיוק ומספר ספרות אחרי הנקודה"
+      "declared_size_missing": "עמודה '{{column}}': כדי להצהיר על הגודל שלה נדרש טיפוס מספרי עם דיוק ומספר ספרות אחרי הנקודה",
+      "registration_tag": "עמודה {{column}}: רישום מצמיד לעמודה רק את natural_language ואת nl_timestamp. רשמו את הטבלה ואז הצמידו לה את '{{tag}}'.",
+      "tags_at_registration": "עמודה {{column}}: תגים מוצמדים בעת רישום טבלה. בטבלה רשומה, הצמידו או הסירו את התג עצמו."
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",

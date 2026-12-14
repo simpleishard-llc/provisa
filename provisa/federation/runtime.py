@@ -681,6 +681,17 @@ class EngineRuntime:  # REQ-825, REQ-840
         """REQ-1673: the tables of one schema of a source's database (see introspect_schemas)."""
         return self._backend.introspect_tables(self._state, source, schema_name)
 
+    def sample_attached(
+        self,
+        source: Any,
+        schema_name: str,
+        table_name: str,
+        read: "Callable[[exp.Table], exp.Select]",
+    ) -> list[tuple] | None:
+        """REQ-2282: the rows ``read`` takes of a table not registered yet, through an attach of
+        its source made for this one read. ``None`` = the engine has no such attach of it."""
+        return self._backend.sample_attached(self._state, source, schema_name, table_name, read)
+
     # -- source lifecycle (REQ-825/840): registration/analyze through the abstraction --------
 
     def register_source(
@@ -698,6 +709,11 @@ class EngineRuntime:  # REQ-825, REQ-840
         """Deprovision a source on the bound engine. ``catalog_name`` (REQ-1266): the org-prefixed
         physical catalog to drop; ``None`` → bare name from ``source_id``."""
         self._backend.drop_source(self._state, source_id, catalog_name)
+
+    def release_source(self, source_id: str, catalog_name: str) -> None:
+        """REQ-1914: the source's connection has changed: the engine's attach of it made of the
+        one before goes, and the next statement that reads the source attaches it anew."""
+        self._backend.release_source(self._state, source_id, catalog_name)
 
     def analyze(self, source: Any, tables: list, catalog_name: str | None = None) -> None:
         """Refresh engine statistics for a source's tables (best-effort, behind the seam).

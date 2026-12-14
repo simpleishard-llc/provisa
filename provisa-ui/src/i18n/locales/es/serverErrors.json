@@ -174,7 +174,8 @@
       "view_awaits_rule_rebuild": "La vista {{view}} se está volviendo a crear por un cambio en las reglas de fila de sus entradas. Este rol podrá leerla cuando esa compilación se haya publicado.",
       "parameter_required": "La tabla '{{table}}' requiere el parámetro o los parámetros {{parameters}}: dé un valor a cada uno (una condición WHERE sobre su columna en SQL, un argumento en GraphQL).",
       "parameter_wrong_type": "El parámetro {{parameter}} toma un valor de tipo {{type}}; '{{value}}' no lo es.",
-      "statement_failed": "La sentencia falló dentro del servidor ({{kind}}): {{error}}"
+      "statement_failed": "La sentencia falló dentro del servidor ({{kind}}): {{error}}",
+      "view_being_rebuilt": "La vista {{view}} se está volviendo a crear: ella, o una vista que lee, se redefinió después de crearse sus filas. Se podrá leer cuando esa compilación haya terminado."
     },
     "discovery": {
       "adapter_missing_discover_schema": "El adaptador para '{{source_type}}' no implementa discover_schema",
@@ -598,7 +599,9 @@
       "role_request_approved": "Rol {{role}} aprobado para {{user}}",
       "column_request_approved": "Lectura concedida a {{roles}} en {{domain}}",
       "relationship_same_entity_unpaired": "La relación '{{relationship}}' no se puede marcar como la misma entidad: sus columnas se emparejan en orden, y {{source_columns}} de {{source}} y {{target_columns}} de {{target}} no son el mismo número de columnas",
-      "declared_size_missing": "Columna '{{column}}': para declarar su tamaño se necesita un tipo numérico con precisión y escala"
+      "declared_size_missing": "Columna '{{column}}': para declarar su tamaño se necesita un tipo numérico con precisión y escala",
+      "registration_tag": "Columna {{column}}: un registro solo pone natural_language y nl_timestamp en una columna. Registre la tabla y después póngale '{{tag}}'.",
+      "tags_at_registration": "Columna {{column}}: las etiquetas se ponen al registrar una tabla. En una tabla registrada, ponga o quite la etiqueta directamente."
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",

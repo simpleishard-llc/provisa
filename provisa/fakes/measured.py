@@ -27,6 +27,7 @@ import logging
 from dataclasses import replace
 from typing import Any
 
+from provisa.audit.context import SystemReader, read_as
 from provisa.fakes.measurement import Measured
 from provisa.fakes.kinds import Bool, Categories, FakeKind, Ordered, Pattern, Profile, kind_name
 
@@ -306,6 +307,7 @@ async def difference_quantiles(
     return None if quantiles is None else list(quantiles)
 
 
+@read_as(SystemReader.MODEL_BUILD)  # REQ-203
 async def measure_model(state: Any) -> None:
     """Measure every faked column whose fake computes from measurement, and publish the masking
     rules with the measurements bound, in one assignment (REQ-1914)."""

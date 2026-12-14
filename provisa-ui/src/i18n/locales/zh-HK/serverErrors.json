@@ -174,7 +174,8 @@
       "view_awaits_rule_rebuild": "由於其輸入的行規則有變更，檢視 {{view}} 正在重新建置。該建置發佈後，此角色即可讀取。",
       "parameter_required": "表 '{{table}}' 需要參數 {{parameters}}：為每個參數提供一個值（在 SQL 中是對其欄的 WHERE 條件，在 GraphQL 中是一個引數）。",
       "parameter_wrong_type": "參數 {{parameter}} 接受 {{type}} 類型的值；'{{value}}' 不是該類型。",
-      "statement_failed": "語句在伺服器內失敗（{{kind}}）：{{error}}"
+      "statement_failed": "語句在伺服器內失敗（{{kind}}）：{{error}}",
+      "view_being_rebuilt": "檢視 {{view}} 正在重新建置：自其資料列建置以來，該檢視或其讀取的檢視已被重新定義。重新建置完成後即可讀取。"
     },
     "discovery": {
       "adapter_missing_discover_schema": "「{{source_type}}」的配接器未實作 discover_schema",
@@ -598,7 +599,9 @@
       "role_request_approved": "已為 {{user}} 批准角色 {{role}}",
       "column_request_approved": "已在 {{domain}} 中授予 {{roles}} 讀取權限",
       "relationship_same_entity_unpaired": "關係 '{{relationship}}' 不能標記為同一實體：欄按順序配對，而 {{source}} 的 {{source_columns}} 與 {{target}} 的 {{target_columns}} 欄數不同",
-      "declared_size_missing": "欄「{{column}}」：宣告其大小需要帶有精度和小數位數的數值類型"
+      "declared_size_missing": "欄「{{column}}」：宣告其大小需要帶有精度和小數位數的數值類型",
+      "registration_tag": "欄位 {{column}}：註冊時只能為欄位加上 natural_language 和 nl_timestamp。請先註冊該資料表，再為它加上「{{tag}}」。",
+      "tags_at_registration": "欄位 {{column}}：標籤在註冊資料表時加上。對於已註冊的資料表，請直接加上或移除該標籤。"
     },
     "secrets": {
       "env_reference_object_locked": "此物件屬於營運方：它讀取伺服器自身的環境，無法在此更改。請改為新增您自己的物件。",

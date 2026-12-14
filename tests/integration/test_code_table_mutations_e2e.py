@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import io
 import json
+import threading
 import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
@@ -130,7 +132,44 @@ def _archive(files: dict[str, str]) -> bytes:
     return buf.getvalue()
 
 
-def _config() -> dict:
+class _Policy:
+    """What the approval hook answers a write with; any other request it approves as it is."""
+
+    def __init__(self) -> None:
+        self.asked: list[dict] = []
+        self.on_writes: str | None = None
+
+    def answer(self, request: dict) -> dict:
+        self.asked.append(request)
+        added = self.on_writes if request["operation"] == "mutation" else None
+        return {"approved": True, "reason": "ok", "additional_filter": added}
+
+
+@pytest.fixture(scope="module")
+def policy():
+    policy = _Policy()
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802 -- http.server's name
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            answer = json.dumps(policy.answer(request)).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(answer)))
+            self.end_headers()
+            self.wfile.write(answer)
+
+        def log_message(self, format, *args) -> None:  # noqa: A002 -- the base method's name
+            pass
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    policy.url = f"http://127.0.0.1:{httpd.server_address[1]}/evaluate"
+    yield policy
+    httpd.shutdown()
+
+
+def _config(policy: _Policy) -> dict:
     return {
         "federation_engine": "duckdb",
         "auth": {
@@ -140,6 +179,13 @@ def _config() -> dict:
                 {"domain_id": "*", "role_id": _ADMIN},
                 {"domain_id": "*", "role_id": _CLERK},
             ],
+            "approval_hook": {
+                "type": "webhook",
+                "url": policy.url,
+                "timeout_ms": 5000,
+                "fallback": "deny",
+                "scope": "all",
+            },
         },
         "naming": {"domain_prefix": False, "rules": []},
         "cache": {"enabled": False},
@@ -158,12 +204,12 @@ def _config() -> dict:
 
 
 @pytest.fixture(scope="module")
-def server(tmp_path_factory):
+def server(tmp_path_factory, policy):
     from tests.integration.isolated_server import IsolatedServer
 
     work = tmp_path_factory.mktemp("code_table_mutations")
     path = work / "config.yaml"
-    path.write_text(yaml.safe_dump(_config()))
+    path.write_text(yaml.safe_dump(_config(policy)))
     srv = IsolatedServer(
         "code_table_mutations",
         engine="duckdb",
@@ -363,3 +409,57 @@ def test_a_graphql_mutation_goes_through_the_same_pipeline(server, shop):
     )
     assert updated["updateOrders"]["affected_rows"] == 1
     assert _orders(server)[9][0] == "gql"
+
+
+def _cypher(srv, query: str) -> None:
+    response = httpx.post(
+        f"{srv.base_url}/data/cypher",
+        json={"query": query},
+        headers={"X-Provisa-Role": _ADMIN},
+        timeout=srv.request_timeout + 120,
+    )
+    assert response.status_code == 200, response.text
+
+
+_EVERY_ORDER = {
+    "sql": (
+        lambda srv: _ok(srv, _sql(srv, "UPDATE orders SET status = 'seen' WHERE id > 0")),
+        lambda srv: _ok(srv, _sql(srv, "DELETE FROM orders WHERE id > 0")),
+    ),
+    "graphql": (
+        lambda srv: _graphql(
+            srv,
+            'mutation { updateOrders(set: {status: "seen"}, where: {id: {gt: 0}}) '
+            "{ affected_rows } }",
+        ),
+        lambda srv: _graphql(
+            srv, "mutation { deleteOrders(where: {id: {gt: 0}}) { affected_rows } }"
+        ),
+    ),
+    "cypher": (
+        lambda srv: _cypher(srv, "MATCH (n:Orders) WHERE n.id > 0 SET n.status = 'seen'"),
+        lambda srv: _cypher(srv, "MATCH (n:Orders) WHERE n.id > 0 DELETE n"),
+    ),
+}
+
+
+@pytest.mark.parametrize("surface", list(_EVERY_ORDER))
+def test_a_write_reaches_only_the_rows_the_hooks_filter_for_it_admits(
+    server, shop, policy, surface
+):
+    """REQ-203: the filter is the write's own: the hook adds none to a query."""
+    update, delete = _EVERY_ORDER[surface]
+    _ok(server, _sql(server, "DELETE FROM orders WHERE id > 0"))
+    seeded = "(1, 'open', 1, 'eu'), (2, 'open', 2, 'us'), (3, 'open', 3, 'eu')"
+    _ok(server, _sql(server, f"INSERT INTO orders (id, status, total, region) VALUES {seeded}"))
+    try:
+        policy.on_writes = "region = 'eu'"
+        policy.asked.clear()
+        update(server)
+        # The server's own work, in the background meanwhile, is asked for with no user.
+        assert [a["operation"] for a in policy.asked if a["user"]] == ["mutation"]
+        assert {k: v[0] for k, v in _orders(server).items()} == {1: "seen", 2: "open", 3: "seen"}
+        delete(server)
+        assert list(_orders(server)) == [2]
+    finally:
+        policy.on_writes = None

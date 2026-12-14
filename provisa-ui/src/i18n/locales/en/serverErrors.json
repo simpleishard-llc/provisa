@@ -174,7 +174,8 @@
       "view_awaits_rule_rebuild": "The view {{view}} is being built again for a change to the row rules on its inputs. This role can read it once that build has published.",
       "parameter_required": "Table '{{table}}' requires the parameter(s) {{parameters}}: give each a value (a WHERE condition on its column in SQL, an argument in GraphQL).",
       "parameter_wrong_type": "The parameter {{parameter}} takes a value of type {{type}}; '{{value}}' is not one.",
-      "statement_failed": "The statement failed inside the server ({{kind}}): {{error}}"
+      "statement_failed": "The statement failed inside the server ({{kind}}): {{error}}",
+      "view_being_rebuilt": "The view {{view}} is being rebuilt: it, or a view it reads, was redefined since its rows were built. It can be read once that rebuild has finished."
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter for '{{source_type}}' does not implement discover_schema",
@@ -598,7 +599,9 @@
       "role_request_approved": "Role {{role}} approved for {{user}}",
       "column_request_approved": "Read granted to {{roles}} in {{domain}}",
       "relationship_same_entity_unpaired": "Relationship '{{relationship}}' cannot be marked same entity: its columns pair in order, and {{source_columns}} of {{source}} and {{target_columns}} of {{target}} are not the same number of columns",
-      "declared_size_missing": "Column '{{column}}': declaring its size needs a numeric type with a precision and a scale"
+      "declared_size_missing": "Column '{{column}}': declaring its size needs a numeric type with a precision and a scale",
+      "registration_tag": "Column {{column}}: a registration puts only natural_language and nl_timestamp on a column. Register the table, then put '{{tag}}' on it.",
+      "tags_at_registration": "Column {{column}}: tags are put on as a table is registered. On a registered table, put a tag on or take it off instead."
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",

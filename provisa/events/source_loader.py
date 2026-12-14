@@ -1791,7 +1791,19 @@ def make_kafka_loader() -> AdapterLoader:
             columns,
         )
 
+    def _sample_source(source: Any, table: Any, columns: list[tuple[str, str]]) -> Any:
+        # REQ-2282: a read that lands nothing, so it records no landed offset.
+        from provisa.federation.replica_source import CursorSource
+        from provisa.kafka.fetch import iter_row_batches
+
+        conn = _kafka_connection(source)
+        names = [name for name, _ in columns]
+        return CursorSource(
+            lambda _batch_rows: iter_row_batches(conn, table.table_name, names), columns
+        )
+
     _load.replica_source = _replica_source  # type: ignore[attr-defined]
+    _load.sample_source = _sample_source  # type: ignore[attr-defined]
     return _load
 
 

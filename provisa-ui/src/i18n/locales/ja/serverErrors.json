@@ -174,7 +174,8 @@
       "view_awaits_rule_rebuild": "入力の行ルールが変更されたため、ビュー {{view}} を再構築しています。このロールは、そのビルドが公開された後に読み取れます。",
       "parameter_required": "テーブル '{{table}}' にはパラメーター {{parameters}} が必要です。それぞれに値を指定してください（SQL ではその列に対する WHERE 条件、GraphQL では引数）。",
       "parameter_wrong_type": "パラメーター {{parameter}} は型 {{type}} の値を取ります。'{{value}}' はその型の値ではありません。",
-      "statement_failed": "サーバー内でステートメントが失敗しました（{{kind}}）：{{error}}"
+      "statement_failed": "サーバー内でステートメントが失敗しました（{{kind}}）：{{error}}",
+      "view_being_rebuilt": "ビュー {{view}} を再構築しています。行の構築後に、このビューまたはこのビューが読み取るビューが再定義されました。再構築が完了すると読み取れます。"
     },
     "discovery": {
       "adapter_missing_discover_schema": "「{{source_type}}」のアダプターは discover_schema を実装していません",
@@ -598,7 +599,9 @@
       "role_request_approved": "ロール {{role}} を {{user}} に承認しました",
       "column_request_approved": "{{domain}} で {{roles}} に読み取りを付与しました",
       "relationship_same_entity_unpaired": "リレーションシップ '{{relationship}}' は同一エンティティとして指定できません: 列は順番に対応付けられますが、{{source}} の {{source_columns}} と {{target}} の {{target_columns}} は列数が異なります",
-      "declared_size_missing": "列 '{{column}}': サイズを宣言するには、精度とスケールを持つ数値型が必要です"
+      "declared_size_missing": "列 '{{column}}': サイズを宣言するには、精度とスケールを持つ数値型が必要です",
+      "registration_tag": "列 {{column}}：登録時に列へ付けられるのは natural_language と nl_timestamp だけです。テーブルを登録してから「{{tag}}」を付けてください。",
+      "tags_at_registration": "列 {{column}}：タグはテーブルの登録時に付けます。登録済みのテーブルでは、タグを個別に付けるか外してください。"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",

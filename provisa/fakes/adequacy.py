@@ -34,6 +34,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from provisa.audit.context import SystemReader, read_as
 from provisa.fakes.kinds import (
     Bucket,
     FakeKind,
@@ -462,6 +463,7 @@ async def _record_findings(conn: Any, rows: list[dict], at: Any) -> None:
     await fq.clear_unseen(conn, seen, judgments=(fq.FAKE,), findings=CHECKS, at=at)
 
 
+@read_as(SystemReader.FAKE_CHECKS)  # REQ-203
 async def scheduled_run(org_id: str) -> dict[str, int]:
     """``org_id``'s checks, run by the scheduler."""
     from provisa.api.app import state
