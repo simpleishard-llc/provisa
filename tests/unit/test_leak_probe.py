@@ -172,3 +172,95 @@ def test_what_grew_lists_only_growth_when_more_shrank_than_grew(monkeypatch):
     finally:
         tracemalloc.stop()
     assert kept and after["grew"] and all(g["size_diff"] > 0 for g in after["grew"])
+
+
+def test_a_kept_object_is_named_by_what_keeps_it():
+    """REQ-2006: an org runtime no longer served is told with the chain that holds it."""
+    from provisa.core import held_sizes
+
+    class Runtime:
+        pass
+
+    class Plan:
+        def __init__(self, runtime):
+            self.runtime = runtime
+
+    kept = Runtime()
+    held_sizes.__dict__["_plans_of_test"] = {"acme": Plan(kept)}
+    try:
+        chain = leak_probe.holders(kept)
+    finally:
+        del held_sizes.__dict__["_plans_of_test"]
+    assert chain[0].endswith("Plan.runtime"), chain
+    assert "dict[1]['acme']" in chain and "held_sizes['_plans_of_test']" in chain[-1], chain
+
+
+def test_an_object_held_where_the_collector_does_not_see_is_told():
+    """A running function's variable is no referrer: what it holds is told by its count."""
+    import threading
+
+    class Runtime:
+        pass
+
+    class Surface:
+        def __init__(self, runtime):
+            self.runtime = runtime
+
+    go, held = threading.Event(), threading.Event()
+
+    def _hold(box):
+        surface = box.pop()
+        held.set()
+        go.wait()
+        del surface
+
+    runtime = Runtime()
+    thread = threading.Thread(target=_hold, args=([Surface(runtime)],))
+    thread.start()
+    held.wait()
+    try:
+        told = leak_probe.holders(runtime)
+    finally:
+        go.set()
+        thread.join()
+    assert any(t.startswith("unseen x1") and t.endswith("Surface") for t in told), told
+
+
+def test_runtimes_answers_the_ones_kept_after_they_are_served_no_more(monkeypatch):
+    """REQ-2006: a runtime dropped from the registry and still referenced is listed as kept."""
+    from provisa.api.app import state
+    from provisa.api.org_runtime import OrgRegistry, OrgRuntime
+
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    registry = OrgRegistry()
+    monkeypatch.setattr(state, "org_registry", registry)
+    runtime = OrgRuntime("sbxkeptbytest")
+    registry.set("sbxkeptbytest", runtime)
+    client = TestClient(_app())
+    answer = client.get("/debug/leak-probe?runtimes=true").json()
+    assert "sbxkeptbytest/prod" in answer["served"]
+    registry.invalidate("sbxkeptbytest")
+    answer = client.get("/debug/leak-probe?runtimes=true").json()
+    assert "sbxkeptbytest/prod" in [k["org"] for k in answer["kept"]]
+    assert answer["objects"] > 0 and answer["collection_s"] > 0
+    del runtime
+    answer = client.get("/debug/leak-probe?runtimes=true").json()
+    assert "sbxkeptbytest/prod" not in [k["org"] for k in answer["kept"]]
+
+
+def test_the_objects_new_since_they_were_marked_are_told_with_what_holds_them(monkeypatch):
+    from provisa.core import held_sizes
+
+    class Entry:
+        def __init__(self):
+            self.facts = []
+
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    client = TestClient(_app())
+    client.get("/debug/leak-probe?objects=grown")  # what a first call loads is there already
+    assert client.get("/debug/leak-probe?objects=mark").json()["marked"] > 0
+    monkeypatch.setitem(held_sizes.__dict__, "_entries_of_test", [Entry() for _ in range(5000)])
+    grown = client.get("/debug/leak-probe?objects=grown").json()
+    named = next(t for t in grown["types"] if t.endswith("Entry"))
+    assert 4500 < grown["types"][named] <= 5000  # a few are at a freed object's address
+    assert any("held_sizes['_entries_of_test']" in chain for chain in grown["held_by"]), grown

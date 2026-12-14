@@ -49,7 +49,7 @@ from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart, set_
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.entitlements.lists import HeldEntitlements, HeldList, IdpLists
 from provisa.entitlements.mask import MaskCache
-from provisa.core import model_epochs, request_deadline
+from provisa.core import identity_caches, model_epochs, request_deadline
 from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.env_classes import BINDING_COLUMN, SYNTHETIC
 from provisa.core.environments import PROD
@@ -442,6 +442,13 @@ class OrgRuntime:
         # REQ-2404: every attribute but the caches below may decide a plan, one added later too.
         if self.served and name not in _DECIDES_NO_PLAN:
             model_epochs.moved()
+
+    def let_go(self) -> None:
+        """It is served no more: its kept plans go, which would hold it whole for the process's
+        life (``CompiledQueryCache.close``), and what other modules worked out from its model's
+        lists, with the lists (``identity_caches``). Work still running on it makes its own."""
+        self.compiled_query_cache.close()
+        identity_caches.forget(self.served_model.tables, self.served_model.tracked_functions)
 
     @property
     def model(self) -> GovernedModel:
@@ -1226,6 +1233,8 @@ def _retire(
     makes a new EngineRuntime, so one left open leaked its connection, its sources' pools and its
     file per rebuild, and a retired sandbox org kept its DuckDB file open after the org was gone.
 
+    REQ-2149: it lets go of what would keep it in memory (:meth:`OrgRuntime.let_go`).
+
     REQ-1316: the engine is in ``retired`` until it is closed. The process's shutdown cancels the
     background work that closes it here, or refuses it, and closes what is left there itself."""
     from provisa.core.connection_loop import BackgroundShuttingDown, spawn_background
@@ -1236,6 +1245,7 @@ def _retire(
         engine = _RetiredEngine(runtime, retired)
     for hook in retire_hooks:
         hook(runtime)
+    runtime.let_go()
     live, runtime.live_engine = runtime.live_engine, None
     try:
         if live is not None:

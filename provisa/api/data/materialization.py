@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from provisa.cache.values_cte import InlineRows
+from provisa.core import identity_caches
 from provisa.core.connection_loop import spawn_background
 from provisa.core.read_refusal import SourceUnavailable
 from provisa.federation.model_answers import answers_in_force
@@ -303,7 +304,7 @@ def statement_reads(
 
 # The indexes of the lists recently published, by the list's id: one per runtime serving reads
 # (an org each), the oldest dropped past the bound.
-_TABLE_INDEXES: dict[int, _TableIndex] = {}
+_TABLE_INDEXES: dict[int, _TableIndex] = identity_caches.registered({})
 _TABLE_INDEXES_HELD = 16
 _TABLE_INDEXES_LOCK = threading.Lock()
 
@@ -317,7 +318,7 @@ def _table_index(state) -> _TableIndex:
     index = _TableIndex(tables)
     with _TABLE_INDEXES_LOCK:  # request threads publish indexes side by side
         while len(_TABLE_INDEXES) >= _TABLE_INDEXES_HELD:
-            del _TABLE_INDEXES[next(iter(_TABLE_INDEXES))]
+            _TABLE_INDEXES.pop(next(iter(_TABLE_INDEXES)), None)
         _TABLE_INDEXES[id(tables)] = index
     return index
 

@@ -167,15 +167,32 @@ jobs:
           docker tag provisa/provisa-demo:ci "ghcr.io/simpleishard-llc/provisa-demo:$GITHUB_SHA"
           docker push "ghcr.io/simpleishard-llc/provisa-demo:$GITHUB_SHA"
 
-      # The tiers' whole logs when a template does not prepare or a demo does not open: the
-      # failure prints only their tails.
+      # REQ-2006: a tier that stood still while the demos opened has its threads' stacks in its log
+      # (provisa/api/demo_tier_watch.py), whether or not the demos all opened afterwards.
+      - name: Did a tier stand still while the demos opened
+        id: froze
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          if [ -d "$RUNNER_TEMP/demo-open" ]; then
+            found="$(find "$RUNNER_TEMP/demo-open" -maxdepth 2 -name froze.log)"
+            if [ -n "$found" ]; then
+              echo "seen=true" >> "$GITHUB_OUTPUT"
+              echo "::warning title=The demo tier stood still::its threads are in open.log, in demo-image-tier-logs"
+            fi
+          fi
+
+      # The tiers' whole logs when a template does not prepare, a demo does not open or a tier
+      # stood still: the failure prints only their tails.
       - name: Keep the preparing and opening tiers' logs
-        if: failure()
+        if: failure() || steps.froze.outputs.seen == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: demo-image-tier-logs
           path: |
             ${{ runner.temp }}/demo-prepare/prepare.log
             ${{ runner.temp }}/demo-open/open.log
+            ${{ runner.temp }}/demo-open/froze.log
             ${{ runner.temp }}/demo-open/regions-*/open.log
+            ${{ runner.temp }}/demo-open/regions-*/froze.log
           if-no-files-found: ignore

@@ -15,7 +15,9 @@ does -- because what it answers is the process's own: its asyncio tasks across e
 threads, how many entries each org-kept map holds (``org_forget.sizes``, the same set an org's
 deletion clears) and each process-wide map (``held_sizes``), each connection pool's open and
 checked-out connections, and, when the process was started under ``PYTHONTRACEMALLOC``, the memory its
-Python allocations hold and the allocation sites that grew since the last call. Resident memory, file descriptors and
+Python allocations hold and the allocation sites that grew since the last call. ``?runtimes=true``
+answers the org runtimes the process still holds, the ones it serves no more by what keeps them
+(REQ-2006). Resident memory, file descriptors and
 sockets the test reads of the process from outside.
 """
 
@@ -26,9 +28,12 @@ import collections
 import gc
 import os
 import re
+import sys
 import threading
+import time
 import tracemalloc
-from typing import Any
+import types
+from typing import Any, Literal
 
 #: The flag that mounts the probe.
 ENV = "PROVISA_LEAK_PROBE"
@@ -91,6 +96,147 @@ def _thread_stacks() -> list[dict[str, Any]]:
     ]
 
 
+def _link(holder: Any, held: Any) -> str:
+    """``holder`` and what it holds ``held`` under, in a line: a module by its name, a map by the
+    key, an object by its type and attribute."""
+    if isinstance(holder, types.FrameType):
+        return f"frame {holder.f_code.co_filename}:{holder.f_lineno} {holder.f_code.co_name}"
+    if isinstance(holder, dict):
+        key = next((k for k, v in holder.items() if v is held), None)
+        named = f"module {holder['__name__']}" if "__spec__" in holder else f"dict[{len(holder)}]"
+        return f"{named}[{str(key)[:80]!r}]"
+    name = getattr(holder, "__qualname__", None)
+    said = f"{type(holder).__module__}.{type(holder).__qualname__}" + (f" {name}" if name else "")
+    under = next((k for k, v in getattr(holder, "__dict__", {}).items() if v is held), None)
+    return f"{said}.{under}" if under else said
+
+
+def holders(target: Any, depth: int = 16, ignore: tuple[Any, ...] = ()) -> list[str]:
+    """The shortest chain of objects keeping ``target`` alive, nearest first: up to a module, a
+    frame, or the last one found, then what is held from where the collector does not see.
+    ``ignore``: the caller's own containers of it."""
+    walked, held_by, rooted = _walk(target, depth, ignore)
+    chain, place = [], len(walked) - 1
+    while place:
+        chain.append(_link(walked[place], walked[held_by[place]]))
+        place = held_by[place]
+    chain.reverse()
+    return chain if rooted else [*chain, *_held_unseen(walked)]
+
+
+def _walk(
+    target: Any, depth: int, ignore: tuple[Any, ...]
+) -> tuple[list[Any], dict[int, int], bool]:
+    """What refers to ``target``, nearest first, each with the place of what it holds; and whether
+    the last of them is a module or a frame, where the walk ends."""
+    walked: list[Any] = [target]  # kept alive, so no id below is reused during the walk
+    held_by: dict[int, int] = {}
+    place = {id(target): 0}
+    front: list[Any] = [target]
+    for _ in range(depth):
+        referrers = gc.get_referrers(*front)
+        own = {id(walked), id(front), id(referrers), id(place), id(held_by), id(ignore)}
+        own.update(map(id, ignore))
+        begun = len(walked)
+        for holder in referrers:
+            if id(holder) in place or id(holder) in own:
+                continue
+            of = next((place[id(r)] for r in gc.get_referents(holder) if id(r) in place), None)
+            if of is None:
+                continue
+            place[id(holder)] = len(walked)
+            held_by[len(walked)] = of
+            walked.append(holder)
+            if isinstance(holder, types.FrameType) or (
+                isinstance(holder, dict) and "__spec__" in holder
+            ):
+                return walked, held_by, True
+        front = walked[begun:]
+        if not front:
+            break
+    return walked, held_by, False
+
+
+def _held_unseen(walked: list[Any], most: int = 12) -> list[str]:
+    """Of ``walked``, nearest first, the objects with more references than the collector can see:
+    what a running function's variable or a native library's object holds, which no referrer names."""
+    seen = dict.fromkeys(map(id, walked), 0)
+    for holder in gc.get_objects():
+        for held in gc.get_referents(holder):
+            if id(held) in seen:
+                seen[id(held)] += 1
+    unseen = []
+    for place in range(len(walked)):
+        # Its own argument is the one reference getrefcount adds; ``walked`` is seen above.
+        more = sys.getrefcount(walked[place]) - 1 - seen[id(walked[place])]
+        if more > 0 and not isinstance(walked[place], (type, types.ModuleType)):
+            unseen.append(f"unseen x{more}: {_told(walked[place])}")
+            if len(unseen) == most:
+                break
+    return unseen
+
+
+def _told(held: Any) -> str:
+    """``held`` in a line: its type, its name where it has one, a map's first keys."""
+    name = getattr(held, "__qualname__", None)
+    said = f"{type(held).__module__}.{type(held).__qualname__}" + (f" {name}" if name else "")
+    return f"{said} {[str(k)[:40] for k in list(held)[:5]]}" if isinstance(held, dict) else said
+
+
+#: How many of the objects new since they were marked are traced to what holds them.
+_TRACED = 24
+
+
+def _mark(marked: set[int]) -> dict[str, Any]:
+    """Remember the objects there are now, in ``marked``, for a later :func:`_grown`."""
+    gc.collect()
+    marked.clear()
+    marked.update(map(id, gc.get_objects()))
+    return {"marked": len(marked)}
+
+
+def _grown(marked: set[int]) -> dict[str, Any]:
+    """The objects there are now and were not when they were ``marked``: how many of each type, and
+    what holds an even sample of them. One at the address of a marked object freed since is not told
+    from it, so the counts are a little low."""
+    gc.collect()
+    every = gc.get_objects()
+    new = [o for o in every if id(o) not in marked]
+    by_type = collections.Counter(f"{type(o).__module__}.{type(o).__qualname__}" for o in new)
+    sample = new[:: max(1, len(new) // _TRACED)][:_TRACED]
+    ends = collections.Counter(
+        " < ".join(holders(o, ignore=(every, new, sample))[-5:]) for o in sample
+    )
+    return {"types": dict(by_type.most_common(12)), "held_by": dict(ends.most_common())}
+
+
+def _runtimes() -> dict[str, Any]:
+    """The org runtimes this process serves, and the ones it keeps though it serves them no more,
+    each with the objects that keep it (:func:`holders`); and what a full collection costs, which
+    stops every thread: its seconds, and how many objects it walks."""
+    from provisa.api.app import state
+    from provisa.api.org_runtime import OrgRuntime
+
+    # What the process froze once it was ready (app_startup) is walked too: it may be what holds.
+    gc.unfreeze()
+    gc.collect()
+    began = time.monotonic()
+    gc.collect()
+    took = time.monotonic() - began
+    served = {id(rt) for rt in state.org_registry.every_runtime()}
+    every = [o for o in gc.get_objects() if type(o) is OrgRuntime]
+    kept = [rt for rt in every if id(rt) not in served]
+    return {
+        "served": sorted(f"{rt.org_id}/{rt.env}" for rt in every if id(rt) in served),
+        "kept": [
+            {"org": f"{rt.org_id}/{rt.env}", "held_by": holders(rt, ignore=(every, kept))}
+            for rt in kept
+        ],
+        "collection_s": took,
+        "objects": len(gc.get_objects()),
+    }
+
+
 def mount(app: Any) -> None:
     """Mount ``/debug/leak-probe`` on ``app`` when :data:`ENV` is set; otherwise nothing."""
     if not enabled():
@@ -103,16 +249,28 @@ def mount(app: Any) -> None:
     from concurrent.futures import ThreadPoolExecutor
 
     last: list[tracemalloc.Snapshot] = []
+    marked: set[int] = set()
     # One thread of the probe's own, there from its first call on: work handed to the loop's
     # default executor started threads of its own, read as the process's growth.
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="leak-probe")
 
     @app.get("/debug/leak-probe")
-    async def leak_probe(top: int = 15, stacks: bool = False, hold: bool = False) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    async def leak_probe(  # pyright: ignore[reportUnusedFunction]
+        top: int = 15,
+        stacks: bool = False,
+        hold: bool = False,
+        runtimes: bool = False,
+        objects: Literal["mark", "grown"] | None = None,
+    ) -> dict[str, Any]:
         if stacks:
             # What each thread is doing, without a snapshot: the next growth reading still
             # compares against the last one.
             return {"stacks": _thread_stacks()}
+        if objects is not None:
+            read = _mark if objects == "mark" else _grown
+            return await asyncio.get_running_loop().run_in_executor(worker, read, marked)
+        if runtimes:
+            return await asyncio.get_running_loop().run_in_executor(worker, _runtimes)
         # Garbage first: cyclic garbage awaiting its collection is not held, and counted as if it
         # were it looked like growth (a SPARQL request's vocabulary is freed only by a full pass).
         # The snapshot walks every traced block: off the loop, which goes on serving.
