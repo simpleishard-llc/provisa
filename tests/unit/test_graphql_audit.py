@@ -62,8 +62,24 @@ _CTX = CompilationContext(
 )
 
 
+@pytest.fixture(scope="module")
+def served_app():
+    """The real application, with a route raising whatever ``fail_with`` holds: what a client is
+    answered for an error raised out of a route."""
+    from provisa.api.app import create_app
+
+    app = create_app()
+    app.state.fail_with = None
+
+    @app.get("/_failure_probe")
+    async def _probe():  # pyright: ignore[reportUnusedFunction]
+        raise app.state.fail_with
+
+    return app
+
+
 @pytest.fixture
-def audited(monkeypatch):
+def audited(served_app, monkeypatch):
     """The endpoint harness with a tenant database, an acting principal and the audit rows the
     writer inserted. ``rows()`` waits for the writer; ``gate`` holds the INSERT back."""
     from provisa.audit.writer import audit_writer_status, flush_audit
@@ -86,7 +102,7 @@ def audited(monkeypatch):
         "provisa.audit.provenance.enforced_for_request",
         lambda _state, _role, _ctx: lambda table_ids: {"tables": list(table_ids)},
     )
-    harness = _endpoint_harness(monkeypatch)
+    harness = _endpoint_harness(monkeypatch, exception_handlers=served_app.exception_handlers)
     harness.state.tenant_db = object()
     harness.state.record_db = harness.state.tenant_db
     harness.state.hot_counts = None  # REQ-826: no Hot-count store; counting has its own tests
@@ -196,6 +212,85 @@ def test_a_vector_model_error_is_audited_with_the_400_it_answers(audited, monkey
     assert [r["status_code"] for r in audited.rows()] == [400]
 
 
+def _redis_unreachable() -> Exception:
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    return RedisConnectionError("Error 61 connecting to localhost:6379. Connection refused.")
+
+
+def _upstream_refusal() -> Exception:
+    """An upstream service's own error, carrying the status that service answered Provisa with."""
+    exc = RuntimeError("rate limited")
+    exc.status_code = 429  # pyright: ignore[reportAttributeAccessIssue]
+    return exc
+
+
+def _conflict() -> Exception:
+    from starlette.exceptions import HTTPException
+
+    return HTTPException(409, "conflict")
+
+
+def _write_refused() -> Exception:
+    from provisa.compiler.write_admission import WriteNotSupported
+
+    return WriteNotSupported("orders", "update")
+
+
+@pytest.mark.parametrize(
+    ("failure", "status"),
+    [
+        (_redis_unreachable, 500),
+        (_upstream_refusal, 500),
+        (_write_refused, 400),
+        (_conflict, 409),
+        (lambda: PermissionError("refused"), 403),
+        (lambda: TimeoutError("out of time"), 504),
+    ],
+)
+def test_a_failure_is_audited_with_the_status_the_client_is_sent(
+    audited, served_app, monkeypatch, failure, status
+):
+    """redis-py's errors carry ``status_code = None``, which was recorded as the answer: the
+    insert failed on NOT NULL and the row was never written. An attribute of the error is not what
+    the client is sent; the app's handler for it is."""
+    from fastapi.testclient import TestClient
+
+    from provisa.api.data import endpoint
+
+    exc = failure()
+
+    async def _fail(*args, **kwargs):
+        raise exc
+
+    monkeypatch.setattr(endpoint, "_handle_query", _fail)
+    served_app.state.fail_with = exc
+    client = TestClient(served_app, raise_server_exceptions=False)
+    assert client.get("/_failure_probe").status_code == status
+    with pytest.raises(Exception):  # noqa: B017 - whichever error the case raises
+        audited.call(_QUERY)
+    assert [r["status_code"] for r in audited.rows()] == [status]
+
+
+def test_a_refused_mutation_is_audited_as_the_403_it_answers(audited, monkeypatch):
+    """A mutation's PermissionError reaches the app's handler as raised: 403, which the
+    policy_denials report reads."""
+    from graphql import parse
+
+    from provisa.api.data import endpoint
+
+    async def _refuse(*args, **kwargs):
+        raise PermissionError("role may not write orders")
+
+    monkeypatch.setattr(
+        endpoint, "parse_query", lambda schema, query, variables=None, *, ctx: parse(query)
+    )
+    monkeypatch.setattr(endpoint, "_handle_mutation", _refuse)
+    with pytest.raises(PermissionError):
+        audited.call('mutation { insert_orders(objects: [{region: "eu"}]) { affected_rows } }')
+    assert [r["status_code"] for r in audited.rows()] == [403]
+
+
 def test_a_normalized_read_is_audited(audited, monkeypatch):
     from provisa.api.data import endpoint
 
@@ -278,6 +373,7 @@ def test_a_response_cache_hit_records_the_cache_route(audited, monkeypatch):
         dialect=None,
         route_reason="",
         sql="",
+        cache_hit=None,
     )
     opened: list[int] = []
 

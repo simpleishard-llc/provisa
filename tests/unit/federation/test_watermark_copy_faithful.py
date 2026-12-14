@@ -168,7 +168,19 @@ async def test_a_table_only_added_to_is_never_read_for_its_keys(tmp_path):
     assert await copy.rows() == source.sql("SELECT * FROM orders ORDER BY id")
 
 
-async def test_a_soft_delete_is_used_instead_and_needs_no_comparison(tmp_path):
+@pytest.fixture(autouse=True)
+def noted(monkeypatch) -> list[tuple[tuple[str, str, str], list[dict]]]:
+    """The rows a delta names as gone for the table's text embeddings (REQ-2282)."""
+    told: list[tuple[tuple[str, str, str], list[dict]]] = []
+
+    async def rows_changed(_state, key, rows):
+        told.append((key, rows))
+
+    monkeypatch.setattr("provisa.vector.text_runtime.rows_changed", rows_changed)
+    return told
+
+
+async def test_a_soft_delete_is_used_instead_and_needs_no_comparison(tmp_path, noted):
     columns = [*_COLS, ("gone", "boolean")]
     source = _Source("id INTEGER, note TEXT, updated_at INTEGER, gone BOOLEAN", (1, "a", 1, False))
     soft = DeltaConfig(deletes="tombstone", tombstone_column="gone")
@@ -178,6 +190,9 @@ async def test_a_soft_delete_is_used_instead_and_needs_no_comparison(tmp_path):
     await copy.refresh()
     assert await copy.rows() == []
     assert len(source.sent) == 1
+    # The copy no longer holds the row, so the delta is what names it.
+    ((key, rows),) = noted
+    assert key == ("src", "main", "orders") and [r["id"] for r in rows] == [1]
 
 
 async def test_a_row_edited_out_of_the_landing_filter_leaves_the_copy(tmp_path):

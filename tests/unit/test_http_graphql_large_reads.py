@@ -310,11 +310,14 @@ def test_the_first_rows_are_sent_before_the_last_are_read(server):
         sock.sendall(_asked_for_all())
         got = sock.recv(4096)
         assert got.startswith(b"HTTP/1.1 200 OK\r\n"), got
-        _until(lambda: _reading(watch) == ["ClientWrite"])
-        for _ in range(10):
-            assert _reading(watch) == ["ClientWrite"], (
-                "the source was read to its end before the client took the rows"
-            )
+        # While the kernel still takes rows the source waits and goes on by turns: it has stopped when
+        # it is found waiting every time for a second.
+        waited, deadline = 0, time.monotonic() + 20
+        while waited < 10:
+            waits = _reading(watch)
+            assert waits, "the source was read to its end before the client took the rows"
+            assert time.monotonic() < deadline, f"the source never stopped for the client: {waits}"
+            waited = waited + 1 if waits == ["ClientWrite"] else 0
             time.sleep(0.1)
 
 

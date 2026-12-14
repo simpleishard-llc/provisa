@@ -968,7 +968,7 @@ def _kept_field(
 ) -> http_graphql.Field:
     """The field as the adapter answers it."""
     from provisa.api.json_response import dumps
-    from provisa.executor.json_encoders import plan_tuples
+    from provisa.executor.json_encoders import plan_tuples, written_by
     from provisa.executor.serialize import to_one_truncated
 
     plan, compiled = answered.plan, answered.compiled
@@ -990,7 +990,7 @@ def _kept_field(
         template = bind.Template(written, slots)
     except TypeError as why:
         # REQ-2404 (docs/arch/compiled-operations.md, "Rules"): a value of a type the binder does
-        # not hold, as the decimal a sized numeric is compared with (REQ-1961), is Python's to bind.
+        # not hold, as text no UTF-8 writes, is Python's to bind.
         raise _Pythons(f"the binder holds no such value: {why}") from why
     nested = set()
     for path in {c.nested_in for c in compiled.columns if c.nested_in}:
@@ -1001,7 +1001,7 @@ def _kept_field(
         dumps(compiled.root_field) + b":",
         template,
         state.source_pools.get(plan.source_id).lender,
-        plan_tuples(compiled.columns),
+        plan_tuples(compiled.columns, written_by(plan)),
         answered.libpq_columns,
         kind=kind,
         limit=compiled.result_limit,

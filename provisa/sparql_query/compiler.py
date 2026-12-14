@@ -84,6 +84,7 @@ from provisa.gql.expr_ast import (
     TypedLiteral,
     Unary,
     Variable,
+    walk,
 )
 from provisa.gql.ir import (
     AltPath,
@@ -298,6 +299,9 @@ class _Group:
     same: list[tuple[str, str]] = field(default_factory=list)
     #: The commands its SERVICE clauses call (REQ-2402): each column binds its variable.
     calls: list[CommandCall] = field(default_factory=list)
+    #: An EXISTS, NOT EXISTS or MINUS pattern: a condition the asker wrote, so what it needs of a
+    #: masked column is refused as any other condition on it is (REQ-531).
+    asked: bool = False
 
     def columns(self) -> set[str]:
         """The variables its commands' columns bind."""
@@ -435,6 +439,7 @@ def _one_pattern(p: CompValue, what: str) -> _Group:
     if len(groups) != 1:
         raise SparqlRefused(f"A {what} holding a UNION is not supported")
     _no_calls(groups[0], what)
+    groups[0].asked = True
     return groups[0]
 
 
@@ -1500,10 +1505,10 @@ class _Lowering:
         bound = bindings.get(var)
         if bound is None:
             bindings[var] = (value, datatype)
-            return [IsNull(value, negated=True)]
+            return [IsNull(value, negated=True, implied=True)]
         if var in self._columns:
             return [
-                IsNull(value, negated=True),
+                IsNull(value, negated=True, implied=True),
                 self._joined_column(var, value, datatype, bindings),
             ]
         if isinstance(bound[0], IriConst):
@@ -1644,6 +1649,10 @@ class _Lowering:
             finally:
                 self._placed = placed
             where = step.where.expression if step.where is not None else None
+            if opt.asked and where is not None:
+                for e in walk(where):
+                    if isinstance(e, IsNull):
+                        e.implied = False
             if step.matches:
                 out.append(SubqueryExpr("EXISTS", _exists_body(step.matches, where)))
             elif where is not None:

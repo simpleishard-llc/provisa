@@ -19,7 +19,6 @@ Returns None when the SQL cannot be represented as a Cypher pattern query.
 from __future__ import annotations
 
 import string
-from dataclasses import dataclass
 from typing import cast
 
 import sqlglot
@@ -27,6 +26,7 @@ import sqlglot.expressions as exp
 
 from provisa.gql.label_map import CypherLabelMap, RelationshipMapping
 from provisa.cypher.sql_to_cypher_helpers import (
+    LateralPick,
     UntranslatableSubquery,
     _resolve_label,
     _rel_type_from_on,
@@ -34,6 +34,7 @@ from provisa.cypher.sql_to_cypher_helpers import (
     _src_alias_from_on,
     cypher_expr,
     is_true,
+    lateral_pick,
     rel_pattern,
 )
 from provisa.cypher.sql_to_cypher_junction import (
@@ -57,50 +58,6 @@ from provisa.cypher.sql_to_cypher_agg import (
 # rel_pattern is the whole inter-node pattern including its arrows -- direction is part of the
 # resolved relationship, not something the emitter can assume from SQL join order.
 JoinSegment = tuple[bool, str, str, str, str, int | None, bool]
-
-
-@dataclass(frozen=True)
-class LateralPick:
-    """A to-many field's own pick of each parent's rows (a LATERAL's ORDER BY, OFFSET and LIMIT):
-    its order keys as (SQL column, descending), its offset and its limit."""
-
-    order: tuple[tuple[str, bool], ...]
-    offset: int | None
-    limit: int | None
-
-
-def _lateral_pick(inner: exp.Select, correlation_only: bool) -> LateralPick | None:
-    """``inner``'s pick of the parent's rows, or None when it picks none. Refused
-    (UntranslatableSubquery) where Cypher has no exact form: a condition beside the
-    correlation, DISTINCT (ON), an ordering by anything but a column, or nulls placed other than
-    Cypher places them (last ascending, first descending)."""
-    if not correlation_only:
-        raise UntranslatableSubquery("a to-many field's condition beside its relationship")
-    if inner.args.get("distinct"):
-        raise UntranslatableSubquery("a to-many field's distinct_on")
-    order: list[tuple[str, bool]] = []
-    for item in (inner.args.get("order") or exp.Order(expressions=[])).expressions:
-        key = item.this
-        if not isinstance(key, exp.Column):
-            raise UntranslatableSubquery(f"ordering a to-many field by {key.sql()}")
-        desc = bool(item.args.get("desc"))
-        if bool(item.args.get("nulls_first")) != desc:
-            raise UntranslatableSubquery("a to-many field ordered with its nulls placed otherwise")
-        order.append((key.name, desc))
-
-    def _number(arg: str) -> int | None:
-        node = inner.args.get(arg)
-        value = getattr(node, "expression", None) if node is not None else None
-        if value is None:
-            return None
-        if not isinstance(value, exp.Literal):
-            raise UntranslatableSubquery(f"a to-many field's {arg} {value.sql()}")
-        return int(value.this)
-
-    offset, limit = _number("offset"), _number("limit")
-    if not order and offset is None and limit is None:
-        return None
-    return LateralPick(order=tuple(order), offset=offset, limit=limit)
 
 
 def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
@@ -1046,7 +1003,7 @@ def _process_lateral_join(
                 if inner_where is not None
                 else []
             )
-            pick = _lateral_pick(inner_select, len(conjuncts) == 1)
+            pick = lateral_pick(inner_select, len(conjuncts) == 1)
             if pick is not None:
                 picks[lateral_alias] = pick
             # A LATERAL carries no ON clause, so the ordered label pair is the only evidence.

@@ -1,8 +1,9 @@
 //! An Arrow cell as the Python value the product holds for it: `column_values` for a top-level
 //! column (`to_pylist`, an interval as the IR interval, PostgreSQL's infinite date or µs timestamp
-//! as the IR infinity) and plain `to_pylist` below it. Every Arrow type pyarrow converts is read;
-//! the conversions `to_pylist` refuses (a date past year 9999, a duration past a billion days, a
-//! struct with repeated field names) fail as it fails, for every row of the column.
+//! as the IR infinity) and plain `to_pylist` below it. Every Arrow type pyarrow converts is read. A
+//! date or timestamp is read whatever its year, and PostgreSQL's infinities at any depth (REQ-1908,
+//! REQ-2171); the other conversions `to_pylist` refuses (a duration past a billion days, a struct
+//! with repeated field names) fail as it fails, for every row of the column.
 
 use std::borrow::Cow;
 
@@ -11,8 +12,6 @@ use arrow::buffer::NullBuffer;
 use arrow::datatypes::*;
 
 use pgwire_encoder::tz;
-
-use crate::fmt;
 
 /// Why an answer cannot be written. `Value` is an error the product's path raises (a ValueError,
 /// OverflowError, KeyError: a 500); the two refusals are REQ-1867's, answered by name.
@@ -46,8 +45,9 @@ pub struct Dec<'a> {
 /// PostgreSQL holds an instant (ir_arrow._floor_to_micros).
 #[derive(Clone, Copy, Debug)]
 pub struct Dt {
-    /// Microseconds from 1970-01-01T00:00 of the local wall clock.
-    pub local_us: i64,
+    /// Microseconds from 1970-01-01T00:00 of the local wall clock: PostgreSQL's last timestamps
+    /// (294276-12-31) are past an i64 of them.
+    pub local_us: i128,
     /// The UTC offset in seconds; None for a naive value.
     pub offset: Option<i32>,
     /// Its tzinfo, for its repr.
@@ -84,8 +84,8 @@ pub enum P<'a> {
     /// A Decimal NaN, sNaN or infinity (OData's exact read of JSON text): `NaN`, `sNaN`,
     /// `Infinity`, `-Infinity`, ...
     DecSpecial(Cow<'a, str>),
-    /// A `date`: days from 1970-01-01, year within 1..=9999.
-    Date(i32),
+    /// A date of any year: days from 1970-01-01.
+    Date(i64),
     /// The IR infinite date (`ir_types.infinite_date`), 1 or -1.
     InfDate(i8),
     Dt(Dt),
@@ -158,9 +158,12 @@ const DATE_INF: i32 = i32::MAX;
 const TS_INF: i64 = i64::MAX;
 const TD_MAX_DAYS: i128 = 999_999_999;
 const DAY_US: i64 = 86_400_000_000;
-/// Microseconds from 1970 of 0001-01-01T00:00 and of 10000-01-01T00:00.
-const MIN_US: i64 = -62_135_596_800_000_000;
-const END_US: i64 = 253_402_300_800_000_000;
+/// Seconds from 1970 of 0001-01-01T00:00 and of 10000-01-01T00:00.
+const YEAR_1: i64 = -62_135_596_800;
+const YEAR_10000: i64 = 253_402_300_800;
+/// The Gregorian calendar repeats every 400 years, a whole number of weeks, and so does a zone's
+/// yearly rule.
+const CYCLE: i64 = 146_097 * 86_400;
 
 /// The zone of an aware timestamp column, as PostgreSQL and zoneinfo read it (ir_arrow._zone):
 /// `UTC` and `+HH:MM` are fixed offsets (`datetime.timezone`), any other name an IANA zone, whose
@@ -190,32 +193,26 @@ impl Zone {
     }
 
     /// The offset in seconds at the UTC instant `utc_us` (`zone.fromutc`), and the tzinfo it gives.
-    pub fn offset_at(&self, utc_us: i64) -> (i32, Tz) {
+    /// The zone's tables hold years 1 to 9999: before them it is at its first offset, past them at
+    /// its yearly rule's, read a whole number of 400 years earlier.
+    pub fn offset_at(&self, utc_us: i128) -> (i32, Tz) {
         match self {
             Zone::Fixed(o) => (*o, Tz::Py(*o)),
-            Zone::Named(z, name) => (z.offset_at(utc_us.div_euclid(1_000_000)), Tz::Named(name)),
+            Zone::Named(z, name) => {
+                let secs = utc_us.div_euclid(1_000_000) as i64;
+                let held = if secs >= YEAR_10000 { YEAR_10000 - CYCLE + (secs - YEAR_10000) % CYCLE } else { secs.max(YEAR_1) };
+                (z.offset_at(held), Tz::Named(name))
+            }
         }
     }
 }
 
-pub fn date_ok(days: i64) -> Res<()> {
-    let (y, _, _) = fmt::civil(days);
-    if !(1..=9999).contains(&y) {
-        return err(format!("year {} is out of range", y));
-    }
-    Ok(())
-}
-
-fn dt_of(utc_us: i64, zone: Option<&Zone>) -> Res<Dt> {
+fn dt_of(utc_us: i128, zone: Option<&Zone>) -> Dt {
     let (offset, tz) = match zone.map(|z| z.offset_at(utc_us)) {
         Some((o, tz)) => (Some(o), tz),
         None => (None, Tz::Naive),
     };
-    let local = utc_us as i128 + offset.unwrap_or(0) as i128 * 1_000_000;
-    if !(MIN_US as i128..END_US as i128).contains(&local) {
-        return err("year is out of range");
-    }
-    Ok(Dt { local_us: local as i64, offset, tz })
+    Dt { local_us: utc_us + offset.unwrap_or(0) as i128 * 1_000_000, offset, tz }
 }
 
 /// A `timedelta` of `us` microseconds, which Python holds within a billion days (floor days).
@@ -285,13 +282,14 @@ pub enum Reader {
     VBin(BinaryViewArray),
     FBin(FixedSizeBinaryArray),
     Uuid(FixedSizeBinaryArray),
-    /// days; `top`: ±(2^31-1) is the IR infinity
-    Date32(PrimitiveArray<Date32Type>, bool),
+    /// days; ±(2^31-1) is the IR infinity
+    Date32(PrimitiveArray<Date32Type>),
     Date64(PrimitiveArray<Date64Type>),
     /// raw time-of-day in `unit`
     Time(PrimitiveArray<Int64Type>, Unit),
-    /// raw instants, unit, zone; `infinities` for a top-level µs column
-    Ts(PrimitiveArray<Int64Type>, Unit, Option<Zone>, bool),
+    /// raw instants, unit, zone; ±(2^63-1) is the IR infinity, but of nanoseconds, where it is an
+    /// instant of 2262 (or 1677)
+    Ts(PrimitiveArray<Int64Type>, Unit, Option<Zone>),
     Dur(PrimitiveArray<Int64Type>, Unit),
     /// month_day_nano; `top`: the IR interval, else pyarrow's MonthDayNano
     Iv(IntervalMonthDayNanoArray, bool),
@@ -364,7 +362,7 @@ impl Reader {
             DataType::BinaryView => Reader::VBin(a.as_binary_view().clone()),
             DataType::FixedSizeBinary(16) if uuid => Reader::Uuid(a.as_fixed_size_binary().clone()),
             DataType::FixedSizeBinary(_) => Reader::FBin(a.as_fixed_size_binary().clone()),
-            DataType::Date32 => Reader::Date32(a.as_primitive::<Date32Type>().clone(), top),
+            DataType::Date32 => Reader::Date32(a.as_primitive::<Date32Type>().clone()),
             DataType::Date64 => Reader::Date64(a.as_primitive::<Date64Type>().clone()),
             DataType::Time32(TimeUnit::Second) => Reader::Time(i64s::<Time32SecondType>(a), Unit::S),
             DataType::Time32(_) => Reader::Time(i64s::<Time32MillisecondType>(a), Unit::Ms),
@@ -380,7 +378,7 @@ impl Reader {
                     TimeUnit::Microsecond => a.as_primitive::<TimestampMicrosecondType>().reinterpret_cast::<Int64Type>(),
                     TimeUnit::Nanosecond => a.as_primitive::<TimestampNanosecondType>().reinterpret_cast::<Int64Type>(),
                 };
-                Reader::Ts(raw, Unit::of(u), zone, top && *u == TimeUnit::Microsecond)
+                Reader::Ts(raw, Unit::of(u), zone)
             }
             DataType::Duration(u) => {
                 let raw = match u {
@@ -441,7 +439,7 @@ impl Reader {
             DataType::Dictionary(_, vt) => {
                 let d = a.as_any_dictionary();
                 let vf = Field::new("", (**vt).clone(), true).with_metadata(field.metadata().clone());
-                // column_values sees a dictionary, not a date or an interval: plain to_pylist.
+                // column_values sees a dictionary, not an interval: plain to_pylist.
                 Reader::Dict(d.normalized_keys(), d.keys().logical_nulls(), Box::new(Reader::new(&vf, d.values(), false)?))
             }
             DataType::Union(fields, mode) => {
@@ -499,9 +497,9 @@ impl Reader {
             Reader::LBin(a) => a.is_null(r),
             Reader::VBin(a) => a.is_null(r),
             Reader::FBin(a) | Reader::Uuid(a) => a.is_null(r),
-            Reader::Date32(a, _) => a.is_null(r),
+            Reader::Date32(a) => a.is_null(r),
             Reader::Date64(a) => a.is_null(r),
-            Reader::Time(a, _) | Reader::Ts(a, _, _, _) => a.is_null(r),
+            Reader::Time(a, _) | Reader::Ts(a, _, _) => a.is_null(r),
             Reader::Dur(a, _) => a.is_null(r),
             Reader::Iv(a, _) => a.is_null(r),
             Reader::List(_, n, _) | Reader::LList(_, n, _) | Reader::FList(_, _, n, _) | Reader::ListView(_, n, _) => {
@@ -554,20 +552,15 @@ impl Reader {
             Reader::VBin(a) => P::Bytes(Cow::Borrowed(a.value(r))),
             Reader::FBin(a) => P::Bytes(Cow::Borrowed(a.value(r))),
             Reader::Uuid(a) => P::Uuid(a.value(r).try_into().unwrap()),
-            Reader::Date32(a, top) => {
+            Reader::Date32(a) => {
                 let v = a.value(r);
-                if *top && (v == DATE_INF || v == -DATE_INF) {
+                if v == DATE_INF || v == -DATE_INF {
                     P::InfDate(if v > 0 { 1 } else { -1 })
                 } else {
-                    date_ok(v as i64)?;
-                    P::Date(v)
+                    P::Date(v as i64)
                 }
             }
-            Reader::Date64(a) => {
-                let d = a.value(r).div_euclid(86_400_000);
-                date_ok(d)?;
-                P::Date(d as i32)
-            }
+            Reader::Date64(a) => P::Date(a.value(r).div_euclid(86_400_000)),
             Reader::Time(a, u) => {
                 let v = a.value(r);
                 let us = if *u == Unit::Ns { v.div_euclid(1000).rem_euclid(DAY_US) } else { v * u.us_mult() };
@@ -576,20 +569,16 @@ impl Reader {
                 }
                 P::Time(us)
             }
-            Reader::Ts(a, u, zone, inf) => {
+            Reader::Ts(a, u, zone) => {
                 let v = a.value(r);
-                if *inf && (v == TS_INF || v == -TS_INF) {
-                    P::InfDt(if v > 0 { 1 } else { -1 }, zone.is_some())
-                } else if *u == Unit::Ns {
+                if *u == Unit::Ns {
                     // The instant floored to the microsecond, as PostgreSQL holds it: every int64
                     // of nanoseconds is one (no pandas NaT, no int64 bound on the local time).
-                    P::Dt(dt_of(v.div_euclid(1000), zone.as_ref())?)
+                    P::Dt(dt_of(v.div_euclid(1000) as i128, zone.as_ref()))
+                } else if v == TS_INF || v == -TS_INF {
+                    P::InfDt(if v > 0 { 1 } else { -1 }, zone.is_some())
                 } else {
-                    let us = (v as i128) * u.us_mult() as i128;
-                    if us < i64::MIN as i128 / 2 || us > i64::MAX as i128 / 2 {
-                        return err("year is out of range");
-                    }
-                    P::Dt(dt_of(us as i64, zone.as_ref())?)
+                    P::Dt(dt_of(v as i128 * u.us_mult() as i128, zone.as_ref()))
                 }
             }
             Reader::Dur(a, u) => {
@@ -649,7 +638,7 @@ impl Reader {
     /// full before any row is used, as `column_values` reads it.
     pub fn fallible(&self) -> bool {
         match self {
-            Reader::Date32(_, _) | Reader::Date64(_) | Reader::Time(_, _) | Reader::Ts(_, _, _, _) | Reader::Dur(_, _) => true,
+            Reader::Time(_, _) | Reader::Dur(_, _) => true,
             Reader::Iv(_, top) => *top,
             Reader::List(_, _, c) | Reader::LList(_, _, c) | Reader::FList(_, _, _, c) | Reader::ListView(_, _, c) => c.fallible(),
             Reader::Struct(_, kids, dup) => *dup || kids.iter().any(|k| k.1.fallible()),
@@ -727,5 +716,21 @@ mod tests {
         assert_eq!(ny.offset_at(2_512_549_948_000_000).0, -4 * 3600);
         assert_eq!(ny.offset_at(2_523_087_148_000_000).0, -5 * 3600);
         assert!(Zone::parse("Nowhere/Else").is_err());
+    }
+
+    #[test]
+    fn a_zone_has_an_offset_in_any_year() {
+        let ny = Zone::parse("America/New_York").unwrap();
+        // Summer and winter of 2049, then 400 and 400,000 years of rule on.
+        for cycles in [0, 1, 20, 1000] {
+            let on = cycles * CYCLE as i128 * 1_000_000;
+            assert_eq!(ny.offset_at(2_512_549_948_000_000 + on).0, -4 * 3600, "{cycles}");
+            assert_eq!(ny.offset_at(2_523_087_148_000_000 + on).0, -5 * 3600, "{cycles}");
+        }
+        // Local mean time before the zone's first transition, whatever the year.
+        assert_eq!(ny.offset_at(-9_000_000_000_000_000_000).0, -(4 * 3600 + 56 * 60 + 2));
+        for secs in [i64::MAX, i64::MIN] {
+            ny.offset_at(secs as i128 * 1_000_000);
+        }
     }
 }
