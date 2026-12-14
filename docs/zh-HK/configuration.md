@@ -37,7 +37,7 @@ sources:
     username: provisa
     password: ${env:PG_PASSWORD}  # secret resolution
     pool_min: 1
-    pool_max: 5
+    pool_max: 10
     use_pgbouncer: false
     pgbouncer_port: 6432
 ```
@@ -55,7 +55,7 @@ sources:
 | `password` | `""` | 支援 `${env:VAR}` 與 `${secret:NAME}` 認證參照 — 見[密鑰](secrets.md) |
 | `path` | `null` | 檔案型數據來源的檔案路徑或 URI |
 | `base_url` | `null` | API 數據來源的基底 URL |
-| `pool_min` / `pool_max` | `1` / `5` | 連線集區上下限 |
+| `pool_min` / `pool_max` | `1` / `10` | 連線集區上下限 |
 | `cache_enabled` | `true` | 切換此數據來源所有表的快取 |
 | `cache_ttl` | `null` | 秒；`null` 沿用全域預設；`-1` 永不過期 |
 | `federation_hints` | `{}` | 各連接器的延伸參數（dict[str,str]）；見下方類型參考。也包含引擎提示 `join`、`reorder` 和 `broadcast_size`，這是唯一送往引擎工作階段的鍵。其他每個鍵都是數據來源驅動程式或連接器的設定，所以在這裡放原始的引擎工作階段屬性沒有作用。 |

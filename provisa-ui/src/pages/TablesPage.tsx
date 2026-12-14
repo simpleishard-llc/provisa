@@ -1018,6 +1018,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
         onSectionChange={setSection}
         // REQ-1924: a table registered on its own whose columns its source does not describe.
         declaresColumns={saved === null && newRegistration?.declaresColumns === true}
+        textProposal={saved === null ? newRegistration?.textProposal : null}
       />
     </ReplicaBuildsContext.Provider>
   );

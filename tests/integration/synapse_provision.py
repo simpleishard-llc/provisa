@@ -75,6 +75,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from tests.integration.cloud_run_tag import az_tag_args
+from tests.workflow_log import masked
 
 # Regions tried, in order, when SYNAPSE_AZ_LOCATION is unset. US-first for round-trip latency from
 # the developer host; the European entries exist so a US-wide capacity block cannot strand the lane.
@@ -138,7 +139,7 @@ def _sql_password() -> str:
     runtime uses, so it connects only to say why an AAD login is refused (``_who_is_refused``).
     A weak literal would be a standing account."""
     body = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(24))
-    return f"Pv{body}9x"
+    return masked(f"Pv{body}9x")
 
 
 def _seed_parquet(directory: Path) -> Path:
@@ -265,7 +266,9 @@ def _who_is_refused(
         "--workspace-name", workspace, "-g", resource_group,
         "--query", "{login:login, sid:sid, tenantId:tenantId, type:administratorType}", "-o", "json",
     )  # fmt: skip
-    token = DefaultAzureCredential().get_token("https://database.windows.net/.default").token
+    token = masked(
+        DefaultAzureCredential().get_token("https://database.windows.net/.default").token
+    )
     payload = token.split(".")[1]
     claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
     shown = {k: claims.get(k) for k in ("oid", "appid", "azp", "tid", "aud", "idtyp", "sub")}
@@ -574,19 +577,21 @@ def _provision() -> tuple[dict[str, str], str, str, str]:
             "-o",
             "none",
         )
-        key = _az(
-            "storage",
-            "account",
-            "keys",
-            "list",
-            "-n",
-            storage,
-            "-g",
-            resource_group,
-            "--query",
-            "[0].value",
-            "-o",
-            "tsv",
+        key = masked(
+            _az(
+                "storage",
+                "account",
+                "keys",
+                "list",
+                "-n",
+                storage,
+                "-g",
+                resource_group,
+                "--query",
+                "[0].value",
+                "-o",
+                "tsv",
+            )
         )
         # The account key -- not --auth-mode login -- for the filesystem and upload: those run
         # seconds after the role assignment, well inside its propagation window. The key never

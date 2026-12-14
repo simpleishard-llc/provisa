@@ -640,6 +640,45 @@ export interface ColumnMetadata {
   suppliedTags?: string[];
 }
 
+/** REQ-2282 (amended 2026-12-12): why registration proposes a text column as prose, or not. */
+export type ProseReason =
+  | "prose"
+  | "prose_by_name"
+  | "sensitive"
+  | "short_type"
+  | "too_few"
+  | "few_words"
+  | "repeats"
+  | "not_language";
+
+/** What a sample of a table being registered says of one of its text columns. */
+export interface TextColumnProposal {
+  name: string;
+  prose: boolean;
+  reason: ProseReason;
+  /** The values judged, their usual count of words and the share of them that differ; the last
+   * two null where the column was not judged on its values. */
+  values: number;
+  words: number | null;
+  different: number | null;
+  /** What the values are instead, as a classification kind names it. */
+  found: string | null;
+}
+
+/** What registering a table proposes for its text; nothing is tagged by it. */
+export interface TextProposal {
+  /** source_declares: the source supplies its tags itself; not_read: nothing samples the source. */
+  status: "sampled" | "source_declares" | "not_read" | "failed";
+  error: string | null;
+  columns: TextColumnProposal[];
+  /** The table's key as its source declares it; empty when it declares none. */
+  key: string[];
+  suggestedKey: string | null;
+  /** Whether the source feeds its own changes. */
+  updatesFollowed: boolean;
+  suggestedTimestamp: string | null;
+}
+
 export async function fetchSdl(roleId: string): Promise<string> {
   const resp = await fetch(`${API_BASE}/data/sdl`, {
     // X-Provisa-Role is the role header the server validates; X-Role names no role.

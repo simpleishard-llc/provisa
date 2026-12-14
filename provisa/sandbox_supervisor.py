@@ -64,6 +64,12 @@ that one process.
   child's first ``PUT`` does, before the template's process copies the sandbox: concurrent opens
   wait on the one start, and one that fails to start is refused by name
   (``sandbox.process_failed``).
+- **A sandbox's process started ahead.** An open that finds its template's process not ready
+  (``PUT /children/<template org>?opening=1``) has the process of the sandbox it will open started
+  at the same time, under an id minted here: one after the other, the two starts were half of a
+  cold open's time (15 of 30 s, 2026-12-14; tests/integration/test_demo_cold_open.py). The open
+  takes the id once it reaches its template's process (``POST /ahead/<demo>``, :meth:`Supervisor.claim`);
+  one no open takes within :data:`AHEAD_KEPT_S` is discarded.
 - **Once for the tier.** The work a single tier process did once -- reaping the sandboxes past
   their expiry or of an earlier release, and suspending the VM when the tier is idle -- runs once
   a minute in one process the supervisor designates (the first ready template's), given the
@@ -115,7 +121,6 @@ import asyncio
 import collections
 import contextlib
 import logging
-import math
 import os
 import secrets
 import shutil
@@ -136,7 +141,12 @@ from datetime import UTC, date, datetime, timedelta
 
 from provisa.core.org_ids import TEMPLATE_PREFIX, is_org_id, is_sandbox_tier_org, is_template_org
 from provisa.core.sandbox_pg_budget import BUDGET_ENV, CHILD_POOL_ENV, child_pool
-from provisa.sandbox_template_order import TemplateOrder
+from provisa.sandbox_template_order import (
+    LINE_HISTORY,
+    TemplateOrder,
+    average_of,
+    place_in_line,
+)
 
 log = logging.getLogger(__name__)
 
@@ -177,14 +187,12 @@ PGWIRE_RANGE_ENV = "PROVISA_SANDBOX_PGWIRE_PORTS"
 STARTS_ENV = "PROVISA_SANDBOX_STARTS_AT_ONCE"
 STARTS_CPUS = "cpus"
 
-#: The recent starts (a child's process start to its ``/live`` answering) a queued child's wait is
-#: estimated from (:meth:`Supervisor.queue_place`), and the fewest that make an estimate: fewer,
-#: and a waiting visitor is told their place in line alone.
-START_HISTORY = 20
-START_HISTORY_MIN = 3
-
 #: The glibc malloc arenas a child may keep (``MALLOC_ARENA_MAX``): see :meth:`Supervisor._spawn`.
 CHILD_MALLOC_ARENAS = 2
+
+#: How long a sandbox's process started ahead of its open waits to be taken by it, from when it is
+#: ready: an open takes it as soon as its template's process is ready, unless its visitor left.
+AHEAD_KEPT_S = 300.0
 
 #: How often the tier's once-only work runs in its designated process (:class:`Housekeeping`): the
 #: cadence of the single tier process's reaper and VM idle stop jobs.
@@ -232,6 +240,11 @@ class Child:
     #: How long its last start took, from its process's start to its ``/live`` answering, in
     #: seconds; None until a start of it has been ready.
     start_s: float | None = None
+    #: When it was queued to start (monotonic seconds), how long its last start waited in the start
+    #: queue, in seconds, and when it last became ready (wall-clock seconds).
+    queued_at: float = 0.0
+    waited_s: float | None = None
+    ready_at: float | None = None
     #: Whether it holds one of the starts at once (:meth:`Supervisor._start_queued`).
     starting: bool = False
     #: Each start of its process: a start's readiness watch releases its own start only.
@@ -305,8 +318,9 @@ class Supervisor:
         self._queue: dict[str, Child] = {}
         self._starting: set[str] = set()
         self._queued = 0
-        #: The last :data:`START_HISTORY` starts' durations, start to ready, in seconds.
-        self._start_times: collections.deque[float] = collections.deque(maxlen=START_HISTORY)
+        #: The last :data:`LINE_HISTORY` starts' durations (a child's process start to its
+        #: ``/live`` answering), in seconds: a queued child's wait is estimated from them.
+        self._start_times: collections.deque[float] = collections.deque(maxlen=LINE_HISTORY)
         self._lock = asyncio.Lock()
         self._clock = clock
         #: When this supervisor started, the tier's start: wall-clock seconds.
@@ -316,6 +330,10 @@ class Supervisor:
         #: Each open sandbox's demo, as its template's open named it, until the sandbox is closed
         #: or reaped (:meth:`discard`): its process stopped idle keeps it.
         self._sandbox_demos: dict[str, str] = {}
+        #: The sandbox whose process was started ahead of its open, by its demo, until the open
+        #: takes it (:meth:`claim`), and the tasks starting and keeping them.
+        self._ahead: dict[str, str] = {}
+        self._ahead_tasks: set[asyncio.Task[None]] = set()
 
     @property
     def key(self) -> str:
@@ -349,11 +367,9 @@ class Supervisor:
         return set(self._starting)
 
     def average_start_s(self) -> float | None:
-        """The mean of the recent starts' durations, start to ready; None while fewer than
-        :data:`START_HISTORY_MIN` have been seen."""
-        if len(self._start_times) < START_HISTORY_MIN:
-            return None
-        return sum(self._start_times) / len(self._start_times)
+        """The mean of the recent starts' durations, start to ready; None while there are too few
+        (sandbox_template_order.LINE_HISTORY_MIN)."""
+        return average_of(self._start_times)
 
     def queue_place(self, org: str) -> dict[str, int | None] | None:
         """``org``'s place in the start queue while its child waits to start, else None: its
@@ -366,11 +382,7 @@ class Supervisor:
             return None
         rank = _start_rank(child)
         position = 1 + sum(1 for c in self._queue.values() if _start_rank(c) < rank)
-        average = self.average_start_s()
-        estimate = (
-            None if average is None else round(math.ceil(position / self._starts_at_once) * average)
-        )
-        return {"position": position, "estimated_seconds": estimate}
+        return place_in_line(position, self._starts_at_once, self._start_times)
 
     def child_state(self, org: str) -> dict | None:
         """``org``'s child -- its port, pid, readiness and place in the start queue -- or None
@@ -384,6 +396,18 @@ class Supervisor:
             "pid": child.pid,
             "ready": child.ready.is_set(),
             "queued": self.queue_place(org),
+        }
+
+    def start_record(self, org: str) -> dict[str, float | None] | None:
+        """How ``org``'s running process came up: how long it waited in the start queue, how long
+        its start took, and when it was ready (wall-clock seconds); None when it has none."""
+        child = self._children.get(org)
+        if child is None:
+            return None
+        return {
+            "waited_s": child.waited_s,
+            "start_s": child.start_s,
+            "ready_at": child.ready_at,
         }
 
     async def ensure(self, org: str, *, background: bool = False, demo: str | None = None) -> Child:
@@ -427,10 +451,46 @@ class Supervisor:
         await self._wait_ready(child)
         return child
 
+    def start_ahead(self, demo: str) -> None:
+        """An open of ``demo`` has come: while its template's process is not ready, start the
+        process of the sandbox it will open too, unless one is started already or the places left
+        are not enough for both."""
+        from provisa.api.sandbox_tier import new_sandbox_org_id
+
+        template = self._children.get(f"{TEMPLATE_PREFIX}{demo}")
+        if template is not None and template.ready.is_set():
+            return
+        needed = 1 if template is not None else 2
+        if demo in self._ahead or len(self._children) + needed > self._max:
+            return
+        org = new_sandbox_org_id()
+        self._ahead[demo] = org
+        task = asyncio.create_task(self._keep_ahead(org, demo), name=f"sandbox-process-ahead-{org}")
+        self._ahead_tasks.add(task)
+        task.add_done_callback(self._ahead_tasks.discard)
+
+    async def _keep_ahead(self, org: str, demo: str) -> None:
+        """Start ``org``'s process ahead of its open and discard it if none takes it."""
+        try:
+            await self.ensure(org, demo=demo)
+            await asyncio.sleep(AHEAD_KEPT_S)
+        except SupervisorError as exc:
+            # One already taken is refused to its open by the same start; else the open starts one.
+            log.warning("sandbox process for %s, started ahead, did not start: %s", org, exc)
+        if self._ahead.get(demo) == org:
+            del self._ahead[demo]
+            await self.discard(org)
+
+    def claim(self, demo: str) -> str | None:
+        """The sandbox whose process was started ahead for an open of ``demo``, now that open's;
+        None when there is none."""
+        return self._ahead.pop(demo, None)
+
     def _enqueue(self, child: Child) -> None:
         """Queue ``child`` to start. Caller holds the lock."""
         self._queued += 1
         child.queued = self._queued
+        child.queued_at = time.monotonic()
         child.started_at = None
         self._queue[child.org] = child
 
@@ -623,10 +683,14 @@ class Supervisor:
         log.warning("sandbox tier's deployment boot done in %.1fs", time.monotonic() - started)
 
     async def stop_all(self) -> None:
+        for task in list(self._ahead_tasks):
+            task.cancel()
         for org in list(self._children):
             await self.stop(org)
 
     async def _spawn(self, child: Child) -> None:
+        from provisa.api.sandbox_tier import SANDBOX_DEMO_ENV
+
         folder = self.telemetry_folder(child.org)
         folder.mkdir(parents=True, exist_ok=True)
         env = {
@@ -647,9 +711,13 @@ class Supervisor:
             from provisa.federation.pgwire_replica import PORTS_ENV
 
             env[PORTS_ENV] = ",".join(str(p) for p in self.pgwire_block(child.port))
+        if child.org in self._sandbox_demos:
+            # A sandbox's process started ahead of its open has no record to read its demo from.
+            env[SANDBOX_DEMO_ENV] = self._sandbox_demos[child.org]
         child.ready.clear()
         child.generation += 1
         child.started_at = time.monotonic()
+        child.waited_s = child.started_at - child.queued_at
         child.process = await asyncio.create_subprocess_exec(
             *self._command(child.org, child.port), env=env
         )
@@ -680,6 +748,13 @@ class Supervisor:
                     if generation == child.generation and child.started_at is not None:
                         child.start_s = time.monotonic() - child.started_at
                         self._start_times.append(child.start_s)
+                        child.ready_at = self._clock()
+                        log.warning(
+                            "sandbox process for %s ready: waited %.1fs to start, started in %.1fs",
+                            child.org,
+                            child.waited_s,
+                            child.start_s,
+                        )
                     child.ready.set()
                     child.failures = 0
                     return
@@ -1092,23 +1167,37 @@ def build_app(supervisor: Supervisor, tier: Tier | None = None) -> Starlette:
 
     async def ensure(request: Request) -> Response:
         org = request.path_params["org"]
+        demo = request.query_params.get("demo")
         order = made.get("order")
         if order is not None and is_template_org(org):
             # A visitor's request reaches the demo's template: it is prepared next among those
             # waiting (its process, started now, waits for its turn).
             order.prefer(org[len(TEMPLATE_PREFIX) :])
+        if is_template_org(org) and request.query_params.get("opening") is not None:
+            supervisor.start_ahead(org[len(TEMPLATE_PREFIX) :])
         try:
-            child = await supervisor.ensure(org, demo=request.query_params.get("demo"))
+            child = await supervisor.ensure(org, demo=demo)
             supervisor.note_use(org)
         except SupervisorError as exc:
             return JSONResponse(
                 {"detail": str(exc), "code": exc.code, "params": {"org": org}},
                 status_code=exc.status,
             )
-        return JSONResponse({"org": org, "port": child.port, "pid": child.pid})
+        answer = {
+            "org": org,
+            "port": child.port,
+            "pid": child.pid,
+            "start": supervisor.start_record(org),
+        }
+        if demo is not None:
+            # REQ-2006: a sandbox's open logs how its demo's template's process came up too.
+            answer["template_start"] = supervisor.start_record(f"{TEMPLATE_PREFIX}{demo}")
+        return JSONResponse(answer)
 
     async def child(request: Request) -> Response:
-        """An org's child as it is now, its place in the start queue among it; starts nothing."""
+        """An org's child as it is now, its place in the start queue among it and, a demo's
+        template waiting for its turn to be prepared, its place in that line (``turn``); starts
+        nothing."""
         org = request.path_params["org"]
         state = supervisor.child_state(org)
         if state is None:
@@ -1120,7 +1209,15 @@ def build_app(supervisor: Supervisor, tier: Tier | None = None) -> Starlette:
                 },
                 status_code=404,
             )
-        return JSONResponse(state)
+        order = made.get("order")
+        turn = None
+        if order is not None and is_template_org(org):
+            turn = order.place(org[len(TEMPLATE_PREFIX) :])
+        return JSONResponse({**state, "turn": turn})
+
+    async def claim(request: Request) -> Response:
+        """The sandbox whose process was started ahead for this demo's open (``org``), if any."""
+        return JSONResponse({"org": supervisor.claim(request.path_params["demo"])})
 
     async def discard(request: Request) -> Response:
         org = request.path_params["org"]
@@ -1157,6 +1254,7 @@ def build_app(supervisor: Supervisor, tier: Tier | None = None) -> Starlette:
             Route("/children/{org}", child, methods=["GET"]),
             Route("/children/{org}", ensure, methods=["PUT"]),
             Route("/children/{org}", discard, methods=["DELETE"]),
+            Route("/ahead/{demo}", claim, methods=["POST"]),
         ],
         lifespan=lifespan,
     )
@@ -1172,8 +1270,8 @@ def _order_ended(task: asyncio.Task) -> None:
 def deployment_app() -> Starlette:
     """The sandbox machine's supervisor, from its environment: ``uvicorn
     provisa.sandbox_supervisor:deployment_app --factory``."""
-    from provisa.core import settings_registry
-    from provisa.core.config_loader import load_control_plane
+    from provisa.core import process_region, settings_registry
+    from provisa.core.config_loader import load_control_plane, read_config_with_includes
     from provisa.core.config_location import config_path_str
 
     supervisor = Supervisor(
@@ -1195,7 +1293,14 @@ def deployment_app() -> Starlette:
         # REQ-2006 (amended 2026-12-08): the deployment boot, once for the tier, before any
         # child starts; no child does it.
         await supervisor.boot_tier(boot_command())
-        plane = load_control_plane(config_path_str())
+        # The launch its children run in (``_spawn``): the id of a sandbox whose process is
+        # started ahead of its open is minted here, and names the node's region (REQ-2068).
+        # With no config file the launch declares nothing, as a child's reads it (api/app.py).
+        config = Path(config_path_str())
+        process_region.bind_from_environment(
+            read_config_with_includes(config) if config.exists() else {}
+        )
+        plane = load_control_plane(config)
         await bind_stored_settings(plane.resolved_platform_url(), plane.resolved_org_id())
         at_once = int(settings_registry.value("sandbox.template_builds_at_once"))
         order = template_order(supervisor, at_once)

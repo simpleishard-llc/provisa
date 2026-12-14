@@ -1105,6 +1105,22 @@ class EngineRuntime:  # REQ-825, REQ-840
         verify_execution_authorization(authorization, bound)
         return self._backend.execute_stream(self._state, bound)
 
+    def execute_engine_read(
+        self,
+        statement: "exp.Expr | BoundStatement",
+        *,
+        authorization: "ExecutionAuthorization | None" = None,
+    ) -> ResultStream:
+        """ENGINE terminal of a surface that streams Arrow and keeps the answer for the others
+        (Flight SQL, REQ-1867): as :meth:`execute_engine_stream`, but as the engine gave it,
+        before anything its Arrow clients' types would lose, with what builds its rows.
+        ``cache.raw_sql.arrow_client_stream`` gives an Arrow client's form of it. Rows, for an
+        engine that has no Arrow of its own. ``authorization``: as :meth:`execute_engine`'s."""
+        self.require(EngineCapability.ARROW_STREAM)
+        bound = self._statement(statement)
+        verify_execution_authorization(authorization, bound)
+        return self._backend.execute_read(self._state, bound)
+
     async def execute(
         self,
         decision: "RouteDecision",

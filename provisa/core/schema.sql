@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS sources (
     -- model, so everything a configuration can say about a source is held here.
     base_url        TEXT,  -- OpenAPI sources
     pool_min        INTEGER NOT NULL DEFAULT 1,
-    pool_max        INTEGER NOT NULL DEFAULT 5,
+    pool_max        INTEGER NOT NULL DEFAULT 10,
     use_pgbouncer   BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-053
     pgbouncer_port  INTEGER NOT NULL DEFAULT 6432,  -- REQ-053
     producer_command JSONB,  -- REQ-861
@@ -89,7 +89,7 @@ ALTER TABLE sources ADD COLUMN IF NOT EXISTS gql_naming_convention TEXT;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS brand_setup JSONB NOT NULL DEFAULT '{}';
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS base_url TEXT;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS pool_min INTEGER NOT NULL DEFAULT 1;
-ALTER TABLE sources ADD COLUMN IF NOT EXISTS pool_max INTEGER NOT NULL DEFAULT 5;
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS pool_max INTEGER NOT NULL DEFAULT 10;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS use_pgbouncer BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS pgbouncer_port INTEGER NOT NULL DEFAULT 6432;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS producer_command JSONB;
@@ -1330,6 +1330,10 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS technical_removed BOOLEAN
 -- code table registered from config (seed, rebuild) waits for the first read of its code, which
 -- applies them and sets this; it is never applied twice, so a person's removal sticks.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS source_tags_applied BOOLEAN NOT NULL DEFAULT FALSE;
+-- REQ-1375, REQ-2282: the tags the table's source supplied at its first registration, as
+-- {"table": [...], "columns": {"<column>": [...]}}, those removed before it included. One that is
+-- no longer assigned was removed, which a configuration export states.
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS source_tags JSONB;
 
 -- Closed, enum-typed relationship set (REQ-1387) — free-form edge types are not permitted.
 CREATE TABLE IF NOT EXISTS glossary_term_edges (

@@ -2,6 +2,24 @@
   "proseColumns": {
     "label": "Spalten in natürlicher Sprache",
     "hint": "Werden nach Bedeutung durchsucht und auf Entitäten geprüft. Entfernen Sie eine Spalte, um sie auszunehmen.",
-    "none": "Keine Spalte"
+    "none": "Keine Spalte",
+    "reading": "Eine Stichprobe der gewählten Tabellen wird gelesen, um ihre Spalten in natürlicher Sprache zu finden…",
+    "notRead": "{{tables}}: Diese Quelle liefert keine Stichprobe, daher wird nichts vorgeschlagen. Wählen Sie die Spalten selbst aus.",
+    "failed": "{{table}}: Die Stichprobe konnte nicht gelesen werden, daher wird nichts vorgeschlagen. Wählen Sie die Spalten selbst aus. Der Grund: {{error}}",
+    "tableLabel": "Spalten in natürlicher Sprache von {{table}}",
+    "help": "Der Text der angehakten Spalten wird eingebettet, nach Bedeutung durchsucht und auf Entitäten geprüft. Eine Stichprobe der Tabellenzeilen schlägt vor, welche angehakt werden; entfernen Sie ein Häkchen, um eine Spalte auszunehmen.",
+    "noKey": "Die Tabelle hat keinen Primärschlüssel. Ohne ihn kann ihr Text nicht eingebettet werden, daher ist nichts angehakt.",
+    "noKeySuggested": "Die Stichprobe legt keinen nahe.",
+    "useKey": "{{column}} als Primärschlüssel verwenden: Alle Werte der Stichprobe sind verschieden",
+    "updates": "Es ist nicht garantiert, dass Änderungen gefunden werden: Ein bearbeiteter Text behält sein altes Embedding bis zu einer vollständigen Prüfung.",
+    "useTimestamp": "{{column}} als Zeitpunkt der letzten Änderung einer Zeile verwenden, um Änderungen zu finden",
+    "reason": {
+      "prose": "durchschnittlich {{words}} Wörter, {{different}} der Werte sind verschieden",
+      "prose_by_name": "durchschnittlich {{words}} Wörter, {{different}} der Werte sind verschieden, und der Name deutet auf Fließtext hin",
+      "few_words": "durchschnittlich nur {{words}} Wörter",
+      "repeats": "nur {{different}} der Werte sind verschieden",
+      "too_few": "zu wenige Werte für eine Beurteilung ({{values}})",
+      "sensitive": "als sensibel klassifiziert ({{found}}): wird nie an den Embedding-Dienst gesendet"
+    }
   }
 }

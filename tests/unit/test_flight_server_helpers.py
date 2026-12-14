@@ -29,8 +29,9 @@ from provisa.api.flight import server as flight_server  # noqa: E402
 from provisa.api.flight.server import ProvisaFlightServer  # noqa: E402
 from provisa.cache.store import NoopCacheStore  # noqa: E402
 from provisa.compiler.sql_gen import ColumnRef  # noqa: E402
+from provisa.executor.drivers.arrow_result import arrow_table_rows  # noqa: E402
 from provisa.executor.formats.arrow import rows_to_arrow_table  # noqa: E402
-from provisa.executor.result import QueryResult  # noqa: E402
+from provisa.executor.result import ArrowStreamResult, QueryResult  # noqa: E402
 from provisa.pgwire import _pipeline  # noqa: E402
 from provisa.transpiler.router import Route  # noqa: E402
 import sqlglot  # noqa: E402
@@ -309,7 +310,9 @@ class TestFlightSqlDispatchHopCount:
 
         empty_gen = iter(())
         srv._state.federation_engine = SimpleNamespace(
-            execute_engine_stream=MagicMock(return_value=(pa.schema([]), empty_gen)),
+            execute_engine_read=MagicMock(
+                return_value=ArrowStreamResult(pa.schema([]), empty_gen, to_rows=arrow_table_rows)
+            ),
             bound=lambda tree, values, wrap=None: physical_bound(tree, values, "trino"),
         )
 

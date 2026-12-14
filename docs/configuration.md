@@ -37,7 +37,7 @@ sources:
     username: provisa
     password: ${env:PG_PASSWORD}  # secret resolution
     pool_min: 1
-    pool_max: 5
+    pool_max: 10
     use_pgbouncer: false
     pgbouncer_port: 6432
 ```
@@ -55,7 +55,7 @@ All sources share a common field set.
 | `password` | `""` | Supports `${env:VAR}` and `${secret:NAME}` credential references; see [Secrets](secrets.md) |
 | `path` | `null` | File path or URI for file-based sources |
 | `base_url` | `null` | Base URL for API sources |
-| `pool_min` / `pool_max` | `1` / `5` | Connection pool bounds |
+| `pool_min` / `pool_max` | `1` / `10` | The fewest and most connections each worker process keeps to this source; see [Connections to a source](how-to-scale.md#connections-to-a-source) |
 | `cache_enabled` | `true` | Toggle caching for all tables in this source |
 | `cache_ttl` | `null` | Seconds; `null` inherits the global default; `-1` never expires |
 | `federation_hints` | `{}` | Per-connector extended parameters (dict[str,str]); see type reference below. Also holds the engine hints `join`, `reorder` and `broadcast_size`, the only keys sent to the engine's session. Every other key is a setting for the source's driver or connector, so a raw engine session property here has no effect. |

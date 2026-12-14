@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from provisa.compiler.rls import rule_text
+from provisa.core.domain_policy import without_key_marks
 
 
 log = logging.getLogger(__name__)
@@ -443,13 +444,14 @@ async def _compile_on_surface(
 
         results.append(
             {
-                "sql": compiled.sql,
-                "semantic_sql": semantic_sql_str,
+                # REQ-039: no internal name leaves in a statement shown.
+                "sql": without_key_marks(compiled.sql),
+                "semantic_sql": without_key_marks(semantic_sql_str),
                 # REQ-913: the tree semantic_sql is written from, for in-process checks (the NL
                 # loop's group-by check); never serialized, the client is given semantic_sql.
                 "semantic_tree": semantic_tree,
-                "engine_sql": engine_sql,
-                "direct_sql": direct_sql,
+                "engine_sql": None if engine_sql is None else without_key_marks(engine_sql),
+                "direct_sql": None if direct_sql is None else without_key_marks(direct_sql),
                 "route": decision.route.value,
                 "route_reason": decision.reason,
                 "sources": list(compiled.sources),

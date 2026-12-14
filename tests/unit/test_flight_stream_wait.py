@@ -39,6 +39,8 @@ from provisa.api.flight import stream_slots
 from provisa.api.flight.server import ProvisaFlightServer
 from provisa.core import request_deadline, settings_registry
 from provisa.core.rpc_loop import run_rpc
+from provisa.executor.drivers.arrow_result import arrow_table_rows
+from provisa.executor.result import ArrowStreamResult
 from provisa.pgwire._pipeline import _mint_stamp
 from tests.helpers import RendersTrees, stand_in_plan
 
@@ -75,7 +77,7 @@ class _Engine(RendersTrees):
         self._batches = batches
         self._guard = threading.Lock()
 
-    def execute_engine_stream(self, _statement, *, authorization):
+    def execute_engine_read(self, _statement, *, authorization):
         with self._guard:
             self.open += 1
             self.opened += 1
@@ -88,7 +90,7 @@ class _Engine(RendersTrees):
                 with self._guard:
                     self.open -= 1
 
-        return _SCHEMA, _gen()
+        return ArrowStreamResult(_SCHEMA, _gen(), to_rows=arrow_table_rows)
 
 
 def _server(cap: int | None, engine: _Engine, request_timeout: float = 30.0):
@@ -222,7 +224,7 @@ def test_a_failing_engine_call_gives_the_slot_back():
     class _Broken(RendersTrees):
         dialect = "duckdb"
 
-        def execute_engine_stream(self, _statement, *, authorization):
+        def execute_engine_read(self, _statement, *, authorization):
             raise RuntimeError("engine down")
 
     server = _server(1, _Broken())
@@ -324,14 +326,14 @@ def test_a_column_transform_plan_streams_its_answer_from_the_engine(monkeypatch)
     class _InputEngine(RendersTrees):
         dialect = "duckdb"
 
-        def execute_engine_stream(self, _statement, *, authorization):
+        def execute_engine_read(self, _statement, *, authorization):
             def gen():
                 for i in range(0, 10000, 500):
                     pulled.append(i)
                     ids = pa.array(list(range(i, i + 500)))
                     yield pa.record_batch([ids, ids], schema=inputs)
 
-            return inputs, gen()
+            return ArrowStreamResult(inputs, gen(), to_rows=arrow_table_rows)
 
     server = _server(1, _InputEngine())
     server._state.column_transforms = {

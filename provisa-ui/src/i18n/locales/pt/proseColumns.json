@@ -2,6 +2,24 @@
   "proseColumns": {
     "label": "Colunas em linguagem natural",
     "hint": "Pesquisadas por significado e analisadas em busca de entidades. Remova uma coluna para excluí-la.",
-    "none": "Nenhuma coluna"
+    "none": "Nenhuma coluna",
+    "reading": "Lendo uma amostra das tabelas escolhidas para encontrar suas colunas em linguagem natural…",
+    "notRead": "{{tables}}: esta fonte não fornece amostra, portanto nada é proposto. Escolha você mesmo as colunas.",
+    "failed": "{{table}}: não foi possível ler a amostra, portanto nada é proposto. Escolha você mesmo as colunas. O motivo: {{error}}",
+    "tableLabel": "Colunas em linguagem natural de {{table}}",
+    "help": "O texto das colunas marcadas é transformado em embeddings, pesquisado por significado e analisado em busca de entidades. Uma amostra das linhas da tabela propõe quais marcar; desmarque uma coluna para excluí-la.",
+    "noKey": "A tabela não tem chave primária. Sem ela, não é possível gerar embeddings do texto, portanto nada está marcado.",
+    "noKeySuggested": "A amostra não sugere nenhuma.",
+    "useKey": "Usar {{column}} como chave primária: todos os valores da amostra são diferentes",
+    "updates": "Não há garantia de que as atualizações sejam encontradas: um texto editado mantém o embedding antigo até uma verificação completa.",
+    "useTimestamp": "Usar {{column}} como o momento da última modificação de uma linha, para encontrar atualizações",
+    "reason": {
+      "prose": "{{words}} palavras em média, {{different}} dos valores são diferentes",
+      "prose_by_name": "{{words}} palavras em média, {{different}} dos valores são diferentes, e o nome indica prosa",
+      "few_words": "apenas {{words}} palavras em média",
+      "repeats": "apenas {{different}} dos valores são diferentes",
+      "too_few": "valores insuficientes para avaliar ({{values}})",
+      "sensitive": "classificada como sensível ({{found}}): nunca é enviada ao serviço de embeddings"
+    }
   }
 }

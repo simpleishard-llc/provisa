@@ -21,6 +21,9 @@ mod tz;
 #[path = "../../../pgwire/src/tz_rules.rs"]
 #[allow(dead_code)] // TZDB_VERSION: the pgwire module reports it
 mod tz_rules;
+/// DuckDB's types Arrow has no match for, read in by path as the zones are.
+#[path = "../../../pgwire/src/duckdb.rs"]
+mod duckdb;
 /// What tz.rs reads of the pgwire crate's temporal module.
 mod temporal {
     pub use crate::pyfmt::civil;
@@ -246,9 +249,12 @@ enum Reader {
     List(Vec<usize>, Box<Reader>, Option<NullBuffer>),
     /// Offsets, keys, values and the values' nulls.
     Map(Vec<usize>, Box<Reader>, Box<Reader>, Option<NullBuffer>),
+    /// Each value's type code, its row in its member, and the members by their code.
+    Union(Vec<i8>, Vec<usize>, Vec<(i8, Reader)>),
     /// A type the encoder does not read: refused at the first non-null value.
     Refused(String),
-    /// A row result's column: its cells as they are (REQ-2195).
+    /// A row result's column: its cells as they are (REQ-2195), or one of DuckDB's types Arrow
+    /// has no match for, its values read from DuckDB's bytes.
     Py(Vec<Pv>),
 }
 
@@ -274,8 +280,16 @@ fn offsets<O: OffsetSizeTrait>(o: &OffsetBuffer<O>) -> Vec<usize> {
 }
 
 impl Reader {
-    fn read(a: &ArrayRef) -> Reader {
+    /// The reader of `a`, a column or child the field `f` declares.
+    fn read(f: &Field, a: &ArrayRef) -> Reader {
         use DataType as D;
+        if let Some(kind) = duckdb::Kind::of(f) {
+            let cells = (0..a.len()).map(|i| if a.is_null(i) { Ok(Pv::Null) } else { kind.at(a, i).map(duckdb_cell) });
+            return match cells.collect::<Result<Vec<_>, _>>() {
+                Ok(cells) => Reader::Py(cells),
+                Err(m) => Reader::Refused(m),
+            };
+        }
         match a.data_type() {
             D::Null => Reader::Null,
             D::Boolean => Reader::Bool(a.as_boolean().clone()),
@@ -359,41 +373,51 @@ impl Reader {
                     .fields()
                     .iter()
                     .zip(s.columns())
-                    .map(|(f, c)| (f.name().clone(), Reader::read(c), c.logical_nulls()))
+                    .map(|(f, c)| (f.name().clone(), Reader::read(f, c), c.logical_nulls()))
                     .collect();
                 let mut names: Vec<&str> = children.iter().map(|c| c.0.as_str()).collect();
                 names.sort_unstable();
                 let shared = names.windows(2).any(|w| w[0] == w[1]);
                 Reader::Struct(children, shared)
             }
-            D::List(_) => {
+            D::List(f) => {
                 let l = a.as_list::<i32>();
-                Reader::List(offsets(l.offsets()), Box::new(Reader::read(l.values())), l.values().logical_nulls())
+                Reader::List(offsets(l.offsets()), Box::new(Reader::read(f, l.values())), l.values().logical_nulls())
             }
-            D::LargeList(_) => {
+            D::LargeList(f) => {
                 let l = a.as_list::<i64>();
-                Reader::List(offsets(l.offsets()), Box::new(Reader::read(l.values())), l.values().logical_nulls())
+                Reader::List(offsets(l.offsets()), Box::new(Reader::read(f, l.values())), l.values().logical_nulls())
             }
-            D::FixedSizeList(_, size) => {
+            D::FixedSizeList(f, size) => {
                 let l = a.as_fixed_size_list();
                 let size = *size as usize;
                 let start = l.offset();
                 let offs = (0..=l.len()).map(|i| (start + i) * size).collect();
-                Reader::List(offs, Box::new(Reader::read(l.values())), l.values().logical_nulls())
+                Reader::List(offs, Box::new(Reader::read(f, l.values())), l.values().logical_nulls())
             }
-            D::Map(..) => {
+            D::Map(entry, _) => {
                 let m = a.as_map();
+                let D::Struct(kv) = entry.data_type() else { return Reader::Refused("a map whose entries are no struct".into()) };
                 Reader::Map(
                     offsets(m.offsets()),
-                    Box::new(Reader::read(m.keys())),
-                    Box::new(Reader::read(m.values())),
+                    Box::new(Reader::read(&kv[0], m.keys())),
+                    Box::new(Reader::read(&kv[1], m.values())),
                     m.values().logical_nulls(),
                 )
             }
             D::Dictionary(_, value_type) => match cast(a, value_type) {
-                Ok(plain) => Reader::read(&plain),
+                Ok(plain) => Reader::read(f, &plain),
                 Err(e) => Reader::Refused(format!("dictionary column: {e}")),
             },
+            D::Union(fields, mode) => {
+                let u = a.as_any().downcast_ref::<UnionArray>().expect("a union array");
+                let at = match mode {
+                    UnionMode::Dense => (0..u.len()).map(|i| u.value_offset(i)).collect(),
+                    UnionMode::Sparse => (0..u.len()).collect(),
+                };
+                let members = fields.iter().map(|(code, f)| (code, Reader::read(f, u.child(code)))).collect();
+                Reader::Union(u.type_ids().to_vec(), at, members)
+            }
             other => Reader::Refused(format!("Arrow type {other}")),
         }
     }
@@ -492,6 +516,7 @@ impl Reader {
                 V::Interval(v.months as i64, v.days as i64, micros)
             }
             Reader::Struct(..) | Reader::List(..) | Reader::Map(..) => V::Nested(self, i),
+            Reader::Union(codes, at, members) => member(codes, members, i).get(at[i])?,
             Reader::Refused(what) => return Err(EncErr::Type(what.clone())),
             Reader::Py(cells) => pv_value(&cells[i]),
         })
@@ -527,8 +552,24 @@ impl Reader {
                 }
                 Ok(())
             }
+            Reader::Union(codes, at, members) => member(codes, members, i).check(at[i]),
             _ => self.get(i).map(|_| ()),
         }
+    }
+}
+
+/// The member of a union that holds its value at `i`.
+fn member<'a>(codes: &[i8], members: &'a [(i8, Reader)], i: usize) -> &'a Reader {
+    &members.iter().find(|m| m.0 == codes[i]).expect("a declared type code").1
+}
+
+/// One of DuckDB's values as a row's cell holds it (duckdb_arrow.arrow_rows).
+fn duckdb_cell(held: duckdb::Value) -> Pv {
+    match held {
+        duckdb::Value::Int(v) => Pv::Int(v),
+        duckdb::Value::BigInt(digits) => Pv::BigInt(digits),
+        duckdb::Value::Text(text) => Pv::Str(text),
+        duckdb::Value::TimeTz(us, offset) => Pv::Str(duckdb::timetz_text(us, offset, false)),
     }
 }
 
@@ -869,7 +910,7 @@ fn write_json(f: &FieldDesc, v: &V, mask: Option<&Mask>, out: &mut Vec<u8>) -> R
                 let mut k = Vec::new();
                 match key {
                     V::Past(p) => p.json_str(&mut k),
-                    V::Str(_) | V::Int(_) | V::Float(_) | V::Bool(_) | V::Dec(_) | V::Date(..) | V::Ts(_) | V::Time(_) => {
+                    V::Str(_) | V::Int(_) | V::BigInt(_) | V::Float(_) | V::Bool(_) | V::Dec(_) | V::Date(..) | V::Ts(_) | V::Time(_) => {
                         write_str(&key, &mut k)?
                     }
                     _ => return type_err("a map key of type", &key),
@@ -1368,13 +1409,14 @@ impl Encoder {
                 batch.num_columns()
             )));
         }
+        let schema = batch.schema();
         let columns = self
             .columns
             .iter()
             .cloned()
-            .zip(batch.columns().iter())
+            .zip(schema.fields().iter().zip(batch.columns()))
             .zip(self.masks.iter().cloned())
-            .map(|((n, a), m)| (n, Reader::read(a), a.logical_nulls(), m))
+            .map(|((n, (f, a)), m)| (n, Reader::read(f, a), a.logical_nulls(), m))
             .collect();
         self.encode_plan(columns, batch.num_rows(), out)
     }

@@ -30,7 +30,7 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import is_write_target, names_a_cte_in_scope
-from provisa.compiler.governed_relation import ReadThrough, read_through
+from provisa.compiler.governed_relation import ReadThrough, read_name, read_through
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.core.ir_types import EPOCH_UNITS
@@ -549,6 +549,44 @@ def _table_lookups(ctx: CompilationContext) -> TableLookups:
     return by_name, by_schema_name, by_field, by_catalog_name
 
 
+def tables_named(ctx: CompilationContext, table: exp.Table) -> list[tuple[str, str, str]]:
+    """Each registered table the name ``table`` may mean in the model ``ctx``, as its physical
+    ``(catalog, schema, table)``: the names :func:`normalized_tables` resolves by, in any letter
+    case, whatever the session running holds, and after them every name governance reads a
+    statement by (``stage2.context_table_map``). One for a name that names a table; several for an
+    unqualified name tables of several schemas share; none for a name the model has not."""
+    by_name, by_schema_name, by_field, by_catalog_name = context_derived(
+        ctx, "table_lookups", _table_lookups
+    )
+    name = table.name.lower()
+    if table.db:
+        schema = table.db.lower()
+        found = by_catalog_name.get((table.catalog.lower(), schema, name)) or by_schema_name.get(
+            (schema, name)
+        )
+        if found is not None:
+            return [found]
+        name = f"{schema}.{name}"
+    elif pairs := by_name.get(name) or ([by_field[name]] if name in by_field else []):
+        return sorted({by_schema_name[(schema.lower(), held.lower())] for schema, held in pairs})
+    return sorted(context_derived(ctx, "governed_names", _governed_names).get(name, ()))
+
+
+def _governed_names(ctx: CompilationContext) -> dict[str, set[tuple[str, str, str]]]:
+    """Each name governance reads a table of ``ctx`` by, in lower case, with the physical
+    ``(catalog, schema, table)`` of each table it is one of."""
+    from provisa.compiler.stage2 import context_table_map
+
+    physical = {
+        meta.table_id: (meta.catalog_name, meta.schema_name, meta.table_name)
+        for meta in ctx.tables.values()
+    }
+    names: dict[str, set[tuple[str, str, str]]] = {}
+    for said, table_id in context_table_map(ctx).items():
+        names.setdefault(said.lower(), set()).add(physical[table_id])
+    return names
+
+
 def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # REQ-641, REQ-913
     """Qualify and quote all table references using CompilationContext, in place; the statement
     returned is ``tree``.
@@ -619,6 +657,7 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
         # place, stage2; the lowering's rename, rename_tables).
         alias_q = alias if alias else name
         quoted_aliases.add(alias_q)
+        quoted_aliases.add(read_name(node))  # and the governed relation's it stands in
         # REQ-1942: a TRUNCATE's target takes no alias -- its grammar has no place for one, and
         # it has no column qualifiers to keep bound. Nor does an INSERT's (REQ-670): its column
         # list follows the target, and read back `INSERT INTO t AS t (a, b)` is an alias that
@@ -659,7 +698,7 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
         if isinstance(tbl_id, exp.Identifier) and tbl_id.this in quoted_aliases:
             tbl_id.set("quoted", True)
     # A derived table under one of those names -- governance's relation in a table's place keeps
-    # the statement's alias (stage2), its inner table aliased the same -- is bound by the
+    # the statement's alias (stage2, governed_relation.read_name) -- is bound by the
     # qualifiers just quoted, so its alias is quoted with them: unquoted, PostgreSQL folds a
     # mixed-case `AS mRegisteredTa` and `"mRegisteredTa"."id"` names nothing.
     for sub in tree.find_all(exp.Subquery):

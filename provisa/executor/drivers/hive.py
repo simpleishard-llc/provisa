@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.drivers.pooled import SingleStatementConnectionDriver, run_dbapi
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
@@ -58,7 +59,7 @@ class HiveDriver(SingleStatementConnectionDriver):
         user: str,
         password: str,
         min_pool: int = 1,
-        max_pool: int = 5,
+        max_pool: int = SOURCE_POOL_MAX,
     ) -> None:
         from impala.dbapi import connect as hs2_connect  # pyright: ignore[reportMissingImports]
 

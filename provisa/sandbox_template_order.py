@@ -30,6 +30,8 @@ template's process when it has none: a template's process prepares nothing until
   version, demo_templates.serve_ready): the supervisor takes it into its queue, where the rule
   places it.
 - **A process restarted** (a crash, sandbox_supervisor's restart) has lost its turn: given it again.
+- **A visitor waiting** for a template that waits for its turn is told its place among those waiting
+  and, once there is enough history, about how long until its turn (:meth:`TemplateOrder.place`).
 """
 
 # Requirements: REQ-2006
@@ -37,9 +39,11 @@ template's process when it has none: a template's process prepares nothing until
 from __future__ import annotations
 
 import asyncio
+import collections
 import logging
+import math
 import time
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from typing import Any, Protocol
 
 import httpx
@@ -50,6 +54,26 @@ log = logging.getLogger(__name__)
 
 #: How often the template processes are asked where they are.
 POLL_S = 2.0
+
+#: The recent durations (a process's starts, a template's turns) a wait in line is estimated from
+#: (:func:`place_in_line`), and the fewest that make an estimate: fewer, and a waiting visitor is
+#: told their place in line alone.
+LINE_HISTORY = 20
+LINE_HISTORY_MIN = 3
+
+
+def average_of(recent: Collection[float]) -> float | None:
+    """The mean of the recent durations; None while there are fewer than LINE_HISTORY_MIN."""
+    return None if len(recent) < LINE_HISTORY_MIN else sum(recent) / len(recent)
+
+
+def place_in_line(position: int, at_once: int, recent: Collection[float]) -> dict[str, int | None]:
+    """What a waiting visitor is told: their ``position`` (1 is next) and ``estimated_seconds``
+    until their wait ends -- each position's a recent average duration, ``at_once`` of them at a
+    time -- or None while there are too few recent ones to estimate from."""
+    average = average_of(recent)
+    estimate = None if average is None else round(math.ceil(position / at_once) * average)
+    return {"position": position, "estimated_seconds": estimate}
 
 
 class Demo(Protocol):
@@ -120,12 +144,22 @@ class TemplateOrder:
         self._retried: dict[str, int] = {}
         #: Whose last preparation is ready.
         self._ready: set[str] = set()
+        #: When each turn held now was given, and how long the last turns were held, in seconds.
+        self._turn_began: dict[str, float] = {}
+        self._turn_times: collections.deque[float] = collections.deque(maxlen=LINE_HISTORY)
 
     # ── what it says ──────────────────────────────────────────────────────────
 
     def waiting(self) -> list[str]:
         """The templates waiting for a turn, in the order they will be given one."""
         return sorted(self._waiting, key=self._rank)
+
+    def place(self, name: str) -> dict[str, int | None] | None:
+        """Where ``name``'s template waits for its turn (:func:`place_in_line`); None when it
+        does not wait for one."""
+        if name not in self._waiting:
+            return None
+        return place_in_line(1 + self.waiting().index(name), self._at_once, self._turn_times)
 
     def preparing(self) -> set[str]:
         """The templates holding a turn now."""
@@ -260,7 +294,7 @@ class TemplateOrder:
                 self._outcome(name, "failed", "its preparation failed (its process's log)")
             elif report["aside"] and name in self._preparing:
                 # It only waits now (a live landing): its place goes to the next template.
-                self._preparing.discard(name)
+                self._end_turn(name)
                 self._aside.add(name)
             elif not report["granted"] and state in ("queued", "unknown"):
                 # Its process was started again since its turn was given: given again.
@@ -271,10 +305,16 @@ class TemplateOrder:
             # a newer version (demo_templates.serve_ready).
             self._queue(name)
 
+    def _end_turn(self, name: str) -> None:
+        """``name``'s place goes to the next template, and how long it was held is kept."""
+        if name in self._preparing:
+            self._preparing.discard(name)
+            self._turn_times.append(self._clock() - self._turn_began.pop(name))
+
     def _outcome(self, name: str, state: str, cause: str) -> None:
         from provisa.api import demo_templates
 
-        self._preparing.discard(name)
+        self._end_turn(name)
         self._aside.discard(name)
         if state == "ready":
             self._failed.discard(name)
@@ -310,6 +350,7 @@ class TemplateOrder:
             del self._waiting[name]
             self._asked.pop(name, None)
             self._preparing.add(name)
+            self._turn_began[name] = self._clock()
             fresh = name in self._fresh
             self._fresh.discard(name)
             self._launching[name] = asyncio.ensure_future(self._launch(name, fresh))

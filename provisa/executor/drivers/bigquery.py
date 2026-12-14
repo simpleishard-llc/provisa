@@ -23,6 +23,7 @@ import asyncio
 from collections.abc import Iterator
 from typing import Any
 
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import BIGQUERY, BoundStatement
 from provisa.executor.drivers.arrow_result import arrow_table_rows, source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
@@ -174,7 +175,7 @@ class BigQueryDriver(DirectDriver):
         user: str,  # pyright: ignore[reportUnusedParameter]
         password: str,  # pyright: ignore[reportUnusedParameter]
         min_pool: int = 1,  # pyright: ignore[reportUnusedParameter]
-        max_pool: int = 5,  # pyright: ignore[reportUnusedParameter]
+        max_pool: int = SOURCE_POOL_MAX,  # pyright: ignore[reportUnusedParameter]
     ) -> None:
         project = database or host
         if not project:
