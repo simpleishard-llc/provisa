@@ -42,10 +42,12 @@ pytestmark = [
     ),
 ]
 
-#: It has no JSON type and no infinite date, and reads the end of a day as the start of one.
+#: It has no JSON type and no infinite date, reads the end of a day as the start of one, and
+#: answers an array of intervals NULL: its arrays are SUPER values, which hold none.
 _OTHERWISE: reads.Otherwise = {
     **dict.fromkeys(("json", "jsonb", "json string"), "refused 42704"),
     **dict.fromkeys(("infinite date", "past infinite date"), "refused 22007"),
+    "interval array": None,
     "end of the day": datetime.time(0, 0),
 }
 

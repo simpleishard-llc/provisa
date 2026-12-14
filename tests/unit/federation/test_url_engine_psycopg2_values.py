@@ -91,15 +91,35 @@ def test_a_date_past_pythons_calendar_is_postgresqls_text(read):
     assert read("'24:00:00'::time") == "24:00:00"
 
 
-def test_a_date_past_postgresqls_last_is_refused(embedded_postgres):
-    """Greenplum answers '5874897-12-31'::date + 3 with one; PostgreSQL raises 22008."""
+@pytest.fixture
+def reader(embedded_postgres):
+    """The reader a connection holds for a type, given a text another database writes of it."""
     with contextlib.closing(psycopg2.connect(embedded_postgres.dsn())) as con:
         read_as_held(con)
-        (reader,) = (c for c in con.string_types.values() if c.name == "PG_DATE")
         with con.cursor() as cur:
-            assert reader("5874897-12-31", cur) == "5874897-12-31"
-            with pytest.raises(psycopg2.DataError, match="date out of range"):
-                reader("5874898-01-03", cur)
+            held = {c.name: c for c in con.string_types.values()}
+            yield lambda name, text: held[name](text, cur)
+
+
+def test_a_date_past_postgresqls_last_is_refused(reader):
+    """Greenplum answers '5874897-12-31'::date + 3 with one; PostgreSQL raises 22008."""
+    assert reader("PG_DATE", "5874897-12-31") == "5874897-12-31"
+    with pytest.raises(psycopg2.DataError, match="date out of range"):
+        reader("PG_DATE", "5874898-01-03")
+
+
+@pytest.mark.parametrize(
+    "written, postgresql",
+    [
+        ("0044-03-15 01:02:03.50 BC", "0044-03-15 01:02:03.5 BC"),
+        ("0044-03-15 01:02:03.00 BC", "0044-03-15 01:02:03 BC"),
+        ("0044-03-15 01:02:03.105 BC", "0044-03-15 01:02:03.105 BC"),
+        ("0044-03-15 01:02:00 BC", "0044-03-15 01:02:00 BC"),
+    ],
+)
+def test_a_far_timestamps_fraction_ends_as_postgresql_writes_it(reader, written, postgresql):
+    """Redshift writes a trailing zero."""
+    assert reader("PG_TIMESTAMP", written) == postgresql
 
 
 @pytest.mark.parametrize(
