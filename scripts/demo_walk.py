@@ -15,7 +15,8 @@ deploy (scripts/deploy-cloud.sh verify_sandbox_demos, every published demo throu
 Each tour step that runs something is sent as the visitor, with the visitor's token, through the
 transport its page uses, in the role, environment and time travel the steps before it chose (as
 provisa-ui/src/tour/demoTour.ts sets them), and answers with rows (or, reading a materialized view
-outside its read window, with the refusal naming it, as the page shows then). A step answered
+outside its read window, with the refusal naming it, as the page shows then); then each example
+query the tour opens no tab of, as every role the visitor holds. A step answered
 "still being built" fails at once: every dataset a demo reads is built into its template before
 the template is ready (REQ-2006, amended 2026-11-30), so no read in a demo waits on a replica build.
 
@@ -228,6 +229,7 @@ class Walk:
         from provisa.core.demo import demo_tour, example_queries
 
         examples = {q["name"]: q["query"] for q in example_queries(directory)}
+        toured: set[str] = set()
         self.walked = []
         for step in demo_tour(directory):
             self.choose(step)
@@ -256,6 +258,7 @@ class Walk:
             if "cypher" in step:
                 self.send(f"{key} (cypher)", "POST", "/data/cypher", {"query": step["cypher"]})
             if "example" in step and not _is_subscription(examples[step["example"]]):
+                toured.add(step["example"])
                 query = {"query": examples[step["example"]]}
                 self.send(f"{key} (graphql)", "POST", "/data/graphql", query)
             for kind in ("api", "jsonapi"):
@@ -264,9 +267,21 @@ class Walk:
                         step[kind].partition(" ") if kind == "api" else ("GET", "", step[kind])
                     )
                     self.send(f"{key} ({kind})", method, path, None)
+        self._open_examples(examples, toured)
         for method, path, body in _EXPLORERS:
             self.send(path, method, path, body)
         return self.walked
+
+    def _open_examples(self, examples: dict[str, str], toured: set[str]) -> None:
+        """Each example query no step of the tour opens, as the GraphQL explorer offers them all in
+        tabs the first time the demo is opened (REQ-2009): run as "Role: All" in the environment the
+        sandbox opens in, whatever the tour chose."""
+        from provisa.api.demo_warmup import _is_subscription
+
+        self.app_role, self.env = self.all_roles, None
+        for name, query in examples.items():
+            if name not in toured and not _is_subscription(query):
+                self.send(f"{name} (example)", "POST", "/data/graphql", {"query": query})
 
 
 #: Refusals of an open that clear by themselves: the template not ready yet (it is built next once

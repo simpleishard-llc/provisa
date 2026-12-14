@@ -18,7 +18,8 @@
     ``DIR/demo-image.json`` records the commit and each version (provisa.core.demo_image). A bundle
     built from a later commit, or from one outside that history (a dispatch on another branch), is
     never staged: code and its demos travel together. A published demo with no such bundle fails
-    the staging, by name.
+    the staging, by name, and so does a bundle carrying views built under names this code does not
+    read (:func:`misnamed_views`).
 
 ``prepare --staged DIR --image APP_IMAGE --work WORK --out TEMPLATES``
     every demo template the sandbox tier serves prepared and exported (REQ-2006, HOW THE DEMO
@@ -54,6 +55,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -143,6 +145,49 @@ def versions_for(names: list[str], commit: str, registry: bundles.Registry) -> d
     return chosen
 
 
+def misnamed_views(home: Path) -> str | None:
+    """Why the views the bundle unpacked at ``home`` carries built are not the ones its
+    configuration names, or None: a bitemporal view's history (``seeded/views.json``) and the views
+    each region of a regions demo keeps (``seeded/regions/<region>/record.json``) are found by the
+    name their stored table has (view_table_name). A bundle built before that name last changed
+    would start the history again and leave a region's views unread, saying nothing."""
+    from provisa.api.demo_region_seed import REGIONS_DIR
+    from provisa.api.demo_replicas import SEED_DIR, views_seed_paths
+    from provisa.core.config_loader import read_config_with_includes
+    from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.federation.replica_address import view_table_name
+
+    _store, history = views_seed_paths(home)
+    regions = sorted((home / SEED_DIR / REGIONS_DIR).glob("*/record.json"))
+    if not history.exists() and not regions:
+        return None  # it carries no view built: each is built when its template is prepared
+    built = [
+        table
+        for table in read_config_with_includes(home / "config.yaml").get("tables") or []
+        if table["source_id"] == DERIVED_SOURCE_ID and table.get("materialize")
+    ]
+
+    def named(tables: list[dict]) -> set[str]:
+        return {view_table_name(t["schema"], t["table"]) for t in tables}
+
+    carried = [(record, "views", record.parent.name) for record in regions]
+    if history.exists():
+        carried.append((history, "tables", None))
+    for record, listed, region in carried:
+        wanted = named(
+            [t for t in built if t.get("region") == region]
+            if region is not None
+            else [t for t in built if t.get("business_key")]
+        )
+        held = set(json.loads(record.read_text())[listed])
+        if held != wanted:
+            return (
+                f"{record.relative_to(home)} carries the views {sorted(held)}, and its "
+                f"configuration's are stored as {sorted(wanted)}"
+            )
+    return None
+
+
 def stage(names: list[str], commit: str, out: Path, registry: bundles.Registry) -> StagedDemos:
     """Pull the bundle of each demo of ``names`` built for ``commit`` into ``out``, a new
     directory, and record them."""
@@ -150,11 +195,20 @@ def stage(names: list[str], commit: str, out: Path, registry: bundles.Registry) 
         raise StageError(f"{out} exists; the demo image is staged into a new directory")
     chosen = versions_for(names, commit, registry)
     out.mkdir(parents=True)
+    old = []
     for name, version in chosen.items():
         target = out / name / version
         target.parent.mkdir()
         registry.pull(name, version, target, bundles.running_provisa())
+        why = misnamed_views(target)
+        if why is not None:
+            old.append(f"{name} {version}: {why}")
         print(f"demo {name}: staged {version}")
+    if old:
+        raise StageError(
+            "these bundles must be built again (demo-bundles.yml), their views are stored under "
+            f"other names: {'; '.join(old)}"
+        )
     staged = StagedDemos(commit, chosen)
     staged.write(out)
     return staged

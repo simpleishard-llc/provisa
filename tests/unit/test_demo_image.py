@@ -205,6 +205,55 @@ def test_a_published_demo_with_no_bundle_for_the_commit_fails_the_staging(histor
     assert not (tmp_path / "out").exists()
 
 
+class _CarryingRegistry(_Registry):
+    """A registry whose bundles are a demo's checkout directory with a seed of built views."""
+
+    def __init__(self, published: dict[str, list[str]], seed: dict[str, dict]) -> None:
+        super().__init__(published)
+        self.seed = seed
+
+    def pull(self, name: str, tag: str, target: Path, running: str) -> None:
+        shutil.copytree(_NAMED / name, target)
+        for path, record in self.seed.items():
+            (target / "seeded" / path).parent.mkdir(parents=True, exist_ok=True)
+            (target / "seeded" / path).write_text(json.dumps(record))
+
+
+_EU_VIEWS = ("eu_customers_pseudonymised", "eu_mail_review", "eu_marketing_audience")
+
+
+@pytest.mark.parametrize(
+    ("name", "old", "now"),
+    [
+        (
+            "reproduce",
+            {"views.json": {"tables": ["mv_view_exposure"]}},
+            {"views.json": {"tables": ["mv_views__view_exposure"]}},
+        ),
+        (
+            "retail",
+            {"regions/eu/record.json": {"views": [f"mv_view_{v}" for v in _EU_VIEWS]}},
+            {
+                "regions/eu/record.json": {"views": [f"mv_views__view_{v}" for v in _EU_VIEWS]},
+                "regions/us/record.json": {"views": []},
+            },
+        ),
+    ],
+)
+def test_a_bundle_whose_views_are_stored_under_other_names_is_not_staged(
+    history, tmp_path, name, old, now
+):
+    """REQ-1162, REQ-2068: what a bundle carries of its views is found by their stored tables'
+    names. reproduce's, provisioning's and retail's published bundles kept the names of before a
+    view was stored by its schema and name: their history was not found, and nothing said so."""
+    (_c0, c1, _c2), _side = history
+    published = {name: [_v("10000", c1)]}
+    with pytest.raises(stager.StageError, match=f"{name} .*must|must.*{name} "):
+        stager.stage([name], c1, tmp_path / "old", _CarryingRegistry(published, old))
+    staged = stager.stage([name], c1, tmp_path / "now", _CarryingRegistry(published, now))
+    assert staged.demos == {name: _v("10000", c1)}
+
+
 def test_a_shallow_clone_cannot_stage(tmp_path, monkeypatch):
     origin = tmp_path / "origin"
     origin.mkdir()

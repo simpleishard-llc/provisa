@@ -19,6 +19,8 @@ request after it, and time travel reaches only statements."""
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
@@ -140,3 +142,50 @@ def test_the_agentdata_tour_runs_a_step_the_walk_can_send():
     walked = walk.run(walk_module.NAMED / "agentdata")
     assert ("GET", "http://tier/admin/mcp-server") in sent
     assert any(line.startswith("agentdataConnect ") for line in walked), walked
+
+
+def test_the_walk_s_tier_starts_on_the_cloud_tier_s_naming(tmp_path):
+    """REQ-2400: the cloud's sandbox tier runs with domains off. The walk took that naming beside a
+    domain of its own, every plain demo's tier refused its config at the start, and none was
+    published from 2026-12-11 on (demo-bundles runs 48869682551 and 49226388105)."""
+    from provisa.core.config_loader import parse_config
+
+    config = tmp_path / "config.yaml"
+    walk_test._cloud_tier_config(config)
+    served = parse_config(config)
+    assert served.naming.use_domains is False
+    assert served.naming.domain_prefix is True
+
+
+def test_the_walk_opens_each_example_query_the_tour_opens_no_tab_of(tmp_path):
+    """REQ-2009: the GraphQL explorer offers every example query of the demo. Those no tour step
+    opened were never run: insurance's read a column its source had stopped filling, and the walk
+    passed. Each is run as every role the visitor holds, whatever the tour chose last."""
+    (tmp_path / "queries").mkdir()
+    (tmp_path / "queries" / "1-toured.graphql").write_text("{ toured { id } }")
+    (tmp_path / "queries" / "2-other.graphql").write_text("{ other { id } }")
+    (tmp_path / "queries" / "3-live.graphql").write_text("subscription { live { id } }")
+    (tmp_path / "tour.yaml").write_text(
+        "steps:\n"
+        "- {key: a, route: /graphql, role: analyst, env: dev, example: 1-toured,"
+        " target: x, title: t, body: b}\n"
+    )
+    asked: list[tuple[str, str, str | None]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/data/graphql":
+            query = json.loads(request.content)["query"]
+            asked.append(
+                (query, request.headers["X-Provisa-Role"], request.headers.get("x-provisa-env"))
+            )
+            return httpx.Response(200, json={"data": {"rows": [1] if "toured" in query else []}})
+        return httpx.Response(200, json={"enabled": True})
+
+    client = httpx.Client(base_url="http://tier", transport=httpx.MockTransport(answer))
+    walk = walk_module.Walk(client, _TOKEN, "analyst,sandbox", AssertionError, retry_s=-1)
+    with pytest.raises(AssertionError, match=r"2-other \(example\): no rows"):
+        walk.run(tmp_path)
+    assert asked == [
+        ("{ toured { id } }", "analyst", "dev"),
+        ("{ other { id } }", "analyst,sandbox", None),
+    ]

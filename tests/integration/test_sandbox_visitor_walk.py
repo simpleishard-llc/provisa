@@ -128,6 +128,19 @@ def _regions_tier(demo: str, bundle: Path, work: Path) -> Iterator[tuple[Any, Pa
         yield server, synced_into
 
 
+def _cloud_tier_config(path: Path) -> None:
+    """The plain tier's config.yaml at ``path``, its orgs named as the cloud's sandbox tier names
+    them (config/provisa-install-base.yaml, first-launch.sh): its naming block, whose domain prefix
+    the demos' example queries and Cypher labels are written against (c__viewChurnFeatures), with
+    the domains that block stands beside -- it turns domains off, and a config that names any then
+    is refused at the start (REQ-2400)."""
+    _deployment_config(path)
+    served = yaml.safe_load(path.read_text())
+    cloud = yaml.safe_load(_CLOUD_TIER_CONFIG.read_text())
+    served["naming"], served["domains"] = cloud["naming"], cloud["domains"]
+    path.write_text(yaml.safe_dump(served))
+
+
 @contextlib.contextmanager
 def _plain_tier(
     demo: str, bundle: Path, work: Path, *, control_plane: str = "postgres"
@@ -147,13 +160,7 @@ def _plain_tier(
         print(synced.stdout, synced.stderr)
         assert synced.returncode == 0, (demo, synced.stdout, synced.stderr)
         config = work / "config.yaml"
-        _deployment_config(config)
-        # The deployment's naming is the one every org's schema is named by: the cloud's sandbox
-        # tier runs on config/provisa-install-base.yaml (first-launch.sh), whose domain prefix the
-        # demos' example queries and Cypher labels are written against (c__viewChurnFeatures).
-        served = yaml.safe_load(config.read_text())
-        served["naming"] = yaml.safe_load(_CLOUD_TIER_CONFIG.read_text())["naming"]
-        config.write_text(yaml.safe_dump(served))
+        _cloud_tier_config(config)
         server = IsolatedServer(
             f"visitor{demo}",
             engine="duckdb",
