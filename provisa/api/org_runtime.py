@@ -38,7 +38,7 @@ import threading
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, ClassVar
 
@@ -52,7 +52,7 @@ from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.environments import PROD
 from provisa.executor.pool import SourcePool
 from provisa.federation.registered_tables_cache import RegisteredTablesCache
-from provisa.federation.replica_address import ReplicaRoutes
+from provisa.federation.replica_address import ReplicaRoutes, off_source
 from provisa.mv.registry import MVRegistry
 
 if TYPE_CHECKING:
@@ -395,7 +395,6 @@ class OrgRuntime:
     approval_hook_config = ModelPart[Any]()
     table_approval_hooks = ModelPart[dict[int, bool]]()
     source_approval_hooks = ModelPart[dict[str, bool]]()
-    replica_routes = ModelPart[ReplicaRoutes]()
     replica_stamp = ModelPart[int | None]()
     user_attributes = ModelPart[dict[str, dict[str, str]]]()
     held_entitlements = ModelPart[dict[str, HeldEntitlements]]()
@@ -469,6 +468,25 @@ class OrgRuntime:
     def source_binding_env(self, value: dict[str, str]) -> None:
         self.model.source_binding_env = value
 
+    @property
+    def replica_routes(self) -> ReplicaRoutes:
+        """The replica routes of the model this work reads, without the source of any table taken
+        off it since (:attr:`refused_by`)."""
+        own, now = self.model, self.refused_by
+        if own is now:
+            return own.replica_routes
+        routes = off_source(own.replica_routes, now.replica_routes)
+        if routes is own.replica_routes:
+            return routes
+        # A number neither model's routes had under this one: what was decided under those is kept
+        # by it (``ReplicaRoutes.generation``).
+        both = own.replica_routes.generation + now.replica_routes.generation
+        return replace(routes, generation=both + 1)
+
+    @replica_routes.setter
+    def replica_routes(self, value: ReplicaRoutes) -> None:
+        self.model.replica_routes = value
+
     @contextmanager
     def reading(self, model: GovernedModel) -> Iterator[None]:
         """Read ``model`` for this work, whichever is in force: a request's, from taking its role's
@@ -493,6 +511,7 @@ class OrgRuntime:
             with self._saving:
                 if build in self._unpublished:
                     self._unpublished.remove(build)
+                    self._take_rights_read(build)
 
     def _build_here(self, name: str) -> "_Bound":
         bound = self._bound_here()
@@ -508,6 +527,27 @@ class OrgRuntime:
         with self._saving:
             build.saved.clear()
             build.saved_people.clear()
+
+    def set_by_build(self, part: str, value: Any) -> None:
+        """Set ``value``, a part of SAVED_AT_ONCE as the work building a model read it, on that
+        model."""
+        build = self._build_here("set_by_build")
+        setattr(build.model, part, value)
+        build.rights_read.add(part)
+
+    def _take_rights_read(self, build: "_Bound") -> None:
+        """Called under ``_saving`` as ``build`` ends with its model not in force: the parts of
+        SAVED_AT_ONCE it read are put in force by themselves, as the save that wrote them did on
+        the worker it was made on. What was taken from a person there would otherwise be theirs
+        here until a build ends well, and none may."""
+        for part in build.rights_read - build.saved.keys():
+            value = getattr(build.model, part)
+            if part == "idp_entitlements":
+                for person, lists in build.saved_people.items():
+                    value = with_person(value, person, lists)
+            setattr(self.served_model, part, value)
+        if self.served and build.rights_read:
+            model_epochs.moved()
 
     def save_part(self, part: str, value: Any) -> None:
         """Put ``value``, a part of SAVED_AT_ONCE a save read again whole, in the model in force."""
@@ -531,7 +571,8 @@ class OrgRuntime:
 
     def publish_model(self) -> None:
         """Put the model this work builds in force: one assignment, with what saves put in force
-        since it read SAVED_AT_ONCE: a list one ended is not given back. What the work sets on the
+        since it read SAVED_AT_ONCE: a list one ended is not given back. Nor is its source to a table
+        taken off it by a change of the stored model past the one this work read. What the work sets on the
         runtime from here on, it sets on the model in force."""
         build = self._build_here("publish_model")
         model = build.model
@@ -540,6 +581,15 @@ class OrgRuntime:
                 setattr(model, part, value)
             for person, lists in build.saved_people.items():
                 model.idp_entitlements = with_person(model.idp_entitlements, person, lists)
+            in_force = self.served_model.replica_routes
+            if build.routes_beside is not None:
+                read_at, routes = build.routes_beside
+                if model.read_at is None or read_at > model.read_at:
+                    model.replica_routes = off_source(model.replica_routes, routes)
+            if model.replica_routes != in_force:
+                # Past every number the routes in force have had, theirs being counted apart.
+                counted = max(model.replica_routes.generation, in_force.generation + 1)
+                model.replica_routes = replace(model.replica_routes, generation=counted)
             self.served_model = model
             build.open = False
             self._unpublished.remove(build)
@@ -565,6 +615,35 @@ class OrgRuntime:
             sid: env for sid, env in served.source_binding_env.items() if sid in own
         }
         model_epochs.moved()
+
+    def take_off_source(self, lost: ReplicaRoutes) -> None:
+        """Take each table ``lost`` reads from a synthetic copy, or refuses, off its source in the
+        model in force, from now (``replica_address.off_source``)."""
+        with self._saving:
+            self._serve_routes(off_source(self.served_model.replica_routes, lost))
+        model_epochs.moved()
+
+    def take_routes(self, stamp: int, routes: ReplicaRoutes, read_at: int) -> None:
+        """Put ``routes``, read of the stored model at the ``replica`` stamp ``stamp``, in the model
+        in force: what was promoted or demoted, and what the stored model takes off its source. A
+        table the model in force has off its source stays off it: it returns there with the masks of
+        the same change, which a build puts in force. ``read_at``: the ``build`` stamp taken after
+        ``routes`` were read; a model put in force meanwhile that was read past it holds newer."""
+        with self._saving:
+            served = self.served_model
+            if served.read_at is not None and read_at < served.read_at:
+                return
+            self._serve_routes(off_source(routes, served.replica_routes))
+            served.replica_stamp = stamp
+            for build in self._unpublished:
+                build.routes_beside = (read_at, routes)
+        model_epochs.moved()
+
+    def _serve_routes(self, routes: ReplicaRoutes) -> None:
+        served = self.served_model
+        if routes != served.replica_routes:
+            counted = served.replica_routes.generation + 1
+            served.replica_routes = replace(routes, generation=counted)
 
     def withdraw_sources(self, source_ids: set[str]) -> None:
         """Take the tables of ``source_ids``, sources this runtime no longer holds, out of the
@@ -631,6 +710,11 @@ class _Bound:
     # identity provider's lists by person (None: ended).
     saved: dict[str, Any] = field(default_factory=dict)
     saved_people: dict[str, IdpLists | None] = field(default_factory=dict)
+    # Of a build: the parts of SAVED_AT_ONCE it has read.
+    rights_read: set[str] = field(default_factory=set)
+    # Of a build: the routes last put on the model in force beside it, and the ``build`` stamp
+    # they were read at (:meth:`OrgRuntime.take_routes`).
+    routes_beside: tuple[int, ReplicaRoutes] | None = None
 
 
 _models: ContextVar[_Bound | None] = ContextVar("governed_model_bound", default=None)

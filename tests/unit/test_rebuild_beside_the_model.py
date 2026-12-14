@@ -662,12 +662,12 @@ async def test_a_request_begun_two_builds_ago_is_refused_a_source_unbound_since(
 
 @pytest.mark.parametrize("state", ["prod"], indirect=True)
 @pytest.mark.parametrize("was_synthetic", [True, False])
-async def test_routes_published_before_a_model_is_built_leave_its_tables_on_their_data(
+async def test_routes_published_before_a_model_is_built_take_no_table_to_its_source(
     state, monkeypatch, was_synthetic
 ) -> None:
     """The replica stamp moves while the stored model is ahead, as it stays when no build accepts
-    it: what is promoted and demoted is in force, and no table changes between its synthetic copy
-    and its source before the masks of the same change."""
+    it: what is promoted and demoted is in force, no table leaves its synthetic copy for its source
+    before the masks of the same change, and one given a copy is read from it at once."""
     from provisa.core import config_watch, process_mode
     from provisa.core.config_loader import apply_config, parse_config_dict
 
@@ -694,8 +694,8 @@ async def test_routes_published_before_a_model_is_built_leave_its_tables_on_thei
         await config_watch.check(model_reload.targets())
     stored = (await config_stamp.read(state.tenant_db))[config_stamp.REPLICA]
     assert rt.replica_stamp == stored, "the routes wait for a build that does not come"
-    assert rt.replica_routes == served
-    assert (TABLE in rt.replica_routes.synthetic) is was_synthetic
+    assert (rt.replica_routes == served) is was_synthetic
+    assert TABLE in rt.replica_routes.synthetic, "its real rows are read"
 
     await app_module._rebuild_schemas(_config(masked=True), converge=False)
     assert _request(state, lambda: TABLE in state.replica_routes.synthetic) == (
@@ -707,19 +707,20 @@ async def test_routes_published_before_a_model_is_built_leave_its_tables_on_thei
 def _route(table: str, schema: str) -> Any:
     from provisa.federation.replica_address import ReplicaRoute, replica_table_name
 
-    return ReplicaRoute("crm", table, ("mat", schema, replica_table_name("crm", "public", table)))
+    return ReplicaRoute(
+        "crm",
+        table,
+        ("mat", schema, replica_table_name("crm", "public", table)),
+        dataset="fake" if schema.endswith("fake") else None,
+    )
 
 
-def test_promotions_are_applied_beside_a_table_left_on_its_data() -> None:
+def test_promotions_are_applied_beside_a_table_left_on_its_copy() -> None:
     """Stored since the model in force was built: ``a`` left its synthetic copy, ``b`` and ``c``
     were given one. Meanwhile ``b`` and ``d`` were demoted, ``e`` promoted."""
-    from provisa.api.model_reload import _on_the_same_data
+    from provisa.federation.replica_address import off_source
 
     ids = {name: n for n, name in enumerate("abcde", start=1)}
-    tables = [
-        {"id": n, "source_id": "crm", "schema_name": "public", "table_name": name}
-        for name, n in ids.items()
-    ]
 
     def _routes(copies: str, replicas: str, serving: str) -> ReplicaRoutes:
         routes = {("crm", "public", t): _route(t, "org_o_syn__fake") for t in copies}
@@ -737,16 +738,288 @@ def test_promotions_are_applied_beside_a_table_left_on_its_data() -> None:
 
     in_force = _routes("a", "bcd", "bd")  # c is always replicated
     stored = _routes("bc", "e", "e")
-    assert _on_the_same_data(stored, in_force, tables) == _routes("a", "ce", "e")
-    assert _on_the_same_data(stored, stored, tables) is stored
+    assert off_source(stored, in_force) == _routes("abc", "e", "e")
+    assert off_source(in_force, stored) == _routes("abc", "d", "bd")
+    assert off_source(stored, stored) is stored
 
 
-def test_a_table_refused_in_the_model_in_force_stays_refused() -> None:
-    from provisa.api.model_reload import _on_the_same_data
+def test_a_table_either_model_refuses_is_refused() -> None:
+    from provisa.federation.replica_address import off_source
 
     refused = ReplicaRoutes(unavailable={1: "needs a profile"})
-    assert _on_the_same_data(ReplicaRoutes(), refused, []).unavailable == refused.unavailable
-    assert _on_the_same_data(refused, ReplicaRoutes(), []).unavailable == {}
+    assert off_source(ReplicaRoutes(), refused).unavailable == refused.unavailable
+    assert off_source(refused, ReplicaRoutes()).unavailable == refused.unavailable
+
+
+def _bound_to_a_synthetic_store(*generated: str) -> Callable[[Any], Any]:
+    """``crm`` bound to the environment's synthetic store, which holds ``generated`` of it."""
+
+    async def _write(conn: Any) -> None:
+        from sqlalchemy import update
+
+        from provisa.core.env_data import CLEARED_SOURCE_CONNECTION
+        from provisa.core.schema_org import sources
+
+        cleared = {k: v for k, v in CLEARED_SOURCE_CONNECTION.items() if k != "synthetic"}
+        held = {
+            "schema": "org_default_test_syn__model",
+            "tables": [["public", table] for table in generated],
+            "parameters": {},
+            "model_type": "postgresql",
+        }
+        await conn.execute_core(
+            update(sources)
+            .where(sources.c.id == "crm")
+            .values(**cleared, type="duckdb", binding="synthetic", synthetic=held)
+        )
+
+    return _write
+
+
+def _read(state: Any, columns: str = "id, ssn") -> str:
+    """What a request of its own finds of the table: its synthetic copy, a refusal, or its source."""
+    from provisa.synthetic.datasets import TableNotAvailable
+
+    env, found = _named(state._active_runtime().env), []
+
+    def _run() -> None:
+        from provisa.pgwire._pipeline import _govern_and_route
+
+        set_current_org("default")
+        set_current_env(env)
+        try:
+            asyncio.run(_govern_and_route(f"SELECT {columns} FROM sales.orders", ROLE))
+        except TableNotAvailable:
+            found.append("refused")
+            return
+        routes = state.replica_routes
+        copies = {r.target[1] for r in routes.routes.values() if r.dataset is not None}
+        in_copy = TABLE in routes.synthetic and TABLE in routes.floored and len(copies) == 1
+        found.append("copy" if in_copy else "source")
+
+    thread = threading.Thread(target=contextvars.Context().run, args=(_run,))
+    thread.start()
+    thread.join(60)
+    assert found, "the request did not end"
+    return found[0]
+
+
+def _no_build_ends(monkeypatch: Any) -> None:
+    from provisa.api import app as app_module
+
+    def _refuses(**_k: Any) -> None:
+        raise ValueError("no build accepts the stored model")
+
+    monkeypatch.setattr(app_module, "_build_and_register_schemas", _refuses)
+
+
+async def _watched(times: int = 3) -> None:
+    from provisa.core import config_watch
+
+    for _ in range(times):
+        await config_watch.check(model_reload.targets())
+
+
+@pytest.mark.parametrize("state", ["prod"], indirect=True)
+async def test_a_table_given_a_synthetic_copy_is_read_from_it_though_no_build_ends(
+    state, monkeypatch
+) -> None:
+    await _build(state, masked=False, then=_unchanged)
+    assert _read(state) == "source"
+    in_force = state._active_runtime().served_model
+    _no_build_ends(monkeypatch)
+    await _write(state, _into_dataset, None)
+    await _watched()
+    assert state._active_runtime().served_model is in_force
+    assert _read(state) == "copy"
+
+
+@pytest.mark.parametrize("state", ["prod"], indirect=True)
+async def test_a_table_given_a_synthetic_copy_is_routed_as_the_build_routes_it(
+    state, monkeypatch
+) -> None:
+    await _build(state, masked=False, then=_unchanged)
+    with monkeypatch.context() as broken:
+        _no_build_ends(broken)
+        await _write(state, _into_dataset, None)
+        await _watched()
+    early = state.replica_routes
+    await _rebuilt(state)
+    built = state.replica_routes
+    assert (early.routes, early.floored, early.unfloored, early.synthetic) == (
+        built.routes,
+        built.floored,
+        built.unfloored,
+        built.synthetic,
+    )
+
+
+@pytest.mark.parametrize("state", [ENV], indirect=True)
+@pytest.mark.parametrize("build", ["ends well", "never ends well"])
+@pytest.mark.parametrize(
+    ("generated", "found"), [(("orders",), "copy"), ((), "refused")], ids=["copy", "unavailable"]
+)
+async def test_a_source_bound_to_a_synthetic_store_is_left_before_its_pool_goes(
+    state, monkeypatch, build, generated, found
+) -> None:
+    """With its pool gone a read goes to the engine the org's environments share, which holds
+    prod's attach of the same source."""
+    rt = state._active_runtime()
+    await _build(state, masked=False, then=_bind("own"))
+    assert _read(state) == "source"
+    as_it_went: list[str] = []
+    removes = rt.source_pools.remove
+
+    async def _remove(source_id: str) -> None:
+        assert source_id == "crm"
+        as_it_went.append(await asyncio.to_thread(_read, state, "ssn, id"))
+        await removes(source_id)
+
+    monkeypatch.setattr(rt.source_pools, "remove", _remove)
+    if build == "never ends well":
+        _no_build_ends(monkeypatch)
+    await _write(state, _bound_to_a_synthetic_store(*generated), None)
+    await _watched()
+    assert as_it_went and set(as_it_went) == {found}
+    assert _read(state, "ssn") == found
+
+
+@pytest.mark.parametrize("state", ["prod"], indirect=True)
+async def test_no_replica_of_the_real_rows_is_asked_for_once_a_table_has_a_synthetic_copy(
+    state, monkeypatch
+) -> None:
+    """Always replicated, then given a copy: its replica is retired, dropped and forgotten while no
+    build ends. A read of it lands the source's rows again only if it is still that replica's."""
+    from provisa.federation import query_residency, replica_builds, replica_state
+
+    async def _always(conn: Any) -> None:
+        from sqlalchemy import update
+
+        from provisa.core.schema_org import sources
+
+        await conn.execute_core(
+            update(sources).where(sources.c.id == "crm").values(replicate=0, cache_ttl=300)
+        )
+
+    await _build(state, masked=False, then=_always)
+    assert TABLE in state.replica_routes.floored
+    _no_build_ends(monkeypatch)
+    await _write(state, _into_dataset, None)
+    await _watched()
+    monkeypatch.setattr(replica_builds, "store_identity", lambda _state: "store")
+    await asyncio.wait_for(
+        query_residency.ensure_resident(state, ["crm"], reader_role=ROLE, table_ids=[TABLE]), 10
+    )
+    async with state.tenant_db.acquire() as conn:
+        assert await replica_state.read(conn, ("crm", "public", "orders")) is None
+
+
+@pytest.mark.parametrize("state", ["prod"], indirect=True)
+async def test_a_table_given_a_synthetic_copy_never_shows_its_source_under_either_masks(
+    state,
+) -> None:
+    await _build(state, masked=False, then=_unchanged)
+
+    def _of_source() -> bool:
+        return TABLE not in state.replica_routes.synthetic
+
+    seen = await _seen(state, _of_source, lambda: _build(state, masked=True, then=_into_dataset))
+    assert set(seen) == {(False, True), (False, False), (True, False)}
+    assert seen == sorted(seen, key=[(False, True), (False, False), (True, False)].index)
+
+
+@pytest.mark.parametrize("state", ["prod"], indirect=True)
+async def test_a_request_begun_two_builds_ago_reads_the_copy_a_table_was_given_since(state) -> None:
+    from provisa.api.governed_model import governed_on
+    from provisa.api.role_surface import role_surface
+
+    await _build(state, masked=False, then=_unchanged)
+    surface = role_surface(state, ROLE)
+    await _build(state, masked=False, then=_unchanged)
+    with governed_on(state, surface, ROLE):
+        before = state.replica_routes
+        assert TABLE not in before.synthetic
+    await _build(state, masked=False, then=_into_dataset)
+    with governed_on(state, surface, ROLE):
+        now = state.replica_routes
+        assert TABLE in now.synthetic and TABLE in now.floored, "it reads the source"
+        assert now.generation > before.generation, "a route kept under the source is found again"
+
+
+def _copied(table_id: int = TABLE) -> ReplicaRoutes:
+    return ReplicaRoutes(
+        routes={("crm", "public", "a"): _route("a", "org_o_syn__fake")},
+        floored={table_id: ("crm", "synthetic dataset 'fake'")},
+        synthetic={table_id: "fake"},
+    )
+
+
+@pytest.mark.parametrize(("read_at", "stands"), [(6, True), (5, False)])
+def test_a_build_gives_back_no_source_taken_off_by_a_later_change(read_at, stands) -> None:
+    """The watcher read the table's copy while a build at stamp 5 was under way. Stored past that
+    stamp, the build did not read it; at it, what the build read is newer and the copy is gone."""
+    from provisa.api.org_runtime import OrgRuntime
+
+    rt = OrgRuntime(org_id="default")
+    live = ReplicaRoutes(unfloored={TABLE: "crm"})
+    rt.replica_routes = live
+    with rt.building():
+        rt.model.read_at = 5
+        rt.replica_routes = live
+        _elsewhere(lambda: rt.take_routes(1, _copied(), read_at))
+        assert TABLE in rt.served_model.replica_routes.synthetic
+        generation = rt.served_model.replica_routes.generation
+        rt.publish_model()
+    assert (TABLE in rt.replica_routes.synthetic) is stands
+    assert (rt.replica_routes.generation > generation) is not stands
+
+
+def test_routes_read_before_the_model_in_force_was_are_not_put_on_it() -> None:
+    from provisa.api.org_runtime import OrgRuntime
+
+    rt = OrgRuntime(org_id="default")
+    with rt.building():
+        rt.model.read_at = 5
+        rt.replica_routes, rt.replica_stamp = ReplicaRoutes(engine_name="e"), 3
+        rt.publish_model()
+    rt.take_routes(2, _copied(), 4)
+    assert (rt.replica_routes, rt.replica_stamp) == (ReplicaRoutes(engine_name="e"), 3)
+
+
+@pytest.mark.parametrize("state", ["prod"], indirect=True)
+@pytest.mark.parametrize("part", _SAVED)
+async def test_what_another_worker_ended_is_ended_though_no_build_ends(
+    state, monkeypatch, part
+) -> None:
+    give, end, _save, held = _SAVED[part]
+    await _build(state, masked=False, then=give)
+    assert held(state)
+    _no_build_ends(monkeypatch)
+    await _write(state, end, None)
+    await _watched(1)
+    assert not held(state), "it stands until a build ends well"
+
+
+def test_a_build_that_fails_leaves_the_rights_saved_since_it_read_them() -> None:
+    from provisa.api.org_runtime import OrgRuntime
+
+    def _lists(domain: str) -> dict[str, dict[str, tuple[str, ...]]]:
+        return {ROLE: {"domains": (domain,)}}
+
+    rt = OrgRuntime(org_id="default")
+    with pytest.raises(ValueError), rt.building():
+        _elsewhere(lambda: setattr(rt, "data_product_refs", (("here", "sales"),)))
+        rt.reads_saved_parts()
+        rt.user_attributes = {"ann": {"region": "read"}}
+        rt.held_entitlements = {"ann": HeldEntitlements()}
+        rt.idp_entitlements = {"ann": _lists("read"), "bob": _lists("read")}
+        _elsewhere(lambda: setattr(rt, "user_attributes", {}))
+        _elsewhere(lambda: rt.save_idp_lists("ann", None))
+        raise ValueError("the stored model is refused")
+    assert rt.user_attributes == {}
+    assert "ann" in rt.held_entitlements
+    assert rt.idp_entitlements == {"bob": _lists("read")}
+    assert rt.data_product_refs == (("here", "sales"),), "not read: the save stands"
 
 
 def test_routes_published_while_a_model_is_built_are_published_again_after_it() -> None:

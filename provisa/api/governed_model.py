@@ -165,6 +165,9 @@ class GovernedModel:
     # when a promoted table's first replica completes; the watcher then republishes the routes
     # (``replica_routes.generation`` moves only when they differ).
     replica_stamp: int | None = None
+    # REQ-1914: the ``build`` stamp this model was read at, taken before its rows were. None until
+    # the first build, and for a model copied from another environment's.
+    read_at: int | None = None
     # REQ-1491, REQ-1942: the ids of this environment's sources that have no connection (binding
     # ``unbound``). A statement naming one is refused before it is routed: the engine is shared by
     # the org's environments and still holds the attach prod made of the same source, so "no pool"
@@ -278,7 +281,8 @@ class ModelPart(Generic[_T]):
         return getattr(runtime.model, self._name)
 
     def __set__(self, runtime: "OrgRuntime", value: _T) -> None:
-        if self._name in SAVED_AT_ONCE and not runtime.builds_here:
-            runtime.save_part(self._name, value)
+        if self._name in SAVED_AT_ONCE:
+            put = runtime.set_by_build if runtime.builds_here else runtime.save_part
+            put(self._name, value)
         else:
             setattr(runtime.model, self._name, value)
