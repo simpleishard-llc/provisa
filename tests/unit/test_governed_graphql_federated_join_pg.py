@@ -213,7 +213,7 @@ def test_a_masked_key_still_groups_and_joins_a_list_read():
         ctx,
     )
     governed = apply_governance(compiled.sql, gov)
-    key = '"t1"."__key_'
+    key = '"t1"."_provisa_key_'
     # The read's key, by which its rows are numbered, grouped and joined, is the real order_id,
     # under its internal name.
     real = re.search(rf'SELECT ({key}\w+__order_id") AS "_key0"', governed)
