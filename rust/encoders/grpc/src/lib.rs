@@ -41,7 +41,11 @@ use pyo3::types::{PyBytes, PyDict, PyList};
 use descriptor::*;
 use json::{Mask, J};
 use pyrows::{Cells, Pv};
-use pyfmt::{Clock, DAY_US, EPOCH_ORDINAL, MAX_DAYS, MAX_US, MIN_DAYS, MIN_US};
+use pyfmt::{Clock, Past, DAY_US, EPOCH_ORDINAL, MAX_DAYS, MAX_US, MIN_DAYS, MIN_US};
+
+/// The Gregorian calendar repeats every 400 years, a whole number of weeks, and so does a zone's
+/// yearly rule.
+const CYCLE_US: i128 = 146_097 * DAY_US as i128;
 
 #[derive(Debug, Clone)]
 pub enum EncErr {
@@ -93,12 +97,22 @@ impl Zone {
             .ok_or_else(|| EncErr::Value(format!("No time zone found with key {name}")))
     }
 
-    /// The UTC offset in seconds at an instant within years 1..=9999, None for a naive column.
-    fn offset(&self, utc_us: i64) -> Option<i32> {
+    /// The UTC offset in seconds at an instant of any year, None for a naive column. A named zone's
+    /// tables hold years 1 to 9999: before them it is at its first offset, past them at its yearly
+    /// rule's, read a whole number of 400 years earlier.
+    fn offset(&self, utc_us: i128) -> Option<i32> {
         match self {
             Zone::Naive => None,
             Zone::Fixed(o) => Some(*o),
-            Zone::Named(z) => Some(z.offset_at(utc_us.div_euclid(1_000_000))),
+            Zone::Named(z) => {
+                let past = utc_us - (MAX_US as i128 + 1);
+                let held = if past >= 0 {
+                    MAX_US as i128 + 1 - CYCLE_US + past % CYCLE_US
+                } else {
+                    utc_us.max(MIN_US as i128)
+                };
+                Some(z.offset_at(held.div_euclid(1_000_000) as i64))
+            }
         }
     }
 }
@@ -186,6 +200,10 @@ enum V<'a> {
     /// A date: days from 1970-01-01 (an infinity at date.max / date.min) and its infinity.
     Date(i64, i8),
     Ts(Ts),
+    /// A date or timestamp Python's calendar cannot hold (ir_types.CalendarText).
+    Past(Past),
+    /// The same from a row result: PostgreSQL's text of it and its JSON's.
+    PastText(&'a str, &'a str),
     Time(Clock),
     /// An interval (timedelta / relativedelta) as ir_types.interval_parts holds it.
     Interval(i64, i64, i64),
@@ -212,11 +230,10 @@ enum Reader {
     LargeBin(LargeBinaryArray),
     BinView(BinaryViewArray),
     FixedBin(FixedSizeBinaryArray),
-    /// Date values, and whether they carry the IR infinities (a column's own values only).
-    Date32(ScalarBuffer<i32>, bool),
+    Date32(ScalarBuffer<i32>),
     Date64(ScalarBuffer<i64>),
-    /// Timestamp values, nanoseconds per unit, the zone, and whether the column carries the IR
-    /// infinities (µs only: ir_arrow._with_infinities).
+    /// Timestamp values, nanoseconds per unit, the zone, and whether the unit carries the IR
+    /// infinities (a nanosecond one does not: its last value is an instant in 2262).
     Ts(ScalarBuffer<i64>, i64, Zone, bool),
     /// A time of day in microseconds (a nanosecond time truncated, as to_pylist does).
     Time(Arc<dyn Fn(usize) -> i64 + Send + Sync>),
@@ -257,13 +274,7 @@ fn offsets<O: OffsetSizeTrait>(o: &OffsetBuffer<O>) -> Vec<usize> {
 }
 
 impl Reader {
-    /// Inside a struct, a list or a map: only a column's own values carry the IR infinities
-    /// (column_values); there, to_pylist reads the sentinel as the out-of-range value it is.
-    fn nested(a: &ArrayRef) -> Reader {
-        Self::read(a, false)
-    }
-
-    fn read(a: &ArrayRef, top: bool) -> Reader {
+    fn read(a: &ArrayRef) -> Reader {
         use DataType as D;
         match a.data_type() {
             D::Null => Reader::Null,
@@ -297,7 +308,7 @@ impl Reader {
             D::LargeBinary => Reader::LargeBin(a.as_binary::<i64>().clone()),
             D::BinaryView => Reader::BinView(a.as_binary_view().clone()),
             D::FixedSizeBinary(_) => Reader::FixedBin(a.as_fixed_size_binary().clone()),
-            D::Date32 => Reader::Date32(a.as_primitive::<Date32Type>().values().clone(), top),
+            D::Date32 => Reader::Date32(a.as_primitive::<Date32Type>().values().clone()),
             D::Date64 => Reader::Date64(a.as_primitive::<Date64Type>().values().clone()),
             D::Timestamp(unit, tz) => {
                 let zone = match tz {
@@ -314,7 +325,7 @@ impl Reader {
                     TimeUnit::Microsecond => a.as_primitive::<TimestampMicrosecondType>().values().clone(),
                     TimeUnit::Nanosecond => a.as_primitive::<TimestampNanosecondType>().values().clone(),
                 };
-                Reader::Ts(values, unit_ns(unit), zone, top && *unit == TimeUnit::Microsecond)
+                Reader::Ts(values, unit_ns(unit), zone, *unit != TimeUnit::Nanosecond)
             }
             D::Time32(TimeUnit::Second) => {
                 let v = a.as_primitive::<Time32SecondType>().values().clone();
@@ -348,7 +359,7 @@ impl Reader {
                     .fields()
                     .iter()
                     .zip(s.columns())
-                    .map(|(f, c)| (f.name().clone(), Reader::nested(c), c.logical_nulls()))
+                    .map(|(f, c)| (f.name().clone(), Reader::read(c), c.logical_nulls()))
                     .collect();
                 let mut names: Vec<&str> = children.iter().map(|c| c.0.as_str()).collect();
                 names.sort_unstable();
@@ -357,30 +368,30 @@ impl Reader {
             }
             D::List(_) => {
                 let l = a.as_list::<i32>();
-                Reader::List(offsets(l.offsets()), Box::new(Reader::nested(l.values())), l.values().logical_nulls())
+                Reader::List(offsets(l.offsets()), Box::new(Reader::read(l.values())), l.values().logical_nulls())
             }
             D::LargeList(_) => {
                 let l = a.as_list::<i64>();
-                Reader::List(offsets(l.offsets()), Box::new(Reader::nested(l.values())), l.values().logical_nulls())
+                Reader::List(offsets(l.offsets()), Box::new(Reader::read(l.values())), l.values().logical_nulls())
             }
             D::FixedSizeList(_, size) => {
                 let l = a.as_fixed_size_list();
                 let size = *size as usize;
                 let start = l.offset();
                 let offs = (0..=l.len()).map(|i| (start + i) * size).collect();
-                Reader::List(offs, Box::new(Reader::nested(l.values())), l.values().logical_nulls())
+                Reader::List(offs, Box::new(Reader::read(l.values())), l.values().logical_nulls())
             }
             D::Map(..) => {
                 let m = a.as_map();
                 Reader::Map(
                     offsets(m.offsets()),
-                    Box::new(Reader::nested(m.keys())),
-                    Box::new(Reader::nested(m.values())),
+                    Box::new(Reader::read(m.keys())),
+                    Box::new(Reader::read(m.values())),
                     m.values().logical_nulls(),
                 )
             }
             D::Dictionary(_, value_type) => match cast(a, value_type) {
-                Ok(plain) => Reader::read(&plain, top),
+                Ok(plain) => Reader::read(&plain),
                 Err(e) => Reader::Refused(format!("dictionary column: {e}")),
             },
             other => Reader::Refused(format!("Arrow type {other}")),
@@ -403,25 +414,12 @@ impl Reader {
             Reader::LargeBin(a) => V::Bin(a.value(i)),
             Reader::BinView(a) => V::Bin(a.value(i)),
             Reader::FixedBin(a) => V::Bin(a.value(i)),
-            Reader::Date32(v, infinities) => {
-                let d = v[i] as i64;
-                if *infinities && d == i32::MAX as i64 {
-                    V::Date(MAX_DAYS, 1) // ir_types.infinite_date: date.max
-                } else if *infinities && d == -(i32::MAX as i64) {
-                    V::Date(MIN_DAYS, -1)
-                } else if (MIN_DAYS..=MAX_DAYS).contains(&d) {
-                    V::Date(d, 0)
-                } else {
-                    return Err(EncErr::Value(format!("date32 {d} is out of range")));
-                }
-            }
-            Reader::Date64(v) => {
-                let d = v[i].div_euclid(86_400_000);
-                if !(MIN_DAYS..=MAX_DAYS).contains(&d) {
-                    return Err(EncErr::Value(format!("date64 {} is out of range", v[i])));
-                }
-                V::Date(d, 0)
-            }
+            Reader::Date32(v) => match v[i] {
+                i32::MAX => V::Date(MAX_DAYS, 1), // ir_types.infinite_date: date.max
+                d if d == -i32::MAX => V::Date(MIN_DAYS, -1),
+                d => date_value(d as i64),
+            },
+            Reader::Date64(v) => date_value(v[i].div_euclid(86_400_000)),
             Reader::Ts(v, mult, zone, infinities) => {
                 let raw = v[i];
                 if *infinities && raw.unsigned_abs() == i64::MAX as u64 {
@@ -445,15 +443,14 @@ impl Reader {
                     _ => 0,
                 };
                 let utc = ns.div_euclid(1000);
-                let range = MIN_US as i128..=MAX_US as i128;
-                if !range.contains(&utc) {
-                    return Err(EncErr::Value(format!("timestamp {raw} is out of range")));
-                }
-                let utc = utc as i64;
                 let offset = zone.offset(utc);
-                let local = utc as i128 + offset.unwrap_or(0) as i128 * 1_000_000;
-                if !range.contains(&local) {
-                    return Err(EncErr::Value(format!("timestamp {raw} is out of range in its time zone")));
+                let local = utc + offset.unwrap_or(0) as i128 * 1_000_000;
+                if !(MIN_US as i128..=MAX_US as i128).contains(&local) {
+                    return Ok(V::Past(Past {
+                        days: local.div_euclid(DAY_US as i128) as i64,
+                        us: Some(local.rem_euclid(DAY_US as i128) as i64),
+                        offset_s: offset,
+                    }));
                 }
                 V::Ts(Ts { local: Clock { us: local as i64, sub_ns }, offset, inf: 0 })
             }
@@ -535,6 +532,15 @@ impl Reader {
     }
 }
 
+/// The date `d` days from 1970-01-01.
+fn date_value<'a>(d: i64) -> V<'a> {
+    if (MIN_DAYS..=MAX_DAYS).contains(&d) {
+        V::Date(d, 0)
+    } else {
+        V::Past(Past { days: d, us: None, offset_s: None })
+    }
+}
+
 #[inline]
 fn valid(nulls: &Option<NullBuffer>, i: usize) -> bool {
     nulls.as_ref().is_none_or(|n| n.is_valid(i))
@@ -552,6 +558,7 @@ fn py_type(v: &V) -> &'static str {
         V::Bin(_) => "bytes",
         V::Date(..) => "datetime.date",
         V::Ts(..) => "datetime.datetime",
+        V::Past(_) | V::PastText(..) => "a date or timestamp outside years 1 to 9999",
         V::Time(_) => "datetime.time",
         V::Interval(..) => "interval",
         V::Nested(Reader::Struct(..), _) => "dict",
@@ -667,7 +674,7 @@ fn to_bool(v: &V) -> bool {
         V::Dec(d) => !d.is_zero(),
         V::Str(s) => !s.is_empty(),
         V::Bin(b) => !b.is_empty(),
-        V::Date(..) | V::Ts(..) | V::Time(_) => true,
+        V::Date(..) | V::Ts(..) | V::Past(_) | V::PastText(..) | V::Time(_) => true,
         V::Interval(m, d, us) => (*m, *d, *us) != (0, 0, 0),
         V::Nested(Reader::Struct(children, _), _) => !children.is_empty(),
         V::Nested(Reader::List(o, ..), i) | V::Nested(Reader::Map(o, ..), i) => o[*i + 1] > o[*i],
@@ -719,6 +726,8 @@ fn write_str(v: &V, out: &mut Vec<u8>) -> R<()> {
         V::Dec(d) => d.write(out),
         V::Date(d, _) => pyfmt::date_str(*d, out),
         V::Ts(t) => pyfmt::datetime_str(t.local, t.offset, b' ', false, out),
+        V::Past(p) => p.pg_str(out),
+        V::PastText(text, _) => out.extend_from_slice(text.as_bytes()),
         V::Time(c) => pyfmt::time_str(*c, false, out),
         _ => return type_err("str() of", v),
     }
@@ -770,6 +779,11 @@ fn write_json(f: &FieldDesc, v: &V, mask: Option<&Mask>, out: &mut Vec<u8>) -> R
             pyfmt::datetime_str(t.local, t.offset, b'T', true, o);
             Ok(())
         })?,
+        V::Past(p) => string(out, &|o| {
+            p.json_str(o);
+            Ok(())
+        })?,
+        V::PastText(_, text) => json::write_str(text, false, out),
         V::Time(c) => string(out, &|o| {
             pyfmt::time_str(*c, true, o);
             Ok(())
@@ -854,6 +868,7 @@ fn write_json(f: &FieldDesc, v: &V, mask: Option<&Mask>, out: &mut Vec<u8>) -> R
                 let key = keys.get(j)?;
                 let mut k = Vec::new();
                 match key {
+                    V::Past(p) => p.json_str(&mut k),
                     V::Str(_) | V::Int(_) | V::Float(_) | V::Bool(_) | V::Dec(_) | V::Date(..) | V::Ts(_) | V::Time(_) => {
                         write_str(&key, &mut k)?
                     }
@@ -922,6 +937,7 @@ fn pv_value(p: &Pv) -> V<'_> {
         Pv::Float(x) => V::Float(*x),
         Pv::Dec(d) => V::Dec(*d),
         Pv::Str(s) => V::Str(s),
+        Pv::Past(text, json) => V::PastText(text, json),
         Pv::Bin(b) => V::Bin(b),
         Pv::Date(d, inf) => V::Date(*d, *inf),
         Pv::Ts(t) => V::Ts(*t),
@@ -1358,7 +1374,7 @@ impl Encoder {
             .cloned()
             .zip(batch.columns().iter())
             .zip(self.masks.iter().cloned())
-            .map(|((n, a), m)| (n, Reader::read(a, true), a.logical_nulls(), m))
+            .map(|((n, a), m)| (n, Reader::read(a), a.logical_nulls(), m))
             .collect();
         self.encode_plan(columns, batch.num_rows(), out)
     }
