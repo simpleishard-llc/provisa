@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import functools
 import gc
 import logging
 import os
@@ -60,31 +61,51 @@ ReadyHook = Callable[[logging.Logger], Awaitable[None]]
 _READY_HOOKS: list[tuple[str, ReadyHook]] = []
 
 
-def register_ready_hook(name: str, hook: ReadyHook) -> None:  # REQ-2403
-    """Register ``hook`` as the part ``name`` of this worker's readiness: the worker reports ready
-    only after it has run. One hook per part; a name registered twice is a wiring error."""
+#: The parts whose hook reads through the engine (``register_ready_hook(needs_engine=True)``).
+_ENGINE_HOOKS: set[str] = set()
+
+
+def register_ready_hook(name: str, hook: ReadyHook, *, needs_engine: bool = False) -> None:
+    """Register ``hook`` as the part ``name`` of this worker's readiness (REQ-2403): the worker
+    reports ready only after it has run. One hook per part; a name registered twice is a wiring
+    error. ``needs_engine``: the hook reads through the engine, so while a provisioned engine is
+    still waking the worker reports ready without it and it runs once the engine serves
+    (REQ-1619: the site does not wait for the engine)."""
     if any(held == name for held, _ in _READY_HOOKS):
         raise ValueError(f"readiness hook {name!r} is registered already")
     _READY_HOOKS.append((name, hook))
+    if needs_engine:
+        _ENGINE_HOOKS.add(name)
 
 
 async def _run_ready_hooks(_log: logging.Logger) -> None:  # REQ-2403
-    """Every registered readiness hook, in order, each timed in its own startup phase line."""
+    """Every registered readiness hook, in order; one that reads through an engine still waking
+    runs once it serves (REQ-1619)."""
+    from provisa.federation.engine_wake import defer_to_engine
+
     for name, hook in list(_READY_HOOKS):
-        started = time.monotonic()
-        try:
-            await hook(_log)
-        except Exception:
-            # Best-effort, as the warm-up's docstring states (_warmup_readiness): a hook that fails
-            # must not wedge readiness. The same work runs on the first request that needs it and
-            # raises its error there; this logs it loudly, naming the hook.
-            _log.exception("readiness hook %r failed; serving anyway", name)
+        run = functools.partial(_run_ready_hook, name, hook, _log)
+        if name in _ENGINE_HOOKS and defer_to_engine(f"warm {name}", run):
             continue
-        _log.warning(
-            "startup phase %-20s %6.0f ms",
-            f"warm {name}",
-            (time.monotonic() - started) * 1000,
-        )
+        await run()
+
+
+async def _run_ready_hook(name: str, hook: ReadyHook, _log: logging.Logger) -> None:  # REQ-2403
+    """One readiness hook, timed in its own startup phase line."""
+    started = time.monotonic()
+    try:
+        await hook(_log)
+    except Exception:
+        # Best-effort, as the warm-up's docstring states (_warmup_readiness): a hook that fails
+        # must not wedge readiness. The same work runs on the first request that needs it and
+        # raises its error there; this logs it loudly, naming the hook.
+        _log.exception("readiness hook %r failed; serving anyway", name)
+        return
+    _log.warning(
+        "startup phase %-20s %6.0f ms",
+        f"warm {name}",
+        (time.monotonic() - started) * 1000,
+    )
 
 
 #: REQ-2403: the operation name of the warm-up's read. A client never sends it, so the plan the
@@ -254,7 +275,7 @@ async def _warm_names_tables(_log: logging.Logger) -> None:  # REQ-2403, REQ-467
         reset_current_org(org_token)
 
 
-register_ready_hook("data query", _warm_data_query)
+register_ready_hook("data query", _warm_data_query, needs_engine=True)
 register_ready_hook("names tables", _warm_names_tables)
 
 
@@ -266,6 +287,24 @@ def _warm_translator(dialect: str) -> None:  # REQ-2403
 
     polyfill.GRID.read_forms(dialect)
     _ = pg_zones.NAMES  # its first read takes the readings
+
+
+async def _warm_engine(_log: logging.Logger) -> None:
+    """The warm-up's engine half (see :func:`_warmup_readiness`)."""
+    from provisa.api.app import state  # lazy: avoid app<->app_startup cycle
+
+    try:
+        if state.federation_engine.is_connected():
+            state.federation_engine.cache_catalog()  # attach + boot-validate the store
+            import sqlglot.expressions as exp
+
+            # On a thread: /live and /health answer while it computes.
+            await asyncio.to_thread(_warm_translator, state.federation_engine.dialect)
+            await run_as_system(
+                state.federation_engine, exp.select(exp.Literal.number(1)), "startup warm-up"
+            )  # warm the engine terminal
+    except Exception:
+        _log.exception("readiness warmup probe failed; serving anyway")
 
 
 async def _warmup_readiness(_log: logging.Logger) -> None:
@@ -285,26 +324,24 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
       - the ops reports that read the query audit log, which every audited statement is checked
         against, are found from their SQL (REQ-2403).
 
+    REQ-1619: what reads through the engine does not hold readiness while a provisioned engine is
+    still waking (it may never come): it runs once the engine serves (engine_wake.defer_to_engine).
+
     Best-effort: warmup is an optimization, so a failure must NOT wedge readiness (a launcher would
     never open the browser). It logs loudly and still flips ready; the same operation re-runs and
     surfaces any genuine error on the real query.
     """
     from provisa.api.app import state  # lazy: avoid app<->app_startup cycle
     from provisa.audit.pipeline import unlogged_reports
+    from provisa.federation.engine_wake import defer_to_engine
 
     try:
         await asyncio.to_thread(unlogged_reports)
-        if state.federation_engine.is_connected():
-            state.federation_engine.cache_catalog()  # attach + boot-validate the store
-            import sqlglot.expressions as exp
-
-            # On a thread: /live and /health answer while it computes.
-            await asyncio.to_thread(_warm_translator, state.federation_engine.dialect)
-            await run_as_system(
-                state.federation_engine, exp.select(exp.Literal.number(1)), "startup warm-up"
-            )  # warm the engine terminal
     except Exception:
-        _log.exception("readiness warmup probe failed; serving anyway")
+        _log.exception("readiness warmup of the audit reports failed; serving anyway")
+    warm_engine = functools.partial(_warm_engine, _log)
+    if not defer_to_engine("engine warm-up", warm_engine):
+        await warm_engine()
 
     # Prime the admin GraphQL landing queries the UI hits first (Tables, Relationships,
     # Sources). Their resolvers open the control-plane pool and read per-table
@@ -450,43 +487,93 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
     for _spool in node_spool_directories():  # REQ-1992: each org's, in its folder
         _sweep_spool(_spool)
 
-    if state.federation_engine.is_connected():
-        from provisa.mv.refresh import reclamation_loop
+    async def _engine_loops() -> None:
+        if state.federation_engine.is_connected():
+            from provisa.mv.refresh import reclamation_loop
 
-        # REQ-1882: long-lived loops that touch the engine/control plane run on their own
-        # threads (spawn_long_lived), never on the process loop that relays request I/O.
-        shared_engine = state.federation_engine
+            # REQ-1882: long-lived loops that touch the engine/control plane run on their own
+            # threads (spawn_long_lived), never on the process loop that relays request I/O.
+            shared_engine = state.federation_engine
 
-        def _registries() -> list:
-            # REQ-1266: each org environment's own views, swept through its own engine when it
-            # runs a dedicated one, else through the shared engine.
-            return [
-                (rt.federation_engine or shared_engine, rt.mv_registry)
-                for rt in state.org_registry.runtimes()
-            ]
+            def _registries() -> list:
+                # REQ-1266: each org environment's own views, swept through its own engine when it
+                # runs a dedicated one, else through the shared engine.
+                return [
+                    (rt.federation_engine or shared_engine, rt.mv_registry)
+                    for rt in state.org_registry.runtimes()
+                ]
 
-        from provisa.federation.engine_wake import attach_if_serving
+            from provisa.federation.engine_wake import attach_if_serving
 
-        async def _engine_serving() -> bool:
-            # REQ-1448: the sweep dials the store through the shared terminal; a shard the idle
-            # reaper took to zero is left alone (never woken, never dialed at its old address).
-            return await attach_if_serving(state)
+            async def _engine_serving() -> bool:
+                # REQ-1448: the sweep dials the store through the shared terminal; a shard the idle
+                # reaper took to zero is left alone (never woken, never dialed at its old address).
+                return await attach_if_serving(state)
 
-        state._mv_refresh_task = spawn_long_lived(
-            reclamation_loop(_registries, should_run=_holder.holds, engine_serving=_engine_serving),
-            name="mv-reclamation",
-        )
+            state._mv_refresh_task = spawn_long_lived(
+                reclamation_loop(
+                    _registries, should_run=_holder.holds, engine_serving=_engine_serving
+                ),
+                name="mv-reclamation",
+            )
 
-    if state.federation_engine.is_connected():
-        from provisa.core.boot_lock import expected_workers
-        from provisa.federation.replica_hot import evaluation_loop as _hot_evaluation_loop
+        if state.federation_engine.is_connected():
+            from provisa.core.boot_lock import expected_workers
+            from provisa.federation.replica_hot import evaluation_loop as _hot_evaluation_loop
 
-        # REQ-826: which busy tables are replicated is a decision taken once per deployment —
-        # the holder's. It counts through the engine and writes the shared replica state.
-        state._replica_hot_task = spawn_long_lived(
-            _hot_evaluation_loop(state, should_run=_holder.holds, workers=expected_workers()),
-            name="replica-hot",
-        )
+            # REQ-826: which busy tables are replicated is a decision taken once per deployment —
+            # the holder's. It counts through the engine and writes the shared replica state.
+            state._replica_hot_task = spawn_long_lived(
+                _hot_evaluation_loop(state, should_run=_holder.holds, workers=expected_workers()),
+                name="replica-hot",
+            )
+
+        if state.federation_engine.is_connected():
+            # REQ-1913/REQ-231: the hot tier's interval, else the materialized-view default TTL.
+            from provisa.cache.hot_tables import (
+                HotTableManager,
+                refresh_interval as _hot_refresh_interval,
+            )
+
+            _hot_interval = _hot_refresh_interval()
+
+            async def _hot_refresh_loop() -> None:
+                while True:
+                    await asyncio.sleep(_hot_interval)
+                    if state.redis_url is not None and not _holder.holds():
+                        continue
+                    # Read on each pass: a boot whose engine was still waking loads the hot tables
+                    # once it serves (app._load_hot_tables), which may be after this loop started.
+                    hot_mgr = state.hot_manager
+                    if hot_mgr is None:
+                        continue
+                    assert isinstance(hot_mgr, HotTableManager)
+                    for entry in list(hot_mgr._hot_tables.values()):
+                        if entry.is_api:
+                            continue
+                        try:
+                            await hot_mgr.load_table(
+                                state.federation_engine,
+                                entry.table_id,
+                                entry.table_name,
+                                entry.schema,
+                                entry.catalog,
+                                entry.pk_column,
+                                entry.column_types,
+                            )
+                        except Exception:
+                            _log.exception("Hot table refresh failed: %s", entry.table_name)
+
+            state._hot_refresh_task = spawn_long_lived(
+                _hot_refresh_loop(), name="hot-table-refresh"
+            )
+
+    # REQ-1619: these loops read through the engine. While a provisioned one is still waking they
+    # are kept and started once it serves.
+    from provisa.federation.engine_wake import defer_to_engine
+
+    if not defer_to_engine("engine background loops", _engine_loops):
+        await _engine_loops()
 
     # REQ-2006: the cloud's idle VMs are suspended, not stopped. Every worker sees its VM resume
     # and drops its pools of server connections and the sessions it keeps open then, so no
@@ -513,40 +600,6 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
     from provisa.api.admin.term_finding_router import keep as _keep_term_scans
 
     state._term_scan_task = spawn_long_lived(_keep_term_scans(state), name="term-scans")
-
-    if state.hot_manager is not None and state.federation_engine.is_connected():
-        from provisa.cache.hot_tables import HotTableManager
-
-        hot_mgr = state.hot_manager
-        assert isinstance(hot_mgr, HotTableManager)
-
-        # REQ-1913/REQ-231: the hot tier's interval, else the materialized-view default TTL.
-        from provisa.cache.hot_tables import refresh_interval as _hot_refresh_interval
-
-        _hot_interval = _hot_refresh_interval()
-
-        async def _hot_refresh_loop() -> None:
-            while True:
-                await asyncio.sleep(_hot_interval)
-                if state.redis_url is not None and not _holder.holds():
-                    continue
-                for entry in list(hot_mgr._hot_tables.values()):
-                    if entry.is_api:
-                        continue
-                    try:
-                        await hot_mgr.load_table(
-                            state.federation_engine,
-                            entry.table_id,
-                            entry.table_name,
-                            entry.schema,
-                            entry.catalog,
-                            entry.pk_column,
-                            entry.column_types,
-                        )
-                    except Exception:
-                        _log.exception("Hot table refresh failed: %s", entry.table_name)
-
-        state._hot_refresh_task = spawn_long_lived(_hot_refresh_loop(), name="hot-table-refresh")
 
     # REQ-1448: release the node under any engine shard that stops being queried. Started here with
     # the other background loops; it returns immediately on a deployment that does not provision its

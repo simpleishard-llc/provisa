@@ -335,6 +335,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} 是 meta 網域的目錄檢視,不能與數據來源的表在同一條陳述式中讀取:請用兩條陳述式分別讀取。",
+      "engine_starting": "查詢引擎 {{engine}} 仍在啟動,而此查詢需要它。請稍後再試。",
       "function_unsupported": "{{function}}() 在 {{dialect}} 上沒有對應形式。"
     },
     "replication": {
