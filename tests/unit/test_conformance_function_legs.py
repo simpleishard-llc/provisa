@@ -17,6 +17,7 @@ lane's own secrets and gating, and why a leg that left no result failed."""
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -598,6 +599,46 @@ def test_down_leaves_stopped_what_up_reached_even_when_the_wake_failed(tmp_path,
         warehouse_leg.up("databricks", given, tmp_path / "github-env", state)
     warehouse_leg.down("databricks", given, state)
     assert calls == [given]
+
+
+def _redshift_script(monkeypatch, tmp_path, body: str) -> None:
+    """``body`` in the place of scripts/redshift_e2e.py: the leg runs it as it runs the real one."""
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "redshift_e2e.py").write_text(body)
+    monkeypatch.setattr(warehouse_leg, "REPO", tmp_path)
+
+
+def test_a_redshift_leg_that_does_not_come_up_says_why(monkeypatch, tmp_path, capfd):
+    _redshift_script(
+        monkeypatch,
+        tmp_path,
+        "import sys\n"
+        "print('delete_workgroup provisa-e2e-wg-1: still creating')\n"
+        "sys.exit('AccessDeniedException: redshift-serverless:CreateWorkgroup')\n",
+    )
+    with pytest.raises(subprocess.CalledProcessError):
+        warehouse_leg.UP["redshift"]({}, tmp_path)
+    shown = capfd.readouterr().err
+    assert "AccessDeniedException: redshift-serverless:CreateWorkgroup" in shown
+    assert "delete_workgroup provisa-e2e-wg-1: still creating" in shown
+
+
+def test_a_redshift_leg_that_comes_up_masks_the_password_before_its_url(
+    monkeypatch, tmp_path, capfd
+):
+    cluster = {"user": "u", "password": "p@ss", "host": "h", "port": 5439, "database": "dev"}
+    _redshift_script(
+        monkeypatch,
+        tmp_path,
+        "import sys\n"
+        "print('== provisioning ==', file=sys.stderr)\n"
+        f"print({json.dumps(json.dumps(cluster))})\n",
+    )
+    url, extra = warehouse_leg.UP["redshift"]({}, tmp_path)
+    assert (url, extra) == ("redshift+psycopg2://u:p%40ss@h:5439/dev", {})
+    shown = capfd.readouterr()
+    assert "== provisioning ==" in shown.err and "p@ss" not in shown.err
+    assert shown.out == "::add-mask::p@ss\n"
 
 
 def test_the_probe_job_reads_its_matrix_from_the_plan_output():

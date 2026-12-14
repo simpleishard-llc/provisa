@@ -20,6 +20,7 @@ against a fake of the account's API."""
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from http import HTTPStatus
 
@@ -417,3 +418,70 @@ def test_every_synapse_teardown_step_runs_and_a_failed_one_fails_the_lane(monkey
         ("storage", "account", "delete"),
         ("storage", "account", "show"),
     ]
+
+
+_LANE = {"resource_group": "rg", "workspace": "provisa-syn-e2e-1", "storage": "provisasyn1"}
+
+
+class _Azure:
+    """The az CLI over the resources ``standing`` names; ``refuse`` answers instead when given."""
+
+    def __init__(self, *standing: str, refuse: str | None = None) -> None:
+        self.standing, self.refuse = set(standing), refuse
+
+    def __call__(self, *args: str, **_kw) -> str:
+        if self.refuse:
+            raise RuntimeError(f"az {' '.join(args)} failed (1): {self.refuse}")
+        name = args[args.index("-n") + 1]
+        if name not in self.standing:
+            raise RuntimeError(f"az {' '.join(args)} failed (3): (ResourceNotFound) {name}")
+        if "delete" in args:
+            self.standing.discard(name)
+        return ""
+
+
+def _synapse_script(monkeypatch, tmp_path, az: _Azure):
+    """scripts/synapse_e2e.py over ``az``, with the state file an earlier ``up`` left."""
+    from scripts import synapse_e2e
+
+    state = tmp_path / "synapse.json"
+    state.write_text(json.dumps({"lane": _LANE, "sql_server": "s", "database": "d"}))
+    made = ({**_LANE, "workspace": "provisa-syn-e2e-2"}, "s2", "d", "https://a")
+    monkeypatch.setattr(synapse_e2e, "_STATE_FILE", state)
+    monkeypatch.setattr(synapse_e2e, "_provision", lambda: made)
+    monkeypatch.setattr(synapse_e2e, "_az", az)
+    monkeypatch.setattr(synapse_provision, "_az", az)
+    return synapse_e2e, state
+
+
+def test_a_synapse_workspace_that_cannot_be_read_is_not_forgotten(monkeypatch, tmp_path):
+    az = _Azure("provisa-syn-e2e-1", "provisasyn1", refuse="AuthorizationFailed")
+    script, state = _synapse_script(monkeypatch, tmp_path, az)
+    with pytest.raises(RuntimeError, match="AuthorizationFailed"):
+        script._up()
+    assert json.loads(state.read_text())["lane"] == _LANE
+
+
+def test_a_gone_synapse_workspaces_storage_account_is_deleted_before_another_is_made(
+    monkeypatch, tmp_path
+):
+    az = _Azure("provisasyn1")
+    script, state = _synapse_script(monkeypatch, tmp_path, az)
+    script._up()
+    assert az.standing == set()
+    assert json.loads(state.read_text())["lane"]["workspace"] == "provisa-syn-e2e-2"
+
+
+def test_a_synapse_down_run_again_deletes_what_the_first_one_left(monkeypatch, tmp_path):
+    az = _Azure("provisasyn1")  # the first run deleted the workspace and not the account
+    script, state = _synapse_script(monkeypatch, tmp_path, az)
+    script._down()
+    assert az.standing == set() and not state.exists()
+
+
+def test_a_synapse_down_that_is_refused_fails_and_keeps_its_state(monkeypatch, tmp_path):
+    az = _Azure("provisa-syn-e2e-1", "provisasyn1", refuse="AuthorizationFailed")
+    script, state = _synapse_script(monkeypatch, tmp_path, az)
+    with pytest.raises(ExceptionGroup):
+        script._down()
+    assert json.loads(state.read_text())["lane"] == _LANE
