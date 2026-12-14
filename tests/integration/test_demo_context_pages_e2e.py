@@ -30,8 +30,8 @@ import yaml
 from tests.smoke import test_main_is_startable as smoke
 from tests.smoke.test_main_is_startable import REPO, Instance
 
-# isolated: the instance is the smoke check's, which writes the demo's files and owns its ports.
-pytestmark = [pytest.mark.integration, pytest.mark.isolated, pytest.mark.local_platform]
+# requires_vector: the search by meaning embeds with the demo's local model, in that lane.
+pytestmark = [pytest.mark.integration, pytest.mark.requires_vector, pytest.mark.local_platform]
 
 _ADMIN = "org_admin"
 #: A demo user's role, and one that reads the pet store's domain alone.
@@ -60,6 +60,7 @@ def instance(tmp_path_factory) -> Iterator[Instance]:
         "description": "Reads the pet store's domain alone.",
         "capabilities": [*analyst["capabilities"], "catalog_read"],
         "domain_access": ["pet-store"],
+        "parents": analyst["parents"],
     }
     path.write_text(yaml.safe_dump({"includes": [str(shipped)], "roles": [store_only]}))
     mp = MonkeyPatch()
@@ -77,20 +78,31 @@ def _get(inst: Instance, path: str, role: str = _ADMIN) -> dict[str, Any]:
 
 
 def _search(inst: Instance, question: str, role: str = _ADMIN) -> list[dict]:
-    """The Search page's own statement, as ``role``."""
+    """The Search page's own statement, as ``role``: its hits."""
+    return [h for h in _answer(inst, question, role) if h["not_searched"] is None]
+
+
+def _answer(inst: Instance, question: str, role: str) -> list[dict]:
+    """Every row of it: the hits, and each column it did not search with the reason."""
     sql = f"select * from provisa.search_text('{question}', 20, '', '')"
     r = httpx.post(
         f"{inst.url}/data/sql", json={"sql": sql}, headers={"X-Provisa-Role": role}, timeout=120
     )
     assert r.status_code == 200, f"{r.text}\n{inst.backend_log()[-6000:]}"
-    return [h for h in r.json()["data"]["sql"] if h["not_searched"] is None]
+    return r.json()["data"]["sql"]
+
+
+def _log(inst: Instance) -> str:
+    """The backend's log without its access lines."""
+    lines = [line for line in inst.backend_log().splitlines() if '" 200 OK' not in line]
+    return "\n".join(lines)[-8000:]
 
 
 def _until(inst: Instance, what: str, read: Callable[[], Any], done: Callable[[Any], bool]) -> Any:
     """``read`` once ``done`` holds of it: the pages fill after the instance reports ready."""
     deadline = time.monotonic() + _FILLED_SECONDS
     while not done(found := read()):
-        assert time.monotonic() < deadline, f"{what}: {found}\n{inst.backend_log()[-8000:]}"
+        assert time.monotonic() < deadline, f"{what}: {found}\n{_log(inst)}"
         time.sleep(2)
     return found
 
@@ -135,18 +147,23 @@ def test_a_search_by_meaning_finds_rows_and_a_document_passage(instance: Instanc
     """Neither question is worded as what answers it: a vocal breed, and the policy's rule for
     matching an adopter to a breed."""
 
-    def asked() -> tuple[bool, bool]:
-        breeds = _search(instance, "people worried about noise")
-        policy = _search(instance, "good choice for someone who has never owned a pet")
-        return (
-            any(
-                h["table"] == "animal_breeds" and "vocal temperament" in h["snippet"]
-                for h in breeds[:5]
+    def answered(question: str, table: str, text: str) -> None:
+        _until(
+            instance,
+            question,
+            lambda: _answer(instance, question, _ADMIN),
+            lambda rows: any(
+                h["table"] == table and text in h["snippet"]
+                for h in [h for h in rows if h["not_searched"] is None][:5]
             ),
-            any("Match the adopter" in h["snippet"] for h in policy[:5]),
         )
 
-    _until(instance, "search by meaning", asked, all)
+    answered("people worried about noise", "animal_breeds", "vocal temperament")
+    answered(
+        "good choice for someone who has never owned a pet",
+        "shelter_library_sections",
+        "Match the adopter",
+    )
 
 
 def test_a_search_by_word_finds_rows_of_both_domains(instance: Instance):
