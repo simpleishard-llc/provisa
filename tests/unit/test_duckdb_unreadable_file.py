@@ -28,7 +28,8 @@ from provisa.core import engine_memory
 
 pytestmark = pytest.mark.unit
 
-# With read-ahead on, 5 processes of 5 died within 300 of these queries (DuckDB 2.0.0, 16 processors).
+# With read-ahead on, every process died within 1,100 of these queries, most within 110 (DuckDB 2.0.0).
+# The thread counts are a 16-processor server's, named so a smaller machine meets the same races.
 _QUERIES = 2000
 
 # Run in a process of its own: what it guards against takes the process down.
@@ -38,11 +39,11 @@ import duckdb
 from provisa.core import engine_memory
 
 folder, queries = sys.argv[1], int(sys.argv[2])
-con = engine_memory.connect()
+con = engine_memory.connect(extra={"threads": 16, "async_threads": 64})
 for n in range(20):
-    con.execute(f"COPY (SELECT {n} AS id, 'x' AS v) TO '{folder}/f{n}.parquet' (FORMAT parquet)")
+    con.execute(f"COPY (SELECT {n} AS id, 'x' AS v) TO '{folder}/f{n:02}.parquet' (FORMAT parquet)")
 con.execute(f"CREATE VIEW t AS SELECT DISTINCT ON (id) * FROM read_parquet('{folder}/*.parquet')")
-os.chmod(f"{folder}/f10.parquet", 0)
+os.chmod(f"{folder}/f18.parquet", 0)
 refused = 0
 for _ in range(queries):
     try:
@@ -51,9 +52,9 @@ for _ in range(queries):
             "SELECT r.n + 1 FROM r JOIN t ON t.id = r.n + 1 WHERE r.n < 3) SELECT count(*) FROM r"
         ).fetchall()
     except duckdb.IOException as e:
-        assert "Cannot open file" in str(e) and "f10.parquet" in str(e), e
+        assert "Cannot open file" in str(e) and "f18.parquet" in str(e), e
         refused += 1
-os.chmod(f"{folder}/f10.parquet", 0o600)
+os.chmod(f"{folder}/f18.parquet", 0o600)
 print(refused, con.execute("SELECT count(*) FROM t").fetchall())
 """
 
