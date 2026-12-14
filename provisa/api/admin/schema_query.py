@@ -3404,14 +3404,18 @@ async def resolve_available_columns_metadata(
     if source_type is not None:
         from types import SimpleNamespace
 
-        from provisa.core.registration_tags import offered_by
+        from provisa.core.registration_tags import offered, offered_by
+        from provisa.core.source_type_descriptor import descriptor
 
         table = SimpleNamespace(
             source_id=source_id, schema_name=schema_name, table_name=table_name, columns=columns
         )
-        pool = await _get_pool()
-        async with pool.acquire() as conn:
-            supplied = (await offered_by(conn, source_type, table)).columns
+        if descriptor(source_type).brand_tags is None:
+            supplied = offered(source_type, table).columns
+        else:  # the source's row says its brand
+            pool = await _get_pool()
+            async with pool.acquire() as conn:
+                supplied = (await offered_by(conn, source_type, table)).columns
         for column in columns:
             column.supplied_tags = list(supplied.get(column.name, ()))
     return columns
