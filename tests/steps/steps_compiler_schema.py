@@ -1221,11 +1221,11 @@ def req537_rebuild(shared_data):
     import provisa.api.data.sdl as _sdl
 
     class _FakeState:
-        schema_boot_id: str = ""
+        boot_id: str = ""
         schema_version: int = 0
 
     state = _FakeState()
-    state.schema_boot_id = uuid.uuid4().hex
+    state.boot_id = uuid.uuid4().hex
     state.schema_version = 0
     setattr(_sdl, "state", state)
     shared_data["req537_state"] = state
@@ -1259,8 +1259,8 @@ def req537_assert(shared_data):
     after = shared_data["req537_after"]
 
     # Format is <boot-id>-<counter>.
-    assert after == f"{state.schema_boot_id}-{state.schema_version}"
-    assert after.startswith(state.schema_boot_id + "-")
+    assert after == f"{state.boot_id}-{state.schema_version}"
+    assert after.startswith(state.boot_id + "-")
     assert after.rsplit("-", 1)[1] == str(state.schema_version)
 
     # The rebuild produced a strictly new version string.
