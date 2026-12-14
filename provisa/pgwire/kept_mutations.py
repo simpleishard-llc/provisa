@@ -12,7 +12,8 @@
 
 The governed, admitted mutation is never run on the source. What it would write is read first,
 through the one pipeline as the same role -- so the row filter and the environment's already kept
-mutations apply -- and kept in the table's change log (:mod:`provisa.core.env_changes`):
+mutations apply -- under what the approval hook answered for the mutation, which is asked for once
+(REQ-203) -- and kept in the table's change log (:mod:`provisa.core.env_changes`):
 
 * INSERT: each row it supplies, as a new version of its key;
 * UPDATE: each row its WHERE reaches, with its SET expressions applied, as a new version;
@@ -26,7 +27,7 @@ mutations apply -- and kept in the table's change log (:mod:`provisa.core.env_ch
 A table written this way needs a primary key, by which the versions are applied.
 """
 
-# Requirements: REQ-1942
+# Requirements: REQ-203, REQ-1942
 
 from __future__ import annotations
 
@@ -195,7 +196,10 @@ async def keep(mutation: KeptMutation, state: Any) -> Any:
     for read, op, given in steps:
         rows: list[dict[str, Any]] = []
         if read:
-            plan = await _govern_and_route(read, mutation.role_id, params=mutation.params)
+            # REQ-203: the mutation was asked for, and any filter the hook added is in its tree.
+            plan = await _govern_and_route(
+                read, mutation.role_id, params=mutation.params, approved=True
+            )
             result = await _execute_plan(plan, state)
             rows = [dict(zip(given, r, strict=True)) for r in result.rows]
         found.append((op, rows))

@@ -829,16 +829,22 @@ async def test_a_filter_the_approval_hook_adds_reaches_a_statement_already_kept(
     derived afresh and reaches the statement that runs."""
     from provisa.auth.approval_hook import ApprovalHookConfig, ApprovalResponse
 
+    pipeline.state.tables[0]["columns"].append(
+        {"column_name": "region", "data_type": "varchar", "visible_to": []}
+    )
     unfiltered = await _compiled(pipeline, params=[1])
     assert "us-east" not in unfiltered.sql
 
     class _Hook:
         async def evaluate(self, request):
-            return ApprovalResponse(approved=True, additional_filter="o.region = 'us-east'")
+            return ApprovalResponse(approved=True, additional_filter="orders.region = 'us-east'")
 
     pipeline.state.approval_hook = _Hook()
     pipeline.state.approval_hook_config = ApprovalHookConfig(scope="all")
-    filtered = await _compiled(pipeline, params=[1])
+    pipeline.state.table_approval_hooks = {}
+    pipeline.state.source_approval_hooks = {}
+    with audit_identity_scope("alice", "test"):
+        filtered = await _compiled(pipeline, params=[1])
     assert "us-east" in filtered.sql
     pipeline.state.approval_hook = None
     again = await _compiled(pipeline, params=[1])

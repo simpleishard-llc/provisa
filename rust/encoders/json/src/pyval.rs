@@ -11,7 +11,7 @@ use arrow::array::*;
 use arrow::buffer::NullBuffer;
 use arrow::datatypes::*;
 
-use pgwire_encoder::tz;
+use pgwire_encoder::{duckdb, tz};
 
 /// Why an answer cannot be written. `Value` is an error the product's path raises (a ValueError,
 /// OverflowError, KeyError: a 500); the two refusals are REQ-1867's, answered by name.
@@ -311,7 +311,8 @@ pub enum Reader {
     Dict(Vec<usize>, Option<NullBuffer>, Box<Reader>),
     Union(Vec<i8>, Option<Vec<i32>>, Vec<(i8, Reader)>),
     Ree(Vec<usize>, Box<Reader>),
-    /// A row result's column: its cells as they are (REQ-2195, pyrows.rs).
+    /// A row result's column: its cells as they are (REQ-2195, pyrows.rs), or one of DuckDB's
+    /// types Arrow has no match for, its values read from DuckDB's bytes.
     Rows(Vec<P<'static>>),
 }
 
@@ -343,6 +344,12 @@ where
 impl Reader {
     /// The reader of `a`; `top` for a result column (`column_values`), false below it.
     pub fn new(field: &Field, a: &ArrayRef, top: bool) -> Res<Reader> {
+        if let Some(kind) = duckdb::Kind::of(field) {
+            return (0..a.len())
+                .map(|i| if a.is_null(i) { Ok(P::None) } else { kind.at(a, i).map(duckdb_value).map_err(Error::Value) })
+                .collect::<Res<Vec<_>>>()
+                .map(Reader::Rows);
+        }
         let uuid = is_uuid(field);
         Ok(match a.data_type() {
             DataType::Null => Reader::Null,
@@ -666,6 +673,16 @@ impl Reader {
             }
         }
         Ok(())
+    }
+}
+
+/// One of DuckDB's values as a row holds it (duckdb_arrow.arrow_rows), a TIMETZ as JSON writes it.
+fn duckdb_value(held: duckdb::Value) -> P<'static> {
+    match held {
+        duckdb::Value::Int(v) => P::Int(v),
+        duckdb::Value::BigInt(digits) => P::BigInt(Cow::Owned(digits)),
+        duckdb::Value::Text(text) => P::owned_str(text),
+        duckdb::Value::TimeTz(us, offset) => P::owned_str(duckdb::timetz_text(us, offset, true)),
     }
 }
 

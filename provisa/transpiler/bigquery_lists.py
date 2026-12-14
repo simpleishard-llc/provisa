@@ -32,11 +32,21 @@ from collections.abc import Callable, Iterator, Sequence
 
 import sqlglot.expressions as exp
 
-from provisa.pgcatalog_core.array_text import NotAnArrayLiteral, array_elements
-from provisa.pgwire import function_types
 from provisa.transpiler.form_templates import fill
-
-_COMPARISONS = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
+from provisa.transpiler.quantified_lists import (
+    COMPARISONS,
+    compared_with,
+    holding_none,
+    holds_none,
+    mark,
+    of_elements,
+    placed,
+    query_of,
+    uncast,
+    unknown,
+    with_lists_told,
+    written_elements,
+)
 
 #: Whether one comparison holds: true where one is, else null where one is unknown. Of no element
 #: LOGICAL_OR is null and both counts 0, which is false.
@@ -49,94 +59,6 @@ _ALL = (
     "(SELECT CASE WHEN NOT LOGICAL_AND(_held) THEN FALSE WHEN COUNT(_held) = COUNT(*) THEN TRUE "
     "END FROM (SELECT __test AS _held FROM UNNEST(__list) AS _element))"
 )
-
-#: The meta of a form over a bound list: its parameter's number, and whether it is with ALL.
-_OF_PARAMETER = "bigquery_list_parameter"
-
-
-def _compared_with(comparison: exp.Expr) -> tuple[bool, exp.Expr] | None:
-    """Whether ``comparison`` is with ALL, and what it is compared with; None for a comparison with
-    neither ANY nor ALL."""
-    held = comparison.args.get("expression")
-    if isinstance(held, (exp.Any, exp.All)):
-        return isinstance(held, exp.All), held.this.unnest()
-    # sqlglot reads ALL and SOME of anything but a query as a call.
-    if isinstance(held, exp.Anonymous) and held.name.upper() in ("ALL", "SOME"):
-        (of,) = held.expressions
-        return held.name.upper() == "ALL", of.unnest()
-    return None
-
-
-def _uncast(listed: exp.Expr) -> exp.Expr:
-    while isinstance(listed, (exp.Cast, exp.Paren)):
-        listed = listed.this
-    return listed
-
-
-def _element_type(value: exp.Expr) -> exp.DataType | None:
-    """The type the statement says of ``value``; None where it says none (a column)."""
-    said = function_types.argument_type(value)
-    return None if said is None else exp.DataType.build(said, dialect="postgres")
-
-
-def _query(held: exp.Expr) -> exp.Expr | None:
-    """The query whose rows ``held`` is, itself or as ``ARRAY(query)``; None for a list."""
-    if isinstance(held, exp.Array) and len(held.expressions) == 1:
-        held = held.expressions[0].unnest()
-    return held if isinstance(held, exp.Query) and not isinstance(held, exp.Values) else None
-
-
-def _written(held: exp.Expr, value: exp.Expr) -> list[exp.Expr] | None:
-    """The elements of a list the statement writes: an ARRAY's, each cast as the list is; a VALUES'
-    of one column; those of a list's text, each of the type the statement says of the ``value``
-    compared. None for any other list."""
-    if isinstance(held, exp.Values):
-        return [row.expressions[0].copy() for row in held.expressions]
-    if isinstance(held, exp.Literal) and held.is_string:
-        try:
-            texts = array_elements(held.this)
-        except NotAnArrayLiteral:
-            return None  # no array's text: BigQuery refuses it, as PostgreSQL does
-        if any(isinstance(text, list) for text in texts):
-            return None  # of more dimensions, which BigQuery's arrays do not have: refused there
-        elements: list[exp.Expr] = [
-            exp.null() if t is None else exp.Literal.string(t) for t in texts
-        ]
-        to = _element_type(value)
-    else:
-        array = _uncast(held)
-        if not isinstance(array, exp.Array) or _query(array) is not None:
-            return None
-        elements = [element.copy() for element in array.expressions]
-        to = held.to.expressions[0] if isinstance(held, exp.Cast) else None
-    if to is None:
-        return elements
-    return [exp.Cast(this=element, to=to.copy()) for element in elements]
-
-
-def _null() -> exp.Expr:
-    return exp.Cast(this=exp.null(), to=exp.DataType.build("boolean"))
-
-
-def _of_elements(
-    comparison: exp.Expr, every: bool, membership: bool, elements: list[exp.Expr]
-) -> exp.Expr:
-    """The comparison with each of ``elements``, which the statement writes."""
-    value = comparison.this
-    if not elements:
-        return exp.Boolean(this=every)
-    if membership:
-        form: exp.Expr = exp.In(this=value.copy(), expressions=elements)
-        return exp.Paren(this=exp.Not(this=form) if every else form)
-    # BigQuery refuses a comparison with NULL written out, whose answer is null.
-    each = [
-        _null()
-        if isinstance(element, exp.Null)
-        else type(comparison)(this=value.copy(), expression=element)
-        for element in elements
-    ]
-    joined = (exp.and_ if every else exp.or_)(*each, copy=False)
-    return exp.Paren(this=joined)
 
 
 def _of_query_rows(node: exp.Expr) -> Iterator[exp.Expr]:
@@ -166,20 +88,20 @@ def quantified(node: exp.Expr, _dialect: str) -> exp.Expr | None:
     comparison with each element counted.
 
     None for any other node."""
-    if not isinstance(node, _COMPARISONS):
+    if not isinstance(node, COMPARISONS):
         return None
-    compared = _compared_with(node)
+    compared = compared_with(node)
     if compared is None:
         return None
     every, held = compared
     membership = isinstance(node, exp.NEQ if every else exp.EQ)
-    elements = _written(held, node.this)
+    elements = written_elements(held, node.this)
     if elements is not None:
-        return _of_elements(node, every, membership, elements)
-    bound = _uncast(held)
+        return of_elements(node, every, membership, elements)
+    bound = uncast(held)
     if isinstance(bound, exp.Null):
-        return _null()
-    rows = _query(held)
+        return unknown()
+    rows = query_of(held)
     if membership:
         of = (
             {"unnest": exp.Unnest(expressions=[held.copy()])}
@@ -195,49 +117,12 @@ def quantified(node: exp.Expr, _dialect: str) -> exp.Expr | None:
         told = exp.Not(this=exp.Is(this=held.copy(), expression=exp.Null()))
         return exp.Case(ifs=[exp.If(this=told, true=form)])
     # NOT and IN do not bind as a comparison does.
-    if membership and not isinstance(node.parent, exp.Paren):
-        form = exp.Paren(this=form)
-    if isinstance(bound, exp.Parameter):
-        form.meta[_OF_PARAMETER] = (int(bound.name), every)
-    return form
-
-
-def memberships(tree: exp.Expr) -> exp.Expr:
-    """``tree`` with each comparison with ANY or ALL in BigQuery's form, in place."""
-    # The innermost first: a list that holds a comparison of its own is copied as rewritten.
-    for comparison in reversed(list(tree.find_all(*_COMPARISONS))):
-        form = quantified(comparison, "bigquery")
-        if form is None:
-            continue
-        if comparison is tree:
-            return form
-        comparison.replace(form)
-    return tree
-
-
-def _holds_none(value: object) -> bool:  # object-ok: any bound value
-    """Whether ``value``, bound as a list, holds no value: it is null, empty, or of nulls."""
-    return value is None or (
-        isinstance(value, (list, tuple)) and all(element is None for element in value)
-    )
+    return mark(placed(form, node) if membership else form, held, every)
 
 
 def without_values(
     values: Sequence[object],  # object-ok: the statement's bound values, of any bindable type
 ) -> Callable[[exp.Expr], exp.Expr] | None:
     """A tree wrapper (``bind_style``) that writes each comparison with ANY or ALL of a bound list
-    that holds no value as what PostgreSQL answers of it: ANY false and ALL true of an empty one,
-    null of a null one and of one of nulls. None where ``values`` ($1 first) hold no such list."""
-    holding_none = {n: value for n, value in enumerate(values, start=1) if _holds_none(value)}
-    if not holding_none:
-        return None
-
-    def wrap(tree: exp.Expr) -> exp.Expr:
-        for node in list(tree.find_all(exp.Paren, exp.Not, exp.In, exp.Subquery)):
-            number, every = node.meta.get(_OF_PARAMETER, (None, False))
-            if number in holding_none:
-                value = holding_none[number]
-                node.replace(exp.Boolean(this=every) if value in ([], ()) else _null())
-        return tree
-
-    return wrap
+    that holds no value as what PostgreSQL answers of it; None where ``values`` hold no such list."""
+    return with_lists_told(values, holds_none, holding_none)

@@ -599,7 +599,9 @@
       "column_request_approved": "已在 {{domain}} 中授予 {{roles}} 读取权限",
       "relationship_same_entity_unpaired": "关系 '{{relationship}}' 不能标记为同一实体：列按顺序配对，而 {{source}} 的 {{source_columns}} 与 {{target}} 的 {{target_columns}} 列数不同",
       "declared_size_missing": "列“{{column}}”：声明其大小需要带有精度和小数位数的数值类型",
-      "source_setting_null": "{{setting}} 不能为 null：省略它即可保留数据源的现有值"
+      "source_setting_null": "{{setting}} 不能为 null：省略它即可保留数据源的现有值",
+      "registration_tag": "列 {{column}}：注册时只能为列添加 natural_language 和 nl_timestamp。请先注册该表，再为其添加“{{tag}}”。",
+      "tags_at_registration": "列 {{column}}：标签在注册表时添加。对于已注册的表，请直接添加或移除该标签。"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",
