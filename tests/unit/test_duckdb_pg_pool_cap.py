@@ -213,6 +213,8 @@ def _walk_attaches(monkeypatch, row_cap: int | None) -> list[dict]:
             self._walks = {}
             self._failed = {}
             self._starting = set()
+            self._connections = {}
+            self._apart = {}
 
     row = {
         "id": "shop-db",

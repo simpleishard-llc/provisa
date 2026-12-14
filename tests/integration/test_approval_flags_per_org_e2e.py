@@ -194,6 +194,52 @@ class _Deployment:
         said = tenancy.said(self.boot, "apply the configuration", status, text)
         assert status == 200 and json.loads(text)["success"] is True, said
 
+    def admin(self, query: str, variables: dict[str, Any] | None = None) -> dict[str, Any]:
+        """What the admin API answers the founder in the environment ``branch``."""
+        org = self.boot.org_id
+        body = {"query": query, "variables": variables or {}}
+        status, text = self.http(
+            "POST", "/admin/graphql", token=self.founder, org=org, env=_ENV, role=_ROLE, body=body
+        )
+        assert status == 200, tenancy.said(self.boot, query, status, text)
+        answer = json.loads(text)
+        assert "errors" not in answer, tenancy.said(self.boot, query, status, text)
+        return answer["data"]
+
+    def flag_table(self, table: str, flag: bool) -> None:
+        tables = self.admin(
+            "{ tables { tableName version sourceId domainId schemaName approvalHook "
+            "columns { columnName visibleTo dataType } } }"
+        )["tables"]
+        stored = next(t for t in tables if t["tableName"] == table)
+        assert stored["approvalHook"] is not flag
+        columns = [
+            {"name": c["columnName"], "visibleTo": c["visibleTo"], "dataType": c["dataType"]}
+            for c in stored["columns"]
+        ]
+        sent = {k: stored[k] for k in ("version", "sourceId", "domainId", "schemaName")}
+        saved = self.admin(
+            "mutation Save($input: TableInput!) { updateTable(input: $input) { success message } }",
+            {"input": {**sent, "tableName": table, "columns": columns, "approvalHook": flag}},
+        )["updateTable"]
+        assert saved["success"] is True, saved
+
+    def flag_source(self, source: str, flag: bool) -> None:
+        saved = self.admin(
+            "mutation Save($id: String!, $flag: Boolean!) { updateSourceAllowedDomains("
+            "sourceId: $id, allowedDomains: [], approvalHook: $flag) { success message } }",
+            {"id": source, "flag": flag},
+        )["updateSourceAllowedDomains"]
+        assert saved["success"] is True, saved
+
+    def changes(self) -> int:
+        """How many changes the environment ``branch``'s history holds."""
+        org = self.boot.org_id
+        path = f"/admin/orgs/{org}/environments/-/repo/history?ref={_ENV}&limit=1000"
+        status, text = self.http("GET", path, token=self.founder, org=org, role=_ROLE, body={})
+        assert status == 200, tenancy.said(self.boot, "history", status, text)
+        return len(json.loads(text)["commits"])
+
     def branch(self) -> None:
         """The environment ``branch`` of the deployment's own org."""
         status, text = self.http(
@@ -342,3 +388,25 @@ def test_an_environment_is_asked_for_by_its_own_flags(two_environments, read):
     org = two_environments.boot.org_id
     assert two_environments.refused(_READS[read], org, _ENV) == {"notes"}
     assert two_environments.refused(_READS[read], org) == {"orders", "visits"}
+
+
+@pytest.mark.parametrize("read", _ENV_READS)
+def test_a_flag_set_through_the_admin_api_is_in_force_and_in_the_history(two_environments, read):
+    """REQ-204 (amended 2026-12-13): as the table and source forms set it."""
+    at = two_environments
+    org = at.boot.org_id
+    assert at.admin("{ approvalHook { configured coversAll } }")["approvalHook"] == {
+        "configured": True,
+        "coversAll": False,
+    }
+    before = at.changes()
+    at.flag_table("notes", False)
+    assert at.refused(_READS[read], org, _ENV) == set()
+    at.flag_table("orders", True)
+    at.flag_source("web-pg", True)
+    assert at.refused(_READS[read], org, _ENV) == {"orders", "visits"}
+    assert at.changes() == before + 3
+    at.flag_table("orders", False)
+    at.flag_source("web-pg", False)
+    at.flag_table("notes", True)
+    assert at.refused(_READS[read], org, _ENV) == {"notes"}

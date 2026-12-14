@@ -734,8 +734,15 @@ export function useUpdateSourceAllowedDomains() {
     updateSourceAllowedDomains: MutationResult;
   }>(UpdateSourceAllowedDomains);
   return {
-    updateSourceAllowedDomains: async (sourceId: string, allowedDomains: string[]) => {
-      const result = await updateSourceAllowedDomains({ variables: { sourceId, allowedDomains } });
+    /** A source's governance: its allowed domains and its approval flag (REQ-204), saved together. */
+    updateSourceAllowedDomains: async (
+      sourceId: string,
+      allowedDomains: string[],
+      approvalHook: boolean,
+    ) => {
+      const result = await updateSourceAllowedDomains({
+        variables: { sourceId, allowedDomains, approvalHook },
+      });
       return (result.data?.updateSourceAllowedDomains ?? {
         success: false,
         message: "",

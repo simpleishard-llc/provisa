@@ -71,6 +71,7 @@ _ADMIN_USER = "provisa"
 _BASE_CAPACITY_RPU = 8  # Serverless minimum; anything larger only raises the per-second rate.
 _AVAILABLE_TIMEOUT_S = 900
 _DELETE_TIMEOUT_S = 900
+_RULE_GONE_TIMEOUT_S = 60
 # GetWorkgroup reporting AVAILABLE means the control plane finished creating the workgroup, not
 # that the data-plane endpoint is reachable yet — DNS + ENI attachment + security-group propagation
 # trail behind that status flip, which was surfacing as a bare `psycopg2.OperationalError: ...
@@ -185,37 +186,112 @@ def reap_orphans(rss: Any, *, now: datetime) -> None:
             _delete_namespace(rss, name)
 
 
-def _our_rules(ec2: Any, group_id: str, port: int) -> list[str]:
-    """The CIDRs of the inbound rules on ``port`` that these tests added to ``group_id``: the
-    ones carrying their description, and no other rule."""
+def rule_holder(stamp: str) -> str:
+    """What an inbound rule's description names this run by: its id and its time, ``stamp``."""
+    from tests.integration.cloud_run_tag import run_id
+
+    return f"{run_id()}-{stamp}"
+
+
+def _our_rules(ec2: Any, group_id: str, port: int) -> dict[str, list[str]]:
+    """The inbound rules on ``port`` that these tests added to ``group_id``, and no other rule:
+    the source address of each and the runs holding it (``rule_holder``). One written before
+    rules named their run has none."""
     (group,) = ec2.describe_security_groups(GroupIds=[group_id])["SecurityGroups"]
-    return [
-        r["CidrIp"]
-        for perm in group["IpPermissions"]
-        if perm.get("IpProtocol") == "tcp"
-        and perm.get("FromPort") == port
-        and perm.get("ToPort") == port
-        for r in perm.get("IpRanges", [])
-        if r.get("Description") == _PREFIX
-    ]
+    rules: dict[str, list[str]] = {}
+    for perm in group["IpPermissions"]:
+        if (perm.get("IpProtocol"), perm.get("FromPort"), perm.get("ToPort")) != (
+            "tcp",
+            port,
+            port,
+        ):
+            continue
+        for source in perm.get("IpRanges", []):
+            prefix, *holders = source.get("Description", "").split(" ")
+            if prefix == _PREFIX:
+                rules[source["CidrIp"]] = holders
+    return rules
 
 
-def _revoke(ec2: Any, group_id: str, port: int, cidrs: list[str]) -> None:
-    """Remove these tests' inbound rules for ``cidrs`` on ``port`` from ``group_id``."""
-    if not cidrs:
-        return
-    print(f"== revoking {', '.join(cidrs)} -> {group_id}:{port} ==", flush=True)
-    ec2.revoke_security_group_ingress(
-        GroupId=group_id,
-        IpPermissions=[
-            {
-                "IpProtocol": "tcp",
-                "FromPort": port,
-                "ToPort": port,
-                "IpRanges": [{"CidrIp": c} for c in cidrs],
-            }
-        ],
-    )
+def _live(holders: list[str], now: datetime) -> list[str]:
+    """The holders whose run may still be in progress: those no older than ``_ORPHAN_AGE``."""
+    stamps = [(holder, _stamp_of(holder)) for holder in holders]
+    return [holder for holder, stamp in stamps if stamp and now - stamp <= _ORPHAN_AGE]
+
+
+def _authorize(ec2: Any, group_id: str, port: int, cidr: str, holders: list[str]) -> None:
+    """Let ``cidr`` in to ``port`` of ``group_id``, in the name of ``holders``."""
+    print(f"== authorizing {cidr} -> {group_id}:{port} ==", flush=True)
+    source = {"CidrIp": cidr, "Description": " ".join([_PREFIX, *holders])}
+    try:
+        ec2.authorize_security_group_ingress(
+            GroupId=group_id,
+            IpPermissions=[
+                {"IpProtocol": "tcp", "FromPort": port, "ToPort": port, "IpRanges": [source]}
+            ],
+        )
+    except ClientError as exc:
+        # The address is let in already, by a rule that is not these tests' to change.
+        if exc.response["Error"]["Code"] != "InvalidPermission.Duplicate":
+            raise
+
+
+def _revoke(ec2: Any, group_id: str, port: int, cidr: str) -> None:
+    """Remove the inbound rule for ``cidr`` on ``port`` from ``group_id``."""
+    print(f"== revoking {cidr} -> {group_id}:{port} ==", flush=True)
+    try:
+        ec2.revoke_security_group_ingress(
+            GroupId=group_id,
+            IpPermissions=[
+                {
+                    "IpProtocol": "tcp",
+                    "FromPort": port,
+                    "ToPort": port,
+                    "IpRanges": [{"CidrIp": cidr}],
+                }
+            ],
+        )
+    except ClientError as exc:
+        # Another run starting at the same time removed the same dead rule first.
+        if exc.response["Error"]["Code"] != "InvalidPermission.NotFound":
+            raise
+
+
+def open_rule(ec2: Any, group_id: str, port: int, cidr: str, holder: str, *, now: datetime) -> None:
+    """Let ``cidr`` in to ``port`` of ``group_id`` for the run ``holder``.
+
+    Every run uses the same security group. A rule whose runs are all dead is removed, or the
+    group fills to its rule limit (RulesPerSecurityGroupLimitExceeded); a rule of a run that may
+    be in progress stays. The group holds one rule per address, so a run behind the same address
+    as a live one joins its rule. The rule is replaced to do so: the description is all that
+    changes, and the tests' AWS user may not edit one in place.
+    """
+    rules = _our_rules(ec2, group_id, port)
+    sharing = _live(rules.get(cidr, []), now)
+    for address, holders in rules.items():
+        if address == cidr or not _live(holders, now):
+            _revoke(ec2, group_id, port, address)
+    _authorize(ec2, group_id, port, cidr, [*sharing, holder])
+
+
+def close_rules(ec2: Any, group_ids: list[str], port: int, holder: str, *, now: datetime) -> None:
+    """Take the run ``holder`` off its rules on ``port`` and read them back: a rule no other live
+    run holds is removed. Raises when the run still holds one."""
+    for group_id in group_ids:
+        for cidr, holders in _our_rules(ec2, group_id, port).items():
+            if holder in holders:
+                _revoke(ec2, group_id, port, cidr)
+                others = [h for h in _live(holders, now) if h != holder]
+                if others:
+                    _authorize(ec2, group_id, port, cidr, others)
+        deadline = time.monotonic() + _RULE_GONE_TIMEOUT_S
+        while left := [c for c, hs in _our_rules(ec2, group_id, port).items() if holder in hs]:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"{group_id}:{port} rule for {', '.join(left)} ({holder}) still present: "
+                    "REMOVE IT MANUALLY"
+                )
+            time.sleep(2)
 
 
 def _wait_available(rss: Any, workgroup: str) -> dict:
@@ -390,7 +466,8 @@ def redshift_cluster():
         tags=_run_tags(),
     )
     prior = {k: os.environ.get(k) for k in _ENV_KEYS}
-    authorized: list[tuple[str, int, str]] = []  # (group, port, cidr): revoked at teardown
+    holder = rule_holder(stamp)
+    opened: list[tuple[str, int]] = []  # (group, port) of this run's rules: closed at teardown
     try:
         print(
             f"== provisioning workgroup {workgroup} ({_BASE_CAPACITY_RPU} RPU, public) ==",
@@ -413,31 +490,8 @@ def redshift_cluster():
         # this same NAT address, so one rule covers both the seeding client and the engine.
         my_ip = _egress_ip()
         for group_id in wg["securityGroupIds"]:
-            # Each run comes from a new egress IP: a rule an aborted earlier run left behind is
-            # removed first, or the group fills to its rule limit (RulesPerSecurityGroupLimitExceeded).
-            _revoke(
-                ec2,
-                group_id,
-                port,
-                [c for c in _our_rules(ec2, group_id, port) if c != f"{my_ip}/32"],
-            )
-            print(f"== authorizing {my_ip}/32 -> {group_id}:{port} ==", flush=True)
-            try:
-                ec2.authorize_security_group_ingress(
-                    GroupId=group_id,
-                    IpPermissions=[
-                        {
-                            "IpProtocol": "tcp",
-                            "FromPort": port,
-                            "ToPort": port,
-                            "IpRanges": [{"CidrIp": f"{my_ip}/32", "Description": "provisa-e2e"}],
-                        }
-                    ],
-                )
-            except ClientError as exc:
-                if exc.response["Error"]["Code"] != "InvalidPermission.Duplicate":
-                    raise
-            authorized.append((group_id, port, f"{my_ip}/32"))
+            opened.append((group_id, port))
+            open_rule(ec2, group_id, port, f"{my_ip}/32", holder, now=datetime.now(timezone.utc))
 
         print(f"== waiting for TCP reachability at {endpoint}:{port} ==", flush=True)
         _wait_tcp_ready(endpoint, port)
@@ -459,8 +513,9 @@ def redshift_cluster():
         # teardown, under that test's own pytest-timeout (warehouse run 39087576400: the
         # BigQuery test after it failed at 900s, blocked here). The delete is asked for now and
         # waited for at interpreter exit, which no test's timeout bounds.
-        for group_id, rule_port, cidr in authorized:
-            _revoke(ec2, group_id, rule_port, [cidr])
         print(f"== deleting {workgroup} / {namespace} (finished at exit) ==", flush=True)
         _request_workgroup_delete(rss, workgroup)
         atexit.register(_finish_delete, rss, workgroup, namespace)
+        # Last, so a rule that will not go fails the run with the cluster's delete already asked for.
+        for group_id, rule_port in opened:
+            close_rules(ec2, [group_id], rule_port, holder, now=datetime.now(timezone.utc))

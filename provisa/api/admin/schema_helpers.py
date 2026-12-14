@@ -625,6 +625,7 @@ async def _fetch_table_with_columns(
         stored_product_ids=listing.products.get(row["id"], []),  # REQ-1634
         enable_aggregates=bool(row.get("enable_aggregates", False)),
         enable_group_by=bool(row.get("enable_group_by", False)),
+        approval_hook=row["approval_hook"],  # REQ-204
         can_deploy_to_db=can_deploy,
         live=_live_type_from_row(row.get("live")),
         delta=_delta_type_from_row(row.get("delta")),  # REQ-874

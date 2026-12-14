@@ -1,0 +1,11 @@
+{
+  "approvalFlag": {
+    "label": "Richiede approvazione",
+    "tableHelp": "L'hook di approvazione viene interpellato prima di ogni query su questa tabella e la query viene eseguita solo dopo la sua approvazione.",
+    "sourceHelp": "L'hook di approvazione viene interpellato prima di ogni query su una tabella di questa origine e la query viene eseguita solo dopo la sua approvazione.",
+    "notConfigured": "Nessun hook di approvazione è configurato, quindi per ora non viene chiesto nulla. L'impostazione viene conservata e si applica appena un hook è configurato.",
+    "coversAll": "L'hook di approvazione è configurato per ogni query, quindi viene interpellato con questa impostazione attiva o no.",
+    "sourceCovers": "L'origine {{source}} richiede già l'approvazione per tutte le sue tabelle, con questa impostazione attiva o no.",
+    "unknown": "Impossibile verificare se un hook di approvazione è configurato: {{message}}"
+  }
+}
