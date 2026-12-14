@@ -445,7 +445,9 @@ def test_a_worker_that_cannot_reach_its_control_plane_answers_nothing(server):
                     (server.database,),
                 )
                 began = time.monotonic()
-                time.sleep(_BOUND_S + 5)
+                # The table is in this database too: a read begun within the bound waits 10 s for a
+                # connection to it. What is asked after that is seen as well.
+                time.sleep(_BOUND_S + 20)
                 ended = time.monotonic()
             finally:
                 admin.execute(f'ALTER DATABASE "{server.database}" ALLOW_CONNECTIONS true'.encode())
