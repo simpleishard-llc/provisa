@@ -99,6 +99,10 @@ class _Engine(RendersTrees):
                     f"CREATE TABLE pg.{schema}.{table} AS SELECT id, name || ' (stored)' AS"
                     " customer_name FROM pg.public.people"
                 )
+        # What ``hr.customer``, a view of the same name as ``sales.customer``, is stored in.
+        self.con.execute(
+            "CREATE TABLE pg.mv.hr_customer AS SELECT 8 AS id, 'Bo (hr)' AS customer_name"
+        )
         self.engine = SimpleNamespace(catalog_qualified=True, backend=self, name="duckdb")
 
     def region_read_address(self, _state, _region, _schema, table):
@@ -121,16 +125,18 @@ class _Model:
     def __init__(self, state: Any, engine: _Engine) -> None:
         self.state, self.engine = state, engine
 
-    def store(self, view: str, *, region: str | None = None) -> MVDefinition:
+    def store(
+        self, view: str, *, region: str | None = None, definition: str = "SELECT 1"
+    ) -> MVDefinition:
         schema, name = view.split(".")
         mv = MVDefinition(
             id=f"view-{view}",
             source_tables=[],
             target_catalog="pg",
             target_schema="mv",
-            target_table=f"mv_{name}",
-            sql="SELECT 1",
-            semantic_sql="SELECT 1",
+            target_table="hr_customer" if schema == "hr" else f"mv_{name}",
+            sql=definition,
+            semantic_sql=definition,
             **(
                 {"view_schema": schema}
                 if "view_schema" in MVDefinition.__dataclass_fields__
@@ -382,3 +388,94 @@ async def test_a_view_is_not_answered_from_the_build_of_another_of_its_name(mode
     model.store("sales.customer")
     assert await model.sql("analyst", "SELECT id, customer_name FROM hr.customer") == [(8, "Bo")]
     assert await model.sql("analyst", "SELECT id, customer_name FROM sales.customer") == STORED
+
+
+async def test_two_views_of_one_name_read_from_their_stores_answer_their_own_rows(
+    model, monkeypatch
+) -> None:
+    """Two views applying a transform, read from their stored tables alone, share a name: each
+    answers from its own, and every other statement answers as it did."""
+    state = model.state
+    for view, sql in (("sales.customer", _CUSTOMER_SQL), ("hr.customer", _OTHER_SQL)):
+        mv = model.store(view, definition=sql)
+        stored = mv.stored_table().sql(dialect="postgres")
+        state.view_sql_map = {**state.view_sql_map, view: f"SELECT * FROM {stored}"}
+    monkeypatch.setattr(state, "stored_view_reads", {"sales.customer", "hr.customer"})
+
+    assert await model.sql("analyst", "SELECT id, customer_name FROM sales.customer") == STORED
+    assert await model.sql("analyst", "SELECT id, customer_name FROM hr.customer") == [
+        (8, "Bo (hr)")
+    ]
+    assert await model.sql("masked", "SELECT id, customer_name FROM sales.customer") == [
+        (7, "XXX"),
+        (8, "XXX"),
+    ]
+    assert await model.sql("analyst", "SELECT id, customer_name FROM sales.top") == STORED
+    assert await model.sql("analyst", "SELECT id, name FROM sales.people") == EVERY
+
+
+@pytest.mark.parametrize("kind", ["stored", "bitemporal"])
+async def test_a_view_without_its_build_fails_only_the_statements_that_read_it(
+    model, monkeypatch, kind
+) -> None:
+    state = model.state
+    if kind == "stored":
+        monkeypatch.setattr(state, "stored_view_reads", {"hr.customer"})
+    else:
+        monkeypatch.setattr(state, "bitemporal_view_reads", {"hr.customer": (None, None)})
+    model.store("sales.customer")
+
+    with pytest.raises(RuntimeError, match="'hr.customer' has no definition registered"):
+        await model.sql("analyst", "SELECT id, customer_name FROM hr.customer")
+    assert await model.sql("analyst", "SELECT id, name FROM sales.people") == EVERY
+    assert await model.sql("analyst", "SELECT id, customer_name FROM sales.customer") == STORED
+    assert await model.sql("masked", "SELECT id, customer_name FROM sales.top") == [
+        (7, "XXX"),
+        (8, "XXX"),
+    ]
+
+
+@pytest.mark.parametrize("role", ["analyst", "masked"])
+async def test_a_view_over_a_redefined_view_is_not_answered_from_its_old_rows(
+    model, monkeypatch, role
+) -> None:
+    """The view below is redefined to read another table, so no rule on the table it read before
+    narrows the reader; the rows stored above it still hold that table's values."""
+    from provisa.api import app_rebuild
+
+    state = model.state
+    mask = MaskingRule(mask_type=MaskType.constant, value="XXX")
+    monkeypatch.setattr(
+        state, "masking_rules", {(PEOPLE, "masked"): {"name": (mask, "varchar")}}, raising=False
+    )
+    mv = model.store("sales.top", definition=_TOP_SQL)
+    app_rebuild.lower_view_sql(state)
+    read = "SELECT id, customer_name FROM sales.top"
+    assert mv.status == MVStatus.FRESH and await model.sql("analyst", read) == STORED
+
+    redefined = "SELECT 7 AS id, 'public' AS customer_name"
+    state.view_sql_map = {**state.view_sql_map, "sales.customer": redefined}
+    app_rebuild.lower_view_sql(state)
+
+    assert await model.sql(role, read) == [(7, "public")]
+    assert mv.status == MVStatus.STALE
+
+
+async def test_a_column_the_members_of_a_meta_role_read_differently_is_computed(model) -> None:
+    """REQ-1620: one member reads row 7 and its name, another row 8 with its name masked: no rule
+    of the role's own says so, and the stored rows of a view over the view answer neither."""
+    from provisa.compiler.rls import PLAIN, MemberReads, read_rule
+
+    mask = MaskingRule(mask_type=MaskType.constant, value="XXX")
+    model.state.rls_contexts["analyst"].member_reads = {
+        VIEW: MemberReads(
+            flags=(read_rule("id = 7"), read_rule("id = 8")),
+            columns={
+                "id": ((PLAIN, None, "integer"), (PLAIN, None, "integer")),
+                "customer_name": ((PLAIN, None, "varchar"), (1, mask, "varchar")),
+            },
+        )
+    }
+    model.store("sales.top")
+    read = "SELECT id, customer_name FROM sales.top"
+    assert await model.sql("analyst", read) == [(7, "Ada"), (8, "XXX")]

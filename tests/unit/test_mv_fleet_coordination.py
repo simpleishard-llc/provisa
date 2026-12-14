@@ -133,7 +133,9 @@ async def test_claim_is_exclusive_across_two_instances(store):
 async def test_claim_dedups_on_already_materialized_version(store):
     async with store.acquire() as conn:
         await conn.execute_core(
-            update(MVT).where(MVT.c.mv_id == MV_ID).values(materialized_input_version="v9")
+            update(MVT)
+            .where(MVT.c.mv_id == MV_ID)
+            .values(materialized_input_version="v9", materialized_definition_version="d1")
         )
     # Same version already in the store → nothing to do → claim denied.
     assert (
@@ -149,6 +151,27 @@ async def test_claim_dedups_on_already_materialized_version(store):
         )
         is True
     )
+
+
+@pytest.mark.asyncio
+async def test_rows_of_another_definition_are_claimed_though_their_inputs_are_unchanged(store):
+    assert await claim_refresh(
+        store, MV_ID, INST_A, target_input_version="v9", definition_version="d1"
+    )
+    assert await commit_refresh(
+        store,
+        MV_ID,
+        INST_A,
+        row_count=1,
+        input_version="v9",
+        definition_version="d1",
+        snapshot_id=None,
+    )
+    for definition, claimed in (("d1", False), ("d2", True)):
+        won = await claim_refresh(
+            store, MV_ID, INST_B, target_input_version="v9", definition_version=definition
+        )
+        assert won is claimed
 
 
 # -- lease expiry: a crashed refresher's claim times out ---------------------------------------

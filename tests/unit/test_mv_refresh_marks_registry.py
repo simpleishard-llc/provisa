@@ -188,3 +188,48 @@ async def test_a_build_the_loop_records_outlasts_the_regions_sweep(control_plane
     async with state.acquire() as conn:
         rows = (await conn.execute_core(select(mv_build_state.c.mv_id))).fetchall()
     assert [r[0] for r in rows] == ["view-gold"]
+
+
+@pytest.mark.asyncio
+async def test_a_view_redefined_while_the_loop_builds_it_is_not_fresh(control_plane, region_launch):
+    """The loop's build is marked as of the definition it started with; the next one finds the
+    rows held are another definition's, and is told to build whole."""
+    from provisa.mv.models import MVStatus
+    from provisa.mv.registry import MVRegistry
+
+    region_launch(EU_US, requested="eu")
+    registry, mv = MVRegistry(), _gold()
+    mv.semantic_sql = "SELECT 1 AS x"
+    registry.register(mv)
+    marking = RegistryMarking(registry, control_plane.org(), control_plane.org(holds="state"))
+    landed = ("replace", {"rows": 5, "landed": "x"})
+
+    assert marking.started(mv)() is False  # nothing is held yet
+    mv.semantic_sql = "SELECT 2 AS x"
+    await marking(mv)(landed)
+    assert mv.status == MVStatus.STALE
+
+    assert marking.started(mv)() is True
+    await marking(mv)(landed)
+    assert mv.status == MVStatus.FRESH
+    assert marking.started(mv)() is False
+
+
+@pytest.mark.parametrize("another", [True, False])
+@pytest.mark.asyncio
+async def test_rows_of_another_definition_are_built_whole_by_the_loop(control_plane, another):
+    """The output gate compares what is built with what is held, as of one definition: it keeps
+    no rows of another."""
+    forced: list[bool] = []
+
+    async def generate(pending, **kw):
+        forced.append(kw["forced"])
+        return None
+
+    async with _db(control_plane) as db, db.acquire() as conn:
+        up = await queue.post_event(conn, source_table="mv.silver", event_type="replace")
+        await queue.fan_out(conn, up, ["mv.gold"])
+        view = _view(db, generate, [])
+        view._on_started = lambda: another
+        await view.process_pending(conn)
+    assert forced == [another]
