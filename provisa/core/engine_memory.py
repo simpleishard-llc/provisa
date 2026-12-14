@@ -57,6 +57,7 @@ DuckDBConfig = dict[str, str | bool | int | float | list[str]]
 #: statement's, so it is off for every query.
 PLANNED: DuckDBConfig = {
     "disabled_optimizers": "remote_pushdown,common_subplan",
+    "read_ahead_depth": 0,
 }
 
 #: The newest DuckDB MotherDuck's extension loads on. Raised when MotherDuck supports a later one.
