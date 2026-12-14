@@ -247,7 +247,7 @@ async def derive_table(
     table = default_table_input(source_id, domain_id, schema_name, table_name, columns)
     _carry_steward_columns(table, sent)
     info = types.SimpleNamespace(context={"request": request})
-    result = table_domain_refusal(table.domain_id, table.table_name, table.alias)
+    result = table_domain_refusal(table.domain_id, table.table_name, table.alias, table.columns)
     if result is None:
         require_capability(info, "table_registration", domain_id=table.domain_id)  # pyright: ignore[reportArgumentType]
         # REQ-1921: registered, it is live, in service with the function it derives from.

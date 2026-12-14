@@ -20,7 +20,7 @@ from __future__ import annotations
 
 
 import logging
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -708,17 +708,24 @@ async def _domain_table_conflict(  # REQ-432
 
 
 def table_domain_refusal(
-    domain_id: str | None, table_name: str, alias: str | None = None
+    domain_id: str | None, table_name: str, alias: str | None = None, columns: Iterable[Any] = ()
 ) -> "MutationResult | None":
     """REQ-1531/REQ-433: a table registration names its domain, refused by name when it does not
     (the table repository refuses it again at the write: every path). REQ-1929: a table named
-    ``commands`` is refused by name too."""
+    ``commands`` is refused by name too, and so is a table, or one of its ``columns``,
+    named as Provisa's own (REQ-266)."""
     from provisa.core import domain_policy
 
     try:
         domain_policy.table_domain_id(domain_id, table_name)
         domain_policy.require_table_name(table_name, alias)
-    except (domain_policy.TableDomainRequired, domain_policy.ReservedTableName) as refused:
+        for column in columns:
+            domain_policy.refuse_reserved_name("Column", column.name, column.alias)
+    except (
+        domain_policy.TableDomainRequired,
+        domain_policy.ReservedTableName,
+        domain_policy.ReservedPrefixName,
+    ) as refused:
         return MutationResult(
             success=False, message=str(refused), code=refused.code, params={"table": refused.table}
         )

@@ -28,6 +28,7 @@ from typing import Any
 
 from sqlglot import expressions as exp
 
+from provisa.compiler.cte_utils import relation_named
 from provisa.core.numeric_type import numeric_size
 
 # The precision registration gives an unsized PostgreSQL numeric (introspect._NUMERIC_PRECISION).
@@ -83,19 +84,19 @@ def wide_numeric_tables(state: Any) -> Addressed:
 
 def _columns_read(tree: exp.Expr, table: exp.Table) -> set[str] | None:  # pyright: ignore[reportPrivateImportUsage]
     """The columns ``tree`` reads of ``table``, or None when it may read every one (a star of
-    it, or a column it does not qualify, which may be any table's)."""
-    name = table.alias_or_name
-    for star in tree.find_all(exp.Star):
-        parent = star.parent
-        if not isinstance(parent, exp.Column) or parent.table in ("", name):
-            return None
+    it, or a column it does not qualify, which may be any table's). A qualifier names the relation
+    of the nearest statement that reads one by it: every governed relation reads its table by the
+    same name (REQ-039)."""
     read: set[str] = set()
+    for star in tree.find_all(exp.Star):
+        if not isinstance(star.parent, exp.Column) or not star.parent.table:
+            return None
     for column in tree.find_all(exp.Column):
-        if isinstance(column.this, exp.Star):
-            continue
         if not column.table:
             return None
-        if column.table == name:
+        if relation_named(column) is table:
+            if isinstance(column.this, exp.Star):
+                return None
             read.add(column.name)
     return read
 

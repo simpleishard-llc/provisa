@@ -8346,6 +8346,7 @@
   "pt/serverErrors.json::serverErrors.schema.mv_window_held": "MV '{{mv}}' was not sealed at {{day}}'s close: another build of it holds its claim",
   "pt/serverErrors.json::serverErrors.schema.mv_window_needs_calendar": "MV '{{mv}}' names no calendar: a build sealed at a business day's close needs one",
   "pt/serverErrors.json::serverErrors.schema.mv_window_unchanged": "MV '{{mv}}' was not sealed at {{day}}'s close: nothing it reads changed since its last build",
+  "pt/serverErrors.json::serverErrors.schema.name_reserved_prefix": "The name '{{table}}' is reserved: names beginning with _provisa_ are Provisa's own. Use another name.",
   "pt/serverErrors.json::serverErrors.schema.naming_convention_set": "Naming convention set to '{{convention}}'",
   "pt/serverErrors.json::serverErrors.schema.new_id_empty": "New ID must not be empty",
   "pt/serverErrors.json::serverErrors.schema.no_table_refs": "no recognized table references",

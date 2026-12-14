@@ -661,7 +661,7 @@ class CompiledQuery:
         return self.entry_statement(list(self.params))
 
     def count_statement(self) -> Any:  # noqa: ANN401 -- an EntryStatement
-        """``SELECT COUNT(*) AS total FROM (<this statement>) AS _provisa_count`` as the pipeline
+        """``SELECT COUNT(*) AS total FROM (<this statement>) AS _counted_rows`` as the pipeline
         takes it (:meth:`pipeline_statement`): the rows the statement reads counted on its engine,
         so only the count crosses the wire (REQ-028, REQ-1197)."""
         import sqlglot.expressions as exp
@@ -669,7 +669,7 @@ class CompiledQuery:
         from provisa.compiler.params import entry_statement
 
         count = exp.select(exp.alias_(exp.Count(this=exp.Star()), "total")).from_(
-            self.statement_copy().subquery("_provisa_count")
+            self.statement_copy().subquery("_counted_rows")
         )
         return entry_statement(count, list(self.params))
 

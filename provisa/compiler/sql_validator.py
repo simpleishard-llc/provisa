@@ -16,6 +16,7 @@ Rules:
           engine's internals or its host filesystem, not governed data.
   V007 – No call of a function that reads or acts on its server outside the governed tables, or
           of one of the product's own (transpiler.server_functions).
+  V008 – No name of Provisa's own (``_provisa_...``) for a table, a column, a CTE or an output.
 
 Security model / layer responsibilities:
   Layer 0 – Introspection filtering (schema_gen): the GraphQL schema, SQL catalog, and
@@ -61,6 +62,7 @@ from provisa.compiler.params import IMPLIED_VALUE
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.sql_rewrite import context_derived
 from provisa.compiler.sql_types import key_list
+from provisa.core.domain_policy import reserved_name, reserved_name_message
 from provisa.core.source_type_descriptor import types_with
 from provisa.compiler.stage2 import (
     GovernanceContext,
@@ -329,7 +331,7 @@ def _validate_sql(
         readings.append(normalize_identifiers(written.copy(), dialect="postgres"))
 
     seen: set[tuple[str, str, tuple[int, int] | None]] = set()
-    violations: list[ValidationViolation] = []
+    violations: list[ValidationViolation] = _check_reserved_names(written)
     for tree in readings:
         for v in _violations(
             tree,
@@ -347,6 +349,15 @@ def _validate_sql(
                 seen.add(key)
                 violations.append(v)
     return violations
+
+
+def _check_reserved_names(tree: exp.Expr) -> list[ValidationViolation]:  # REQ-266
+    """V008 for each name the statement writes that begins with Provisa's own prefix, wherever it
+    stands -- a relation, its alias or its column list, a column, a CTE, an output. Governance and
+    the stages after it write such names into the statement and find their own relations by them;
+    a role's in their place would be taken for governance's."""
+    names = dict.fromkeys(i.name for i in tree.find_all(exp.Identifier) if reserved_name(i.name))
+    return [ValidationViolation("V008", reserved_name_message("SQL", name)) for name in names]
 
 
 _POSTGRES = Postgres()

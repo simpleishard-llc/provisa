@@ -1049,10 +1049,8 @@ def drop_joined_table(tree: exp.Expr, table_name: str) -> exp.Expr:  # REQ-264, 
             if not has_target:
                 kept.append(join)
                 continue
-            for tbl in join.find_all(exp.Table):
-                alias = tbl.alias or tbl.name
-                if alias:
-                    pruned_aliases.add(alias)
+            # The name the SELECT reads the joined item by: its own, or its governed relation's.
+            pruned_aliases.add(join.this.alias_or_name)
 
         if len(kept) == len(joins):
             continue

@@ -46,6 +46,17 @@ def test_only_the_columns_read_are_read_and_the_wide_one_is_cast_at_its_source()
     )
 
 
+def test_the_columns_of_another_governed_relation_are_not_read_of_the_wide_one():
+    """Every governed relation reads its table by one name (REQ-039)."""
+    out = _read(
+        'SELECT "x"."amount", "y"."name" FROM (SELECT "_provisa_source"."amount" AS "amount" '
+        'FROM "src"."public"."t" AS "_provisa_source") AS "x" CROSS JOIN '
+        '(SELECT "_provisa_source"."name" AS "name", "_provisa_source"."id" AS "id" '
+        'FROM "src"."public"."u" AS "_provisa_source") AS "y"'
+    )
+    assert '\'SELECT CAST("amount" AS DECIMAL(38, 6)) AS "amount" FROM' in out
+
+
 def test_a_star_reads_every_registered_column():
     out = _read('SELECT * FROM "src"."public"."t"')
     assert '"id", CAST("amount" AS DECIMAL(38, 6)) AS "amount", "name" FROM "remote"."t"' in out

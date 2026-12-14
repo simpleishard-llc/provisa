@@ -18,8 +18,9 @@ place. A join-pattern view keeps every column its tables had at its build, so a 
 mask over a column of a table it covers is carried onto the view's column; one over a table it
 does not cover stays against that table. A column added since the view's build is named on the
 view, which the engine refuses: never answered from rows the role's filter did not judge. A
-subquery that names a read of its own as a covered table is named leaves the statement to its
-tables. An aggregate view answers only what ``mv.aggregate_catalog`` says it does.
+column is a covered table's only where the name it gives is that table's, in the nearest
+statement around it that reads a relation by the name: a nested query's own read of the same
+name is its own. An aggregate view answers only what ``mv.aggregate_catalog`` says it does.
 
 Two kinds of view answer:
 
@@ -48,6 +49,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import sqlglot.expressions as exp
+
+from provisa.compiler.cte_utils import relation_named
 
 if TYPE_CHECKING:
     from provisa.compiler.sql_types import CompilationContext
@@ -228,14 +231,6 @@ def _rewrite_join(
     for column in select.find_all(exp.Column):
         if not column.table and len(joins) > 0:
             return None  # which table it reads is not said
-    for nested in select.find_all(exp.Select):
-        if nested is not select and any(
-            source.alias_or_name in prefixes
-            for source in nested.find_all(exp.Table, exp.Subquery, exp.CTE)
-        ):
-            # A subquery -- a row rule's, say -- names a read of its own as a covered table is
-            # named: its columns by that name are its own rows', not the view's.
-            return None
     # Each selected column keeps the name it is read back by, whatever the view calls it.
     select.set(
         "expressions",
@@ -246,13 +241,18 @@ def _rewrite_join(
             for e in select.expressions
         ],
     )
+    tables = {id(t): prefixes[t.alias_or_name] for t in (root, *(joins[i].table for i in covered))}
+    read = [(c, p) for c in select.find_all(exp.Column)
+            if (p := tables.get(id(relation_named(c)))) is not None]  # fmt: skip
     alias = root.alias_or_name
-    for column in list(select.find_all(exp.Column)):
-        prefix = prefixes.get(column.table)
-        if prefix is None:
-            continue
+    for column, prefix in read:
         name = f"{prefix}__{column.name}" if prefix else column.name
-        column.replace(exp.column(name, table=alias, quoted=True))
+        on_view = exp.column(name, table=alias, quoted=True)
+        column.replace(on_view)
+        if relation_named(on_view) is not root:
+            # A nested query reads a relation of its own by the name the view is read by: the
+            # view's column cannot be named there.
+            return None
     for i in sorted(covered, reverse=True):
         joins[i].node.pop()
     view = stored
@@ -285,7 +285,8 @@ def _matched(join: exp.Join, rt) -> exp.Column | None:
 
 def _fold(select: exp.Select) -> exp.Select | None:  # REQ-039
     """``select`` with each governed relation it reads in its FROM and JOINs read as its table: a
-    reference to a column of one is the value the relation exposes (the column, or its mask),
+    reference to a column of one, where its nearest statement reads the relation by that name,
+    is the value the relation exposes (the column, or its mask),
     and the relation's row rule is ANDed into the WHERE (into the ON of a LEFT JOIN, which it
     restricts before the join). The governance the relation applied is then in the statement,
     where a view's columns can carry it (the module docstring). ``select`` itself when it reads
@@ -308,9 +309,9 @@ def _fold(select: exp.Select) -> exp.Select | None:  # REQ-039
     ]
     if not found:
         return select
-    by_alias = {rt.alias: (rt, join) for rt, join in found}
-    if len(by_alias) != len(found):
+    if len({rt.alias for rt, _join in found}) != len(found):
         return None
+    by_relation = {id(rt.relation): (rt, join) for rt, join in found}
     bodies: list[exp.Expression] = [rt.relation for rt, _join in found]
     joined = len(items) > 1
     # Read before the columns of each ON are replaced below.
@@ -323,13 +324,14 @@ def _fold(select: exp.Select) -> exp.Select | None:  # REQ-039
         if isinstance(column.this, exp.Star) or _within(column, bodies):
             continue
         if column.table:
-            hit = by_alias.get(column.table)
-        elif joined:
+            named = relation_named(column)
+            if named is None:
+                return None  # it names no relation of the statement
+            hit = by_relation.get(id(named))
+        elif joined or column.find_ancestor(exp.Select) is not tree:
             return None  # which relation it reads is not said
-        elif column.find_ancestor(exp.Select) is tree:
-            hit = found[0]
         else:
-            continue  # a nested query's own column
+            hit = found[0]
         if hit is None:
             continue
         rt, join = hit

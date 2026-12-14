@@ -254,6 +254,55 @@ class PlacedOutsideOneDomain(ValueError):  # REQ-1919
 RESERVED_TABLE_NAME = "commands"
 
 
+#: What the names Provisa writes into a statement of its own begin with (REQ-266): the name a
+#: governed relation reads its table by, its change log's, the versions of a bitemporal table's.
+RESERVED_PREFIX = "_provisa_"
+
+
+def reserved_name(name: str) -> bool:  # REQ-266
+    """Whether ``name`` begins with :data:`RESERVED_PREFIX` to any engine: in any letter case,
+    and in any spelling an engine compares equal -- MySQL and SQL Server tell no accent or width
+    apart in an identifier, and an upper-case fold takes ``\u0131`` and ``\u017f`` for I and S."""
+    import unicodedata
+
+    if name.isascii():
+        return name.lower().startswith(RESERVED_PREFIX)
+    plain = "".join(
+        char
+        for char in unicodedata.normalize("NFKD", name)
+        if unicodedata.category(char) not in ("Mn", "Cf", "Cc")
+    )
+    return plain.upper().lower().startswith(RESERVED_PREFIX)
+
+
+def reserved_name_message(what: str, name: str) -> str:
+    """Why ``name`` is refused as a ``what`` name."""
+    return (
+        f"{what} name {name!r} is reserved: names beginning with {RESERVED_PREFIX} are Provisa's "
+        "own. Use another name."
+    )
+
+
+class ReservedPrefixName(ValueError):  # REQ-266
+    """A table, a column or a temporary table is given a name Provisa keeps for itself."""
+
+    code = "schema.name_reserved_prefix"
+
+    def __init__(self, what: str, name: str) -> None:
+        super().__init__(reserved_name_message(what, name))
+        self.table = name
+
+
+def refuse_reserved_name(what: str, *names: str | None) -> None:  # REQ-266
+    """Refuse a ``what`` whose name or alias is one of Provisa's own, as given or once the SQL
+    naming convention has applied (:class:`ReservedPrefixName`)."""
+    from provisa.compiler.naming import apply_sql_name
+
+    for name in names:
+        if name and (reserved_name(name) or reserved_name(apply_sql_name(name))):
+            raise ReservedPrefixName(what, name)
+
+
 class ReservedTableName(ValueError):  # REQ-1929
     """A table is named ``commands``, the name JSON:API keeps for a domain's commands."""
 
@@ -269,9 +318,11 @@ class ReservedTableName(ValueError):  # REQ-1929
 
 def require_table_name(table: str, alias: str | None) -> None:  # REQ-1929
     """Refuse a table whose name or alias is ``commands`` in any case once the SQL naming
-    convention has applied (:class:`ReservedTableName`). Every path that saves a table asks."""
+    convention has applied (:class:`ReservedTableName`), or begins with Provisa's own prefix
+    (:class:`ReservedPrefixName`). Every path that saves a table asks."""
     from provisa.compiler.naming import apply_sql_name
 
+    refuse_reserved_name("Table", table, alias)
     for name in (table, alias):
         if name and apply_sql_name(name).casefold() == RESERVED_TABLE_NAME:
             raise ReservedTableName(name)

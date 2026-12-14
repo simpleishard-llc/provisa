@@ -1787,6 +1787,13 @@ class Column(
     def _a_sources_column_name(cls, v: str) -> str:
         return source_object_name(v, "column")
 
+    @model_validator(mode="after")
+    def _not_one_of_provisas_own_names(self) -> "Column":  # REQ-266
+        from provisa.core.domain_policy import refuse_reserved_name
+
+        refuse_reserved_name("Column", self.name, self.alias)
+        return self
+
     @model_validator(mode="before")
     @classmethod
     def _writes_are_granted_by_table(cls, data: Any) -> Any:  # REQ-2074
@@ -3112,6 +3119,13 @@ class DatasetColumn(BaseModel):  # REQ-1159
     # alias consumers query it by and its description.
     alias: str | None = None
     description: str | None = None
+
+    @model_validator(mode="after")
+    def _not_one_of_provisas_own_names(self) -> "DatasetColumn":  # REQ-266
+        from provisa.core.domain_policy import refuse_reserved_name
+
+        refuse_reserved_name("Column", self.name, self.alias)
+        return self
 
 
 def queried_name(column: dict) -> str:

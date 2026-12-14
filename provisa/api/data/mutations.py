@@ -40,7 +40,7 @@ _ACTION_FILTER_ARGS = {"where", "order_by", "limit", "offset"}
 
 #: The response key the related rows carry their join key under, and the variable their parents'
 #: keys are bound to, in the read of a relationship's table (:func:`_related_rows`).
-_JOIN_KEY = "_provisa_join_key"
+_JOIN_KEY = "_related_join_key"
 _JOIN_KEYS_VARIABLE = "_provisa_join_keys"
 
 

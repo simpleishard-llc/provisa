@@ -176,6 +176,15 @@ def test_drop_joined_table_removes_join_and_nulls_columns():
     assert "NULL" in out.upper()
 
 
+def test_drop_joined_table_nulls_the_columns_of_a_governed_relation_by_the_statements_name():
+    sql = (
+        "SELECT w.id, p.name AS pname FROM widgets AS w JOIN (SELECT _provisa_source.widget_id, "
+        "_provisa_source.name FROM parts AS _provisa_source) AS p ON w.id = p.widget_id"
+    )
+    out = drop_joined_table(sqlglot.parse_one(sql, dialect="postgres"), "parts")
+    assert out.sql(dialect="postgres") == "SELECT w.id, NULL AS pname FROM widgets AS w"
+
+
 def test_drop_joined_table_no_match_returns_equivalent_sql():
     sql = "SELECT w.id FROM widgets w"
     out = drop_joined_table(sqlglot.parse_one(sql, dialect="postgres"), "parts").sql(

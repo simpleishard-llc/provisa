@@ -42,6 +42,7 @@ from provisa.compiler.definitions import (
     _OPENS_TEMPORARY_TABLE_RE,
     NotAvailableHere,
 )
+from provisa.core.domain_policy import refuse_reserved_name
 
 
 @dataclass
@@ -205,6 +206,9 @@ def action_of(sql: str) -> Action | None:
                 "or in one request with the statements that use it"
             )
         name, given = _target(tree.this, "CREATE TEMPORARY TABLE")
+        # The definition itself is no statement the V-rules judge (REQ-266); its SELECT is.
+        refuse_reserved_name("Temporary table", name)
+        refuse_reserved_name("Column", *(c.name for c in given))
         if name in held:
             raise ValueError(f"temporary table {name!r} already exists in this session")
         if tree.expression is not None:

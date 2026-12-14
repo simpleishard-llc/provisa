@@ -25,7 +25,7 @@ from typing import Any
 import sqlglot
 from sqlglot import exp
 
-from provisa.compiler.cte_utils import relations_of
+from provisa.compiler.cte_utils import relation_named
 from provisa.core.pg_data_type import pg_data_type
 
 #: A row rule: a predicate over one relation's columns, carried as an expression (REQ-913).
@@ -295,17 +295,10 @@ def build_rls_context(rls_rules: list[dict], role_id: str) -> RLSContext:  # REQ
     )
 
 
-def _reads_own_table(column: exp.Column, rule: Rule, names: frozenset[str]) -> bool:
+def _reads_own_table(column: exp.Column, names: frozenset[str]) -> bool:
     """Whether ``column`` names the rule's own table by one of its ``names``: no subquery of the
     rule around it reads a relation by that name."""
-    if column.table not in names:
-        return False
-    node = column.parent
-    while node is not None and node is not rule.parent:
-        if any(item.alias_or_name == column.table for item in relations_of(node)):
-            return False
-        node = node.parent
-    return True
+    return column.table in names and relation_named(column) is None
 
 
 def _qualified_predicate(
@@ -323,11 +316,11 @@ def _qualified_predicate(
     pred = rule.copy()
     if alias:
         for col in pred.find_all(exp.Column):
-            if (
-                _reads_own_table(col, pred, names)
-                if col.table
-                else col.find_ancestor(exp.Query) is None
-            ):
+            inner = relation_named(col)
+            if inner is not None and isinstance(inner.args.get("alias"), exp.TableAlias):
+                # Spelled as the subquery's relation is: an engine may tell letter case apart.
+                col.set("table", inner.args["alias"].this.copy())
+            if _reads_own_table(col, names) if col.table else col.find_ancestor(exp.Query) is None:
                 col.set("table", exp.to_identifier(alias, quoted=True))
                 col.set("db", None)
                 col.set("catalog", None)

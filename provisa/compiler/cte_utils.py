@@ -103,15 +103,27 @@ def relations_of(statement: exp.Expr) -> list[exp.Expr]:
 
 def relation_named(column: exp.Column) -> exp.Expr | None:
     """The relation ``column`` names: the one its qualifier names in the nearest statement around
-    it that reads one by that name. None for an unqualified column, or a name nothing answers to."""
-    qualifier = column.table.lower()
-    node = column.parent if qualifier else None
+    it that reads one by that name, each name read as PostgreSQL folds it (``"O"`` is not ``o``).
+    None for an unqualified column, or a name nothing answers to."""
+    qualifier = column.args.get("table")
+    if qualifier is None:
+        return None
+    node = column.parent
     while node is not None:
         for item in relations_of(node):
-            if item.alias_or_name.lower() == qualifier:
+            if relation_name(item) == _folded(qualifier):
                 return item
         node = node.parent
     return None
+
+
+def relation_name(item: exp.Expr) -> str:
+    """The name the statement reads the relation ``item`` by, folded as PostgreSQL folds it."""
+    alias = item.args.get("alias")
+    said = alias.this if isinstance(alias, exp.TableAlias) else alias
+    if said is None and isinstance(item, exp.Table):
+        said = item.this
+    return _folded(said) if isinstance(said, exp.Identifier) else item.alias_or_name.lower()
 
 
 def table_read(column: exp.Column) -> exp.Table | None:

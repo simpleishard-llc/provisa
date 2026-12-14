@@ -308,7 +308,7 @@ async def test_jsonapi_total_is_counted_when_the_request_asks(surface):
     assert len(surface.pipeline.sql) == 2, surface.pipeline.sql
     assert len(counts) == 1
     assert counts[0].startswith("SELECT COUNT(*) AS total FROM (")
-    assert counts[0].endswith(") AS _provisa_count")
+    assert counts[0].endswith(") AS _counted_rows")
 
     assert body["meta"]["total"] == _TABLE_ROWS
     assert [r["id"] for r in body["data"]] == [str(i) for i in range(1, 26)]
