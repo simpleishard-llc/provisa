@@ -11,15 +11,18 @@
 """The approval hook is asked for the tables and sources each org's environment flags (REQ-204,
 REQ-247), on a started multi-tenant server.
 
-The deployment's org flags nothing. Org ``acme`` is given a configuration of its own flagging a
-table and a source, and its environment ``branch`` one flagging another table. The policy, a
-webhook this test serves, denies whatever it is asked, so a covered read is refused and every other
-returns the source's rows.
+The policy, a webhook this test serves, denies whatever it is asked, so a covered read is refused
+and every other returns the source's rows.
 
-The server runs on the test stack's Trino: the orgs of one deployment share its engine, which a
-native one is for a single org only (REQ-1266). An org's configuration is applied by the
-deployment's configured superuser, who acts in the org it names (REQ-1935): no one else holds the
-deployment's settings inside an organization (REQ-1327)."""
+Two orgs: the deployment's own flags nothing, and ``acme`` is given a configuration flagging a table
+and a source of its own. The orgs of one deployment share its engine, which a native one is for a
+single org only (REQ-1266), so this server runs on the test stack's Trino. Acme is created with the
+deployment's demo: its sources are the operator's, so they may be on the test's private address
+(REQ-2006). Two environments of one org: the deployment's own, on DuckDB, with another table flagged
+in its environment ``branch``.
+
+A configuration is applied by the deployment's configured superuser, who acts in the org it names
+(REQ-1935): no one else holds the deployment's settings inside an organization (REQ-1327)."""
 
 # Requirements: REQ-203, REQ-204, REQ-247
 
@@ -31,6 +34,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -41,6 +46,7 @@ import trino
 import yaml
 
 from tests import source_login
+from tests.conftest import as_deployment_org
 from tests.integration import tenancy_e2e_support as tenancy
 
 pytestmark = [pytest.mark.requires_trino, pytest.mark.integration]
@@ -48,7 +54,7 @@ pytestmark = [pytest.mark.requires_trino, pytest.mark.integration]
 _ORG = "acme"
 _ENV = "branch"
 _ROLE = "org_admin"
-#: table -> its source in acme.
+#: table -> its source.
 _TABLES = {"orders": "sales-pg", "notes": "sales-pg", "visits": "web-pg"}
 _ROWS = {1, 2}
 #: The configuration of the sales-pg the other Trino tests read.
@@ -88,6 +94,8 @@ class _Policy:
 
 
 class _Deployment:
+    """A started server whose own org holds ``_TABLES``, none flagged, and the policy."""
+
     def __init__(self, boot, policy: _Policy) -> None:
         self.boot = boot
         self.policy = policy
@@ -97,12 +105,17 @@ class _Deployment:
         self.founder = tenancy.sign_in(boot, "founder")
         tenancy.claim_platform_admin(boot, self.founder)
         self.carol = tenancy.sign_in(boot, "carol")
+        self.configure(set(), boot.org_id)
+
+    def create_acme(self) -> None:
+        """Carol's org, holding the deployment's demo: its sources and tables, none flagged."""
+        boot = self.boot
         status, made = tenancy.call(
             boot,
             "POST",
             "/admin/orgs/",
             token=self.carol,
-            body={"id": _ORG, "name": "Acme", "include_demo": False},
+            body={"id": _ORG, "name": "Acme", "include_demo": True},
         )
         assert status == 200, tenancy.said(boot, "create the org", status, made)
         deadline = time.monotonic() + 300
@@ -142,9 +155,9 @@ class _Deployment:
         except urllib.error.HTTPError as exc:
             return exc.code, exc.read().decode()
 
-    def configure(self, flagged: set[str], env: str | None = None) -> None:
-        """Acme's configuration, applied to its environment ``env``: the deployment's file with
-        acme's own model, ``flagged`` naming its flagged tables and sources."""
+    def configure(self, flagged: set[str], org: str, env: str | None = None) -> None:
+        """A configuration applied to ``org``'s environment ``env``: the deployment's file with
+        the test's model, ``flagged`` naming its flagged tables and sources."""
         config = yaml.safe_load((Path(self.boot.data_dir) / "provisa.yaml").read_text())
         sales = next(s for s in config["sources"] if s["id"] == "sales-pg")
         config["sources"] = [
@@ -172,7 +185,7 @@ class _Deployment:
             "PUT",
             "/admin/config",
             token=self.operator,
-            org=_ORG,
+            org=org,
             body=yaml.safe_dump(config).encode(),
             env=env,
         )
@@ -180,21 +193,23 @@ class _Deployment:
         assert status == 200 and json.loads(text)["success"] is True, said
 
     def branch(self) -> None:
+        """The environment ``branch`` of the deployment's own org."""
         status, text = self.http(
             "POST",
-            f"/admin/orgs/{_ORG}/environments",
-            token=self.carol,
-            org=_ORG,
+            f"/admin/orgs/{self.boot.org_id}/environments",
+            token=self.founder,
+            org=self.boot.org_id,
+            role=_ROLE,
             body={"name": _ENV, "data_mode": "inherit"},
         )
         assert status == 200, tenancy.said(self.boot, "create the environment", status, text)
 
-    def refused(self, read, *, org: str = _ORG, env: str | None = None, tables=_TABLES) -> set:
+    def refused(self, read, org: str, env: str | None = None) -> set:
         """The tables whose read the policy was asked for and refused; every other one's rows are
         the source's, and the policy was not asked."""
         token = self.carol if org == _ORG else self.founder
         out = set()
-        for table in tables:
+        for table in _TABLES:
             self.policy.asked.clear()
             rows = read(self, table, token, org, env)
             if self.policy.asked:
@@ -254,7 +269,9 @@ def coordinator():
     finally:
         for added in _catalogs(conn) - before:
             conn.cursor().execute(f'DROP CATALOG "{added}"').fetchall()
-        for spec in system_catalog_specs(sa.make_url(os.environ["TENANT_DATABASE_URL"])):
+        with as_deployment_org():
+            shared_specs = system_catalog_specs(sa.make_url(os.environ["TENANT_DATABASE_URL"]))
+        for spec in shared_specs:
             if spec.name in before:
                 register_catalog(conn, spec)
         if "sales_pg" in before:
@@ -264,10 +281,10 @@ def coordinator():
         conn.close()
 
 
-@pytest.fixture(scope="module")
-def deployment(coordinator):
+@contextmanager
+def _deployment(**launch) -> Iterator[_Deployment]:
     policy = _Policy()
-    boot = tenancy.boot_server(engine="trino", env=_NO_STORE)
+    boot = tenancy.boot_server(**launch)
     try:
         engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
         with engine.connect() as conn:
@@ -275,37 +292,51 @@ def deployment(coordinator):
                 conn.execute(sa.text(f"CREATE TABLE public.{table} (id integer PRIMARY KEY)"))
                 conn.execute(sa.text(f"INSERT INTO public.{table} VALUES (1), (2)"))
         engine.dispose()
-        made = _Deployment(boot, policy)
-        made.configure({"orders", "web-pg"})
-        made.branch()
-        made.configure({"notes"}, env=_ENV)
-        yield made
+        yield _Deployment(boot, policy)
     finally:
         boot.cleanup()
         policy.close()
 
 
-@pytest.mark.parametrize("read", list(_READS))
-def test_an_orgs_own_flagged_table_and_source_are_asked_for(deployment, read):
-    assert deployment.refused(_READS[read]) == {"orders", "visits"}
+@pytest.fixture(scope="module")
+def two_orgs(coordinator):
+    with _deployment(engine="trino", env=_NO_STORE) as made:
+        made.create_acme()
+        made.configure({"orders", "web-pg"}, _ORG)
+        yield made
+
+
+@pytest.fixture(scope="module")
+def two_environments():
+    with _deployment() as made:
+        made.configure({"orders", "web-pg"}, made.boot.org_id)
+        made.branch()
+        made.configure({"notes"}, made.boot.org_id, env=_ENV)
+        yield made
 
 
 @pytest.mark.parametrize("read", list(_READS))
-def test_another_orgs_unflagged_table_of_the_same_name_is_not(deployment, read):
-    org = deployment.boot.org_id
-    assert deployment.refused(_READS[read], org=org, tables=("orders",)) == set()
+def test_an_orgs_own_flagged_table_and_source_are_asked_for(two_orgs, read):
+    assert two_orgs.refused(_READS[read], _ORG) == {"orders", "visits"}
+
+
+@pytest.mark.parametrize("read", list(_READS))
+def test_another_orgs_unflagged_tables_of_the_same_names_are_not(two_orgs, read):
+    assert two_orgs.refused(_READS[read], two_orgs.boot.org_id) == set()
+
+
+@pytest.mark.parametrize("read", list(_READS))
+def test_a_changed_flag_is_in_force_when_its_configuration_is_applied(two_orgs, read):
+    two_orgs.configure({"notes"}, _ORG)
+    try:
+        assert two_orgs.refused(_READS[read], _ORG) == {"notes"}
+    finally:
+        two_orgs.configure({"orders", "web-pg"}, _ORG)
+    assert two_orgs.refused(_READS[read], _ORG) == {"orders", "visits"}
 
 
 @pytest.mark.parametrize("read", _ENV_READS)
-def test_an_environment_is_asked_for_by_its_own_flags(deployment, read):
-    assert deployment.refused(_READS[read], env=_ENV) == {"notes"}
-
-
-@pytest.mark.parametrize("read", list(_READS))
-def test_a_changed_flag_is_in_force_when_its_configuration_is_applied(deployment, read):
-    deployment.configure({"notes"})
-    try:
-        assert deployment.refused(_READS[read]) == {"notes"}
-    finally:
-        deployment.configure({"orders", "web-pg"})
-    assert deployment.refused(_READS[read]) == {"orders", "visits"}
+def test_an_environment_is_asked_for_by_its_own_flags(two_environments, read):
+    org = two_environments.boot.org_id
+    assert two_environments.refused(_READS[read], org, _ENV) == {"notes"}
+    assert two_environments.refused(_READS[read], org) == {"orders", "visits"}
