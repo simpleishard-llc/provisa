@@ -20,12 +20,11 @@ zstd-compressed once the result is large, ``_COMPRESS_FROM``) of one of two expl
   those batches as they are (REQ-1867, amended 2026-11-23: never pickled or per-value encoded
   Python rows); a miss whose terminal drained Python rows (a DIRECT stream, Flight's Cypher
   terminal) keeps them as the Arrow ``ir_arrow.row_batch`` holds them, which reads back the values
-  it was given. The engine's declared ``column_types`` travel in the schema metadata, and beside
+  it was given, a column Arrow does not read back so as ``held_values`` writes it. The engine's declared ``column_types`` travel in the schema metadata, and beside
   the engine's own batches the name of the reader the miss's rows are built from them by
   (``_READERS``): an engine's Arrow carries some of its types as its own bytes, which only that
   reader knows, so a hit's rows are built by the one reader the miss's were. A hit is an
-  ``ArrowResult`` over the stored batches (a row result where the Arrow holds dates or times as
-  text): pgwire and gRPC hand them to their Arrow encoders and
+  ``ArrowResult`` over the stored batches (a row result where a column is held as text): pgwire and gRPC hand them to their Arrow encoders and
   Flight SQL streams them, with no value converted;
 * ``pg_datarows`` — pgwire's Postgres passthrough (REQ-1863): the source's raw, wire-framed
   DataRow messages (one binary column) with the column names/types it advertised and the client's
@@ -54,14 +53,14 @@ from __future__ import annotations
 import functools
 import importlib
 import json
-from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping
-from dataclasses import dataclass, field
+import logging
+from collections.abc import Callable, Coroutine, Iterable, Iterator
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
 import pyarrow as pa
 
-from provisa.core.ir_arrow import HeldTemporal
 from provisa.executor.result import (
     ArrowResult,
     ArrowStreamResult,
@@ -80,6 +79,8 @@ KIND_PG_DATAROWS = "pg_datarows"
 ORIGIN_ARROW = "arrow"
 ORIGIN_ROWS = "rows"
 
+log = logging.getLogger(__name__)
+
 _KIND = b"provisa.cache.kind"
 _ORIGIN = b"provisa.cache.origin"
 _TYPES = b"provisa.cache.column_types"
@@ -88,12 +89,12 @@ _FORMATS = b"provisa.cache.wire_formats"
 # Rows-origin only: the columns that held a Decimal, which Flight reads as it reads a live row
 # stream's (runtime_support.arrow_array_for_rows) whatever form row_batch kept them in.
 _DECIMALS = b"provisa.cache.decimal_columns"
-# Rows-origin only: the columns of dates, times or timestamps ``row_batch`` kept as text (one of
-# them past Python's calendar, times at differing offsets), with what reads each back.
-_TEMPORALS = b"provisa.cache.temporal_columns"
+# Rows-origin only: the columns whose values Arrow does not read back as they were, each held as
+# the texts of cache.held_values.
+_VALUES = b"provisa.cache.held_columns"
 # Arrow-origin only: what builds the result's rows from its batches, as [name, arguments].
 _READER = b"provisa.cache.rows_reader"
-_OURS = frozenset({_KIND, _ORIGIN, _TYPES, _NAMES, _FORMATS, _DECIMALS, _TEMPORALS, _READER})
+_OURS = frozenset({_KIND, _ORIGIN, _TYPES, _NAMES, _FORMATS, _DECIMALS, _VALUES, _READER})
 
 _Rows = Callable[[Any], list[tuple]]
 _Export = Callable[[pa.Schema, Iterator[pa.RecordBatch]], tuple[pa.Schema, Iterator[Any]]]
@@ -139,7 +140,7 @@ class CacheEntry:
     column_names: list[str] | None = None
     wire_formats: list[int] | None = None
     decimal_columns: frozenset[int] = frozenset()
-    temporal_columns: Mapping[int, HeldTemporal] = field(default_factory=dict)
+    held_columns: frozenset[int] = frozenset()
     # [name, arguments] of the reader of the miss's rows (_READERS). None where the miss had no
     # row result: a rows entry, and the batches Flight SQL streamed (``ResponseCacheTee.arrow``).
     rows_reader: tuple[str, dict[str, Any]] | None = None
@@ -194,7 +195,7 @@ def encode_arrow_entry(
     *,
     origin: str = ORIGIN_ARROW,
     decimal_columns: Iterable[int] = (),
-    temporal_columns: Mapping[int, HeldTemporal] | None = None,
+    held_columns: Iterable[int] = (),
     to_rows: _Rows | None = None,
 ) -> bytes:
     """An ``arrow`` entry: ``batches`` as they are, in one Arrow IPC stream. ``to_rows`` is the
@@ -207,7 +208,7 @@ def encode_arrow_entry(
             _ORIGIN: origin,
             _TYPES: column_types,
             _DECIMALS: sorted(decimal_columns),
-            _TEMPORALS: [[i, h.kind, h.zone] for i, h in (temporal_columns or {}).items()],
+            _VALUES: sorted(held_columns),
             _READER: None if to_rows is None else _reader_named(to_rows),
         },
     )
@@ -217,25 +218,30 @@ def encode_rows_entry(
     rows: list[tuple], column_names: list[str], column_types: list[str] | None
 ) -> bytes:
     """An ``arrow`` entry of a miss that drained Python rows: the rows as ``ir_arrow.row_batch``
-    holds them (each column's values read back as they were given)."""
-    from provisa.core.ir_arrow import held_temporal, row_batch
+    holds them, and a column it does not read back as it was given as ``held_values`` holds it."""
+    from provisa.cache import held_values
+    from provisa.core.ir_arrow import reads_back, row_batch
 
     batch = row_batch(rows, column_names, column_types)
-    decimals = [
-        i for i in range(len(column_names)) if any(isinstance(row[i], Decimal) for row in rows)
-    ]
-    temporals = {
-        i: held
-        for i, column in enumerate(batch.columns)
-        if (held := held_temporal(column, [row[i] for row in rows])) is not None
-    }
+    columns = list(batch.columns)
+    decimals, held = [], []
+    for i, column in enumerate(columns):
+        values = [row[i] for row in rows]
+        if any(isinstance(v, Decimal) for v in values) and all(
+            v is None or isinstance(v, Decimal) for v in values
+        ):
+            decimals.append(i)
+        elif not reads_back(column, values):
+            held.append(i)
+            columns[i] = pa.array(held_values.held(values), pa.string())
+    batch = pa.RecordBatch.from_arrays(columns, names=list(column_names))
     return encode_arrow_entry(
         batch.schema,
         [batch],
         column_types,
         origin=ORIGIN_ROWS,
         decimal_columns=decimals,
-        temporal_columns=temporals,
+        held_columns=held,
     )
 
 
@@ -278,7 +284,7 @@ def decode_entry(data: bytes) -> CacheEntry:
         column_names=tag.get(_NAMES),
         wire_formats=tag.get(_FORMATS),
         decimal_columns=frozenset(tag.get(_DECIMALS, ())),
-        temporal_columns={i: HeldTemporal(kind, zone) for i, kind, zone in tag.get(_TEMPORALS, ())},
+        held_columns=frozenset(tag.get(_VALUES, ())),
         rows_reader=None if reader is None else (reader[0], reader[1]),
     )
 
@@ -320,8 +326,8 @@ def entry_as_result(entry: CacheEntry) -> QueryResult:
     """An ``arrow`` entry as the result a live execution returns: Arrow, its stored batches handed
     to an Arrow encoder as they are (REQ-2194); rows are built only for a consumer of rows, by the
     reader the miss's were, under the types the miss had (none, for a driver that names none). An
-    entry holding dates or times as text is the row result its miss was: an encoder of its Arrow
-    would write the text, not the value's JSON form (REQ-1908)."""
+    entry holding a column as ``held_values`` does is the row result its miss was: an encoder of
+    its Arrow would write the held text, not the value's form (REQ-1908)."""
     if entry.kind != KIND_ARROW:
         raise _decoded_only(entry.kind)
     from provisa.federation.runtime_support import arrow_type_name
@@ -330,9 +336,9 @@ def entry_as_result(entry: CacheEntry) -> QueryResult:
     if entry.rows_reader is not None:
         return ArrowResult(table, entry.column_types, to_rows=_reader(entry.rows_reader))
     held_text = [i for i in entry.decimal_columns if pa.types.is_string(table.schema.field(i).type)]
-    if entry.temporal_columns:
+    if entry.held_columns:
         return QueryResult(
-            rows=_table_rows(table, held_text, entry.temporal_columns),
+            rows=_table_rows(table, held_text, entry.held_columns),
             column_names=list(table.column_names),
             column_types=entry.column_types,
         )
@@ -356,7 +362,13 @@ def entry_as_arrow(entry: CacheEntry, shape: list[tuple[str, str]] | None) -> pa
     rows->Arrow typing (``arrow_array_for_rows``/``typed_arrow_array``), column-wise."""
     if entry.kind != KIND_ARROW:
         raise _decoded_only(entry.kind)
-    from provisa.federation.runtime_support import declared_arrow_stream, read_targets
+    from provisa.cache.held_values import values_of
+    from provisa.federation.runtime_support import (
+        arrow_array_for_rows,
+        declared_arrow_stream,
+        read_targets,
+        typed_arrow_array,
+    )
 
     table = entry.table
     if entry.origin == ORIGIN_ARROW:
@@ -369,17 +381,22 @@ def entry_as_arrow(entry: CacheEntry, shape: list[tuple[str, str]] | None) -> pa
     names = list(table.column_names)
     declared = entry.column_types if entry.column_types is not None else [None] * len(names)
     targets = read_targets(names, shape)
-    columns = [
-        _flight_column(
+
+    def typed(i: int) -> Any:  # noqa: ANN401 — an Arrow array
+        if i in entry.held_columns:
+            values = values_of(table.column(i).to_pylist())
+            if targets[i] is None:
+                return arrow_array_for_rows(values, declared[i])
+            return typed_arrow_array(values, targets[i], names[i])
+        return _flight_column(
             table.column(i).combine_chunks(),
             declared[i],
             targets[i],
             names[i],
             i in entry.decimal_columns,
         )
-        for i in range(len(names))
-    ]
-    return pa.table(columns, names=names)
+
+    return pa.table([typed(i) for i in range(len(names))], names=names)
 
 
 def _flight_column(
@@ -423,7 +440,7 @@ def _flight_column(
 def _table_rows(
     table: Any,
     decimal_text: Iterable[int] = (),
-    temporal_text: Mapping[int, HeldTemporal] | None = None,
+    held: Iterable[int] = (),
 ) -> list[tuple]:
     """The rows of an entry that names no reader (Python rows kept as Arrow, or Flight SQL's
     batches), each column's values as a live Arrow read gives them
@@ -431,14 +448,15 @@ def _table_rows(
     interval, an infinite date or timestamp as the IR infinity -- so a hit answers as the miss
     did. ``decimal_text`` names the columns of a rows entry whose Decimals ``row_batch`` kept as
     numeric_out's text (mixed scales, NaN, the infinities): each is the Decimal it was;
-    ``temporal_text`` those whose dates or times it kept as text, each the value it was."""
+    ``held`` those kept as ``held_values`` holds them, each value the one it was."""
+    from provisa.cache.held_values import values_of
     from provisa.core.ir_arrow import column_values
 
     cols = [column_values(col) for col in table.columns]
     for i in decimal_text:
         cols[i] = [None if v is None else Decimal(v) for v in cols[i]]
-    for i, held in (temporal_text or {}).items():
-        cols[i] = [held.value(v) for v in cols[i]]
+    for i in held:
+        cols[i] = values_of(cols[i])
     return list(zip(*cols, strict=True)) if cols else []
 
 
@@ -502,7 +520,13 @@ class ResponseCacheTee:
         if self.whole is not None and not self.whole(self._seen_rows):
             self._buffer = None
         if self._buffer is not None:
-            self._entry = encode(self._buffer)
+            from provisa.cache.held_values import NotHeld
+
+            try:
+                self._entry = encode(self._buffer)
+            except NotHeld as why:
+                # The answer is served and not kept (REQ-1867: a hit answers exactly as its miss).
+                log.warning("an answer is not cached: %s", why)
         self._buffer = None
         self._complete = True
         if self._run is not None:

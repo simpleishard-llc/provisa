@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import ipaddress
 import json
 import struct
 import uuid
@@ -28,6 +29,7 @@ from collections.abc import Callable
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import duckdb
 import pyarrow as pa
@@ -38,6 +40,12 @@ from provisa._encoders import pgwire as encoder
 from provisa.api.json_response import dumps
 from provisa.bolt.packstream import pack
 from provisa.cache.raw_sql import decode_entry, encode_arrow_entry, entry_as_arrow
+from provisa.core.ir_types import (
+    calendar_text,
+    infinite_date,
+    infinite_timestamp,
+    interval_value,
+)
 from provisa.executor import json_encoders as je
 from provisa.executor import trino_flight
 from provisa.executor.drivers.arrow_result import arrow_table_rows
@@ -462,6 +470,116 @@ async def test_an_engine_streaming_rows_of_its_arrow_is_answered_the_same_by_a_h
     assert dumps([list(r) for r in hit.rows]) == dumps([list(r) for r in served_rows])
     miss = QueryResult(served_rows, ["v"], stream.column_types)
     assert _json(hit) == _json(miss)
+
+
+# -- rows a driver or an engine hands over as Python values ---------------------------------------
+
+_TWO = timezone(timedelta(hours=2))
+_VALUE = {
+    "integer": 1,
+    "huge integer": 2**100,
+    "float": 1.5,
+    "nan": float("nan"),
+    "text": "x",
+    "boolean": True,
+    "bytes": b"\x00\xff",
+    "uuid": uuid.UUID(int=7),
+    "numeric": Decimal("1.50"),
+    "date": date(2026, 1, 1),
+    "infinite date": infinite_date(1),
+    "date BC": calendar_text("0044-03-15 BC"),
+    "timestamp": datetime(2026, 1, 1, 1),
+    "timestamptz": datetime(2026, 1, 1, 1, tzinfo=timezone.utc),
+    "timestamptz in a region": datetime(
+        2026, 10, 25, 2, 30, tzinfo=ZoneInfo("Europe/Paris"), fold=1
+    ),
+    "infinite timestamptz": infinite_timestamp(-1, aware=True),
+    "time": time(1, 2, 3, 500000),
+    "timetz": time(1, 2, 3, tzinfo=_TWO),
+    "end of day": "24:00:00",
+    "address": ipaddress.ip_address("1.2.3.4"),
+    "network": ipaddress.ip_network("10.0.0.0/8"),
+    "interval": timedelta(days=1, seconds=3),
+    "interval of months": interval_value(14, 3, 5_000_000),
+    "interval of its own fields": interval_value(0, 0, 93_660_000_000),
+}
+_HOLDS: dict[str, Callable[[Any], Any]] = {
+    "top": lambda v: v,
+    "list": lambda v: [v, None],
+    "tuple": lambda v: (v, 1),
+    "map": lambda v: [("k", v)],
+    "struct": lambda v: {"f": v, "g": 1},
+    "struct of map": lambda v: {"f": [("k", v)]},
+}
+
+
+def _form(value: Any) -> Any:
+    """A value as every writer sees it: what it is, of which type, at which offset."""
+    if isinstance(value, (list, tuple)):
+        return type(value).__name__, [_form(v) for v in value]
+    if isinstance(value, dict):
+        return "dict", [(k, _form(v)) for k, v in value.items()]
+    offset = value.utcoffset() if isinstance(value, (datetime, time)) else None
+    infinite, parts = getattr(value, "pg_infinity", 0), getattr(value, "pg_parts", None)
+    plain = value.replace(tzinfo=None) if isinstance(value, (datetime, time)) else value
+    return type(value).__name__, repr(plain), offset, infinite, parts
+
+
+async def _rows_hit(rows: list[tuple], check: Any = check_response_cache) -> Any:
+    """What ``check``, a protocol's own look in the cache, gives of a row result kept."""
+    state = _state(FakeCacheStore())
+    await store_executed_result(_plan(), state, QueryResult(rows, ["v"]))
+    return await check(_plan(), state)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", list(_HOLDS))
+@pytest.mark.parametrize("name", list(_VALUE))
+async def test_a_row_results_hit_holds_the_values_its_miss_did(name, shape):
+    rows = [(_HOLDS[shape](_VALUE[name]),), (None,)]
+    hit = await _rows_hit(rows)
+    assert [_form(r) for r in hit.rows] == [_form(r) for r in rows]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "values",
+    [
+        [{"a": 1}, {"b": [2]}],
+        [{"a": 1, "b": 2}, {"b": 1, "a": 2}],
+        [1, "x"],
+        [1, 1.5],
+        [True, 1],
+        [Decimal("1.5"), 2],
+        [[1], [1.5]],
+        [time(1, 2, tzinfo=_TWO), time(1, 2, tzinfo=timezone.utc)],
+        [time(1, 2), "24:00:00"],
+        [date(2026, 1, 1), calendar_text("10000-01-01")],
+        [],
+    ],
+    ids=repr,
+)
+async def test_a_column_of_differing_values_is_each_the_value_it_was(values):
+    """A JSON column's documents, and a source whose column holds more than one type (SQLite)."""
+    hit = await _rows_hit([(v,) for v in values])
+    assert [_form(v) for (v,) in hit.rows] == [_form(v) for v in values]
+
+
+@pytest.mark.asyncio
+async def test_flight_sql_types_a_kept_row_value_as_its_miss_does():
+    from provisa.federation.runtime_support import arrow_batches_from_rows
+
+    for rows in ([(uuid.UUID(int=7),)], [({"a": 1},), ({"b": 2},)], [(time(1, 2),), (None,)]):
+        schema, batches = arrow_batches_from_rows(QueryResult(rows, ["v"]))
+        flight = await _rows_hit(rows, check_response_cache_arrow)
+        assert flight.schema == schema
+        assert flight.to_pylist() == pa.Table.from_batches(batches, schema=schema).to_pylist()
+
+
+@pytest.mark.asyncio
+async def test_an_answer_the_cache_cannot_hold_exactly_is_served_and_not_kept():
+    hit = await _rows_hit([(object(),)])
+    assert hit is None
 
 
 # -- the reader an entry keeps -------------------------------------------------------------------
