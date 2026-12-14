@@ -19,6 +19,7 @@ as a lost worker in the unit tests (run 49210347377). Every DuckDB Provisa opens
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 
@@ -28,9 +29,10 @@ from provisa.core import engine_memory
 
 pytestmark = pytest.mark.unit
 
-# With read-ahead on, every process died within 1,100 of these queries, most within 110 (DuckDB 2.0.0).
-# The thread counts are a 16-processor server's, named so a smaller machine meets the same races.
-_QUERIES = 2000
+# Read-ahead leaves DuckDB using memory it has freed. Four processes side by side, each with freed memory
+# overwritten (glibc's MALLOC_PERTURB_), die of it within 900 queries (DuckDB 2.0.0), most within 100.
+_PROCESSES = 4
+_QUERIES = 1500
 
 # Run in a process of its own: what it guards against takes the process down.
 _READS = """
@@ -39,10 +41,10 @@ import duckdb
 from provisa.core import engine_memory
 
 folder, queries = sys.argv[1], int(sys.argv[2])
-con = engine_memory.connect(extra={"threads": 16, "async_threads": 64})
+con = engine_memory.connect()
 for n in range(20):
     con.execute(f"COPY (SELECT {n} AS id, 'x' AS v) TO '{folder}/f{n:02}.parquet' (FORMAT parquet)")
-con.execute(f"CREATE VIEW t AS SELECT DISTINCT ON (id) * FROM read_parquet('{folder}/*.parquet')")
+con.execute(f"CREATE VIEW t AS SELECT * FROM read_parquet('{folder}/*.parquet')")
 os.chmod(f"{folder}/f18.parquet", 0)
 refused = 0
 for _ in range(queries):
@@ -60,15 +62,26 @@ print(refused, con.execute("SELECT count(*) FROM t").fetchall())
 
 
 def test_a_recursive_query_that_cannot_open_a_file_fails_and_the_process_goes_on(tmp_path):
-    ran = subprocess.run(
-        [sys.executable, "-c", _READS, str(tmp_path), str(_QUERIES)],
-        capture_output=True,
-        text=True,
-        timeout=200,
-    )
-    assert ran.returncode == 0, (ran.returncode, ran.stderr[-2000:])
+    running = []
+    for n in range(_PROCESSES):
+        folder = tmp_path / str(n)
+        folder.mkdir()
+        running.append(
+            subprocess.Popen(
+                [sys.executable, "-c", _READS, str(folder), str(_QUERIES)],
+                env={**os.environ, "MALLOC_PERTURB_": "165"},
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+        )
+    try:
+        ended = [(p.communicate(timeout=200), p.returncode) for p in running]
+    finally:
+        for p in running:
+            p.kill()
     # Each query was refused by name, and the same connection reads the folder once it can.
-    assert ran.stdout.split("\n")[0] == f"{_QUERIES} [(20,)]"
+    assert ended == [((f"{_QUERIES} [(20,)]\n", ""), 0)] * _PROCESSES
 
 
 @pytest.mark.parametrize("extra", [None, {"memory_limit": "256MiB", "threads": 2}])
