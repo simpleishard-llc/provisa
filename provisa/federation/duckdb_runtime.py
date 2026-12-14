@@ -78,6 +78,7 @@ from provisa.federation.runtime_support import (
 )
 
 from provisa.transpiler.transpile import written
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -561,8 +562,11 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         self._streams_lock = threading.Lock()
         # REQ-1316: the cursor of every statement running or being read (``_open_cursor``), which
         # close interrupts: DuckDB does not close a connection while a cursor of it is in a call.
-        self._cursors: set[Any] = set()
-        self._cursors_lock = threading.Lock()
+        # Weak: a cursor whose request was ended as it was handed over, or as it was about to be
+        # closed, is dropped with that request, which closes it (REQ-1905).
+        self._cursors: weakref.WeakSet[Any] = weakref.WeakSet()
+        # Re-entrant: a dropped result the collector ends on a thread inside it closes its cursor.
+        self._cursors_lock = threading.RLock()
         self._closed = False
 
     # -- source exposure -------------------------------------------------------
@@ -1443,7 +1447,9 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             target = url.database if store_type in self._FILE_ATTACH_TYPES else _attach_url(url)
             if store_type == "duckdb":
                 if not target:
-                    raise RuntimeError(f"materialize store DSN {dsn!r} has no file path")
+                    raise RuntimeError(
+                        f"materialize store DSN {shown_address(dsn)!r} has no file path"
+                    )
                 from provisa.federation.materialize_broker import get_broker
 
                 self._store_broker = get_broker(target)

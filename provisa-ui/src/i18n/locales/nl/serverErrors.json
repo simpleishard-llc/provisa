@@ -335,6 +335,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} is een catalogusview van het meta-domein en kan niet in één instructie samen met een tabel van een databron worden gelezen: lees ze in twee instructies.",
+      "engine_starting": "De query-engine {{engine}} wordt nog gestart en deze query heeft die nodig. Probeer het straks opnieuw.",
       "function_unsupported": "{{function}}() heeft geen equivalent op {{dialect}}."
     },
     "replication": {
@@ -872,7 +873,11 @@
       "name_taken_unscoped": "Er bestaat al een term met de naam '{{name}}' zonder domein, dus hij geldt voor elk domein. Kies een andere naam.",
       "column_covered": "Kolom {{column}} verankert al een term, dus uit de beschrijving wordt geen concept gemaakt.",
       "column_excluded": "Kolom {{column}} is gelabeld als technisch of niet gemodelleerd en heeft dus geen term.",
-      "column_undescribed": "Kolom {{column}} heeft geen beschrijving om een term uit op te stellen."
+      "column_undescribed": "Kolom {{column}} heeft geen beschrijving om een term uit op te stellen.",
+      "edge_set_empty": "Er is geen voorgestelde termrand om te accepteren.",
+      "edge_set_changed": "De voorgestelde termranden zijn sinds het voorbeeld gewijzigd. Bekijk het voorbeeld opnieuw.",
+      "edge_set_not_found": "Die gezamenlijke acceptatie bestaat niet meer.",
+      "edge_set_undone": "Die gezamenlijke acceptatie is al ongedaan gemaakt."
     },
     "table": {
       "requires_parameters": "De tabel {{table}} kan niet worden geteld of geprofileerd: ze vereist {{parameters}}. Geef elk een waarde om de rijen te lezen."

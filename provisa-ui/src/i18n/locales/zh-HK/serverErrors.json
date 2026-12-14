@@ -335,6 +335,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} 是 meta 網域的目錄檢視,不能與數據來源的表在同一條陳述式中讀取:請用兩條陳述式分別讀取。",
+      "engine_starting": "查詢引擎 {{engine}} 仍在啟動,而此查詢需要它。請稍後再試。",
       "function_unsupported": "{{function}}() 在 {{dialect}} 上沒有對應形式。"
     },
     "replication": {
@@ -872,7 +873,11 @@
       "name_taken_unscoped": "已存在名為「{{name}}」且無網域的術語，因此它適用於所有網域。請選擇其他名稱。",
       "column_covered": "欄位 {{column}} 已關聯到一個詞彙，因此不會根據其描述建立草稿。",
       "column_excluded": "欄位 {{column}} 被標記為技術或不建模，因此不擁有詞彙。",
-      "column_undescribed": "欄位 {{column}} 沒有可用於起草詞彙的描述。"
+      "column_undescribed": "欄位 {{column}} 沒有可用於起草詞彙的描述。",
+      "edge_set_empty": "沒有可接受的建議術語邊。",
+      "edge_set_changed": "預覽之後建議的術語邊已變更。請重新預覽。",
+      "edge_set_not_found": "該批次接受已不存在。",
+      "edge_set_undone": "該批次接受已復原。"
     },
     "table": {
       "requires_parameters": "無法對資料表 {{table}} 計數或產生概要：它需要 {{parameters}}。請為每個參數提供值以讀取其資料列。"

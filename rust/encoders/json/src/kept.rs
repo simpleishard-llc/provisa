@@ -89,7 +89,7 @@ impl KeptField {
             _ => return Err(pyo3::exceptions::PyValueError::new_err(format!("not a root field's shape: {kind:?}"))),
         };
         let spec = spec_of(columns.extract::<Vec<ColumnTuple>>()?);
-        let json = (0..).zip(&spec).filter(|(_, c)| matches!(c.mode, Mode::Json(_))).map(|(j, _)| j).collect();
+        let json = (0..).zip(&spec).filter(|(_, c)| matches!(c.mode, Mode::Json(_) | Mode::Built { .. })).map(|(j, _)| j).collect();
         Ok(Self { spec, shape, columns: read, json })
     }
 

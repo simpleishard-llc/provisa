@@ -86,7 +86,10 @@ def json_key(base: exp.Expr, key: str, *, scalar: bool) -> exp.Expr:
 
 
 def json_object(pairs: list[exp.JSONKeyValue]) -> exp.JSONObject:
-    return exp.JSONObject(expressions=pairs, return_type=False, encoding=False)
+    """``json_object(pairs)``. A name given twice is one member, the last one's value in the first
+    one's place: the object is the answer's as it is (REQ-2404)."""
+    named = {pair.this.this: pair for pair in pairs}
+    return exp.JSONObject(expressions=list(named.values()), return_type=False, encoding=False)
 
 
 def key_value(key: str, value: exp.Expr) -> exp.JSONKeyValue:

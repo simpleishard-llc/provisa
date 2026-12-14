@@ -335,6 +335,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} ist eine Katalogsicht der Meta-Domäne und kann nicht in einer Anweisung zusammen mit einer Tabelle einer Datenquelle gelesen werden: Lesen Sie sie in zwei Anweisungen.",
+      "engine_starting": "Die Abfrage-Engine {{engine}} startet noch, und diese Abfrage benötigt sie. Versuchen Sie es in Kürze erneut.",
       "function_unsupported": "{{function}}() hat auf {{dialect}} keine Entsprechung."
     },
     "replication": {
@@ -872,7 +873,11 @@
       "name_taken_unscoped": "Ein Begriff namens '{{name}}' existiert bereits ohne Domäne und gilt daher für jede Domäne. Wählen Sie einen anderen Namen.",
       "column_covered": "Die Spalte {{column}} verankert bereits einen Begriff, daher wird aus ihrer Beschreibung kein Entwurf erstellt.",
       "column_excluded": "Die Spalte {{column}} ist als technisch oder nicht modelliert markiert und hat daher keinen Begriff.",
-      "column_undescribed": "Die Spalte {{column}} hat keine Beschreibung, aus der ein Begriff entworfen werden kann."
+      "column_undescribed": "Die Spalte {{column}} hat keine Beschreibung, aus der ein Begriff entworfen werden kann.",
+      "edge_set_empty": "Es gibt keine vorgeschlagene Begriffskante zum Annehmen.",
+      "edge_set_changed": "Die vorgeschlagenen Begriffskanten haben sich seit der Vorschau geändert. Rufen Sie die Vorschau erneut auf.",
+      "edge_set_not_found": "Diese Sammelannahme gibt es nicht mehr.",
+      "edge_set_undone": "Diese Sammelannahme ist bereits rückgängig gemacht."
     },
     "table": {
       "requires_parameters": "Die Tabelle {{table}} kann nicht gezählt oder profiliert werden: Sie verlangt {{parameters}}. Geben Sie jedem einen Wert, um ihre Zeilen zu lesen."

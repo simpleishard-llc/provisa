@@ -48,7 +48,13 @@ if TYPE_CHECKING:
     from provisa.core.database import Connection
     from provisa.entities.alias_review import Evidence
     from provisa.entities.model import Entity
-    from provisa.entities.plans import DeclaredEdges, DocumentTexts, GroundedColumn, ListedTable
+    from provisa.entities.plans import (
+        DeclaredEdges,
+        DocumentTexts,
+        GroundedColumn,
+        ListedTable,
+        LookedUpTable,
+    )
     from provisa.entities.served import ServedTable
     from provisa.entities.references import Link
     from provisa.entities.weights import NameWeight
@@ -250,7 +256,7 @@ async def _candidates(
 async def _signal(
     state: Any,
     domain_id: str,
-    tagged: "Sequence[GroundedColumn | ListedTable | DeclaredEdges | DocumentTexts]",
+    tagged: "Sequence[GroundedColumn | ListedTable | LookedUpTable | DeclaredEdges | DocumentTexts]",
 ) -> str | None:
     """The domain's change signal: its grounded (or declared) tables' input token
     (``mv.input_signals``), None when one of them offers none."""
@@ -263,7 +269,8 @@ async def _signal(
 
 
 async def _signals_read(
-    state: Any, tagged: "Sequence[GroundedColumn | ListedTable | DeclaredEdges | DocumentTexts]"
+    state: Any,
+    tagged: "Sequence[GroundedColumn | ListedTable | LookedUpTable | DeclaredEdges | DocumentTexts]",
 ) -> "Callable[[str, Any], Awaitable[str | None]]":
     """Every domain's change signal among ``tagged`` (grouped by domain), read before anything is
     built: a watermark that cannot be read (``WatermarkReadError``) fails the refresh here, with no
@@ -316,7 +323,11 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
     A refresh that fails records each entity it was refreshing as failed with the error (its scan
     status), and raises :class:`EntityRefreshFailed` naming the entity; a store refusal
     (``EntityRefused``, answered by its own code) is recorded the same way and raised as it is."""
+    from provisa.core import settings_registry
+    from provisa.entities.attribute_checks import checked
     from provisa.entities.model import EntityRefused
+    from provisa.federation.execution_auth import run_as_system
+    from provisa.scheduler.relationship_checks import SETTING as CHECK_INTERVAL
     from provisa.api.app import _rebuild_schemas, state
     from provisa.entities.plans import load_edge_plan, load_plans
     from provisa.entities.runner import map_broader, refresh_edges, refresh_plan
@@ -331,6 +342,12 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
         return await runtime.read_table(
             TableIdentity(column["source_id"], column["schema_name"], column["table_name"])
         )
+
+    async def source_rows(statement: "exp.Expr") -> list[tuple]:
+        found = await run_as_system(
+            runtime, runtime.engine_physical(statement), "entity attribute check"
+        )
+        return [tuple(r) for r in found.rows]
 
     assert state.model_db is not None, "an org's entities are its model"
     with_edges = names is None if edges is None else edges
@@ -356,6 +373,15 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
         async with held(_LOCKS, (*_bound(), name)):
             try:
                 signals = await _signals_read(state, plan.signalled)
+                # REQ-2281: a table whose data breaks a relationship feeding attributes
+                # contributes none to this build.
+                plan = await checked(
+                    plan,
+                    book.checks,
+                    source_rows,
+                    now=datetime.now(timezone.utc),
+                    full_every=int(settings_registry.value(CHECK_INTERVAL)),
+                )
                 await refresh_plan(plan, writer, book=book, now=now, signals=signals)
             except Exception as exc:
                 # refresh_plan recorded its own failure; one before it (a watermark that cannot be

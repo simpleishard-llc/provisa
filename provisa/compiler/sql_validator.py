@@ -57,6 +57,7 @@ from provisa.compiler import temp_tables
 from provisa.compiler.cte_utils import cte_in_scope, names_a_cte_in_scope
 from provisa.transpiler import dialects, sqlglot_ext
 from provisa.transpiler.node_names import pg_call_name
+from provisa.compiler.params import IMPLIED_VALUE
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.sql_rewrite import context_derived
 from provisa.compiler.sql_types import key_list
@@ -1889,6 +1890,14 @@ def _check_masked_in_xmltable(  # REQ-040, REQ-2167
     return violations
 
 
+def _implied_value(col: exp.Column) -> bool:  # REQ-531, REQ-740
+    """Whether ``col`` is read by the not-null test a graph pattern implies (a SPARQL triple holds
+    only of a value), which the asker did not write. The governed relation gives it the mask, so it
+    keeps the rows whose mask is a value and tells nothing of the value the mask hides."""
+    test = col.find_ancestor(exp.Is, exp.Select)
+    return isinstance(test, exp.Is) and bool(test.meta.get(IMPLIED_VALUE))
+
+
 def _check_masked_in_predicate(  # REQ-040, REQ-263
     tree: exp.Expr,
     gov_ctx: GovernanceContext,
@@ -1911,6 +1920,8 @@ def _check_masked_in_predicate(  # REQ-040, REQ-263
                 if approved_join_key(col, gov_ctx):
                     # A registered relationship's join condition: it relates the rows on the real
                     # key and filters nothing of the role's own (REQ-603).
+                    continue
+                if _implied_value(col):
                     continue
                 if tbl_ref:
                     tid = am.get(tbl_ref)

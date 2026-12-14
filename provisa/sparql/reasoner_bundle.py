@@ -36,6 +36,7 @@ from pathlib import Path
 
 from provisa.runtime_deps.code_runtimes import Fetcher, RuntimeUnavailable, fetch_https
 from provisa.runtime_deps.pgwire_bundles import default_cache_root
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 MAVEN_CENTRAL = "https://repo1.maven.org/maven2"
 
@@ -157,7 +158,8 @@ class ReasonerBundle:
             found = hashlib.sha256(data).hexdigest()
             if found != jar.sha256:
                 raise RuntimeUnavailable(
-                    f"{jar.filename} from {jar.url} has SHA-256 {found}, not the pinned "
+                    f"{jar.filename} from {shown_address(jar.url)} "
+                    f"has SHA-256 {found}, not the pinned "
                     f"{jar.sha256}"
                 )
             # Staged under a name of its own: two refreshes resolve the bundle together.

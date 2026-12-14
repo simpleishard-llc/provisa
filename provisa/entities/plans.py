@@ -22,9 +22,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from provisa.entities import store
-from provisa.entities.build import AliasList, Exclusion, Grounding
+from provisa.entities.attribute_checks import AttributeCheck, identity_pairs
+from provisa.entities.build import AliasList, Exclusion, Grounding, Lookup
 from provisa.entities.graph import EdgeExclusion, EdgeSource, EdgeType, MentionSource
-from provisa.entities.model import Entity, EntityRefused
+from provisa.entities.model import ATTRIBUTE_ROLE, Entity, EntityRefused
 from provisa.entities.text.found import approved_values
 
 if TYPE_CHECKING:
@@ -82,6 +83,19 @@ class ListedTable:
 
 
 @dataclass(frozen=True)
+class LookedUpTable:
+    """REQ-2281 (amended 2026-12-03, LOOKUP IS A KIND): a table whose columns a lookup feeds an
+    entity's attributes with, in the domain of the table referencing it (``domain_id``): that
+    domain's observations hold its values, so a change to it rebuilds them."""
+
+    table_id: int
+    source_id: str
+    schema_name: str
+    table_name: str
+    domain_id: str
+
+
+@dataclass(frozen=True)
 class EntityPlan:
     term_id: int
     entity: Entity
@@ -94,6 +108,10 @@ class EntityPlan:
     found: tuple[tuple[str, str], ...] = ()
     #: REQ-2281 (amended 2026-12-08): the entity's alias lists.
     listed: tuple[ListedTable, ...] = ()
+    #: REQ-2281 (amended 2026-12-03): the tables its attributes are looked up in, and the data
+    #: checks of the relationships feeding its attributes (:mod:`provisa.entities.attribute_checks`).
+    looked_up: tuple[LookedUpTable, ...] = ()
+    checks: tuple[AttributeCheck, ...] = ()
 
     @property
     def groundings(self) -> list[Grounding]:
@@ -104,9 +122,10 @@ class EntityPlan:
         return [a.alias_list for a in self.listed]
 
     @property
-    def signalled(self) -> "list[GroundedColumn | ListedTable]":
-        """Every table whose change refreshes the entity: its sources' and its alias lists'."""
-        return [*self.grounded, *self.listed]
+    def signalled(self) -> "list[GroundedColumn | ListedTable | LookedUpTable]":
+        """Every table whose change refreshes the entity: its sources', its alias lists' and those
+        its attributes are looked up in."""
+        return [*self.grounded, *self.listed, *self.looked_up]
 
     @property
     def domains(self) -> set[str]:
@@ -115,8 +134,12 @@ class EntityPlan:
 
 
 def _grounding(
-    row: dict, table_ref: "exp.Table", rules: dict[tuple[str, str], list[str]]
+    row: dict,
+    table_ref: "exp.Table",
+    rules: dict[tuple[str, str], list[str]],
+    lookup_ref: "exp.Table | None",
 ) -> Grounding:
+    looked_up = row["lookup"]
     return Grounding(
         domain_id=row["domain_id"],
         table_name=row["table_name"],
@@ -132,7 +155,97 @@ def _grounding(
         key_columns=tuple(row["key_columns"]),
         locators=tuple(row["locators"]),
         suggested=tuple(row["suggested"]),
+        lookup=None
+        if lookup_ref is None
+        else Lookup(
+            relationship=looked_up["relationship"],
+            table_name=looked_up["table_name"],
+            table_ref=lookup_ref,
+            key_column=looked_up["key_column"],
+            column_name=looked_up["column_name"],
+        ),
     )
+
+
+def _looked_up_tables(rows: list[dict]) -> tuple[LookedUpTable, ...]:
+    """The tables the attributes among ``rows`` (one entity's sources) are looked up in, once per
+    domain referencing them."""
+    return tuple(
+        {
+            LookedUpTable(
+                table_id=r["lookup"]["table_id"],
+                source_id=r["lookup"]["source_id"],
+                schema_name=r["lookup"]["schema_name"],
+                table_name=r["lookup"]["table_name"],
+                domain_id=r["domain_id"],
+            ): None
+            for r in rows
+            if r["lookup"] is not None
+        }
+    )
+
+
+async def _attribute_checks(
+    conn: "Connection", rows: list[dict], table_node: Callable[[dict], Awaitable["exp.Table"]]
+) -> tuple[AttributeCheck, ...]:
+    """The data checks of the relationships feeding attributes among ``rows`` (one entity's
+    sources): each end of a confirmed one-to-one identity between two of their tables, and each
+    lookup's two."""
+    from provisa.core.models import RelationKind
+    from provisa.entities.groundings import _column_relationships
+
+    at = {r["table_id"]: r for r in rows}
+    out: list[AttributeCheck] = []
+    fed = {r["table_id"] for r in rows if r["role"] == ATTRIBUTE_ROLE}
+    rels = await _column_relationships(conn, RelationKind.identity) if len(at) > 1 else []
+    for rel_id, *ends in identity_pairs(rels, set(at)):
+        for t, column in ends:
+            if t not in fed:
+                continue
+            out.append(
+                AttributeCheck(
+                    relationship=rel_id,
+                    table_name=at[t]["table_name"],
+                    table=await table_node(at[t]),
+                    column=column,
+                    dating_column=at[t]["watermark_column"],
+                    withholds=at[t]["table_name"],
+                )
+            )
+    marks = await store.watermark_columns(
+        conn, {r["lookup"]["table_id"] for r in rows if r["lookup"] is not None}
+    )
+    seen: set[str] = set()
+    for r in rows:
+        held = r["lookup"]
+        if held is None or held["relationship"] in seen:
+            continue
+        seen.add(held["relationship"])
+        there = await table_node(held)
+        out.append(
+            AttributeCheck(
+                relationship=held["relationship"],
+                table_name=held["table_name"],
+                table=there,
+                column=held["key_column"],
+                dating_column=marks[held["table_id"]],
+                withholds=held["table_name"],
+                lookup=held["relationship"],
+            )
+        )
+        out.append(
+            AttributeCheck(
+                relationship=held["relationship"],
+                table_name=r["table_name"],
+                table=await table_node(r),
+                column=r["column_name"],
+                dating_column=r["watermark_column"],
+                withholds=held["table_name"],
+                lookup=held["relationship"],
+                held_in=(there, held["key_column"]),
+            )
+        )
+    return tuple(out)
 
 
 async def _listed_tables(
@@ -204,15 +317,20 @@ async def load_plans(
     plans: list[EntityPlan] = []
     for row in listed:
         name = row["name"]
+        mine = [c for c in sources if c["entity"] == name]
         grounded = [
             GroundedColumn(
                 table_id=c["table_id"],
                 source_id=c["source_id"],
                 schema_name=c["schema_name"],
-                grounding=_grounding(c, await table_node(c), rules),
+                grounding=_grounding(
+                    c,
+                    await table_node(c),
+                    rules,
+                    None if c["lookup"] is None else await table_node(c["lookup"]),
+                ),
             )
-            for c in sources
-            if c["entity"] == name
+            for c in mine
         ]
         exclusions = [
             Exclusion(
@@ -239,6 +357,8 @@ async def load_plans(
                 exclusions,
                 broader,
                 listed=await _listed_tables(conn, row, table_node, rules),
+                looked_up=_looked_up_tables(mine),
+                checks=await _attribute_checks(conn, mine, table_node),
             )
         )
     plans.extend(await builtin_plans(conn))
@@ -342,9 +462,10 @@ async def load_edge_plan(
         derived_relationships,
         referenced_end,
         row_key_columns,
+        stated_by,
         types_in_force,
     )
-    from provisa.entities.graph import Typing
+    from provisa.entities.graph import JunctionEnd, Typing
     from provisa.entities.groundings import entity_sources
     from provisa.entities.mention_edges import document_texts
     from provisa.entities.text.builtin import TYPES
@@ -361,25 +482,45 @@ async def load_edge_plan(
     declared: list[DeclaredEdges] = []
     for d in derived:
         rel = d.relationship
-        typed = (Typing(d.edge_type, d.inverted),)
         end = referenced_end(
             sources, d.end_entity, rel["target_table_id"], rel["target_column"], rules
         )
         assert end is not None  # a stating relationship's end resolves (edge_derivation._ends)
+        stated = stated_by(rel, d.edge_type.name)
+        junction = None
+        if stated["near_column"] is not None:
+            near = referenced_end(
+                sources, d.row_entity, stated["near_table_id"], stated["near_end_column"], rules
+            )
+            assert near is not None  # as its other end's does
+            junction = JunctionEnd(stated["near_column"], near, tuple(rel["via_key_columns"]))
         declared.append(
             DeclaredEdges(
-                table_id=rel["table_id"],
-                source_id=rel["source_id"],
-                schema_name=rel["schema_name"],
+                table_id=stated["table_id"],
+                source_id=stated["source_id"],
+                schema_name=stated["schema_name"],
                 source=EdgeSource(
                     id=d.id,
-                    domain_id=rel["domain_id"],
-                    table_name=rel["table_name"],
-                    table_ref=await table_node(dict(rel)),
-                    fk_column=rel["source_column"],
+                    domain_id=stated["domain_id"],
+                    table_name=stated["table_name"],
+                    table_ref=await table_node(stated),
+                    fk_column=stated["source_column"],
                     end=end,
-                    typings=typed,
-                    row_columns=row_key_columns(sources, d.row_entity, rel["table_id"]),
+                    typings=(
+                        Typing(
+                            d.edge_type,
+                            d.inverted,
+                            None if stated["kind_map"] is None else tuple(stated["kind_map"]),
+                        ),
+                    ),
+                    # A junction's rows are no entity's: both its ends are referenced values.
+                    row_columns=(
+                        row_key_columns(sources, d.row_entity, rel["table_id"])
+                        if junction is None
+                        else ()
+                    ),
+                    kind_column=stated["kind_column"],
+                    junction=junction,
                 ),
             )
         )

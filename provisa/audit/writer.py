@@ -26,6 +26,9 @@ No record is lost quietly:
 - a batch whose insert fails is logged at error and retried until it lands; while it is held the
   writer takes no more than a batch's worth of further records, so a store that stays down fills
   the queue and the requests behind it fail loudly rather than run unaudited.
+- a record its store will never take (a value a column refuses, a table the model does not hold)
+  is singled out of its batch, logged at error by name with the reason, and not tried again: the
+  rest of the batch lands, and neither it nor the queue waits on that record.
 - shutdown (and a worker's exit, which runs the same lifespan shutdown) writes whatever is queued
   before the control-plane pools close. A failing insert is retried only for the shutdown budget;
   records still unwritten then are logged at error with their count and the writer stops — it
@@ -55,10 +58,13 @@ import logging
 import os
 import threading
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, Any
+
+from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
 
 from provisa._encoders.audit import (  # pyright: ignore[reportMissingModuleSource]
     AuditQueueFull as AuditQueueFull,
@@ -93,8 +99,26 @@ RETRY_INTERVAL_S = 1.0
 # written by a scheduled job): the deployment's control-plane pool wait, the same bound an
 # unbudgeted synchronous INSERT waited for a connection.
 _NO_DEADLINE_WAIT_S = 30.0
-# How often a writer with nothing to write looks whether its thread has been cancelled.
+# How often a writer with nothing to write looks whether its thread has been cancelled, and for
+# records it was not woken for.
 _STOP_POLL_S = 0.05
+
+
+class RecordRefused(Exception):
+    """A record no row can be made of, whenever it is tried: what it says of itself is wrong."""
+
+
+def _store_refuses(exc: BaseException) -> bool:
+    """Whether ``exc`` is the store refusing a value, not the store failing: the same write is
+    refused the same way however often it is tried. TypeError: a value that has no JSON form."""
+    return isinstance(exc, (RecordRefused, IntegrityError, DataError, TypeError))
+
+
+def _refusal(exc: BaseException) -> str:
+    """Why a write was refused, on one line. The driver's further lines repeat the row itself, and
+    SQLAlchemy's message its parameters: neither belongs in a log."""
+    cause = exc.orig if isinstance(exc, DBAPIError) else exc
+    return f"{type(cause).__name__}: {str(cause).partition(chr(10))[0]}"
 
 
 @dataclass(frozen=True)
@@ -207,6 +231,26 @@ class AuditRecord:
             data_age=self.data_age if cache_age is None else {"cache_age_seconds": cache_age},
         )
 
+    @property
+    def name(self) -> str:
+        """Which record this is, for a log: never its query text, which is kept encrypted."""
+        return (
+            f"org {self.tenant_id}, user {self.user_id}, role {self.role_id}, "
+            f"source {self.source}, status {self.status_code}, at {self.logged_at.isoformat()}"
+        )
+
+    def _resolved(self) -> "tuple[dict[str, Any] | None, list[int | str], list[str]]":
+        """What the statement enforced, its tables' ids and their names. Each is worked out from
+        what the record itself holds, so one that cannot be is refused for good."""
+        from provisa.audit.query_log import qualified_table_names
+
+        try:
+            enforced = self.enforced() if callable(self.enforced) else self.enforced
+            table_ids = list(self.table_ids() if callable(self.table_ids) else self.table_ids)
+            return enforced, table_ids, qualified_table_names(table_ids, self.tables)
+        except Exception as exc:
+            raise RecordRefused(f"{type(exc).__name__}: {exc}") from exc
+
     def row(self, model_commit: str | None, stage: str | None) -> dict[str, Any]:
         """The ``query_audit_log`` row: query text encrypted (REQ-689), its plaintext hash kept.
 
@@ -216,10 +260,7 @@ class AuditRecord:
 
         ``stage``: the stage ``model_env`` declares as the row is written (REQ-2261); None only
         for a deployment without a control plane, which has no environment registry."""
-        from provisa.audit.query_log import qualified_table_names
-
-        enforced = self.enforced() if callable(self.enforced) else self.enforced
-        table_ids = list(self.table_ids() if callable(self.table_ids) else self.table_ids)
+        enforced, table_ids, table_names = self._resolved()
         if model_commit is not None and enforced is not None:
             enforced = {k: v for k, v in enforced.items() if k != "visible_columns"}
         # REQ-2087: redacted by the deployment's and the org's rules before it is hashed or
@@ -234,7 +275,7 @@ class AuditRecord:
             "query_hash": hashlib.sha256(text.encode()).hexdigest(),
             "query_text_enc": self.encryption.encrypt(text.encode("utf-8")),
             "table_ids": table_ids,
-            "table_names": qualified_table_names(table_ids, self.tables),
+            "table_names": table_names,
             "source": self.source,
             "status_code": self.status_code,
             "duration_ms": self.duration_ms,
@@ -390,9 +431,13 @@ class AuditWriter:
         # work nothing in the request reads back, so it is handed here to the writer's own thread
         # (maintainer decision 2026-10-01). The request thread does the queue put and nothing
         # else — it never starts the writer (see ``start``).
-        if not self._queue.try_enqueue(record, event):
+        # REQ-596: the writer's thread is not woken for a record that appends no row. What else
+        # comes of it (a meter, a grant marked used, a Hot count) is the same a poll later.
+        wake = record.appends_row
+        if not self._queue.try_enqueue(record, event, wake=wake):
             budget = request_deadline.remaining()
-            self._queue.enqueue(record, event, None if budget is None else max(budget, 0.0))
+            wait_s = None if budget is None else max(budget, 0.0)
+            self._queue.enqueue(record, event, wait_s, wake=wake)
         enqueued = request_records.get()
         if enqueued is not None:
             enqueued.append(record)
@@ -467,31 +512,15 @@ class AuditWriter:
         for rec in self._held_rows:
             by_db.setdefault(id(rec.record_db), []).append(rec)
         for group in by_db.values():
-            # REQ-596: a record that appends no row (the query audit log is off) lands at once;
-            # it is still counted, marks its grants used and is metered below.
-            logged = [rec for rec in group if rec.appends_row]
             try:
-                if logged:
-                    stages = await self._stages(logged)
-                    commits = await self._commits(logged)
-                    rows = [
-                        rec.row(
-                            commits.get(self._commit_key(rec)), stages.get(self._stage_key(rec))
-                        )
-                        for rec in logged
-                    ]
-                    await self._insert(logged[0].record_db, rows)
+                await self._append(group)
             except Exception as exc:
+                held = {id(rec) for rec in self._held_rows}
                 self.last_error = f"insert failed: {type(exc).__name__}: {exc}"
                 log.exception(
-                    "audit batch insert failed: %d record(s) held and retried", len(group)
+                    "audit batch insert failed: %d record(s) held and retried",
+                    sum(id(rec) in held for rec in group),
                 )
-                continue
-            landed = {id(rec) for rec in group}
-            self._held_rows = [rec for rec in self._held_rows if id(rec) not in landed]
-            self._count_landed(group)
-            self._hold_usage(group)
-            self._held_meters.extend((rec.meter_pool, rec.meter_org) for rec in group)
         # Before the batch settles, so a flush covers it.
         await self._record_usage()
         todo, self._held_meters = self._held_meters, []
@@ -501,6 +530,14 @@ class AuditWriter:
                 try:
                     await self._meter(pool, org_id)
                 except Exception as exc:
+                    if _store_refuses(exc):
+                        log.error(
+                            "audit metering refused for org %s, not tried again: %s",
+                            org_id,
+                            _refusal(exc),
+                        )
+                        settled += 1
+                        continue
                     self.last_error = f"metering failed: {type(exc).__name__}: {exc}"
                     log.exception("audit metering failed for org %s: held and retried", org_id)
                     self._held_meters.append((pool, org_id))
@@ -513,13 +550,67 @@ class AuditWriter:
         self._queue.settle(settled)
         return not self._held_rows and not self._held_meters and not self._held_usage
 
+    async def _append(self, records: list[AuditRecord]) -> None:
+        """Insert ``records`` in one statement, and take each off the held rows as it is dealt
+        with. When the store refuses the statement, it is halved until the record at fault stands
+        alone: that one is reported by name and let go, the others land. Any other failure is
+        raised with whatever has not landed still held."""
+        # REQ-596: a record that appends no row (the query audit log is off) lands with the batch;
+        # it is still counted, marks its grants used and is metered.
+        logged = [rec for rec in records if rec.appends_row]
+        try:
+            if logged:
+                stages = await self._stages(logged)
+                commits = await self._commits(logged)
+                rows = [
+                    rec.row(commits.get(self._commit_key(rec)), stages.get(self._stage_key(rec)))
+                    for rec in logged
+                ]
+                await self._insert(logged[0].record_db, rows)
+        except Exception as exc:
+            if not _store_refuses(exc):
+                raise
+            if len(records) > 1:
+                half = len(records) // 2
+                await self._append(records[:half])
+                await self._append(records[half:])
+                return
+            log.error(
+                "audit record refused, not tried again (%s): %s", records[0].name, _refusal(exc)
+            )
+            # The statement ran, so it is metered; it marks and counts nothing.
+            self._release(records)
+            return
+        self._release(records)
+        self._count_landed(records)
+        self._hold_usage(records)
+
+    def _release(self, records: list[AuditRecord]) -> None:
+        """Take ``records`` off the held rows, to be metered."""
+        done = Counter(id(rec) for rec in records)
+        held: list[AuditRecord] = []
+        for rec in self._held_rows:
+            if done[id(rec)]:
+                done[id(rec)] -= 1
+            else:
+                held.append(rec)
+        self._held_rows = held
+        self._held_meters.extend((rec.meter_pool, rec.meter_org) for rec in records)
+
     def _hold_usage(self, group: list[AuditRecord]) -> None:
         """The grants each served statement of a landed batch used, not yet recorded today."""
         today = datetime.now(timezone.utc).date()
         for rec in group:
             if rec.used_roles is None or rec.usage_db is None or rec.status_code >= 400:
                 continue
-            for role_id in rec.used_roles():
+            try:
+                used = rec.used_roles()
+            except Exception:
+                # The row has landed; which grants it used is the record's own to say, and asking
+                # again answers the same.
+                log.exception("role grants used not known for an audit record (%s)", rec.name)
+                continue
+            for role_id in used:
                 key = (id(rec.usage_db), rec.user_id, role_id)
                 if self._used_on.get(key) != today:
                     self._held_usage[key] = (rec.usage_db, rec.user_id, role_id)
@@ -567,7 +658,7 @@ class AuditWriter:
         """The stage ``env`` declares as the batch is written (REQ-2261)."""
         row = await self._env_row(pool, org_id, env)
         if row is None:
-            raise RuntimeError(
+            raise RecordRefused(
                 f"audit row names environment {env!r}, which org {org_id!r} does not hold"
             )
         return row["stage"]
