@@ -397,6 +397,72 @@ def test_a_json_form_change_renews_the_surfaces_of_every_model_held(monkeypatch)
     assert runtime.every_model() == [runtime.served_model]
 
 
+def _exact_surface() -> Any:
+    """A role's surface, not built yet, whose context is of the decimal form in force as it is."""
+    from types import SimpleNamespace
+
+    from provisa.api.role_surface import LazySurface, RoleSurface
+    from provisa.core.settings_catalog_responses import exact_decimals
+
+    return LazySurface(
+        "r",
+        lambda: RoleSurface(context=SimpleNamespace(exact_decimals=exact_decimals())),
+        renew=_exact_surface,
+    )
+
+
+def _build_an_org(registry: Any, before_it_ends: Callable[[], None]) -> tuple[Any, Any]:
+    """An org's first runtime, a role of it built before it is registered; and that surface."""
+    from provisa.api.org_runtime import OrgRuntime
+    from provisa.api.role_surface import built_surface
+
+    runtime = OrgRuntime(org_id="new")
+    build = registry.begin_build("new", runtime)
+    held = _exact_surface()
+    runtime.surfaces = {"r": held}
+    assert not built_surface(held).context.exact_decimals
+    before_it_ends()
+    registry.end_build(build, built=True)
+    return runtime, held
+
+
+def test_a_json_form_changed_before_an_orgs_first_runtime_is_registered_is_the_one_it_serves(
+    state, monkeypatch
+) -> None:
+    from provisa.api.role_surface import built_surface
+
+    runtime, _held = _build_an_org(state.org_registry, lambda: _turn_exact_decimals_on(monkeypatch))
+    assert state.org_registry.get("new") is runtime
+    assert built_surface(runtime.surfaces["r"]).context.exact_decimals
+
+
+def test_a_json_form_changed_as_an_orgs_first_runtime_is_registered_is_the_one_it_serves(
+    state, monkeypatch
+) -> None:
+    """The change finds the runtimes held a moment before the new one is among them."""
+    from provisa.api.role_surface import built_surface
+
+    class _ChangedAsOneIsAdded(dict):
+        def __setitem__(self, key: str, runtime: Any) -> None:
+            if key not in self:
+                _turn_exact_decimals_on(monkeypatch)
+            super().__setitem__(key, runtime)
+
+    registry = state.org_registry
+    monkeypatch.setattr(registry, "_runtimes", _ChangedAsOneIsAdded(registry._runtimes))
+    runtime, _held = _build_an_org(registry, lambda: None)
+    assert built_surface(runtime.surfaces["r"]).context.exact_decimals
+
+
+def test_registering_an_org_whose_json_form_did_not_change_keeps_its_built_surfaces(state) -> None:
+    """Nor does an earlier change, made before its build began, renew them."""
+    from provisa.api import json_forms
+
+    json_forms._put_in_force(False)
+    runtime, held = _build_an_org(state.org_registry, lambda: None)
+    assert runtime.surfaces["r"] is held
+
+
 def test_an_environments_surfaces_are_renewed_and_stay_governed_by_its_own_model() -> None:
     from provisa.api.app_loaders import _install_cloned_surfaces
     from provisa.api.org_runtime import OrgRuntime

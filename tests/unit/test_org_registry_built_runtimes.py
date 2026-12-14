@@ -26,6 +26,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from provisa.api.json_forms import change_in_force
 from provisa.api.org_runtime import OrgRegistry
 
 pytestmark = pytest.mark.unit
@@ -40,6 +41,7 @@ def _runtime(org_id: str, tenant_db) -> SimpleNamespace:
         live_engine=None,
         federation_engine=None,
         isolated_engine=False,
+        json_form_change=change_in_force(),
     )
 
 
