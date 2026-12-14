@@ -1164,10 +1164,7 @@ class TranslatorExprContext:
             rel_type = t._rel_var_types.get(var)
             if rel_type is None:
                 return None
-            from provisa.gql.translator import _type_literal
-
-            # Marked with its variable: an extra UNION branch names its own type (_of_branch).
-            return _type_literal(var, rel_type)
+            return exp.Literal.string(rel_type)
         return None
 
     @staticmethod
