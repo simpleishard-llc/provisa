@@ -166,26 +166,38 @@ def test_a_rule_still_there_after_its_removal_fails_by_name(clock):
 class _Serverless:
     """A Redshift Serverless API whose namespace outlives its delete by ``reads`` reads."""
 
-    def __init__(self, reads: int) -> None:
+    def __init__(self, reads: int, refusals: dict[str, int] | None = None) -> None:
         self.reads = reads
+        self.refusals = dict(refusals or {})  # how many deletes of a name AWS refuses first
         self.deleted: list[str] = []
 
+    def _delete(self, name: str, operation: str) -> None:
+        if self.refusals.get(name):
+            self.refusals[name] -= 1
+            message = "There is an operation running on it. Try again later."
+            raise ClientError(
+                {"Error": {"Code": "ConflictException", "Message": message}}, operation
+            )
+        self.deleted.append(name)
+
     def delete_workgroup(self, workgroupName):  # noqa: N803 - boto3's parameter name
-        self.deleted.append(workgroupName)
+        self._delete(workgroupName, "DeleteWorkgroup")
 
     def delete_namespace(self, namespaceName):  # noqa: N803
-        self.deleted.append(namespaceName)
+        self._delete(namespaceName, "DeleteNamespace")
 
     def _gone(self, operation: str) -> ClientError:
         return ClientError({"Error": {"Code": "ResourceNotFoundException"}}, operation)
 
     def get_workgroup(self, workgroupName):  # noqa: N803
-        raise self._gone("GetWorkgroup")
+        if not self.refusals.get(workgroupName):
+            raise self._gone("GetWorkgroup")
 
     def get_namespace(self, namespaceName):  # noqa: N803
-        if self.reads == 0:
-            raise self._gone("GetNamespace")
-        self.reads -= 1
+        if namespaceName in self.deleted:
+            if self.reads == 0:
+                raise self._gone("GetNamespace")
+            self.reads -= 1
 
 
 def test_a_deleted_namespace_is_read_back_until_it_is_gone(clock):
@@ -193,6 +205,33 @@ def test_a_deleted_namespace_is_read_back_until_it_is_gone(clock):
     rc._finish_delete(rss, "wg", "ns")
     assert rss.deleted == ["wg", "ns"]
     assert rss.reads == 0
+
+
+@pytest.mark.parametrize("name", ["wg", "ns"])
+def test_a_delete_aws_refuses_while_an_operation_runs_is_asked_for_again(
+    clock, monkeypatch, capsys, name
+):
+    """A refused delete deletes nothing: waiting for it to take effect waits for ever."""
+    codes: list[int] = []
+    monkeypatch.setattr(rc.os, "_exit", codes.append)
+    rss = _Serverless(reads=3, refusals={name: 4})
+    rc._finish_delete(rss, "wg", "ns")
+    assert codes == []
+    assert rss.deleted == ["wg", "ns"]
+    assert capsys.readouterr().out.count("ConflictException") == 1
+
+
+def test_a_delete_aws_never_stops_refusing_fails_the_process_with_its_answer(
+    clock, monkeypatch, capsys
+):
+    codes: list[int] = []
+    monkeypatch.setattr(rc.os, "_exit", codes.append)
+    rc._finish_delete(_Serverless(reads=0, refusals={"ns": 10_000}), "wg", "ns")
+    assert codes == [1]
+    said = capsys.readouterr().out.splitlines()
+    (failure,) = [line for line in said if line.startswith("redshift teardown failed")]
+    assert "namespace ns still present" in failure
+    assert "ConflictException" in failure
 
 
 def test_a_namespace_still_there_fails_the_process_by_name(clock, monkeypatch, capsys):
