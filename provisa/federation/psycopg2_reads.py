@@ -113,8 +113,14 @@ def _money(text: str | bytes | None, _cur: Any) -> Decimal | None:
 
 _MONEY = psycopg2.extensions.new_type((790,), "PG_MONEY", _money)
 
-#: The zeros that end a clock's fraction, which PostgreSQL writes none of; Redshift writes 03.50.
 _FRACTION_ZEROS = re.compile(r"(?:(\.\d*?[1-9])|\.)0+(?!\d)")
+
+
+def _without_fraction_zeros(stamp: str) -> str:
+    """``stamp``, a timestamp's text, with no zero at the end of its fraction, as PostgreSQL writes
+    it; Redshift writes 03.50."""
+    return _FRACTION_ZEROS.sub(r"\1", stamp)
+
 
 #: The last year PostgreSQL's dates reach (5874897-12-31).
 _LAST_YEAR = 5874897
@@ -138,7 +144,7 @@ def _calendar(oid: int, name: str, plain: Any, infinite: Any) -> Any:
         if written.endswith(" BC") or len(written.split(" ", 1)[0]) > 10:
             if int(written.split("-", 1)[0]) > _LAST_YEAR:
                 raise psycopg2.DataError("date out of range")
-            return calendar_text(_FRACTION_ZEROS.sub(r"\1", written))
+            return calendar_text(_without_fraction_zeros(written))
         return plain(text, cur)
 
     return psycopg2.extensions.new_type((oid,), name, read)
