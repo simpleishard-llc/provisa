@@ -158,19 +158,22 @@ def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
     """Return (decision, engine_sql, direct_sql, route_str)."""
     from provisa.fakes.read_sql import reads_fakes
     from provisa.transpiler.router import Route, decide_route
+    from provisa.core import source_indexes
+    from provisa.transpiler.nested_reads import mark_indexes
     from provisa.transpiler.transpile import transpile
     from provisa.federation.typed_transpile import direct_engine_kind
 
     has_json_extract = "->>" in compiled.sql
+    # REQ-913: client-statement -- the GraphQL compiler hands its statement as text
+    # (CompiledQuery.sql), read once here for the route's gates and the source's form.
+    tree = sqlglot.parse_one(compiled.sql, read="postgres")
     decision = decide_route(
         sources=compiled.sources,
         source_types=state.source_types,
         source_dialects=state.source_dialects,
         steward_hint=steward_hint,
         statement=compiled.sql,
-        # REQ-913: client-statement -- the GraphQL compiler hands its statement as text
-        # (CompiledQuery.sql), read once here for the route's gates.
-        tree=sqlglot.parse_one(compiled.sql, read="postgres"),
+        tree=tree,
         has_json_extract=has_json_extract,
         source_dsns=getattr(state, "source_dsns", None),
         operator_floor=operator_floor,
@@ -184,7 +187,8 @@ def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
     )
     direct_sql = (
         transpile(
-            compiled.sql,
+            # REQ-2404: each nested read is stated by the indexes its table has at the source.
+            mark_indexes(tree, source_indexes.of_source(state, decision.source_id)),
             decision.dialect,
             generated=True,
             engine_kind=direct_engine_kind(  # REQ-2236

@@ -358,6 +358,104 @@ def test_order_by_an_aggregate_of_the_parts():
     assert [_value(r["s"]) for r in _model().answer(query)] == [(7002,), (7001,)]
 
 
+def _keys_in_order() -> list:
+    """The distinct ?o of the orders (with one whose total is 3), as SPARQL 1.1 15.1 has them."""
+    return [(7001,), (7002,), ORDERS, 3, 50, 7001, 7002, 8001, 8002, 8003, 9001]
+
+
+@pytest.mark.parametrize(
+    ("modifiers", "expected"),
+    [
+        ("ORDER BY ?o", _keys_in_order()),
+        ("ORDER BY DESC(?o)", _keys_in_order()[::-1]),
+        ("ORDER BY ?o LIMIT 5", _keys_in_order()[:5]),
+        ("ORDER BY DESC(?o) LIMIT 7", _keys_in_order()[::-1][:7]),
+        ("ORDER BY ?o LIMIT 2 OFFSET 3", _keys_in_order()[3:5]),
+    ],
+)
+def test_a_grouped_object_sorts_by_kind_then_value(modifiers, expected):
+    model = _model()
+    model.con.execute("INSERT INTO pg.public.orders VALUES (8003, 7002, 3)")
+    query = (
+        f"SELECT ?o (COUNT(*) AS ?n) WHERE {{ ?s a <{ORDERS}> ; ?p ?o }} GROUP BY ?o {modifiers}"
+    )
+    assert [_value(r["o"]) for r in model.answer(query)] == expected
+
+
+def test_a_grouped_unbound_object_sorts_first_and_last_descending():
+    query = (
+        f"SELECT ?o (COUNT(*) AS ?n) WHERE {{ ?s a <{CUSTOMERS}> "
+        "OPTIONAL { ?s ?p ?o FILTER(?o = 'gold') } } GROUP BY ?o ORDER BY "
+    )
+    assert [_value(r["o"]) for r in _model().answer(query + "?o")] == [None, "gold"]
+    assert [_value(r["o"]) for r in _model().answer(query + "DESC(?o)")] == ["gold", None]
+
+
+def test_a_grouped_predicate_and_a_grouped_subject_sort_as_ungrouped_ones():
+    predicates = (
+        f"SELECT ?p (COUNT(*) AS ?n) WHERE {{ ?s a <{ORDERS}> ; ?p ?o }} GROUP BY ?p ORDER BY "
+    )
+    ordered = sorted([CUSTOMER, ORDER_CUSTOMER, ORDER_ID, TOTAL, RDF_TYPE])
+    assert [_value(r["p"]) for r in _model().answer(predicates + "?p")] == ordered
+    assert [_value(r["p"]) for r in _model().answer(predicates + "DESC(?p)")] == ordered[::-1]
+    subjects = f"SELECT ?s WHERE {{ ?s a <{ORDERS}> ; ?p ?o }} GROUP BY ?s ORDER BY DESC(?s)"
+    assert [_value(r["s"]) for r in _model().answer(subjects)] == [(8002,), (8001,)]
+
+
+def test_an_aggregate_then_a_grouped_object_order_the_groups():
+    query = (
+        f"SELECT ?o (COUNT(*) AS ?n) WHERE {{ ?s a <{ORDERS}> ; ?p ?o }} GROUP BY ?o "
+        "ORDER BY DESC(?n) DESC(?o) LIMIT 3"
+    )
+    assert [_value(r["o"]) for r in _model().answer(query)] == [ORDERS, 9001, 8002]
+
+
+@pytest.mark.parametrize("predicate", ["?p", f"<{TOTAL}>"])
+def test_a_group_key_answers_and_sorts_by_every_name_it_has(predicate):
+    """A key renamed by the projection, or ordered beside an aggregate, is the key."""
+    where = f"WHERE {{ ?s a <{ORDERS}> ; {predicate} ?o }} GROUP BY ?o"
+    model = _model()
+    expected = [_value(r["o"]) for r in model.answer(f"SELECT ?o {where} ORDER BY ?o")]
+    assert len(expected) == (9 if predicate == "?p" else 2) and None not in expected
+    renamed = model.answer(f"SELECT (?o AS ?x) (COUNT(*) AS ?n) {where} ORDER BY DESC(?x)")
+    assert [_value(r["x"]) for r in renamed] == expected[::-1]
+    beside = model.answer(f"SELECT ?o {where} ORDER BY (COUNT(?s) > 5) ?o")
+    assert [_value(r["o"]) for r in beside] == expected
+
+
+def test_an_ask_is_answered_whatever_its_order():
+    model = _model()
+    for predicate in ("?p", f"<{TOTAL}>"):
+        assert len(model.answer(f"ASK {{ ?s {predicate} ?o }} ORDER BY DESC(?o)")) == 1
+
+
+def test_order_by_an_expression_over_a_grouped_object_reads_its_value():
+    query = (
+        f"SELECT ?o (COUNT(*) AS ?n) WHERE {{ ?s a <{ORDERS}> ; ?p ?o }} GROUP BY ?o "
+        "ORDER BY DESC(-?o) LIMIT 2"
+    )
+    assert [_value(r["o"]) for r in _model().answer(query)] == [50, 7001]
+
+
+def test_order_by_an_expression_over_a_grouped_object_and_an_aggregate_is_refused_by_name():
+    query = (
+        f"SELECT ?o (COUNT(*) AS ?n) WHERE {{ ?s a <{ORDERS}> ; ?p ?o }} GROUP BY ?o "
+        "ORDER BY (?o + ?n)"
+    )
+    with pytest.raises(CypherTranslateError, match="an expression can't read it"):
+        _model().semantic_sql(query)
+
+
+@pytest.mark.parametrize("descending", [False, True])
+def test_order_by_a_bind_of_the_object_sorts_as_the_object(descending):
+    order = "DESC({})" if descending else "{}"
+    query = f"SELECT ?o WHERE {{ ?s a <{ORDERS}> ; ?p ?o BIND(?o AS ?x) }} ORDER BY "
+    bound, read = (
+        [_value(r["o"]) for r in _model().answer(query + order.format(v))] for v in ("?x", "?o")
+    )
+    assert bound == read
+
+
 # --- no registered key, by position ------------------------------------------------------------
 
 

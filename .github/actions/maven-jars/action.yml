@@ -1,13 +1,12 @@
 name: pinned Maven jars
 description: >-
-  Maven Central jars pinned by SHA-256 that a lane or its tests load, kept in the Actions cache under
+  Maven Central jars pinned by SHA-256 that a lane's tests load, kept in the Actions cache under
   their sums. `script` holds the pins: `<script> --key` prints the cache key, and `<script> <path>`
-  fetches what <path> lacks and checks every jar there (scripts/ci/fetch_govdata_jar.py,
-  tests/maven_jars.py). It needs the project's Python environment (setup-python) first.
+  fetches what <path> lacks and checks every jar there (tests/maven_jars.py).
+  It needs the project's Python environment (setup-python) first.
 
-  The warehouse lane fetched the 480 MB GovData jar from Maven Central in every run, and Central
-  answered one of them 404 for a jar published weeks before: the lane was lost before any test (run
-  49200873062).
+  A lane that fetched a jar from Maven Central in every run was answered 404 once for a jar
+  published weeks before, and was lost before any test (run 49200873062).
 
   `phase: keep` restores the jars, fetches them on a miss, and checks them whichever it was. A fetch
   waits out a 429, a 503 or a 404 a bounded number of times, then fails naming the address. main
@@ -63,17 +62,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
         SCRIPT: ${{ inputs.script }}
       run: |
-        set -euo pipefail
-        save=true
-        if [ "$GITHUB_REF" != refs/heads/main ]; then
-          ours="$(git rev-parse "HEAD:$SCRIPT")"
-          # The directory's listing: empty for a script main does not have, whose jars main does
-          # not keep.
-          mains="$(gh api "repos/$GITHUB_REPOSITORY/contents/${SCRIPT%/*}?ref=main" \
-            --jq ".[] | select(.path == \"$SCRIPT\") | .sha")"
-          if [ "$ours" = "$mains" ]; then save=false; fi
-        fi
-        echo "save=$save" | tee -a "$GITHUB_OUTPUT"
+        "$GITHUB_ACTION_PATH/own.sh" "$SCRIPT"
 
     # On a hit too: the sums are checked on every use.
     - name: Fetch what is missing and check every jar

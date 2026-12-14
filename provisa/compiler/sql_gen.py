@@ -24,8 +24,7 @@ pipeline as that tree (``CompiledQuery.statement_tree``); ``CompiledQuery.sql`` 
 from __future__ import annotations
 
 import dataclasses
-
-
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Protocol
 
@@ -35,7 +34,7 @@ from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import stage as _stage
 
 if TYPE_CHECKING:
-    from provisa.cache.values_cte import HotRows
+    from provisa.cache.values_cte import HotEntry
 
     pass
 
@@ -633,7 +632,7 @@ class HotTableSource(Protocol):  # REQ-1678
     """What the hot-join rewrite needs from the cache: the manager satisfies it structurally, so
     the compiler never imports the cache manager (which pulls the file-source and DuckDB stack)."""
 
-    def entries_for(self, table_ids: Iterable[int]) -> "Mapping[str, HotRows]": ...
+    def entries_for(self, table_ids: Iterable[int]) -> "Mapping[int, HotEntry]": ...
 
 
 def rewrite_hot_joins(  # REQ-230, REQ-232
@@ -644,23 +643,25 @@ def rewrite_hot_joins(  # REQ-230, REQ-232
     When the query reads a hot-cached table, replace the table reference with a CTE containing
     the cached rows as VALUES. This works cross-source since the data travels as constants in the
     query. The hot tables are those among the tables the query reads (``compiled.table_ids``),
-    each under the name the SQL carries for it.
+    each under the name the SQL carries for it. A name the query reads two tables by is left as
+    it is: an entry does not say which of the two its rows are.
 
     REQ-913: structural, AST-only, on the compiler's statement tree: the set of hot tables is
     read from it and the rewrite (``with_values_ctes``) renames each table node and attaches its
     CTE on a copy of it.
     """
     from provisa.cache.values_cte import with_values_ctes
+    from provisa.compiler.cte_utils import read_tables
 
     tree = compiled.statement_tree
     if tree is None:
         raise ValueError("rewrite_hot_joins rewrites a statement as the compiler built it")
-    hot = hot_manager.entries_for(compiled.table_ids)
-    hot_names: list[str] = []
-    for tbl in tree.find_all(exp.Table):
-        if tbl.name in hot and tbl.name not in hot_names:
-            hot_names.append(tbl.name)
-    entries = {name: hot[name] for name in hot_names if hot[name].column_names}
+    held = list(hot_manager.entries_for(compiled.table_ids).values())
+    named = Counter(entry.table_name for entry in held)
+    # read_tables keys a table by its name only when the query reads no other of that name.
+    read = read_tables(tree)
+    hot = {e.table_name: e for e in held if named[e.table_name] == 1 and e.column_names}
+    entries = {key: hot[key] for key in read if key in hot}
     if not entries:
         return compiled
     rewritten = with_values_ctes(tree.copy(), entries)

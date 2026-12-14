@@ -27,7 +27,7 @@ from sqlglot import exp
 from provisa.federation.execution_auth import run_as_system
 
 from provisa.cache import room
-from provisa.compiler.naming import source_to_catalog
+from provisa.compiler.naming import lowered_catalog
 from provisa.core import model_epochs
 
 if TYPE_CHECKING:
@@ -62,7 +62,7 @@ _HTTP_NOT_FOUND = 404
 @dataclass
 class HotTableEntry:  # REQ-230, REQ-232
     """One hot table's rows, under its registered table's id. ``table_name`` is the name the
-    table's references in a statement's SQL carry — what substitution replaces."""
+    table's references in a statement's SQL carry; another table may carry it too."""
 
     table_id: int
     table_name: str
@@ -147,8 +147,8 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
     the org, the environment, the model stamp and the table id.
 
     A statement is given the hot rows of the tables it reads (:meth:`entries_for`, over the ids
-    the pipeline resolved for it), keyed by the name its SQL carries for each; two sources'
-    same-named tables are each hot, and each is served to the statements that read it.
+    the pipeline resolved for it), each under its table's id; two same-named tables are each hot,
+    and each is served to the references of it alone.
     """
 
     def __init__(
@@ -437,18 +437,13 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         """Get the hot table entry with metadata."""
         return self._hot_tables.get(table_id)
 
-    def entries_for(self, table_ids: Iterable[int]) -> dict[str, HotTableEntry]:
-        """The hot rows a statement that reads ``table_ids`` (the ids the pipeline resolved for
-        it) substitutes, keyed by the name its SQL carries for each table. A name two of those
-        tables carry is left out: substitution goes by name in the statement, which cannot say
-        which reference is which."""
-        by_name: dict[str, list[HotTableEntry]] = {}
+    def entries_for(self, table_ids: Iterable[int]) -> dict[int, HotTableEntry]:
+        """The hot rows of each of ``table_ids`` (the ids the pipeline resolved for a statement)
+        that is hot, by its id: never by its name, which another table the statement reads may
+        carry too."""
         hot = self._hot_tables
-        for table_id in set(table_ids):
-            entry = hot.get(table_id)
-            if entry is not None and entry.rows:
-                by_name.setdefault(entry.table_name, []).append(entry)
-        return {name: found[0] for name, found in by_name.items() if len(found) == 1}
+        found = {table_id: hot.get(table_id) for table_id in set(table_ids)}
+        return {i: entry for i, entry in found.items() if entry is not None and entry.rows}
 
     def managed_tables(self) -> set[int]:
         """REQ-241: ids of tables owned by the hot tier (loaded or candidate)."""
@@ -661,11 +656,13 @@ async def init_hot_tables(  # REQ-230, REQ-231, REQ-236, REQ-237
     registered: list[dict],
     api_endpoints: dict,
     api_sources: dict,
+    source_catalogs: dict[str, str],
 ) -> HotTableManager | None:
     """Initialize hot table manager from raw config. Returns manager or None. ``registered`` are
     the registered tables (``state.tables``); each config table is found among them by its
     identity (source, schema, table) and kept under its id. ``api_endpoints`` and
-    ``api_sources`` are the loaded ones (``state``'s), which an OpenAPI table is read through."""
+    ``api_sources`` are the loaded ones (``state``'s), which an OpenAPI table is read through;
+    ``source_catalogs`` the catalog the engine reads each source under (``state``'s)."""
 
     # REQ-1913: the tier's settings are operator settings, resolved by the settings registry.
     from provisa.core import settings_registry
@@ -744,7 +741,7 @@ async def init_hot_tables(  # REQ-230, REQ-231, REQ-236, REQ-237
         pk_col = (
             tbl_cfg.get("columns", [{}])[0].get("name", "id") if tbl_cfg.get("columns") else "id"
         )
-        catalog = source_to_catalog(source_id)
+        catalog = lowered_catalog(source_catalogs, source_id)
         column_types = _registered_types(registered_by_id[table_id])
         override = tbl_cfg.get("hot")
         candidate = HotTableCandidate(

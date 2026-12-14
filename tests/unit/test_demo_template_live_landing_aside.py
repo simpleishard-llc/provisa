@@ -100,6 +100,7 @@ async def test_a_slow_live_landing_does_not_delay_another_templates_readiness(mo
     monkeypatch.setattr("provisa.api.app.ensure_org_runtime", _runtime)
     monkeypatch.setattr("provisa.api.demo_replicas.live_topic_ends", _topic_ends)
     monkeypatch.setattr("provisa.api.demo_replicas.live_landing_waits", _live_waits)
+    monkeypatch.setattr("provisa.api.demo_template_views.build_views", _none_failed)
     monkeypatch.setattr("provisa.api.demo_synthetic.prepare", _nothing)
     monkeypatch.setattr("provisa.api.demo_synthetic.synthetic_envs", lambda _envs: [])
     monkeypatch.setattr(demo_templates, "_LANDED_POLL_S", 0.01)
