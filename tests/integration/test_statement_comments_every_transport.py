@@ -13,7 +13,7 @@
 One real server and one table of four orders. ``clerk`` reads the east orders, the email masked,
 and never the note; ``outsider`` has no access to the domain. Each reads the same rows, or is
 refused the same, with a comment in each place of the statement as with none: on HTTP, pgwire,
-Flight and MCP, read from the source directly and through the DuckDB engine, and through a view
+Flight, Flight SQL and MCP, read from the source directly and through the DuckDB engine, and through a view
 whose SQL carries the comment."""
 
 # Requirements: REQ-039, REQ-203, REQ-041
@@ -103,6 +103,25 @@ def _flight(boot, role: str, sql: str) -> list[dict]:
         client.close()
 
 
+def _flight_sql(boot, role: str, sql: str) -> list[dict]:
+    import adbc_driver_flightsql.dbapi as flight_sql
+    import adbc_driver_manager
+
+    with (
+        flight_sql.connect(
+            f"grpc://127.0.0.1:{boot.ports['flight']}",
+            db_kwargs={"adbc.flight.sql.rpc.call_header.x-provisa-role": role},
+            autocommit=True,
+        ) as conn,
+        conn.cursor() as cursor,
+    ):
+        try:
+            cursor.execute(sql)
+            return cursor.fetch_arrow_table().to_pylist()
+        except adbc_driver_manager.Error as exc:
+            raise _Refused(str(exc)) from exc
+
+
 def _mcp(boot, role: str, sql: str) -> list[dict]:
     from mcp import ClientSession
     from mcp.client.streamable_http import streamablehttp_client
@@ -121,7 +140,13 @@ def _mcp(boot, role: str, sql: str) -> list[dict]:
     return json.loads(text)["rows"]
 
 
-_TRANSPORTS = {"http": _http, "pgwire": _pgwire, "flight": _flight, "mcp": _mcp}
+_TRANSPORTS = {
+    "http": _http,
+    "pgwire": _pgwire,
+    "flight": _flight,
+    "flight_sql": _flight_sql,
+    "mcp": _mcp,
+}
 _ROUTES = {"direct": "", "engine": "-- @provisa route=federated\n"}
 
 
@@ -224,10 +249,13 @@ _READS = {
     "cte": "WITH w AS (SELECT * FROM sales.orders AS t) SELECT id, email FROM w",
 }
 
+# A Flight ticket names no language: one whose text opens with WITH is read as Cypher, with a
+# comment or without. Flight SQL reads the same statement as SQL.
+_READ_OVER = [(t, r) for t in _TRANSPORTS for r in _READS if (t, r) != ("flight", "cte")]
+
 
 @pytest.mark.parametrize("route", list(_ROUTES))
-@pytest.mark.parametrize("read", list(_READS))
-@pytest.mark.parametrize("transport", list(_TRANSPORTS))
+@pytest.mark.parametrize(("transport", "read"), _READ_OVER)
 def test_the_row_rule_and_the_mask_hold_with_comments(server, transport, read, route):
     said = _ROUTES[route] + _commented(_READS[read])
     assert _read(server, transport, "clerk", said) == _EAST
@@ -260,4 +288,4 @@ def test_a_domain_the_role_has_no_access_to_is_refused_with_comments(server, tra
     for said in (sql, _commented(sql)):
         with pytest.raises(_Refused) as refused:
             _TRANSPORTS[transport](server, "outsider", said)
-        assert "orders" in str(refused.value)
+        assert "t.id is not visible to this role" in str(refused.value)
