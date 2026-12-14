@@ -207,12 +207,21 @@ impl Zone {
     }
 }
 
+/// A timestamp in its column's zone. One whose wall clock is past Python's calendar (before year 1,
+/// after 9999) is at its offset, as a row holds it (ir_types.CalendarText, PostgreSQL's text, which
+/// names no zone).
 fn dt_of(utc_us: i128, zone: Option<&Zone>) -> Dt {
     let (offset, tz) = match zone.map(|z| z.offset_at(utc_us)) {
         Some((o, tz)) => (Some(o), tz),
         None => (None, Tz::Naive),
     };
-    Dt { local_us: utc_us + offset.unwrap_or(0) as i128 * 1_000_000, offset, tz }
+    let local_us = utc_us + offset.unwrap_or(0) as i128 * 1_000_000;
+    let held = (YEAR_1 as i128 * 1_000_000..YEAR_10000 as i128 * 1_000_000).contains(&local_us);
+    let tz = match offset {
+        Some(o) if !held => Tz::Py(o),
+        _ => tz,
+    };
+    Dt { local_us, offset, tz }
 }
 
 /// A `timedelta` of `us` microseconds, which Python holds within a billion days (floor days).

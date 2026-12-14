@@ -66,11 +66,14 @@ _CONNECTION_COLUMNS = (
     "type",
     "host",
     "port",
+    "base_url",
     "database",
     "username",
     "password_ref",
     "path",
     "federation_hints",
+    "mapping",
+    "download_from",
     "binding",
     "synthetic",
     # REQ-1919: the pool's own settings, the store's to hold.
@@ -83,6 +86,10 @@ _CONNECTION_COLUMNS = (
 # Of those, what sizes a pool and changes nothing a read of the source reaches.
 _POOL_SIZE = ("pool_min", "pool_max")
 _REACH = tuple(i for i, c in enumerate(_CONNECTION_COLUMNS) if c not in _POOL_SIZE)
+
+# And what says which database it is, whichever environment the row is of.
+_DATABASE = tuple(i for i in _REACH if _CONNECTION_COLUMNS[i] not in ("binding", "synthetic"))
+_BINDING = _CONNECTION_COLUMNS.index("binding")
 
 # How long a changed source with no pool yet waits for its next try, and how long one try takes
 # at most: it holds the runtime's rebuild lock.
@@ -185,13 +192,19 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
     # registered by another worker -- is attached by this worker's engine below, as the worker
     # that registers a source attaches it in the mutation.
     unattached = [sid for sid in added if sid not in rt.source_catalogs]
+    moved = {sid for sid in changed if any(known[sid][i] != seen[sid][i] for i in _REACH)}
     if rt.env != PROD:
         # Before its pool goes: with none a read goes to the engine's attach of the source.
         connected = {sid for sid in seen if rows[sid][BINDING_COLUMN] not in (UNBOUND, SYNTHETIC)}
-        moved = {sid for sid in changed if any(known[sid][i] != seen[sid][i] for i in _REACH)}
         _put_unreached(rt, frozenset((rt.unreached_sources | moved) & connected))
     for sid in (*changed, *removed):
         await state.source_pools.remove(sid)
+    # REQ-1914: the engine's attach is of the connection before. Its reads are refused already
+    # (take_source_rows), and the model being built comes into force with it gone.
+    for sid in sorted(moved):
+        catalog = rt.source_catalogs.get(sid)
+        if catalog is not None:  # None: withdrawn from the engine, or never attached on it
+            await _release_on_engine(state, sid, catalog)
     for sid in removed:
         # The deleting worker detached the source from ITS engine; this worker's engine (an
         # in-process attach, a pgwire replica endpoint) is its own and is detached here, by the
@@ -229,6 +242,66 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
     if removed:
         log.info("source state dropped: %s", removed)
     rt.source_rows = seen
+
+
+async def _release_on_engine(state: Any, source_id: str, catalog: str) -> None:
+    """Remove this worker's engine attach of a source whose connection changed. One that cannot be
+    removed now (a statement still reads through it) is refused by name until it is: its next read
+    removes it (``NativeEngineBackend._let_go``). Off the event loop: it waits for those reads."""
+    try:
+        await asyncio.to_thread(state.federation_engine.release_source, source_id, catalog)
+    except Exception:  # allow-ble: the engine driver's; the source stays refused, as said above
+        log.exception("the engine's attach of source %s was not removed", source_id)
+
+
+def other_databases(rt: "OrgRuntime", rows: dict[str, tuple]) -> set[str]:
+    """The sources of ``rows`` (``connections_of``) that name another database than ``rt``'s. An
+    unbound one names none (REQ-1942): no read of it reaches an engine."""
+    from provisa.core.env_classes import UNBOUND
+
+    held = rt.source_rows or {}
+    return {
+        sid
+        for sid, row in rows.items()
+        if sid in held
+        and row[_BINDING] != json.dumps(UNBOUND)
+        and any(row[i] != held[sid][i] for i in _DATABASE)
+    }
+
+
+def _apart_from_prod(rt: "OrgRuntime") -> set[str]:
+    """The sources ``rt``, a cloned environment's runtime, reads under prod's catalog name whose
+    database is no longer prod's: one of the two was moved since the environment was cloned. The
+    engine refuses them by name (``attach_connection.AttachedElsewhere``) until the environment's
+    model is built with catalog names of its own (``_install_cloned_env_schema``)."""
+    from provisa.api.app import state
+    from provisa.api.org_runtime import runtime_key
+    from provisa.compiler.naming import org_prefixed_catalog, source_to_catalog
+
+    if rt.env == PROD or rt.source_rows is None:
+        return set()
+    prod = state.org_registry.get(runtime_key(rt.org_id, PROD))
+    if prod is None:
+        return set()
+    return {
+        sid
+        for sid in other_databases(prod, rt.source_rows)
+        if rt.source_catalogs.get(sid) == prod.source_catalogs.get(sid)
+        # Not a catalog every environment reads its sources under (a warehouse engine's one
+        # database): built again, the environment would have the same name.
+        and prod.source_catalogs.get(sid)
+        == org_prefixed_catalog(rt.org_id, source_to_catalog(sid), default_org=state.org_id)
+    }
+
+
+async def _renew_clone(rt: "OrgRuntime") -> object:
+    """Drop ``rt``: its next request builds the environment's runtime anew."""
+    from provisa.api.app import state
+    from provisa.api.org_runtime import runtime_key
+
+    if _held(rt):
+        state.org_registry.invalidate(runtime_key(rt.org_id, rt.env))
+    return NOT_RELOADED
 
 
 async def _connect_sources(state: Any, models: list[Any], attach: list[Any]) -> list[str]:
@@ -656,6 +729,20 @@ def targets() -> list[Target]:
                 reload=lambda rt=rt: _bound(rt, lambda: source_indexes.read_copies(state)),
             )
         )
+        if _apart_from_prod(rt):
+            out.append(
+                Target(
+                    name=f"org {key}: sources no longer prod's",
+                    db=rt.model_db,
+                    kind=config_stamp.MODEL,
+                    loaded=lambda: -1,  # no stamp of its own plane moves when prod's source does
+                    watched=lambda rt=rt: _held(rt),
+                    reload=lambda rt=rt: _renew_clone(rt),
+                    saves=lambda rt=rt: model_change.saves_in_flight(
+                        model_change.ModelPlane(rt.org_id, rt.env)
+                    ),
+                )
+            )
         if rt.unreached_sources and time.monotonic() >= rt.unreached_retry_at:
             out.append(
                 Target(

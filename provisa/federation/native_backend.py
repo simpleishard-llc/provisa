@@ -32,11 +32,13 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+from provisa.federation.attach_connection import AttachedElsewhere, connection_of, is_prods
 from provisa.federation.backend import EngineBackend, SourceNotAttached, names_read, reads_table
 from provisa.federation.engine import UnreachableSource
 from provisa.federation.pgwire_replica import SourceStillStartingError, server_start_errors
@@ -144,6 +146,18 @@ class _OrgWalk:
     refused_in: tuple[Any, Any, Any, Any] | None = None
 
 
+@dataclass
+class _Attached:
+    """The connection one source's attach was made of (REQ-1914)."""
+
+    # As registered: what a walk compares first, so an unchanged source's secrets are not resolved.
+    written: str
+    # With its secrets resolved: the same connection may be written in two ways.
+    resolved: str
+    # The source as the runtime was given it, to remove its attach by.
+    source: Any
+
+
 def _mongo_column_fields(tables: list[Any]) -> dict[tuple[str, str, str], list[tuple[str, str]]]:
     """{(source_id, schema, table): [(field, column), ...]} for every registered table's column
     whose ``path`` names a document field other than its name -- a config Table or a
@@ -195,7 +209,11 @@ class NativeEngineBackend(EngineBackend):
     # So do the failures of a source's own pgwire server (``pgwire_replica.server_start_errors``:
     # still starting, exited, no bundle for this host, an incomplete configuration, a refused
     # key): that source's tables are not queryable now, and no other statement is affected.
-    _attach_errors: tuple[type[BaseException], ...] = (UnreachableSource, *server_start_errors())
+    _attach_errors: tuple[type[BaseException], ...] = (
+        UnreachableSource,
+        AttachedElsewhere,
+        *server_start_errors(),
+    )
 
     # The marker the runtime connection's driver binds a value at, for the API-result cache
     # terminal (``isolated_sync``). None: the engine's subclass declares none, and the cache
@@ -260,6 +278,11 @@ class NativeEngineBackend(EngineBackend):
         # (``SourceStillStartingError``): walked again as soon as a statement has waited for that
         # server to serve (``attach_started``), not at the retry interval.
         self._starting: set[tuple[str, str, str, str]] = set()
+        # REQ-1914: the connection each source's attach was made of, by (catalog, source id).
+        self._connections: dict[tuple[str, str], _Attached] = {}
+        # REQ-1529: the tables an environment reads under prod's catalog name whose connection is
+        # no longer prod's, with why they are refused, by the environment (org, name).
+        self._apart: dict[tuple[str | None, str], dict[tuple[str, str, str, str], str]] = {}
         self._walk_lock = threading.Lock()
         # Set by close, cleared by open: work that reaches a closed engine (a cancelled request's
         # thread, a walk still running at shutdown) is refused, never handed a new runtime.
@@ -292,6 +315,8 @@ class NativeEngineBackend(EngineBackend):
             self._failed.clear()
             self._starting.clear()
             self._walks.clear()
+            self._connections.clear()
+            self._apart.clear()
         if runtime is not None:
             runtime.close()
 
@@ -301,18 +326,55 @@ class NativeEngineBackend(EngineBackend):
         registered again under the same id is attached anew."""
         del state, catalog_name
         runtime = self._store_runtime()
-        if hasattr(runtime, "drop_source"):
-            runtime.drop_source(source_id)
+        with self._walk_lock:  # no walk attaches it again while it goes
+            if hasattr(runtime, "drop_source"):
+                runtime.drop_source(source_id)
+            self._forget(lambda key: key[1] == source_id, "its attach was dropped")
+            for held in [k for k in self._connections if k[1] == source_id]:
+                del self._connections[held]
+
+    def release_source(self, state: Any, source_id: str, catalog_name: str) -> None:
+        """REQ-1914: the source's connection has changed: its attach under ``catalog_name``, made
+        of the one before, goes now, and the next statement that reads the source attaches it
+        anew. An environment reading under prod's name leaves prod's attach standing."""
+        del state
+        if is_prods(catalog_name):
+            return
+        self._store_runtime()
         with self._walk_lock:
-            held_sets = [self._attached, self._detached, self._starting]
-            dropped = {k for k in self._attached if k[1] == source_id}
-            for held in [*held_sets, *(walk.refused for walk in self._walks.values())]:
-                held.difference_update({k for k in held if k[1] == source_id})
-            for key in [k for k in self._failed if k[1] == source_id]:
-                del self._failed[key]
-            # The walk that attached them still stands for its registry state: the next statement
-            # that reads one attaches it again.
-            self._failed.update(dict.fromkeys(dropped, "its attach was dropped"))
+            if (catalog_name, source_id) in self._connections:
+                self._let_go(catalog_name, source_id)
+
+    def _let_go(self, catalog: str, source_id: str) -> None:
+        """Remove the attach of ``source_id`` under ``catalog`` from the engine. Its tables are
+        refused by name first: one whose removal fails is not read, and is removed at the next
+        walk. Caller holds ``_walk_lock``."""
+        attached = [key for key in self._attached if key[:2] == (catalog, source_id)]
+        self._forget(
+            lambda key: key[:2] == (catalog, source_id),
+            "its connection changed, and it is not attached on the new one yet",
+        )
+        if hasattr(self._runtime, "release_source"):
+            self._runtime.release_source(source_id, catalog)
+        else:
+            source = self._connections[catalog, source_id].source
+            for _catalog, _source_id, schema, table in sorted(attached):
+                self._runtime.detach_source(
+                    SimpleNamespace(**{**vars(source), "schema_name": schema, "table_name": table})
+                )
+        del self._connections[catalog, source_id]
+
+    def _forget(self, match: Callable[[tuple[str, str, str, str]], bool], why: str) -> None:
+        """Forget every table of ``match``, keeping ``why`` for each that was attached. The walk
+        that attached them still stands for its registry state: the next statement that reads one
+        attaches it again. Caller holds ``_walk_lock``."""
+        dropped = {key for key in self._attached if match(key)}
+        held_sets = [self._attached, self._detached, self._starting]
+        for held in [*held_sets, *(walk.refused for walk in self._walks.values())]:
+            held.difference_update({key for key in held if match(key)})
+        for key in [key for key in self._failed if match(key)]:
+            del self._failed[key]
+        self._failed.update(dict.fromkeys(dropped, why))
 
     # -- runtime (subclass hook) ----------------------------------------------
 
@@ -346,7 +408,7 @@ class NativeEngineBackend(EngineBackend):
             missing = self._unattached(statement)
         if missing:
             key = min(missing)
-            cause = self._failed.get(key)
+            cause = self._apart_here().get(key) or self._failed.get(key)
             if cause is not None:  # else another statement attached it meanwhile
                 raise SourceNotAttached(self.engine.name, key[1], f"{key[2]}.{key[3]}", cause)
         self._serve_code_sources(state, statement)
@@ -355,11 +417,19 @@ class NativeEngineBackend(EngineBackend):
     def _unattached(self, statement: BoundStatement) -> set[tuple[str, str, str, str]]:
         """The tables ``statement`` reads that are not attached (``_failed``), by its lowered
         tree; none of a statement a driver composed itself, which has no tree and reads no
-        registered table."""
-        if not self._failed or statement.lowered is None:
+        registered table. So too those an environment may not read under prod's name
+        (``_apart``)."""
+        unread = [*self._failed, *self._apart_here()]
+        if not unread or statement.lowered is None:
             return set()
         named = names_read(statement.lowered)
-        return {key for key in list(self._failed) if reads_table(named, key[0], key[2], key[3])}
+        return {key for key in unread if reads_table(named, key[0], key[2], key[3])}
+
+    def _apart_here(self) -> dict[tuple[str, str, str, str], str]:
+        """``_apart`` of the bound environment."""
+        from provisa.core.request_context import active_env, current_org
+
+        return self._apart.get((current_org.get(), active_env()), {})
 
     def _store_runtime(self) -> Any:
         """The persistent runtime, built if this process has none yet, with no source attached by
@@ -576,7 +646,7 @@ class NativeEngineBackend(EngineBackend):
         for a declared reason; False when a driver error left a table to retry on the next query.
         Caller holds ``_walk_lock``."""
         from provisa.core.operator_floor import floor_setting
-        from provisa.core.request_context import current_org
+        from provisa.core.request_context import active_env, current_org
         from provisa.core.secrets import resolve_secrets
         from provisa.federation.codehost_connectors import CodeHost, is_dev
         from provisa.jdbc_source.attach import attach_type, attach_view
@@ -587,57 +657,110 @@ class NativeEngineBackend(EngineBackend):
         # A table listed by both the config and the registry: one attempt. Keyed by the table's
         # identity — two sources may both hold ``schema.table``, and each is attached.
         tried: set[tuple[str, str, str, str]] = set()
+        org_env = (current_org.get(), active_env())
+        apart = {} if only is None else dict(self._apart_here())
         sources = {s.id: s for s in config.sources}
 
-        # Merge in dynamically created sources that exist in the DB but not in the YAML config.
-        # state.runtime_sources is populated by _rebuild_schemas from the DB sources table; it
-        # carries full source rows for sources registered via create_source after startup, whose
-        # tables would otherwise never be attached (config.tables is YAML-only, never updated at
-        # runtime). Using SimpleNamespace keeps the attribute-access shape identical to config
+        # The store's rows (state.runtime_sources, published by _rebuild_schemas) say what each
+        # source is, registered at startup or since: the configuration is what seeded them
+        # (REQ-1919). It also changes before the model built from it is in force, where the rows
+        # are published with the refusal of each source they move (OrgRuntime.take_source_rows,
+        # REQ-1914). Using SimpleNamespace keeps the attribute-access shape identical to config
         # source model objects so the merged creation below works for both.
         runtime_sources = getattr(state, "runtime_sources", None) or {}
         for _rs_id, _rs_dict in runtime_sources.items():
-            if _rs_id not in sources:
-                sources[_rs_id] = SimpleNamespace(
-                    id=_rs_id,
-                    region=_rs_dict["region"],  # REQ-1921: a sources row always carries it
-                    type=SimpleNamespace(value=(_rs_dict.get("type") or "")),
-                    path=_rs_dict.get("path"),
-                    host=_rs_dict.get("host"),
-                    port=_rs_dict.get("port"),
-                    # REQ-1746: forwarded so _attach_tbl's merged SimpleNamespace below (which
-                    # reads it via getattr(src, "base_url", ...)) can actually see it — see that
-                    # merge's own comment for the connector-side failure this fixes.
-                    base_url=_rs_dict.get("base_url"),
-                    database=_rs_dict.get("database"),
-                    username=_rs_dict.get("username"),
-                    # REQ-1695: the row's password reference is the source's password.
-                    password=_rs_dict["password_ref"],
-                    # REQ-826/1141/1921: the operator's settings, which decide (with the engine)
-                    # whether a region keeps a replica of its tables.
-                    replicate=_rs_dict["replicate"],
-                    load_protected=_rs_dict["load_protected"],
-                    # REQ-2031: a cache_ttl that never expires keeps the source's tables on their
-                    # replica (replica_routing.table_floor), as replicate does.
-                    cache_ttl=_rs_dict["cache_ttl"],
-                    # REQ-2191: a JDBC source's settings decide whether it attaches, and as what.
-                    federation_hints=dict(_rs_dict.get("federation_hints") or {}),
-                    # REQ-1742: forwarded so _attach_tbl's merged SimpleNamespace below (which reads
-                    # it via getattr(src, "mapping", {})) can actually see it — same gap base_url
-                    # above (REQ-1746) already documents and fixes for a different connector
-                    # attribute (DuckDBGsheetsConnector.details() reads mapping["credentials_json"]).
-                    mapping=_rs_dict.get("mapping") or {},
-                    # REQ-1909: the source's live-read cap, which a capped postgres source's pool
-                    # is divided from (DuckDBPostgresConnector.details reads it directly). A
-                    # sources row always carries the column; NULL is no cap.
-                    max_live_concurrency=_rs_dict["max_live_concurrency"],
-                    # REQ-1997: where the source's file is fetched from, which the sandbox check at
-                    # attach (sandbox_egress.pinned_source) reads. A sources row always carries it.
-                    download_from=_rs_dict["download_from"],
-                )
+            sources[_rs_id] = SimpleNamespace(
+                id=_rs_id,
+                region=_rs_dict["region"],  # REQ-1921: a sources row always carries it
+                type=SimpleNamespace(value=(_rs_dict.get("type") or "")),
+                path=_rs_dict.get("path"),
+                host=_rs_dict.get("host"),
+                port=_rs_dict.get("port"),
+                # REQ-1746: forwarded so _attach_tbl's merged SimpleNamespace below (which
+                # reads it via getattr(src, "base_url", ...)) can actually see it — see that
+                # merge's own comment for the connector-side failure this fixes.
+                base_url=_rs_dict.get("base_url"),
+                database=_rs_dict.get("database"),
+                username=_rs_dict.get("username"),
+                # REQ-1695: the row's password reference is the source's password.
+                password=_rs_dict["password_ref"],
+                # REQ-826/1141/1921: the operator's settings, which decide (with the engine)
+                # whether a region keeps a replica of its tables.
+                replicate=_rs_dict["replicate"],
+                load_protected=_rs_dict["load_protected"],
+                # REQ-2031: a cache_ttl that never expires keeps the source's tables on their
+                # replica (replica_routing.table_floor), as replicate does.
+                cache_ttl=_rs_dict["cache_ttl"],
+                # REQ-2191: a JDBC source's settings decide whether it attaches, and as what.
+                federation_hints=dict(_rs_dict.get("federation_hints") or {}),
+                # REQ-1742: forwarded so _attach_tbl's merged SimpleNamespace below (which reads
+                # it via getattr(src, "mapping", {})) can actually see it — same gap base_url
+                # above (REQ-1746) already documents and fixes for a different connector
+                # attribute (DuckDBGsheetsConnector.details() reads mapping["credentials_json"]).
+                mapping=_rs_dict.get("mapping") or {},
+                # REQ-1909: the source's live-read cap, which a capped postgres source's pool
+                # is divided from (DuckDBPostgresConnector.details reads it directly). A
+                # sources row always carries the column; NULL is no cap.
+                max_live_concurrency=_rs_dict["max_live_concurrency"],
+                # REQ-1997: where the source's file is fetched from, which the sandbox check at
+                # attach (sandbox_egress.pinned_source) reads. A sources row always carries it.
+                download_from=_rs_dict["download_from"],
+            )
 
         def _rs(v: Any) -> Any:
             return resolve_secrets(v) if isinstance(v, str) else v
+
+        def _resolved(src: Any) -> dict[str, Any]:
+            """The fields of ``src`` that say what it connects to, their secrets resolved."""
+            return dict(
+                host=_rs(getattr(src, "host", None)),
+                port=getattr(src, "port", None),
+                # REQ-1746: DuckDBAirportConnector.details() (connector_duckdb.py) reads
+                # source.base_url directly (not via getattr) — omitting it here raises
+                # AttributeError inside the connector at attach time, the same failure mode
+                # backend.py's _merged_source (REQ-1693) already documents and fixes for the
+                # non-runtime-source path; this merge (runtime_sources registered after startup)
+                # needed the identical field.
+                base_url=_rs(getattr(src, "base_url", None)),
+                database=_rs(getattr(src, "database", None)),
+                username=_rs(getattr(src, "username", None)),
+                password=_rs(getattr(src, "password", None)),
+                path=_rs(getattr(src, "path", None)),
+                # Connection extras (e.g. object-store credentials for a warehouse external link) —
+                # secrets resolved so a connector's attach can read them (REQ-987).
+                federation_hints={
+                    k: _rs(v) for k, v in (getattr(src, "federation_hints", {}) or {}).items()
+                },
+                # REQ-1742: DuckDBGsheetsConnector.details() (connector_duckdb.py) reads
+                # source.mapping["credentials_json"] directly (not via getattr) — omitting it here
+                # raised AttributeError inside the connector at real query-time attach, the exact
+                # same failure mode this merge's base_url field above (REQ-1746) already documents
+                # and fixes for a different connector attribute. backend.py's introspection-time
+                # _merged_source already carries mapping; this query-time merge needed it too.
+                mapping=getattr(src, "mapping", {}) or {},
+                # REQ-1997: read by the sandbox check every attach passes (engine.resolve).
+                download_from=src.download_from,
+            )
+
+        # Each source of this walk, once: whether its tables may be attached under its catalog name.
+        followed: dict[tuple[str, str], bool] = {}
+
+        def _follows(src: Any, catalog: str) -> bool:
+            """REQ-1914: an attach belongs to the connection it was made of. One ``src`` no longer
+            has is removed here, before any table of it is attached; False when it is prod's,
+            which the environment this walk is of leaves standing and may not read (REQ-1529)."""
+            held = self._connections.get((catalog, src.id))
+            written = connection_of(src)
+            if held is None or held.written == written:
+                return True
+            resolved = SimpleNamespace(type=src.type, **_resolved(src))
+            if connection_of(resolved) == held.resolved:
+                held.written = written
+                return True
+            if is_prods(catalog):
+                return False
+            self._let_go(catalog, src.id)
+            return True
 
         # REQ-788: each files source's file_glob tables, read off the registered tables (the model
         # the store holds, REQ-1919): the attach builds the adapter's merged glob table from them.
@@ -671,6 +794,7 @@ class NativeEngineBackend(EngineBackend):
             if getattr(src, "id", None) in _NO_REMOTE_SOURCE_IDS:
                 return
             key = (state.source_catalogs[src.id], src.id, schema_name, table_name)
+            apart.pop(key, None)  # found again below when it still is
             if key in tried or (src.id, schema_name, table_name) in native:
                 return
             if only is not None and key not in only:
@@ -703,6 +827,19 @@ class NativeEngineBackend(EngineBackend):
                 if src.type.value == "mongodb"
                 else []
             )
+            # A JDBC source is followed as it is registered, whatever type it is attached as.
+            registered, source_key = src, (key[0], src.id)
+            try:
+                if source_key not in followed:
+                    followed[source_key] = _follows(src, key[0])
+            except self._attach_errors as _re:
+                complete = False  # its old attach stands, and its tables are refused (_let_go)
+                tried.add(key)
+                _log.warning("%s attach of %s not removed: %s", self.engine.name, key, _re)
+                return
+            if not followed[source_key]:
+                apart[key] = str(AttachedElsewhere(src.id))
+                return
             # An attach made before the table's columns were known (a walk at startup, before the
             # registry is loaded) is made again once they rename one (#266).
             if key in refused or (
@@ -757,31 +894,7 @@ class NativeEngineBackend(EngineBackend):
                 # REQ-1266/1529: the source's catalog name, the one the compiler emits; the
                 # engine names what it keeps for the source after it (org and environment).
                 catalog=state.source_catalogs[src.id],
-                host=_rs(getattr(src, "host", None)),
-                port=getattr(src, "port", None),
-                # REQ-1746: DuckDBAirportConnector.details() (connector_duckdb.py) reads
-                # source.base_url directly (not via getattr) — omitting it here raises
-                # AttributeError inside the connector at attach time, the same failure mode
-                # backend.py's _merged_source (REQ-1693) already documents and fixes for the
-                # non-runtime-source path; this merge (runtime_sources registered after startup)
-                # needed the identical field.
-                base_url=_rs(getattr(src, "base_url", None)),
-                database=_rs(getattr(src, "database", None)),
-                username=_rs(getattr(src, "username", None)),
-                password=_rs(getattr(src, "password", None)),
-                path=_rs(getattr(src, "path", None)),
-                # Connection extras (e.g. object-store credentials for a warehouse external link) —
-                # secrets resolved so a connector's attach can read them (REQ-987).
-                federation_hints={
-                    k: _rs(v) for k, v in (getattr(src, "federation_hints", {}) or {}).items()
-                },
-                # REQ-1742: DuckDBGsheetsConnector.details() (connector_duckdb.py) reads
-                # source.mapping["credentials_json"] directly (not via getattr) — omitting it here
-                # raised AttributeError inside the connector at real query-time attach, the exact
-                # same failure mode this merge's base_url field above (REQ-1746) already documents
-                # and fixes for a different connector attribute. backend.py's introspection-time
-                # _merged_source already carries mapping; this query-time merge needed it too.
-                mapping=getattr(src, "mapping", {}) or {},
+                **_resolved(src),
                 # REQ-788: the source's file_glob table specs drive the file adapter's merged
                 # glob tables (pgwire_replica._files_operand). Dropping them here builds the
                 # endpoint without the merged table, so the glob table is never queryable.
@@ -789,12 +902,18 @@ class NativeEngineBackend(EngineBackend):
                 # REQ-1909: read directly by DuckDBPostgresConnector.details; every source this
                 # walk holds carries it (a config Source, or the runtime row's shim above).
                 max_live_concurrency=src.max_live_concurrency,
-                # REQ-1997: read by the sandbox check every attach passes (engine.resolve).
-                download_from=src.download_from,
                 schema_name=schema_name,
                 table_name=table_name,
                 column_fields=fields,
             )
+            if source_key not in self._connections:
+                self._connections[source_key] = _Attached(
+                    written=connection_of(registered),
+                    resolved=connection_of(
+                        SimpleNamespace(type=registered.type, **_resolved(registered))
+                    ),
+                    source=merged,
+                )
             try:
                 self._runtime.attach_source(merged)
                 self._attached.add(key)
@@ -803,6 +922,9 @@ class NativeEngineBackend(EngineBackend):
                 self._failed.pop(key, None)
                 self._starting.discard(key)
             except self._attach_errors as _ae:
+                if isinstance(_ae, AttachedElsewhere):
+                    apart[key] = str(_ae)  # made of prod's connection by another process
+                    return
                 if isinstance(_ae, _DECLARED_REFUSALS):
                     refused.add(key)
                 else:
@@ -841,6 +963,8 @@ class NativeEngineBackend(EngineBackend):
             src = sources.get(_sid)
             if src is not None and _read_here(src, tbl_dict):
                 _attach_tbl(src, tbl_dict.get("schema_name", ""), tbl_dict.get("table_name", ""))
+
+        self._apart[org_env] = apart
 
         # Native DuckDB path: attach the control plane (REQ-2014: PostgreSQL) as the provisa_admin
         # catalog so meta/ops entities resolve (parity with Trino, where provisa_admin is a real

@@ -249,15 +249,10 @@ _READS = {
     "cte": "WITH w AS (SELECT * FROM sales.orders AS t) SELECT id, email FROM w",
 }
 
-# Flight, its SQL commands included, reads a statement that opens with WITH as Cypher and refuses
-# a SQL one, with a comment or without: no rows to compare there.
-_READ_OVER = [
-    (t, r) for t in _TRANSPORTS for r in _READS if not (r == "cte" and t.startswith("flight"))
-]
-
 
 @pytest.mark.parametrize("route", list(_ROUTES))
-@pytest.mark.parametrize(("transport", "read"), _READ_OVER)
+@pytest.mark.parametrize("read", list(_READS))
+@pytest.mark.parametrize("transport", list(_TRANSPORTS))
 def test_the_row_rule_and_the_mask_hold_with_comments(server, transport, read, route):
     said = _ROUTES[route] + _commented(_READS[read])
     assert _read(server, transport, "clerk", said) == _EAST

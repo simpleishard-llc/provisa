@@ -285,6 +285,78 @@ pub fn datetime_str(local: Clock, offset_s: Option<i32>, sep: u8, trim: bool, ou
     }
 }
 
+/// A date or timestamp Python's calendar cannot hold (a BC one, one past year 9999): the days from
+/// 1970-01-01 of its wall clock, a timestamp's time of day in microseconds, and the UTC offset of
+/// an aware one.
+#[derive(Clone, Copy)]
+pub struct Past {
+    pub days: i64,
+    pub us: Option<i64>,
+    pub offset_s: Option<i32>,
+}
+
+impl Past {
+    /// The text PostgreSQL writes of it (ir_types.CalendarText), as pgwire sends it:
+    /// `0044-03-15 BC`, `10000-07-01 08:00:00-04`.
+    pub fn pg_str(&self, out: &mut Vec<u8>) {
+        let bc = any_year(self.days, out);
+        if let Some(us) = self.us {
+            out.push(b' ');
+            time_str(Clock { us, sub_ns: 0 }, true, out);
+        }
+        if let Some(off) = self.offset_s {
+            pg_offset(off, out);
+        }
+        if bc {
+            out.extend_from_slice(b" BC");
+        }
+    }
+
+    /// The text PostgreSQL's JSON writes of it (CalendarText.iso_text), an aware one in UTC:
+    /// `10000-07-01T12:00:00+00:00`.
+    pub fn json_str(&self, out: &mut Vec<u8>) {
+        let Some(us) = self.us else {
+            return self.pg_str(out);
+        };
+        let us = us - self.offset_s.unwrap_or(0) as i64 * 1_000_000;
+        let bc = any_year(self.days + us.div_euclid(DAY_US), out);
+        out.push(b'T');
+        time_str(Clock { us: us.rem_euclid(DAY_US), sub_ns: 0 }, true, out);
+        if self.offset_s.is_some() {
+            out.extend_from_slice(b"+00:00");
+        }
+        if bc {
+            out.extend_from_slice(b" BC");
+        }
+    }
+}
+
+/// YYYY-MM-DD of a day of any year, the year of its era; whether that is BC (year 0 is 1 BC).
+fn any_year(days: i64, out: &mut Vec<u8>) -> bool {
+    let (y, m, d) = civil(days);
+    push_pad(out, if y > 0 { y } else { 1 - y }, 4);
+    out.push(b'-');
+    push_pad(out, m as i64, 2);
+    out.push(b'-');
+    push_pad(out, d as i64, 2);
+    y <= 0
+}
+
+/// A UTC offset as PostgreSQL writes it: +HH, then :MM and :SS when it has them.
+fn pg_offset(off: i32, out: &mut Vec<u8>) {
+    out.push(if off < 0 { b'-' } else { b'+' });
+    let a = off.unsigned_abs() as i64;
+    push_pad(out, a / 3600, 2);
+    if a % 3600 != 0 {
+        out.push(b':');
+        push_pad(out, a / 60 % 60, 2);
+    }
+    if a % 60 != 0 {
+        out.push(b':');
+        push_pad(out, a % 60, 2);
+    }
+}
+
 /// provisa.core.ir_types.iso8601_duration of an interval's (months, days, microseconds).
 pub fn iso8601_duration(months: i64, days: i64, micros: i64, out: &mut Vec<u8>) {
     if (months, days, micros) != (0, 0, 0) && months.max(days).max(micros) <= 0 {
@@ -343,5 +415,44 @@ fn iso8601(months: i64, days: i64, micros: i64, out: &mut Vec<u8>) {
             out.truncate(start);
             out.extend_from_slice(b"PT0S");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts(days: i64, us: Option<i64>, offset_s: Option<i32>) -> (String, String) {
+        let past = Past { days, us, offset_s };
+        let (mut pg, mut json) = (Vec::new(), Vec::new());
+        past.pg_str(&mut pg);
+        past.json_str(&mut json);
+        (String::from_utf8(pg).unwrap(), String::from_utf8(json).unwrap())
+    }
+
+    #[test]
+    fn a_day_past_the_calendar_is_postgresqls_text() {
+        for (days, text) in [
+            (-719_163, "0001-12-31 BC"),
+            (-719_529, "0002-12-31 BC"),
+            (2_932_897, "10000-01-01"),
+            (2_145_042_905, "5874897-12-31"),
+        ] {
+            assert_eq!(texts(days, None, None), (text.into(), text.into()));
+        }
+    }
+
+    #[test]
+    fn a_timestamp_past_the_calendar_is_in_utc_in_json() {
+        let noon = Some(DAY_US / 2 + 500_000);
+        assert_eq!(texts(2_932_897, noon, None), ("10000-01-01 12:00:00.5".into(), "10000-01-01T12:00:00.5".into()));
+        assert_eq!(
+            texts(2_932_897, Some(0), Some(19_800)),
+            ("10000-01-01 00:00:00+05:30".into(), "9999-12-31T18:30:00+00:00".into())
+        );
+        assert_eq!(
+            texts(-719_163, Some(68_638_000_000), Some(-17_762)),
+            ("0001-12-31 19:03:58-04:56:02 BC".into(), "0001-01-01T00:00:00+00:00".into())
+        );
     }
 }

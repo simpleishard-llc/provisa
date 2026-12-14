@@ -58,6 +58,7 @@ import pyarrow as pa
 
 from provisa.core import request_deadline
 from provisa.core.ir_arrow import column_values
+from provisa.core.ir_types import CalendarText
 from provisa.core.pg_error import PostgresError
 from provisa.core.session_time_zone import told_as, trino_spelling
 from provisa.transpiler.bind_style import BoundStatement
@@ -348,11 +349,14 @@ def _field_values(f: pa.Field, column: pa.Array | pa.ChunkedArray) -> list[Any]:
     if encoding == b"json":
         mapper = _mapper(f.metadata[SIGNATURE_KEY])
         return [None if v is None else mapper(json.loads(v)) for v in column.to_pylist()]
+    utc = _in_utc(f.type)
+    if utc != f.type:
+        column = column.cast(utc)
     if pa.types.is_list(f.type):
         # An array of a type Arrow has: a list (nested as deep as the array), each element read
         # as the same type's column would be.
         leaf = _leaf_reader(f.type)
-        return [_list_value(v, leaf) for v in column.to_pylist()]
+        return [_list_value(v, leaf) for v in column_values(column)]
     reader = _leaf_reader(f.type)
     if reader is not None:
         return [None if v is None else reader(v) for v in column_values(column)]
@@ -367,9 +371,20 @@ def _real(v: float) -> float:
     return float(str(np.float32(v)))
 
 
-def _instant(v: datetime.datetime) -> datetime.datetime:
-    """An instant is carried at UTC with its zone (REQ-2050), as datetime.timezone.utc."""
-    return v.astimezone(datetime.timezone.utc)
+def _in_utc(t: pa.DataType) -> pa.DataType:
+    """``t`` with its instants at UTC, at any depth of a list: the zone an instant is carried at
+    (REQ-2050). Casting to it names the zone; the stored instants are the same."""
+    if pa.types.is_list(t):
+        return pa.list_(t.value_field.with_type(_in_utc(t.value_type)))
+    if pa.types.is_timestamp(t) and t.tz is not None:
+        return pa.timestamp(t.unit, tz="UTC")
+    return t
+
+
+def _instant(v: datetime.datetime | CalendarText) -> datetime.datetime | CalendarText:
+    """An instant is carried at UTC with its zone (REQ-2050), as datetime.timezone.utc; one
+    Python's calendar cannot hold as PostgreSQL's text of it."""
+    return v if isinstance(v, CalendarText) else v.astimezone(datetime.timezone.utc)
 
 
 def _leaf_reader(t: pa.DataType) -> Callable[[Any], Any] | None:

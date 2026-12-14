@@ -180,9 +180,13 @@ _UNIT_US = {"s": 1_000_000, "ms": 1_000, "us": 1}
 
 class Past:
     """CORRECTED (15): a date (``us`` None) or timestamp Python's calendar cannot hold, BC or past
-    year 9999: the days from 1970-01-01 and the time of day of its wall clock, and its zone."""
+    year 9999: the days from 1970-01-01 and the time of day of its wall clock, and its zone, which
+    is its offset when Python's calendar cannot hold the wall clock: PostgreSQL's text of one, what
+    a row holds (ir_types.CalendarText), names no zone."""
 
     def __init__(self, days: int, us: int | None, offset: timedelta | None, tz: Any) -> None:  # noqa: ANN401
+        if offset is not None and not 1 <= days + _EPOCH_ORDINAL <= date.max.toordinal():
+            tz = timezone(offset)
         self.days, self.us, self.offset, self.tz = days, us, offset, tz
 
     @staticmethod
