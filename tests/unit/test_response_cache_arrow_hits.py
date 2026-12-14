@@ -28,6 +28,7 @@ import pyarrow as pa
 import pytest
 
 from provisa._encoders import pgwire as encoder
+from provisa.executor.drivers.arrow_result import arrow_table_rows
 from provisa.executor.result import ArrowResult, ArrowStreamResult, StreamingQueryResult
 from provisa.pgwire._pipeline import (
     check_response_cache,
@@ -116,12 +117,6 @@ def _engine_batches(n: int = 3, per: int = 2) -> list[pa.RecordBatch]:
     return out
 
 
-def _to_rows(batch):
-    from provisa.cache.raw_sql import _table_rows
-
-    return _table_rows(pa.Table.from_batches([batch]))
-
-
 def _ipc(schema: pa.Schema, batches) -> bytes:
     sink = pa.BufferOutputStream()
     with pa.ipc.new_stream(sink, schema) as writer:
@@ -138,7 +133,7 @@ async def _miss_through_pgwire(state, batches) -> list[pa.RecordBatch]:
     """pgwire's ENGINE terminal: the engine's Arrow stream teed, drained as Arrow."""
     tee = response_cache_tee(_plan(), state, run=None)
     assert tee is not None
-    stream = ArrowStreamResult(_SCHEMA, iter(batches), _TYPES, to_rows=_to_rows)
+    stream = ArrowStreamResult(_SCHEMA, iter(batches), _TYPES, to_rows=arrow_table_rows)
     served = list(tee.rows(stream).arrow_batches())
     await tee.commit()
     return served

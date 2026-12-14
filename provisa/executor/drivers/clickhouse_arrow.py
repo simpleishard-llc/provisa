@@ -44,6 +44,7 @@ read floors it).
 
 from __future__ import annotations
 
+import functools
 import ipaddress
 import uuid
 from collections.abc import Callable, Sequence
@@ -481,21 +482,34 @@ def _wide_ints(arr: pa.Array, *, signed: bool) -> pa.Array:
 
 
 def row_builder(types: Sequence[CHType]) -> Callable[[Any], list[tuple]]:
-    """``to_rows`` of a converted table: each value as clickhouse-connect's row read gives it."""
-    restores = [_restore_of(t) for t in types]
-    datetimes = [_holds_datetime(t) for t in types]
+    """``to_rows`` of a converted table: :func:`typed_rows` of its ClickHouse types, by their
+    names, so the response cache can keep which reader an answer's rows are built by."""
+    return functools.partial(typed_rows, types=[t.name for t in types])
 
-    def to_rows(data: Any) -> list[tuple]:  # noqa: ANN401 — a pyarrow Table or RecordBatch
-        columns = []
-        for column, t, restore, timed in zip(data.columns, types, restores, datetimes, strict=True):
-            values = column_values(_column_micros(column, t) if timed else column)
-            columns.append(values if restore is None else [restore(v) for v in values])
-        return list(zip(*columns))
 
-    return to_rows
+def typed_rows(data: Any, *, types: Sequence[str]) -> list[tuple]:  # noqa: ANN401 — a pyarrow Table or RecordBatch
+    """The rows of a converted table whose columns are of the ClickHouse ``types``: each value as
+    clickhouse-connect's row read gives it."""
+    columns = []
+    for column, (t, restore, timed) in zip(
+        data.columns, _column_readers(tuple(types)), strict=True
+    ):
+        values = column_values(_column_micros(column, t) if timed else column)
+        columns.append(values if restore is None else [restore(v) for v in values])
+    return list(zip(*columns))
 
 
 Restore = Callable[[Any], Any]
+
+
+@functools.lru_cache(maxsize=256)
+def _column_readers(types: tuple[str, ...]) -> list[tuple[CHType, Restore | None, bool]]:
+    """Each column's ClickHouse type, what restores a cell of it, and whether it holds a DateTime:
+    worked out once for the batches of a stream."""
+    from clickhouse_connect.datatypes.registry import get_from_name
+
+    parsed = [get_from_name(name) for name in types]
+    return [(t, _restore_of(t), _holds_datetime(t)) for t in parsed]
 
 
 def _restore_of(t: CHType) -> Restore | None:  # noqa: C901 — one branch per ClickHouse type

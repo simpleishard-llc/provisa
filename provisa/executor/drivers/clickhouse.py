@@ -284,14 +284,16 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
             opened.append(cursor)
             return cursor
 
-        return PooledArrowCursorStream(
+        stream = PooledArrowCursorStream(
             self._require_pool(),
             open_cursor=open_cursor,
             execute=lambda cur: cur.execute(exec_sql, ch_params, query_id),
             columns=lambda cur: list(cur.schema.names),
             cancel=lambda _client, _cur: self._kill_query(query_id),
-            to_rows=lambda batch: opened[0].to_rows(batch),
+            to_rows=arrow_table_rows,
         )
+        stream.to_rows = opened[0].to_rows
+        return stream
 
     async def execute_arrow(self, statement: BoundStatement) -> Any:
         """Run ``statement`` (written for this driver, REQ-913) and return the result as a
@@ -405,11 +407,11 @@ class _ArrowStreamCursor:
             row_values_batch(batch, self._types, self._zone_of, self.schema)
         )
 
-    def to_rows(self, batch: Any) -> list[tuple]:  # noqa: ANN401 — a pyarrow RecordBatch
-        """A fetched batch's rows, each value as ``execute``'s rows hold it."""
-        if self._types is None:
-            return arrow_table_rows(batch)
-        return row_builder(self._types)(batch)
+    @property
+    def to_rows(self) -> Callable[[Any], list[tuple]]:
+        """What builds a fetched batch's rows, each value as ``execute``'s rows hold it; known
+        once the statement has run."""
+        return arrow_table_rows if self._types is None else row_builder(self._types)
 
     def close(self) -> None:
         context, self._context = self._context, None
