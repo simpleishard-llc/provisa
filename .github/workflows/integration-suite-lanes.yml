@@ -401,6 +401,8 @@ jobs:
       java: ${{ matrix.lane == 'core' }}
       trino-plugins: true
       pgwire-bundles: true
+      # The jars tests/maven_jars.py pins: a test lands in whichever shard the planner gives it.
+      maven-jars: true
       zaychik-image: true
       # tests/integration/test_master_key_survives_recreate_compose.py builds the app image.
       pyodide-downloads: true
@@ -696,8 +698,6 @@ jobs:
           printf '%s' "$CLOUDOPS_GCP_CREDENTIALS_JSON_BASE64" | base64 -d > "$RUNNER_TEMP/cloudops-gcp-key.json"
           echo "CLOUDOPS_GCP_CREDENTIALS_PATH=$RUNNER_TEMP/cloudops-gcp-key.json" >> "$GITHUB_ENV"
 
-      # GovData's JDBC driver is the calcite engine's govdata jar, from the engine release
-      # provisa/runtime_deps/pgwire_bundles.py pins (CONNECTOR_RELEASE["govdata"]); the test loads lib/calcite-govdata-*.jar.
       # Maintainer 2026-10-29: CI must not run up the warehouse bill. The Snowflake warehouse
       # suspends itself after 60 idle seconds, set before any test runs, so a run that dies before
       # its teardown (crash, timeout, cancel) cannot leave it billing. Set every night: the
@@ -708,9 +708,14 @@ jobs:
             "import os; from tests.integration.snowflake_warehouse import set_auto_suspend as a; print('the Snowflake warehouse suspends after', a(os.environ['SNOWFLAKE_WAREHOUSE'], 60), 'idle seconds')"
 
       # Maven Central's location is the pin in tests/trino_plugins.py; the script adds the jar's
-      # version and SHA-256 (maintainer 2026-12-01: runtime assets come from registries).
+      # version and SHA-256 (maintainer 2026-12-01: runtime assets come from registries). Kept in
+      # the Actions cache under that sum, and checked against it in every run.
       - name: GovData engine jar (io.simpleishard:govdata)
-        run: uv run python scripts/ci/fetch_govdata_jar.py lib/calcite-govdata-all.jar
+        uses: ./.github/actions/maven-jars
+        with:
+          phase: keep
+          script: scripts/ci/fetch_govdata_jar.py
+          path: lib/calcite-govdata-all.jar
 
       - name: Azure CLI login (Synapse provisioning)
         run: az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID" --output none

@@ -34,6 +34,7 @@ from unittest.mock import patch
 import pytest
 
 from provisa.core.connection_loop import connection_loop
+from tests.helpers import stand_in_plan
 
 
 class _OneConnectionPool:
@@ -161,7 +162,7 @@ def test_multi_root_graphql_query_runs_its_fields_as_one_task_on_the_request_thr
 
     async def _govern(statement, role_id, **kwargs):
         del role_id, kwargs
-        return SimpleNamespace(
+        return stand_in_plan(
             route=Route.ENGINE,
             sources=set(),
             source_id="pg",

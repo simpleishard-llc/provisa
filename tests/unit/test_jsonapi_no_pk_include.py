@@ -23,7 +23,6 @@ distinct from its physical one, and none of the three tables declares a primary 
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import httpx
@@ -37,6 +36,7 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from tests.role_state import with_surfaces
+from tests.helpers import stand_in_plan
 
 _HEADERS = {"accept": "application/vnd.api+json", "X-Provisa-Role": "org_admin"}
 
@@ -204,13 +204,13 @@ def client(monkeypatch, answer):
     ):
         sql, exec_params = entry_parts(statement)
         answer.setdefault("statements", []).append((sql, exec_params))
-        return SimpleNamespace(_is_count="COUNT(*)" in sql)
+        return stand_in_plan(sql=sql)
 
     async def _fake_execute(plan, state):
         result = MagicMock()
         result.redirect = None
         result.cache_entry = None
-        result.rows = [[len(answer["rows"])]] if plan._is_count else [[]]
+        result.rows = [[len(answer["rows"])]] if "COUNT(*)" in plan.sql else [[]]
         return result
 
     monkeypatch.setattr("provisa.pgwire._pipeline._govern_and_route_compiled", _fake_govern)

@@ -4109,8 +4109,9 @@ async def _rebuild_schemas_impl(
                     for k, v in _src_dict.items()
                 }
         # Publish the full DB source map so NativeEngineBackend._attach_registered can attach
-        # dynamically registered sources that are not in state.config (YAML-loaded only).
-        state.runtime_sources = _connection_rows
+        # dynamically registered sources that are not in state.config (YAML-loaded only). From here
+        # to the swap, a source whose connection these rows change is refused to every request.
+        _stamped_runtime.take_source_rows(_connection_rows)
         # REQ-1914: this worker's per-source state follows the rows — a source another worker
         # registered, changed or deleted gets its pool, dialect and catalog name here.
         from provisa.api.model_reload import reconcile_sources

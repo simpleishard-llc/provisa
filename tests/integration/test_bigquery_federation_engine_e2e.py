@@ -236,6 +236,113 @@ async def test_bigquery_types_a_null_and_an_empty_list_by_the_statement(runtime)
         ids("region IN UNNEST(@p1)", {"p1": None})
 
 
+#: A bound list, what it holds, and PostgreSQL's answer over ``_listed``'s rows (1 west, 2 a null,
+#: 3 east): the ids ``= ANY`` keeps, the ids ``<> ALL`` keeps, and what each says of every row.
+_LISTS = [
+    pytest.param(["west", "north"], [1], [3], [True, None, False], id="a list"),
+    pytest.param([], [], [1, 2, 3], [False, False, False], id="an empty list"),
+    pytest.param(["west", None], [1], [], [True, None, None], id="a list holding a null"),
+    pytest.param([None, "west"], [1], [], [True, None, None], id="a list whose first is null"),
+]
+
+
+async def _listed(runtime):
+    """The engine's and the source driver's own read of a PostgreSQL statement over one landed
+    table (``{t}``), each as a function of the statement and its values, answering rows."""
+    from provisa.executor.drivers.bigquery import BigQueryDriver
+    from provisa.federation.engine import build_bigquery_engine
+    from provisa.transpiler.bind_style import BIGQUERY
+    from provisa.transpiler.transpile import transpile_bound
+
+    await runtime.land_table(
+        schema=_DS,
+        table="listed",
+        columns=[("id", "bigint"), ("region", "text"), ("placed", "date")],
+        rows=[
+            {"id": 1, "region": "west", "placed": "2026-01-01"},
+            {"id": 2, "region": None, "placed": "2026-01-02"},
+            {"id": 3, "region": "east", "placed": None},
+        ],
+    )
+    backend = build_bigquery_engine().backend
+    backend._runtime = runtime
+    driver = BigQueryDriver()
+    await driver.connect("", 0, _PROJ, "", "")
+
+    def said(sql: str) -> str:
+        return sql.format(t=f'"{_PROJ}"."{_DS}"."listed"')
+
+    async def engine(sql: str, values: list) -> list[tuple]:
+        tree = backend.lower_physical(backend.statement(said(sql)), generated=False)
+        table = backend.execute_arrow(
+            SimpleNamespace(config=None), backend.bound_physical(tree, values)
+        )
+        return [tuple(row.values()) for row in table.to_pylist()]
+
+    def bound(sql: str, values: list):
+        return transpile_bound(said(sql), "bigquery", BIGQUERY, values, generated=False)
+
+    async def source(sql: str, values: list) -> list[tuple]:
+        return [tuple(row) for row in (await driver.execute(bound(sql, values))).rows]
+
+    async def streamed(sql: str, values: list) -> list[tuple]:
+        stream = await driver.open_stream(bound(sql, values))
+        try:
+            return [tuple(row) for row in await stream.fetch(100)]
+        finally:
+            await stream.close()
+
+    return driver, {"engine": engine, "source": source, "source stream": streamed}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reader", ["engine", "source", "source stream"])
+@pytest.mark.parametrize(("values", "any_ids", "all_ids", "said_any"), _LISTS)
+async def test_bigquery_reads_a_bound_list_as_postgresql_does(
+    runtime, reader, values, any_ids, all_ids, said_any
+):
+    """REQ-913: ``= ANY($1)`` and ``<> ALL($1)`` with a bound list keep the rows PostgreSQL keeps,
+    and say of each row what it says, read by the engine and by the source's own driver."""
+    driver, readers = await _listed(runtime)
+    read = readers[reader]
+    try:
+        for listed in ("$1", "$1::text[]"):
+            kept = await read(
+                f"SELECT id FROM {{t}} WHERE region = ANY({listed}) ORDER BY id", [values]
+            )
+            assert [row[0] for row in kept] == any_ids, listed
+            left = await read(
+                f"SELECT id FROM {{t}} WHERE region <> ALL({listed}) ORDER BY id", [values]
+            )
+            assert [row[0] for row in left] == all_ids, listed
+        rows = await read(
+            "SELECT id, region = ANY($1) AS a, region <> ALL($1) AS b, "
+            "region <> ALL($1) IS NULL AS n FROM {t} ORDER BY id",
+            [values],
+        )
+        said_all = [None if a is None else not a for a in said_any]
+        assert [row[1] for row in rows] == said_any
+        assert [row[2] for row in rows] == said_all
+        assert [row[3] for row in rows] == [a is None for a in said_all]
+    finally:
+        await driver.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reader", ["source", "source stream"])
+async def test_the_bigquery_source_driver_sends_a_null_typed_by_the_statement(runtime, reader):
+    """REQ-913: the direct driver sends a null with the type its column gives it, as the engine
+    does, beside a value that says its own."""
+    driver, readers = await _listed(runtime)
+    read = readers[reader]
+    try:
+        sql = "SELECT id FROM {t} WHERE placed IS NOT DISTINCT FROM $1 AND id > $2"
+        assert await read(sql, [None, 1]) == [(3,)]
+        assert await read("SELECT id FROM {t} WHERE region = $1", [None]) == []
+    finally:
+        await driver.close()
+
+
 @pytest.mark.asyncio
 async def test_bigquery_gcs_external_link_is_zero_copy(runtime):
     import io

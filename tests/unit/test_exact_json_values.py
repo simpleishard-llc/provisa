@@ -43,6 +43,7 @@ from tests.unit.json_encoder.rows import (
     serialize_aggregate,
     serialize_rows,
 )
+from tests.helpers import stand_in_plan
 
 
 def _col(
@@ -402,7 +403,7 @@ def pipeline(monkeypatch):
     results: list = []
 
     async def _govern(sql, role_id, **kwargs):
-        return SimpleNamespace(
+        return stand_in_plan(
             route=Route.DIRECT,
             cache_hit=None,
             materialize=None,

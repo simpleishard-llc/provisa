@@ -12,29 +12,12 @@ must be able to say: which sources were scanned, which route ran the statement a
 which Provisa optimizations replaced a scan.
 """
 
-from dataclasses import dataclass
-
 import pytest
 
 from provisa.executor import stats as stats_mod
 from provisa.executor.plan_stats import build_plan_mermaid, record_plan_execution
-
-
-@dataclass
-class _Route:
-    name: str
-
-
-@dataclass
-class _FakePlan:
-    route: _Route
-    sql: str
-    source_id: str
-    dialect: str
-    physical_sql: str | None = None
-    sources: frozenset = frozenset()
-    route_reason: str | None = None
-    optimizations: tuple = ()
+from provisa.transpiler.router import Route
+from tests.helpers import stand_in_plan
 
 
 class _FakeState:
@@ -128,7 +111,7 @@ class TestBuildPlanMermaid:
 class TestRecordPlanExecution:
     def _plan(self, **kw):
         base = dict(
-            route=_Route("ENGINE"),
+            route=Route.ENGINE,
             sql="SELECT 1",
             source_id="pg_main",
             dialect="trino",
@@ -137,7 +120,7 @@ class TestRecordPlanExecution:
             route_reason="multiple sources",
         )
         base.update(kw)
-        return _FakePlan(**base)
+        return stand_in_plan(**base)
 
     def test_records_nothing_when_the_request_did_not_ask_for_stats(self):
         record_plan_execution(
@@ -169,7 +152,7 @@ class TestRecordPlanExecution:
     def test_direct_route_reports_the_source_and_its_type(self):
         qs = stats_mod.begin(plan_entries=True)
         plan = self._plan(
-            route=_Route("DIRECT"),
+            route=Route.DIRECT,
             sql="SELECT 1 FROM public.t",
             physical_sql=None,
             route_reason="single source",

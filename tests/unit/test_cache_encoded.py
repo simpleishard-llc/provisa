@@ -41,6 +41,7 @@ from provisa.pgwire import _pipeline, governed_plan
 from provisa.transpiler.router import Route
 from tests.role_state import RoleState
 from tests.unit.test_response_cache_shared import FakeCacheStore
+from tests.helpers import stand_in_plan
 
 # -- the store: kept beside the entry, gone with it -------------------------------------------------
 
@@ -257,7 +258,7 @@ def graphql(monkeypatch):
     results: list[QueryResult] = []
 
     async def _govern(sql, role_id, **kwargs):
-        return SimpleNamespace(
+        return stand_in_plan(
             route=Route.DIRECT,
             cache_hit=None,
             materialize=None,

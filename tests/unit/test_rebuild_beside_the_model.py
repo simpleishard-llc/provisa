@@ -48,7 +48,7 @@ TABLE = 1
 ENV = "test"
 
 
-def _config(*, masked: bool) -> dict[str, Any]:
+def _config(*, masked: bool, database: str = "d") -> dict[str, Any]:
     columns: list[dict[str, Any]] = [
         {"name": "id", "data_type": "integer", "visible_to": [ROLE]},
         {"name": "ssn", "data_type": "varchar", "visible_to": [ROLE]},
@@ -57,8 +57,8 @@ def _config(*, masked: bool) -> dict[str, Any]:
         columns[1]["masks"] = [{"mask": MASK}]
     return {
         "sources": [
-            {"id": s, "type": "postgresql", "host": "h", "port": 5432, "database": "d"}
-            for s in ("crm", "erp")
+            {"id": s, "type": "postgresql", "host": "h", "port": 5432, "database": d}
+            for s, d in (("crm", database), ("erp", "d"))
         ],
         "domains": [{"id": "sales"}],
         "roles": [
@@ -71,7 +71,14 @@ def _config(*, masked: bool) -> dict[str, Any]:
                 "schema": "public",
                 "table": "orders",
                 "columns": columns,
-            }
+            },
+            {
+                "source_id": "erp",
+                "domain_id": "sales",
+                "schema": "public",
+                "table": "stock",
+                "columns": [{"name": "id", "data_type": "integer", "visible_to": [ROLE]}],
+            },
         ],
     }
 
@@ -116,17 +123,20 @@ def _named(env: str) -> str | None:
     return None if env == "prod" else env
 
 
-async def _build(state: Any, *, masked: bool, then: Callable[[Any], Any]) -> None:
+async def _build(
+    state: Any, *, masked: bool, then: Callable[[Any], Any], database: str = "d"
+) -> None:
     """Store the model, with what ``then`` writes beside it, and build it."""
     from provisa.api.app import _rebuild_schemas
     from provisa.core.config_loader import apply_config, parse_config_dict
 
-    config = parse_config_dict(_config(masked=masked))
+    stored = _config(masked=masked, database=database)
+    config = parse_config_dict(stored)
     state.config = config
     async with state.model_db.acquire() as conn:
         await apply_config(config, conn)
         await then(conn)
-    await _rebuild_schemas(_config(masked=masked), converge=False)
+    await _rebuild_schemas(stored, converge=False)
 
 
 def _request(state: Any, read: Callable[[], Any]) -> tuple[bool, Any]:
@@ -267,6 +277,25 @@ async def _term(conn: Any) -> None:
     await conn.execute_core(insert(glossary_terms).values(name="Order", definition="An order."))
 
 
+async def _api_at(conn: Any, base_url: str) -> None:
+    from sqlalchemy import delete, insert
+
+    from provisa.core.schema_org import api_sources
+
+    await conn.execute_core(delete(api_sources))
+    await conn.execute_core(
+        insert(api_sources).values(id="api", type="graphql_api", base_url=base_url)
+    )
+
+
+async def _api_before(conn: Any) -> None:
+    await _api_at(conn, "http://before")
+
+
+async def _api_after(conn: Any) -> None:
+    await _api_at(conn, "http://after")
+
+
 async def _unchanged(conn: Any) -> None:
     del conn
 
@@ -282,6 +311,7 @@ _BESIDE: dict[str, tuple[Callable, Callable, Callable[[Any], Any]]] = {
     "lists sent": (_unchanged, _idp, lambda s: "ann" in s.idp_entitlements),
     "owner rows": (_unchanged, _role_rows, lambda s: ROLE in s.role_owner_rows),
     "products": (_unchanged, _product, lambda s: ("p", "sales") in s.data_product_refs),
+    "an API's address": (_api_before, _api_after, lambda s: s.api_sources["api"].base_url),
     "terms": (_unchanged, _term, lambda s: "Order" in [n for n, _ in s.glossary_term_refs]),
 }
 
@@ -1049,8 +1079,6 @@ _BY_ITSELF = {
     "table_cache": "how long an answer is kept, under its model's key",
     "runtime_sources": "the connections the engine attaches",
     "source_rows": "what the next build compares the connections with",
-    "api_endpoints": "the connections the engine fetches API tables by",
-    "api_sources": "the connections the engine fetches API tables by",
     "view_registration_failure": "why a view is missing, for the boot's report",
     "wire_proto": "names and numbers of the wire format, no data",
 }
@@ -1080,3 +1108,234 @@ async def test_a_build_puts_nothing_else_in_force_by_itself(state, monkeypatch) 
     await _build(state, masked=True, then=_unchanged)
     assert in_force
     assert assigned == set(_BY_ITSELF)
+
+
+# -- a source whose connection changed (REQ-1914) --------------------------------------------------
+
+#: What a read of ``orders`` was sent to the source as: its database, and whether ``ssn`` is masked.
+Sent = tuple[str, bool]
+REFUSED = "refused"
+
+
+@pytest.fixture
+def sent(monkeypatch) -> list[Sent]:
+    """Every read of a table a PostgreSQL source's driver is sent, none of them connected."""
+    from provisa.executor import pool
+    from provisa.executor.drivers.base import DirectDriver
+    from provisa.executor.result import QueryResult
+    from provisa.transpiler.bind_style import DOLLAR, BoundStatement
+
+    found: list[Sent] = []
+
+    class _Driver(DirectDriver):
+        bind_style = DOLLAR
+
+        async def connect(
+            self,
+            host: str,
+            port: int,
+            database: str,
+            user: str,
+            password: str,
+            min_pool: int = 1,
+            max_pool: int = 5,
+        ) -> None:
+            del host, port, user, password, min_pool, max_pool
+            self._database = database
+
+        async def execute(self, statement: BoundStatement) -> QueryResult:
+            text = f"{statement.text} {statement.values}"
+            if "orders" not in text and "stock" not in text:
+                return QueryResult(rows=[], column_names=[])  # what the pool asks as it connects
+            found.append((self._database, "MASKED" in text))
+            return QueryResult(rows=[(1,)], column_names=["c"])
+
+        async def close(self) -> None:
+            return None
+
+        @property
+        def is_connected(self) -> bool:
+            return True
+
+    monkeypatch.setattr(pool, "create_driver", lambda *_a, **_k: _Driver())
+    return found
+
+
+async def _connected(state: Any) -> None:
+    """The pools this worker's boot made of the rows it was built from."""
+    from provisa.cache.store import NoopCacheStore
+
+    state.response_cache_store = NoopCacheStore()  # AppState always holds a store
+    for source_id in ("crm", "erp"):
+        await state.source_pools.add(source_id, "postgresql", "h", 5432, "d", "u", "")
+
+
+def _on_a_thread(state: Any, work: Callable[[], Any]) -> Any:
+    """``await work()`` as a request does it, on a thread and a loop of its own."""
+    env, done = _named(state._active_runtime().env), []
+
+    def _run() -> None:
+        set_current_org("default")
+        set_current_env(env)
+        try:
+            done.append((asyncio.run(work()), None))
+        except Exception as failed:  # allow-ble: raised again below, on the caller's thread
+            done.append((None, failed))
+
+    thread = threading.Thread(target=contextvars.Context().run, args=(_run,))
+    thread.start()
+    thread.join(60)
+    assert done, "the request did not end"
+    answer, failed = done[0]
+    if failed is not None:
+        raise failed
+    return answer
+
+
+def _planned(state: Any, statement: str) -> Any:
+    from provisa.pgwire._pipeline import _govern_and_route
+
+    return _on_a_thread(state, lambda: _govern_and_route(statement, ROLE))
+
+
+def _answered(state: Any, plan: Any, sent: list[Sent]) -> Sent | str:
+    from provisa.pgwire._pipeline import _execute_plan
+
+    before = len(sent)
+    if _refuses(lambda: _on_a_thread(state, lambda: _execute_plan(plan, state))):
+        assert len(sent) == before
+        return REFUSED
+    assert len(sent) == before + 1
+    return sent[-1]
+
+
+def _refuses(work: Callable[[], Any]) -> bool:
+    """Whether ``work`` is refused because the model is being rebuilt with a source it reads."""
+    from fastapi import HTTPException
+
+    try:
+        work()
+    except HTTPException as refused:
+        assert getattr(refused, "code", None) == "data.source_being_rebuilt"
+        assert refused.status_code == 503 and "being rebuilt" in str(refused)
+        return True
+    return False
+
+
+ORDERS, STOCK = "SELECT ssn FROM sales.orders", "SELECT id FROM sales.stock"
+
+
+def _asked(state: Any, statement: str, sent: list[Sent]) -> Sent | str:
+    plans: list[Any] = []
+    if _refuses(lambda: plans.append(_planned(state, statement))):
+        return REFUSED
+    return _answered(state, plans[0], sent)
+
+
+@pytest.mark.parametrize("state", ["prod"], indirect=True)
+async def test_a_repointed_source_is_not_read_under_the_masks_of_the_model_before(
+    state, sent
+) -> None:
+    """One rebuild takes up what another worker saved: ``crm`` in another database, and a mask."""
+    await _build(state, masked=False, then=_unchanged)
+    await _connected(state)
+    assert _asked(state, ORDERS, sent) == ("d", False)
+    answers: list[tuple[Any, Any]] = []
+
+    def _both() -> None:
+        answers.append((_asked(state, ORDERS, sent), _asked(state, STOCK, sent)))
+
+    await _seen(
+        state, _both, lambda: _build(state, masked=True, then=_unchanged, database="elsewhere")
+    )
+    assert _asked(state, ORDERS, sent) == ("elsewhere", True)
+    in_order: list[Any] = [("d", False), REFUSED, ("elsewhere", True)]
+    of_crm = [crm for crm, _ in answers]
+    assert set(of_crm) == set(in_order)
+    assert of_crm == sorted(of_crm, key=in_order.index)
+    assert {erp for _, erp in answers} == {("d", False)}, "a source that did not change answers"
+
+
+@pytest.mark.parametrize("state", ["prod"], indirect=True)
+async def test_a_read_planned_before_a_source_was_repointed_is_not_sent_to_where_it_is_now(
+    state, sent
+) -> None:
+    await _build(state, masked=False, then=_unchanged)
+    await _connected(state)
+    orders, stock = _planned(state, ORDERS), _planned(state, STOCK)
+    await _build(state, masked=True, then=_unchanged, database="elsewhere")
+    assert _answered(state, orders, sent) == REFUSED
+    assert _answered(state, stock, sent) == ("d", False)
+
+
+@pytest.mark.parametrize("state", ["prod"], indirect=True)
+async def test_a_repointed_source_is_refused_until_a_build_ends_well(
+    state, sent, monkeypatch
+) -> None:
+    await _build(state, masked=False, then=_unchanged)
+    await _connected(state)
+    with monkeypatch.context() as broken:
+        _no_build_ends(broken)
+        for _ in range(2):  # the second finds the rows as the first took them up
+            with pytest.raises(ValueError, match="no build accepts"):
+                await _build(state, masked=True, then=_unchanged, database="elsewhere")
+            assert _asked(state, ORDERS, sent) == REFUSED
+            assert _asked(state, STOCK, sent) == ("d", False)
+    await _build(state, masked=True, then=_unchanged, database="elsewhere")
+    assert _asked(state, ORDERS, sent) == ("elsewhere", True)
+
+
+@pytest.mark.parametrize("state", ["prod"], indirect=True)
+async def test_a_command_of_a_repointed_source_is_refused_until_the_swap(state, sent) -> None:
+    from provisa.executor.function_dispatch import dispatch_function
+
+    await _build(state, masked=False, then=_unchanged)
+    await _connected(state)
+    rt = state._active_runtime()
+
+    def _called(source_id: str) -> bool:
+        command = {
+            "name": "read_orders",
+            "function_name": "orders",
+            "schema_name": "public",
+            "source_id": source_id,
+            "impl_kind": "source_procedure",
+        }
+        return _refuses(
+            lambda: _on_a_thread(state, lambda: dispatch_function(command, {}, state, ROLE))
+        )
+
+    rows = {sid: dict(row) for sid, row in rt.runtime_sources.items()}
+    rows["crm"]["database"] = "elsewhere"
+    with rt.building():
+        rt.take_source_rows(rows)
+        assert (_called("crm"), _called("erp")) == (True, False)
+        rt.publish_model()
+    assert (_called("crm"), _called("erp")) == (False, False)
+    assert sent
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "refused"),
+    [
+        ("database", "e", True),
+        ("mapping", {"k": "v"}, True),
+        ("binding", "own", True),
+        ("binding", "synthetic", False),
+        ("pool_max", 9, False),
+    ],
+)
+async def test_a_source_is_refused_for_a_change_of_what_a_read_reaches(
+    column, value, refused
+) -> None:
+    from provisa.api.org_runtime import _READS_FROM, OrgRuntime, SourcesRead
+
+    rt = OrgRuntime(org_id="default")
+    row: dict[str, Any] = {**dict.fromkeys(_READS_FROM), "binding": "unbound", "pool_max": 5}
+    with rt.building():
+        rt.take_source_rows({"crm": row})
+        rt.publish_model()
+    read = SourcesRead(rt, rt.served_model.source_moves)
+    with rt.building():
+        rt.take_source_rows({"crm": {**row, column: value}})
+    assert _refuses(lambda: read.refuse_moved(["crm"])) is refused
