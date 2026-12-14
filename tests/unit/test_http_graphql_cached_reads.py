@@ -167,6 +167,30 @@ def test_a_cached_answer_is_given_and_recorded_as_python_does(server, records, n
     _answered_as_python_does(server, records, _cached(query), variables, fields, role)
 
 
+def test_a_cached_answer_names_the_replicas_its_entry_was_built_from(server, records, store):
+    """REQ-1920: each field's record names the replicas that field was read from, as the entry
+    keeps them, whichever answers."""
+    name = next(n for n, (_, _, fields) in READS.items() if fields > 1)
+    query, variables, fields = READS[name]
+    query = _cached(query)
+    _ask(server, query, variables, role="masked")
+    held = redis.Redis.from_url(store.url())
+    built = {"source": "s", "schema": "a", "table": "t", "built_at": "2026-01-02T03:04:05+00:00"}
+    replicas = [[], [built]] + [[]] * (fields - 2)
+    for key in held.scan_iter("*:meta"):
+        meta = json.loads(held.get(key))
+        if len(meta["replicas"]) == fields:
+            held.set(key, json.dumps({**meta, "replicas": replicas}), keepttl=True)
+    _hit(server, query, variables, role="masked")
+    records.settled()
+
+    said = [{}, {"replicas": [built]}] + [{}] * (fields - 2)
+    for how in ({}, _PYTHONS):
+        _ask(server, query, variables, role="masked", **how)
+        ages = [r["data_age"] for r in records.take(fields + 1)[:-1]]
+        assert [{k: v for k, v in a.items() if k != "cache_age_seconds"} for a in ages] == said
+
+
 def test_a_page_of_another_origin_reads_the_cached_answer(server):
     query = _cached(READS["rows"][0])
     origin = {"Origin": "https://ui.example", "Cookie": "a=b"}

@@ -478,6 +478,8 @@ class _Target:
     org_id: str | None
     ttl: int
     table_ids: set[int]
+    # The replicas the statement's rows were read from, asked once the stream has drained.
+    replicas: Callable[[], list[dict[str, str]]]
 
 
 class ResponseCacheTee:
@@ -628,7 +630,13 @@ class ResponseCacheTee:
 
         t = self._target
         await store_result(
-            t.store, t.key, self._entry, ttl=t.ttl, table_ids=t.table_ids, org_id=t.org_id
+            t.store,
+            t.key,
+            self._entry,
+            ttl=t.ttl,
+            table_ids=t.table_ids,
+            org_id=t.org_id,
+            replicas=[t.replicas()],
         )
 
 
@@ -640,8 +648,9 @@ def new_tee(
     table_ids: set[int],
     bound: int,
     run: Callable[[Coroutine[Any, Any, Any]], Any] | None,
+    replicas: Callable[[], list[dict[str, str]]],
 ) -> ResponseCacheTee:
-    return ResponseCacheTee(_Target(store, key, org_id, ttl, table_ids), bound, run)
+    return ResponseCacheTee(_Target(store, key, org_id, ttl, table_ids, replicas), bound, run)
 
 
 __all__ = [

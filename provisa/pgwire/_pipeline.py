@@ -3133,6 +3133,14 @@ def _staged_plan(
     )
 
 
+async def _step_rows(plan: "_Plan", read: "_Plan", state: Any) -> QueryResult:
+    """The rows of ``read``, one step of the statement ``plan`` carries out in steps. The replicas
+    it was answered from are ``plan``'s: the statement's one audit row is ``plan``'s."""
+    result = (await _execute_plan_bound(read, state)).materialize()
+    plan.replicas_read = {**plan.replicas_read, **read.replicas_read}
+    return result
+
+
 async def _run_staged(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2131
     """Each stage's CTE read on its own -- its join's other side first, when one restricts it --
     its rows enriched and landed in its session table; then the statement, reading those tables.
@@ -3196,7 +3204,7 @@ async def _run_staged(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2131
         part = await route_governed(governed, params=given or None, as_of=run.as_of)
         part.audit = None  # the statement's one record is its own
         part.sources_read = plan.sources_read
-        return (await _execute_plan_bound(part, state)).materialize()
+        return await _step_rows(plan, part, state)
 
     landed: list[str] = []
     try:
@@ -3283,7 +3291,7 @@ async def _run_code_write(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2100
     from provisa.codesource import writes
 
     write, read = plan.code_write
-    rows = (await _execute_plan_bound(read, state)).materialize().rows if read else None
+    rows = (await _step_rows(plan, read, state)).rows if read else None
     count = await writes.run(state, write, rows)
     return QueryResult(rows=[], column_names=[], rowcount=count)
 
@@ -3347,7 +3355,7 @@ async def _run_keyed_write(plan: "_Plan", state: Any) -> QueryResult:  # REQ-039
     from provisa.pgwire.keyed_writes import writes
 
     two, read, route_write = plan.keyed_write
-    rows = (await _execute_plan_bound(read, state)).materialize().rows if read else None
+    rows = (await _step_rows(plan, read, state)).rows if read else None
     written = 0
     returned: list = []
     for statement, values in writes(two, rows):
@@ -3582,7 +3590,7 @@ async def _run_two_step(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2001
     import sqlglot.expressions as exp
 
     two = plan.two_step
-    answered = (await _execute_plan_bound(two.read, state)).materialize()
+    answered = await _step_rows(plan, two.read, state)
     rows = answered.rows
     if two.merge:
         names = list(answered.column_names)
@@ -4867,12 +4875,15 @@ async def finalize_audit(
     *,
     cache_hit: bool = False,
     cache_entry: Any = None,
+    cache_statement: int = 0,
     defer_to_drain: bool = False,
 ) -> None:
     """Write ``plan``'s audit row (REQ-074/REQ-1386). Idempotent per plan.
 
     ``cache_entry``: the response-cache entry a hit was served from — its age is the age of the
-    rows the statement was answered with.
+    rows the statement was answered with, and it names the replicas they were read from.
+    ``cache_statement``: which of the statements that entry answers this one is (a GraphQL
+    answer's root fields, in order).
 
     The row records the route the statement was answered by (``cache`` for a response-cache hit,
     else the plan's) and ``plan.row_count``, which a terminal sets before it finalizes.
@@ -4911,7 +4922,7 @@ async def finalize_audit(
         "answered_in": plan.answered_in,
         "time_travel": plan.cache_as_of,
         "data_age": (
-            data_age(plan, cache_entry if cache_hit else None)
+            data_age(plan, cache_entry if cache_hit else None, cache_statement)
             if status_code == 200  # noqa: PLR2004 - HTTP OK
             else None
         ),
@@ -5805,11 +5816,19 @@ def _cache_tee(plan: _Plan, state: Any, run: Any | None, wire_formats: list[int]
     policy = _response_cache_policy(plan, state)
     if policy is None:
         return None
+    from provisa.audit.provenance import replicas_read
     from provisa.cache.raw_sql import new_tee
 
     ttl, table_ids = policy
     tee = new_tee(
-        store, ck, _response_cache_org_id(state), ttl, table_ids, _response_cache_bound(), run
+        store,
+        ck,
+        _response_cache_org_id(state),
+        ttl,
+        table_ids,
+        _response_cache_bound(),
+        run,
+        functools.partial(replicas_read, plan),  # REQ-1920: kept in the entry, for a hit's record
     )
     if plan.row_limit is not None:
         # REQ-1949: a stream cut at its row limit is not kept as the statement's answer -- the
@@ -6205,6 +6224,11 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
     from provisa.transpiler.router import Route
 
     plan.refuse_moved()
+    steps = (plan.kept, plan.two_step, plan.staged, plan.code_write, plan.keyed_write)
+    if any(step is not None for step in steps):
+        # Carried out in steps: what each one's read was answered from is the statement's
+        # (_step_rows), not what residency found for all its tables together.
+        plan.replicas_read = {}
     if plan.kept is not None:
         # REQ-1942: a Reversible environment's mutation, kept in its change log.
         from provisa.pgwire.kept_mutations import keep
@@ -6257,6 +6281,7 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
             plan.span_attrs,
         )
         if len(result.rows) <= deliv.config.threshold:
+            plan.replicas_read = {}  # the source itself answered: a live read
             return result
         handle = await deliver(
             state,
@@ -6326,6 +6351,8 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
         assert plan.source_id is not None  # a DIRECT plan names its source
         await ensure_write_pool(state, plan.source_id)
 
+    if plan.route != Route.ENGINE:
+        plan.replicas_read = {}  # the source itself answers: a live read, whatever is replicated
     if plan.route == Route.ENGINE:
         assert plan.physical_sql is not None
         # ENGINE terminal (REQ-825): hand the federated SQL to the bound engine.

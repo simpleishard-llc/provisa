@@ -23,13 +23,15 @@ stage applied — once, where it was decided:
   row filter governed it (narrowed the rows it touched and checked the rows it left).
 
 ``data_age`` is taken at the terminal, from how the rows were answered: a response-cache hit
-gives the entry's age, a read as of a time gives that time, a live read gives nothing (current
-at ``logged_at``)."""
+gives the entry's age, a read as of a time gives that time, a read of replicas gives each replica
+read and when the build it was read from completed (``replicas``), a live read gives nothing
+(current at ``logged_at``). A cached answer gives the replicas it was built from, as its entry kept
+them: the replicas may have been built again since."""
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -173,13 +175,36 @@ def enforced_for_request(
     return _summary
 
 
-def data_age(plan: Any, cache_entry: Any) -> dict[str, Any] | None:
+def replicas_read(plan: Any) -> list[dict[str, str]]:
+    """Each replica ``plan``'s rows were read from, with when the build it was read from completed
+    (UTC, ISO 8601): what its audit row and its response-cache entry both record."""
+    return [
+        {"source": key[0], "schema": key[1], "table": key[2], "built_at": built_at.isoformat()}
+        for key, built_at in sorted(plan.replicas_read.items())
+    ]
+
+
+def cached_age(age_seconds: int, replicas: Sequence[dict[str, str]]) -> dict[str, Any]:
+    """The data age of a statement the response cache answered: its entry's age, and the replicas
+    the entry says the answer was built from."""
+    age: dict[str, Any] = {"cache_age_seconds": age_seconds}
+    if replicas:
+        age["replicas"] = list(replicas)
+    return age
+
+
+def data_age(plan: Any, cache_entry: Any, statement: int = 0) -> dict[str, Any] | None:
     """How old the rows a plan was answered with are, as far as the terminal can see: the age of
-    the response-cache entry it was served from (``cache_entry``, None when it was not), a read
-    as of a stated time; None for a live read."""
+    the response-cache entry it was served from (``cache_entry``, None when it was not) and the
+    replicas that entry was built from, the replicas it read itself, a read as of a stated time;
+    None for a live read. ``statement``: which of the entry's statements the plan's is."""
     age: dict[str, Any] = {}
     if cache_entry is not None:
-        age["cache_age_seconds"] = cache_entry.age_seconds
+        # Never the plan's own: residency may have run before the entry was found, and says what
+        # the replicas are now.
+        age = cached_age(cache_entry.age_seconds, cache_entry.replicas[statement])
+    elif replicas := replicas_read(plan):
+        age["replicas"] = replicas
     as_of = getattr(plan, "cache_as_of", None)
     if as_of is not None:
         age["as_of"] = as_of

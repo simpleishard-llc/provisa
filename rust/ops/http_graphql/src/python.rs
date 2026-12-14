@@ -220,6 +220,7 @@ mod here {
                 rows: record.rows,
                 region: None,
                 cache_age: record.cache_age,
+                cache_replicas: record.cache_replicas.clone(),
             };
             match self.queue.try_enqueue(Record::Parts(self.constant.clone(), event), self.haste) {
                 Ok(()) => Ok(()),
