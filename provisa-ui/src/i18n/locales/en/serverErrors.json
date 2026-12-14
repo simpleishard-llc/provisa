@@ -598,7 +598,8 @@
       "role_request_approved": "Role {{role}} approved for {{user}}",
       "column_request_approved": "Read granted to {{roles}} in {{domain}}",
       "relationship_same_entity_unpaired": "Relationship '{{relationship}}' cannot be marked same entity: its columns pair in order, and {{source_columns}} of {{source}} and {{target_columns}} of {{target}} are not the same number of columns",
-      "declared_size_missing": "Column '{{column}}': declaring its size needs a numeric type with a precision and a scale"
+      "declared_size_missing": "Column '{{column}}': declaring its size needs a numeric type with a precision and a scale",
+      "source_setting_null": "{{setting}} cannot be null: leave it out to keep what the source has"
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",

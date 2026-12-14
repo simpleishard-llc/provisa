@@ -1,0 +1,11 @@
+{
+  "approvalFlag": {
+    "label": "Vereist goedkeuring",
+    "tableHelp": "De goedkeuringshook wordt vóór elke query op deze tabel geraadpleegd en de query wordt pas uitgevoerd nadat hij die goedkeurt.",
+    "sourceHelp": "De goedkeuringshook wordt vóór elke query op een tabel van deze bron geraadpleegd en de query wordt pas uitgevoerd nadat hij die goedkeurt.",
+    "notConfigured": "Er is geen goedkeuringshook geconfigureerd, dus er wordt nog niets gevraagd. De instelling blijft bewaard en geldt zodra een hook is geconfigureerd.",
+    "coversAll": "De goedkeuringshook is voor elke query geconfigureerd en wordt dus geraadpleegd, of deze instelling nu aan of uit staat.",
+    "sourceCovers": "Bron {{source}} vereist al goedkeuring voor al haar tabellen, of deze instelling nu aan of uit staat.",
+    "unknown": "Kan niet controleren of een goedkeuringshook is geconfigureerd: {{message}}"
+  }
+}

@@ -273,6 +273,7 @@ export function TableEditForm({
           <TableQuerySection
             editingTable={editingTable}
             setEditingTable={setEditingTable}
+            editSource={editSource}
             updateEditCol={updateEditCol}
           />
         ))}

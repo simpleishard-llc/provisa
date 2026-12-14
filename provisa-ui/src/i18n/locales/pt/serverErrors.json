@@ -598,7 +598,8 @@
       "role_request_approved": "Papel {{role}} aprovado para {{user}}",
       "column_request_approved": "Leitura concedida a {{roles}} em {{domain}}",
       "relationship_same_entity_unpaired": "A relação '{{relationship}}' não pode ser marcada como a mesma entidade: as colunas são emparelhadas por ordem, e {{source_columns}} de {{source}} e {{target_columns}} de {{target}} não são o mesmo número de colunas",
-      "declared_size_missing": "Coluna '{{column}}': para declarar o tamanho é necessário um tipo numérico com precisão e escala"
+      "declared_size_missing": "Coluna '{{column}}': para declarar o tamanho é necessário um tipo numérico com precisão e escala",
+      "source_setting_null": "{{setting}} não pode ser null: omita-o para manter o valor da fonte"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",

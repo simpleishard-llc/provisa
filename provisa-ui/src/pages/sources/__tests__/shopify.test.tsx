@@ -87,6 +87,7 @@ describe("the Shopify setup in the Sources form", () => {
         changeSignal: "ttl",
         sentinelPath: "",
         freshnessGate: false,
+        approvalHook: false,
         maxLiveConcurrency: "",
         path: "",
         description: "",

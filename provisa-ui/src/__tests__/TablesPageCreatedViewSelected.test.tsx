@@ -127,6 +127,7 @@ function view(
     productIds: [], // REQ-1634
     enableAggregates: false,
     enableGroupBy: false,
+    approvalHook: false,
     canDeployToDb: false,
     writeOps: ["delete", "insert", "update"],
     live: null,
