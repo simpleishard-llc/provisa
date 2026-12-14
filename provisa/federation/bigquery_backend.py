@@ -16,11 +16,16 @@ from __future__ import annotations
 from typing import Any
 
 from provisa.federation.native_backend import NativeEngineBackend
+from provisa.transpiler.bind_style import BIGQUERY
 
 
 class BigQueryBackend(NativeEngineBackend):
     """A partial-federator warehouse: object/lake sources attach as external tables (SCAN), the rest
     land, and governed SQL runs against BigQuery with Arrow-native reads (Storage Read API)."""
+
+    #: REQ-913: BigQuery's named query parameters, as the direct driver's (``BigQueryDriver``):
+    #: ``@pN`` by name, sent typed beside the statement.
+    bind_style = BIGQUERY
 
     def _driver_errors(
         self,
