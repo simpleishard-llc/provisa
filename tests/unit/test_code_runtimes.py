@@ -126,6 +126,14 @@ def test_every_pinned_runtime_names_an_archive_for_each_platform_provisa_runs_on
                 assert pin.url_template == code_runtimes.PYPI_WHEEL
 
 
+def test_the_go_toolchain_comes_from_the_host_that_serves_its_file():
+    """REQ-2200: go.dev/dl only redirects to the file, and answered 404 for a published one
+    (run 49303137468); the pin names where the file is."""
+    pin = code_runtimes.RUNTIMES["go"]
+    for asset in pin.assets.values():
+        assert pin.url(asset) == f"https://dl.google.com/go/{asset.filename}"
+
+
 def test_a_pinned_wheel_is_unpacked_as_the_zip_it_is(tmp_path, monkeypatch):
     """REQ-2098: the host's pyarrow is a wheel, unpacked onto the host's path."""
     data = _zip({"pyarrow/__init__.py": b"", "pyarrow/lib.py": b""})

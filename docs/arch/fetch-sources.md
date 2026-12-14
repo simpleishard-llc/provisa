@@ -58,7 +58,7 @@ No declared dependency is a direct GitHub URL (the test checks `pyproject.toml`)
 | uv | the `uv` wheel, a declared dependency, from PyPI at install time | never fetched | PyPI already |
 | CPython (python-build-standalone) for a remote host's image | the `provisa-python-runtime` wheel for the image's platform, by `pip download --require-hashes` from the index pip is configured for; the archive inside is checked against python-build-standalone's published SHA-256 | first image built for a Python code source | PyPI, republished by the release (`packaging/python-runtime`) |
 | Linux `provisa` wheel for a code source's build image | the wheelhouse cache, then PyPI at the running version (`pypi.org` JSON listing, file from `files.pythonhosted.org`, SHA-256 checked), then a local source build | first build image with no cached wheel | PyPI |
-| Go toolchain | `go.dev/dl` | first Go code source | open question |
+| Go toolchain | `dl.google.com/go` (where `go.dev/dl` redirects) | first Go code source | open question |
 | Rust toolchain | `static.rust-lang.org` | first Rust code source | open question |
 | pyarrow wheel for the Python host | `files.pythonhosted.org` | first Python code source | PyPI already, but the URL is fixed |
 | apache-arrow for the Node host | `registry.npmjs.org` | first JavaScript code source | npm already, but the URL is fixed |
