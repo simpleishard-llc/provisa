@@ -42,6 +42,7 @@ import sqlglot
 from provisa.federation.execution_auth import plan_authorization
 from provisa.federation.model_answers import answers_in_force, holds_no_rows_aside, wakes_engine
 
+from provisa.api.org_runtime import sources_read as _sources_read
 from provisa.audit.pipeline import PendingAudit
 from provisa.core import handed_failure
 from provisa.core.session_time_zone import zone_cache_key
@@ -61,6 +62,7 @@ from provisa.pgwire.governed_plan import (
 )
 
 if TYPE_CHECKING:
+    from provisa.api.org_runtime import SourcesRead
     from provisa.compiler.directives import CacheHint
     from provisa.compiler.params import EntryStatement
     from provisa.pgwire.client_statement import ClientStatement
@@ -380,6 +382,16 @@ class _Plan:
     # REQ-2404: whether governance wrote the caller's own session values into the statement, so
     # it is this caller's alone and no read kept for the role.
     reads_session: bool = field(default=False)
+    # REQ-1914: the sources as the model this plan is governed by was read with them
+    # (``org_runtime.SourcesRead``). None for a plan minted under no model.
+    sources_read: "SourcesRead | None" = field(default_factory=_sources_read, repr=False)
+
+    def refuse_moved(self) -> None:
+        """Refuse the plan when a source it reads has changed its connection since its model was
+        read (REQ-1914): when planned, and again as each of its statements is sent. An answer from
+        the response cache reads no source."""
+        if self.sources_read is not None and self.cache_hit is None:
+            self.sources_read.refuse_moved(self.sources)
 
     def bound_statement(
         self, pools: Any, values: list | None = None
@@ -389,6 +401,7 @@ class _Plan:
         (``SourcePool.bind_style``)."""
         assert self.direct is not None, "a DIRECT plan without its lowered statement"
         assert self.source_id is not None  # a DIRECT plan names its source
+        self.refuse_moved()
         given = self.exec_params if values is None else values
         style = pools.bind_style(self.source_id)
         analyze = self.direct_explain
@@ -421,6 +434,7 @@ def engine_statement(
     ``values``, none when neither gives any): written from ``physical_tree`` for the engine's
     driver at execute time (``EngineRuntime.bound``), inside its EXPLAIN when the plan
     explains."""
+    plan.refuse_moved()
     given = plan.exec_params if values is None else values
     if given is None:
         given = []
@@ -557,6 +571,10 @@ async def _optimize_and_route(
     from provisa.fakes.read_sql import reads_fakes
     from provisa.transpiler.router import Route, RouteDecision, decide_route
 
+    # REQ-1914: before the stages below read any source for the statement.
+    _read = _sources_read()
+    if _read is not None and _read.moved:
+        _read.refuse_moved(extract_sources(governed_tree, gov_ctx, ctx))
     # REQ-1942: a table a Test (synthetic) environment holds no generated copy of is refused as
     # that, first -- before the API stage, which would ask its source (a synthetic environment
     # calls no source API) or refuse it for a parameter no value could make readable (REQ-1986).
@@ -2921,6 +2939,7 @@ async def _route_bounded(governed: "_Governed", **how: Any) -> _Plan:
 
     with statement_scratch() as scratch, governed_on(state, governed.surface, governed.role_id):
         plan = await route_governed(governed, **how)
+        plan.refuse_moved()  # a kept route is decided without reading the sources again
     plan.scratch = tuple(scratch)
     if how.get("explain") is None:
         plan.row_limit = governed.gov_ctx.row_limit
@@ -3161,6 +3180,7 @@ async def _run_staged(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2131
         )
         part = await route_governed(governed, params=given or None, as_of=run.as_of)
         part.audit = None  # the statement's one record is its own
+        part.sources_read = plan.sources_read
         return (await _execute_plan_bound(part, state)).materialize()
 
     landed: list[str] = []
@@ -6169,6 +6189,7 @@ def _kept_write(governed: Any) -> Any:
 async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027, REQ-028
     from provisa.transpiler.router import Route
 
+    plan.refuse_moved()
     if plan.kept is not None:
         # REQ-1942: a Reversible environment's mutation, kept in its change log.
         from provisa.pgwire.kept_mutations import keep
@@ -6816,6 +6837,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
                 sdl_joins=sdl_joins,
                 explain=explain,
             )
+            plan.refuse_moved()  # a kept route is decided without reading the sources again
     plan.warnings = list(found)
     return await _attach_live_caps(await _attach_tier_caps(plan, state), state)
 

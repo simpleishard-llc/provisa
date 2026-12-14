@@ -57,6 +57,7 @@ async def view_build_sql(mv: "MVDefinition", engine: Any) -> exp.Expr:
     if plan.route != Route.DIRECT:
         # Its inputs are made readable as the administrator's read's are, before it runs.
         await prepare_engine_residency(state, plan)
+        plan.refuse_moved()  # REQ-1914
         assert plan.physical_tree is not None  # an ENGINE plan always carries it
     if plan.columns is not None:
         # REQ-2131: a column transform's outputs are computed by its function, not the engine:
@@ -220,6 +221,7 @@ async def view_shape_sql(mv: "MVDefinition", engine: Any) -> exp.Expr:
     if plan.columns is not None:
         return await _transformed_shape_sql(mv, plan, engine)
     await prepare_engine_residency(state, plan)
+    plan.refuse_moved()  # REQ-1914
     assert plan.physical_tree is not None  # an ENGINE plan always carries it
     return plan.physical_tree
 

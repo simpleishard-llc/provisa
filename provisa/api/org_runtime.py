@@ -42,6 +42,7 @@ from dataclasses import dataclass, field, replace
 from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, ClassVar
 
+from provisa.api.errors import SourceBeingRebuilt
 from provisa.api.governed_model import GovernedModel, ModelPart, with_person
 from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart, set_part
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
@@ -49,6 +50,7 @@ from provisa.entitlements.lists import HeldEntitlements, HeldList, IdpLists
 from provisa.entitlements.mask import MaskCache
 from provisa.core import model_epochs, request_deadline
 from provisa.core.connection_loop import CrossLoopLock
+from provisa.core.env_classes import BINDING_COLUMN, SYNTHETIC
 from provisa.core.environments import PROD
 from provisa.executor.pool import SourcePool
 from provisa.federation.registered_tables_cache import RegisteredTablesCache
@@ -277,6 +279,10 @@ class OrgRuntime:
     # attach dynamically registered sources that are not in state.config (YAML-only). Keyed by
     # source_id; values are raw dicts from the DB sources table.
     runtime_sources: dict[str, dict] = field(default_factory=dict)
+    # REQ-1914: source id → how many times its connection has changed since this runtime was
+    # built. Its pool and its attach follow the rows before the model read with them is in force,
+    # so a read is refused a source this counts past its own model (:class:`SourcesRead`).
+    source_moves_now: dict[str, int] = field(default_factory=dict)
 
     # REQ-2228: each dbt model, by the (warehouse source, schema, relation) it is built at.
     dbt_model_tables: dict[tuple[str, str, str], tuple[str, str]] = field(default_factory=dict)
@@ -286,12 +292,6 @@ class OrgRuntime:
     # REQ-1266/REQ-286: the org's live-query engine -- its prod runtime's only; an environment's
     # live config runs once promoted. None until the runtime is built, and for an environment.
     live_engine: Any = None
-    # The organisation's API sources (source id → ApiSource: its address and credential) and the
-    # endpoints its API tables are served from ((source id, table name) → ApiEndpoint). Loaded
-    # from this organisation's control plane by its own build; source ids repeat across
-    # organisations, so these are the runtime's and never the process's.
-    api_sources: dict[str, Any] = field(default_factory=dict)
-    api_endpoints: dict[tuple[str, str], Any] = field(default_factory=dict)
     # The organisation's event loop as its wiring left it (events.app_wiring): the processors its
     # tick drains, the replicas its nodes watch and what reads them, the views waiting on an input,
     # the nodes with a poll job, and what a landed input tells. Node names repeat across
@@ -397,6 +397,9 @@ class OrgRuntime:
     source_approval_hooks = ModelPart[dict[str, bool]]()
     replica_stamp = ModelPart[int | None]()
     read_at = ModelPart[int | None]()
+    source_moves = ModelPart[dict[str, int]]()
+    api_sources = ModelPart[dict[str, Any]]()
+    api_endpoints = ModelPart[dict[tuple[str, str], Any]]()
     user_attributes = ModelPart[dict[str, dict[str, str]]]()
     held_entitlements = ModelPart[dict[str, HeldEntitlements]]()
     role_owner_rows = ModelPart[dict[str, tuple[HeldList, ...]]]()
@@ -623,6 +626,22 @@ class OrgRuntime:
         }
         model_epochs.moved()
 
+    def take_source_rows(self, rows: dict[str, dict]) -> None:
+        """The connections (``sources`` rows) the work building a model read. Every source one of
+        them changes or drops is refused, from now, to each read governed by another model: its
+        pool and its attach follow these rows before the masks of the same change are in force. A
+        build that ends without its model in force leaves it refused until one does."""
+        build = self._build_here("take_source_rows")
+        moved = {
+            sid: self.source_moves_now.get(sid, 0) + 1
+            for sid, row in self.runtime_sources.items()
+            if sid not in rows or _moved(row, rows[sid])
+        }
+        if moved:
+            self.source_moves_now = {**self.source_moves_now, **moved}
+        build.model.source_moves = self.source_moves_now
+        self.runtime_sources = rows
+
     def take_off_source(self, lost: ReplicaRoutes) -> None:
         """Take each table ``lost`` reads from a synthetic copy, or refuses, off its source in the
         model in force, from now (``replica_address.off_source``)."""
@@ -725,6 +744,76 @@ class _Bound:
 
 
 _models: ContextVar[_Bound | None] = ContextVar("governed_model_bound", default=None)
+
+
+#: The columns of a ``sources`` row that say what a read of the source reaches, and as whom.
+_READS_FROM = (
+    "type",
+    "host",
+    "port",
+    "database",
+    "username",
+    "password_ref",
+    "path",
+    "base_url",
+    "mapping",
+    "download_from",
+    "federation_hints",
+    BINDING_COLUMN,
+    "use_pgbouncer",
+    "pgbouncer_port",
+)
+
+
+def _moved(was: Mapping[str, Any], now: Mapping[str, Any]) -> bool:
+    """Whether a read of the source that followed row ``was`` reaches something else by ``now``.
+    Bound to a synthetic store it holds no connection, and its reads have left it
+    (``take_off_source``): each table is read from its copy or refused by name."""
+    if now[BINDING_COLUMN] == SYNTHETIC:
+        return False
+    return any(was[column] != now[column] for column in _READS_FROM)
+
+
+@dataclass(frozen=True)
+class SourcesRead:
+    """The sources as the model one read is governed by was read with them (REQ-1914). Taken as
+    the read is planned; asked again as its statement is sent, which may be after a wait."""
+
+    runtime: OrgRuntime
+    moves: Mapping[str, int]
+
+    @property
+    def moved(self) -> bool:
+        return self.runtime.source_moves_now is not self.moves
+
+    def refuse_moved(self, sources: Iterable[str]) -> None:
+        """Refuse the read when the connection of one of ``sources`` has changed since."""
+        if not self.moved:
+            return
+        now = self.runtime.source_moves_now
+        for source in sorted(sources):
+            if now.get(source, 0) != self.moves.get(source, 0):
+                raise SourceBeingRebuilt(source)
+
+
+def sources_read() -> SourcesRead | None:
+    """The sources of the model this work is governed by; None for work bound to no model."""
+    bound = _models.get()
+    if bound is None or not bound.open:
+        return None
+    return SourcesRead(bound.runtime, bound.model.source_moves)
+
+
+def refuse_moved(state: Any, sources: Iterable[str]) -> None:
+    """Refuse this work a source whose connection has changed since its model was read: the one it
+    is bound to, else the one in force. A state that routes nothing (one made for one org) is not
+    rebuilt beside its requests."""
+    read = sources_read()
+    if read is None and hasattr(type(state), "_active_runtime"):
+        runtime = state._active_runtime()
+        read = SourcesRead(runtime, runtime.model.source_moves)
+    if read is not None:
+        read.refuse_moved(sources)
 
 
 @contextmanager
