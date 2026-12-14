@@ -45,6 +45,13 @@ _DOCUMENTS = {
     "Data Requirements": _BOTH,
     "Pet Classification Methodology": _BOTH,
 }
+#: The columns searched: the two tagged in the configuration, and each domain's document sections.
+_SEARCHED = (
+    "pet-store.message",
+    "pet-store.body",
+    "shelter.description",
+    "shelter.body",
+)
 
 
 @pytest.fixture(scope="module")
@@ -109,6 +116,25 @@ def _until(inst: Instance, what: str, read: Callable[[], Any], done: Callable[[A
     return found
 
 
+def _embedded(inst: Instance) -> None:
+    """Every searched column's embedding has finished, as the admin page states it."""
+
+    def states() -> dict[str, str]:
+        r = httpx.post(
+            f"{inst.url}/admin/graphql",
+            json={"query": "{ textEmbeddings { domainId columnName state error } }"},
+            headers={"X-Provisa-Role": _ADMIN},
+            timeout=120,
+        )
+        assert r.status_code == 200 and "errors" not in r.json(), r.text
+        return {
+            f"{c['domainId']}.{c['columnName']}": c["error"] or c["state"]
+            for c in r.json()["data"]["textEmbeddings"]
+        }
+
+    _until(inst, "embeddings", states, lambda s: s == dict.fromkeys(_SEARCHED, "finished"))
+
+
 def _documents(inst: Instance, role: str = _ADMIN) -> dict[str, dict]:
     return {
         d["title"]: d for d in _get(inst, "/admin/reference-library/documents", role)["documents"]
@@ -148,6 +174,7 @@ def test_the_entities_are_built(instance: Instance):
 def test_a_search_by_meaning_finds_rows_and_a_document_passage(instance: Instance):
     """Neither question is worded as what answers it: a vocal breed, and the policy's rule for
     matching an adopter to a breed."""
+    _embedded(instance)
 
     def answered(question: str, table: str, text: str) -> None:
         _until(
@@ -169,6 +196,8 @@ def test_a_search_by_meaning_finds_rows_and_a_document_passage(instance: Instanc
 
 
 def test_a_search_by_word_finds_rows_of_both_domains(instance: Instance):
+    _embedded(instance)
+
     def hits() -> set[tuple[str, str]]:
         return {
             (h["table"], h["snippet"])
@@ -185,6 +214,7 @@ def test_a_search_by_word_finds_rows_of_both_domains(instance: Instance):
 
 def test_a_role_of_one_domain_is_shown_nothing_of_the_other(instance: Instance):
     """Asked in SQL, which acts as the role named: with no login, the admin routes gate no domain."""
+    _embedded(instance)
     assert any(h["table"] == "animal_breeds" for h in _search(instance, "socialization")), (
         "the administrator finds the shelter's row"
     )

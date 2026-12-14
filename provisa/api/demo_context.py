@@ -156,7 +156,13 @@ async def load(log: logging.Logger) -> None:
     if directory is None:
         return
     assert state.model_db is not None, "a started demo has its model store"
+    # A search reads the embeddings table of every tagged column, and fails while one has none: of
+    # no column named, the refresh makes each table and embeds nothing. The configuration's columns
+    # have theirs before the documents are read, and the documents' own as soon as they are.
+    nothing: frozenset[tuple[int, str]] = frozenset()
+    await text_runtime.refresh_all(state, only=nothing)
     log.warning("demo context: %d documents loaded", await load_documents(state, directory))
+    await text_runtime.refresh_all(state, only=nothing)
     await refresh_all()
     # Each on its own: a column whose source is down does not hold back the others.
     async with state.model_db.acquire() as conn:
