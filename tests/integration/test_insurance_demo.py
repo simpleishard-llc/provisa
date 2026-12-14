@@ -191,6 +191,15 @@ def test_every_county_of_the_book_has_its_hazard_risk(server):
     assert missing == [], f"counties of the book with no NRI row: {missing}"
 
 
+def test_every_column_of_the_answer_has_values(server):
+    """A measure the public data stops carrying lands as a column of nulls: the read of it has no
+    error, and what filters or sorts by it answers nothing, or no order."""
+    rows = query(server, f"SELECT * FROM {_VIEW}")
+    assert len(rows) == _COUNTIES
+    empty = [column for column in rows[0] if all(r[column] is None for r in rows)]
+    assert empty == [], f"columns of the answer with no value in any county: {empty}"
+
+
 def test_the_answer_is_the_same_live_and_built(server):
     sql = f"SELECT county_fips, policies, tiv, risk_rating FROM {_VIEW} ORDER BY county_fips"
     live = query(server, sql)
