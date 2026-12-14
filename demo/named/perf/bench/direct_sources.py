@@ -845,7 +845,7 @@ def tables(results: Iterable[Mapping[str, Any]]) -> str:
                         f"{'yes' if said['fits'] else 'no'} | "
                         f"{connections_needed(call['pool']['wall_ms']):.0f}"
                         if key != "freshness"
-                        else " | | | "
+                        else " |  |  | "
                     )
                     call_rows.append(
                         f"| {read} | {size} | {key} | {one['cpu_ms']:.3f} | "
