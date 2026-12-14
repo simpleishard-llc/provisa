@@ -71,6 +71,11 @@ def template_org_id(demo: str) -> str:
     return f"{TEMPLATE_PREFIX}{demo}"
 
 
+#: The demo a visitor sandbox's own process is started for, named by its supervisor: started ahead
+#: of its open, the sandbox has no record in the control plane yet.
+SANDBOX_DEMO_ENV = "PROVISA_SANDBOX_DEMO"
+
+
 def new_sandbox_org_id() -> str:
     """A fresh sandbox org id: ``sbx`` and 12 random hex digits (``t`` is not one, so a sandbox's
     id never begins as a template's) -- on the regions sandbox tier (REQ-2068) ``sbxr``, this

@@ -45,7 +45,8 @@ const STAGES: Record<string, string> = {
   // Its demo's own server waits in line to start: the place is said apart (queuePlaceOf).
   "sandbox.demo_queued": "demoOpenPage.starting",
 };
-const QUEUED = "sandbox.demo_queued";
+/** Refusals that name a place in line while the demo waits in one. */
+const QUEUEING = new Set(["sandbox.demo_queued", "sandbox.demo_not_ready"]);
 const NOT_READY = "demoOpenPage.starting";
 /** The connection lost, or a gateway's answer: a server restarting, so waited through. */
 const CONNECTING = "demoOpenPage.connecting";
@@ -64,8 +65,17 @@ const STARTING_POLL_MS = 5000;
 /** How many status answers pass before the demo is opened anyway: an open is what asks the node
  * for its stores, and its status does not say when that is needed. */
 const OPEN_AGAIN_POLLS = 12;
-/** What a cold start takes, as the front door states it (terraform/gcp-saas/front-door/proxy.py). */
-const COLD_START_S = 300;
+/** What a wait takes at most, which the bar is filled against: the demo server's machine waking, as
+ * the front door states it (terraform/gcp-saas/front-door/proxy.py), or, up, an idle demo's start,
+ * as the page says it (demoOpenPage.coldStart). */
+const MACHINE_START_S = 300;
+const DEMO_START_S = 180;
+/** The stages of the machine's own start. */
+const MACHINE_STAGES = new Set([
+  "demoOpenPage.coordinatorWaking",
+  "demoOpenPage.coordinatorUpdating",
+  "demoOpenPage.serverStarting",
+]);
 /** Past this an open still under way is called a failure. It is far beyond a cold start: the
  * server names one it knows of (sandbox.failed_to_start, after ten minutes), and a template built
  * for the first time takes longer than a start. */
@@ -96,10 +106,11 @@ function stageOf(e: unknown): string | null {
   return status !== null && status >= 502 ? CONNECTING : null;
 }
 
-/** The place in line a failed call says: a refusal naming the demo's own server waiting in line to
- * start; null for any other. */
+/** The place in line a failed call says: the demo's own server waiting in line to start, or, up,
+ * its turn to be prepared (a demo not ready that names a position); null for any other. */
 function queuePlaceOf(e: unknown): QueuePlace | null {
-  if (!(e instanceof SandboxRefused) || e.code !== QUEUED) return null;
+  if (!(e instanceof SandboxRefused) || !QUEUEING.has(e.code ?? "")) return null;
+  if (e.params.position === undefined) return null;
   return {
     position: e.params.position as number,
     estimated_seconds: e.params.estimated_seconds as number | null,
@@ -225,7 +236,8 @@ export function DemoOpenPage() {
   const opening = ownData ? "demoOpenPage.openingOwnData" : "demoOpenPage.opening";
   const waiting = t(stage ?? (slow ? NOT_READY : opening));
   // Held short of full: past the estimate the page is still only waiting.
-  const progress = Math.min((seconds * 100) / COLD_START_S, 95);
+  const longest = MACHINE_STAGES.has(stage ?? "") ? MACHINE_START_S : DEMO_START_S;
+  const progress = Math.min((seconds * 100) / longest, 95);
 
   const retry = () => {
     setRefusal(null);

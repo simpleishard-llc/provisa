@@ -148,6 +148,28 @@ async def test_templates_are_given_their_turn_in_rank_order_at_the_configured_co
     assert order.preparing() == set() and order.waiting() == []
 
 
+async def test_a_template_waiting_for_its_turn_has_a_place_in_line_and_an_estimate():
+    """REQ-2006: a visitor whose demo's template waits for its turn is told so, with about how
+    long until it from how long the turns before it took."""
+    machine = _Machine([_demo(name) for name in ("a", "b", "c", "d", "e", "f")])
+    order = machine.order(at_once=1)
+    await _pass(order)
+    assert order.place("a") is None  # it has its turn
+    assert order.place("unknown") is None
+    assert order.place("b") == {"position": 1, "estimated_seconds": None}
+    order.prefer("f")
+    assert order.place("f") == {"position": 1, "estimated_seconds": None}
+    assert order.place("b") == {"position": 2, "estimated_seconds": None}
+    for name, seconds in (("a", 20.0), ("f", 30.0), ("b", 40.0)):
+        machine.now += seconds
+        machine.finish(name, "ready")
+        await _pass(order)
+    # c has its turn; d and e wait behind it, each turn an average of the last three.
+    assert order.preparing() == {"c"}
+    assert order.place("d") == {"position": 1, "estimated_seconds": 30}
+    assert order.place("e") == {"position": 2, "estimated_seconds": 60}
+
+
 async def test_a_template_process_a_visitor_started_waits_for_its_turn():
     """The UI server reaches a demo's template at its own process, so a visitor's request starts
     one before its turn: it prepares nothing until it is given its turn."""
