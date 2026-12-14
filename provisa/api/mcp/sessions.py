@@ -28,6 +28,7 @@ from contextvars import ContextVar
 from dataclasses import replace
 from typing import Any
 
+from provisa.api.engine_error_names import client_value
 from provisa.core.platform_state import mcp_sessions as store
 from provisa.core.platform_state.mcp_sessions import McpSession
 from provisa.core.request_thread import Scope, run_on_request_thread
@@ -87,8 +88,11 @@ async def _answer(send: Any, status: int, error: str | None = None) -> None:
     request it refuses before reading it, or an empty body when there is no ``error``."""
     body = b""
     if error is not None:
-        detail = {"code": -32600, "message": error}  # JSON-RPC's "invalid request"
-        body = json.dumps({"jsonrpc": "2.0", "id": "server-error", "error": detail}).encode("utf-8")
+        # -32600: JSON-RPC's "invalid request".
+        answer = client_value(
+            {"jsonrpc": "2.0", "id": "server-error", "error": {"code": -32600, "message": error}}
+        )
+        body = json.dumps(answer).encode()
     headers = [(b"content-type", b"application/json"), (b"content-length", b"%d" % len(body))]
     await send({"type": "http.response.start", "status": status, "headers": headers})
     await send({"type": "http.response.body", "body": body})

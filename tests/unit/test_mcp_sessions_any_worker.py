@@ -152,14 +152,8 @@ async def test_a_session_ended_on_one_worker_is_over_on_every_worker(state):
                 assert (await http.post("/mcp", json=_PING, headers=session)).status_code == 404
 
 
-async def test_a_session_ended_by_a_role_probe_is_over_on_every_worker(state, monkeypatch):
+async def test_a_session_ended_by_a_role_probe_is_over_on_every_worker(state, _role_probe_events):
     # REQ-2076: the worker that saw the probe is not the only one to refuse the session.
-    from provisa.security import role_probe
-
-    async def _recorded(_probe: Any) -> None:
-        return None
-
-    monkeypatch.setattr(role_probe, "record", _recorded)
     call = {
         "jsonrpc": "2.0",
         "id": 3,
@@ -171,6 +165,7 @@ async def test_a_session_ended_by_a_role_probe_is_over_on_every_worker(state, mo
             session = {**_ACCEPT, "mcp-session-id": await _opened(http)}
             refused = await http.post("/mcp", json=call, headers=session)
             assert "not among the roles" in refused.text
+            assert [event.requested for event in _role_probe_events] == ["admin"]
             for _ in range(2):
                 assert (await http.post("/mcp", json=_PING, headers=session)).status_code == 404
 
