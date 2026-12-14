@@ -503,6 +503,7 @@
       "registry_field_required": "Source '{{source}}' : l'authentification du registre de schémas '{{method}}' exige {{field}}",
       "registry_path_not_absolute": "Source '{{source}}' : {{field}} doit être un chemin absolu, reçu '{{path}}'",
       "column_scope_invalid": "La colonne '{{column}}' a la portée '{{scope}}' ; la portée d'une colonne est l'une de {{scopes}}",
+      "declared_size_missing": "Colonne '{{column}}' : déclarer sa taille exige un type numérique avec une précision et une échelle",
       "column_alias_taken": "Les colonnes {{columns}} de la table '{{table}}' ont toutes l'alias '{{alias}}' ; un alias de colonne est unique dans sa table",
       "column_field_name_taken": "Les colonnes {{columns}} de la table '{{table}}' seraient toutes le champ GraphQL '{{field}}' ; donnez à l'une d'elles son propre alias",
       "microsoft_365_invalid": "Source Microsoft 365 {{source}} : {{error}}",

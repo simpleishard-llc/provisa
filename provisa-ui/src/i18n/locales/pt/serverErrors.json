@@ -503,6 +503,7 @@
       "registry_field_required": "Origem '{{source}}': a autenticação do registro de esquemas '{{method}}' exige {{field}}",
       "registry_path_not_absolute": "Origem '{{source}}': {{field}} deve ser um caminho absoluto, recebido '{{path}}'",
       "column_scope_invalid": "A coluna '{{column}}' tem o escopo '{{scope}}'; o escopo de uma coluna é um de {{scopes}}",
+      "declared_size_missing": "Coluna '{{column}}': para declarar o tamanho é necessário um tipo numérico com precisão e escala",
       "column_alias_taken": "As colunas {{columns}} da tabela '{{table}}' têm todas o alias '{{alias}}'; um alias de coluna é único na sua tabela",
       "column_field_name_taken": "As colunas {{columns}} da tabela '{{table}}' seriam todas o campo GraphQL '{{field}}'; dê a uma delas um alias próprio",
       "microsoft_365_invalid": "Fonte do Microsoft 365 {{source}}: {{error}}",

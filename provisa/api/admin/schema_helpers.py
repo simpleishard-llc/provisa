@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from provisa.llm.client import Completion, ProvisaLLMClient
 
 from provisa.api_source.openapi_endpoint import normalize_op_id
+from provisa.core.ir_types import measured_type
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.api.admin.types import (
     ComputedColumnType,
@@ -456,6 +457,7 @@ async def _fetch_table_with_columns(
             or apply_gql_name(r["column_name"], row.get("gql_naming_convention")),
             description=r.get("description"),
             data_type=r.get("data_type"),
+            measured_type=measured_type(r.get("data_type"), r.get("native_type")),  # REQ-826
             subtype=r.get("subtype"),  # REQ-2171
             native_filter_type=r.get("native_filter_type"),
             native_filter_required=native_filter_required(

@@ -503,6 +503,7 @@
       "registry_field_required": "Quelle '{{source}}': Die Schema-Registry-Authentifizierung '{{method}}' erfordert {{field}}",
       "registry_path_not_absolute": "Quelle '{{source}}': {{field}} muss ein absoluter Pfad sein, erhalten: '{{path}}'",
       "column_scope_invalid": "Spalte '{{column}}' hat den Geltungsbereich '{{scope}}'; zulässig ist einer von {{scopes}}",
+      "declared_size_missing": "Spalte '{{column}}': Um ihre Größe zu deklarieren, braucht sie einen numerischen Typ mit Genauigkeit und Nachkommastellen",
       "column_alias_taken": "Die Spalten {{columns}} der Tabelle '{{table}}' haben alle den Alias '{{alias}}'; ein Spaltenalias ist innerhalb seiner Tabelle eindeutig",
       "column_field_name_taken": "Die Spalten {{columns}} der Tabelle '{{table}}' wären alle das GraphQL-Feld '{{field}}'; geben Sie einer von ihnen einen eigenen Alias",
       "microsoft_365_invalid": "Microsoft-365-Quelle {{source}}: {{error}}",

@@ -503,6 +503,7 @@
       "registry_field_required": "Source '{{source}}': schema registry authentication '{{method}}' requires {{field}}",
       "registry_path_not_absolute": "Source '{{source}}': {{field}} must be an absolute path, got '{{path}}'",
       "column_scope_invalid": "Column '{{column}}' has scope '{{scope}}'; a column's scope is one of {{scopes}}",
+      "declared_size_missing": "Column '{{column}}': declaring its size needs a numeric type with a precision and a scale",
       "column_alias_taken": "Columns {{columns}} of table '{{table}}' all have the alias '{{alias}}'; a column alias is unique within its table",
       "column_field_name_taken": "Columns {{columns}} of table '{{table}}' would all be the GraphQL field '{{field}}'; give one of them an alias of its own",
       "microsoft_365_invalid": "Microsoft 365 source {{source}}: {{error}}",

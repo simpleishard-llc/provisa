@@ -42,6 +42,19 @@ class NumericSizeInvalid(ValueError):
         )
 
 
+class DeclaredSizeMissing(ValueError):
+    """A column whose size is declared as it stands, with a type that gives no numeric size
+    (REQ-826, A MEASURED SIZE CAN BE DECLARED)."""
+
+    def __init__(self, column: str, data_type: str | None) -> None:
+        self.column = column
+        self.data_type = data_type
+        super().__init__(
+            f"column {column!r}: declaring its size needs a numeric type with a precision and "
+            f"scale, e.g. numeric(38,2); its type is {data_type or 'not given'}"
+        )
+
+
 def require_numeric_size(precision: object, scale: object) -> tuple[int, int]:
     """(precision, scale) when they size a numeric column, else :class:`NumericSizeInvalid`."""
     if (
@@ -69,6 +82,17 @@ def numeric_size(data_type: str | None) -> tuple[int, int] | None:
     if sized is None:
         return None
     return require_numeric_size(int(sized[1]), int(sized[2]))
+
+
+def require_size_given(column: str, data_type: str | None) -> None:
+    """Refuse (:class:`DeclaredSizeMissing`) a column whose size is declared as it stands and
+    whose type gives none a numeric can have."""
+    try:
+        size = numeric_size(data_type)
+    except NumericSizeInvalid as invalid:
+        raise DeclaredSizeMissing(column, data_type) from invalid
+    if size is None:
+        raise DeclaredSizeMissing(column, data_type)
 
 
 def numeric_arrow_type(data_type: str | None) -> pa.DataType:

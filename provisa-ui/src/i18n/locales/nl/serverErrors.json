@@ -503,6 +503,7 @@
       "registry_field_required": "Bron '{{source}}': schema-registryauthenticatie '{{method}}' vereist {{field}}",
       "registry_path_not_absolute": "Bron '{{source}}': {{field}} moet een absoluut pad zijn, ontvangen '{{path}}'",
       "column_scope_invalid": "Kolom '{{column}}' heeft bereik '{{scope}}'; het bereik van een kolom is een van {{scopes}}",
+      "declared_size_missing": "Kolom '{{column}}': om de grootte te declareren is een numeriek type met precisie en schaal nodig",
       "column_alias_taken": "De kolommen {{columns}} van tabel '{{table}}' hebben allemaal de alias '{{alias}}'; een kolomalias is uniek binnen zijn tabel",
       "column_field_name_taken": "De kolommen {{columns}} van tabel '{{table}}' zouden allemaal het GraphQL-veld '{{field}}' worden; geef een van hen een eigen alias",
       "microsoft_365_invalid": "Microsoft 365-bron {{source}}: {{error}}",

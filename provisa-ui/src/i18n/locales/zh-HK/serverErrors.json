@@ -503,6 +503,7 @@
       "registry_field_required": "資料來源「{{source}}」：綱要註冊表驗證「{{method}}」需要 {{field}}",
       "registry_path_not_absolute": "資料來源「{{source}}」：{{field}} 必須是絕對路徑，實際為「{{path}}」",
       "column_scope_invalid": "欄位「{{column}}」的範圍為「{{scope}}」；欄位的範圍須為 {{scopes}} 其中之一",
+      "declared_size_missing": "欄「{{column}}」：宣告其大小需要帶有精度和小數位數的數值類型",
       "column_alias_taken": "表 '{{table}}' 的欄 {{columns}} 都使用了別名 '{{alias}}'；欄別名在其表內必須唯一",
       "column_field_name_taken": "表 '{{table}}' 的欄 {{columns}} 都會成為 GraphQL 欄位 '{{field}}'；請為其中一欄指定獨立的別名",
       "microsoft_365_invalid": "Microsoft 365 數據來源 {{source}}：{{error}}",
