@@ -68,13 +68,14 @@ export function useTagAssignments() {
 const NO_TECHNICAL_SCOPE: TechnicalScope = { domains: [], builtInDomains: [], removedTableIds: [] };
 
 /** REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the technical domains (built in and tagged)
- *  and the tables of one brought back by taking technical off them; ``loaded`` once read. */
+ *  and the tables of one brought back by taking technical off them; ``loaded`` once read, ``error``
+ *  where the read failed. */
 export function useTechnicalScope(enabled = true) {
-  const { data } = useQuery<{ technicalScope: TechnicalScope }>(TECHNICAL_SCOPE_QUERY, {
+  const { data, error } = useQuery<{ technicalScope: TechnicalScope }>(TECHNICAL_SCOPE_QUERY, {
     skip: !enabled,
     fetchPolicy: "cache-and-network",
   });
-  return { technicalScope: data?.technicalScope ?? NO_TECHNICAL_SCOPE, loaded: !!data };
+  return { technicalScope: data?.technicalScope ?? NO_TECHNICAL_SCOPE, loaded: !!data, error };
 }
 
 /** The ids of the tags offered on ``target``, as the server places it in its domains (null until
