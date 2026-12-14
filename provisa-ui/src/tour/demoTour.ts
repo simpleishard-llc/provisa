@@ -404,6 +404,8 @@ function demoTourStep(
     return {
       ...page,
       openQuery: { stateKey: "query", text: example.query },
+      // Its answer, not the response pane, which is there while the query still runs.
+      readySelector: "[data-graphql-answered]",
       element: ".graphiql-response",
       waitMs: RESULT_WAIT_MS,
     };
@@ -537,13 +539,11 @@ function demoTourStep(
       actions: [
         { do: "press", target: { testId: "find-terms-mode-url" } },
         { do: "fill", target: { testId: "find-terms-url" }, value: url },
-        ...domains.map(
-          (domain): UiAction => ({
-            do: "choose",
-            target: { testId: "find-terms-domains" },
-            option: domain,
-          }),
-        ),
+        ...domains.map((domain): UiAction => ({
+          do: "choose",
+          target: { testId: "find-terms-domains" },
+          option: domain,
+        })),
         { do: "press", target: { testId: "find-terms-start" } },
         { do: "press", target: { testId: "find-terms-cancel" } },
       ],
