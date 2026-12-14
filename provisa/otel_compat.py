@@ -532,9 +532,26 @@ def stage(
         _add_stage_time(request, key, started, cpu_started)
 
 
+def stage_duration(name: str, elapsed_ms: float) -> tuple[str, float]:
+    """The request span attribute a stage's duration is reported in, and its value."""
+    return _stage_attr(name, "ms"), round(elapsed_ms, 3)
+
+
+def add_stage_time(name: str, elapsed_s: float, cpu_s: float) -> None:
+    """Add to the request's stage ``name`` what its caller measured: for a stage done in pieces,
+    with other work between them. No span in either detail; a no-op outside a request."""
+    request = _live_request_span()
+    if request is not None:
+        _add_stage_ms(request, name, elapsed_s * 1000, cpu_s * 1000)
+
+
 def _add_stage_time(request: Any, key: str, started: float, cpu_started: float) -> None:
     elapsed_ms = (time.perf_counter() - started) * 1000
     cpu_ms = (time.thread_time() - cpu_started) * 1000
+    _add_stage_ms(request, key, elapsed_ms, cpu_ms)
+
+
+def _add_stage_ms(request: Any, key: str, elapsed_ms: float, cpu_ms: float) -> None:
     ms_attr, cpu_attr = _stage_attr(key, "ms"), _stage_attr(key, "cpu_ms")
     count_attr = _stage_attr(key, "count")
     recorded = request.attributes
