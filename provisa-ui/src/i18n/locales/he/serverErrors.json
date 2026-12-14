@@ -141,6 +141,7 @@
       "unknown_command": "פקודה לא מוכרת '{{name}}'",
       "write_not_admitted": "התפקיד '{{role}}' אינו רשאי לבצע כתיבה זו: כתיבה דורשת את הרשאת הכתיבה, גישת כתיבה לכל עמודה שנכתבת, ושורות שמסנן השורות של התפקיד מתיר.",
       "write_not_supported": "'{{table}}' אינה מקבלת {{operation}}: המקור שלה אינו יכול לבצע זאת",
+      "source_being_rebuilt": "המקור '{{source}}' השתנה והמודל נבנה מחדש איתו: יש לנסות שוב בעוד רגע",
       "source_unbound": "למקור '{{source}}' אין חיבור בסביבה '{{env}}': יש לקשר אותו או להעתיק אותו מחדש מסביבת האב",
       "system_catalog_unavailable": "הקטלוג '{{catalog}}' של המנוע נמצא בתהליך רישום. יש לנסות שוב בעוד רגע.",
       "domain_not_accessible": "לתפקיד '{{role_id}}' אין גישה לתחום '{{domain}}'",
@@ -591,9 +592,12 @@
       "table_not_in_graphql": "{{table}} אינה חשופה בסכמת GraphQL המהודרת של אף תפקיד",
       "table_not_in_cypher": "{{table}} אינה חשופה בסכמת הגרף Cypher המהודרת",
       "relationship_column_not_registered": "הקשר '{{relationship}}' מצטרף על עמודה שאינה רשומה בטבלה '{{table}}': {{columns}}. יש לרשום תחילה את העמודה בטבלה.",
+      "key_column_unsized": "לטבלה '{{table}}' יש מפתח על עמודה מספרית ללא דיוק וקנה מידה: {{columns}}. יש להגדיר גודל לעמודה.",
+      "numeric_size_invalid": "העמודה {{table}}.{{column}} מוצהרת כ-'{{declared}}', גודל שעמודה מספרית אינה יכולה לקבל: הדיוק הוא בין 1 ל-76, וקנה המידה הוא בין 0 לדיוק.",
       "role_request_approved": "התפקיד {{role}} אושר עבור {{user}}",
       "column_request_approved": "קריאה הוענקה ל-{{roles}} ב-{{domain}}",
-      "relationship_same_entity_unpaired": "לא ניתן לסמן את הקשר '{{relationship}}' כאותה ישות: העמודות מותאמות לפי הסדר, ומספר העמודות {{source_columns}} של {{source}} שונה ממספר העמודות {{target_columns}} של {{target}}"
+      "relationship_same_entity_unpaired": "לא ניתן לסמן את הקשר '{{relationship}}' כאותה ישות: העמודות מותאמות לפי הסדר, ומספר העמודות {{source_columns}} של {{source}} שונה ממספר העמודות {{target_columns}} של {{target}}",
+      "declared_size_missing": "עמודה '{{column}}': כדי להצהיר על הגודל שלה נדרש טיפוס מספרי עם דיוק ומספר ספרות אחרי הנקודה"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",

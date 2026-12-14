@@ -28,6 +28,7 @@ from httpx import ASGITransport, AsyncClient
 
 from provisa.api.rest import nl_router
 from provisa.nl import executor
+from tests.helpers import stand_in_plan
 
 pytestmark = pytest.mark.asyncio
 
@@ -146,12 +147,13 @@ async def test_an_undelivered_branch_answers_its_rows(monkeypatch):
     assert out == {"columns": ["id"], "rows": [{"id": 1}, {"id": 2}]}
 
 
+@pytest.mark.usefixtures("exact_decimals")
 async def test_a_money_column_is_a_number_in_an_nl_sql_answer(monkeypatch):  # REQ-2171
     import json
     from decimal import Decimal
 
     from provisa.executor.result import QueryResult
-    from provisa.nl.job import _json_default
+    from provisa.api.json_response import dumps
 
     async def _shape():
         return [("id", "integer"), ("price", "money"), ("total", "numeric(18,2)")]
@@ -167,7 +169,7 @@ async def test_a_money_column_is_a_number_in_an_nl_sql_answer(monkeypatch):  # R
     out = await executor.execute(
         "SELECT id, price, total FROM sales.orders", "sql", "analyst", object(), deliver=None
     )
-    written = json.loads(json.dumps(out, default=_json_default))
+    written = json.loads(dumps(out))
     assert written["rows"] == [{"id": 1, "price": 12.34, "total": "5.60"}]
 
 
@@ -176,7 +178,7 @@ async def test_a_money_column_the_engine_types_money_is_a_number(monkeypatch):  
     from decimal import Decimal
 
     from provisa.executor.result import QueryResult
-    from provisa.nl.job import _json_default
+    from provisa.api.json_response import dumps
 
     async def _batch(sql, role, state, *, deliver, buffered):
         return QueryResult(
@@ -185,7 +187,7 @@ async def test_a_money_column_the_engine_types_money_is_a_number(monkeypatch):  
 
     monkeypatch.setattr("provisa.pgwire._pipeline.execute_sql_batch", _batch)
     out = await executor.execute("SELECT price FROM t", "sql", "analyst", object(), deliver=None)
-    assert json.loads(json.dumps(out, default=_json_default))["rows"] == [{"price": 12.34}]
+    assert json.loads(dumps(out))["rows"] == [{"price": 12.34}]
 
 
 def _statement() -> exp.Expr:
@@ -225,12 +227,13 @@ def _stub_cypher(monkeypatch, plan, result):
     monkeypatch.setattr("provisa.pgwire._pipeline._execute_plan", _plan)
 
 
+@pytest.mark.usefixtures("exact_decimals")
 async def test_a_money_column_is_a_number_in_an_nl_cypher_answer(monkeypatch):  # REQ-2171
     import json
     from decimal import Decimal
 
     from provisa.executor.result import QueryResult
-    from provisa.nl.job import _json_default
+    from provisa.api.json_response import dumps
 
     async def _shape():
         return [("id", "integer"), ("price", "money"), ("total", "numeric(18,2)")]
@@ -238,7 +241,7 @@ async def test_a_money_column_is_a_number_in_an_nl_cypher_answer(monkeypatch):  
     result = QueryResult(
         rows=[(1, Decimal("12.34"), Decimal("5.60"))], column_names=["id", "price", "total"]
     )
-    _stub_cypher(monkeypatch, SimpleNamespace(result_shape=_shape), result)
+    _stub_cypher(monkeypatch, stand_in_plan(result_shape=_shape), result)
     out = await executor.execute(
         "MATCH (o:Order) RETURN o.id AS id, o.price AS price, o.total AS total",
         "cypher",
@@ -246,7 +249,7 @@ async def test_a_money_column_is_a_number_in_an_nl_cypher_answer(monkeypatch):  
         SimpleNamespace(roles={}),
         deliver=None,
     )
-    written = json.loads(json.dumps(out, default=_json_default))
+    written = json.loads(dumps(out))
     assert written["rows"] == [{"id": 1, "price": 12.34, "total": "5.60"}]
 
 
@@ -255,10 +258,10 @@ async def test_a_money_column_the_engine_types_money_is_a_number_in_nl_cypher(mo
     from decimal import Decimal
 
     from provisa.executor.result import QueryResult
-    from provisa.nl.job import _json_default
+    from provisa.api.json_response import dumps
 
     result = QueryResult(rows=[(Decimal("12.34"),)], column_names=["price"], column_types=["money"])
-    _stub_cypher(monkeypatch, SimpleNamespace(result_shape=None), result)
+    _stub_cypher(monkeypatch, stand_in_plan(result_shape=None), result)
     out = await executor.execute(
         "MATCH (o:Order) RETURN o.price AS price",
         "cypher",
@@ -266,9 +269,10 @@ async def test_a_money_column_the_engine_types_money_is_a_number_in_nl_cypher(mo
         SimpleNamespace(roles={}),
         deliver=None,
     )
-    assert json.loads(json.dumps(out, default=_json_default))["rows"] == [{"price": 12.34}]
+    assert json.loads(dumps(out))["rows"] == [{"price": 12.34}]
 
 
+@pytest.mark.usefixtures("exact_decimals")
 async def test_a_money_property_of_a_returned_node_is_a_number_in_nl_cypher(monkeypatch):
     # REQ-2171
     import json
@@ -276,7 +280,7 @@ async def test_a_money_property_of_a_returned_node_is_a_number_in_nl_cypher(monk
 
     from provisa.executor.result import QueryResult
     from provisa.gql.translator_types import GraphVarKind
-    from provisa.nl.job import _json_default
+    from provisa.api.json_response import dumps
 
     node = {
         "id": "1",
@@ -285,7 +289,7 @@ async def test_a_money_property_of_a_returned_node_is_a_number_in_nl_cypher(monk
         "properties": {"price": Decimal("12.34"), "total": Decimal("5.60"), "name": "a"},
     }
     result = QueryResult(rows=[(node,)], column_names=["o"])
-    _stub_cypher(monkeypatch, SimpleNamespace(result_shape=None), result)
+    _stub_cypher(monkeypatch, stand_in_plan(result_shape=None), result)
     nm = SimpleNamespace(
         label="Order",
         table_id=7,
@@ -311,7 +315,7 @@ async def test_a_money_property_of_a_returned_node_is_a_number_in_nl_cypher(monk
     out = await executor.execute(
         "MATCH (o:Order) RETURN o", "cypher", "analyst", SimpleNamespace(roles={}), deliver=None
     )
-    written = json.loads(json.dumps(out, default=_json_default))
+    written = json.loads(dumps(out))
     assert written["rows"][0]["o"]["properties"] == {"price": 12.34, "total": "5.60", "name": "a"}
 
 
@@ -322,7 +326,7 @@ async def test_a_money_attribute_of_a_returned_relationship_is_a_number_in_nl_cy
 
     from provisa.executor.result import QueryResult
     from provisa.gql.translator_types import GraphVarKind
-    from provisa.nl.job import _json_default
+    from provisa.api.json_response import dumps
 
     edge = {
         "id": "e1",
@@ -333,7 +337,7 @@ async def test_a_money_attribute_of_a_returned_relationship_is_a_number_in_nl_cy
         "junctionTable": "placements",
     }
     result = QueryResult(rows=[(edge,)], column_names=["r"])
-    _stub_cypher(monkeypatch, SimpleNamespace(result_shape=None), result)
+    _stub_cypher(monkeypatch, stand_in_plan(result_shape=None), result)
     rm = SimpleNamespace(
         via=SimpleNamespace(table_name="placements", number_attributes=frozenset({"fee"}))
     )
@@ -360,5 +364,5 @@ async def test_a_money_attribute_of_a_returned_relationship_is_a_number_in_nl_cy
         SimpleNamespace(roles={}),
         deliver=None,
     )
-    written = json.loads(json.dumps(out, default=_json_default))
+    written = json.loads(dumps(out))
     assert written["rows"][0]["r"]["properties"] == {"fee": 1.5, "note": "x"}

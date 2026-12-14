@@ -17,8 +17,18 @@ DuckDB, a statement reading one is given the table through ``postgres_query``: P
 casts the column to ``numeric(38, s)``, which DuckDB holds exactly as ``DECIMAL(38, s)``. Only
 the columns the statement names are read, as the attached scan reads them. PostgreSQL filters are
 already applied in DuckDB on this route (``duckdb_extensions``: filter pushdown is off), so
-nothing is read that the scan would not have read.
+nothing is read that the scan would not have read. A domain over a sized numeric, which DuckDB
+reads as text, is cast to the numeric the same way.
+
+The registered size may be one registration measured, and a value written later can have more
+decimals than it keeps (REQ-826). A read never rounds one (REQ-1961, a value that is not the
+registered type is refused): PostgreSQL says beside each value whether its cast changed it, and
+DuckDB refuses a changed one, naming the column, where the statement computes on it. A row the
+statement filters out by another column first, and a statement that does not read the column,
+are answered.
 """
+
+# Requirements: REQ-826, REQ-1961, REQ-2167
 
 from __future__ import annotations
 
@@ -29,9 +39,12 @@ from typing import Any
 from sqlglot import expressions as exp
 
 from provisa.core.numeric_type import numeric_size
+from provisa.core.pg_error import END, MARK
 
 # The precision registration gives an unsized PostgreSQL numeric (introspect._NUMERIC_PRECISION).
 _WIDE_PRECISION = 38
+# PostgreSQL's numeric_value_out_of_range: the registered size does not hold the value.
+_OUT_OF_RANGE = "22003"
 # Source kinds DuckDB reads through its PostgreSQL reader.
 _POSTGRES_KINDS = frozenset({"postgresql", "cockroachdb", "yugabytedb", "greenplum"})
 
@@ -65,7 +78,8 @@ def wide_tables_of_build(state: Any) -> Addressed:
 
 def wide_numeric_tables(state: Any) -> Addressed:
     """``(catalog, schema, table) -> WideTable`` for every registered table of a PostgreSQL-read
-    source holding a column registration sized from an unsized numeric."""
+    source holding a column registration sized from an unsized numeric, or typed by the sized
+    numeric under its domain (which records a native type: ``introspect._domain_bases``)."""
     found: Addressed = {}
     for table in state.schema_build_cache.get("tables", []):
         if state.source_types.get(table["source_id"]) not in _POSTGRES_KINDS:
@@ -73,7 +87,8 @@ def wide_numeric_tables(state: Any) -> Addressed:
         wide = {
             c["column_name"]: c["data_type"]
             for c in table["columns"]
-            if (numeric_size(c["data_type"] or "") or (None,))[0] == _WIDE_PRECISION
+            if (size := numeric_size(c["data_type"])) is not None
+            and (size[0] == _WIDE_PRECISION or c.get("native_type") is not None)
         }
         if wide:
             key = (state.catalog_for(table["source_id"]), table["schema_name"], table["table_name"])
@@ -100,22 +115,49 @@ def _columns_read(tree: exp.Expr, table: exp.Table) -> set[str] | None:  # pyrig
     return read
 
 
+def _rounds(held: WideTable, column: str) -> str:
+    """The name the source's read gives the flag of wide ``column``: whether its cast changed the
+    value. By position, so it is short enough for any identifier, and never a column's name."""
+    name = f"provisa_rounds_{held.columns.index(column)}"
+    while name in held.columns:
+        name += "_"
+    return name
+
+
 def _source_select(schema: str, table: str, held: WideTable, names: list[str]) -> str:
     """The PostgreSQL statement that reads ``names`` of ``schema.table``, each wide one cast
-    there: built as a tree and written once, the text ``postgres_query`` sends the source."""
-    columns = [
-        exp.alias_(
-            exp.cast(
-                exp.column(c, quoted=True), exp.DataType.build(held.wide[c], dialect="postgres")
-            ),
-            exp.to_identifier(c, quoted=True),
-        )
-        if c in held.wide
-        else exp.column(c, quoted=True)
-        for c in names
-    ]
+    there, with a flag beside it (:func:`_rounds`): built as a tree and written once, the text
+    ``postgres_query`` sends the source."""
+    columns: list[exp.Expr] = []
+    for name in names:
+        column = exp.column(name, quoted=True)
+        if name not in held.wide:
+            columns.append(column)
+            continue
+        cast = exp.cast(column, exp.DataType.build(held.wide[name], dialect="postgres"))
+        changed = exp.NEQ(this=column.copy(), expression=cast.copy())
+        columns.append(exp.alias_(cast, exp.to_identifier(name, quoted=True)))
+        columns.append(exp.alias_(changed, exp.to_identifier(_rounds(held, name), quoted=True)))
     source = exp.select(*columns).from_(exp.table_(table, db=schema, quoted=True))
     return source.sql(dialect="postgres")
+
+
+def _kept(view: tuple[str, str, str], held: WideTable, name: str) -> exp.Expr:
+    """Column ``name`` of the source's read: a wide one is refused where its cast changed it."""
+    column = exp.column(name, quoted=True)
+    if name not in held.wide:
+        return column
+    size = numeric_size(held.wide[name])
+    assert size is not None  # wide_numeric_tables holds sized numerics alone
+    refusal = (
+        f"{MARK} {_OUT_OF_RANGE}: column {name!r} of {'.'.join(view)} holds a value with more "
+        f"than {size[1]} decimals, which its registered type {held.wide[name]} would round: "
+        f"register the column as numeric({_WIDE_PRECISION},s), s the most decimals a value of it "
+        f"can have{END}"
+    )
+    refused = exp.Anonymous(this="error", expressions=[exp.Literal.string(refusal)])
+    value = exp.case().when(exp.column(_rounds(held, name), quoted=True), refused).else_(column)
+    return exp.alias_(value, exp.to_identifier(name, quoted=True))
 
 
 class NotAttached(RuntimeError):
@@ -143,7 +185,8 @@ def exact_numeric_reads(
             raise NotAttached(f"{'.'.join(view)} holds an exact numeric but is not attached")
         alias, schema, name = remote
         read = _columns_read(physical, table)
-        names = [c for c in held.columns if read is None or c in read]
+        # A statement that reads no column (SELECT 1) still needs the rows, and a SELECT a column.
+        names = [c for c in held.columns if read is None or c in read] or [held.columns[0]]
         query = exp.Anonymous(
             this="postgres_query",
             expressions=[
@@ -151,7 +194,11 @@ def exact_numeric_reads(
                 exp.Literal.string(_source_select(schema, name, held, names)),
             ],
         )
-        read_remote = exp.select(exp.Star()).from_(exp.Table(this=query))
+        # The star binds the source's columns in the order it sends them. postgres_query reads them
+        # as if in that order even where a statement names all of them in another (postgres_scanner
+        # 2.0.0: a numeric's bytes were taken as the flag), so nothing names them directly.
+        sent = exp.select(exp.Star()).from_(exp.Table(this=query)).subquery("sent")
+        read_remote = exp.select(*(_kept(view, held, c) for c in names)).from_(sent)
         replacement = exp.Subquery(
             this=read_remote,
             alias=exp.TableAlias(this=exp.to_identifier(table.alias_or_name, quoted=True)),

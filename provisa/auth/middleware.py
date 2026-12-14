@@ -358,6 +358,7 @@ async def _record_idp_entitlements(  # REQ-2219
     from provisa.core.request_context import current_env, current_org
     from provisa.entitlements import store
     from provisa.entitlements.lists import EntitlementClaimError, parse_idp_entitlements
+    from provisa.api.governed_model import save_idp_lists
 
     try:
         lists = parse_idp_entitlements(identity.raw_claims, identity.entitlements_claim)
@@ -368,7 +369,7 @@ async def _record_idp_entitlements(  # REQ-2219
     if _recorded_idp_lists.get(key) != lists:
         async with db_pool.acquire() as conn:
             await store.mirror_idp(conn, identity.user_id, lists)
-        state.idp_entitlements = {**state.idp_entitlements, identity.user_id: lists}
+        save_idp_lists(state, identity.user_id, lists)
         _recorded_idp_lists[key] = lists
         changed = True
     if await _attach_pending_entitlements(db_pool, identity, lists):
@@ -852,7 +853,8 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         if (
             request.url.path in _SKIP_PATHS
             or request.url.path.startswith(
-                ("/public/invite-info/", "/public/demos/")  # REQ-1602; REQ-2006: before any sign-in
+                # REQ-1602; REQ-2006: before any sign-in
+                ("/public/invite-info/", "/public/demos/", "/public/sandboxes/")
             )
             or _DEVELOPER_SERVICES_PATH.match(request.url.path)  # REQ-2106: its token is its path's
         ):

@@ -376,6 +376,10 @@ export interface TableColumn {
   computedGqlAlias: string;
   description: string | null;
   dataType: string | null;
+  /** REQ-826: dataType while its size was measured from the data and not declared; else null. */
+  measuredType?: string | null;
+  /** REQ-826: in a form, the measured size is declared as it stands when it is saved. */
+  declareSize?: boolean;
   /** REQ-2171: the subtype the column was registered as; dataType is its base. */
   subtype?: string | null;
   nativeFilterType: string | null;
@@ -678,6 +682,7 @@ export const LISTED_COLUMN_FIELDS = [
   "computedSqlAlias",
   "description",
   "dataType",
+  "subtype", // REQ-826: money is stored as a numeric and declares its size
   "nativeFilterType",
   "nativeFilterRequired",
   "requiredBySteward",

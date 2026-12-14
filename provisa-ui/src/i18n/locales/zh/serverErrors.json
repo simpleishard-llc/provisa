@@ -141,6 +141,7 @@
       "unknown_command": "未知命令 '{{name}}'",
       "write_not_admitted": "角色 '{{role}}' 不能执行此写入：写入需要写入权限、对所写每一列的写入权限，以及该角色的行过滤器允许的行。",
       "write_not_supported": "'{{table}}' 不接受 {{operation}}：其数据源无法执行",
+      "source_being_rebuilt": "源 '{{source}}' 已更改，正在据此重建模型：请稍后重试",
       "source_unbound": "源 '{{source}}' 在环境 '{{env}}' 中没有连接：请绑定它，或从父环境重新复制",
       "system_catalog_unavailable": "引擎的目录 '{{catalog}}' 正在注册。请稍后重试。",
       "domain_not_accessible": "角色 '{{role_id}}' 无法访问域 '{{domain}}'",
@@ -591,9 +592,12 @@
       "table_not_in_graphql": "{{table}} 未在任何角色的已编译 GraphQL 架构中公开",
       "table_not_in_cypher": "{{table}} 未在已编译的 Cypher 图架构中公开",
       "relationship_column_not_registered": "关系 '{{relationship}}' 通过未在表 '{{table}}' 中注册的列进行连接：{{columns}}。请先在该表中注册该列。",
+      "key_column_unsized": "表 '{{table}}' 的键使用了没有精度和小数位数的数值列：{{columns}}。请为该列指定大小。",
+      "numeric_size_invalid": "列 {{table}}.{{column}} 声明为 '{{declared}}'，数值列不能使用该大小：精度为 1 到 76，小数位数为 0 到精度值。",
       "role_request_approved": "已为 {{user}} 批准角色 {{role}}",
       "column_request_approved": "已在 {{domain}} 中授予 {{roles}} 读取权限",
-      "relationship_same_entity_unpaired": "关系 '{{relationship}}' 不能标记为同一实体：列按顺序配对，而 {{source}} 的 {{source_columns}} 与 {{target}} 的 {{target_columns}} 列数不同"
+      "relationship_same_entity_unpaired": "关系 '{{relationship}}' 不能标记为同一实体：列按顺序配对，而 {{source}} 的 {{source_columns}} 与 {{target}} 的 {{target_columns}} 列数不同",
+      "declared_size_missing": "列“{{column}}”：声明其大小需要带有精度和小数位数的数值类型"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",

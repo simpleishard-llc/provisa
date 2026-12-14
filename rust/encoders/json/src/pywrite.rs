@@ -49,7 +49,7 @@ fn duration(out: &mut Vec<u8>, p: &P) {
 pub fn temporal_text(out: &mut Vec<u8>, p: &P) {
     match p {
         P::Date(d) => text::date_json(out, *d),
-        P::Dt(dt) => text::dt_json(out, dt, true),
+        P::Dt(dt) => text::dt_json(out, dt),
         P::Time(us) => text::time_iso(out, *us, true),
         P::InfDate(s) | P::InfDt(s, _) => out.extend_from_slice(if *s > 0 { b"infinity" } else { b"-infinity" }),
         _ => unreachable!(),
@@ -75,10 +75,8 @@ pub fn write(out: &mut Vec<u8>, p: &P, depth: usize) -> Res<()> {
         P::Bytes(b) => quoted(out, |t| text::hex_text(t, b)),
         P::Dec(d) => quoted(out, |t| text::decimal_f(t, d)),
         P::DecSpecial(s) => fmt::write_str(out, special_f(s).as_bytes()),
-        P::Date(d) => quoted(out, |t| text::date_json(t, *d)),
-        P::InfDate(s) | P::InfDt(s, _) => out.extend_from_slice(if *s > 0 { b"\"infinity\"" } else { b"\"-infinity\"" }),
-        P::Dt(dt) => quoted(out, |t| text::dt_json(t, dt, false)),
-        P::Time(us) => quoted(out, |t| text::time_iso(t, *us, false)),
+        // A map's entry reaches here with its dates and times unconverted: written as at any depth.
+        P::Date(_) | P::Dt(_) | P::Time(_) | P::InfDate(_) | P::InfDt(..) => quoted(out, |t| temporal_text(t, p)),
         P::Td(..) | P::Iv(..) => quoted(out, |t| duration(t, p)),
         P::Mdn(m, d, n) => {
             out.push(b'[');
@@ -367,6 +365,11 @@ impl Keyer {
         key.extend_from_slice(&bits.to_le_bytes());
     }
 
+    /// A number's atom, by the digits it is written as.
+    pub fn number_atom(&self, key: &mut Vec<u8>, digits: &[u8]) {
+        Self::bytes(key, K_JNUM, digits);
+    }
+
     /// The atom of a converted value, appended to `key`.
     pub fn atom(&self, key: &mut Vec<u8>, p: &P) {
         match p {
@@ -377,7 +380,7 @@ impl Keyer {
             P::BigInt(s) => Self::bytes(key, K_INT, s.as_bytes()),
             P::Float(f) => self.float_atom(key, *f),
             P::Float4(f) => self.float_atom(key, *f as f64),
-            P::JNum(s) => Self::bytes(key, K_JNUM, s.as_bytes()),
+            P::JNum(s) => self.number_atom(key, s.as_bytes()),
             P::List(v) | P::Tuple(v) => {
                 key.push(if matches!(p, P::List(_)) { K_LIST } else { K_TUPLE });
                 key.extend_from_slice(&(v.len() as u64).to_le_bytes());

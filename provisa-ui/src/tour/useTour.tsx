@@ -73,7 +73,7 @@ import { getStored, getStoredJson, removeStored, setStored } from "../lib/browse
 import { readBulk, removeBulk, writeBulk } from "../lib/bulkStorage";
 import { kept } from "../lib/resultWithQuery";
 import { runUiActions } from "../mcp/uiActions";
-import { ANCHOR_WAIT_MS, waitForElement, watchStepStops } from "./waitForElement";
+import { ANCHOR_WAIT_MS, waitForElement, waitUntilGone, watchStepStops } from "./waitForElement";
 import { keepClearOf } from "./clearOfGraph";
 import { TourRunningContext } from "./tourRunning";
 import { TourStatusOverlay } from "./TourStatusOverlay";
@@ -599,6 +599,10 @@ export function TourProvider({ children }: { children: ReactNode }) {
   // changes; the visit and attempt whose statement was last handed to an explorer.
   const visitRef = useRef(0);
   const handedRef = useRef<string | null>(null);
+  // Settles once the page has taken that hand-off: what the step before left there is gone. Kept
+  // apart from a run of the step, since the hand-off's own navigation supersedes the run that made
+  // it; `abandon` ends the wait when the visit does.
+  const takenRef = useRef<{ taken: Promise<void>; abandon: AbortController } | null>(null);
   // The visit and attempt whose step's clickBefore was last clicked: once per visit, as a statement
   // is handed once, since the runner re-runs a step (a new `t` or `navigate`) over what it opened.
   const clickedRef = useRef<string | null>(null);
@@ -654,6 +658,7 @@ export function TourProvider({ children }: { children: ReactNode }) {
   // Declared before the runner below, so a visit is counted before the runner reads it.
   useEffect(() => {
     visitRef.current += 1;
+    return () => takenRef.current?.abandon.abort();
   }, [activeStep]);
 
   // Render whichever step is active. Re-runs on every setActiveStep.
@@ -732,8 +737,9 @@ export function TourProvider({ children }: { children: ReactNode }) {
           // REQ-2010: a demo step's own statement, handed to its explorer once per visit to the
           // step: a new tab that runs it. This effect also re-runs within a visit when one of its
           // other inputs changes, and a second hand-off would open the statement twice; Retry hands
-          // it over again. The page then commits that tab before the step's anchor is looked for, so a
-          // result still on screen from the tab before is never taken for this one's.
+          // it over again. The page takes it, a new tab in place of the one before, before the step's
+          // anchor is looked for, so a result still on screen from that tab is never taken for this
+          // one's.
           currentPathRef.current = route;
           const entry = `${visitRef.current}:${attempt}`;
           if (handedRef.current !== entry) {
@@ -746,10 +752,22 @@ export function TourProvider({ children }: { children: ReactNode }) {
             if (cancelled) return;
             // A bound value goes to the explorer as the next statement's values ($1).
             const handed = step.openQuery.stateKey === "params" ? [text] : text;
+            takenRef.current?.abandon.abort();
+            const abandon = new AbortController();
+            const left = [step.readySelector, step.absent].filter((s) => s !== undefined);
+            const taken =
+              left.length > 0
+                ? waitUntilGone(left.join(", "), step.waitMs, abandon.signal)
+                : Promise.resolve();
+            // Awaited below by whichever run of the step is current; none is once it is left.
+            taken.catch(() => {});
+            takenRef.current = { taken, abandon };
             navigate(route, {
               state: explorerHandoff(route, { [step.openQuery.stateKey]: handed }, null),
             });
           }
+          await takenRef.current?.taken;
+          if (cancelled) return;
           await nextPaint();
           if (cancelled) return;
         } else if (route && step.navState) {
@@ -908,6 +926,9 @@ export function TourProvider({ children }: { children: ReactNode }) {
           ...stepCopyParams(step.key),
         };
         const clear = step.clearOf ? keepClearOf(step.clearOf, abort.signal) : null;
+        // The card stays up until the next step's is. A second click on it is the same Next: taken
+        // again, it would shut the role picker before the role it opened it for was picked.
+        let left = false;
         const popover: DriverPopover = {
           title: t(`tour.steps.${step.key}.title`, copy),
           description: step.image
@@ -926,6 +947,8 @@ export function TourProvider({ children }: { children: ReactNode }) {
             : t("tour.nav.next", { current: counted.indexOf(i) + 1, total: counted.length }),
           prevBtnText: t("tour.nav.back"),
           onNextClick: () => {
+            if (left) return;
+            left = true;
             clickIfPresent(step.clickAfterNext);
             const advance = () => {
               if (isLast) endTour("completed");
@@ -941,10 +964,15 @@ export function TourProvider({ children }: { children: ReactNode }) {
                 option.click();
                 advance();
               },
-              () => setStatus({ kind: "stuck", step: i }),
+              () => {
+                // Abandoned because the step was left or run again, whose own card follows.
+                if (!cancelled) setStatus({ kind: "stuck", step: i });
+              },
             );
           },
           onPrevClick: () => {
+            if (left) return;
+            left = true;
             clickIfPresent(step.clickAfterNext);
             setActiveStep(steps[pos - 1]);
           },

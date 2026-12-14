@@ -43,6 +43,7 @@ def test_serving_a_response_raises_no_deprecation_warning():
         AppJSONResponse({"ok": True})
 
 
+@pytest.mark.usefixtures("exact_decimals")
 def test_the_body_matches_what_jsonable_encoder_would_produce():
     # A route that returns this response directly skips FastAPI's jsonable_encoder pass over the
     # rows; the body has to be exactly what that pass would have produced.
@@ -88,8 +89,8 @@ def test_the_body_matches_what_jsonable_encoder_would_produce():
     # Except an interval: its ISO 8601 duration, as on every surface, not jsonable_encoder's total
     # seconds (test_interval_bytea_types).
     expected["data"]["pets"][0]["wait"] = "PT1M30S"
-    # And a Decimal: the string of its exact digits (REQ-1867, amended 2026-11-02), not
-    # jsonable_encoder's float. A Pydantic model's fields are still jsonable_encoder's.
+    # And a Decimal: the string of its exact digits (REQ-1867, amended 2026-11-02), where the
+    # setting is on (REQ-2171), not jsonable_encoder's float. A Pydantic model's fields are still jsonable_encoder's.
     expected["data"]["pets"][0]["price"] = "12.50"
     expected["data"]["pets"][0]["whole"] = "3"
     assert json.loads(AppJSONResponse(body).body) == expected
@@ -282,6 +283,8 @@ def test_strings_dates_and_keys_are_written_as_orjson_wrote_them():
 
     body = {
         "s": 'a\x00\x1f\x7f"\\\n\t\b\f\r é😀',
+        # A timestamptz in UTC, as every JSON surface writes one (REQ-1908, amended 2026-12-12),
+        # where orjson wrote its own offset.
         "at": dt.datetime(2020, 1, 2, 3, 4, 5, 6, tzinfo=dt.timezone(dt.timedelta(hours=-5))),
         "naive": dt.datetime(1, 1, 1),
         "day": dt.date(2020, 1, 1),
@@ -298,7 +301,7 @@ def test_strings_dates_and_keys_are_written_as_orjson_wrote_them():
     }
     assert dumps(body) == (
         b'{"s":"a\\u0000\\u001f\x7f\\"\\\\\\n\\t\\b\\f\\r\xe2\x80\xa8\xc3\xa9\xf0\x9f\x98\x80",'
-        b'"at":"2020-01-02T03:04:05.000006-05:00","naive":"0001-01-01T00:00:00",'
+        b'"at":"2020-01-02T08:04:05.000006+00:00","naive":"0001-01-01T00:00:00",'
         b'"day":"2020-01-01","clock":"01:02:03.000004",'
         b'"uid":"00000000-0000-0000-0000-000000000007","colour":"red","point":{"x":3},'
         b'"7":"int key","true":"bool key","null":"null key","2.5":"float key",'

@@ -28,6 +28,7 @@ fragment ColumnFields on TableColumnType {
   computedGqlAlias
   description
   dataType
+  measuredType
   subtype
   nativeFilterType
   nativeFilterRequired
@@ -380,6 +381,7 @@ query TableListQuery($includeWithdrawn: Boolean! = false) {
       computedSqlAlias
       description
       dataType
+      subtype
       nativeFilterType
       nativeFilterRequired
       requiredBySteward
@@ -965,6 +967,7 @@ query AvailableColumnsMetadata($sourceId: String!, $schemaName: String!, $tableN
   availableColumnsMetadata(sourceId: $sourceId, schemaName: $schemaName, tableName: $tableName) {
     name
     dataType
+    measuredType
     subtype
     comment
     nativeFilterType

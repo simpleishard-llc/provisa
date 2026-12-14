@@ -887,26 +887,69 @@ def unsized_numeric(data_type: str) -> bool:
     return to_ir(base) == "numeric" and numeric_size_of(base) is None
 
 
+def size_measured(data_type: str, native_type: str | None) -> bool:
+    """Whether a registered column's numeric size was measured from its values and not declared
+    (REQ-826, A MEASURED SIZE IS NOT A DECLARED ONE): its type has a size and the native type
+    registration recorded, the source's own, has none. A person who gives the column another size
+    declares it: the native type is dropped with the type it described. One who declares the
+    measured size as it stands records a native type with that size."""
+    from provisa.core.numeric_type import numeric_size
+
+    return (
+        native_type is not None
+        and numeric_size(data_type) is not None
+        and unsized_numeric(native_type)
+    )
+
+
+def measured_type(data_type: str | None, native_type: str | None) -> str | None:
+    """The type of a column whose size is :func:`size_measured`, which a person may declare as it
+    stands; None for any other column."""
+    if data_type is None or not size_measured(data_type, native_type):
+        return None
+    return data_type
+
+
+def unsized_numeric_column(data_type: str, subtype: str | None, array_depth: int) -> bool:
+    """Whether a registered column is one numeric value that declares no precision and scale
+    (REQ-826). Money is a sized decimal, and an array of numerics is no one value."""
+    from provisa.core.ir_arrays import array_of
+
+    return (
+        subtype != "money"
+        and not array_depth
+        and array_of(data_type) is None
+        and unsized_numeric(data_type)
+    )
+
+
 #: The engine whose decimal with no declared size holds every value exactly, by its dialect.
 _UNSIZED_NUMERIC_ENGINES = frozenset({"postgres", "postgresql"})
 
 
-def landing_type(data_type: str, platform: str | None = None) -> str:
+def landing_type(
+    data_type: str, platform: str | None = None, native_type: str | None = None
+) -> str:
     """The type a replica's column is landed as by an engine of dialect ``platform``: the IR name
     :func:`to_ir` gives ``data_type``, and a decimal with the precision and scale it declares
     (REQ-826, A COPY KEEPS A DECIMAL'S SIZE). One that declares none is a double on every engine
     but PostgreSQL: reads serve it as a double (REQ-1961), and any size another engine gave it
-    would round it or refuse it. A replica's columns are typed here and nowhere else: what a
+    would round it or refuse it. A size that was measured (:func:`size_measured`, from the
+    column's ``native_type``) is not given to PostgreSQL, which holds the column exactly with
+    none. A replica's columns are typed here and nowhere else: what a
     build creates, stages, records and is compared by are one spelling."""
     from provisa.core.numeric_type import numeric_size_of, numeric_type
 
     ir = to_ir(data_type, platform)
     if ir != "numeric":
         return ir
+    holds_any = platform in _UNSIZED_NUMERIC_ENGINES
+    if holds_any and size_measured(data_type, native_type):
+        return ir
     size = numeric_size_of(base_type(data_type))
     if size is not None:
         return numeric_type(*size)
-    return ir if platform in _UNSIZED_NUMERIC_ENGINES else "double"
+    return ir if holds_any else "double"
 
 
 def _named_ir(native_type: str, platform: str | None) -> str | None:

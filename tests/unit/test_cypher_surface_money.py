@@ -23,9 +23,13 @@ import json
 from decimal import Decimal
 from types import SimpleNamespace
 
+import pytest
+
 
 from provisa.executor.result import QueryResult
 from provisa.gql.translator_types import GraphVarKind
+from provisa.pgwire._pipeline import _Plan
+from tests.helpers import stand_in_plan
 
 # A node as an engine hands it back decoded (a map, not JSON text): its money a Decimal.
 _NODE = {
@@ -50,25 +54,27 @@ def _label_map() -> SimpleNamespace:
     )
 
 
-def _plan(shape: list[tuple[str, str]] | None) -> SimpleNamespace:
+def _plan(shape: list[tuple[str, str]] | None) -> _Plan:
     async def _shape() -> list[tuple[str, str]] | None:
         return shape
 
-    return SimpleNamespace(result_shape=None if shape is None else _shape)
+    return stand_in_plan(result_shape=None if shape is None else _shape)
 
 
-async def _http_rows(result: QueryResult, plan: SimpleNamespace, graph_vars: dict) -> list:
+async def _http_rows(result: QueryResult, plan: _Plan, graph_vars: dict) -> list:
     """The rows Cypher over HTTP writes for ``result``, as the client parses them."""
-    from provisa.api.rest.cypher_router import PlannedRead, _answered_rows, _json_bytes
+    from provisa.api.json_response import dumps
+    from provisa.api.rest.cypher_router import PlannedRead, _answered_rows
 
     planned = PlannedRead(
         plan, graph_vars, [], False, _label_map(), None, frozenset({(7, "price")})
     )
     answered = await _answered_rows(result, planned, True, SimpleNamespace())
     assert isinstance(answered, tuple), answered
-    return json.loads(_json_bytes(answered[1]))
+    return json.loads(dumps(answered[1]))
 
 
+@pytest.mark.usefixtures("exact_decimals")
 async def test_a_money_return_column_is_a_number_in_cypher_http():
     # REQ-2171: typed by the governed statement's result shape.
     result = QueryResult(
@@ -173,6 +179,7 @@ def test_to_serializable_writes_a_graph_element_decimal_as_its_digits():
     assert to_serializable(a, keep_values=True)["properties"]["qty"] == Decimal("3.50")
 
 
+@pytest.mark.usefixtures("exact_decimals")
 async def test_a_sized_numeric_property_of_a_decoded_map_node_is_its_digits_in_cypher_http():
     # REQ-1961: not money (not a registered money column), so the string of its exact digits.
     node = dict(_NODE, properties={"qty": Decimal("3.50")})

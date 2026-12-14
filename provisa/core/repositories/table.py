@@ -32,7 +32,7 @@ from sqlalchemy import (
 
 from provisa.core.paging import paging_row
 from provisa.core import domain_policy
-from provisa.core.ir_types import names_null_type
+from provisa.core.ir_types import names_null_type, unsized_numeric_column
 from provisa.core.models import Column, Table
 from provisa.core.numeric_type import ReportedNumericMalformed, stored_type_of
 from provisa.core.glossary import table_business_name
@@ -59,6 +59,7 @@ from provisa.core.repositories.integrity import (
     remove_parts,
     view_loop,
 )
+from provisa.core.repositories.key_size import require_table_keys_sized
 from provisa.core.schema_org import (
     api_endpoints,
     registered_tables,
@@ -150,9 +151,25 @@ _COLUMN_PROJECTION = [
 def _nested_attributes(
     col: Any, data_type: str, existing: tuple[str, int, str | None, str, str | None] | None
 ) -> dict[str, Any]:
-    """The hidden attributes to store for ``col`` (REQ-1965): the ones this registration recorded
-    from the source, else the ones already stored while the column's type is the one they were
-    recorded with, else none."""
+    """The hidden attributes to store for ``col`` (REQ-1965), its measured size declared when
+    ``col`` says so (REQ-826, A MEASURED SIZE CAN BE DECLARED): the native type recorded is then
+    the sized type, as for a domain over a sized numeric, where the source's bare ``numeric``
+    said the size was measured. It is stated and not dropped, so a configuration carries the
+    declaration: a column stating no native type leaves the stored one as it is."""
+    from provisa.core.ir_types import size_measured
+
+    kept = _kept_attributes(col, data_type, existing)
+    if col.declare_size and size_measured(data_type, kept["native_type"]):
+        kept["native_type"] = data_type
+    return kept
+
+
+def _kept_attributes(
+    col: Any, data_type: str, existing: tuple[str, int, str | None, str, str | None] | None
+) -> dict[str, Any]:
+    """The hidden attributes of ``col`` before its size is declared: the ones this registration
+    recorded from the source, else the ones already stored while the column's type is the one
+    they were recorded with, else none."""
     native = getattr(col, "native_type", None)
     if native:
         return {
@@ -596,6 +613,20 @@ async def _require_landed_if_member(  # REQ-1634
         )
 
 
+def _declared_key_columns(table: Table, declared: "DeclaredKeys | None") -> set[str]:
+    """The columns ``table``'s registration declares part of a key (REQ-826): its primary key, its
+    unique keys and its foreign-key marks, with the keys its source declares."""
+    keys = {
+        c.name for c in table.columns if c.is_primary_key or c.is_alternate_key or c.is_foreign_key
+    }
+    keys.update(table.mv_primary_key)
+    for unique in table.unique_constraints:
+        keys.update(unique.columns)
+    if declared is not None:
+        keys.update((*declared.primary_key, *declared.alternate_columns))
+    return keys
+
+
 async def _upsert(
     conn: "Connection",
     table: Table,
@@ -690,6 +721,11 @@ async def _upsert(
         )
         for col in table.columns
     }
+    _unsized = [
+        col.name
+        for col in table.columns
+        if unsized_numeric_column(*_stored[col.name], getattr(col, "array_depth", 0))
+    ]
     # JSON columns take Python objects directly — SQLAlchemy serializes per dialect.
     values = {
         "source_id": table.source_id,
@@ -866,6 +902,11 @@ async def _upsert(
         index_elements=["source_id", "schema_name", "table_name"],
         returning="id",
         update_columns=_update_columns,
+    )
+
+    # REQ-826 (KEY COLUMNS MUST DECLARE A SIZE): before any column is written.
+    await require_table_keys_sized(
+        conn, table, _unsized, _declared_key_columns(table, declared), table_id
     )
 
     # REQ-1965: the hidden attributes of a natively nested column are recorded from the source at

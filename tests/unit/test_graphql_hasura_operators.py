@@ -447,7 +447,9 @@ def test_a_null_no_comparison_can_take_is_refused_by_name(model, column, op):
 def test_a_virtual_column_compared_with_null_keeps_no_row(op):
     from provisa.compiler.sql_where import _compile_virtual_col_filter
 
-    assert [b.this for b in _compile_virtual_col_filter("None", {op: None})] == [False]
+    # Unknown, as a column's comparison with null is: its NOT keeps no row either.
+    (held,) = _compile_virtual_col_filter("None", {op: None})
+    assert held.sql("postgres") == "'None' = NULL"
 
 
 @pytest.mark.parametrize("op", ["in", "nin"])
@@ -488,12 +490,13 @@ def test_an_arrays_equality_takes_each_engines_grid_form(model, op, name):
 
 
 def test_an_arrays_equality_takes_a_list(model):
+    """A null is no list; a single value is the list of it (test_graphql_single_value_lists)."""
     from provisa.compiler.params import ParamCollector
     from provisa.compiler.sql_nodes import col
     from provisa.compiler.sql_where import _compile_column_filter
 
     with pytest.raises(ValueError, match="'eq' on an array column takes a list"):
-        _compile_column_filter(col("scores", "t0"), {"eq": 1}, ParamCollector(), "json", "INT[]")
+        _compile_column_filter(col("scores", "t0"), {"eq": None}, ParamCollector(), "json", "INT[]")
 
 
 # --- an array of an enum or a composite (REQ-2398) --------------------------------------------

@@ -76,6 +76,7 @@ async def record_removed_account(removed: dict) -> None:
     naming it, no later model build lists it among the people it knows or gives it a role
     (REQ-2219)."""
     from provisa.api.app import state
+    from provisa.api.governed_model import save_idp_lists
     from provisa.auth.middleware import forget_person_idp
     from provisa.entitlements import effective_store, store
 
@@ -83,8 +84,6 @@ async def record_removed_account(removed: dict) -> None:
     for org_id in removed["left_orgs"]:
         async with _prod_store(org_id) as conn:
             await store.remove_person(conn, user_id, removed["tombstone"])
-            state.idp_entitlements = {
-                p: lists for p, lists in state.idp_entitlements.items() if p != user_id
-            }
+            save_idp_lists(state, user_id, None)
             await effective_store.remove_person(conn, user_id, removed["tombstone"])
     forget_person_idp(user_id)

@@ -22,7 +22,7 @@ from provisa.compiler.rls import RLSContext
 from provisa.security.masking import MaskingRule, MaskType
 from tests.write_governance import write_governance
 from tests.role_state import RoleState
-from tests.helpers import ready_org_folder
+from tests.helpers import ready_org_folder, stand_in_plan
 
 _ORDERS = {"sales.orders": (1, ["id", "region", "email"])}
 
@@ -157,13 +157,13 @@ def test_a_roles_repeated_graphql_rows_build_its_governance_once(monkeypatch):
 
 
 def test_data_age_is_the_cache_entry_age_or_the_as_of_time_or_nothing_for_a_live_read():
-    assert data_age(SimpleNamespace(cache_as_of=None), SimpleNamespace(age_seconds=42)) == {
+    assert data_age(stand_in_plan(cache_as_of=None), SimpleNamespace(age_seconds=42)) == {
         "cache_age_seconds": 42
     }
-    assert data_age(SimpleNamespace(cache_as_of="2026-01-01T00:00:00Z"), None) == {
+    assert data_age(stand_in_plan(cache_as_of="2026-01-01T00:00:00Z"), None) == {
         "as_of": "2026-01-01T00:00:00Z"
     }
-    assert data_age(SimpleNamespace(cache_as_of=None), None) is None
+    assert data_age(stand_in_plan(cache_as_of=None), None) is None
 
 
 # --- the model commit: named only when proven ------------------------------------------------------

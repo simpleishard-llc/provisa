@@ -28,6 +28,7 @@ import sqlglot
 
 from provisa.codesource.columns_fold import fold_tree
 from provisa.codesource.columns_stage import classify, holds, stage
+from tests.helpers import stand_in_plan
 
 pytestmark = pytest.mark.unit
 
@@ -327,10 +328,10 @@ async def _staged_run(
     async def route(g, *, params, as_of):
         out.reads.append(g)
         out.params.append(params)
-        return SimpleNamespace(audit="kept", governed=g)
+        return stand_in_plan(audit="kept", sql=g.governed_semantic)
 
     async def execute(part, _state):
-        return answers(part.governed.governed_semantic)
+        return answers(part.sql)
 
     async def reland(_state, _session, name, columns, rows):
         out.landed.append((name, columns, rows))

@@ -509,11 +509,11 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
         The cursor closes when the generator drains or the consumer stops early."""
         import pyarrow as pa
 
-        del params  # SQL arrives fully substituted from the governed pipeline
         cur = open_cursor(self._conn)
         try:
             with request_deadline.cancel_on_deadline(cur.cancel):
-                cur.execute(sql)
+                # pyodbc reads an explicit None as one value, so a statement with none is sent alone.
+                cur.execute(sql, params) if params else cur.execute(sql)
             names = [c[0] for c in cur.description] if cur.description else []
             first_rows: list = []  # a statement with no result columns has no rows to fetch
             if names:
