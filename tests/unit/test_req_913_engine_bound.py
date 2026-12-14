@@ -193,6 +193,173 @@ def test_snowflake_engine_statement_without_values_is_run_as_its_text() -> None:
     assert runtime_args(statement) == ("""SELECT "a" FROM "t" WHERE "d" LIKE 'x%'""", None)
 
 
+def test_bigquery_engine_binds_by_the_names_its_client_takes() -> None:
+    """BigQuery's named query parameters are ``@pN``, the values by name. A ``$2``, a ``%`` or an
+    ``@p1`` inside a string is the string's, and a ``%`` is written as it is."""
+    from provisa.federation.engine import build_bigquery_engine
+
+    backend = build_bigquery_engine().backend
+    statement = backend.bound_physical(
+        _tree("SELECT a FROM t WHERE a = $2 AND b > $1 AND c <> '$2 @p1' AND d LIKE 'x%'"),
+        [7, "x"],
+    )
+    assert runtime_args(statement) == (
+        "SELECT a FROM t WHERE a = @p2 AND b > @p1 AND c <> '$2 @p1' AND d LIKE 'x%'",
+        {"p1": 7, "p2": "x"},
+    )
+
+
+class _BigQueryJob:
+    """A finished query job whose result is one Arrow table."""
+
+    schema: list[Any] = []
+
+    def cancel(self) -> None: ...
+
+    def to_arrow(self) -> Any:  # noqa: ANN401 -- a pyarrow.Table
+        import pyarrow as pa
+
+        return pa.table({"a": [1]})
+
+    def result(self) -> _BigQueryJob:
+        return self
+
+    def to_arrow_iterable(self) -> Any:  # noqa: ANN401 -- an iterator of record batches
+        return iter(self.to_arrow().to_batches())
+
+
+@pytest.mark.parametrize("terminal", ["run_arrow", "run_arrow_stream", "run_sync"])
+def test_bigquery_runtime_sends_a_statements_values_typed(terminal: str) -> None:
+    """Every terminal sends the values beside the text as typed query parameters, and a
+    statement with none as its text alone."""
+    pytest.importorskip("google.cloud.bigquery")
+    from provisa.federation.bigquery_runtime import BigQueryFederationRuntime
+
+    sent: list[tuple[str, list[tuple[str, str, object]]]] = []
+
+    class _Client:
+        def query(self, sql: str, job_config: Any = None) -> _BigQueryJob:  # noqa: ANN401
+            named = job_config.query_parameters if job_config is not None else []
+            sent.append((sql, [(p.name, p.type_, p.value) for p in named]))
+            return _BigQueryJob()
+
+    runtime = BigQueryFederationRuntime.__new__(BigQueryFederationRuntime)
+    runtime._client = _Client()
+    run = getattr(runtime, terminal)
+    run("SELECT @p1, @p2", {"p1": 7, "p2": "x"})
+    run("SELECT '100%'", None)
+    assert sent == [
+        ("SELECT @p1, @p2", [("p1", "INT64", 7), ("p2", "STRING", "x")]),
+        ("SELECT '100%'", []),
+    ]
+
+
+class _TypingBigQuery:
+    """A BigQuery client whose dry run, sent no parameter, reports ``reports`` as their types, or
+    refuses the statement; ``sent`` holds each call: dry run or not, and its parameters."""
+
+    def __init__(self, reports: list[Any], refusal: str | None = None) -> None:
+        self.reports = reports
+        self.refusal = refusal
+        self.sent: list[tuple[bool, list[dict[str, Any]]]] = []
+
+    def query(self, sql: str, job_config: Any = None) -> Any:  # noqa: ANN401 -- a query job
+        from google.api_core.exceptions import BadRequest
+
+        del sql
+        dry = bool(job_config.dry_run)
+        self.sent.append((dry, [p.to_api_repr() for p in job_config.query_parameters]))
+        if not dry:
+            return _BigQueryJob()
+        if self.refusal is not None:
+            raise BadRequest(self.refusal)
+        return SimpleNamespace(undeclared_query_parameters=self.reports)
+
+
+def _bigquery_runtime(client: _TypingBigQuery) -> Any:  # noqa: ANN401 -- the runtime
+    from provisa.federation.bigquery_runtime import BigQueryFederationRuntime
+
+    runtime = BigQueryFederationRuntime.__new__(BigQueryFederationRuntime)
+    runtime._client = client
+    return runtime
+
+
+def test_bigquery_sends_a_null_and_an_empty_list_with_the_statements_own_type() -> None:
+    """A value that names no type is sent with the type the statement uses it as, which a dry
+    run sent no value reports (BigQuery refuses one sent only some)."""
+    bigquery = pytest.importorskip("google.cloud.bigquery")
+    client = _TypingBigQuery(
+        [
+            bigquery.ScalarQueryParameter("p1", "FLOAT64", None),
+            bigquery.ScalarQueryParameter("p2", "DATE", None),
+            bigquery.ArrayQueryParameter("p3", "STRING", []),
+            bigquery.ArrayQueryParameter("p4", "INT64", []),
+        ]
+    )
+    _bigquery_runtime(client).run_arrow(
+        "SELECT @p1, @p2, @p3, @p4", {"p1": 7, "p2": None, "p3": [], "p4": [None, 1]}
+    )
+    seven = {
+        "name": "p1",
+        "parameterType": {"type": "INT64"},
+        "parameterValue": {"value": "7"},
+    }
+
+    def listed(name: str, item: str, values: list[Any]) -> dict[str, Any]:
+        return {
+            "name": name,
+            "parameterType": {"type": "ARRAY", "arrayType": {"type": item}},
+            "parameterValue": {"arrayValues": [{"value": v} for v in values]},
+        }
+
+    null_date = {
+        "name": "p2",
+        "parameterType": {"type": "DATE"},
+        "parameterValue": {"value": None},
+    }
+    assert client.sent == [
+        (True, []),
+        (False, [seven, null_date, listed("p3", "STRING", []), listed("p4", "INT64", [None, "1"])]),
+    ]
+
+
+@pytest.mark.parametrize("value", [None, []], ids=["null", "empty list"])
+@pytest.mark.parametrize("answer", ["no type", "the other kind", "refused"])
+def test_bigquery_refuses_by_name_a_value_the_statement_gives_no_type(
+    value: object, answer: str
+) -> None:
+    """A null or an empty list whose type the statement does not say is refused, the parameter
+    named, as a statement the engine refuses; the statement is never run."""
+    bigquery = pytest.importorskip("google.cloud.bigquery")
+    from provisa.federation.engine import build_bigquery_engine
+
+    other = (
+        bigquery.ArrayQueryParameter("p2", "STRING", [])
+        if value is None
+        else bigquery.ScalarQueryParameter("p2", "STRING", None)
+    )
+    client = _TypingBigQuery(
+        [other] if answer == "the other kind" else [],
+        refusal="UNNEST of an untyped parameter" if answer == "refused" else None,
+    )
+    with pytest.raises(Exception, match="parameter p2") as refused:
+        _bigquery_runtime(client).run_arrow("SELECT @p1, @p2", {"p1": 7, "p2": value})
+    assert build_bigquery_engine().backend.classify_error(refused.value) == "query"
+    assert [dry for dry, _ in client.sent] == [True]
+
+
+def test_bigquery_refuses_by_name_a_value_its_client_has_no_type_for() -> None:
+    """A value of a kind BigQuery has no type for is refused before anything is sent."""
+    pytest.importorskip("google.cloud.bigquery")
+    from provisa.federation.engine import build_bigquery_engine
+
+    client = _TypingBigQuery([])
+    with pytest.raises(Exception, match="parameter p1") as refused:
+        _bigquery_runtime(client).run_arrow("SELECT @p1", {"p1": object()})
+    assert build_bigquery_engine().backend.classify_error(refused.value) == "query"
+    assert client.sent == []
+
+
 def _copies_made(monkeypatch: pytest.MonkeyPatch) -> list[exp.Expr]:
     """Each tree a whole copy was taken of from here on (the outermost ``__deepcopy__``, which
     ``copy()``, the generator's ``generate(copy=True)`` and the builders all reach)."""
