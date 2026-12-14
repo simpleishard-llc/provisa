@@ -1,4 +1,4 @@
-name: pgwire bundle and Trino plugin cache (main's)
+name: pgwire bundle, Trino plugin and Maven jar cache (main's)
 
 # The pgwire connector bundles in the default branch's cache scope (REQ-294). A run reads the caches
 # of its own ref and of the default branch, never a sibling branch's, so this is the one entry every
@@ -11,6 +11,9 @@ name: pgwire bundle and Trino plugin cache (main's)
 # The pinned Trino plugin jars, and Provisa's own function plugin beside them, are held the same way
 # (.github/actions/trino-plugins): main had no entry, each branch saved its own 780 MiB copy, and a
 # new branch asked Maven Central (Integration suite run 48912189432: HTTP 429 before any test).
+#
+# So are the other Maven Central jars the lanes load (.github/actions/maven-jars): the warehouse
+# lane's GovData jar, which Central answered 404 for (run 49200873062), and the tests' own.
 
 on:
   push:
@@ -25,6 +28,12 @@ on:
       - "trino-functions/src/**"
       - "provisa/fakes/portable/**"
       - "scripts/build_trino_functions.sh"
+      - ".github/actions/maven-jars/**"
+      - "scripts/ci/fetch_govdata_jar.py"
+      - "tests/maven_jars.py"
+      # The pins tests/maven_jars.py takes from the app.
+      - "provisa/core/demo_spark.py"
+      - "provisa/sparql/reasoner_bundle.py"
       - ".github/workflows/pgwire-bundle-cache.yml"
   schedule:
     - cron: "41 * * * *"
@@ -66,3 +75,23 @@ jobs:
       - uses: ./.github/actions/trino-plugins
         with:
           phase: keep
+
+  keep-maven-jars:
+    name: keep the pinned Maven jars in main's cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+      - uses: ./.github/actions/maven-jars
+        with:
+          phase: keep
+          script: scripts/ci/fetch_govdata_jar.py
+          path: lib/calcite-govdata-all.jar
+      - uses: ./.github/actions/maven-jars
+        with:
+          phase: keep
+          script: tests/maven_jars.py
+          path: ~/.cache/provisa-test-jars

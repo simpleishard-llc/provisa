@@ -327,6 +327,58 @@ jobs:
       - name: Every bundle is staged, none fetched
         run: uv run --no-sync python -m provisa.runtime_deps.pgwire_bundles
 
+  # The real key of the tests' own jars, kept (a hit asks Maven Central for nothing; a miss fetches
+  # each once), then a lane's restore on a runner without them: what comes back is every jar, each
+  # the pinned one. A branch with main's pins saves none, so when main's entry is gone as well the
+  # restore brings back nothing, and says so.
+  maven-jars:
+    name: action / maven-jars (keep, then a restore that brings every jar back)
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+      - name: Keep
+        uses: ./.github/actions/maven-jars
+        with:
+          phase: keep
+          script: tests/maven_jars.py
+          path: ~/.cache/provisa-test-jars
+      - name: Remove the local jars
+        run: rm -r ~/.cache/provisa-test-jars
+      - name: Restore
+        id: restore
+        uses: ./.github/actions/maven-jars
+        with:
+          phase: restore
+          script: tests/maven_jars.py
+          path: ~/.cache/provisa-test-jars
+      - name: Every jar is back, each the pinned one, none fetched
+        env:
+          HIT: ${{ steps.restore.outputs.cache-hit }}
+        run: |
+          if [ "$HIT" != true ]; then
+            [ ! -e ~/.cache/provisa-test-jars ]
+            echo "::warning::main keeps no entry and this branch has main's pins: nothing restored"
+            exit 0
+          fi
+          uv run --no-sync python - <<'EOF'
+          import urllib.request
+
+          def refuse(*args, **kwargs):
+              raise AssertionError(f"asked the network for {args[0]}")
+
+          urllib.request.urlretrieve = refuse
+          from tests import maven_jars
+
+          for pinned in maven_jars.JARS:
+              maven_jars.jar(pinned)
+          print(f"{len(maven_jars.JARS)} jars restored, none downloaded")
+          EOF
+
   # The real key, not one of this run's own: what the action keeps is the pinned files themselves,
   # each checked against its recorded sha256, so a save from here is the entry any job would save.
   # A miss downloads them (the one request to Pyodide's CDN per pin); a hit asks it for nothing.
@@ -643,6 +695,7 @@ jobs:
       - trino-plugins
       - zaychik-image
       - duckdb-ext-wheels
+      - maven-jars
       - pyodide-downloads
       - python-runtime-wheels
       - local-pip-index
@@ -867,6 +920,7 @@ jobs:
       - trino-plugins
       - zaychik-image
       - duckdb-ext-wheels
+      - maven-jars
       - pyodide-downloads
       - python-runtime-wheels
       - local-pip-index
