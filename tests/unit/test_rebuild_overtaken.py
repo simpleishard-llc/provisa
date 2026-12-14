@@ -575,3 +575,141 @@ async def test_a_build_the_hook_is_set_under_asks_it_for_its_own_tables(state, m
     assert state.approval_hook is not None
     (table,) = (t["id"] for t in state.tables if t["table_name"] == "orders")
     assert state.table_approval_hooks == {table: True}
+
+
+def _busy(seconds: float) -> None:
+    """Python code running on the thread, where a deadline that has passed is raised."""
+    import time
+
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        pass
+
+
+async def test_a_request_whose_deadline_passes_as_the_hook_is_put_in_force_puts_it_on_every_org() -> (
+    None
+):
+    from provisa.api.org_runtime import OrgRegistry, OrgRuntime
+    from provisa.core import request_deadline
+
+    registry = OrgRegistry()
+    for org in "abc":
+        registry.set(org, OrgRuntime(org_id=org))
+    ended: list[BaseException] = []
+    told: list[int] = []
+
+    def _told() -> None:
+        if not told:
+            told.append(1)
+            _busy(1)
+
+    def _request() -> None:
+        try:
+            with request_deadline.within(0.2):
+                registry.deploy_approval_hook("new", "new")
+                _busy(5)
+        except TimeoutError as exc:
+            ended.append(exc)
+
+    model_epochs.watch(_told)
+    try:
+        _in_a_thread(_request).join()
+    finally:
+        model_epochs.watch(None)
+    assert told and ended, "the request ends with its timeout once the hook is in force"
+    assert [registry.get(org).approval_hook for org in "abc"] == ["new"] * 3
+
+
+@pytest.mark.parametrize("hooked_before", (True, False))
+async def test_a_request_whose_deadline_passes_as_its_model_is_published_puts_the_hook_on_every_org(
+    state, monkeypatch, hooked_before
+) -> None:
+    """A configuration upload builds inside its request, whose time ends between its model being
+    in force and the hook of that model being on the other orgs."""
+    from provisa.api import app as app_module
+    from provisa.api import graph_session
+    from provisa.api.org_runtime import OrgRuntime
+    from provisa.core import request_deadline
+    from provisa.core.config_loader import parse_config_dict
+
+    await _build(state, changed=False, hook=hooked_before)
+    other = OrgRuntime(org_id="other")
+    state.org_registry.set("other", other)
+    assert (other.approval_hook is not None) == hooked_before
+    publish = OrgRuntime.publish_model
+
+    async def _rest_of_the_build(*_a: Any) -> None:
+        _busy(5)
+
+    monkeypatch.setattr(graph_session, "sweep", _rest_of_the_build)
+    uploaded = _config(False, hook=not hooked_before)
+    state.config = parse_config_dict(uploaded)
+    with pytest.raises(TimeoutError), request_deadline.within(60) as deadline:
+
+        def _publish(self: OrgRuntime) -> None:
+            publish(self)
+            deadline.expire("its time is over")
+            _busy(1)
+
+        monkeypatch.setattr(OrgRuntime, "publish_model", _publish)
+        await app_module._rebuild_schemas(uploaded, converge=False)
+    assert (state.approval_hook is None) == hooked_before
+    assert other.approval_hook is state.approval_hook
+    assert other.approval_hook_config == state.approval_hook_config
+
+
+@pytest.mark.parametrize("hooked_before", (True, False))
+async def test_a_build_reading_the_settings_while_they_are_reloaded_keeps_the_newer(
+    state, monkeypatch, hooked_before
+) -> None:
+    """A reload sets the new settings, and another org's build puts their hook in force, while the
+    default org's build waits on the store with the older ones."""
+    from provisa.api import app as app_module
+    from provisa.api.org_runtime import OrgRuntime
+    from provisa.auth.approval_hook import create_hook, load_approval_hook_config
+    from provisa.core.config_loader import parse_config_dict
+
+    other = OrgRuntime(org_id="other")
+    state.org_registry.set("other", other)
+    state.org_id = "default"
+    older, newer = _config(False, hook=hooked_before), _config(False, hook=not hooked_before)
+    reloaded = parse_config_dict(newer)
+    config = load_approval_hook_config(reloaded.auth.approval_hook)
+    hook = create_hook(config) if config is not None else None
+    state.raw_config = older
+    store_config, read = app_module.store_config, []
+
+    async def _reloaded_meanwhile(raw: dict, conn: Any) -> Any:
+        out = await store_config(raw, conn)
+        read.append(raw)
+        if len(read) == 1:
+            state.raw_config, state.config = newer, reloaded
+            state.org_registry.deploy_approval_hook(hook, config)
+        return out
+
+    monkeypatch.setattr(app_module, "store_config", _reloaded_meanwhile)
+    await _build(state, changed=False, hook=hooked_before)
+    assert read[0] is older
+    assert load_approval_hook_config(state.config.auth.approval_hook) == config
+    for runtime in (other, state._active_runtime()):
+        assert (runtime.approval_hook is None) == (hook is None)
+        assert runtime.approval_hook_config == config
+
+
+async def test_a_build_reads_the_request_timeouts_holding_no_lock_others_wait_for(
+    state, monkeypatch
+) -> None:
+    """They are operator settings: just after a change, reading them is a read of the store."""
+    from provisa.core import limits
+    from provisa.security import meta_role
+
+    longest, held = limits.longest_request_timeout, []
+
+    def _read() -> float:
+        registry = state.org_registry.approval_hook_lock
+        held.append((registry._is_owned(), meta_role._LOCK.locked()))
+        return longest()
+
+    monkeypatch.setattr(limits, "longest_request_timeout", _read)
+    await _build(state, changed=False)
+    assert held and set(held) == {(False, False)}
