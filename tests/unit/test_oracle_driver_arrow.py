@@ -58,7 +58,13 @@ class _Cursor:
 
     def parse(self, sql: str) -> None:
         self._conn.parsed.append(sql)
+        self._conn.cached.add(sql)
         self.description = self._conn.described
+
+    def prepare(self, sql: str, tag: str | None = None, cache_statement: bool = True) -> None:
+        assert tag is None and not cache_statement
+        self._conn.cached.discard(sql)
+        self.description = None
 
     def execute(self, sql, params=None, **kwargs):
         self._conn.executed.append((sql, params, kwargs))
@@ -72,6 +78,7 @@ class _Conn:
         self.described = described
         self._frames = frames
         self.parsed: list[str] = []
+        self.cached: set[str] = set()  # the statements python-oracledb holds as parsed
         self.executed: list[tuple] = []
         self.df_calls: list[tuple] = []
         self.commits = 0
@@ -79,11 +86,20 @@ class _Conn:
     def cursor(self) -> _Cursor:
         return _Cursor(self)
 
+    def _describes_for_itself(self, statement: str) -> None:
+        # A statement cached as parsed holds its LOB columns as locators, which python-oracledb's
+        # data-frame fetch of the same text cannot read (DPY-3030, or a row misread).
+        lobs = (oracledb.DB_TYPE_CLOB, oracledb.DB_TYPE_NCLOB, oracledb.DB_TYPE_BLOB)
+        if statement in self.cached and any(d.type_code in lobs for d in self.described or ()):
+            raise oracledb.NotSupportedError("DPY-3030: conversion of a LOB is not supported")
+
     def fetch_df_all(self, statement, parameters=None, arraysize=None, *, fetch_decimals=None):
+        self._describes_for_itself(statement)
         self.df_calls.append(("all", statement, parameters, fetch_decimals))
         return pa.concat_tables(self._frames)
 
     def fetch_df_batches(self, statement, parameters=None, size=None, *, fetch_decimals=None):
+        self._describes_for_itself(statement)
         self.df_calls.append(("batches", statement, parameters, fetch_decimals))
         yield from self._frames
 
@@ -174,6 +190,16 @@ async def test_a_result_is_read_through_the_arrow_fetch_with_its_declared_types(
         ),
         (None, None, None, None, None),
     ]
+
+
+async def test_a_streamed_lob_is_not_read_from_the_statement_cached_by_its_describe():
+    conn = _Conn(
+        [_Col("NOTE", oracledb.DB_TYPE_CLOB)],
+        [pa.table({"NOTE": pa.array(["a long text"], pa.large_string())})],
+    )
+    driver, _ = _driver(conn)
+    stream = await driver.open_stream(_oracle("SELECT note FROM t"))
+    assert await stream.fetch(2) == [("a long text",)]
 
 
 async def test_a_local_time_zone_column_is_read_as_its_utc_instant():
