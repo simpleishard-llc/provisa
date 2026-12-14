@@ -46,6 +46,7 @@ from provisa.api import json_forms
 from provisa.api.errors import SourceBeingRebuilt
 from provisa.api.governed_model import SAVED_AT_ONCE, GovernedModel, ModelPart, with_person
 from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart, set_part
+from provisa.codesource.languages import only_pinned
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.entitlements.lists import HeldEntitlements, HeldList, IdpLists
 from provisa.entitlements.mask import MaskCache
@@ -851,10 +852,14 @@ _READS_FROM = (
 def _moved(was: Mapping[str, Any], now: Mapping[str, Any]) -> bool:
     """Whether a read of the source that followed row ``was`` reaches something else by ``now``.
     Bound to a synthetic store it holds no connection, and its reads have left it
-    (``take_off_source``): each table is read from its copy or refused by name."""
+    (``take_off_source``): each table is read from its copy or refused by name. A code
+    source whose code was pinned since, and nothing else, reaches what it did."""
     if now[BINDING_COLUMN] == SYNTHETIC:
         return False
-    return any(was[column] != now[column] for column in _READS_FROM)
+    changed = [column for column in _READS_FROM if was[column] != now[column]]
+    if changed == ["mapping"]:
+        return not only_pinned(now["type"], was["mapping"], now["mapping"])
+    return bool(changed)
 
 
 @dataclass(frozen=True)

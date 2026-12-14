@@ -1406,6 +1406,137 @@ async def test_a_source_is_refused_for_a_change_of_what_a_read_reaches(
     assert _refuses(lambda: read.refuse_moved(["crm"])) is refused
 
 
+# -- a code source whose code is pinned once the server has started (REQ-1914, REQ-2098) ------------
+
+CODE = "policy-reader"
+
+
+def _code_saved(
+    language: str, upload: str, content_hash: str | None = None
+) -> Callable[[Any], Any]:
+    """The code source as a configuration declares it (no hash) or as a save in the UI stores it."""
+
+    async def _save(conn: Any) -> None:
+        from provisa.core.models import Source, SourceType
+        from provisa.core.repositories import source as source_repo
+
+        mapping: dict[str, Any] = {
+            "runtime": language,
+            "code": {"kind": "upload", "upload": upload},
+        }
+        if content_hash is not None:
+            mapping["content_hash"] = content_hash
+        await source_repo.upsert(conn, Source(id=CODE, type=SourceType(language), mapping=mapping))
+
+    return _save
+
+
+@pytest.fixture
+def pins(monkeypatch) -> list[tuple]:
+    """What each build leaves to the background to pin, its code prepared without installing it."""
+    from types import SimpleNamespace
+
+    from provisa.api.admin import _code_source_registration as registration
+    from provisa.codesource import source as code_source
+
+    async def _prepare(_source_id: str, _type: str, mapping: dict, _ctx: Any) -> Any:
+        return SimpleNamespace(content_hash=f"hash-of-{mapping['code']['upload']}")
+
+    async def _context(_state: Any) -> None:
+        return None
+
+    left: list[tuple] = []
+    monkeypatch.setattr(code_source, "prepare", _prepare)
+    monkeypatch.setattr(code_source, "context_for", _context)
+    monkeypatch.setattr(registration, "pin_in_background", lambda *build: left.append(build))
+    return left
+
+
+async def _pinned(pins: list[tuple]) -> None:
+    from provisa.api.admin import _code_source_registration as registration
+
+    org_id, env, model_db, rows = pins[-1]
+    found = registration.unpinned(rows)
+    assert await registration.pin_declared_code(org_id, env, model_db, found) == [CODE]
+
+
+def _code_refused(state: Any) -> bool:
+    from provisa.api.org_runtime import refuse_moved
+
+    return _refuses(lambda: refuse_moved(state, [CODE]))
+
+
+@pytest.mark.parametrize("state", ["prod"], indirect=True)
+@pytest.mark.parametrize("language", ["node", "python"])
+async def test_a_code_source_is_not_refused_for_its_code_being_pinned(
+    state, pins, language
+) -> None:
+    """A start pins the code a configuration declared, and the watcher builds the model again with
+    the hash recorded. Nobody changed the source: it answers throughout, a read begun under the
+    model of the start and sent after the next one is in force included."""
+    from provisa.api.org_runtime import SourcesRead
+
+    rt = state._active_runtime()
+    await _build(state, masked=False, then=_code_saved(language, "u1"))
+    at_start = SourcesRead(rt, rt.served_model.source_moves)
+    await _pinned(pins)
+    seen = await _seen(state, lambda: _code_refused(state), lambda: _rebuilt(state))
+    assert rt.runtime_sources[CODE]["mapping"]["content_hash"] == "hash-of-u1"
+    assert {refused for _, refused in seen} == {False}
+    assert not _refuses(lambda: at_start.refuse_moved([CODE]))
+
+
+@pytest.mark.parametrize("state", ["prod"], indirect=True)
+@pytest.mark.parametrize("language", ["node", "python"])
+@pytest.mark.parametrize("saved_hash", [None, "hash-of-u2"], ids=["declared", "saved"])
+async def test_a_code_source_given_other_code_is_refused_until_the_model_read_with_it(
+    state, pins, language, saved_hash
+) -> None:
+    from provisa.api.org_runtime import SourcesRead
+
+    rt = state._active_runtime()
+    await _build(state, masked=False, then=_code_saved(language, "u1", "hash-of-u1"))
+    before = SourcesRead(rt, rt.served_model.source_moves)
+    change = _code_saved(language, "u2", saved_hash)
+    seen = await _seen(
+        state,
+        lambda: _code_refused(state),
+        lambda: _build(state, masked=True, then=change),
+    )
+    # Refused under the model before, from when its rows are taken up; never under its own.
+    assert {refused for masked, refused in seen if not masked} == {False, True}
+    assert {refused for masked, refused in seen if masked} == {False}
+    assert not _code_refused(state)
+    assert _refuses(lambda: before.refuse_moved([CODE]))
+
+
+@pytest.mark.parametrize("language", ["node", "python"])
+@pytest.mark.parametrize(
+    ("was", "now", "refused"),
+    [
+        ({"code": "a"}, {"code": "a", "content_hash": "1"}, False),
+        ({"code": "a", "content_hash": "1"}, {"code": "a"}, False),
+        ({"code": "a", "content_hash": "1"}, {"code": "a", "content_hash": "2"}, True),
+        ({"code": "a"}, {"code": "b", "content_hash": "1"}, True),
+        ({"code": "a"}, {"code": "a", "content_hash": "1", "settings": {"s": 1}}, True),
+    ],
+)
+async def test_a_recorded_hash_alone_is_no_change_of_a_code_source(
+    language, was, now, refused
+) -> None:
+    from provisa.api.org_runtime import _READS_FROM, OrgRuntime, SourcesRead
+
+    rt = OrgRuntime(org_id="default")
+    row: dict[str, Any] = {**dict.fromkeys(_READS_FROM), "binding": "own", "type": language}
+    with rt.building():
+        rt.take_source_rows({CODE: {**row, "mapping": was}})
+        rt.publish_model()
+    read = SourcesRead(rt, rt.served_model.source_moves)
+    with rt.building():
+        rt.take_source_rows({CODE: {**row, "mapping": now}})
+    assert _refuses(lambda: read.refuse_moved([CODE])) is refused
+
+
 # -- an environment's source pointed at another database (REQ-1914, REQ-1942) ----------------------
 
 
