@@ -172,7 +172,7 @@ function SampledColumns({
             key={c.name}
             label={
               <Text span size="sm" fw={500}>
-                {c.name}{" "}
+                {c.name}:{" "}
                 <Text span size="sm" fw={400} c="dimmed">
                   {reasonOf(c)}
                 </Text>

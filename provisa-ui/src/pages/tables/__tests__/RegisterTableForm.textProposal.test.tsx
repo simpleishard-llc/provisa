@@ -199,10 +199,10 @@ describe("the natural language columns a sample proposes", () => {
     await waitFor(() => expect(tick(/^body/)).toBeChecked());
     expect(readTextProposal.mock.calls).toEqual([["pg", "public", "tickets"]]);
     expect(tick(/^body/)).toHaveAccessibleName(
-      "body 42.5 words on average, 98% of its values differ",
+      "body: 42.5 words on average, 98% of its values differ",
     );
     expect(tick(/^title/)).not.toBeChecked();
-    expect(tick(/^title/)).toHaveAccessibleName("title only 4 words on average");
+    expect(tick(/^title/)).toHaveAccessibleName("title: only 4 words on average");
     // Nowhere near prose: not listed.
     expect(screen.queryByRole("checkbox", { name: /^status/ })).toBeNull();
     expect(screen.queryByRole("checkbox", { name: /^owner_email/ })).toBeNull();
