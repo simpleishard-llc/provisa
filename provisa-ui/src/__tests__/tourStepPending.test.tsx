@@ -18,7 +18,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { render, screen, act, fireEvent } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { NamedDemoContext, type NamedDemo } from "../context/NamedDemoContext";
 
@@ -62,7 +62,12 @@ const DEMO: NamedDemo = {
   name: "profiling",
   exampleQueries: [],
   tour: [
-    { key: "profilingScenario", route: "/sources", capability: "source_registration", source: "crm" },
+    {
+      key: "profilingScenario",
+      route: "/sources",
+      capability: "source_registration",
+      source: "crm",
+    },
     { key: "profilingRuns", route: "/sql", capability: "query_development", sql: "SELECT 1" },
   ],
   landing: null,
@@ -92,7 +97,11 @@ async function onSecondStep(page: React.ReactNode) {
                 <tr data-testid="sources-row-crm" />
               </tbody>
             </table>
-            {page}
+            {/* The SQL explorer's own, there once the statement is handed to it. */}
+            <Routes>
+              <Route path="/sql" element={page} />
+              <Route path="*" element={null} />
+            </Routes>
           </TourProvider>
         </NamedDemoContext.Provider>
       </MemoryRouter>
