@@ -317,8 +317,8 @@ async def test_the_refresh_that_first_builds_the_hub_builds_its_golden_records(
 
     built: list[str] = []
 
-    async def _activate(table_name: str) -> None:
-        built.append(table_name)
+    async def _activate(schema_name: str, table_name: str) -> None:
+        built.append(f"{schema_name}.{table_name}")
 
     monkeypatch.setattr("provisa.api.admin.schema_common.activate_view_mv", _activate)
     db = appmod.state.model_db
@@ -328,4 +328,4 @@ async def test_the_refresh_that_first_builds_the_hub_builds_its_golden_records(
     await _entity_tables.build_golden_records({"animal"})
     assert built == []
     await _entity_tables.build_golden_records({"party"})
-    assert built == ["golden_party"]
+    assert built == ["views.golden_party"]

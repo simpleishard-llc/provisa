@@ -19,12 +19,15 @@ way; a view that reads no such input is saved and refreshed as before."""
 
 from __future__ import annotations
 
+import re
 import os
 
 import httpx
 import pytest
 import yaml
 
+
+from tests.helpers import build_of_table
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_neo4j]
 
@@ -140,20 +143,22 @@ def test_saving_a_view_over_a_row_level_table_is_refused_naming_it(server):
     out = _register_view(server, "clicks_by_region", _VIEW_SQL, ["region", "n"])
     text = str(out)
     assert not (out.get("data") or {}).get("registerTable", {}).get("success"), out
-    assert "view-clicks_by_region" in text, out
+    assert re.search(r"view-[a-z0-9_]+\.clicks_by_region", text), out
     assert f"rowlevel.{_TABLE}" in text and "row-level replicated table" in text, out
     assert "only the rows requests have fetched" in text, out
-    assert "view-clicks_by_region" not in _views(server)
+    assert not [v for v in _views(server) if v.endswith(".clicks_by_region")]
 
 
 def test_a_view_that_reads_no_such_input_is_saved_and_refreshed(server):
     out = _register_view(server, "constants", "SELECT 1 AS id, 10 AS amount", ["id", "amount"])
     assert out["data"]["registerTable"]["success"], out
-    assert "view-constants" in _views(server)
+    constants = build_of_table(_views(server), "constants")
 
-    refreshed = _admin(server, 'mutation { refreshMv(mvId: "view-constants") { success message } }')
+    refreshed = _admin(
+        server, f'mutation {{ refreshMv(mvId: "{constants}") {{ success message }} }}'
+    )
     assert refreshed["data"]["refreshMv"]["success"], refreshed
-    view = _views(server)["view-constants"]
+    view = _views(server)[constants]
     assert view["lastError"] is None, view
     assert view["status"] == "fresh", view
 
@@ -181,7 +186,9 @@ def test_a_config_declaring_such_a_view_fails_the_load_naming_it(tmp_path_factor
         log = srv.dump_stderr_debug()
     finally:
         srv.stop_process()
-    assert "materialized view 'view-view_clicks_by_region' cannot be built" in log, log[-3000:]
+    assert "materialized view 'view-views.view_clicks_by_region' cannot be built" in log, log[
+        -3000:
+    ]
     # The load reads the view's SQL with its tables resolved to where they live.
     assert f".{_TABLE}' is a row-level replicated table" in log, log[-3000:]
     assert "only the rows requests have fetched" in log, log[-3000:]
@@ -216,6 +223,6 @@ def test_a_config_declaring_such_a_view_as_a_table_entry_fails_the_load_too(tmp_
         log = srv.dump_stderr_debug()
     finally:
         srv.stop_process()
-    assert "materialized view 'view-clicks_by_region_t' cannot be built" in log, log[-3000:]
+    assert "materialized view 'view-views.clicks_by_region_t' cannot be built" in log, log[-3000:]
     assert f"{_TABLE}' is a row-level replicated table" in log, log[-3000:]
     assert "only the rows requests have fetched" in log, log[-3000:]

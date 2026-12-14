@@ -109,7 +109,7 @@ def rebuilt(model, monkeypatch):
 
 async def test_a_materialized_withdrawn_view_stays_registered_with_its_build_disabled(rebuilt):
     state = await rebuilt("big_orders", withdrawn=True)
-    mv = state.mv_registry.get("view-big_orders")
+    mv = state.mv_registry.get("view-views.big_orders")
     assert mv is not None and mv.enabled is False
     # No statement expands it, and nothing schedules or reads its build.
     assert "views.big_orders" not in state.view_sql_map
@@ -117,24 +117,24 @@ async def test_a_materialized_withdrawn_view_stays_registered_with_its_build_dis
     assert state.mv_registry.get_due_for_refresh() == []
     assert state.mv_registry.get_fresh() == []
     # The reclamation sweep keeps the stored table of every registered build.
-    assert [m.target_table for m in state.mv_registry.all()] == ["mv_big_orders"]
+    assert [m.target_table for m in state.mv_registry.all()] == ["mv_views__big_orders"]
 
 
 async def test_a_withdrawn_view_keeps_its_build_and_putting_it_back_enables_it(rebuilt):
     state = await rebuilt("big_orders", withdrawn=False)
-    put_back = state.mv_registry.get("view-big_orders")
+    put_back = state.mv_registry.get("view-views.big_orders")
     assert put_back.enabled is True and "views.big_orders" in state.view_sql_map
     put_back.status, put_back.last_refresh_at = MVStatus.FRESH, 1.0  # built
 
     state = await rebuilt("big_orders", withdrawn=True)
-    kept = state.mv_registry.get("view-big_orders")
+    kept = state.mv_registry.get("view-views.big_orders")
     assert kept is put_back, "the same registration, with what it has built"
     assert kept.enabled is False and kept.last_refresh_at == 1.0
     assert "views.big_orders" not in state.view_sql_map
     assert state.mv_registry.get_fresh() == []
 
     state = await rebuilt("big_orders", withdrawn=False)
-    assert state.mv_registry.get("view-big_orders") is put_back and put_back.enabled is True
+    assert state.mv_registry.get("view-views.big_orders") is put_back and put_back.enabled is True
     assert "views.big_orders" in state.view_sql_map
 
 
@@ -188,7 +188,7 @@ async def test_a_retired_view_leaves_no_build_registered(rebuilt, model):
     from provisa.core.schema_org import registered_tables
 
     state = await rebuilt("kept_set", withdrawn=False)
-    assert state.mv_registry.get("view-kept_set") is not None
+    assert state.mv_registry.get("view-views.kept_set") is not None
     async with model.acquire() as conn:
         await conn.execute_core(
             update(registered_tables)
@@ -198,7 +198,7 @@ async def test_a_retired_view_leaves_no_build_registered(rebuilt, model):
         from provisa.api import app_rebuild
 
         await app_rebuild._register_user_views_in_state(conn, None, [], [])
-    assert state.mv_registry.get("view-kept_set") is None
+    assert state.mv_registry.get("view-views.kept_set") is None
     assert "views.kept_set" not in state.view_sql_map
 
 
@@ -218,20 +218,20 @@ async def test_a_materialized_view_not_built_from_a_view_survives_whatever_its_i
     state.mv_registry.register(declared)
     state = await rebuilt("big_orders", withdrawn=False)
     assert state.mv_registry.get("view-declared_in_config") is declared
-    assert state.mv_registry.get("view-big_orders").view_table == "big_orders"
+    assert state.mv_registry.get("view-views.big_orders").view_table == "big_orders"
 
 
 async def test_a_view_no_longer_materialized_has_no_build(rebuilt):
     state = await rebuilt("big_orders", withdrawn=False)
-    assert state.mv_registry.get("view-big_orders") is not None
+    assert state.mv_registry.get("view-views.big_orders") is not None
     state = await rebuilt("big_orders", withdrawn=False, materialize=False)
-    assert state.mv_registry.get("view-big_orders") is None
+    assert state.mv_registry.get("view-views.big_orders") is None
     assert "views.big_orders" in state.view_sql_map  # still read, through its SQL
 
 
 async def test_a_withdrawn_view_that_is_not_materialized_has_no_build(rebuilt):
     state = await rebuilt("big_orders", withdrawn=True, materialize=False)
-    assert state.mv_registry.get("view-big_orders") is None
+    assert state.mv_registry.get("view-views.big_orders") is None
     assert "views.big_orders" not in state.view_sql_map
 
 
@@ -250,13 +250,13 @@ def _withdrawn_view(**over) -> dict:
 
 def _registered(**over) -> MVDefinition:
     return MVDefinition(
-        id="view-big_orders",
+        id="view-views.big_orders",
         view_schema="views",
         view_table="big_orders",
         source_tables=[],
         target_catalog="store",
         target_schema="views",
-        target_table="mv_big_orders",
+        target_table="mv_views__big_orders",
         enabled=False,
         status=MVStatus.STALE,
         **over,
@@ -319,7 +319,7 @@ async def test_a_materialized_withdrawn_views_preview_starts_its_build_and_reads
     body = table_read._view_body(_state(_registered()), _withdrawn_view())
     assert body == "/*physical*/ SELECT id FROM orders"  # answered now, from its inputs
     await asyncio.sleep(0)
-    assert builds == ["view-big_orders"]
+    assert builds == ["view-views.big_orders"]
 
 
 @pytest.mark.parametrize("status", [MVStatus.FRESH, MVStatus.REFRESHING])
@@ -347,15 +347,15 @@ async def test_a_bitemporal_withdrawn_view_answers_as_building_until_its_log_exi
         table_read._view_body(state, _withdrawn_view())
     assert building.value.replica == "big_orders"
     await asyncio.sleep(0)
-    assert builds == ["view-big_orders"]
+    assert builds == ["view-views.big_orders"]
 
     mv.status, mv.last_refresh_at = MVStatus.FRESH, 1.0  # the build the preview started, done
-    stored = exp.table_("mv_big_orders", db="views", catalog="store", quoted=True)
+    stored = exp.table_("mv_views__big_orders", db="views", catalog="store", quoted=True)
     assert table_read._view_body(state, _withdrawn_view()) == view_read(stored, spec).sql(
         dialect="postgres"
     )
     await asyncio.sleep(0)
-    assert builds == ["view-big_orders"]  # and not started again
+    assert builds == ["view-views.big_orders"]  # and not started again
 
 
 async def test_a_view_applying_a_column_transform_is_landed_and_read_from_its_store(rebuilt, model):
@@ -383,11 +383,11 @@ async def test_a_view_applying_a_column_transform_is_landed_and_read_from_its_st
         materialize=False,
         view_sql="SELECT id, clean_address(raw_address) FROM suppliers",
     )
-    mv = state.mv_registry.get("view-clean_suppliers")
-    assert mv is not None and mv.enabled is True and mv.target_table == "mv_clean_suppliers"
+    mv = state.mv_registry.get("view-views.clean_suppliers")
+    assert mv is not None and mv.enabled is True and mv.target_table == "mv_views__clean_suppliers"
     assert (
         state.view_sql_map["views.clean_suppliers"]
-        == 'SELECT * FROM "store"."views"."mv_clean_suppliers"'
+        == 'SELECT * FROM "store"."views"."mv_views__clean_suppliers"'
     )
     assert state.stored_view_reads == {"views.clean_suppliers"}
 

@@ -36,6 +36,7 @@ The pipeline's raw-SQL and compiled stages both call these two, nothing else."""
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -44,7 +45,7 @@ if TYPE_CHECKING:
     from sqlglot import exp
 
     from provisa.compiler.view_expand import ViewNames
-    from provisa.mv.models import MVDefinition
+    from provisa.mv.models import Definition, MVDefinition
 
 
 def lowered_view_catalog(state: Any) -> str:
@@ -151,13 +152,12 @@ def _home_copy(view: str, state: Any) -> str | None:
 
 
 def build_of(view: str, state: Any) -> "MVDefinition | None":
-    """The build registered for the view keyed ``view`` (``schema.name``), if any. A build is
-    registered under its view's table name (app_rebuild), which another domain's view may share,
-    and a Class shares with a view grounded in it (REQ-2163): it is the build of the one view it
-    was registered for (``MVDefinition.view``) and of no other, so never of a Class."""
-    from provisa.compiler.view_expand import view_table  # noqa: PLC0415
+    """The build registered for the view keyed ``view`` (``schema.name``), if any: the build of
+    the one view it was registered for (``MVDefinition.view``) and of no other, so never of a
+    Class, which no build is registered for."""
+    from provisa.core.view_builds import build_id  # noqa: PLC0415
 
-    mv = state.mv_registry.get(f"view-{view_table(view)}")
+    mv = state.mv_registry.get(build_id(view))
     return mv if mv is not None and mv.view == view else None
 
 
@@ -535,21 +535,108 @@ def _class_bodies(
     return bodies
 
 
+class _Definitions(dict[str, str]):
+    """Each view's definition by its key. One whose build is not registered (``unregistered``,
+    with what kind of view it is) is named here and has no definition: a statement that reads it
+    is refused by name, and no other statement is."""
+
+    def __init__(self, definitions: Mapping[str, str], unregistered: Mapping[str, str]) -> None:
+        super().__init__(definitions)
+        self._unregistered = unregistered
+
+    def __getitem__(self, view: str) -> str:
+        if view in self._unregistered:
+            raise RuntimeError(f"{self._unregistered[view]} {view!r} has no definition registered")
+        return super().__getitem__(view)
+
+    def of(self, views: Collection[str]) -> "_Definitions":
+        """Those of ``views`` alone."""
+        return _Definitions(
+            {view: sql for view, sql in self.items() if view in views}, self._unregistered
+        )
+
+
 def _definitions(view_sql_map: dict[str, str], state: Any) -> dict[str, str]:
     """Each view's definition: its entry in the view map, but a bitemporal view's own SQL (its
     materialized view's ``semantic_sql``) in place of the reading of its log, and a view applying
     a column transform's in place of the reading of its stored table (REQ-2131)."""
-    read_from_store = [*_bitemporal_reads(state), *_stored_reads(state)]
-    if not read_from_store:
-        return view_sql_map
+    read_from_store = _bitemporal_reads(state) or _stored_reads(state)
+    return _built_definitions(view_sql_map, state) if read_from_store else view_sql_map
+
+
+def _built_definitions(view_sql_map: dict[str, str], state: Any) -> _Definitions:
+    """:func:`_definitions` where some view is read from its store: its build's SQL for each."""
     definitions = dict(view_sql_map)
-    for view in read_from_store:
+    unregistered: dict[str, str] = {}
+    for view in (*_bitemporal_reads(state), *_stored_reads(state)):
         mv = build_of(view, state)
         if mv is None or mv.semantic_sql is None:
-            kind = "bitemporal view" if view in _bitemporal_reads(state) else "view"
-            raise RuntimeError(f"{kind} {view!r} has no definition registered")
+            unregistered[view] = "bitemporal view" if view in _bitemporal_reads(state) else "view"
+            continue
         definitions[view] = mv.semantic_sql.rstrip().rstrip(";")
-    return definitions
+    return _Definitions(definitions, unregistered)
+
+
+def defined_through(
+    builds: "Collection[MVDefinition]", state: Any, *, rows: bool = False
+) -> dict[str, str]:
+    """A digest of each of ``builds``' definition as the model in force on ``state`` reads it, by
+    its view's key: its SQL and the SQL of every view and Class it reads, directly or through
+    another, lowered as each is read. It changes when any of them is defined otherwise, so rows
+    built from one are not taken for the other's (``MVDefinition.through``).
+
+    ``rows``: of what a build reading now would read. A nested view answered from its store alone
+    (:func:`lands_stored_read`, or a bitemporal one) whose rows are still of another definition is
+    told from one whose rows are its own."""
+    from provisa.compiler.sql_rewrite import lowered_to_catalog_physical  # noqa: PLC0415
+    from provisa.compiler.view_expand import parsed_view, read_views  # noqa: PLC0415
+
+    def lowered(mv: "MVDefinition") -> str:
+        assert mv.semantic_sql is not None  # a view's build carries its definition
+        tree = parsed_view(mv.semantic_sql.rstrip().rstrip(";"))
+        return lowered_to_catalog_physical(tree, state.view_context).sql(dialect="postgres")
+
+    definitions = dict(state.view_sql_map)
+    asked = {mv.view for mv in builds}
+    for view in (*_bitemporal_reads(state), *_stored_reads(state)):
+        mv = build_of(view, state)
+        if mv is None or mv.semantic_sql is None or view not in definitions:
+            continue  # no build, or withdrawn: a statement that reads it is refused by name
+        definitions[view] = lowered(mv)
+        if rows and view not in asked and mv.built_for_another:
+            definitions[view] += "\n-- rows of another definition"
+    catalog = lowered_view_catalog(state)
+    reads: dict[str, frozenset[str]] = {}
+
+    def read_by(sql: str) -> frozenset[str]:
+        if sql not in reads:
+            reads[sql] = read_views(parsed_view(sql), definitions, view_catalog=catalog)
+        return reads[sql]
+
+    through: dict[str, str] = {}
+    for mv in builds:
+        assert mv.view is not None  # only a view's build is asked for
+        # A withdrawn view is in no map: its own SQL is its build's.
+        own = definitions[mv.view] if mv.view in definitions else lowered(mv)
+        below: frozenset[str] = frozenset()
+        pending = [own]
+        while pending:
+            found = read_by(pending.pop()) - below
+            below |= found
+            pending.extend(definitions[view] for view in sorted(found))
+        said = [own, *(f"{view}\n{definitions[view]}" for view in sorted(below))]
+        through[mv.view] = hashlib.sha256("\0".join(said).encode()).hexdigest()
+    return through
+
+
+def definition_read(mv: "MVDefinition", state: Any) -> "Definition":
+    """The definition a build of ``mv`` starting now reads: its own SQL, through the views of the
+    model in force -- which a model being built beside it has not replaced yet, though it may have
+    restated ``mv``'s. Rows built from it are marked as of it (``MVRegistry.mark_refreshed``)."""
+    now = mv.definition
+    if now.through is None or now.view is None:
+        return now
+    return now._replace(through=defined_through([mv], state, rows=True)[now.view])
 
 
 def unnarrowed_view_bodies(
@@ -649,8 +736,7 @@ def _stored_views(state: Any) -> dict[str, str]:
     stored = _stored_reads(state) - _owned_reads(state)
     if not stored:
         return {}
-    definitions = _definitions(state.view_sql_map, state)
-    return {view: definitions[view] for view in stored}
+    return _built_definitions(state.view_sql_map, state).of(stored)
 
 
 async def read_stored_view_tree(

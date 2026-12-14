@@ -124,7 +124,7 @@ class _Model:
     def store(self, view: str, *, region: str | None = None) -> MVDefinition:
         schema, name = view.split(".")
         mv = MVDefinition(
-            id=f"view-{name}",
+            id=f"view-{view}",
             source_tables=[],
             target_catalog="pg",
             target_schema="mv",

@@ -18,9 +18,9 @@ import { render, screen, within } from "../../../test-utils/render";
 import type { MVInfo } from "../../../api/admin";
 
 const mv =(over: Partial<MVInfo>): MVInfo => ({
-  id: "view-daily_totals",
+  id: "view-views.daily_totals",
   sourceTables: ["payments"],
-  targetTable: "mv_daily_totals",
+  targetTable: "mv_views__daily_totals",
   refreshInterval: 300,
   enabled: true,
   status: "fresh",

@@ -448,7 +448,7 @@ def _state(owned: bool) -> Any:
         view=_VIEW, semantic_sql=_DEFINITION, region=None, enabled=True, target_table="mv_x"
     )
     return types.SimpleNamespace(
-        mv_registry={"view-library_sections__a": mv},
+        mv_registry={"view-views.library_sections__a": mv},
         tables=[],
         role_build_inputs={"withdrawn_tables": []},
         stored_view_reads={_VIEW},
@@ -599,7 +599,7 @@ async def test_no_periodic_full_rebuild_is_scheduled_for_a_domain_table(
     await _add(api, "policy.md", POLICY, ["a"], monkeypatch)
     state = await registered()
     owned = [
-        state.mv_registry.get(f"view-{domain_tables.table_name(k, 'a')}")
+        state.mv_registry.get(f"view-views.{domain_tables.table_name(k, 'a')}")
         for k in (domain_tables.DOCUMENTS, domain_tables.SECTIONS)
     ]
     assert all(mv is not None for mv in owned)
@@ -638,7 +638,7 @@ async def test_a_table_is_built_whole_once_when_it_is_first_created(api, registe
 
     await _add(api, "policy.md", POLICY, ["a", "b"], monkeypatch)
     state = await registered()
-    built = {f"view-{domain_tables.table_name(domain_tables.DOCUMENTS, 'a')}"}
+    built = {f"view-views.{domain_tables.table_name(domain_tables.DOCUMENTS, 'a')}"}
     ran: list[str] = []
 
     class _Built:
@@ -661,7 +661,7 @@ async def test_a_table_is_built_whole_once_when_it_is_first_created(api, registe
         sorted(first)
         == sorted(ran)
         == sorted(
-            f"view-{domain_tables.table_name(k, d)}"
+            f"view-views.{domain_tables.table_name(k, d)}"
             for k in (domain_tables.DOCUMENTS, domain_tables.SECTIONS)
             for d in ("a", "b")
             if (k, d) != (domain_tables.DOCUMENTS, "a")

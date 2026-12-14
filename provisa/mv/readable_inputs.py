@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from collections.abc import Mapping
 from typing import Any
 
+from provisa.core.view_builds import view_build_id
 from provisa.mv.models import MVDefinition
 
 _ROW_LEVEL = "row-level replicated table"
@@ -245,7 +246,8 @@ def config_table_views(state: Any, raw_config: dict) -> list[MVDefinition]:
             # the load; the view is built then (_entity_tables.build_golden_records).
             continue
         name = table.get("table") or table["table_name"]
-        mv = state.mv_registry.get(f"view-{name}")
+        # As the schema build keyed it: by the schema and name the load registered it under.
+        mv = state.mv_registry.get(view_build_id(table.get("schema") or table["schema_name"], name))
         if mv is None:
             failure = state.view_registration_failure
             if failure is not None:
@@ -291,12 +293,14 @@ async def _views_reading(conn: Any, names: set[str]) -> list[str]:
         return any(i.split(".")[-1] in wanted for i in inputs)
 
     saved = await conn.execute_core(
-        select(registered_tables.c.table_name, registered_tables.c.view_sql).where(
-            registered_tables.c.materialize, registered_tables.c.view_sql.is_not(None)
-        )
+        select(
+            registered_tables.c.schema_name,
+            registered_tables.c.table_name,
+            registered_tables.c.view_sql,
+        ).where(registered_tables.c.materialize, registered_tables.c.view_sql.is_not(None))
     )
     reading = {
-        f"view-{row.table_name}"
+        view_build_id(row.schema_name, row.table_name)
         for row in saved.fetchall()
         if _reads(sorted(extract_inputs(row.view_sql, "postgres")))
     }

@@ -97,17 +97,31 @@ async def test_ensure_mv_row_seeds_catalog_so_claim_can_win(store):
         sql="SELECT 1",
     )
     # No catalog row yet → claim cannot win (the bug).
-    assert await claim_refresh(store, mv.id, INST_A, target_input_version=None) is False
+    assert (
+        await claim_refresh(
+            store, mv.id, INST_A, target_input_version=None, definition_version="d1"
+        )
+        is False
+    )
     # Seed the row → claim now wins; a second ensure is idempotent (no duplicate/raise).
     await ensure_mv_row(store, store, mv)
     await ensure_mv_row(store, store, mv)
-    assert await claim_refresh(store, mv.id, INST_A, target_input_version=None) is True
+    assert (
+        await claim_refresh(
+            store, mv.id, INST_A, target_input_version=None, definition_version="d1"
+        )
+        is True
+    )
 
 
 @pytest.mark.asyncio
 async def test_claim_is_exclusive_across_two_instances(store):
-    won_a = await claim_refresh(store, MV_ID, INST_A, target_input_version="v1")
-    won_b = await claim_refresh(store, MV_ID, INST_B, target_input_version="v1")
+    won_a = await claim_refresh(
+        store, MV_ID, INST_A, target_input_version="v1", definition_version="d1"
+    )
+    won_b = await claim_refresh(
+        store, MV_ID, INST_B, target_input_version="v1", definition_version="d1"
+    )
     assert won_a is True
     assert won_b is False
     row = await _row(store)
@@ -122,9 +136,19 @@ async def test_claim_dedups_on_already_materialized_version(store):
             update(MVT).where(MVT.c.mv_id == MV_ID).values(materialized_input_version="v9")
         )
     # Same version already in the store → nothing to do → claim denied.
-    assert await claim_refresh(store, MV_ID, INST_A, target_input_version="v9") is False
+    assert (
+        await claim_refresh(
+            store, MV_ID, INST_A, target_input_version="v9", definition_version="d1"
+        )
+        is False
+    )
     # A newer version → claim granted.
-    assert await claim_refresh(store, MV_ID, INST_A, target_input_version="v10") is True
+    assert (
+        await claim_refresh(
+            store, MV_ID, INST_A, target_input_version="v10", definition_version="d1"
+        )
+        is True
+    )
 
 
 # -- lease expiry: a crashed refresher's claim times out ---------------------------------------
@@ -136,7 +160,12 @@ async def test_expired_lease_is_reclaimable(store):
     stale = datetime.now(UTC) - timedelta(seconds=1)
     await _set_lease(store, writer=INST_A, lease_until=stale)
     # A live lease from B would block; the expired one from A does not.
-    assert await claim_refresh(store, MV_ID, INST_B, target_input_version="v2") is True
+    assert (
+        await claim_refresh(
+            store, MV_ID, INST_B, target_input_version="v2", definition_version="d1"
+        )
+        is True
+    )
     row = await _row(store)
     assert row["writer"] == INST_B
 
@@ -145,7 +174,12 @@ async def test_expired_lease_is_reclaimable(store):
 async def test_live_lease_blocks_reclaim(store):
     future = datetime.now(UTC) + timedelta(seconds=60)
     await _set_lease(store, writer=INST_A, lease_until=future)
-    assert await claim_refresh(store, MV_ID, INST_B, target_input_version="v2") is False
+    assert (
+        await claim_refresh(
+            store, MV_ID, INST_B, target_input_version="v2", definition_version="d1"
+        )
+        is False
+    )
 
 
 # -- released claim frees the next refresh -----------------------------------------------------
@@ -153,16 +187,31 @@ async def test_live_lease_blocks_reclaim(store):
 
 @pytest.mark.asyncio
 async def test_released_claim_allows_next_refresh(store):
-    assert await claim_refresh(store, MV_ID, INST_A, target_input_version="v1") is True
+    assert (
+        await claim_refresh(
+            store, MV_ID, INST_A, target_input_version="v1", definition_version="d1"
+        )
+        is True
+    )
     # B cannot claim while A holds it.
-    assert await claim_refresh(store, MV_ID, INST_B, target_input_version="v1") is False
+    assert (
+        await claim_refresh(
+            store, MV_ID, INST_B, target_input_version="v1", definition_version="d1"
+        )
+        is False
+    )
     # A releases (refresh failed) — lease cleared, row stale.
     assert await release_refresh(store, MV_ID, INST_A, "boom") is True
     row = await _row(store)
     assert row["writer"] is None
     assert row["status"] == "stale"
     # Now B can claim.
-    assert await claim_refresh(store, MV_ID, INST_B, target_input_version="v1") is True
+    assert (
+        await claim_refresh(
+            store, MV_ID, INST_B, target_input_version="v1", definition_version="d1"
+        )
+        is True
+    )
 
 
 # -- fenced commit rejects a superseded writer -------------------------------------------------
@@ -170,7 +219,12 @@ async def test_released_claim_allows_next_refresh(store):
 
 @pytest.mark.asyncio
 async def test_fenced_commit_only_for_lease_owner(store):
-    assert await claim_refresh(store, MV_ID, INST_A, target_input_version="v1") is True
+    assert (
+        await claim_refresh(
+            store, MV_ID, INST_A, target_input_version="v1", definition_version="d1"
+        )
+        is True
+    )
     # B never owned the lease → its fenced commit is a no-op (0 rows) → discard.
     committed_b = await commit_refresh(
         store,
@@ -202,7 +256,12 @@ async def test_fenced_commit_only_for_lease_owner(store):
 
 @pytest.mark.asyncio
 async def test_commit_fails_after_lease_expiry(store):
-    assert await claim_refresh(store, MV_ID, INST_A, target_input_version="v1") is True
+    assert (
+        await claim_refresh(
+            store, MV_ID, INST_A, target_input_version="v1", definition_version="d1"
+        )
+        is True
+    )
     # Simulate a slow refresher: its own lease expired (reclaimed by someone else).
     await _set_lease(store, writer=INST_A, lease_until=datetime.now(UTC) - timedelta(seconds=1))
     committed = await commit_refresh(
@@ -219,7 +278,12 @@ async def test_commit_fails_after_lease_expiry(store):
 
 @pytest.mark.asyncio
 async def test_renew_lease_extends_only_for_owner(store):
-    assert await claim_refresh(store, MV_ID, INST_A, target_input_version="v1") is True
+    assert (
+        await claim_refresh(
+            store, MV_ID, INST_A, target_input_version="v1", definition_version="d1"
+        )
+        is True
+    )
     before = (await _row(store))["lease_until"]
     assert await renew_lease(store, MV_ID, INST_A) is True
     after = (await _row(store))["lease_until"]
@@ -351,7 +415,10 @@ async def test_each_region_builds_its_own_copy_of_a_view_against_its_own_state(
     # eu holds a live claim on its copy: us still claims and builds its own.
     region_launch(EU_US, requested="eu")
     await ensure_mv_row(model, eu, mv)
-    assert await claim_refresh(eu, MV_ID, INST_A, target_input_version=None) is True
+    assert (
+        await claim_refresh(eu, MV_ID, INST_A, target_input_version=None, definition_version="d1")
+        is True
+    )
     await _build("us", us, INST_B)
     built_us, held_eu = await _row(us), await _row(eu)
     assert (built_us["region"], built_us["status"], built_us["row_count"]) == ("us", "fresh", 3)

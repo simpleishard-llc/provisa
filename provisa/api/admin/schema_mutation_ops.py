@@ -1097,7 +1097,7 @@ async def register_table(
     if _effective_view_sql and input.materialize:
         from provisa.api.admin.schema_common import activate_view_mv
 
-        await activate_view_mv(input.table_name)
+        await activate_view_mv(model.schema_name, input.table_name)
     # REQ-2282: text a source's registration tagged is embedded from now on, in the background.
     from provisa.api.app import state as _text_state
     from provisa.vector.text_runtime import table_registered

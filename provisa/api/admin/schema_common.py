@@ -46,6 +46,8 @@ from provisa.api.admin._table_ops import (
     _ensure_view_column_types,
 )
 from provisa.api.engine_error_names import client_text, client_value
+from provisa.core.view_builds import view_build_id
+from provisa.federation.replica_address import view_table_name
 
 # Public re-export surface: these underscore-prefixed helpers were relocated here in the
 # god-file split and are imported by other modules/tests from schema_common. Listing them in
@@ -1214,7 +1216,7 @@ async def _sync_view_mv(
     else:
         bitemporal = inherited_spec(view_sql, state.tables)
 
-    mv_id = f"view-{table_name}"
+    mv_id = view_build_id(schema_name, table_name)
     existing = state.mv_registry.get(mv_id)
     # REQ-932: derive the refresh gate from change_signal. A user view has no backing source, so
     # resolve falls to the global default. Push signals return None → keep ttl until CDC-apply.
@@ -1225,13 +1227,19 @@ async def _sync_view_mv(
     target_catalog, target_schema = state.federation_engine.materialize_store_target(
         state.active_org_id
     )
+    # What is stored answers this view only when it was built for it, as it is defined now.
+    held = (
+        existing
+        if existing is not None and existing.holds(view_key(schema_name, table_name), view_sql)
+        else None
+    )
     mv = MVDefinition(
         id=mv_id,
         source_tables=[],
         target_catalog=target_catalog,
         target_schema=target_schema,
         target_catalog_qualified=state.federation_engine.engine.catalog_qualified,
-        target_table=f"mv_{table_name}",
+        target_table=view_table_name(schema_name, table_name),
         view_schema=schema_name,
         view_table=table_name,  # REQ-1918: the view it builds
         refresh_interval=refresh_interval,
@@ -1241,12 +1249,9 @@ async def _sync_view_mv(
         region=region,  # REQ-1921
         read_tables=read_table_names(view_sql, state.tracked_functions),
         expose_in_sdl=False,
-        # What is stored answers this view only when it was built for it, as it is defined now.
-        status=(
-            existing.status
-            if existing is not None and existing.holds(view_key(schema_name, table_name), view_sql)
-            else MVStatus.STALE
-        ),
+        status=held.status if held is not None else MVStatus.STALE,
+        through=held.through if held is not None else None,
+        built=held.built if held is not None else None,
         freshness_mode=freshness,
         debounce_quiet=debounce_quiet,  # REQ-963
         debounce_max_delay=debounce_max_delay,  # REQ-963
@@ -1275,14 +1280,14 @@ async def _sync_view_mv(
     await register_view(state, mv)
 
 
-def _remove_view_mv(table_name: str) -> None:
+def _remove_view_mv(schema_name: str, table_name: str) -> None:
     """Remove a materialized view definition when materialize is toggled off."""
     from provisa.api.app import state
 
-    state.mv_registry.unregister(f"view-{table_name}")
+    state.mv_registry.unregister(view_build_id(schema_name, table_name))
 
 
-async def activate_view_mv(table_name: str) -> None:
+async def activate_view_mv(schema_name: str, table_name: str) -> None:
     """Bring a freshly-created materialized view online WITHOUT a restart. Call AFTER the MV is
     registered and the schemas are rebuilt (so ``mv.sql`` is compiled to a physical plan):
 
@@ -1301,7 +1306,7 @@ async def activate_view_mv(table_name: str) -> None:
     from provisa.mv.refresh import refresh_mv
 
     _log = _logging.getLogger(__name__)
-    mv = state.mv_registry.get(f"view-{table_name}")
+    mv = state.mv_registry.get(view_build_id(schema_name, table_name))
     if mv is None:
         return
     # refresh_mv catches its own exceptions and marks the MV refresh-failed — no guard needed here.

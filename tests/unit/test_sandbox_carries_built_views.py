@@ -40,6 +40,7 @@ from provisa.mv.view_read import _stored_rows
 
 _TEMPLATE = "sbxtplshop"
 _SANDBOX = "sbx0c4f"
+_BUILT = {"view-views.view_mart": "mv_views__view_mart"}
 _MART = [("h1", 30), ("h2", 12)]
 
 
@@ -80,7 +81,7 @@ def test_the_built_views_carried_are_the_materialized_ones_keeping_no_history():
             ],
         }
     )
-    assert demo_replicas.built_view_tables(parse_config_dict(config)) == ["mv_view_mart"]
+    assert demo_replicas.built_view_tables(parse_config_dict(config)) == _BUILT
 
 
 def _streaming_seed(monkeypatch):
@@ -104,7 +105,7 @@ def test_the_streaming_view_over_the_live_landed_orders_is_not_carried(monkeypat
     landing instead, and reads it through its SQL until that build."""
     seed = _streaming_seed(monkeypatch)
     assert [t.table_name for t in demo_replicas.live_landed_tables(seed)] == ["orders"]
-    assert demo_replicas.built_view_tables(seed) == []
+    assert demo_replicas.built_view_tables(seed) == {}
 
 
 def test_a_view_reading_a_live_landed_table_through_another_view_is_not_carried():
@@ -173,7 +174,9 @@ def test_a_view_reading_a_live_landed_table_through_another_view_is_not_carried(
     }
     seed = parse_config_dict(views_as_tables(raw))
     assert demo_replicas.views_reading_live_landing(seed) == {"view_recent", "view_recent_count"}
-    assert demo_replicas.built_view_tables(seed) == ["mv_view_priced"]
+    assert demo_replicas.built_view_tables(seed) == {
+        "view-views.view_priced": "mv_views__view_priced"
+    }
 
 
 @pytest.fixture
@@ -193,8 +196,12 @@ def _template_store(data_dir) -> None:
     con = duckdb.connect(str(data_dir / _TEMPLATE / "materialize.duckdb"))
     try:
         con.execute(f'CREATE SCHEMA "{_views(_TEMPLATE)}"')
-        con.execute(f'CREATE TABLE "{_views(_TEMPLATE)}"."mv_view_mart" (hk VARCHAR, total INT)')
-        con.executemany(f'INSERT INTO "{_views(_TEMPLATE)}"."mv_view_mart" VALUES (?, ?)', _MART)
+        con.execute(
+            f'CREATE TABLE "{_views(_TEMPLATE)}"."mv_views__view_mart" (hk VARCHAR, total INT)'
+        )
+        con.executemany(
+            f'INSERT INTO "{_views(_TEMPLATE)}"."mv_views__view_mart" VALUES (?, ?)', _MART
+        )
     finally:
         con.close()
 
@@ -236,11 +243,11 @@ def _sandbox_runtime_registry(built: list[dict]) -> MVRegistry:
     registry.carry(built)
     registry.register(
         MVDefinition(
-            id="view-view_mart",
+            id="view-views.view_mart",
             source_tables=[],
             target_catalog="mat_store",
             target_schema=_views(_SANDBOX),
-            target_table="mv_view_mart",
+            target_table="mv_views__view_mart",
             sql="SELECT customer_hk, total FROM src.orders",
             view_schema="views",
             view_table="view_mart",
@@ -255,20 +262,20 @@ async def test_a_sandbox_opens_with_its_templates_built_view_fresh_and_read_from
     data_dir, states
 ):
     _template_store(data_dir)
-    await _record_build(states[_TEMPLATE], "view-view_mart", "fresh", len(_MART))
+    await _record_build(states[_TEMPLATE], "view-views.view_mart", "fresh", len(_MART))
 
     # The open's steps (demo_sandbox._build): carried before its runtime is built, fresh in it.
-    built = await demo_replicas.copy_built_views_to_sandbox(_TEMPLATE, _SANDBOX, ["mv_view_mart"])
+    built = await demo_replicas.copy_built_views_to_sandbox(_TEMPLATE, _SANDBOX, _BUILT)
     registry = _sandbox_runtime_registry(built)
     registry.require_carried_registered()
 
-    mv = registry.get("view-view_mart")
+    mv = registry.get("view-views.view_mart")
     assert (mv.status, mv.row_count) == (MVStatus.FRESH, len(_MART))
     # Its read is its stored rows, never its SQL over the source.
     stored = _stored_rows("views.view_mart", SimpleNamespace(mv_registry=registry))
     assert stored is not None
     read = stored.sql(dialect="duckdb")
-    assert read == f'SELECT * FROM "mat_store"."{_views(_SANDBOX)}"."mv_view_mart"'
+    assert read == f'SELECT * FROM "mat_store"."{_views(_SANDBOX)}"."mv_views__view_mart"'
     con = duckdb.connect()
     try:
         con.execute(
@@ -283,7 +290,7 @@ async def test_a_sandbox_opens_with_its_templates_built_view_fresh_and_read_from
     async with states[_SANDBOX].acquire() as conn:
         [row] = (await conn.execute_core(select(mv_build_state))).fetchall()
     assert (row.mv_id, row.status, row.row_count, row.writer) == (
-        "view-view_mart",
+        "view-views.view_mart",
         "fresh",
         len(_MART),
         None,
@@ -293,13 +300,13 @@ async def test_a_sandbox_opens_with_its_templates_built_view_fresh_and_read_from
 @pytest.mark.asyncio
 async def test_a_view_the_template_has_not_built_is_not_carried(data_dir, states):
     _template_store(data_dir)
-    await _record_build(states[_TEMPLATE], "view-view_mart", "stale", None)
+    await _record_build(states[_TEMPLATE], "view-views.view_mart", "stale", None)
 
-    built = await demo_replicas.copy_built_views_to_sandbox(_TEMPLATE, _SANDBOX, ["mv_view_mart"])
+    built = await demo_replicas.copy_built_views_to_sandbox(_TEMPLATE, _SANDBOX, _BUILT)
     registry = _sandbox_runtime_registry(built)
 
     assert built == []
-    assert registry.get("view-view_mart").status == MVStatus.STALE
+    assert registry.get("view-views.view_mart").status == MVStatus.STALE
     assert _stored_rows("views.view_mart", SimpleNamespace(mv_registry=registry)) is None
 
 
@@ -308,15 +315,15 @@ async def test_a_view_recorded_as_built_and_not_in_the_store_is_refused_by_name(
     con = duckdb.connect(str(data_dir / _TEMPLATE / "materialize.duckdb"))
     con.execute(f'CREATE SCHEMA "{_views(_TEMPLATE)}"')
     con.close()
-    await _record_build(states[_TEMPLATE], "view-view_mart", "fresh", 2)
-    with pytest.raises(RuntimeError, match="mv_view_mart"):
-        await demo_replicas.copy_built_views_to_sandbox(_TEMPLATE, _SANDBOX, ["mv_view_mart"])
+    await _record_build(states[_TEMPLATE], "view-views.view_mart", "fresh", 2)
+    with pytest.raises(RuntimeError, match="mv_views__view_mart"):
+        await demo_replicas.copy_built_views_to_sandbox(_TEMPLATE, _SANDBOX, _BUILT)
 
 
 def test_a_carried_view_its_runtime_does_not_register_is_refused_by_name():
     registry = MVRegistry()
-    registry.carry([{"mv_id": "view-view_gone", "row_count": 1}])
-    with pytest.raises(RuntimeError, match="view-view_gone"):
+    registry.carry([{"mv_id": "view-views.view_gone", "row_count": 1}])
+    with pytest.raises(RuntimeError, match="view-views.view_gone"):
         registry.require_carried_registered()
 
 
@@ -357,7 +364,7 @@ async def test_the_runtime_build_registers_a_carried_view_fresh_in_the_registrat
 
     state = appmod.state
     registry = MVRegistry()
-    registry.carry([{"mv_id": "view-view_mart", "row_count": len(_MART)}])
+    registry.carry([{"mv_id": "view-views.view_mart", "row_count": len(_MART)}])
     seen: list[tuple] = []
     register = registry.register
 
@@ -387,7 +394,7 @@ async def test_the_runtime_build_registers_a_carried_view_fresh_in_the_registrat
 
     assert seen == [(MVStatus.FRESH, len(_MART), True)]
     registry.require_carried_registered()
-    assert [mv.id for mv in registry.get_fresh()] == ["view-view_mart"]
+    assert [mv.id for mv in registry.get_fresh()] == ["view-views.view_mart"]
     assert registry.get_due_for_refresh() == []
 
 
@@ -413,7 +420,7 @@ async def test_a_view_carried_into_no_runtime_build_is_registered_stale(sandbox_
     )
     async with sandbox_model.acquire() as conn:
         await app_rebuild._register_user_views_in_state(conn, None, [], [])
-    mv = state.mv_registry.get("view-view_mart")
+    mv = state.mv_registry.get("view-views.view_mart")
     assert (mv.status, mv.last_refresh_at) == (MVStatus.STALE, None)
 
 
@@ -439,26 +446,26 @@ async def test_the_carried_build_row_survives_the_runtime_builds_prune(
     async with template_model.acquire() as conn:
         await conn.execute_core(
             insert(materialized_views).values(
-                id="view-view_mart",
+                id="view-views.view_mart",
                 source_tables=[],
                 target_catalog="mat_store",
                 target_schema=_views(_TEMPLATE),
-                target_table="mv_view_mart",
+                target_table="mv_views__view_mart",
             )
         )
     _template_store(data_dir)
-    await _record_build(states[_TEMPLATE], "view-view_mart", "fresh", len(_MART))
+    await _record_build(states[_TEMPLATE], "view-views.view_mart", "fresh", len(_MART))
 
     # The open's steps (demo_sandbox._build): its model cloned, its built views carried.
     await clone_model(
         control_plane.org(_SANDBOX), org_schema(_TEMPLATE), org_schema(_SANDBOX), landing=COPIED
     )
-    built = await demo_replicas.copy_built_views_to_sandbox(_TEMPLATE, _SANDBOX, ["mv_view_mart"])
-    assert [b["mv_id"] for b in built] == ["view-view_mart"]
+    built = await demo_replicas.copy_built_views_to_sandbox(_TEMPLATE, _SANDBOX, _BUILT)
+    assert [b["mv_id"] for b in built] == ["view-views.view_mart"]
 
     removed = await prune_state_parts(sandbox_model, states[_SANDBOX])
 
     assert "mv_build_state.mv_id" not in removed
     async with states[_SANDBOX].acquire() as conn:
         [row] = (await conn.execute_core(select(mv_build_state))).fetchall()
-    assert (row.mv_id, row.status, row.row_count) == ("view-view_mart", "fresh", len(_MART))
+    assert (row.mv_id, row.status, row.row_count) == ("view-views.view_mart", "fresh", len(_MART))

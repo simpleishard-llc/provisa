@@ -40,6 +40,7 @@ read. So:
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
@@ -410,6 +411,48 @@ def tables_read(
     return found
 
 
+def stored_beside(
+    definition: str,
+    table_id: int,
+    column: str,
+    gov: "GovernanceContext",
+    views: Mapping[str, str],
+    commands: Mapping[str, dict],
+) -> str | None:
+    """The output of ``definition`` that holds, in each stored row, ``column`` of the very row of
+    table ``table_id`` the rest of the stored row was made from; None when none is known to. It is
+    the column as it is, read from that table where the definition reads the table once, each of
+    its rows being one row of it (:func:`rule_inputs`): an output of the column's name is not it
+    when it is computed, or is another relation's, or another row's (a second read of the table, a
+    window)."""
+    from provisa.compiler.naming import table_id_of  # noqa: PLC0415
+    from provisa.compiler.stage2 import registered_name  # noqa: PLC0415
+
+    rows_of = [a for a, tid in rule_inputs(definition, gov.table_map) if tid == table_id]
+    select = parsed_view(definition)
+    if len(rows_of) != 1 or any(select.find_all(exp.Window)):
+        return None
+    relations = _relations(select) if isinstance(select, exp.Select) else []
+    for table in select.find_all(exp.Table):
+        own = any(table is r for r in relations) and table_id_of(table, gov.table_map) == table_id
+        read = exp.select("*").from_(table.copy()).sql(dialect="postgres")
+        if not own and table_id in tables_read(read, gov.table_map, views, commands):
+            return None
+    if len(relations) == 1 and isinstance(select.expressions[0], exp.Star):
+        return column if len(select.expressions) == 1 else None
+    found: list[str] = []
+    for item in select.expressions:
+        held = item.unalias()
+        if (
+            isinstance(held, exp.Column)
+            and (held.table == rows_of[0] or (not held.table and len(relations) == 1))
+            and registered_name(gov, table_id, held.name) == column
+        ):
+            found.append(item.alias_or_name)
+    said = [item.alias_or_name for item in select.expressions]
+    return next((name for name in found if said.count(name) == 1), None)
+
+
 # --- the read -------------------------------------------------------------------------------------
 
 
@@ -649,6 +692,19 @@ def reader_rows(
                     f"[V003] Column {name!r} of view {view!r} is computed from a column this "
                     "role reads faked, which its stored rows cannot fake"
                 )
+            if rule.mask_type == MaskType.by_source:
+                # REQ-2281: the mask is chosen by the row's source, a column beside the masked one.
+                assert rule.source_column is not None
+                beside = stored_beside(
+                    definition, table_id, rule.source_column, gov, views, commands
+                )
+                if beside is None:
+                    raise PermissionError(
+                        f"[V003] Column {name!r} of view {view!r} is computed from a column this "
+                        f"role reads masked by column {rule.source_column!r} beside it, which the "
+                        "view's stored rows do not hold"
+                    )
+                rule = replace(rule, source_column=beside)
             # Each mask over the last: an output computed from several masked columns is
             # masked as every one of them is.
             value = mask_expression(rule, value, dtype)

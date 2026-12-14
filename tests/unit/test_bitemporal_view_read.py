@@ -55,7 +55,7 @@ def _state() -> SimpleNamespace:
     registry = MVRegistry()
     registry.register(
         MVDefinition(
-            id="view-bt_view",
+            id="view-views.bt_view",
             view_schema="views",
             view_table="bt_view",
             source_tables=[],
@@ -122,6 +122,6 @@ def test_an_as_of_read_is_answered_as_of_that_time_and_governed_the_same_way():
 
 def test_a_bitemporal_view_without_its_definition_registered_is_refused_not_guessed():
     state = _state()
-    state.mv_registry.unregister("view-bt_view")
+    state.mv_registry.unregister("view-views.bt_view")
     with pytest.raises(RuntimeError, match="bitemporal view 'views.bt_view' has no definition"):
         semantic_statement(STATEMENT, {"views.bt_view": CURRENT}, state, _gov())

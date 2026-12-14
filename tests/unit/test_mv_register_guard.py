@@ -82,7 +82,7 @@ def test_deterministic_mv_registers(fake_state):
         )
     )
     assert len(fake_state.registered) == 1
-    assert fake_state.registered[0].id == "view-sales"
+    assert fake_state.registered[0].id == "view-views.sales"
 
 
 @pytest.mark.parametrize(
@@ -260,7 +260,7 @@ def test_a_view_over_a_row_level_table_is_refused_and_not_registered(fake_state,
             )
         )
     message = str(raised.value)
-    assert "'view-clicks_by_region'" in message
+    assert "'view-views.clicks_by_region'" in message
     assert "'clicks' is a row-level replicated table" in message
     assert "only the rows requests have fetched" in message
     assert fake_state.registered == []
@@ -315,9 +315,13 @@ def test_stored_rows_answer_a_saved_view_only_when_built_for_it(fake_state, sche
         asyncio.run(
             schema_common._sync_view_mv("totals", view_sql, 300, schema_name=schema_name, **_SAVED)
         )
-        mv = fake_state.mv_registry.get("view-totals")
+        mv = fake_state.mv_registry.get(f"view-{schema_name}.totals")
         assert mv is not None and mv.view == f"{schema_name}.totals"
         return mv
 
-    save("sales", _DET_SQL).status = MVStatus.FRESH
+    built = save("sales", _DET_SQL)
+    built.status = MVStatus.FRESH
     assert save(schema, sql).status == status
+    if schema != "sales":  # a view of that name elsewhere: a build of its own, this one kept
+        assert fake_state.mv_registry.get("view-sales.totals") is built
+        assert built.status == MVStatus.FRESH

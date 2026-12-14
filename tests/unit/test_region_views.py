@@ -69,7 +69,7 @@ def _state(eu_state_db, backend, monkeypatch, *, region="eu"):
     registry = MVRegistry()
     registry.register(
         MVDefinition(
-            id="view-eu_sales",
+            id="view-views.eu_sales",
             view_schema="views",
             view_table="eu_sales",
             source_tables=[],
@@ -115,7 +115,7 @@ async def _built(db, at):
     async with db.acquire() as conn:
         await conn.execute_core(
             insert(mv_build_state).values(
-                mv_id="view-eu_sales", region="eu", status="fresh", last_refresh_at=at
+                mv_id="view-views.eu_sales", region="eu", status="fresh", last_refresh_at=at
             )
         )
 

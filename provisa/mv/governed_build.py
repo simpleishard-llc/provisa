@@ -118,8 +118,8 @@ async def _transformed_rows_sql(
     # Named by its columns: the landing creates a table only where none is, and the last build's
     # stays until its drop. A build of another shape (a definition changed, or a rule that keeps
     # another input, REQ-2131) lands beside it, never into it.
-    shape = hashlib.sha256(json.dumps(columns).encode()).hexdigest()[:12]
-    table = f"mv_columns_{mv.id}_{shape}"
+    shape = hashlib.sha256(json.dumps([mv.id, columns]).encode()).hexdigest()[:32]
+    table = f"mv_columns_{shape}"
     with engine.isolated_sync() as conn:
         ensure_cache_schema(conn, loc)
     await engine.land_source_table(schema=loc.schema, table=table, columns=columns, rows=rows)
@@ -136,7 +136,9 @@ async def _transformed_rows_sql(
 def staged_table(mv: "MVDefinition") -> str:
     """The table a DIRECT build's rows are staged in, beside the view's own table (REQ-2108)."""
     assert mv.target_table is not None  # set by MVDefinition.__post_init__
-    return f"{mv.target_table}__direct"
+    from provisa.federation.replica_address import STAGED_SUFFIX
+
+    return f"{mv.target_table}{STAGED_SUFFIX}"
 
 
 def lineage_sql(mv: "MVDefinition", select: exp.Expr) -> str | exp.Expr:

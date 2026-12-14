@@ -12,10 +12,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import sqlglot.expressions as exp
 
@@ -46,6 +47,22 @@ def definitions_generation() -> int:  # REQ-2403
 def _definition(sql: str) -> str:
     """A view's SQL as the rebuild keeps it, whichever of the two writers set it."""
     return sql.rstrip().rstrip(";")
+
+
+class Definition(NamedTuple):
+    """What a materialized view's rows are built from: the view it answers, that view's SQL, and
+    ``through``, a digest of the SQL as the model reads it down through every view and Class it
+    reads (``view_read.defined_through``). ``through`` is None until a model states it, and always
+    for a materialized view declared on its own, which answers no view."""
+
+    view: str | None
+    sql: str | None
+    through: str | None
+
+    @property
+    def version(self) -> str:
+        """It as one text, for the fleet's record of what a build holds."""
+        return hashlib.sha256(repr(tuple(self)).encode()).hexdigest()
 
 
 class MVStatus(str, Enum):  # REQ-160, REQ-199, REQ-235
@@ -284,6 +301,11 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
     row_count: int | None = None
     last_error: str | None = None
     last_input_token: str | None = None  # REQ-881: source version token at last materialization
+    # This view's definition down through every view it reads, as the last model build gives it
+    # (app_rebuild.lower_view_sql): part of :attr:`definition`.
+    through: str | None = None
+    # The definition its stored rows were built from; None when this process has not built them.
+    built: Definition | None = None
     # REQ-2131: the kept input columns its stored table holds, as read from the table, with the
     # (last_refresh_at, rules generation) they were read for (transform_view_rules).
     stored_rule_inputs: tuple[tuple[float | None, int], frozenset[str]] | None = None
@@ -324,6 +346,17 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
             and self.semantic_sql is not None
             and _definition(self.semantic_sql) == _definition(semantic_sql)
         )
+
+    @property
+    def definition(self) -> Definition:
+        """The view's definition as it is now: what rows built from it are fresh for."""
+        sql = None if self.semantic_sql is None else _definition(self.semantic_sql)
+        return Definition(self.view, sql, self.through)
+
+    @property
+    def built_for_another(self) -> bool:
+        """Whether the rows stored here are known to be of another definition than the view's."""
+        return self.built is not None and self.built != self.definition
 
     @property
     def tree(self) -> exp.Expr:  # REQ-913

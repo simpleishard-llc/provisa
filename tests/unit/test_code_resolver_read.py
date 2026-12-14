@@ -147,7 +147,7 @@ def _state(
     registry = MVRegistry()
     registry.register(
         MVDefinition(
-            id="view-order_clips",
+            id="view-sales.order_clips",
             source_tables=[],
             target_catalog="mat_store",
             target_schema="org_default_mv_cache",

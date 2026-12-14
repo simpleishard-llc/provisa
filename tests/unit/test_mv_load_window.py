@@ -37,7 +37,11 @@ def _at(hour: int, minute: int = 0) -> float:
 
 
 def _state(*rows: dict, materialized: bool = True) -> SimpleNamespace:
-    mvs = {f"view-{r['table_name']}": object() for r in rows} if materialized else {}
+    mvs = (
+        {f"view-{r['schema_name']}.{r['table_name']}": object() for r in rows}
+        if materialized
+        else {}
+    )
     return SimpleNamespace(tables=list(rows), mv_registry=SimpleNamespace(get=mvs.get))
 
 
@@ -99,10 +103,13 @@ def test_the_window_is_read_in_the_views_own_zone(at):
 
 def test_a_view_outside_its_window_answers_none_of_a_users_reads_in_another_statements_place(at):
     at(5)
-    mvs = [SimpleNamespace(id="view-view_daily_sales"), SimpleNamespace(id="view-view_other")]
+    mvs = [
+        SimpleNamespace(id="view-views.view_daily_sales"),
+        SimpleNamespace(id="view-views.view_other"),
+    ]
     state = _state(_VIEW, {**_VIEW, "id": 8, "table_name": "view_other", "off_peak_window": None})
     with audit_identity_scope("ada", "http"):
-        assert [m.id for m in lw.readable_now(mvs, state)] == ["view-view_other"]
+        assert [m.id for m in lw.readable_now(mvs, state)] == ["view-views.view_other"]
     assert lw.readable_now(mvs, state) == mvs  # Provisa's own statement may be answered from it
 
 

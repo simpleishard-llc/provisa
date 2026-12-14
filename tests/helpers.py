@@ -719,3 +719,26 @@ def store_ref(store: Any, table: Any) -> str:
     """Entity store table ``table`` (a ``ServedTable``) as DuckDB SQL names it, for a test's own
     read of the store: the store hands the engine trees (``EntityStore.table``), never text."""
     return store.table(table.schema_name, table.table_name).sql(dialect="duckdb")
+
+
+def build_of_table(ids: Any, name: str) -> str:
+    """Of the build ids ``ids``, the one of the registered view of table name ``name``, whatever
+    schema it is registered under (provisa.core.view_builds)."""
+    from provisa.core.view_builds import built_view
+
+    (found,) = [i for i in ids if (built_view(i) or "").rpartition(".")[2] == name]
+    return found
+
+
+def served_build(base_url: str, name: str, role: str = "org_admin") -> str:
+    """:func:`build_of_table` of the views a running server lists to ``role``."""
+    import httpx
+
+    listed = httpx.post(
+        f"{base_url}/admin/graphql",
+        json={"query": "{ mvList { id } }"},
+        headers={"X-Provisa-Role": role},
+        timeout=60,
+    )
+    assert listed.status_code == 200, listed.text
+    return build_of_table([mv["id"] for mv in listed.json()["data"]["mvList"]], name)

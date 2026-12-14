@@ -27,8 +27,9 @@ import pytest
 from tests.region_launch import EU_US
 
 from provisa.events import queue
-from provisa.events.app_wiring import registry_marking
+from provisa.events.app_wiring import RegistryMarking
 from provisa.events.processor import MVTableProcessor
+from provisa.mv.models import Definition
 
 
 @asynccontextmanager
@@ -88,15 +89,19 @@ async def test_a_failed_view_tells_its_error(control_plane):
     assert event_type == "error" and "the engine is gone" in payload["error"]
 
 
+#: What :func:`_gold` is defined as: no view's build, so no model says what it reads through.
+_BUILT = Definition(None, None, None)
+
+
 class _Registry:
     def __init__(self) -> None:
         self.calls: list[tuple] = []
 
-    def mark_refreshed(self, mv_id, row_count):
-        self.calls.append(("refreshed", mv_id, row_count))
+    def mark_refreshed(self, mv_id, row_count, built):
+        self.calls.append(("refreshed", mv_id, row_count, built))
 
-    def mark_unchanged(self, mv_id):
-        self.calls.append(("unchanged", mv_id))
+    def mark_unchanged(self, mv_id, built):
+        self.calls.append(("unchanged", mv_id, built))
 
     def mark_refresh_failed(self, mv_id, error):
         self.calls.append(("failed", mv_id, error))
@@ -105,10 +110,13 @@ class _Registry:
 @pytest.mark.parametrize(
     ("change", "call"),
     [
-        (("replace", {"rows": 5, "landed": "x"}), ("refreshed", "view-gold", 5)),
-        (("delta", {"rows": 2, "delta": [], "landed": "x"}), ("refreshed", "view-gold", None)),
-        (("replace", {"window_id": "w", "sealed": True}), ("refreshed", "view-gold", None)),
-        (None, ("unchanged", "view-gold")),
+        (("replace", {"rows": 5, "landed": "x"}), ("refreshed", "view-gold", 5, _BUILT)),
+        (
+            ("delta", {"rows": 2, "delta": [], "landed": "x"}),
+            ("refreshed", "view-gold", None, _BUILT),
+        ),
+        (("replace", {"window_id": "w", "sealed": True}), ("refreshed", "view-gold", None, _BUILT)),
+        (None, ("unchanged", "view-gold", _BUILT)),
         (("error", {"error": "boom"}), ("failed", "view-gold", "boom")),
     ],
     ids=["replace", "delta", "bitemporal-seal", "unchanged", "error"],
@@ -121,9 +129,10 @@ async def test_the_registry_is_told_what_the_refresh_did(
 
     region_launch(EU_US, requested="eu")
     registry = _Registry()
-    await registry_marking(registry, control_plane.org(), control_plane.org(holds="state"))(
-        _gold()
-    )(change)
+    marking = RegistryMarking(registry, control_plane.org(), control_plane.org(holds="state"))
+    mv = _gold()
+    assert marking.started(mv)() is False
+    await marking(mv)(change)
     assert registry.calls == [call]
 
 
@@ -137,9 +146,9 @@ async def test_a_view_marked_refreshed_is_read_as_fresh(control_plane, region_la
     registry.register(mv)
     assert mv.status != MVStatus.FRESH
     region_launch(EU_US, requested="eu")
-    await registry_marking(registry, control_plane.org(), control_plane.org(holds="state"))(mv)(
-        ("replace", {"rows": 5, "landed": "x"})
-    )
+    marking = RegistryMarking(registry, control_plane.org(), control_plane.org(holds="state"))
+    marking.started(mv)()
+    await marking(mv)(("replace", {"rows": 5, "landed": "x"}))
     assert mv.status == MVStatus.FRESH and mv.row_count == 5
     assert registry.get_fresh() == [mv]
 
@@ -172,9 +181,9 @@ async def test_a_build_the_loop_records_outlasts_the_regions_sweep(control_plane
 
     region_launch(EU_US, requested="eu")
     model, state = control_plane.org(), control_plane.org(holds="state")
-    await registry_marking(MVRegistry(), model, state)(_gold())(
-        ("replace", {"rows": 5, "landed": "x"})
-    )
+    marking, mv = RegistryMarking(MVRegistry(), model, state), _gold()
+    marking.started(mv)()
+    await marking(mv)(("replace", {"rows": 5, "landed": "x"}))
     await prune_state_parts(model, state)
     async with state.acquire() as conn:
         rows = (await conn.execute_core(select(mv_build_state.c.mv_id))).fetchall()

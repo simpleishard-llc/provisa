@@ -37,7 +37,7 @@ import psycopg
 import pytest
 import yaml
 
-from tests.helpers import registered_id
+from tests.helpers import build_of_table, registered_id
 from tests.integration.test_pg_engine_landing_never_writes_source_e2e import (
     _ROLE,
     _ROWS,
@@ -385,6 +385,11 @@ def _view_builds(srv) -> dict[str, dict]:
     }
 
 
+def _order_amounts(srv) -> dict:
+    builds = _view_builds(srv)
+    return builds[build_of_table(builds, "order_amounts")]
+
+
 def test_a_materialized_view_withdrawn_is_offered_to_no_reader_and_put_back_is_built(server):
     """A materialized view registered is live and built; withdrawn, it is offered to no reader
     and its build is kept unscheduled; put back, it is read by its readers."""
@@ -400,7 +405,7 @@ def test_a_materialized_view_withdrawn_is_offered_to_no_reader_and_put_back_is_b
     )
     view_id = registered_id(view["message"])
     _wait(
-        lambda: _view_builds(srv)["view-order_amounts"]["status"] == "fresh",
+        lambda: _order_amounts(srv)["status"] == "fresh",
         seconds=90,
         what="the build of the view registered live",
     )
@@ -408,7 +413,7 @@ def test_a_materialized_view_withdrawn_is_offered_to_no_reader_and_put_back_is_b
     _mutate(srv, f"withdrawTable(tableId: {view_id})")
     refused = _sql(srv, "SELECT id FROM order_amounts ORDER BY id")
     assert refused.status_code != 200, refused.text
-    assert "view-order_amounts" in _view_builds(srv)  # kept, unscheduled
+    assert _order_amounts(srv)  # kept, unscheduled
 
     _mutate(srv, f"putBackTable(tableId: {view_id}, region: null)")
     read = _sql(srv, "SELECT id, amount FROM order_amounts ORDER BY id")

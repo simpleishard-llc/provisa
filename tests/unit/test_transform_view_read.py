@@ -95,7 +95,7 @@ def _state(
     registry = MVRegistry()
     registry.register(
         MVDefinition(
-            id="view-clean_suppliers",
+            id="view-fx.clean_suppliers",
             source_tables=[],
             target_catalog="mat_store",
             target_schema="org_default_mv_cache",
@@ -376,7 +376,7 @@ def test_a_rebuild_reads_the_view_with_its_kept_inputs(monkeypatch):
 
     state = _state(MVStatus.FRESH, {1: _east()})
     state.view_context = SimpleNamespace(tables={})
-    mv = state.mv_registry.get("view-clean_suppliers")
+    mv = state.mv_registry.get("view-fx.clean_suppliers")
     monkeypatch.setattr("provisa.compiler.stage2.context_table_map", lambda _ctx: _gov().table_map)
     built = _with_kept_inputs(state, mv, DEFINITION)
     assert built.endswith(
@@ -419,7 +419,7 @@ def test_the_build_of_a_code_command_view_keeps_its_joined_inputs_rule_columns(m
 
     state = _state(MVStatus.FRESH, {1: _east()}, definition=RANKED)
     state.view_context = SimpleNamespace(tables={})
-    mv = state.mv_registry.get("view-clean_suppliers")
+    mv = state.mv_registry.get("view-fx.clean_suppliers")
     monkeypatch.setattr("provisa.compiler.stage2.context_table_map", lambda _ctx: _gov().table_map)
     built = _with_kept_inputs(state, mv, RANKED)
     assert '"s"."region" AS "__rule_input_s__region"' in built
@@ -473,7 +473,11 @@ def test_a_rule_on_a_column_the_stored_rows_do_not_keep_is_refused_until_the_reb
 
     # The build that follows the change publishes, keeping raw_address.
     state.federation_engine.columns = [*_OUTPUTS, "__rule_input_suppliers__raw_address"]
-    state.mv_registry.mark_refreshed("view-clean_suppliers", 70)
+    state.mv_registry.mark_refreshed(
+        "view-fx.clean_suppliers",
+        70,
+        built=state.mv_registry.get("view-fx.clean_suppliers").definition,
+    )
     answered = _answered(STATEMENT, state, gov)
     assert (
         'WHERE "clean_suppliers"."__rule_input_suppliers__raw_address" LIKE \'%springfield 3,%\''
@@ -532,11 +536,15 @@ def test_a_rule_change_builds_each_stored_view_whose_kept_inputs_it_changed(monk
     # Built under the rules in force: nothing to build again.
     assert asyncio.run(transform_view_rules.rebuild_for_rules(state)) == []
     _changed(state)
-    assert asyncio.run(transform_view_rules.rebuild_for_rules(state)) == ["view-clean_suppliers"]
+    assert asyncio.run(transform_view_rules.rebuild_for_rules(state)) == ["view-fx.clean_suppliers"]
     assert started == ["rule-change build of view-clean_suppliers"]
     # Published: the stored table keeps what the rules now name.
     state.federation_engine.columns = [*_OUTPUTS, "__rule_input_suppliers__raw_address"]
-    state.mv_registry.mark_refreshed("view-clean_suppliers", 70)
+    state.mv_registry.mark_refreshed(
+        "view-fx.clean_suppliers",
+        70,
+        built=state.mv_registry.get("view-fx.clean_suppliers").definition,
+    )
     assert asyncio.run(transform_view_rules.rebuild_for_rules(state)) == []
 
 
@@ -657,11 +665,11 @@ def test_a_build_of_another_shape_lands_beside_the_last_never_into_it(monkeypatc
     monkeypatch.setattr(engine_cache, "org_cache_schema", lambda _s: "org_default_api_cache")
     monkeypatch.setattr(engine_cache, "ensure_cache_schema", lambda _c, _l: None)
     monkeypatch.setattr(engine_cache, "schedule_drop", lambda *_a: None)
-    mv = _state(MVStatus.FRESH).mv_registry.get("view-clean_suppliers")
+    mv = _state(MVStatus.FRESH).mv_registry.get("view-fx.clean_suppliers")
     for _ in range(2):
         asyncio.run(governed_build._transformed_rows_sql(SimpleNamespace(), mv, None, _Engine()))
     (first, _), (second, _) = landed
-    assert first.startswith("mv_columns_view-clean_suppliers_") and first != second
+    assert first.startswith("mv_columns_") and first != second
 
 
 # --- REQ-2131 (amended 2026-11-16): one stored build, each reader under its own rules -------------
