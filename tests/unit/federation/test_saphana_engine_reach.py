@@ -70,14 +70,18 @@ def test_saphana_engine_names_tables_schema_qualified(hana: engine_mod.Federatio
 
 def test_a_schema_is_made_by_the_name_its_tables_are_made_in(monkeypatch) -> None:
     """HANA and Exasol fold an unquoted name to upper case, and a replica's table is quoted: run
-    49207650997 made PROVISA_VALUES, then refused a table of "provisa_values"."""
+    49207650997 made PROVISA_VALUES, then refused a table of "provisa_values". The dialect here folds a name
+    as theirs do, so this runs with neither engine's driver."""
     import sqlalchemy
-    from sqlalchemy.dialects import registry
+    from sqlalchemy.engine.default import DefaultDialect
 
     from provisa.federation.materialize_exec import build_table
     from provisa.federation.sqlalchemy_runtime import _ensure_schema, _ensure_table
 
-    dialect = registry.load("hana.hdbcli")()
+    class _Folding(DefaultDialect):
+        requires_name_normalize = True
+
+    dialect = _Folding()
     asked: list[str] = []
     ran: list[str] = []
 
