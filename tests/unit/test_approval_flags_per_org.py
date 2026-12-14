@@ -193,6 +193,8 @@ async def test_a_hook_is_asked_for_what_each_orgs_environment_flags(state, monke
         raise _Routed
 
     monkeypatch.setattr(_pipeline, "_route_compiled", _routed)
+    # Each refusal is recorded for the person who asked; no org here has a record store.
+    monkeypatch.setattr("provisa.audit.pipeline.enqueue_audit", lambda *_a, **_k: None)
     for place in _FLAGGED:
         await _build(state, place)
     for runtime in state.org_registry.runtimes():

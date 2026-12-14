@@ -20,10 +20,10 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import time
 from types import SimpleNamespace
 
 import pytest
-from sqlglot import exp
 
 from provisa.audit.context import audit_identity_scope
 from provisa.auth.approval_hook import ApprovalHookConfig, ApprovalResponse
@@ -313,7 +313,7 @@ def viewed(two, monkeypatch):
     """``sales.v``, a view of ``sales.orders``, kept as ``kind`` says."""
 
     def of(kind: str):
-        from provisa.mv.models import MVStatus
+        from provisa.mv.models import MVDefinition, MVStatus
 
         state = two.state
         view = copy.deepcopy(state.tables[0])
@@ -325,17 +325,24 @@ def viewed(two, monkeypatch):
             context.tables["orders"], table_id=3, field_name="v", type_name="V", table_name="v"
         )
         body = "SELECT id FROM sales.orders"
-        stored = exp.table_("mv_v", db="store")
-        mv = SimpleNamespace(
-            semantic_sql=body,
-            region=None,
-            enabled=True,
-            status=MVStatus.FRESH,
+        mv = MVDefinition(
+            id=view_build_id("sales", "v"),
+            source_tables=["orders"],
+            target_catalog="store",
+            target_schema="store",
             target_table="mv_v",
-            stored_table=lambda: stored,
+            target_catalog_qualified=False,
+            view_schema="sales",
+            view_table="v",
+            sql=body,
+            semantic_sql=body,
+            status=MVStatus.FRESH,
+            last_refresh_at=time.time(),
         )
+        mv.built = mv.definition
+        stored = mv.stored_table()
         state.mv_registry = SimpleNamespace(
-            get=lambda i: mv if i == view_build_id("sales", "v") and kind != "plain" else None,
+            get=lambda i: mv if i == mv.id and kind != "plain" else None,
             get_fresh=lambda *_a, **_k: [],
             all=lambda: [],
         )
