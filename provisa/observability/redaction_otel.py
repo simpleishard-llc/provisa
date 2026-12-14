@@ -28,7 +28,7 @@ from provisa.security import redaction
 
 
 def _attributes(attrs: Any, org_id: str | None) -> dict[str, Any]:
-    return {k: redaction.redact_value(v, org_id) for k, v in dict(attrs or {}).items()}
+    return redaction.redact_value(dict(attrs or {}), org_id)
 
 
 def _span_org(span: Any) -> str | None:

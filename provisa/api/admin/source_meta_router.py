@@ -54,7 +54,7 @@ async def get_db_description(request: Request, body: DbDescriptionRequest) -> di
     (verified live 2026-09-16: SourcesPage.tsx's own caller already treats a non-OK response as
     "skip the autofill", so the 422 bought nothing but console noise no caller acted on)."""
     require_capability_request(request, "source_registration")
-    note_entered({"password": body.password})  # REQ-2087
+    note_entered({"username": body.username, "password": body.password})  # REQ-2087
     description = ""
 
     try:

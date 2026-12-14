@@ -1772,7 +1772,9 @@ class TrinoBackend(EngineBackend):
             if named is not None:
                 source = attach_view(source, named)
             with redaction.held_for(self._opened_with(source.id, catalog_name)):
-                note_entered({"password": resolved_password}, stored=True)
+                note_entered(
+                    {"username": source.username, "password": resolved_password}, stored=True
+                )
                 catalog.create_catalog(conn, source, resolved_password, catalog_name=catalog_name)
 
     @staticmethod

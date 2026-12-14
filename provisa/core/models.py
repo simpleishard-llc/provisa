@@ -344,6 +344,7 @@ class HoldsSecrets(BaseModel):
             },
             all_secret=True,
             stored=True,
+            beside=held,
         )
         return self
 

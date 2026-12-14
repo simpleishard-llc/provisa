@@ -1400,7 +1400,7 @@ class SourceInput:  # REQ-012
         it needs: the form of one who is refused leaves nothing behind."""
         from provisa.core.secrets import note_entered
 
-        note_entered({"password": self.password})
+        note_entered({"username": self.username, "password": self.password})
         for block in (self.mapping_json, self.federation_hints_json):
             fields = _json_object(block)
             if fields is not None:

@@ -100,7 +100,7 @@ class SourcePool:  # REQ-052, REQ-053
             # REQ-2087: what the pool signs in with stays matched by central redaction until the
             # pool closes, as does a token its driver obtains to connect.
             with redaction.held_for(self._opened_with(source_id)):
-                note_entered({"password": password, **(extra or {})}, stored=True)
+                note_entered({"username": user, "password": password, **(extra or {})}, stored=True)
                 await driver.connect(
                     host, connect_port, database, user, password, min_size, max_size
                 )

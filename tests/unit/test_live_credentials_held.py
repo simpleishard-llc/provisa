@@ -80,9 +80,9 @@ def _mutation(name: str, monkeypatch: pytest.MonkeyPatch, refused: bool) -> Any:
     schema = strawberry.Schema(query=Query, mutation=Mutation)
     return asyncio.run(
         schema.execute(
-            f'mutation {{ {name}(input: {{id: "x", type: "no such type", password: "payroll", '
+            f'mutation {{ {name}(input: {{id: "x", type: "no such type", password: "payroll-q7x", '
             'cdc: {bootstrapServers: "b:9092", topicPrefix: "t", '
-            'schemaRegistryPassword: "harvest", schemaRegistryToken: "lantern"}'
+            'schemaRegistryPassword: "harvest-q7x", schemaRegistryToken: "lantern-q7x"}'
             "}) { success } }"
         )
     )
@@ -92,14 +92,14 @@ def _mutation(name: str, monkeypatch: pytest.MonkeyPatch, refused: bool) -> Any:
 def test_a_refused_callers_form_leaves_the_audit_trail_as_it_was(name, monkeypatch):
     answered = _mutation(name, monkeypatch, refused=True)
     assert answered.errors and "source_registration" in str(answered.errors[0])
-    said = "SELECT * FROM hr.payroll, hr.harvest, hr.lantern"
+    said = "SELECT 'payroll-q7x', 'harvest-q7x', 'lantern-q7x'"
     assert redaction.redact(said, "acme") == said  # what audit.writer stores as query_text
 
 
 @pytest.mark.parametrize("name", ["createSource", "updateSource"])
 def test_an_admitted_callers_form_is_matched_before_anything_is_done_with_it(name, monkeypatch):
     _mutation(name, monkeypatch, refused=False)
-    for typed in ("payroll", "harvest", "lantern"):
+    for typed in ("payroll-q7x", "harvest-q7x", "lantern-q7x"):
         assert _matched(typed)
 
 
@@ -127,8 +127,8 @@ def test_every_mutation_that_takes_a_source_form_registers_it_after_its_check():
 def test_building_the_form_registers_nothing():
     from provisa.api.admin.types import SourceInput
 
-    SourceInput(id="x", type="postgresql", password="payroll")
-    assert not _matched("payroll")
+    SourceInput(id="x", type="postgresql", password="payroll-q7x")
+    assert not _matched("payroll-q7x")
 
 
 def test_a_password_typed_to_preview_a_database_is_matched(monkeypatch):
@@ -184,10 +184,10 @@ def test_typed_values_do_not_push_out_one_that_resolved(monkeypatch):
 def test_sign_ins_do_not_push_out_the_platform_databases_password(monkeypatch):
     monkeypatch.setattr(redaction, "LIVE_LIMIT", 8)
     redaction.note_live_credential("database_login", PW, holder=PW, platform=True)
-    redaction.note_live_credential("oauth_refresh_token", "stand-in-renewal", holder="mail")
+    redaction.note_live_credential("oauth_refresh_token", "stand-in-renewal-q7", holder="mail")
     for n in range(20):
         redaction.note_live_credential("sign_in", f"state-{n:02}", expires_in=600.0, one_time=True)
-    assert _matched(PW) and _matched(PW, "other") and _matched("stand-in-renewal")
+    assert _matched(PW) and _matched(PW, "other") and _matched("stand-in-renewal-q7")
     assert [_matched(f"state-{n:02}") for n in (11, 12)] == [False, True]
 
 
@@ -214,7 +214,7 @@ class _Driver:
     def configure(self, _extra: dict[str, str]) -> None: ...
 
     async def connect(self, *_args: Any) -> None:
-        redaction.note_live_credential("cloud_token", "token-of-the-driver", holder="ambient")
+        redaction.note_live_credential("cloud_token", "token-of-the-driver-q7", holder="ambient")
         if self.fails:
             raise ConnectionError("no such host")
 
@@ -226,7 +226,7 @@ def _crowd(monkeypatch: pytest.MonkeyPatch, count: int = 20) -> None:
     monkeypatch.setattr(redaction, "NOTED_LIMIT", 8)
     for n in range(count):
         redaction.note_secret_value("credential", f"resolved-{n}")
-        redaction.note_typed_value("credential", f"typed-{n}")
+        redaction.note_typed_value("credential", f"typed-value-{n}")
         redaction.note_live_credential("cloud_token", f"next-token-{n}", holder="ambient")
 
 
@@ -238,7 +238,9 @@ def _pool(monkeypatch: pytest.MonkeyPatch, driver: _Driver) -> Any:
 
 
 async def _add(pool: Any) -> None:
-    await pool.add("orders", "postgresql", "", 0, "", "", PW, extra={"client_secret": "in-a-hint"})
+    await pool.add(
+        "orders", "postgresql", "", 0, "", "", PW, extra={"client_secret": "in-a-hint-q7"}
+    )
 
 
 @pytest.mark.parametrize("closing", ["remove", "close", "close_all"])
@@ -246,11 +248,11 @@ def test_what_a_pool_signed_in_with_is_matched_until_it_closes(closing, monkeypa
     pool = _pool(monkeypatch, _Driver())
     asyncio.run(_add(pool))
     _crowd(monkeypatch)
-    for held in (PW, "in-a-hint", "token-of-the-driver"):
+    for held in (PW, "in-a-hint-q7", "token-of-the-driver-q7"):
         assert _matched(held)
     closed = getattr(pool, closing)
     asyncio.run(closed() if closing == "close_all" else closed("orders"))
-    for held in (PW, "in-a-hint", "token-of-the-driver"):
+    for held in (PW, "in-a-hint-q7", "token-of-the-driver-q7"):
         assert not _matched(held)
 
 
@@ -259,7 +261,7 @@ def test_a_pool_that_did_not_open_leaves_its_password_to_be_redacted_from_the_er
     driver.fails = True
     with pytest.raises(ConnectionError):
         asyncio.run(_add(_pool(monkeypatch, driver)))
-    assert _matched(PW) and _matched("token-of-the-driver")
+    assert _matched(PW) and _matched("token-of-the-driver-q7")
     _crowd(monkeypatch)
     assert not _matched(PW)  # nothing holds it: it leaves as any value nothing uses
 
@@ -279,7 +281,7 @@ def test_a_task_begun_while_something_opens_adds_nothing_to_it_later():
 
         async def later() -> None:
             await go.wait()
-            redaction.note_live_credential("token", "noted-long-after", holder="renewer")
+            redaction.note_live_credential("token", "noted-long-after-q7", holder="renewer")
 
         with redaction.held_for("it"):
             task = asyncio.create_task(later())
@@ -288,7 +290,7 @@ def test_a_task_begun_while_something_opens_adds_nothing_to_it_later():
 
     asyncio.run(opened())
     redaction.forget_live_credential("token", holder="renewer")
-    assert not _matched("noted-long-after")
+    assert not _matched("noted-long-after-q7")
 
 
 def _engine(monkeypatch: pytest.MonkeyPatch) -> Any:
@@ -335,7 +337,7 @@ def test_a_trino_catalogs_password_is_matched_until_the_catalog_is_dropped(monke
     monkeypatch.setattr(catalog, "drop_catalog", lambda *_a, **_kw: None)
     monkeypatch.setattr("provisa.core.operator_floor.floor_setting", lambda _source: None)
     monkeypatch.setattr("provisa.jdbc_source.attach.attach_type", lambda *_a: None)
-    trino.register_source(None, SimpleNamespace(id="orders"), PW, "acme_orders")
+    trino.register_source(None, SimpleNamespace(id="orders", username="svc"), PW, "acme_orders")
     _crowd(monkeypatch)
     assert _matched(PW)
     trino.drop_source(None, "orders", "acme_orders")
@@ -373,7 +375,7 @@ def test_an_issuer_that_states_a_null_life_is_signed_in_to(monkeypatch):
     from provisa.core.auth_models import ApiAuthOAuth2RefreshToken
     from provisa.quickbooks.token import exchange
 
-    answer = {"access_token": PW, "refresh_token": "stand-in-renewal", "expires_in": None}
+    answer = {"access_token": PW, "refresh_token": "stand-in-renewal-q7", "expires_in": None}
     monkeypatch.setattr(
         httpx.HTTPTransport,
         "handle_request",
@@ -382,10 +384,10 @@ def test_an_issuer_that_states_a_null_life_is_signed_in_to(monkeypatch):
     auth = ApiAuthOAuth2RefreshToken(
         token_url="https://issuer.example.test/token",
         client_id="client",
-        client_secret="stand-in-client-secret",
-        refresh_token="stand-in-first",
+        client_secret="stand-in-client-secret-q7",
+        refresh_token="stand-in-first-q7",
     )
-    assert exchange(auth, "stand-in-first").expires_in is None
+    assert exchange(auth, "stand-in-first-q7").expires_in is None
 
 
 # --- a change cut short, and one that waits -------------------------------------------------------
@@ -401,11 +403,11 @@ def test_a_rebuild_cut_short_leaves_no_value_unmatched(monkeypatch):
     with pytest.raises(TimeoutError):
         redaction.note_secret_value("credential", PW)
     with pytest.raises(TimeoutError):
-        redaction.note_live_credential("token", "stand-in-token", holder="issuer")
+        redaction.note_live_credential("token", "stand-in-token-q7", holder="issuer")
     monkeypatch.setattr(redaction, "_rebuild", real)
     redaction.note_secret_value("credential", PW)  # the next use notes it again
-    redaction.note_live_credential("token", "stand-in-token", holder="issuer")
-    assert _matched(PW) and _matched("stand-in-token")
+    redaction.note_live_credential("token", "stand-in-token-q7", holder="issuer")
+    assert _matched(PW) and _matched("stand-in-token-q7")
 
 
 def test_a_slow_rule_reference_stalls_no_note_of_a_value():
@@ -414,7 +416,7 @@ def test_a_slow_rule_reference_stalls_no_note_of_a_value():
     def slow(_reference: str) -> str:
         started.set()
         release.wait(20)
-        return "another-value"
+        return "another-value-q7"
 
     rule = redaction.Rule("slow", reference="${secret:x}", source="org")
     loading = threading.Thread(target=lambda: redaction.set_org("other", [rule], {}, slow))
@@ -430,7 +432,7 @@ def test_a_slow_rule_reference_stalls_no_note_of_a_value():
     in_time = noted.wait(5)
     release.set()
     loading.join()
-    assert in_time and _matched("another-value", "other")
+    assert in_time and _matched("another-value-q7", "other")
 
 
 def test_a_load_that_began_first_does_not_replace_the_one_after_it():
@@ -439,16 +441,16 @@ def test_a_load_that_began_first_does_not_replace_the_one_after_it():
     def slow(_reference: str) -> str:
         started.set()
         release.wait(20)
-        return "rotated-out"
+        return "rotated-out-q7"
 
     rule = redaction.Rule("mine", reference="${secret:x}", source="org")
     first = threading.Thread(target=lambda: redaction.set_org("other", [rule], {}, slow))
     first.start()
     assert started.wait(5)
-    redaction.set_org("other", [rule], {}, lambda _reference: "rotated-in")
+    redaction.set_org("other", [rule], {}, lambda _reference: "rotated-in-q7")
     release.set()
     first.join()
-    assert _matched("rotated-in", "other") and not _matched("rotated-out", "other")
+    assert _matched("rotated-in-q7", "other") and not _matched("rotated-out-q7", "other")
 
 
 # --- the forms one is written in ------------------------------------------------------------------
@@ -547,9 +549,9 @@ def test_a_value_of_punctuation_alone_is_matched():
 
 
 def test_overlapping_values_are_both_covered():
-    for value in ("amber-field", "field-stone"):
+    for value in ("amber-field7", "field7-stone"):
         redaction.note_secret_value("credential", value)
-    assert redaction.client_redact("amber-field-stone", "acme") == "[REDACTED]"
+    assert redaction.client_redact("amber-field7-stone", "acme") == "[REDACTED]"
 
 
 def test_the_time_to_redact_does_not_follow_how_many_values_are_held():

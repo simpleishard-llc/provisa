@@ -268,22 +268,38 @@ def _resolve_field(name: object, written: str) -> str:
     return resolved
 
 
+def _user_names(fields: Mapping[str, Any]) -> set[str]:
+    """The user names among ``fields``: ``username``, ``user``, ``schema_registry_username``."""
+    return {
+        value
+        for name, value in fields.items()
+        if isinstance(value, str) and name.lower().rpartition("_")[2] in ("user", "username")
+    }
+
+
 def note_entered(  # REQ-2087
-    fields: Mapping[str, Any], *, all_secret: bool = False, stored: bool = False
+    fields: Mapping[str, Any],
+    *,
+    all_secret: bool = False,
+    stored: bool = False,
+    beside: Mapping[str, Any] | None = None,
 ) -> None:
     """Hand central redaction each secret typed into a form's ``fields`` (:func:`holds_secret`),
     once the caller is known to hold the right the form needs and before anything is done with
     them. A reference holds none: what it names is matched from where it resolves. ``all_secret``:
     every field is one, whatever its name. ``stored``: they are read back from where a form's were
-    kept, and are in use."""
+    kept, and are in use. A password that is also a user name of the form's is said to be one, as it
+    is then replaced only where a credential stands: ``beside`` holds the form's fields that are no
+    secrets, where ``fields`` has only those that are."""
     from provisa.security.redaction import note_secret_value, note_typed_value
 
     note = note_secret_value if stored else note_typed_value
+    users = _user_names({**fields, **(beside or {})})
     for name, value in fields.items():
         if not isinstance(value, str) or _SECRET_PATTERN.search(value):
             continue
         if all_secret or holds_secret(name):
-            note("credential", value)
+            note("credential", value, is_user_name=value in users)
 
 
 def expand_scope(value: str) -> str:  # REQ-1622

@@ -121,8 +121,8 @@ def _refresh_auth() -> Any:
 
     return ApiAuthOAuth2RefreshToken(
         client_id="client",
-        client_secret="stand-in-client-secret",
-        refresh_token="stand-in-first-approval",
+        client_secret="stand-in-client-secret-q7",
+        refresh_token="stand-in-first-approval-q7",
         token_url="https://issuer.example.test/token",
     )
 
@@ -134,7 +134,7 @@ def _client_credentials() -> None:
     _fetch_oauth2_token(
         ApiAuthOAuth2ClientCredentials(
             client_id="client-of-this-test",
-            client_secret="stand-in-client-secret",
+            client_secret="stand-in-client-secret-q7",
             token_url="https://issuer.example.test/token",
         )
     )
@@ -147,7 +147,7 @@ def _odata() -> None:
         {
             "token_url": "https://issuer.example.test/odata-of-this-test",
             "client_id": "client",
-            "client_secret": "stand-in-client-secret",
+            "client_secret": "stand-in-client-secret-q7",
         }
     )
 
@@ -155,7 +155,7 @@ def _odata() -> None:
 def _microsoft365() -> None:
     from provisa.microsoft365.directory import ClientToken
 
-    ClientToken("https://issuer.example.test/token", "client", "stand-in-client-secret")()
+    ClientToken("https://issuer.example.test/token", "client", "stand-in-client-secret-q7")()
 
 
 def _mail() -> None:
@@ -165,16 +165,16 @@ def _mail() -> None:
         login_url="https://issuer.example.test",
         tenant_id="tenant",
         client_id="client",
-        client_secret="stand-in-mail-secret",
+        client_secret="stand-in-mail-secret-q7",
     )
     Microsoft365EmailSender(SimpleNamespace(microsoft365=settings, timeout_seconds=5))._token(httpx)
-    _hidden("stand-in-mail-secret")
+    _hidden("stand-in-mail-secret-q7")
 
 
 def _quickbooks() -> None:
     from provisa.quickbooks.token import exchange
 
-    exchange(_refresh_auth(), "stand-in-first-approval")
+    exchange(_refresh_auth(), "stand-in-first-approval-q7")
 
 
 @pytest.mark.parametrize(
@@ -187,7 +187,7 @@ def test_a_token_endpoints_answer_is_matched_from_its_exchange(issuer, obtain):
 
 def test_a_form_fields_literal_secret_is_matched(issuer):
     _refresh_grant()
-    _hidden("stand-in-client-secret", "stand-in-first-approval")
+    _hidden("stand-in-client-secret-q7", "stand-in-first-approval-q7")
 
 
 # --- cloud identities, catalogs and registries --------------------------------------------------
@@ -198,10 +198,10 @@ def _catalog_sign_in(kind: str) -> None:
         id="catalog",
         auth_mode="basic",
         username="7",
-        token=SimpleNamespace(get_secret_value=lambda: "stand-in-catalog-refresh"),
+        token=SimpleNamespace(get_secret_value=lambda: "stand-in-catalog-refresh-q7"),
         entra_tenant_id="tenant",
         entra_client_id="client",
-        entra_client_secret=SimpleNamespace(get_secret_value=lambda: "stand-in-client-secret"),
+        entra_client_secret=SimpleNamespace(get_secret_value=lambda: "stand-in-client-secret-q7"),
     )
 
     async def sign_in() -> None:
@@ -246,8 +246,8 @@ def test_an_assumed_roles_keys_are_matched(monkeypatch):
 
     keys = {
         "AccessKeyId": "ASIAEXAMPLEEXAMPLE00",
-        "SecretAccessKey": "stand-in-role-secret-key",
-        "SessionToken": "stand-in-role-session-token",
+        "SecretAccessKey": "stand-in-role-secret-key-q7",
+        "SessionToken": "stand-in-role-session-token-q7",
     }
 
     class _Session:
@@ -275,7 +275,7 @@ def test_a_warehouses_identity_token_is_matched(monkeypatch):
 
     asked = SimpleNamespace(get_token=lambda scope: SimpleNamespace(token=TOKEN))
     monkeypatch.setattr(azure.identity, "ClientSecretCredential", lambda *_a: asked)
-    held = {"tenant_id": "t", "client_id": "c", "client_secret": "stand-in-client-secret"}
+    held = {"tenant_id": "t", "client_id": "c", "client_secret": "stand-in-client-secret-q7"}
     MssqlWarehouseDriver._token(SimpleNamespace(_extra=held))  # type: ignore[arg-type]
     _hidden(TOKEN)
 
@@ -286,9 +286,9 @@ def test_a_warehouses_identity_token_is_matched(monkeypatch):
 def test_the_embedded_servers_password_is_matched(tmp_path):
     from provisa.core import control_plane_pg
 
-    (tmp_path / control_plane_pg.PASSWORD_FILE).write_text("stand-in-embedded-password\n")
-    assert control_plane_pg._password(str(tmp_path)) == "stand-in-embedded-password"
-    _hidden("stand-in-embedded-password")
+    (tmp_path / control_plane_pg.PASSWORD_FILE).write_text("stand-in-embedded-password-q7\n")
+    assert control_plane_pg._password(str(tmp_path)) == "stand-in-embedded-password-q7"
+    _hidden("stand-in-embedded-password-q7")
 
 
 def test_a_generated_signing_key_is_matched():
@@ -320,9 +320,9 @@ def test_a_workers_services_token_is_matched_until_it_is_withdrawn():
 def test_the_signing_key_the_environment_gives_is_matched(monkeypatch):
     from provisa.core.secrets import resolve_secrets
 
-    monkeypatch.setenv("STAND_IN_JWT_SECRET", "stand-in-signing-key-from-env")
+    monkeypatch.setenv("STAND_IN_JWT_SECRET", "stand-in-signing-key-from-env-q7")
     resolve_secrets("${env:STAND_IN_JWT_SECRET}", credential=True)
-    _hidden("stand-in-signing-key-from-env")
+    _hidden("stand-in-signing-key-from-env-q7")
 
 
 # --- what a person types, and the parts of what is stored ---------------------------------------
@@ -335,11 +335,11 @@ def test_a_source_forms_secrets_are_matched_before_they_are_stored():
         id="orders",
         type="snowflake",
         host="warehouse.example.test",
-        password="stand-in-typed-password",
-        mapping_json=json.dumps({"client_secret": "stand-in-typed-secret", "schema": "sales"}),
-        federation_hints_json=json.dumps({"private_key_passphrase": "stand-in-passphrase"}),
+        password="stand-in-typed-password-q7",
+        mapping_json=json.dumps({"client_secret": "stand-in-typed-secret-q7", "schema": "sales"}),
+        federation_hints_json=json.dumps({"private_key_passphrase": "stand-in-passphrase-q7"}),
     ).note_secrets()
-    _hidden("stand-in-typed-password", "stand-in-typed-secret", "stand-in-passphrase")
+    _hidden("stand-in-typed-password-q7", "stand-in-typed-secret-q7", "stand-in-passphrase-q7")
     assert "sales" in redaction.redact("schema sales on warehouse.example.test", "acme")
 
 
@@ -354,17 +354,17 @@ def test_a_source_forms_reference_is_not_itself_a_secret():
 def test_a_settings_models_secrets_are_matched_from_when_it_is_built():
     from provisa.core.models import MetadataExportTarget, SmtpMailConfig
 
-    SmtpMailConfig(password="stand-in-smtp-password")  # type: ignore[arg-type]
+    SmtpMailConfig(password="stand-in-smtp-password-q7")  # type: ignore[arg-type]
     fields = MetadataExportTarget.model_fields
     assert "google_service_account_json" in fields
     MetadataExportTarget.model_validate(
         {
             **{name: "catalog" for name, field in fields.items() if field.is_required()},
             "endpoint": "https://catalog.example.test",
-            "token": "stand-in-catalog-token",
+            "token": "stand-in-catalog-token-q7",
         }
     )
-    _hidden("stand-in-smtp-password", "stand-in-catalog-token")
+    _hidden("stand-in-smtp-password-q7", "stand-in-catalog-token-q7")
 
 
 def test_a_supplied_organization_key_is_matched_though_it_is_refused():
@@ -388,18 +388,18 @@ def test_a_database_engines_password_is_matched_in_every_orgs_text():
     from provisa.core.database import sync_engine_from_url
 
     redaction.set_org("globex", [], {}, lambda reference: reference)
-    engine = sync_engine_from_url("postgresql+psycopg://svc:stand-in-store-pw@db.example.test/s")
+    engine = sync_engine_from_url("postgresql+psycopg://svc:stand-in-store-pw-q7@db.example.test/s")
     engine.dispose()
-    _hidden("stand-in-store-pw")
-    assert "stand-in-store-pw" not in redaction.redact("bad stand-in-store-pw", "globex")
+    _hidden("stand-in-store-pw-q7")
+    assert "stand-in-store-pw-q7" not in redaction.redact("bad stand-in-store-pw-q7", "globex")
 
 
 def test_the_secrets_inside_a_key_file_are_matched_apart():
     from provisa.core.secrets import resolve_secrets
 
-    key = json.dumps({"client_email": "svc@example.test", "private_key": "stand-in-key-body"})
+    key = json.dumps({"client_email": "svc@example.test", "private_key": "stand-in-key-body-q7"})
     resolve_secrets(key, credential=True)
-    _hidden("stand-in-key-body")
+    _hidden("stand-in-key-body-q7")
     assert "svc@example.test" in redaction.redact("as svc@example.test", "acme")
 
 
@@ -436,19 +436,19 @@ def test_a_replaced_token_leaves_after_the_one_that_replaced_it():
 
 
 def test_another_holders_token_stays():
-    note_live_credential("token", "stand-in-token-a", holder="a")
+    note_live_credential("token", "stand-in-token-a-q7", holder="a")
     for n in range(3):
         note_live_credential("token", f"stand-in-token-{n}", holder="b")
-    assert _is_matched("stand-in-token-a")
+    assert _is_matched("stand-in-token-a-q7")
 
 
 def test_a_lapsed_token_leaves(monkeypatch):
     now = [100.0]
     monkeypatch.setattr(redaction.time, "monotonic", lambda: now[0])
-    note_live_credential("token", "stand-in-token-old", holder="a", expires_in=60)
+    note_live_credential("token", "stand-in-token-old-q7", holder="a", expires_in=60)
     now[0] += 61
-    note_live_credential("token", "stand-in-token-new", holder="b", expires_in=60)
-    assert not _is_matched("stand-in-token-old") and _is_matched("stand-in-token-new")
+    note_live_credential("token", "stand-in-token-new-q7", holder="b", expires_in=60)
+    assert not _is_matched("stand-in-token-old-q7") and _is_matched("stand-in-token-new-q7")
 
 
 def test_what_nothing_holds_is_bounded_and_a_holders_token_is_not(monkeypatch):
@@ -468,12 +468,12 @@ def test_a_rule_that_resolves_a_secret_as_it_loads_returns():
     """Resolving notes the value, while the rule list is being loaded."""
 
     def resolve(reference: str) -> str:
-        redaction.note_secret_value("pw", "stand-in-vault-value")
-        return "stand-in-vault-value"
+        redaction.note_secret_value("pw", "stand-in-vault-value-q7")
+        return "stand-in-vault-value-q7"
 
     rules = redaction.parse_rules([{"name": "mine", "reference": "${secret:PW}"}], "deployment")
     redaction.set_deployment_rules(rules, resolve)
-    assert _is_matched("stand-in-vault-value")
+    assert _is_matched("stand-in-vault-value-q7")
 
 
 # --- the cloud clients' own DEBUG lines ---------------------------------------------------------
@@ -489,8 +489,8 @@ from botocore.httpsession import URLLib3Session
 
 BODY = (b'<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><AssumeRoleResult>'
         b'<Credentials><AccessKeyId>ASIAEXAMPLEEXAMPLE00</AccessKeyId>'
-        b'<SecretAccessKey>stand-in-answered-secret</SecretAccessKey>'
-        b'<SessionToken>stand-in-answered-session</SessionToken>'
+        b'<SecretAccessKey>stand-in-answered-secret-q7</SecretAccessKey>'
+        b'<SessionToken>stand-in-answered-session-q7</SessionToken>'
         b'<Expiration>2030-01-01T00:00:00Z</Expiration></Credentials></AssumeRoleResult>'
         b'</AssumeRoleResponse>')
 
@@ -502,9 +502,9 @@ URLLib3Session.send = lambda self, request: AWSResponse(
     request.url, 200, {"content-type": "text/xml"}, Raw(BODY))
 client = botocore.session.get_session().create_client(
     "sts", region_name="us-east-1", aws_access_key_id="AKIAEXAMPLEEXAMPLE00",
-    aws_secret_access_key="stand-in-own-secret", aws_session_token="stand-in-own-session")
+    aws_secret_access_key="stand-in-own-secret-q7", aws_session_token="stand-in-own-session-q7")
 answered = client.assume_role(RoleArn="arn:aws:iam::000000000000:role/r", RoleSessionName="stand-in")
-assert answered["Credentials"]["SessionToken"] == "stand-in-answered-session"
+assert answered["Credentials"]["SessionToken"] == "stand-in-answered-session-q7"
 sys.stdout.write(stream.getvalue())
 """
 
@@ -516,10 +516,10 @@ def test_the_aws_client_at_debug_writes_nothing_it_sent_or_was_answered():
     assert ran.returncode == 0, ran.stderr
     assert "Response body" in ran.stdout and "AssumeRole" in ran.stdout  # the lines stay
     for secret in (
-        "stand-in-answered-secret",
-        "stand-in-answered-session",
-        "stand-in-own-secret",
-        "stand-in-own-session",
+        "stand-in-answered-secret-q7",
+        "stand-in-answered-session-q7",
+        "stand-in-own-secret-q7",
+        "stand-in-own-session-q7",
     ):
         assert secret not in ran.stdout
 
@@ -533,7 +533,7 @@ def test_a_data_quality_worker_redacts_what_it_writes(tmp_path):
         json.dumps(
             {
                 "checker": "soda",
-                "connection": {"host": "db.example.test", "password": "stand-in-worker-pw"},
+                "connection": {"host": "db.example.test", "password": "stand-in-worker-pw-q7"},
             }
         )
     )
@@ -550,4 +550,4 @@ def test_a_data_quality_worker_redacts_what_it_writes(tmp_path):
         [sys.executable, "-c", script, str(payload)], capture_output=True, text=True, timeout=110
     )
     assert "cannot sign in with" in ran.stderr, ran.stderr
-    assert "stand-in-worker-pw" not in ran.stderr
+    assert "stand-in-worker-pw-q7" not in ran.stderr

@@ -325,7 +325,10 @@ class TrinoPgBackedConnector(_TrinoConnector):
             "connection-url": jdbc,
             "connection-user": os.environ["PG_USER"],
             "connection-password": note_live_credential(
-                "env:PG_PASSWORD", os.environ["PG_PASSWORD"], platform=True
+                "env:PG_PASSWORD",
+                os.environ["PG_PASSWORD"],
+                platform=True,
+                is_user_name=os.environ["PG_PASSWORD"] == os.environ["PG_USER"],
             ),
             "statistics.enabled": "false",
         }

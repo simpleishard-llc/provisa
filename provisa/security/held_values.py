@@ -16,7 +16,7 @@ identifier character beside it, so ``provisa`` inside ``provisa_cache`` is none.
 into its words, and each is looked up in a table of the values by one word of each; a word of the
 table is then compared with the value it stands for.
 
-The text is read as written, and again as each form it carries decodes to (:func:`_readings`): a
+The text is read as written, and again as each form it carries decodes to (:func:`readings`): a
 URL's or a form's ``%XX`` and ``+``, the escapes of JSON and of a Python ``repr``, SQL's doubled
 quotes, and the NULs of UTF-16 text. Base64 is decoded token by token (an ``Authorization: Basic``
 header, a SASL answer). So a value is found however a driver, a header or a log line wrote it, and
@@ -81,15 +81,15 @@ def changed(index: Index, added: Iterable[str], removed: Iterable[str]) -> Index
     return Index(by_word, wordless)
 
 
-def _is_word(char: str) -> bool:
+def is_word(char: str) -> bool:
     return char == "_" or char.isalnum()
 
 
 def _is_whole(text: str, start: int, end: int) -> bool:
     """Whether no neighbour makes ``text[start:end]`` part of a longer identifier."""
-    if start > 0 and _is_word(text[start]) and _is_word(text[start - 1]):
+    if start > 0 and is_word(text[start]) and is_word(text[start - 1]):
         return False
-    return not (end < len(text) and _is_word(text[end - 1]) and _is_word(text[end]))
+    return not (end < len(text) and is_word(text[end - 1]) and is_word(text[end]))
 
 
 class Found(NamedTuple):
@@ -120,18 +120,18 @@ def _written(text: str, indexes: Sequence[Index]) -> Iterator[Found]:
 # --- the forms a value is written in ------------------------------------------------------------
 
 
-class _Reading(NamedTuple):
+class Reading(NamedTuple):
     """``text``, and where each part of it stands in the text it was decoded from: from
     ``here[i]`` on, the character at ``d`` came from ``there[i] + d - here[i]``."""
 
     text: str
     here: list[int]
     there: list[int]
-    source: _Reading | None
+    source: Reading | None
 
     def origin(self, at: int) -> int:
         """Where ``at`` is in the text first given."""
-        reading: _Reading | None = self
+        reading: Reading | None = self
         while reading is not None and reading.source is not None:
             i = bisect_right(reading.here, at) - 1
             at = reading.there[i] + at - reading.here[i]
@@ -205,7 +205,7 @@ _FORMS = (
 _DEPTH = 2
 
 
-def _decoded(reading: _Reading, form: _Form) -> _Reading:
+def _decoded(reading: Reading, form: _Form) -> Reading:
     text = reading.text
     parts: list[str] = []
     here, there = [0], [0]
@@ -224,16 +224,16 @@ def _decoded(reading: _Reading, form: _Form) -> _Reading:
         here.append(at)
         there.append(last)
     parts.append(text[last:])
-    return _Reading("".join(parts), here, there, reading)
+    return Reading("".join(parts), here, there, reading)
 
 
-def _readings(text: str) -> list[_Reading]:
+def readings(text: str) -> list[Reading]:
     """``text`` as written, then as each form it carries decodes to, each text once."""
-    found = [_Reading(text, [0], [0], None)]
+    found = [Reading(text, [0], [0], None)]
     seen = {text}
     level = found
     for _ in range(_DEPTH):
-        deeper: list[_Reading] = []
+        deeper: list[Reading] = []
         for reading in level:
             for form in _FORMS:
                 if any(mark in reading.text for mark in form.marks):
@@ -253,7 +253,7 @@ _BASE64 = re.compile(r"(?<![A-Za-z0-9+/_\-])[A-Za-z0-9+/_\-]{6,}")
 _ONE_ALPHABET = str.maketrans("-_", "+/")
 
 
-def _from_base64(token: str) -> str:
+def from_base64(token: str) -> str:
     """What ``token`` says as base64 text; empty when it is no base64."""
     length = len(token) % 4
     if length == 1:
@@ -265,7 +265,7 @@ def _from_base64(token: str) -> str:
 def _in_base64(text: str, indexes: Sequence[Index]) -> Iterator[Found]:
     """Each base64 token of ``text`` that says a value: the whole token, as no part of it is the
     value's alone."""
-    tokens = [(m.start(), m.end(), _from_base64(m.group())) for m in _BASE64.finditer(text)]
+    tokens = [(m.start(), m.end(), from_base64(m.group())) for m in _BASE64.finditer(text)]
     together = "\n".join(said for _, _, said in tokens if said)
     # One look at what they all say, as almost no text says a value this way.
     if not any(_said(together, indexes)):
@@ -281,13 +281,13 @@ def _said(decoded: str, indexes: Sequence[Index]) -> Iterator[Found]:
         yield from _written(decoded.replace("\0", ""), indexes)
 
 
-def found_in(text: str, indexes: Sequence[Index]) -> list[Found]:
-    """Where the values of ``indexes`` stand in ``text``, in every form it is read in, in no
-    order; two may overlap."""
+def found_in(read: Sequence[Reading], indexes: Sequence[Index]) -> list[Found]:
+    """Where the values of ``indexes`` stand in a text, in every form it is read in
+    (:func:`readings`), in no order; two may overlap."""
     if not any(index.by_word or index.wordless for index in indexes):
         return []
     found: list[Found] = []
-    for reading in _readings(text):
+    for reading in read:
         for start, end, value in [
             *_written(reading.text, indexes),
             *_in_base64(reading.text, indexes),

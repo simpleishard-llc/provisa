@@ -307,7 +307,7 @@ def _dispatch(
         if method != "GET":
             raise ServiceRefused(405, f"a secret is read with GET, not {method}")
         name = unquote(sub)
-        span.set_attribute("codesource.secret", name)  # the name, never the value
+        span.set_attribute("codesource.secret_name", name)  # the name, never the value
         return read_secret(grant, name).encode()
     if service == "settings":
         return service_ops.settings(grant, method, sub, span)
