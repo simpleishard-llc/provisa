@@ -242,7 +242,8 @@ def _same(source: _Source, tree, params=(), *, indexed: bool, columns=None) -> l
 @pytest.mark.parametrize("exact", [False, True], ids=["numbers", "exact decimals"])
 @pytest.mark.parametrize("place", [p for p in PLACES if "node" not in p])
 def test_every_type_at_every_place(types, place, exact, indexed):
-    columns = [*COLUMNS, *ARRAYS]
+    # PostgreSQL refuses the form an array of exact decimals nested is stated in, in JSON too.
+    columns = [*COLUMNS, *(() if exact else ARRAYS)]
     query, _ = PLACES[place]
     root, sql = statement(model(columns, exact), query.format(fields=f"id {' '.join(columns)}"))
     rows = _same(types, sql, indexed=indexed, columns=root.columns)
@@ -333,6 +334,25 @@ def test_lists_and_objects_in_lists_with_aliases_and_type_names(zones, indexed):
     ]
     assert any(t["driver"] is None for t in trips) and any(t["stops"] for t in trips)
     assert {t["__typename"] for t in trips} == {"Trips"}
+
+
+@_EITHER
+def test_a_read_nested_in_many_is_no_longer_than_its_json(zones, indexed):
+    """A row held in another has its quotes doubled, so one seven deep would be 128 times over."""
+    query = "driver { grade } zone { id }"
+    for _ in range(3):
+        query = f"zone {{ id trips(order_by: [{{id: asc}}], limit: 2) {{ id {query} }} }}"
+    field, tree = _governed(f"{{ trips(order_by: [{{id: asc}}]) {{ id {query} }} }}", "open")
+    _same(zones, tree, field.params, indexed=indexed, columns=field.columns)
+    sizes = []
+    for rows in (True, False):
+        (held,) = zones.streamed(zones.stated(tree, rows=rows, indexed=indexed), field.params)
+        result = held.pg_result
+        cells = [
+            result.get_value(r, c) for r in range(result.ntuples) for c in range(result.nfields)
+        ]
+        sizes.append(sum(len(cell or b"") for cell in cells))
+    assert sizes[0] < sizes[1]
 
 
 def test_the_rows_are_chosen_before_a_value_is_made(zones):

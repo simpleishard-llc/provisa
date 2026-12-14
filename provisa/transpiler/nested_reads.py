@@ -41,7 +41,8 @@ and the compiled encoder writes their JSON, the same bytes (``rust/encoders/json
     SELECT ... COALESCE("t1_read"."_value", CAST('{}' AS TEXT)) ... LEFT JOIN LATERAL (
         SELECT CAST(array_agg(_r) AS TEXT) AS "_value" FROM (SELECT "t1"."id" AS "_v0", ...) AS _r)
 
-What each value of a row is named and is, the statement's tree says once, beside its text
+A row with a read nested in it is followed by that read's own text, not holding it: held, its quotes
+would be doubled at every level. What each value of a row is named and is, the statement's tree says once, beside its text
 (:func:`row_shapes`). A column of a type the encoder reads goes as it is, its type told beforehand
 (:func:`mark_values`); any other value as ``to_json`` of it, which is what PostgreSQL's JSON of a row
 writes of it. A to-one whose key names one row of its table is joined as it is, with no lateral. A
@@ -87,6 +88,8 @@ _VALUES = "provisa_values"
 _SHAPES = "provisa_row_shapes"
 #: PostgreSQL's text of an array of no rows.
 _NO_ROWS = "{}"
+#: What follows a row for a read nested in it that has none.
+_NO_ROW = "-"
 
 #: The columns of each index of a table, in order, by the table's (schema, name).
 Indexes = Mapping[tuple[str, str], tuple[tuple[str, ...], ...]]
@@ -265,6 +268,46 @@ class _Member:
 
 
 @dataclass
+class _Packed:
+    """What a row of a read that answers rows holds: its own values, and those of the reads nested
+    in it, which follow it. Within it, each level would double the quotes of the one below."""
+
+    values: list[exp.Expr]
+    nested: list[exp.Expr]
+
+    def carried(self) -> list[exp.Expr]:
+        """What is selected of each row: its values, or the one text of it and what follows it."""
+        return [self.row()] if self.nested else self.values
+
+    def row(self) -> exp.Expr:
+        row: exp.Expr = exp.Anonymous(this="ROW", expressions=self.values)
+        if not self.nested:
+            return row
+        row = _text_of(row)
+        for read in self.nested:
+            none = exp.Coalesce(this=read, expressions=[exp.Literal.string(_NO_ROW)])
+            row = exp.DPipe(this=row, expression=none)
+        return row
+
+    def listed(self, row: exp.Expr, order: list[exp.Expr] | None = None) -> exp.Expr:
+        """The text of the list of each ``row``, in ``order``."""
+
+        def ordered(last: exp.Expr) -> exp.Expr:
+            return last if order is None else exp.Order(this=last, expressions=order)
+
+        if not self.nested:
+            return _text_of(exp.Anonymous(this="array_agg", expressions=[ordered(row)]))
+        apart = ordered(exp.Literal.string(""))
+        rows = exp.Anonymous(this="string_agg", expressions=[row, apart])
+        opened = exp.DPipe(this=exp.Literal.string("["), expression=rows)
+        return exp.DPipe(this=opened, expression=exp.Literal.string("]"))
+
+    def one(self, row: exp.Expr) -> exp.Expr:
+        """The text of the one ``row`` of a to-one."""
+        return row if self.nested else _text_of(row)
+
+
+@dataclass
 class _Rows:
     """A read answered as rows."""
 
@@ -272,16 +315,17 @@ class _Rows:
 
     def packed(
         self, below: Mapping[str, tuple[Any, ...]]
-    ) -> tuple[tuple[tuple[str, str, Any], ...], list[exp.Expr]]:
-        """What the encoder is told of each member, and the values a row holds. ``below``: the
-        shapes of the reads nested in this one that answer rows too."""
+    ) -> tuple[tuple[tuple[str, str, Any], ...], _Packed]:
+        """What the encoder is told of each member, and what a row holds. ``below``: the shapes of
+        the reads nested in this one that answer rows too."""
         said: list[tuple[str, str, Any]] = []
         values: list[exp.Expr] = []
+        nested: list[exp.Expr] = []
         for member in self.members:
             value, kind = member.pair.expression, member.kind
             if member.read is not None and member.read in below:
                 said.append((member.name, "rows", below[member.read]))
-                values.append(value.copy())
+                nested.append(value.copy())
                 continue
             said.append((member.name, "json" if kind == _TO_JSON else kind, member.constant))
             if kind == "digits":
@@ -290,7 +334,7 @@ class _Rows:
                 values.append(exp.Anonymous(this="to_json", expressions=[value.copy()]))
             elif kind != "constant":
                 values.append(value.copy())
-        return tuple(said), values
+        return tuple(said), _Packed(values, nested)
 
 
 #: A member PostgreSQL writes the JSON of.
@@ -391,13 +435,9 @@ def _text_of(rows: exp.Expr) -> exp.Expr:
     return exp.Cast(this=rows, to=exp.DataType(this=exp.DataType.Type.TEXT))
 
 
-def _row(values: list[exp.Expr]) -> exp.Expr:
-    return exp.Anonymous(this="ROW", expressions=values)
-
-
-def _grouped_rows(select: exp.Select, read: _Read, values: list[exp.Expr]) -> None:
-    """The grouped read ``select`` answering rows of ``values``, in place. Where it chooses among
-    numbered rows, those hold the columns the values are read of and no value made of them."""
+def _grouped_rows(select: exp.Select, read: _Read, packed: _Packed) -> None:
+    """The grouped read ``select`` answering its rows, in place. Where it chooses among numbered
+    rows, those hold the columns the values are read of and no value made of them."""
     if select is not read.rows:
         held: dict[str, str] = {}
         columns: list[exp.Expr] = []
@@ -409,22 +449,26 @@ def _grouped_rows(select: exp.Select, read: _Read, values: list[exp.Expr]) -> No
                 columns.append(as_(node.copy(), held[said]))
             return col(held[said], READ_ROWS)
 
-        values = [
-            carried(value)
-            if value.find(exp.Query) is not None
-            else value.transform(lambda n: carried(n) if isinstance(n, exp.Column) else n)
-            for value in values
-        ]
+        def read_of(values: list[exp.Expr]) -> list[exp.Expr]:
+            return [
+                carried(value)
+                if value.find(exp.Query) is not None
+                else value.transform(lambda n: carried(n) if isinstance(n, exp.Column) else n)
+                for value in values
+            ]
+
+        packed = _Packed(read_of(packed.values), read_of(packed.nested))
         kept = [p for p in read.rows.expressions if p.alias_or_name != READ_VALUE]
         read.rows.set("expressions", [*kept, *columns])
-    row = _row(values)
+    row = packed.row()
     answered = next(p for p in select.expressions if p.alias_or_name == READ_VALUE)
     listed = answered.unalias()
     if isinstance(listed, exp.JSONArrayAgg):
         order = listed.this.expressions if isinstance(listed.this, exp.Order) else None
-        of = row if order is None else exp.Order(this=row, expressions=order)
-        row = exp.Anonymous(this="array_agg", expressions=[of])
-    answered.replace(as_(_text_of(row), READ_VALUE))
+        answer = packed.listed(row, order)
+    else:
+        answer = packed.one(row)
+    answered.replace(as_(answer, READ_VALUE))
 
 
 def _by_unique(read: _Read) -> bool:
@@ -467,10 +511,10 @@ def _conditions(read: _Read) -> list[exp.Expr]:
 
 
 def _lateral(
-    read: _Read, alias: str, *, as_objects: bool, rows_of: list[exp.Expr] | None = None
+    read: _Read, alias: str, *, as_objects: bool, packed: _Packed | None = None
 ) -> exp.Join:
-    """``read`` stated per row of its parent; ``rows_of`` the values its rows hold, where it
-    answers rows."""
+    """``read`` stated per row of its parent; ``packed`` what its rows hold, where it answers
+    rows."""
     rows = read.rows
     source = _source(rows)
     joins = [j.copy() for j in rows.args.get("joins") or []]
@@ -507,8 +551,8 @@ def _lateral(
         return select
 
     columns = None if as_objects else _row_values(read.value)  # pyright: ignore[reportArgumentType]
-    if rows_of is not None:
-        values = [as_(value, f"_v{i}") for i, value in enumerate(rows_of)]
+    if packed is not None:
+        values = [as_(value, f"_v{i}") for i, value in enumerate(packed.carried())]
     else:
         values = columns if columns is not None else [as_(read.value.copy(), READ_VALUE)]
     # A sort carries what is selected beside it, so the rows are chosen before a value is made.
@@ -527,9 +571,9 @@ def _lateral(
             ordered(held)
     whole_row = exp.Column(this=exp.to_identifier(_ROW))
     row: exp.Expr = col(READ_VALUE, _ROW) if columns is None else whole_row
-    if rows_of is not None:
-        listed = exp.Anonymous(this="array_agg", expressions=[whole_row])
-        answer: exp.Expr = _text_of(whole_row if read.to_one else listed)
+    if packed is not None:
+        of = col("_v0", _ROW) if packed.nested else whole_row
+        answer: exp.Expr = packed.one(of) if read.to_one else packed.listed(of)
     elif not read.to_one:
         answer = exp.Anonymous(this="json_agg", expressions=[row])
     elif columns is None:
@@ -830,7 +874,7 @@ def _restate(
             if parents is not None and join.this.alias in keyed:
                 _of_parents(read, parents, alias)
     shapes: dict[str, tuple[Any, ...]] = {}
-    values: dict[str, list[exp.Expr]] = {}
+    packed: dict[str, _Packed] = {}
     for join, read in found:
         alias = join.this.alias
         rows = answered.get(alias)
@@ -838,7 +882,7 @@ def _restate(
         below = _restate(read.rows, seen, rows_as_objects=rows_as_objects, places=within)
         if rows is None:
             continue
-        said, values[alias] = rows.packed(below)
+        said, packed[alias] = rows.packed(below)
         # PostgreSQL spaces the JSON of an object it builds, and not that of a row.
         spaced = alias not in per_row or _row_values(read.value) is None  # pyright: ignore[reportArgumentType]
         shapes[alias] = (read.to_one, spaced, said)
@@ -858,11 +902,11 @@ def _restate(
                     held.meta[_PLAIN] = True
                     taken.add(held.this.alias_or_name)
                 stated += plain
-                _read_where_joined(select, alias, read, values[alias])
+                _read_where_joined(select, alias, read, packed[alias])
                 continue
-            join = _lateral(read, alias, as_objects=rows_as_objects, rows_of=values.get(alias))
+            join = _lateral(read, alias, as_objects=rows_as_objects, packed=packed.get(alias))
         elif alias in shapes:
-            _grouped_rows(join.this.this, reads[alias], values[alias])
+            _grouped_rows(join.this.this, reads[alias], packed[alias])
         stated.append(join)
     select.set("joins", stated)
     if per_row:
@@ -870,14 +914,14 @@ def _restate(
     return shapes
 
 
-def _read_where_joined(select: exp.Select, alias: str, read: _Read, values: list[exp.Expr]) -> None:
+def _read_where_joined(select: exp.Select, alias: str, read: _Read, packed: _Packed) -> None:
     """The value of the to-one ``alias``, whose table ``select`` joins itself, in place: its row
     where one joined."""
     (column,) = (
         c for c in select.find_all(exp.Column) if c.table == alias and c.name == READ_VALUE
     )
     joined = exp.Not(this=exp.Is(this=read.keys[0][0].copy(), expression=exp.null()))
-    row = _text_of(_row(values))
+    row = packed.one(packed.row())
     value: exp.Expr = exp.Case(ifs=[exp.If(this=joined, true=row)])
     column.replace(as_(value, READ_VALUE) if column.parent is select else value)
 

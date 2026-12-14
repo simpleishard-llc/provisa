@@ -2,8 +2,10 @@
 //! PostgreSQL's own functions write of it, byte for byte.
 //!
 //! The statement (provisa.transpiler.nested_reads) selects the text of `array_agg(row)`, or of the
-//! row of a to-one: `{"(1,2.50,\"a b\")","(2,,x)"}`. A list nested in a row is that text again, a
-//! value of the row. A row holds its values without their names: `RowsShape` says, once for the
+//! row of a to-one: `{"(1,2.50,\"a b\")","(2,,x)"}`. A row that has reads nested in it is followed by
+//! each of them, `-` for none, and a list of such rows is them one after another in brackets:
+//! `[(1,2.50){"(a)","(b)"}(2,){}]`. Held in the row, a nested read would have its quotes doubled at
+//! every level, and so would its text. A row holds its values without their names: `RowsShape` says, once for the
 //! statement, each member's name and how its text is read. PostgreSQL's JSON of a value is, but for
 //! its quotes, the text of it, so a number's digits and a date are copied; a value of a type with
 //! no rule here comes as the JSON the statement had PostgreSQL write of it (`to_json`).
@@ -41,6 +43,8 @@ struct Shape {
     /// Written as `json_build_object` and `json_agg` of it space an object, else as `row_to_json`
     /// and `json_agg` of a row do.
     spaced: bool,
+    /// Whether a read is nested in it.
+    nests: bool,
     /// Each member with its name as JSON, the separators about it included.
     members: Vec<(Vec<u8>, Member)>,
 }
@@ -76,7 +80,8 @@ impl Shape {
             written.extend_from_slice(if spaced { b" : " } else { b":" });
             members.push((written, member));
         }
-        Ok(Shape { one, spaced, members })
+        let nests = members.iter().any(|(_, m)| matches!(m, Member::Rows(_)));
+        Ok(Shape { one, spaced, nests, members })
     }
 }
 
@@ -176,76 +181,117 @@ fn next<'a>(text: &'a [u8], at: usize, within: Within, held: &'a mut Vec<u8>) ->
     }
 }
 
+/// Where the row that starts at `at` ends: a quote in one of its values is two.
+fn past(text: &[u8], at: usize) -> Res<usize> {
+    let mut quoted = false;
+    for (i, c) in text[at..].iter().enumerate() {
+        match c {
+            b'"' => quoted = !quoted,
+            b')' if !quoted => return Ok(at + i + 1),
+            _ => {}
+        }
+    }
+    Err(corrupt())
+}
+
 impl Shape {
     fn json(&self, text: &[u8]) -> Res<Vec<u8>> {
         let mut out = Vec::with_capacity(text.len() * 2);
-        self.write(text, &mut Vec::new(), &mut out)?;
+        let end = self.write(text, 0, &mut Vec::new(), &mut out)?;
+        if end != text.len() {
+            return Err(corrupt());
+        }
         Ok(out)
     }
 
-    /// The read's value, `text` the text of it. `spare`: buffers for the values in it.
-    fn write(&self, text: &[u8], spare: &mut Vec<Vec<u8>>, out: &mut Vec<u8>) -> Res<()> {
+    /// The read's value, the text of it starting at `at`; answers where that ends. `spare`: buffers
+    /// for the values in it.
+    fn write(&self, text: &[u8], mut at: usize, spare: &mut Vec<Vec<u8>>, out: &mut Vec<u8>) -> Res<usize> {
         if self.one {
-            return self.row(text, spare, out);
+            return self.row(text, at, spare, out);
         }
-        if text == b"{}" {
+        if text[at..].starts_with(b"{}") {
             out.extend_from_slice(b"[]");
-            return Ok(());
+            return Ok(at + 2);
         }
-        let mut open = b'{';
-        let mut at = 0;
-        let mut held = spare.pop().unwrap_or_default();
-        while text.get(at) == Some(&open) {
-            out.extend_from_slice(match (open, self.spaced) {
-                (b'{', _) => b"[",
-                (_, true) => b", ",
-                (_, false) => b", \n ",
-            });
-            let (row, end) = next(text, at + 1, Within::Array, &mut held)?;
-            self.row(row.ok_or_else(corrupt)?, spare, out)?;
-            (open, at) = (b',', end);
+        let apart: &[u8] = if self.spaced { b", " } else { b", \n " };
+        out.push(b'[');
+        if self.nests {
+            if text.get(at) != Some(&b'[') {
+                return Err(corrupt());
+            }
+            at = self.row(text, at + 1, spare, out)?;
+            while text.get(at) == Some(&b'(') {
+                out.extend_from_slice(apart);
+                at = self.row(text, at, spare, out)?;
+            }
+        } else {
+            let mut held = spare.pop().unwrap_or_default();
+            let mut open = b'{';
+            while text.get(at) == Some(&open) {
+                if open == b',' {
+                    out.extend_from_slice(apart);
+                }
+                let (row, end) = next(text, at + 1, Within::Array, &mut held)?;
+                let row = row.ok_or_else(corrupt)?;
+                if self.row(row, 0, spare, out)? != row.len() {
+                    return Err(corrupt());
+                }
+                (open, at) = (b',', end);
+            }
+            spare.push(held);
         }
-        spare.push(held);
-        if &text[at.min(text.len())..] != b"}" {
+        if text.get(at) != Some(if self.nests { &b']' } else { &b'}' }) {
             return Err(corrupt());
         }
         out.push(b']');
-        Ok(())
+        Ok(at + 1)
     }
 
-    fn row(&self, text: &[u8], spare: &mut Vec<Vec<u8>>, out: &mut Vec<u8>) -> Res<()> {
+    /// The row that starts at `at`, with the reads nested in it; answers where they end.
+    fn row(&self, text: &[u8], mut at: usize, spare: &mut Vec<Vec<u8>>, out: &mut Vec<u8>) -> Res<usize> {
+        let mut below = if self.nests { past(text, at)? } else { 0 };
         let mut open = b'(';
-        let mut at = 0;
         let mut held = spare.pop().unwrap_or_default();
         out.push(b'{');
         for (name, member) in &self.members {
             out.extend_from_slice(name);
-            if let Member::Constant(json) = member {
-                out.extend_from_slice(json);
-                continue;
+            match member {
+                Member::Constant(json) => out.extend_from_slice(json),
+                Member::Rows(_) if text.get(below) == Some(&b'-') => {
+                    out.extend_from_slice(b"null");
+                    below += 1;
+                }
+                Member::Rows(read) => below = read.write(text, below, spare, out)?,
+                _ => {
+                    if text.get(at) != Some(&open) {
+                        return Err(corrupt());
+                    }
+                    let (value, end) = next(text, at + 1, Within::Row, &mut held)?;
+                    match value {
+                        Some(value) => member.write(value, out)?,
+                        None => out.extend_from_slice(b"null"),
+                    }
+                    (open, at) = (b',', end);
+                }
             }
-            if text.get(at) != Some(&open) {
-                return Err(corrupt());
-            }
-            let (value, end) = next(text, at + 1, Within::Row, &mut held)?;
-            match value {
-                Some(value) => member.write(value, spare, out)?,
-                None => out.extend_from_slice(b"null"),
-            }
-            (open, at) = (b',', end);
         }
         out.push(b'}');
         spare.push(held);
-        if &text[at.min(text.len())..] != b")" {
+        // A row of no values but those nested in it is still its two brackets.
+        if open == b'(' && text.get(at) == Some(&b'(') {
+            at += 1;
+        }
+        if text.get(at) != Some(&b')') {
             return Err(corrupt());
         }
-        Ok(())
+        Ok(if self.nests { below } else { at + 1 })
     }
 }
 
 impl Member {
     /// A value of it from its text.
-    fn write(&self, text: &[u8], spare: &mut Vec<Vec<u8>>, out: &mut Vec<u8>) -> Res<()> {
+    fn write(&self, text: &[u8], out: &mut Vec<u8>) -> Res<()> {
         match self {
             Member::Number | Member::Digits => {
                 let special = matches!(text, b"NaN" | b"Infinity" | b"-Infinity");
@@ -266,8 +312,7 @@ impl Member {
             Member::Text => string(out, text),
             Member::Stamp => stamp(out, text)?,
             Member::Json => out.extend_from_slice(text),
-            Member::Rows(below) => below.write(text, spare, out)?,
-            Member::Constant(_) => unreachable!("a row holds no constant"),
+            Member::Rows(_) | Member::Constant(_) => unreachable!("not a value of the row's own"),
         }
         Ok(())
     }
@@ -334,7 +379,8 @@ mod tests {
 
     fn shape(one: bool, members: Vec<Member>) -> Shape {
         let named = members.into_iter().enumerate().map(|(i, m)| (format!("{}\"{i}\":", if i > 0 { "," } else { "" }).into_bytes(), m));
-        Shape { one, spaced: false, members: named.collect() }
+        let members: Vec<(Vec<u8>, Member)> = named.collect();
+        Shape { one, spaced: false, nests: members.iter().any(|(_, m)| matches!(m, Member::Rows(_))), members }
     }
 
     fn said(shape: &Shape, text: &str) -> Option<String> {
@@ -353,8 +399,23 @@ mod tests {
     #[test]
     fn a_list_in_a_row_in_a_list() {
         let of = shape(false, vec![Member::Rows(shape(false, vec![Member::Text])), Member::Number]);
-        let text = r#"{"(\"{(a),\"\"(\\\\\"\"b c\\\\\"\")\"\"}\",1)","({},NaN)"}"#;
+        let text = r#"[(1){"(a)","(\"b c\")"}(NaN){}]"#;
         assert_eq!(said(&of, text).unwrap(), "[{\"0\":[{\"0\":\"a\"}, \n {\"0\":\"b c\"}],\"1\":1}, \n {\"0\":[],\"1\":\"NaN\"}]");
+        for text in ["[]", "[(1){}", "[(1)]", "[(1){}x]", "[(1){}]]", "[(1,2){}]", "[(1", "[(1)-", "[(1){\"(a)\"]"] {
+            assert!(said(&of, text).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_to_one_in_a_row_and_one_with_no_value_of_its_own() {
+        let named = shape(true, vec![Member::Text]);
+        let of = shape(true, vec![Member::Text, Member::Rows(named), Member::Rows(shape(true, vec![Member::Rows(shape(false, vec![Member::Bool]))]))]);
+        // A quote and a bracket in the row's own value end neither.
+        assert_eq!(
+            said(&of, r#"("a"")("" b")(c)(){"(t)"}"#).unwrap(),
+            r#"{"0":"a\")(\" b","1":{"0":"c"},"2":{"0":[{"0":true}]}}"#
+        );
+        assert_eq!(said(&of, "()--").unwrap(), r#"{"0":null,"1":null,"2":null}"#);
     }
 
     #[test]
