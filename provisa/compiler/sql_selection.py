@@ -606,17 +606,28 @@ def numbered_distinct(
     )
 
 
+#: The longest ordered list whose limit is written in its statement (:func:`_kept_rows`).
+_STATED_LIMIT = 1000
+
+
 def _kept_rows(
     args: dict, join_meta: JoinMeta, collector: ParamCollector, *, to_one: bool
 ) -> list[exp.Expr]:
     """What a read keeps of each key's numbered rows: the field's limit (or the relationship's
     default), its offset and its distinct_on. A to-one keeps one row. The values of a field that
-    chooses its rows by more than a limit are bound, as a paged list's change with each read."""
+    chooses its rows by more than a limit are bound, as a paged list's change with each read.
+
+    REQ-2404: but the limit of a list that is only ordered, of at most ``_STATED_LIMIT`` rows, is
+    written in the statement. PostgreSQL takes a bound limit for a tenth of the rows, so it plans a
+    short list again on every read; told the limit, it keeps one plan. A longer list's plan depends
+    on its parent, and a filtered one's first plans can be slow ones, which each limit would pay."""
     chosen = {"order_by", "offset", "distinct_on"} & args.keys()
 
     def value(name: str) -> exp.Expr:
         number = _extract_non_negative_int(args[name], name)
-        return param(collector, number) if chosen else exp.Literal.number(number)
+        short = name == "limit" and number <= _STATED_LIMIT
+        stated = not chosen or (short and chosen == {"order_by"} and "where" not in args)
+        return exp.Literal.number(number) if stated else param(collector, number)
 
     kept: list[exp.Expr] = []
     offset = value("offset") if "offset" in args else None

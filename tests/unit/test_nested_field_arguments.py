@@ -245,3 +245,48 @@ def test_one_field_read_twice_under_two_aliases_answers_each(meta):
     )
     assert {e["relType"] for e in answer[0]["kinds"]} == {"KIND_OF"}
     assert {e["relType"] for e in answer[0]["parts"]} <= {"PART_OF"}
+
+
+_SMALL = "(order_by: [{{ id: desc }}], limit: {n}{more})"
+
+
+def _limits(meta, n: int, more: str = "") -> tuple[str, list]:
+    root = _compiled(meta, _depth(_SMALL.format(n=n, more=more), 1))
+    return root.sql, root.params
+
+
+@pytest.mark.parametrize("n", [0, 1, 1000])
+def test_the_limit_of_a_short_ordered_list_is_written_in_the_statement(meta, n):
+    # REQ-2404: PostgreSQL then knows the list's size when it plans, and plans once.
+    sql, params = _limits(meta, n)
+    assert f'"_row" <= {n}' in sql, sql
+    assert params == ["ledger"]
+
+
+@pytest.mark.parametrize(
+    "n, more",
+    [
+        (1001, ""),
+        (10, ", offset: 2"),
+        (10, ", distinct_on: [id]"),
+        (10, ', where: { relType: { eq: "KIND_OF" } }'),
+    ],
+)
+def test_the_limit_of_any_other_ordered_list_is_bound(meta, n, more):
+    sql, params = _limits(meta, n, more)
+    assert "<= $" in sql and f"<= {n}" not in sql, sql
+    assert n in params
+
+
+@pytest.mark.parametrize("n", ["-1", '"1 OR 1=1"', "1.5"])
+def test_a_limit_that_is_no_whole_number_reaches_no_statement(meta, n):
+    schema, ctx, _con = meta
+    doc = parse(_depth(f"(order_by: [{{ id: desc }}], limit: {n})", 1))
+    with pytest.raises(ValueError):
+        compile_query(doc, ctx)
+
+
+@pytest.mark.parametrize("n", [1, 2, 1001])
+def test_a_list_is_the_same_however_its_limit_is_stated(meta, n):
+    (ledger,) = _answer(meta, _depth(_SMALL.format(n=n, more=""), 1))
+    assert [e["id"] for e in ledger["edgesOut"]] == [12, 9, 8][:n]
