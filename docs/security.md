@@ -566,13 +566,15 @@ A superuser configured in `provisa.yaml` (username plus a password from an env s
 Taking away a role grant, a membership, an account or a personal access token holds for every new request within 5 seconds of the save. So does a change that gives access. It is the same on every surface, worker and instance, and no setting changes it.
 
 - **Requests already running** finish under the rights they began with.
-- **Open pgwire and Bolt connections** are checked before each statement. A connection whose roles changed goes on with the ones its user now holds, and drops its prepared statements and cursors. A connection whose account, token, membership or named role is gone is closed with "not permitted".
-- **A worker that cannot reach the control plane** for 5 seconds refuses requests until it can. An open connection is told to try again and stays open.
-- **A grant or token with an expiry** ends at that instant.
+- **Open pgwire and Bolt connections** are checked before each statement. A connection whose roles changed goes on with the ones its user now holds, and keeps its prepared statements. A result or cursor it was still reading ends with an error that says so; run the statement again. A connection whose account, token, membership or named role is gone is closed with "not permitted".
+- **A result fetched in parts** is checked again when a later request asks for more rows (a pgwire `Execute` after a `Sync`, a `FETCH` from a cursor).
+- **Running subscriptions and Kafka sinks** check their owner's access every 30 seconds.
+- **A worker that cannot reach the control plane** for 5 seconds refuses requests until it can. An open connection is told to try again and stays open. It is told the same while its worker loads a role created moments ago.
+- **A grant or token with an expiry** ends at that instant. An open pgwire or Bolt connection that signed in with a token (a personal access token, a Provisa session token or an identity provider's) is closed at its next statement after the token expires, and the error says it expired. A password has no expiry.
 
 A role's own definition and its row filters are part of the model. A change to them applies when each worker loads the model, within the [settings reload interval](environments.md#changing-the-model-of-a-running-server).
 
-Accounts at an external identity provider are that provider's. Disabling one there stops the next sign-in. A pgwire or Bolt connection already open goes on until it disconnects, and a session token until it expires. To stop either sooner, remove the user's membership or grants in Provisa.
+Accounts at an external identity provider are that provider's. Disabling one there stops the next sign-in. A pgwire or Bolt connection already open goes on until the token it signed in with expires, or, signed in with a password, until it disconnects. A session token works until it expires. To stop either sooner, remove the user's membership or grants in Provisa.
 
 ### Surfaces and credentials
 

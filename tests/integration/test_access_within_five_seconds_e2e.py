@@ -16,28 +16,34 @@ One secured server whose operator set ``config.reload_interval`` to ten minutes.
 same table without pause on every protocol; then one write, made from this process, ends what one of
 them signed in with. Every request that person begins 5 seconds or more after the save is refused,
 and the other's are answered throughout. The same holds with the server's watcher stalled. With its
-control plane out of reach nothing is answered, and the open connections go on once it is back."""
+control plane out of reach nothing is answered, and the open connections go on once it is back.
+
+A result fetched in parts is held to the same bound, and so is a connection to one org of a
+multi-tenant deployment."""
 
 # Requirements: REQ-2404, REQ-1263, REQ-2266
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import json
 import os
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+import asyncpg
 import bcrypt
 import httpx
 import psycopg
 import pytest
 
+from tests.integration import tenancy_e2e_support as tenancy
 from tests.integration.worker_boot_harness import WorkerBoot, _config
 
 pytestmark = [pytest.mark.integration]
@@ -79,9 +85,9 @@ class Person:
         return {"Authorization": f"Bearer {self.bearer}", "X-Provisa-Role": _ROLE}
 
 
-def _write(boot: WorkerBoot, *statements: str) -> None:
+def _write(boot: WorkerBoot, *statements: str, org: str = "default") -> None:
     with psycopg.connect(_dsn(boot.database)) as conn:
-        conn.execute("SET search_path TO org_default, public")
+        conn.execute(f"SET search_path TO org_{org}, public".encode())
         for statement in statements:
             assert conn.execute(statement.encode()).rowcount != 0, statement
 
@@ -464,3 +470,138 @@ def test_a_worker_that_cannot_reach_its_control_plane_answers_nothing(server):
         for a in one.asked
         if a.ended > began
     ]
+
+
+async def _half_read(who: Person) -> Callable[[], Awaitable[list[int]]]:
+    """A result of two rows with its first read: what its next fetch, a request of its own,
+    answers."""
+    conn = await asyncpg.connect(
+        host="127.0.0.1",
+        port=who.boot.ports["pgwire"],
+        user=who.name,
+        password=who.password,
+        database="provisa",
+        statement_cache_size=0,
+    )
+    await conn.transaction().start()
+    cursor = await conn.cursor(f"{_SQL} ORDER BY id")
+    assert [row["id"] for row in await cursor.fetch(1)] == [1]
+
+    async def _next() -> list[int]:
+        return [row["id"] for row in await cursor.fetch(1)]
+
+    return _next
+
+
+def test_the_rest_of_a_result_is_held_to_the_bound_too(server):
+    leaves, moves, stays = (_person(server) for _ in range(3))
+
+    async def _read() -> None:
+        rest = {who.name: await _half_read(who) for who in (leaves, moves, stays)}
+        _write(
+            server,
+            _ENDS["its grant"].format(leaves.name),
+            f"UPDATE user_role_assignments SET role_id = 'org_admin' WHERE user_id = '{moves.name}'",
+        )
+        await asyncio.sleep(_BOUND_S)
+        with pytest.raises(asyncpg.PostgresError) as ended:
+            await rest[leaves.name]()
+        assert ended.value.sqlstate == "42501"
+        # Never its first row again, read as another role.
+        with pytest.raises(asyncpg.PostgresError, match="ended when the roles") as changed:
+            await rest[moves.name]()
+        assert changed.value.sqlstate == "55000"
+        assert await rest[stays.name]() == [2]
+
+    asyncio.run(_read())
+
+
+@pytest.fixture(scope="module")
+def tenants():
+    """A multi-tenant server with an org ``acme`` besides its own."""
+    boot = tenancy.boot_server(
+        env={"PROVISA_CONFIG_RELOAD_INTERVAL": "600"}, auth={"default_role": _ROLE}
+    )
+    try:
+        operator = tenancy.operator_token(boot)
+        tenancy.register(boot, operator, "founder", "founder@hq.test")
+        founder = tenancy.sign_in(boot, "founder")
+        tenancy.claim_platform_admin(boot, founder)
+        status, made = tenancy.call(
+            boot,
+            "POST",
+            "/admin/orgs/",
+            token=founder,
+            body={"id": "acme", "name": "Acme", "include_demo": False},
+        )
+        assert status == 200, tenancy.said(boot, "create the org", status, made)
+        deadline = time.monotonic() + 180
+        while True:
+            status, record = tenancy.call(boot, "GET", "/admin/orgs/acme/status", token=founder)
+            assert status == 200, tenancy.said(boot, "org status", status, record)
+            if record["provisioning_state"] != "provisioning":
+                break
+            assert time.monotonic() < deadline, record
+            time.sleep(1)
+        assert record["provisioning_state"] == "ready", record
+        yield boot
+    finally:
+        print(boot.log_text()[-6000:])
+        boot.cleanup()
+
+
+def test_a_grant_lost_in_one_org_ends_the_connections_to_it(tenants):
+    """The person holds the same role in the deployment's own org throughout."""
+    from neo4j import GraphDatabase
+    from neo4j.exceptions import Neo4jError
+
+    name = "in-two-orgs"
+    grant = (
+        "INSERT INTO user_role_assignments (user_id, role_id, domain_id) "
+        f"VALUES ('{name}', '{_ROLE}', '*')"
+    )
+    _write(
+        tenants,
+        "INSERT INTO public.local_users (id, username, password_hash, email, roles, attributes) "
+        f"VALUES ('{name}', '{name}', '{_HASH}', '{name}@bound.test', '[]', '{{}}')",
+        "INSERT INTO public.user_org_memberships (user_id, org_id) "
+        f"VALUES ('{name}', 'default'), ('{name}', 'acme')",
+        grant,
+    )
+    _write(tenants, grant, org="acme")
+
+    address = f"bolt://127.0.0.1:{tenants.ports['bolt']}"
+    with (
+        GraphDatabase.driver(address, auth=(name, _PASSWORD), max_connection_pool_size=1) as driver,
+        contextlib.ExitStack() as opened,
+    ):
+
+        def _over_bolt() -> list[int]:
+            with driver.session(database=f"acme.provisa_{_ROLE}") as session:
+                return [record["one"] for record in session.run("RETURN 1 AS one")]
+
+        def _pgwire(org: str) -> psycopg.Connection:
+            return opened.enter_context(
+                psycopg.connect(
+                    host="127.0.0.1",
+                    port=tenants.ports["pgwire"],
+                    user=name,
+                    password=_PASSWORD,
+                    dbname=org,
+                    autocommit=True,
+                    connect_timeout=30,
+                )
+            )
+
+        there, at_home = _pgwire("acme"), _pgwire("default")
+        assert _over_bolt() == [1]
+        for conn in (there, at_home):
+            assert conn.execute("SELECT 1 AS one").fetchall() == [(1,)]
+        _write(tenants, f"DELETE FROM user_role_assignments WHERE user_id = '{name}'", org="acme")
+        time.sleep(_BOUND_S)
+        with pytest.raises(Neo4jError):
+            _over_bolt()
+        with pytest.raises(psycopg.Error) as ended:
+            there.execute("SELECT 1 AS one")
+        assert ended.value.sqlstate == "42501"
+        assert at_home.execute("SELECT 1 AS one").fetchall() == [(1,)]

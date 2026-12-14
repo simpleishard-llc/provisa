@@ -20,18 +20,24 @@ lets this worker's watcher read once, and asks for the next statement."""
 from __future__ import annotations
 
 import asyncio
+import datetime
 import io
+import itertools
+import struct
 import time
 from types import SimpleNamespace
 from typing import Any
 
 import bcrypt
+import jwt
 import pytest
 from sqlalchemy.exc import OperationalError
 
+from provisa.api import model_reload
 from provisa.auth import access_watch, held_assignments, standing
 from provisa.auth.models import AuthIdentity
 from provisa.auth.pat import PersonalAccessTokenStore
+from provisa.core import config_stamp, request_deadline
 from provisa.core.connection_loop import connection_loop
 from provisa.core.request_context import require_current_org
 from provisa.security.role_probe import NOT_PERMITTED
@@ -40,17 +46,26 @@ from provisa.security.role_probe import NOT_PERMITTED
 pytestmark = pytest.mark.unbound
 
 ORG = "default"
+OTHER = "acme"
 WHO = "grace"
 PASSWORD = "wire-standing-password"
+EXPIRED = "the credential this connection signed in with has expired; sign in again"
 
 
 class _State(SimpleNamespace):
     """Its compiled contexts are an org's, as the application state's are: refused with none bound."""
 
+    loaded = ("analyst", "steward")
+
     @property
     def contexts(self) -> dict[str, object]:
         require_current_org()
-        return {"analyst": object(), "steward": object()}
+        return dict.fromkeys(self.loaded, object())
+
+    @property
+    def roles(self) -> dict[str, dict]:
+        require_current_org()
+        return {role: {"capabilities": []} for role in self.loaded}
 
 
 class Plane:
@@ -58,7 +73,9 @@ class Plane:
 
     def __init__(self, control_plane) -> None:
         self._engine = control_plane.engine()
+        self._org = control_plane.org
         self.model = control_plane.org(ORG)
+        self.models = {ORG: self.model}
         self.state = _State(
             auth_config={
                 "provider": "basic",
@@ -74,12 +91,12 @@ class Plane:
             org_id=ORG,
             admin_db=control_plane.platform,
             platform_model_db=self.model,
-            roles={},
             platform_roles={},
             user_attributes={},
             settings_overrides={"derived_roles": []},
             meta_roles={},
             meta_qualifiers={},
+            org_registry={},
         )
         hashed = bcrypt.hashpw(PASSWORD.encode(), bcrypt.gensalt(4)).decode()
         self.write(
@@ -90,27 +107,56 @@ class Plane:
             f"VALUES ('{WHO}', '{ORG}') ON CONFLICT DO NOTHING",
         )
 
-    def write(self, *statements: str) -> None:
+    def another_org(self) -> None:
+        """The org ``OTHER``, with the person a member of it."""
+        from provisa.core.db import init_schema
+        from tests.pg_control_plane import SCHEMA_SQL
+
+        self.models[OTHER] = self._org(OTHER)
+        asyncio.run(init_schema(self._org(OTHER), SCHEMA_SQL, org_id=OTHER))
+        self.write(
+            "INSERT INTO roles (id) VALUES ('analyst'), ('steward') ON CONFLICT DO NOTHING",
+            f"INSERT INTO public.orgs (id, name) VALUES ('{OTHER}', '{OTHER}')",
+            "INSERT INTO public.user_org_memberships (user_id, org_id) "
+            f"VALUES ('{WHO}', '{OTHER}')",
+            org=OTHER,
+        )
+
+    def write(self, *statements: str, org: str = ORG) -> None:
         with self._engine.begin() as conn:
-            conn.exec_driver_sql(f"SET LOCAL search_path TO org_{ORG}, public")
+            conn.exec_driver_sql(f"SET LOCAL search_path TO org_{org}, public")
             for statement in statements:
                 conn.exec_driver_sql(statement)
 
-    def grant(self, *roles: str, until: str = "NULL") -> None:
+    def grant(self, *roles: str, until: str = "NULL", org: str = ORG) -> None:
         for role in roles:
             self.write(
                 "INSERT INTO user_role_assignments (user_id, role_id, domain_id, expires_at) "
-                f"VALUES ('{WHO}', '{role}', '*', {until})"
+                f"VALUES ('{WHO}', '{role}', '*', {until})",
+                org=org,
             )
 
-    def revoke(self, role: str) -> None:
-        self.write(f"DELETE FROM user_role_assignments WHERE role_id = '{role}'")
+    def revoke(self, role: str, org: str = ORG) -> None:
+        self.write(f"DELETE FROM user_role_assignments WHERE role_id = '{role}'", org=org)
 
-    def token(self, *scopes: str) -> str:
+    def token(self, *scopes: str, seconds: int | None = None) -> str:
+        ends = None
+        if seconds is not None:
+            ends = datetime.datetime.now(datetime.UTC) + datetime.timedelta(seconds=seconds)
         issued = PersonalAccessTokenStore(self.state.admin_db).issue(
-            user_id=WHO, org_id=ORG, name="ci", env_name="prod", scopes=list(scopes)
+            user_id=WHO,
+            org_id=ORG,
+            name="ci",
+            env_name="prod",
+            scopes=list(scopes),
+            expires_at=ends,
         )
         return asyncio.run(issued)[0]
+
+    def session_token(self, seconds: int) -> str:
+        """A session token as ``/auth/login`` gives one, ending ``seconds`` from now."""
+        claims = {"sub": WHO, "username": WHO, "exp": int(time.time()) + seconds}
+        return jwt.encode(claims, self.state.auth_config["jwt_secret"], algorithm="HS256")
 
     def watched(self) -> None:
         """One round of this worker's watcher."""
@@ -127,7 +173,7 @@ def plane(control_plane, monkeypatch):
     read = held_assignments.read_assignments
 
     async def _from_the_org(_pool, identity, default_assignments):
-        return await read(plane.model, identity, default_assignments)
+        return await read(plane.models[require_current_org()], identity, default_assignments)
 
     monkeypatch.setattr(held_assignments, "read_assignments", _from_the_org)
     monkeypatch.setattr("provisa.api.app.state", plane.state)
@@ -141,34 +187,79 @@ def plane(control_plane, monkeypatch):
         yield plane
 
 
+class _Rows:
+    """Five rows of one column, read as they are sent."""
+
+    result_format = None
+
+    def __init__(self) -> None:
+        self.left = iter(range(1, 6))
+
+    def has_results(self) -> bool:
+        return True
+
+    def column_count(self) -> int:
+        return 1
+
+    def close(self) -> None:
+        self.left = iter(())
+
+
 class Pgwire:
     """A pgwire connection."""
 
     def __init__(self, secret: str = PASSWORD, named: str | None = None) -> None:
+        from buenavista.postgres import BVContext
         from provisa.core.egress import CountingWriter
         from provisa.pgwire.server import ProvisaHandler, ProvisaSession
 
         self.errors: list[tuple[str, str, str]] = []
+        self.rows: list[int] = []
         handler: Any = object.__new__(ProvisaHandler)
         handler._meter = handler.wfile = CountingWriter(io.BytesIO(), None)
         handler._send_pg_error = lambda *error: self.errors.append(error)
-        handler._open_request = lambda: None
+        handler._request = SimpleNamespace(open=lambda: None, close=lambda: None)
+        handler._shield = request_deadline.shielded()
+        handler._deadline = handler._session = None
         handler.send_authentication_ok = lambda: None
         handler.handle_post_auth = lambda ctx: None  # noqa: ARG005  # the handler's
-        self.handler, self.session = handler, ProvisaSession()
+        handler.send_row_description = lambda result: None  # noqa: ARG005  # the handler's
+        handler.send_data_rows = self._send_rows
+        self.handler = handler
+        self.session: Any = ProvisaSession()
+        self.session.execute_sql = lambda *_args, **_kwargs: _Rows()
         self.released = 0
-        self.ctx: Any = SimpleNamespace(
-            params={"user": WHO, **({"provisa.role": named} if named else {})},
-            session=self.session,
-            has_error=False,
-            mark_error=lambda: None,
-            release_results=self._release,
-        )
+        params = {"user": WHO, **({"provisa.role": named} if named else {})}
+        self.ctx: Any = BVContext(self.session, None, params)
+        release = self.ctx.release_results
+        self.ctx.release_results = lambda: (self._release(), release())
         handler.handle_md5_password(self.ctx, secret.encode() + b"\x00")
         assert self.errors == []
 
     def _release(self) -> None:
         self.released += 1
+
+    def _send_rows(self, result, limit: int = 0) -> int:
+        rows = list(itertools.islice(result.left, limit or None))
+        self.rows += rows
+        return len(rows)
+
+    def binds(self, portal: str = "p") -> None:
+        """Parse and Bind a read of five rows."""
+        name = portal.encode() + b"\x00"
+        self.handler.handle_parse(self.ctx, name + b"SELECT id FROM sales.t\x00" + b"\x00\x00")
+        self.handler.handle_bind(self.ctx, name + name + struct.pack("!hhh", 0, 0, 0))
+
+    def fetches(self, count: int, portal: str = "p") -> list[int]:
+        """The rows one Execute of ``portal`` is sent."""
+        self.rows.clear()
+        self.errors.clear()
+        execute = portal.encode() + b"\x00" + struct.pack("!i", count)
+        self.handler.handle_execute(self.ctx, execute)
+        return list(self.rows)
+
+    def syncs(self) -> None:
+        self.handler.send_ready_for_query(self.ctx)
 
     @property
     def acts_as(self) -> str | None:
@@ -183,14 +274,26 @@ class Pgwire:
         try:
             served = self.handler._admitted(self.ctx)
         except _SignedOut as ended:
-            assert self.errors == [("FATAL", "42501", NOT_PERMITTED)]
+            [(severity, sqlstate, message)] = self.errors
+            assert severity == "FATAL"
             self.handler.send_error(ended, self.ctx)  # as the connection's loop does: says no more
             assert len(self.errors) == 1
+            if sqlstate == "28000":
+                assert message == EXPIRED
+                return "expired"
+            assert (sqlstate, message) == ("42501", NOT_PERMITTED)
             return "ended"
+        finally:
+            self.syncs()
         if served:
             assert self.errors == []
             return "served"
-        assert [e[:2] for e in self.errors] == [("ERROR", "57P03")]
+        [(severity, sqlstate, message)] = self.errors
+        assert severity == "ERROR"
+        if sqlstate == "57014":
+            assert "limits.request_timeouts.pgwire" in message
+            return "timed out"
+        assert sqlstate == "57P03"
         return "refused"
 
 
@@ -239,6 +342,9 @@ class Bolt:
             assert self.failures == []
             return "served"
         [(code, message)] = self.failures
+        if code == "Neo.ClientError.Security.TokenExpired":
+            assert (message, self.session.state) == (EXPIRED, State.DEFUNCT)
+            return "expired"
         if self.session.state is State.DEFUNCT:
             assert (code, message) == ("Neo.ClientError.Security.Forbidden", NOT_PERMITTED)
             return "ended"
@@ -383,7 +489,7 @@ def test_a_change_made_while_it_signed_in_is_seen(plane, connect, monkeypatch):
     assert connection.acts_as == "analyst"
 
 
-def test_a_pgwire_connection_drops_what_it_prepared_as_other_roles(plane):
+def test_a_pgwire_connection_lets_go_of_what_it_described_as_other_roles(plane):
     plane.grant("analyst", "steward")
     connection = Pgwire()
     plane.write("UPDATE public.local_users SET display_name = 'Grace H.'")
@@ -410,3 +516,315 @@ def test_a_membership_removed_ends_the_sign_in(plane):
     plane.write(f"DELETE FROM public.user_org_memberships WHERE user_id = '{WHO}'")
     with pytest.raises(standing.SignInEnded):
         _again()
+
+
+def test_rows_asked_for_after_the_request_ended_are_a_new_request(plane):
+    plane.grant("analyst")
+    connection = Pgwire()
+    connection.binds()
+    assert connection.fetches(2) == [1, 2]
+    plane.write(f"UPDATE public.local_users SET is_active = false WHERE id = '{WHO}'")
+    plane.watched()
+    assert connection.fetches(2) == [3, 4]  # the same request: it finishes as it began
+    connection.syncs()
+    from provisa.pgwire.server import _SignedOut
+
+    with pytest.raises(_SignedOut):
+        connection.fetches(2)
+    assert (connection.rows, connection.errors) == ([], [("FATAL", "42501", NOT_PERMITTED)])
+    connection.syncs()
+
+
+def test_a_result_goes_on_over_requests_while_the_roles_are_the_same(plane):
+    plane.grant("analyst")
+    connection = Pgwire()
+    connection.binds()
+    assert connection.fetches(2) == [1, 2]
+    connection.syncs()
+    plane.write("UPDATE public.local_users SET display_name = 'Grace H.'")
+    plane.watched()
+    assert connection.fetches(0) == [3, 4, 5]
+    connection.syncs()
+
+
+def test_a_result_being_read_when_the_roles_change_ends_by_name(plane):
+    plane.grant("analyst", "steward")
+    connection = Pgwire()
+    connection.binds()
+    assert connection.fetches(2) == [1, 2]
+    connection.syncs()
+    plane.revoke("steward")
+    plane.watched()
+    ended = (
+        "ERROR",
+        "55000",
+        'portal "p" ended when the roles this connection acts as changed; run its statement again',
+    )
+    for _ in range(2):
+        assert connection.fetches(2) == []
+        [error] = connection.errors
+        assert error[:3] == ended
+        connection.syncs()
+    connection.handler.handle_describe(connection.ctx, b"Pp\x00")
+    assert connection.errors[-1][:3] == ended
+    connection.syncs()
+    connection.binds()
+    assert connection.fetches(2) == [1, 2]
+    connection.syncs()
+    assert connection.acts_as == "analyst"
+
+
+def test_a_cursor_being_read_when_the_roles_change_ends_by_name(plane):
+    plane.grant("analyst", "steward")
+    connection = Pgwire()
+    connection.session.cursors["c"] = SimpleNamespace(query_result=_Rows())
+    plane.revoke("steward")
+    plane.watched()
+    assert connection.asks() == "served"
+
+    def fetch() -> tuple[str, str]:
+        connection.errors.clear()
+        connection.handler._handle_fetch_move(connection.ctx, "FETCH 2 FROM c")
+        connection.syncs()
+        [error] = connection.errors
+        return error[1], error[2]
+
+    assert fetch() == (
+        "55000",
+        'cursor "c" ended when the roles this connection acts as changed; run its statement again',
+    )
+    connection.handler._handle_close_cursor(connection.ctx, "CLOSE c")
+    assert fetch()[0] == "34000"
+
+
+def test_a_bolt_result_being_read_when_the_roles_change_ends_by_name(plane, monkeypatch):
+    from tests.unit.test_bolt_show_databases import _held_in_memory
+
+    plane.grant("analyst", "steward")
+    connection = Bolt()
+    session = connection.session
+    records: list[list] = []
+    session._graph_session = _held_in_memory()
+    session._send = lambda data, meter=None: 0  # noqa: ARG005  # the session's
+
+    async def _five(*_args, **_kwargs):
+        return ["n"], [[n] for n in range(1, 6)], None
+
+    monkeypatch.setattr("provisa.bolt.session._execute_cypher", _five)
+    monkeypatch.setattr(
+        "provisa.bolt.session.pack_message",
+        lambda tag, *fields: records.append([tag, *fields]) or b"",
+    )
+    session.handle_begin([{}])
+    asyncio.run(session.handle_run(["MATCH (n) RETURN n", {}, {}]))
+    session.handle_pull([{"n": 2}])
+    assert connection.failures == []
+    plane.revoke("steward")
+    plane.watched()
+    asyncio.run(session.handle_run(["MATCH (n) RETURN n", {}, {}]))
+    assert connection.failures == []
+    session.handle_pull([{"n": 2, "qid": 0}])
+    assert connection.failures == [
+        (
+            "Neo.ClientError.Transaction.Terminated",
+            "the result ended when the roles this session holds changed; run the statement again",
+        )
+    ]
+    session.handle_reset()
+
+
+def test_the_org_the_roles_were_read_in_is_the_one_watched(plane, connect):
+    """``default_org_id`` names another org than the one this deployment's connections open."""
+    plane.another_org()
+    plane.state.config = SimpleNamespace(default_org_id=OTHER)
+    plane.grant("analyst", "steward")
+    connection = connect()
+    plane.revoke("steward")
+    plane.watched()
+    assert connection.asks() == "served"
+    assert connection.acts_as == "analyst"
+
+
+@pytest.fixture
+def behind(plane, monkeypatch):
+    """This worker holds no role ``steward``: another process made it since the last load. What
+    loading the model again does is the test's to say."""
+    plane.state.loaded = ("analyst",)
+    stored = asyncio.run(config_stamp.read(plane.model))[config_stamp.MODEL]
+    runtime = SimpleNamespace(model_db=plane.model, model_stamp=stored - 1, view_context=None)
+    plane.state.org_registry = {ORG: runtime}
+    plane.grant("analyst")
+
+    def _loads(after: float | None) -> None:
+        async def _load(_runtime) -> None:
+            if after is not None:
+                await asyncio.sleep(after)
+                plane.state.loaded = ("analyst", "steward")
+                stamps = await config_stamp.read(plane.model)
+                runtime.model_stamp = stamps[config_stamp.MODEL]
+
+        monkeypatch.setattr(model_reload, "_load_again", _load)
+
+    return _loads
+
+
+def _moved(plane) -> None:
+    plane.write(f"UPDATE user_role_assignments SET role_id = 'steward' WHERE user_id = '{WHO}'")
+    plane.watched()
+
+
+def test_a_person_moved_to_a_role_this_worker_has_not_loaded_is_served(plane, connect, behind):
+    connection = connect()
+    behind(0.0)
+    _moved(plane)
+    assert connection.asks() == "served"
+    assert connection.acts_as == "steward"
+
+
+def test_a_role_still_being_loaded_refuses_and_keeps_the_connection(
+    plane, connect, behind, monkeypatch
+):
+    connection = connect()
+    behind(1.5)
+    monkeypatch.setattr(standing, "_LOAD_WAIT_S", 0.2)
+    _moved(plane)
+    assert connection.asks() == "refused"
+    time.sleep(2)
+    assert connection.asks() == "served"
+    assert connection.acts_as == "steward"
+
+
+def test_a_model_that_cannot_be_loaded_refuses_and_keeps_the_connection(plane, connect, behind):
+    connection = connect()
+    behind(None)
+    _moved(plane)
+    assert [connection.asks() for _ in range(2)] == ["refused"] * 2
+
+
+def test_a_role_the_model_does_not_define_ends_the_connection(plane, connect, behind):
+    connection = connect()
+    behind(0.0)
+    plane.write(
+        "INSERT INTO roles (id) VALUES ('nobody')",
+        f"UPDATE user_role_assignments SET role_id = 'nobody' WHERE user_id = '{WHO}'",
+    )
+    plane.watched()
+    assert connection.asks() == "ended"
+
+
+def test_a_slow_control_plane_refuses_the_statement_and_keeps_the_connection(
+    plane, connect, monkeypatch
+):
+    """The accounts are locked by another transaction: the read of one waits for it."""
+    plane.grant("analyst", "steward")
+    connection = connect()
+    plane.revoke("steward")
+    plane.watched()
+    with monkeypatch.context() as slow, plane._engine.begin() as holder:
+        holder.exec_driver_sql("LOCK TABLE public.local_users IN ACCESS EXCLUSIVE MODE")
+        slow.setattr("provisa.core.limits.request_timeout_for", lambda _transport: 1.0)
+        began = time.monotonic()
+        assert connection.asks() == ("timed out" if connect is Pgwire else "refused")
+        assert time.monotonic() - began < 10
+    assert connection.asks() == "served"
+    assert connection.acts_as == "analyst"
+
+
+@pytest.mark.parametrize(
+    ("connect", "credential"),
+    # The basic provider's pgwire clients send a password or a personal access token.
+    [(Pgwire, "a personal token"), (Bolt, "a personal token"), (Bolt, "a session token")],
+)
+@pytest.mark.parametrize("read_again", [False, True], ids=["unchanged", "read again"])
+def test_a_connection_ends_with_the_credential_it_signed_in_with(
+    plane, connect, credential, read_again
+):
+    plane.grant("analyst")
+    personal = credential == "a personal token"
+    connection = connect(plane.token("analyst", seconds=4) if personal else plane.session_token(4))
+    if read_again:
+        plane.write("UPDATE public.local_users SET display_name = 'Grace H.'")
+        plane.watched()
+    assert connection.asks() == "served"
+    time.sleep(5)
+    assert connection.asks() == "expired"
+
+
+def test_a_pgwire_connection_ends_with_its_providers_token(plane, monkeypatch):
+    class _Issuer:
+        provider_name = "oidc"
+
+        async def validate_token(self, _token: str) -> AuthIdentity:
+            ends = int(time.time()) + 3
+            return AuthIdentity(
+                user_id=WHO, email=None, display_name=None, roles=[], credential_ends=ends
+            )
+
+    monkeypatch.setattr(
+        "provisa.auth.wiring.build_auth_provider",
+        lambda auth_config, admin_pool=None: _Issuer(),  # noqa: ARG005  # the builder's
+    )
+    plane.state.auth_config["provider"] = "oidc"
+    plane.grant("analyst")
+    connection = Pgwire("an issuer's token")
+    assert connection.asks() == "served"
+    time.sleep(4)
+    assert connection.asks() == "expired"
+
+
+def test_a_password_has_no_end(plane, connect):
+    plane.grant("analyst")
+    connection = connect()
+    sign_in = connection.session._sign_in if connect is Bolt else connection.session
+    assert sign_in.standing._credential_ends is None
+
+
+def test_a_credential_ends_where_there_is_no_control_plane():
+    began = standing.begin(SimpleNamespace(admin_db=None))
+    identity = AuthIdentity(
+        user_id=WHO, email=None, display_name=None, roles=[], credential_ends=int(time.time()) + 2
+    )
+    began.presented(identity)
+    assert began.holds()
+    time.sleep(3)
+    with pytest.raises(standing.SignInExpired, match=EXPIRED):
+        began.holds()
+
+
+def test_a_multi_tenant_session_is_held_to_the_org_it_opened(plane, monkeypatch):
+    """Roles are held org by org: one taken away where the session is, though it is still held in
+    the deployment's own org, is lost."""
+    plane.state.multitenancy = True
+    plane.another_org()
+    plane.grant("steward")
+    plane.grant("analyst", "steward", org=OTHER)
+
+    async def _serving(*_args) -> None:
+        return None
+
+    monkeypatch.setattr("provisa.api.app.ensure_serving_runtime", _serving)
+    connection = Bolt()
+    plane.write("UPDATE public.local_users SET display_name = 'Grace H.'")
+    plane.watched()
+    sign_in = connection.session._sign_in
+    with monkeypatch.context() as unopened:
+        unopened.setattr(held_assignments, "sign_in", _never)
+        assert asyncio.run(connection.session._admitted())  # no org opened: no role is read
+    assert (sign_in.roles_unread, sign_in.roles) == (True, [])
+
+    async def _open() -> None:
+        await connection.session._ensure_org(OTHER)
+        await connection.session._read_org_roles(plane.state)
+
+    asyncio.run(_open())
+    assert connection.acts_as == "analyst+steward"
+    plane.revoke("steward", org=OTHER)
+    plane.watched()
+    assert connection.asks() == "served"
+    assert connection.acts_as == "analyst"
+    assert sign_in.lost == {"steward"}
+    connection.session.handle_logoff()
+    assert (connection.session._sign_in.standing, connection.session._sign_in.lost) == (
+        None,
+        frozenset(),
+    )

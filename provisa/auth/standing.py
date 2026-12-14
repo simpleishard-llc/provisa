@@ -218,23 +218,30 @@ async def _resolved(
     return Renewed(standing, identity, holds)
 
 
-async def _loaded(state: Any, org_id: str, roles: Iterable[str]) -> None:
-    """Have this worker hold ``roles``, held in ``org_id``, as the model stored now defines them:
-    one made by another process since the last load is no role that is gone. One the model does not
-    define is left to the caller. :class:`access_watch.Unconfirmed` while the model is not loaded."""
-    from provisa.api.model_reload import catch_up_within
-
+def _defined(state: Any, org_id: str, roles: Iterable[str]) -> list[bool]:
+    """Whether each of ``roles`` is one this worker's model of ``org_id`` defines."""
     token = set_current_org(org_id)
     try:
-        if all(role in state.roles for role in roles):
-            return
+        return [role in state.roles for role in roles]
     finally:
         reset_current_org(token)
+
+
+async def _loaded(state: Any, org_id: str, roles: Iterable[str]) -> None:
+    """Have this worker hold ``roles``, held in ``org_id``, as the model stored now defines them:
+    one made by another process since the last load is no role that is gone. :class:`SignInEnded`
+    when the model defines none; :class:`access_watch.Unconfirmed` while it is not loaded."""
+    from provisa.api.model_reload import catch_up_within
+
+    if all(_defined(state, org_id, roles)):
+        return
     runtime = state.org_registry.get(org_id)
     left = request_deadline.remaining()
     wait = _LOAD_WAIT_S if left is None else min(left, _LOAD_WAIT_S)
     if runtime is None or not await catch_up_within(runtime, wait):
         raise access_watch.Unconfirmed
+    if not any(_defined(state, org_id, roles)):
+        raise SignInEnded
 
 
 async def _identity_now(state: Any, identity: AuthIdentity) -> AuthIdentity:
