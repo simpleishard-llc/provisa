@@ -1053,6 +1053,67 @@ def test_a_union_part_binding_no_value_sorts_first(con):
     assert [r["x"] for r in rows] == [None, None, None, 29]
 
 
+#: ?x is a company, an age, a company's number, a person's name or unbound, part by part.
+_MIXED = (
+    "WHERE { { ?s p:name ?x } UNION { ?s p:age ?x } UNION { ?x c:name ?n } UNION { ?c c:id ?x } "
+    "UNION { ?s p:name ?n FILTER(?n = 'Di') } }"
+)
+
+
+def _mixed_in_order() -> list:
+    companies = [subject_iri(BASE, "hr", "companies", [k]) for k in (1, 2, 3)]
+    return [None, *companies, 1, 2, 3, 29, 35, 41, "Ann", "Bo", "Cy", "Di"]
+
+
+@pytest.mark.parametrize(("limit", "offset"), [(None, 0), (5, 0), (4, 2), (3, 9)])
+@pytest.mark.parametrize("descending", [False, True])
+def test_a_union_of_kinds_of_term_sorts_by_kind_then_value(con, limit, offset, descending):
+    """SPARQL 1.1, 15.1: no value, then IRIs, then literals, numbers among them by value."""
+    order = "DESC(?x)" if descending else "?x"
+    cut = f" LIMIT {limit} OFFSET {offset}" if limit else ""
+    expected = _mixed_in_order()[::-1] if descending else _mixed_in_order()
+    expected = expected[offset : offset + limit] if limit else expected
+    for select in ("SELECT", "SELECT DISTINCT"):
+        rows = _answer(con, f"{select} ?x {_MIXED} ORDER BY {order}{cut}")
+        assert [r["x"] for r in rows] == expected
+
+
+@pytest.mark.parametrize(
+    ("modifiers", "chosen"),
+    [
+        ("ORDER BY ?x LIMIT 6", slice(1, 6)),
+        ("ORDER BY DESC(?x) LIMIT 6", slice(8, 14)),
+        ("ORDER BY ?x LIMIT 3 OFFSET 4", slice(4, 7)),
+    ],
+)
+def test_a_construct_over_a_union_of_kinds_chooses_by_kind_then_value(con, modifiers, chosen):
+    got = _triples(con, f"CONSTRUCT {{ <{BASE}/a> <{_NAMED}> ?x }} {_MIXED} {modifiers}")
+    # An unbound ?x is a solution LIMIT counts, and makes no triple.
+    assert {o for _, _, o in got if o is not None} == set(_mixed_in_order()[chosen])
+
+
+def test_a_union_of_an_iri_and_subjects_sorts_both_before_literals(con):
+    query = (
+        "SELECT ?x WHERE { { ?s p:name ?x } UNION { ?x c:name ?n } "
+        "UNION { ?s p:name 'Ann' BIND(<http://example.org/a> AS ?x) } } ORDER BY "
+    )
+    for order, kinds in (("?x", [True] * 4 + [False] * 4), ("DESC(?x)", [False] * 4 + [True] * 4)):
+        rows = _answer(con, query + order)
+        assert [r["x"].startswith("http") for r in rows] == kinds
+
+
+def test_a_union_of_one_kind_sorts_by_its_one_value():
+    """No key of kinds where every part's value is of one: the engine's own order answers."""
+    lm = _model()
+    compiled = compile_sparql(
+        PREFIXES + "SELECT ?n WHERE { { ?s p:name ?n } UNION { ?s c:name ?n } } ORDER BY ?n",
+        build_vocabulary(lm, BASE, _TYPES, _COLUMNS),
+        lm,
+    )
+    assert compiled.ast is not None
+    assert len(compiled.ast.order_by) == 1
+
+
 def test_the_order_of_an_unbound_value_is_written_for_every_engine():
     """Stated, not left to the engine: engines differ in where a null sorts by default."""
     lm = _model()
