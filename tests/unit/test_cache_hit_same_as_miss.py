@@ -39,7 +39,12 @@ from buenavista.core import wire_type_name
 from provisa._encoders import pgwire as encoder
 from provisa.api.json_response import dumps
 from provisa.bolt.packstream import pack
-from provisa.cache.raw_sql import decode_entry, encode_arrow_entry, entry_as_arrow
+from provisa.cache.raw_sql import (
+    arrow_client_stream,
+    decode_entry,
+    encode_arrow_entry,
+    entry_as_arrow,
+)
 from provisa.core.ir_types import (
     calendar_text,
     infinite_date,
@@ -218,9 +223,12 @@ _SHAPES = {
 
 
 #: The types whose value DuckDB's default export loses (a TIMETZ's offset, a UHUGEINT past
-#: 2**127), and an expression that gives one as Flight SQL sends it: DuckDB's own text of a TIMETZ,
-#: and of a UHUGEINT the digits, which are what the test reads (``_digits``).
-_WRONG_IN_THE_DEFAULT_EXPORT = {"timetz": "({v})::VARCHAR", "uhugeint": "({v})::VARCHAR"}
+#: 2**127), types past what they hold (a HUGEINT of 39 digits) or leaves in DuckDB's own bytes (a
+#: VARINT, a BIT), and an expression that gives one as Flight SQL sends it: DuckDB's own text, of a
+#: HUGEINT or UHUGEINT the digits, which are what the test reads (``_digits``).
+_WRONG_IN_THE_DEFAULT_EXPORT = {
+    name: "({v})::VARCHAR" for name in ("timetz", "hugeint", "uhugeint", "varint", "bit")
+}
 
 
 def _column(type_name: str, shape: str, as_: str = "{v}") -> str:
@@ -293,8 +301,7 @@ async def test_flight_sql_is_streamed_the_engines_own_export_of_a_kept_read(type
     sql = _column(type_name, shape)
     table, types = _duck(sql)
     _hit, flight = await _hit_of(ArrowResult(table, types, to_rows=engine_rows), streamed=True)
-    # In full where the values are ours: DuckDB's own 24:00:00 is past Arrow's time64, and its
-    # largest HUGEINT has a digit more than a decimal128's precision.
+    # In full where the values are ours: DuckDB's own 24:00:00 is past Arrow's time64.
     flight.validate(full=type_name in _WRONG_IN_THE_DEFAULT_EXPORT)
     if type_name in _WRONG_IN_THE_DEFAULT_EXPORT:
         written = _duck(_column(type_name, shape, _WRONG_IN_THE_DEFAULT_EXPORT[type_name]))[0]
@@ -306,10 +313,19 @@ async def test_flight_sql_is_streamed_the_engines_own_export_of_a_kept_read(type
 
 
 @pytest.mark.asyncio
-async def test_flight_sqls_hit_on_a_source_read_directly_streams_the_batches_its_miss_did():
-    table, _types = _duck(_column("timetz", "top"))
-    _hit, flight = await _hit_of(ArrowResult(table, to_rows=arrow_rows), streamed=True)
-    assert flight.schema == table.schema and flight.equals(table)
+@pytest.mark.parametrize("shape", list(_SHAPES))
+@pytest.mark.parametrize("type_name", ["timetz", "hugeint", "uhugeint", "varint", "bit", "uuid"])
+async def test_flight_sql_is_streamed_a_source_read_directly_as_the_engine(type_name, shape):
+    """The miss and the hit of a DuckDB source's own batches, and what the engine's are sent as."""
+    table, _types = _duck(_column(type_name, shape))
+    direct = ArrowResult(table, to_rows=arrow_rows)
+    schema, batches = arrow_client_stream(direct)
+    sent = pa.Table.from_batches(batches, schema=schema)
+    _hit, flight = await _hit_of(direct, streamed=True)
+    _hit, engine = await _hit_of(ArrowResult(table, to_rows=engine_rows), streamed=True)
+    assert sent.schema == flight.schema == engine.schema
+    assert "opaque" not in str(sent.schema)
+    assert sent.equals(flight) and flight.equals(engine)
 
 
 @pytest.mark.parametrize("shape", list(_SHAPES))
