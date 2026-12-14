@@ -166,7 +166,8 @@ class NotSearched:
 
 @dataclass(frozen=True)
 class SourceFound:
-    """What one source answered: its best hits in order, and its columns not searched."""
+    """What one source answered: its best hits in order, each with the exact ``_score`` it is
+    ranked by, and its columns not searched."""
 
     source: str | None
     hits: list[dict]
@@ -479,6 +480,7 @@ async def _column_hits(
                 "snippet": snippet(text, terms),
                 "score": round(score, 4),
                 "ranked_by": ["meaning", "keyword"] if by_meaning else ["keyword"],
+                "_score": score,
                 "_text": text,
                 "_col": col,
             }
@@ -528,9 +530,14 @@ async def _attach_mentions(hits: list[dict], read: ReadAsCaller) -> None:
 
 
 def _rank(hit: dict) -> tuple:
-    """A hit's place in an answer, best first: by the score it is shown with, so whoever merges
-    the sources' hits by what they read ranks them as :func:`search` does."""
-    return (-hit["score"], hit["domain"], hit["table"], hit["column"], hit["row_key"])
+    """A hit's place in an answer, best first: by its exact score, which the rounded one it is
+    shown with would tie."""
+    return (-hit["_score"], hit["domain"], hit["table"], hit["column"], hit["row_key"])
+
+
+def _shown(hits: list[dict]) -> list[dict]:
+    """``hits`` without the exact score they were ranked by."""
+    return [{name: v for name, v in hit.items() if name != "_score"} for hit in hits]
 
 
 async def _column_best(
@@ -658,7 +665,7 @@ async def search(  # REQ-2282
             hits.extend(found.hits)
             skipped.extend(found.not_searched)
     return {
-        "hits": sorted(hits, key=_rank)[:k],
+        "hits": _shown(sorted(hits, key=_rank)[:k]),
         # The sources finish in any order; those they did not search are listed in one.
         "not_searched": [
             n.as_dict()
