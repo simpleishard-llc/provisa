@@ -406,10 +406,10 @@ def require_preview_in_its_region(table_name: str, home: str | None) -> None:
         )
 
 
-async def read_home_replica(state: Any, backend: Any, table: Any, home: str) -> None:
+async def read_home_replica(state: Any, backend: Any, table: Any, home: str) -> Any:
     """Make the read of ``table`` from its replica in region ``home`` possible (REQ-1922): that
     replica is built there (``require_home_replica``), and the engine has attached it for that
-    build. A store that cannot be attached refuses the read like one that cannot be reached."""
+    build. Returns the replica's record there. A store that cannot be attached refuses the read like one that cannot be reached."""
     import asyncio
 
     from provisa.core import process_region
@@ -437,6 +437,7 @@ async def read_home_replica(state: Any, backend: Any, table: Any, home: str) -> 
         )
     except RegionStoreUnreachable as exc:
         raise HomeRegionUnavailable(table.table_name, home, "cannot be reached") from exc
+    return record
 
 
 async def read_home_views(state: Any, backend: Any, table_ids: Iterable[int]) -> set[str]:
@@ -742,8 +743,12 @@ async def ensure_resident(
         # key) and not a parameterized table's (a function of its arguments has no whole).
         if whole_copy(by_id[t.source_id], t, engine):
             tables_by_source.setdefault(t.source_id, []).append(t)
+    # The replicas the statement reads, those another region keeps among them, each with when its
+    # build completed there.
+    replicas_read: dict[ReplicaKey, datetime] = {}
     for t, home in elsewhere:
-        await read_home_replica(state, backend, t, home)
+        record = await read_home_replica(state, backend, t, home)
+        replicas_read[(t.source_id, t.schema_name, t.table_name)] = record.completed_at
     homes = {home for _t, home in elsewhere} | view_homes
     answered_in = next(iter(homes)) if len(homes) == 1 and read_here == 0 else None
     # REQ-826 / REQ-1141: a table the operator's settings put on its replica moves its source's
@@ -891,7 +896,6 @@ async def ensure_resident(
 
     retry = replica_state.retry_policy()
     waiting: list[tuple[Any, Any, replica_state.ReplicaKey]] = []
-    replicas_read: dict[ReplicaKey, datetime] = {}
     refreshing = False
     # REQ-2224: each table's limit of its own on this read's wait, and those read as empty.
     own_wait: dict[ReplicaKey, float] = {}
@@ -904,11 +908,10 @@ async def ensure_resident(
         )
 
     def _read_from(key: ReplicaKey, record: Any) -> None:
-        """The statement reads this replica: keep the time its copy is current as of (its
-        build's completion, or its probe's later finding that the source had not changed)."""
+        """The statement reads this replica: keep when its build completed (REQ-1920)."""
         if record is None or not record.exists_in(_store()):
             raise ReplicaAgeUnknown(".".join(key))
-        replicas_read[key] = record.current_at
+        replicas_read[key] = record.completed_at
 
     # When the read began, before it first looks at any record: a landing after this answers
     # it whatever its TTL (_landed_since). Taken later, a build that lands between the read's
