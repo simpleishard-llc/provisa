@@ -12437,5 +12437,13 @@
   "ja/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "ja/yourData.json::yourData.rest": "REST",
   "ja/yourData.json::yourData.sql": "SQL",
-  "ja/yourData.json::yourData.title": "Your data"
+  "ja/yourData.json::yourData.title": "Your data",
+  "ja/approvalFlag.json::approvalFlag.label": "Requires approval",
+  "ja/approvalFlag.json::approvalFlag.tableHelp": "The approval hook is asked before each query on this table, and the query runs only once it approves.",
+  "ja/approvalFlag.json::approvalFlag.sourceHelp": "The approval hook is asked before each query on any of this source's tables, and the query runs only once it approves.",
+  "ja/approvalFlag.json::approvalFlag.notConfigured": "No approval hook is configured, so nothing is asked yet. The setting is kept and applies once a hook is configured.",
+  "ja/approvalFlag.json::approvalFlag.coversAll": "The approval hook is configured for every query, so it is asked with this setting on or off.",
+  "ja/approvalFlag.json::approvalFlag.sourceCovers": "Source {{source}} already requires approval for all of its tables, with this setting on or off.",
+  "ja/approvalFlag.json::approvalFlag.unknown": "Could not check whether an approval hook is configured: {{message}}",
+  "ja/serverErrors.json::serverErrors.schema.source_setting_null": "{{setting}} cannot be null: leave it out to keep what the source has"
 }

@@ -143,6 +143,7 @@ function table(id: number, tableName: string, overrides: Partial<RegisteredTable
     productIds: [],
     enableAggregates: false,
     enableGroupBy: false,
+    approvalHook: false,
     canDeployToDb: false,
     writeOps: ["delete", "insert", "update"],
     live: null,

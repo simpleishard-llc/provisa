@@ -576,6 +576,7 @@
       "withdrawn_table_not_previewable": "無法預覽表 {{table}}：它已撤下且不保留副本，而引擎只能透過副本讀取其來源。",
       "table_not_withdrawn": "表 {{table}} 未撤下：只有已撤下的表才能恢復。要將生產中的表移到另一個區域，請設定其區域。",
       "source_not_withdrawn": "來源 {{source}} 未撤下：只有已撤下的來源才能恢復。要更改其區域，請設定其區域。",
+      "source_setting_null": "{{setting}} 不能為 null：省略它即可保留數據來源的現有值",
       "put_back_needs_region": "恢復 {{object}} 需指定一個區域：請給出一個區域，無區域則不給出。",
       "mask_constant_not_text": "非文字欄上的常數遮罩讀取為 NULL；只能儲存 NULL：{{column}} ({{type}})",
       "table_domain_required": "表 '{{table}}' 未指定域：每個表都註冊在一個域中",

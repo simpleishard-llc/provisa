@@ -107,6 +107,7 @@ function table(overrides: Partial<RegisteredTable>): RegisteredTable {
     productId: null,
     enableAggregates: false,
     enableGroupBy: false,
+    approvalHook: false,
     canDeployToDb: false,
     writeOps: ["delete", "insert", "update"],
     live: null,

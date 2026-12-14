@@ -1191,6 +1191,17 @@ export function SourcesPage() {
     }
   };
 
+  // The kinds saved by a register route of their own send it nothing of the form's governance: its
+  // allowed domains and its approval flag (REQ-204) are saved after it.
+  const saveGovernance = async () => {
+    const parsedDomains = form.allowedDomains
+      .split(",")
+      .map((d) => d.trim())
+      .filter(Boolean);
+    const result = await updateSourceAllowedDomains(form.id, parsedDomains, form.approvalHook);
+    if (!result.success) throw refusalError(result);
+  };
+
   // REQ-2228: a warehouse the manifest names and no source reads is created first, as any source
   // is, so the dbt source finds it; adding the dbt source registers nothing.
   const handleDbtRegister = async (e: React.FormEvent) => {
@@ -1215,6 +1226,7 @@ export function SourcesPage() {
         const body = await resp.json().catch(() => ({ detail: resp.statusText }));
         throw new Error(serverMessage(body, requestFailed("dbt register", resp.status)));
       }
+      await saveGovernance();
       const created = editingSourceId ? null : form.id.trim();
       handleCancelForm();
       load();
@@ -1265,6 +1277,7 @@ export function SourcesPage() {
       if (ttlValue !== null && isNaN(ttlValue)) throw new Error("TTL must be a number");
       const cacheResult = await updateSourceCache(form.id, form.cacheEnabled, ttlValue);
       if (!cacheResult.success) throw refusalError(cacheResult);
+      await saveGovernance();
       const created = editingSourceId ? null : form.id.trim();
       handleCancelForm();
       load();
@@ -1311,6 +1324,7 @@ export function SourcesPage() {
       if (ttlValue !== null && isNaN(ttlValue)) throw new Error("TTL must be a number");
       const cacheResult = await updateSourceCache(form.id, form.cacheEnabled, ttlValue);
       if (!cacheResult.success) throw refusalError(cacheResult);
+      await saveGovernance();
       const created = editingSourceId ? null : form.id.trim();
       handleCancelForm();
       load();
@@ -1367,12 +1381,7 @@ export function SourcesPage() {
         form.offPeakTz.trim() || "UTC",
       );
       if (!loadProtResult.success) throw refusalError(loadProtResult);
-      const parsedDomains = form.allowedDomains
-        .split(",")
-        .map((d) => d.trim())
-        .filter(Boolean);
-      const domainsResult = await updateSourceAllowedDomains(form.id, parsedDomains);
-      if (!domainsResult.success) throw refusalError(domainsResult);
+      await saveGovernance();
       const created = editingSourceId ? null : form.id.trim();
       handleCancelForm();
       load();

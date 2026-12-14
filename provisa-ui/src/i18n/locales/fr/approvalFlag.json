@@ -1,0 +1,11 @@
+{
+  "approvalFlag": {
+    "label": "Nécessite une approbation",
+    "tableHelp": "Le hook d'approbation est interrogé avant chaque requête sur cette table, et la requête ne s'exécute qu'une fois approuvée.",
+    "sourceHelp": "Le hook d'approbation est interrogé avant chaque requête sur une table de cette source, et la requête ne s'exécute qu'une fois approuvée.",
+    "notConfigured": "Aucun hook d'approbation n'est configuré, donc rien n'est encore demandé. Le réglage est conservé et s'applique dès qu'un hook est configuré.",
+    "coversAll": "Le hook d'approbation est configuré pour toutes les requêtes : il est interrogé que ce réglage soit activé ou non.",
+    "sourceCovers": "La source {{source}} nécessite déjà une approbation pour toutes ses tables, que ce réglage soit activé ou non.",
+    "unknown": "Impossible de vérifier si un hook d'approbation est configuré : {{message}}"
+  }
+}

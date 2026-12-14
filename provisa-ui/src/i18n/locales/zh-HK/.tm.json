@@ -12437,5 +12437,13 @@
   "zh-HK/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh-HK/yourData.json::yourData.rest": "REST",
   "zh-HK/yourData.json::yourData.sql": "SQL",
-  "zh-HK/yourData.json::yourData.title": "Your data"
+  "zh-HK/yourData.json::yourData.title": "Your data",
+  "zh-HK/approvalFlag.json::approvalFlag.label": "Requires approval",
+  "zh-HK/approvalFlag.json::approvalFlag.tableHelp": "The approval hook is asked before each query on this table, and the query runs only once it approves.",
+  "zh-HK/approvalFlag.json::approvalFlag.sourceHelp": "The approval hook is asked before each query on any of this source's tables, and the query runs only once it approves.",
+  "zh-HK/approvalFlag.json::approvalFlag.notConfigured": "No approval hook is configured, so nothing is asked yet. The setting is kept and applies once a hook is configured.",
+  "zh-HK/approvalFlag.json::approvalFlag.coversAll": "The approval hook is configured for every query, so it is asked with this setting on or off.",
+  "zh-HK/approvalFlag.json::approvalFlag.sourceCovers": "Source {{source}} already requires approval for all of its tables, with this setting on or off.",
+  "zh-HK/approvalFlag.json::approvalFlag.unknown": "Could not check whether an approval hook is configured: {{message}}",
+  "zh-HK/serverErrors.json::serverErrors.schema.source_setting_null": "{{setting}} cannot be null: leave it out to keep what the source has"
 }

@@ -576,6 +576,7 @@
       "withdrawn_table_not_previewable": "Table {{table}} cannot be previewed: it is withdrawn and keeps no replica, and the engine reads its source only through one.",
       "table_not_withdrawn": "Table {{table}} is not withdrawn: only a withdrawn table is put back. To move a table in production to another region, set its region.",
       "source_not_withdrawn": "Source {{source}} is not withdrawn: only a withdrawn source is put back. To change its region, set its region.",
+      "source_setting_null": "{{setting}} cannot be null: leave it out to keep what the source has",
       "put_back_needs_region": "Putting back {{object}} names a region: give one, or none for no region.",
       "mask_constant_not_text": "A constant mask on a non-text column reads as NULL; only NULL can be saved: {{column}} ({{type}})",
       "table_domain_required": "Table '{{table}}' names no domain: every table is registered in a domain",

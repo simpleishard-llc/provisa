@@ -1,0 +1,11 @@
+{
+  "approvalFlag": {
+    "label": "Erfordert Genehmigung",
+    "tableHelp": "Der Genehmigungs-Hook wird vor jeder Abfrage auf dieser Tabelle gefragt, und die Abfrage läuft erst, wenn er sie genehmigt.",
+    "sourceHelp": "Der Genehmigungs-Hook wird vor jeder Abfrage auf einer Tabelle dieser Quelle gefragt, und die Abfrage läuft erst, wenn er sie genehmigt.",
+    "notConfigured": "Es ist kein Genehmigungs-Hook konfiguriert, daher wird noch nichts gefragt. Die Einstellung bleibt gespeichert und gilt, sobald ein Hook konfiguriert ist.",
+    "coversAll": "Der Genehmigungs-Hook ist für jede Abfrage konfiguriert und wird unabhängig von dieser Einstellung gefragt.",
+    "sourceCovers": "Die Quelle {{source}} erfordert bereits für alle ihre Tabellen eine Genehmigung, unabhängig von dieser Einstellung.",
+    "unknown": "Es konnte nicht geprüft werden, ob ein Genehmigungs-Hook konfiguriert ist: {{message}}"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "approvalFlag": {
+    "label": "Requer aprovação",
+    "tableHelp": "O hook de aprovação é consultado antes de cada consulta a esta tabela, e a consulta só é executada depois que ele a aprova.",
+    "sourceHelp": "O hook de aprovação é consultado antes de cada consulta a qualquer tabela desta fonte, e a consulta só é executada depois que ele a aprova.",
+    "notConfigured": "Nenhum hook de aprovação está configurado, portanto nada é perguntado ainda. A configuração é mantida e passa a valer quando um hook for configurado.",
+    "coversAll": "O hook de aprovação está configurado para todas as consultas, portanto é consultado com esta configuração ativada ou não.",
+    "sourceCovers": "A fonte {{source}} já requer aprovação para todas as suas tabelas, com esta configuração ativada ou não.",
+    "unknown": "Não foi possível verificar se há um hook de aprovação configurado: {{message}}"
+  }
+}

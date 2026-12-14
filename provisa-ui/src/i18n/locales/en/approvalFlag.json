@@ -1,0 +1,11 @@
+{
+  "approvalFlag": {
+    "label": "Requires approval",
+    "tableHelp": "The approval hook is asked before each query on this table, and the query runs only once it approves.",
+    "sourceHelp": "The approval hook is asked before each query on any of this source's tables, and the query runs only once it approves.",
+    "notConfigured": "No approval hook is configured, so nothing is asked yet. The setting is kept and applies once a hook is configured.",
+    "coversAll": "The approval hook is configured for every query, so it is asked with this setting on or off.",
+    "sourceCovers": "Source {{source}} already requires approval for all of its tables, with this setting on or off.",
+    "unknown": "Could not check whether an approval hook is configured: {{message}}"
+  }
+}
