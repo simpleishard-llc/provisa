@@ -85,12 +85,16 @@ _log = logging.getLogger(__name__)
 
 # REQ-1895: run_sync/run_arrow/run_arrow_stream read-connection pool bounds — a fresh connection
 # per call (TCP + auth handshake, no server-side generic-plan reuse across calls) was measured as
-# the dominant per-query cost on the pg engine (perf-bench --engine pg). min=1 keeps one warm
-# connection idle-ready; max=10 is a sane fixed ceiling — no existing per-runtime tunable for this
+# the dominant per-query cost on the pg engine (perf-bench --engine pg). min=1 opens one connection
+# at start and keeps it; max=10 is a sane fixed ceiling — no existing per-runtime tunable for this
 # in the module to inherit from (store_writer.py's create_engine_from_url(pool_size=1) is the
-# closest existing convention: a small fixed pool per store connection, not a config knob).
+# closest existing convention: a small fixed pool per store connection, not a config knob). Every
+# connection opened for concurrent reads is kept when it is given back, up to the maximum, and one
+# no read has used for _POOL_IDLE_S is closed, down to the minimum (the source drivers' bound,
+# psycopg_pool's max_idle).
 _POOL_MINCONN = 1
 _POOL_MAXCONN = 10
+_POOL_IDLE_S = 600.0
 # REQ-1882 (amended 2026-09-29): with every request on its own thread, more than _POOL_MAXCONN
 # requests in one worker can want an engine connection at once. The maintainer's rule: the extra
 # request WAITS for a free connection, it never fails with "pool exhausted". The wait is bounded by
@@ -102,17 +106,128 @@ _POOL_WAIT_S = 120.0
 _DROP_WAIT = "10s"
 
 
-class _WaitingThreadedPool(psycopg2.pool.ThreadedConnectionPool):
-    """``ThreadedConnectionPool`` whose ``getconn`` blocks until a slot frees up.
+# REQ-1895: what a statement can leave on its session, undone before the connection's next user, in
+# one round trip. DISCARD ALL without its DEALLOCATE ALL and DISCARD PLANS: the statements pgwire's
+# passthrough keeps prepared on the connection (_raw_handle) and their plans are why it is kept.
+_WIPE = (
+    "CLOSE ALL; SET SESSION AUTHORIZATION DEFAULT; RESET ALL; UNLISTEN *; "
+    "SELECT pg_advisory_unlock_all(); DISCARD TEMP; DISCARD SEQUENCES"
+)
+
+
+# psycopg2 reads dates in ISO form only, and sets it as it connects; RESET ALL undoes that.
+_WIPE_PSYCOPG2 = f"{_WIPE}; SET DateStyle TO 'ISO'"
+
+
+def _wiped(con: Any) -> bool:
+    """Whether the psycopg2 connection ``con`` is open and now carries no session state."""
+    if con.closed:
+        return False
+    try:
+        con.rollback()  # nothing is sent when no transaction is open
+        con.autocommit = True  # the wipe opens no transaction: one round trip
+        cur = con.cursor()
+        try:
+            cur.execute(_WIPE_PSYCOPG2)
+        finally:
+            cur.close()
+        con.autocommit = False
+    except psycopg2.Error as exc:
+        _log.warning("closing an engine connection that could not be wiped: %s", exc)
+        return False
+    return True
+
+
+class _IdleClosing:
+    """The half of a pool that closes a connection unused for ``_POOL_IDLE_S`` while more than
+    ``_least`` are open (REQ-1895). The pool is last in, first out, so ``_pool`` holds the
+    connection idle the longest first. One timer runs at a time, set for that connection, and none
+    while nothing is due to close. Every method but ``_close_idle`` is called with ``_lock`` held."""
+
+    _lock: threading.Lock
+    _pool: list[Any]
+    _least: int
+    _since: dict[int, float]  # id(connection) -> when it was given back
+    _timer: threading.Timer | None = None
+
+    def _opened(self) -> int:
+        """How many connections are open, idle or checked out."""
+        raise NotImplementedError
+
+    def _forget(self, con: Any) -> None:
+        """``con``, idle until now, leaves the pool to be closed."""
+
+    def _set_timer(self) -> None:
+        if self._timer is None and self._pool and self._opened() > self._least:
+            due = self._since[id(self._pool[0])] + _POOL_IDLE_S - time.monotonic()
+            self._timer = threading.Timer(max(due, 0.0), self._close_idle)
+            self._timer.name = "pg-engine-pool-idle"
+            self._timer.daemon = True
+            self._timer.start()
+
+    def _stop_timer(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+
+    def _close_idle(self) -> None:
+        idle: list[Any] = []
+        with self._lock:
+            self._timer = None
+            unused_since = time.monotonic() - _POOL_IDLE_S
+            while (
+                self._pool
+                and self._opened() > self._least
+                and self._since[id(self._pool[0])] <= unused_since
+            ):
+                con = self._pool.pop(0)
+                del self._since[id(con)]
+                self._forget(con)
+                idle.append(con)
+            self._set_timer()
+        for con in idle:
+            con.close()
+
+
+class _WaitingThreadedPool(_IdleClosing, psycopg2.pool.ThreadedConnectionPool):
+    """``ThreadedConnectionPool`` whose ``getconn`` blocks until a slot frees up, and which keeps
+    every connection given back, wiped of its session state, until it has been idle too long.
 
     psycopg2's own pool raises ``PoolError("connection pool exhausted")`` the moment ``maxconn``
     connections are checked out. A bounded semaphore sized to ``maxconn`` gates checkout so the
     (maxconn+1)th caller waits instead; every ``putconn`` (including ``close=True`` discards)
-    releases its slot."""
+    releases its slot. ``on_close`` is told of each connection the pool closes."""
 
-    def __init__(self, minconn: int, maxconn: int, *args: Any, **kwargs: Any) -> None:
+    _used: dict[Any, Any]  # psycopg2's: the connections checked out, by key
+
+    def __init__(
+        self,
+        minconn: int,
+        maxconn: int,
+        *args: Any,
+        on_close: Callable[[Any], None] = lambda con: None,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(minconn, maxconn, *args, **kwargs)
+        self._least = minconn
+        # psycopg2 reads minconn twice: how many to open at start (done), and how many idle
+        # connections to keep, closing one given back past it.
+        self.minconn = maxconn
+        self._since = {id(con): time.monotonic() for con in self._pool}
+        self._on_close = on_close
         self._slots = threading.BoundedSemaphore(maxconn)
+
+    def _opened(self) -> int:
+        return len(self._pool) + len(self._used)
+
+    def _forget(self, con: Any) -> None:
+        self._on_close(con)
+
+    def closeall(self) -> None:
+        super().closeall()
+        with self._lock:
+            self._stop_timer()
+            self._pool.clear()
 
     def getconn(self, key: Any = None) -> Any:
         # Taking a slot and its connection is one section the request's deadline does not
@@ -128,7 +243,9 @@ class _WaitingThreadedPool(psycopg2.pool.ThreadedConnectionPool):
                     f"(all {self.maxconn} checked out)"
                 )
             try:
-                return super().getconn(key)
+                con = super().getconn(key)
+                self._since.pop(id(con), None)  # one just opened was never idle
+                return con
             except BaseException:
                 self._slots.release()
                 raise
@@ -137,10 +254,20 @@ class _WaitingThreadedPool(psycopg2.pool.ThreadedConnectionPool):
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
+            keep = False
             try:
-                super().putconn(conn, key, close)
+                keep = not close and _wiped(conn)
             finally:
-                self._slots.release()
+                try:
+                    if keep:
+                        self._since[id(conn)] = time.monotonic()  # before it can be taken again
+                    else:
+                        self._forget(conn)
+                    super().putconn(conn, key, close=not keep)
+                    with self._lock:
+                        self._set_timer()
+                finally:
+                    self._slots.release()
 
 
 def _lowered_tree(statement: BoundStatement) -> exp.Expr:
@@ -317,7 +444,7 @@ def _read_as_postgresql_writes(cur: Any) -> None:
     psycopg2.extensions.register_type(_INTERVAL_ARRAY, cur)
 
 
-class _AdbcConnectionPool:
+class _AdbcConnectionPool(_IdleClosing):
     """Minimal thread-safe bounded pool for ADBC connections (``run_arrow``/``run_arrow_stream``).
 
     Scoped per ``PgFederationRuntime`` instance — same reasoning as
@@ -335,17 +462,40 @@ class _AdbcConnectionPool:
     Each connection is autocommit: ADBC's DB-API defaults to opening a transaction on a statement
     and keeping it until commit, so a read given back to the pool sat idle in that transaction,
     holding its lock on every table it read -- a session's ``DROP SCHEMA`` in this database then
-    waited on the pooled connection (DELETE /data/cypher/session on the pg engine)."""
+    waited on the pooled connection (DELETE /data/cypher/session on the pg engine). Each is wiped
+    of its session state when it is given back, and closed once idle too long."""
 
     def __init__(self, dsn: str, *, minconn: int, maxconn: int) -> None:
         from adbc_driver_postgresql import dbapi as adbc_pg
 
         self._connect = lambda: adbc_pg.connect(dsn, autocommit=True)
+        self._error = adbc_pg.Error
+        self._least = minconn
         self._maxconn = maxconn
-        self._pool: list[Any] = [self._connect() for _ in range(minconn)]
+        self._pool = [self._connect() for _ in range(minconn)]
+        self._since = {id(con): time.monotonic() for con in self._pool}
         self._created = minconn
         self._lock = threading.Lock()
         self._not_empty = threading.Condition(self._lock)
+
+    def _opened(self) -> int:
+        return self._created
+
+    def _forget(self, con: Any) -> None:
+        del con
+        self._created -= 1
+
+    def _wiped(self, con: Any) -> bool:
+        try:
+            cur = con.cursor()
+            try:
+                cur.executescript(_WIPE)  # execute() prepares, and takes one command
+            finally:
+                cur.close()
+        except self._error as exc:
+            _log.warning("closing an engine Arrow connection that could not be wiped: %s", exc)
+            return False
+        return True
 
     def getconn(self) -> Any:
         budget = request_deadline.remaining()
@@ -360,7 +510,9 @@ class _AdbcConnectionPool:
             with self._lock:
                 while True:
                     if self._pool:
-                        return self._pool.pop()
+                        con = self._pool.pop()
+                        del self._since[id(con)]
+                        return con
                     if self._created < self._maxconn:
                         self._created += 1
                         try:
@@ -380,9 +532,18 @@ class _AdbcConnectionPool:
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
-            with self._lock:
-                self._pool.append(con)
-                self._not_empty.notify()
+            wiped = False
+            try:
+                wiped = self._wiped(con)
+            finally:
+                if not wiped:
+                    self.discard(con)
+            if wiped:
+                with self._lock:
+                    self._pool.append(con)
+                    self._since[id(con)] = time.monotonic()
+                    self._set_timer()
+                    self._not_empty.notify()
 
     def discard(self, con: Any) -> None:
         shield = request_deadline.shielded()
@@ -397,9 +558,11 @@ class _AdbcConnectionPool:
 
     def closeall(self) -> None:
         with self._lock:
+            self._stop_timer()
             for con in self._pool:
                 con.close()
             self._pool.clear()
+            self._since.clear()
 
 
 def _install_fuzzy_match(con: Any) -> bool:
@@ -558,6 +721,8 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
     # that must never touch it — see tests/unit/test_pg_arrow_transport.py's _runtime() docstring).
     # __init__ still sets its own instance attribute below; this is only the pre-__init__ default.
     _adbc_pool: "_AdbcConnectionPool | None" = None
+    # One pool per runtime: without it, two first reads at once each opened one and lost the other.
+    _adbc_pool_lock = threading.Lock()
 
     def __init__(self, *, engine_dsn: str, materialize_dsn: str | None = None) -> None:
         self._engine = build_pg_engine()
@@ -580,12 +745,14 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         self._dbx_lock = threading.Lock()
         # REQ-1922: the build of each other region's table this engine last imported.
         self._region_imports: dict[tuple[str, str, str], object] = {}
+        self._raw_statements: dict[int, dict[str, Any]] = {}
+        self._raw_statements_lock = threading.Lock()
         # REQ-1895: run_sync's read path borrows from this pool instead of opening a fresh
         # psycopg2 connection per call — scoped to THIS runtime instance (never a process-global
         # pool; see _AdbcConnectionPool's docstring for why).
-        self._read_pool = _WaitingThreadedPool(_POOL_MINCONN, _POOL_MAXCONN, engine_dsn)
-        self._raw_statements: dict[int, dict[str, Any]] = {}
-        self._raw_statements_lock = threading.Lock()
+        self._read_pool = _WaitingThreadedPool(
+            _POOL_MINCONN, _POOL_MAXCONN, engine_dsn, on_close=self._forget_raw_statements
+        )
         # run_arrow/run_arrow_stream's ADBC pool — created lazily on first use since
         # adbc_driver_postgresql is an optional dependency, matching the existing lazy import in
         # run_arrow/run_arrow_stream below.
@@ -1532,21 +1699,21 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             self._read_pool.putconn(con, close=True)  # no handle exists to return it
             raise
 
+    def _forget_raw_statements(self, con: Any) -> None:
+        with self._raw_statements_lock:
+            self._raw_statements.pop(id(con), None)
+
     def _raw_handle(self, con: Any, handle: Any) -> Any:
         # What the passthrough prepared on this backend session, kept with it. A psycopg2
-        # connection cannot be weakly referenced, so the entry is keyed by the session's backend
-        # pid and dropped when the connection is discarded.
-        pid = con.info.backend_pid
+        # connection cannot be weakly referenced, so the entry is dropped when the pool closes the
+        # connection, whoever used it last (_forget_raw_statements).
         with self._raw_statements_lock:
-            statements = self._raw_statements.setdefault(pid, {})
+            statements = self._raw_statements.setdefault(id(con), {})
 
         def _release(discard: bool) -> None:
             release_shield = request_deadline.shielded()
             with release_shield.lock:
                 release_shield.settle()
-                if discard:
-                    with self._raw_statements_lock:
-                        self._raw_statements.pop(pid, None)
                 self._read_pool.putconn(con, close=discard)
 
         return handle(
@@ -1687,11 +1854,12 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
     # -- Arrow transport (ADBC zero-copy) (REQ-1220) ---------------------------
 
     def _get_adbc_pool(self) -> _AdbcConnectionPool:
-        if self._adbc_pool is None:
-            self._adbc_pool = _AdbcConnectionPool(
-                self._engine_dsn, minconn=_POOL_MINCONN, maxconn=_POOL_MAXCONN
-            )
-        return self._adbc_pool
+        with self._adbc_pool_lock:
+            if self._adbc_pool is None:
+                self._adbc_pool = _AdbcConnectionPool(
+                    self._engine_dsn, minconn=_POOL_MINCONN, maxconn=_POOL_MAXCONN
+                )
+            return self._adbc_pool
 
     def run_arrow(self, statement: BoundStatement) -> Any:
         """Execute governed physical SQL and return a ``pyarrow.Table`` via the ADBC PostgreSQL
