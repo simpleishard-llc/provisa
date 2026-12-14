@@ -400,6 +400,7 @@ class OrgRuntime:
     source_approval_hooks = ModelPart[dict[str, bool]]()
     replica_stamp = ModelPart[int | None]()
     read_at = ModelPart[int | None]()
+    saved_at = ModelPart[dict[str, int]]()
     source_moves = ModelPart[dict[str, int]]()
     api_sources = ModelPart[dict[str, Any]]()
     api_endpoints = ModelPart[dict[tuple[str, str], Any]]()
