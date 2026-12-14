@@ -264,7 +264,7 @@ FORMS: dict[str, dict[str, str]] = {
             "CAST(__v AS INTERVAL)",
             "TEXT",
             "second",
-            # Every database of this dialect's: CockroachDB, Greenplum and openGauss have no
+            # Every database of this dialect's: CockroachDB and Greenplum have no
             # trim_scale, and read the seconds as a double.
             r"regexp_replace(CAST(CAST(EXTRACT(second FROM {x}) AS DECIMAL(8, 6)) AS TEXT), "
             r"'\.?0+$', '')",

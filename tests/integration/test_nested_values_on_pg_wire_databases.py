@@ -13,8 +13,8 @@
 run there, and a value inside its JSON, which is written to the answer unparsed, reads as the same
 column does at the top level (REQ-1867, REQ-2171).
 
-CockroachDB, YugabyteDB and Greenplum are read as sources, through the pool's own driver. openGauss
-is no source type: it is read as the federation engine, its statements lowered as its backend does. PostgreSQL
+Each is read as a source, through the pool's own driver, with the statement its route sends it, and
+with the one it is sent as the federation engine (NativeEngineBackend.lower_physical). PostgreSQL
 itself: tests/unit/test_nested_values_read_as_top_level.py, whose rows these are."""
 
 # Requirements: REQ-2404, REQ-1867, REQ-2171
@@ -28,8 +28,6 @@ from collections.abc import Callable
 from typing import Any
 
 import psycopg
-import psycopg2
-import psycopg2.extras
 import pytest
 from psycopg import sql as pgsql
 
@@ -37,7 +35,7 @@ from provisa.executor import json_encoders as je
 from provisa.executor.pool import SourcePool
 from provisa.federation.typed_transpile import direct_engine_kind
 from provisa.transpiler.transpile import lowered_statement
-from tests.nested_values import PLACES, differences
+from tests.nested_values import differences
 
 pytestmark = [pytest.mark.integration]
 
@@ -119,17 +117,7 @@ _VALUES = {
 }
 
 
-#: openGauss is read through psycopg2, which reads no BC date and no infinite timestamp.
-_PSYCOPG2_VALUES = {
-    **_VALUES,
-    **{
-        c: [v if "infinity" not in v and not v.endswith("BC") else "2001-02-03" for v in _VALUES[c]]
-        for c in ("d", "ts", "tz")
-    },
-}
-
-
-def _seed(run, values: dict[str, list[str]] = _VALUES) -> tuple[list[str], list[str]]:
+def _seed(run) -> tuple[list[str], list[str]]:
     """``public.vals`` made through ``run``: the columns the database has a type for, and what it
     would not hold."""
     run("DROP TABLE IF EXISTS public.vals")
@@ -140,27 +128,27 @@ def _seed(run, values: dict[str, list[str]] = _VALUES) -> tuple[list[str], list[
     for name, type_ in _TYPES.items():
         try:
             run(f"ALTER TABLE public.vals ADD COLUMN {name} {type_}")
-        except (psycopg.Error, psycopg2.Error):
+        except psycopg.Error:
             refused.append(name)
             continue
         held.append(name)
-        for i, value in enumerate(values[name], 1):
+        for i, value in enumerate(_VALUES[name], 1):
             literal = "'" + value.replace("'", "''") + "'"
             try:
                 run(f"UPDATE public.vals SET {name} = {literal} WHERE id = {i}")
-            except (psycopg.Error, psycopg2.Error):
+            except psycopg.Error:
                 refused.append(f"{name} {value}")
     return held, refused
 
 
 def _once_up(connect: Callable[[], Any]) -> Any:  # noqa: ANN401 -- a driver's connection
     """A connection, retried while the database initialises after its container starts: Greenplum
-    and openGauss answer their health check, then restart."""
+    answers its health check, then restarts."""
     deadline = time.monotonic() + 300
     while True:
         try:
             return connect()
-        except (psycopg.OperationalError, psycopg2.OperationalError):
+        except psycopg.OperationalError:
             if time.monotonic() > deadline:
                 raise
             time.sleep(3)
@@ -177,14 +165,14 @@ def _on_source(source_type: str, *, port: int, database: str, user: str, passwor
         pool.add(source_id="src", source_type=source_type, database=database, **at)
     )
 
-    def run(_root, sql):
+    def run(_root, sql, *, as_engine=False):
         # As the DIRECT route writes a compiled statement (pgwire._pipeline.direct_physical).
         statement = lowered_statement(
             sql,
             "postgres",
             generated=True,
             engine_kind=direct_engine_kind("postgres", source_type),
-            json_build_object=True,
+            json_build_object=not as_engine,
         ).bound(pool.bind_style("src"), ())
 
         async def read():
@@ -202,7 +190,11 @@ def _on_source(source_type: str, *, port: int, database: str, user: str, passwor
 
     try:
         assert pool.dialect_for("src") == "postgres"
-        return refused, differences(held, run)
+        said = differences(held, run)
+        as_engine = differences(
+            held, lambda root, sql: run(root, sql, as_engine=True), ("to-one", "ordered list")
+        )
+        return refused, said + [f"as the engine: {d}" for d in as_engine]
     finally:
         loop.run_until_complete(pool.close_all())
         loop.close()
@@ -267,39 +259,5 @@ def test_on_greenplum():
         plan = "\n".join(r[0] for r in con.execute("EXPLAIN " + _PER_PARENT).fetchall())
     print(lateral, plan, sep="\n")
     assert lateral != [(i, f"[{i}]") for i in range(1, 8)], "the lateral answers every row now"
-    assert not said, "\n".join(said)
-    assert refused == []
-
-
-def _opengauss():
-    return psycopg2.connect(
-        host="localhost",
-        port=int(os.environ["OPENGAUSS_PORT"]),
-        dbname="postgres",
-        user="gaussdb",
-        password="Provisa_2026!",
-    )
-
-
-@pytest.mark.requires_opengauss
-def test_on_opengauss():
-    conn = _once_up(_opengauss)
-    # Its text, as a result's JSON column is read: psycopg2 would parse it.
-    psycopg2.extras.register_default_jsonb(conn, loads=lambda text: text)
-    try:
-        conn.autocommit = True
-        with conn.cursor() as cur:
-            cur.execute("SET TimeZone = 'UTC'")
-            held, refused = _seed(cur.execute, _PSYCOPG2_VALUES)
-
-            def run(_root, sql):
-                # As the engine's backend lowers it (NativeEngineBackend.lower_physical).
-                tree = lowered_statement(sql, "postgres", generated=True, engine_kind="opengauss")
-                cur.execute(tree.text())
-                return je._encoders().RowBatches([cur.fetchall()], None)
-
-            said = differences(held, run, tuple(PLACES))
-    finally:
-        conn.close()
     assert not said, "\n".join(said)
     assert refused == []

@@ -58,7 +58,7 @@ from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
 from provisa.transpiler.native_arrays import resolve_native_arrays
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
-from provisa.transpiler.nested_reads import GROUPED_ONLY, per_parent_row
+from provisa.transpiler.nested_reads import BUILDS_WITH_CALLS, GROUPED_ONLY, per_parent_row
 from provisa.transpiler.duckdb_json_once import json_written_once
 from provisa.transpiler.kept_on_tree import kept_on
 from provisa.transpiler.pg_forms_json import json_member
@@ -2857,9 +2857,9 @@ def _lowered(
             # REQ-2404: each relationship field read per row of its parent.
             tree = per_parent_row(tree, rows_as_objects=engine_kind is not None)
         tree = json_objects_built(tree)
-    elif target_dialect == "postgres" and generated and engine_kind is not None:
-        # REQ-2404: an engine of another product (openGauss, CockroachDB, YugabyteDB, Greenplum)
-        # does not parse PostgreSQL 16's JSON_OBJECT('k': v); each has json_build_object.
+    elif (
+        target_dialect == "postgres" and generated and engine_kind in BUILDS_WITH_CALLS
+    ):  # REQ-2404
         tree = json_objects_built(tree)
     return tree, identify
 
