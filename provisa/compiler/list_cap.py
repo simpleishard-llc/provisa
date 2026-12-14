@@ -277,6 +277,7 @@ def _read_from_one_source(select: exp.Select, columns_of: ColumnsOf) -> list[exp
             continue
         node.replace(exp.column(f"{node.table}__{node.name}", table="_ls", quoted=True))
     for node, (table_alias, name) in bare:
+        # naming-ok: the numbered source's own column; the output keeps the client's name
         read = exp.column(f"{table_alias}__{name}", table="_ls", quoted=True)
         # An output keeps the name it had.
         node.replace(exp.alias_(read, name, quoted=True) if node.parent is select else read)
