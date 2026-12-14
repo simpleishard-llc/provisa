@@ -335,6 +335,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} est une vue de catalogue du domaine meta et ne peut pas être lue dans une même instruction avec une table d'une source de données : lisez-les en deux instructions.",
+      "engine_starting": "Le moteur de requêtes {{engine}} est encore en cours de démarrage et cette requête en a besoin. Réessayez sous peu.",
       "function_unsupported": "{{function}}() n'a pas d'équivalent sur {{dialect}}."
     },
     "replication": {
