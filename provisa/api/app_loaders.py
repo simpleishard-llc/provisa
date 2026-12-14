@@ -2023,6 +2023,7 @@ def schema_input_for(
     state: Any, role: dict, tables: list[dict], metrics: list[dict]
 ) -> SchemaInput:
     """The schema input for ``role`` from this generation's build inputs (state.role_build_inputs)."""
+    from provisa.core.settings_catalog_responses import exact_decimals
     from provisa.api.region_ops_views import table_catalogs as region_table_catalogs
     from provisa.federation.strategy import row_level_tables
     from provisa.mv.time_travel import relation_kinds
@@ -2056,6 +2057,7 @@ def schema_input_for(
         columns_outside_relation=inputs["columns_outside_relation"],
         masked_columns=columns_masked_for(state.masking_rules, role["id"]),  # REQ-2131
         metrics=metrics,  # REQ-1319
+        exact_decimals=exact_decimals(),  # REQ-2171
     )
 
 
@@ -2094,8 +2096,14 @@ def register_role_surface(state: Any, role: dict, rls: Any) -> None:
 
     runtime = state._active_runtime()
     inputs = state.role_build_inputs  # this generation's (OrgRuntime.role_build_inputs)
-    parts = _RoleParts(state, runtime, inputs, role, rls)
-    install_surface(runtime, role["id"], LazySurface(role["id"], parts.surface, parts.reading))
+    model = runtime.model
+
+    def unbuilt() -> LazySurface:
+        with runtime.reading(model):  # renewed by other work, it is still this model's
+            parts = _RoleParts(state, runtime, inputs, role, rls)
+        return LazySurface(role["id"], parts.surface, parts.reading, unbuilt)
+
+    install_surface(runtime, role["id"], unbuilt())
 
 
 class _RoleParts:

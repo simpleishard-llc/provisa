@@ -59,6 +59,7 @@ CARDS = (
     "network",
     "cache",
     "redirect",
+    "responses",
     "telemetry",
     "mcp",
     "provisioning",

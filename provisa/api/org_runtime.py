@@ -47,7 +47,7 @@ from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart, set_
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.entitlements.lists import HeldEntitlements, HeldList, IdpLists
 from provisa.entitlements.mask import MaskCache
-from provisa.core import model_epochs
+from provisa.core import model_epochs, request_deadline
 from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.environments import PROD
 from provisa.executor.pool import SourcePool
@@ -514,6 +514,12 @@ class OrgRuntime:
                     self._unpublished.remove(build)
                     self._take_rights_read(build)
 
+    def every_model(self) -> list[GovernedModel]:
+        """The model in force and each one a build makes aside: what changes the surfaces of the
+        model in force for a reason of its own changes the next one's too."""
+        with self._saving:
+            return [self.served_model, *(build.model for build in self._unpublished)]
+
     def _build_here(self, name: str) -> "_Bound":
         bound = self._bound_here()
         if bound is None or not bound.builds:
@@ -814,8 +820,11 @@ class OrgRegistry:
 
     def deploy_approval_hook(self, hook: Any, config: Any) -> None:
         """Put the deployment's approval hook in force: on every runtime served, one whose
-        replacement is being built included, and on each one registered from here on."""
-        with self.approval_hook_lock:
+        replacement is being built included, and on each one registered from here on. The deadline
+        of a request that does this does not land part of the way (REQ-1905)."""
+        shield = request_deadline.shielded()
+        with self.approval_hook_lock, shield.lock:
+            shield.settle()
             self._approval_hook = (hook, config)
             # A copy: a runtime is dropped without the lock. One registered takes the hook itself.
             for runtime in list(self._runtimes.values()):
@@ -906,6 +915,10 @@ class OrgRegistry:
         """Every runtime this process holds that is built, each an org environment (REQ-1926: a
         worker's keeper of temporary tables walks them). One being rebuilt is left out."""
         return [rt for org_id, rt in list(self._runtimes.items()) if org_id not in self._building]
+
+    def every_runtime(self) -> list["OrgRuntime"]:
+        """Every runtime held here, one being rebuilt included."""
+        return list(self._runtimes.values())
 
     async def _build(
         self, org_id: str, builder: Callable[[str], Awaitable[OrgRuntime]]
