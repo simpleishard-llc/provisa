@@ -91,6 +91,32 @@ def fdw_server_ddl(
     )
 
 
+def comment_on_server_ddl(server: str, comment: str) -> str:
+    """``COMMENT ON SERVER "server" IS 'comment'``."""
+    # REQ-913: writer, SQLGlot reads COMMENT ON SERVER only as a command; name and value quoted here.
+    return f"COMMENT ON SERVER {pg_ident(server)} IS {pg_lit(comment)}"
+
+
+def move_server_ddl(server: str, host: str, port: str) -> str:
+    """``ALTER SERVER "server" OPTIONS (SET host '...', SET port '...')``: what was imported
+    through it stays, read at the new address."""
+    # REQ-913: writer, SQLGlot reads ALTER SERVER only as a command; name and values quoted here.
+    return f"ALTER SERVER {pg_ident(server)} OPTIONS (SET host {pg_lit(host)}, SET port {pg_lit(port)})"
+
+
+def drop_server_ddl(server: str) -> str:
+    """``DROP SERVER IF EXISTS "server" CASCADE``: with it go its foreign tables and the live
+    views over them."""
+    # REQ-913: writer, SQLGlot reads DROP SERVER only as a command; the name is pg_ident.
+    return f"DROP SERVER IF EXISTS {pg_ident(server)} CASCADE"
+
+
+def comment_on_view_ddl(schema: str, view: str, comment: str) -> str:
+    """``COMMENT ON VIEW "schema"."view" IS 'comment'``."""
+    # REQ-913: writer, SQLGlot reads COMMENT ON VIEW only as a command; name and value quoted here.
+    return f"COMMENT ON VIEW {pg_ident(schema, view)} IS {pg_lit(comment)}"
+
+
 def fdw_user_mapping_ddl(server: str, options: "Sequence[tuple[str, str | int]]" = ()) -> str:
     """``CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_USER SERVER "server" OPTIONS (...)``."""
     # REQ-913: writer, SQLGlot reads CREATE USER MAPPING only as a command; values are pg_lit.
