@@ -43,7 +43,11 @@ def _clean_module_state():
         d.clear()
     engine_wake._boot_converge = None
     engine_wake._boot_restore = None
+    engine_wake._deferred_steps.clear()
+    engine_wake._terminal_restored = False
     yield
+    engine_wake._deferred_steps.clear()
+    engine_wake._terminal_restored = False
     engine_wake._boot_converge = None
     engine_wake._boot_restore = None
     for d in (
@@ -788,40 +792,253 @@ def test_boot_wakes_the_shard_before_anything_asks_for_its_address():
     assert "connect_engine=not engine_deferred" in src
 
 
-def test_org_build_wakes_the_shard_before_anything_asks_for_its_address():
+def test_org_build_asks_whether_the_shard_serves_before_anything_asks_for_its_address():
     """Boot's wake covers the default org only. An org built later — the first sign-in after the
     idle reaper released the shared lane — reads the address too: its built-in source rows carry
-    the engine endpoint, and its catalogs are issued to the coordinator. Without a wake of its own
-    that sign-in 500'd with "shard shared_1 has no address" (REQ-1448)."""
+    the engine endpoint, and its catalogs are issued to the coordinator. Without asking first that
+    sign-in 500'd with "shard shared_1 has no address" (REQ-1448). The build never waits for the
+    shard (REQ-1619): with none serving, each step that reads the engine is left to the build the
+    wake ends with."""
     import inspect
 
     from provisa.api import app as app_module
 
     src = inspect.getsource(app_module._build_org_runtime)
-    wake = src.index("ensure_shard_awake(")
-    assert wake < src.index("_engine_generation(effective_shard)"), (
-        "the generation is sampled before the wake"
+    assert "ensure_shard_awake" not in src
+    asked = src.index("await shard_serves(")
+    assert asked < src.index("_engine_generation(effective_shard)"), (
+        "the generation is sampled before the shard is asked about"
     )
-    assert wake < src.index("_seed_built_in_sources("), "the seed runs before the wake"
+    assert asked < src.index("_seed_built_in_sources("), "the seed runs before the shard is asked"
+    assert "engine_addressable=not engine_deferred" in src
+    for step in (
+        "rt.engine_generation = _engine_generation(effective_shard)",
+        "rt.federation_engine.bind_terminal()",
+    ):
+        before = src[: src.rindex(step)].rstrip()
+        assert before.endswith("if not engine_deferred:"), f"{step} runs on a deferred build"
+    assert src.index("finish_deferred_build(") > src.index("end_build(build, built=True)")
 
 
 def test_org_build_restores_the_shared_terminal_before_issuing_its_catalogs():
-    """The wake brings up a NEW coordinator; the shared terminal this build issues its CREATE
-    CATALOG statements over is still connected to the released pod. ensure_engine_awake restores it
-    at _execute_plan, which is AFTER this build — so without a restore here the build itself dialed
-    the dead pod IP and every tenant sign-in ended in a connect timeout at /v1/statement while
-    schemas (read from Postgres) loaded normally (REQ-1448)."""
+    """A shard that went and came back is a NEW coordinator; the shared terminal this build issues
+    its CREATE CATALOG statements over is still connected to the released pod. ensure_engine_awake
+    restores it at _execute_plan, which is AFTER this build — so without a restore here the build
+    itself dialed the dead pod IP and every tenant sign-in ended in a connect timeout at
+    /v1/statement while schemas (read from Postgres) loaded normally (REQ-1448)."""
     import inspect
 
     from provisa.api import app as app_module
 
     src = inspect.getsource(app_module._build_org_runtime)
-    restore = src.index("restore_shared_terminal(state,")
-    assert src.index("ensure_shard_awake(") < restore, "the terminal is restored before the wake"
+    restore = src.index("await restore_replaced_terminal(state)")
+    assert src.index("await shard_serves(") < restore, "restored before the shard is asked about"
     assert restore < src.index("_seed_built_in_sources("), "the seed runs before the restore"
     # The default org OWNS the terminal and is stamped by boot: restoring from inside its own
     # rebuild would re-enter the build it is already in.
     assert "org_id != state.org_id" in src
+
+
+# ── an org's build and the start's engine steps do not wait (REQ-1619) ──────────
+
+
+async def test_a_stopped_shard_is_neither_woken_nor_waited_for(fake_k8s):
+    assert await engine_wake.shard_serves("shared_1") is False
+    assert fake_k8s.wakes == []
+    fake_k8s.state = "ready"
+    assert await engine_wake.shard_serves("shared_1") is True
+    assert fake_k8s.wakes == []
+
+
+async def test_a_shard_does_not_serve_until_the_boots_restore_has_ended(fake_k8s, monkeypatch):
+    """Ready is not enough: a build that saw the pod serving while the shared terminal is still
+    being restored would issue its catalogs over a terminal with no connection."""
+    from provisa.api.org_runtime import OrgRuntime
+
+    default = OrgRuntime(org_id="default", shard="shared_1", engine_generation=None)
+    state = _state_with(None, [], default=default)
+    release = threading.Event()
+
+    async def _held_infra() -> None:
+        await asyncio.to_thread(release.wait, 10)
+
+    state.federation_engine.provision_infra = _held_infra
+    engine_wake.start_boot_wake()
+    await asyncio.wrap_future(engine_wake._boot_converge)
+    engine_wake.finish_boot_wake(state, record_endpoint=False)
+    assert fake_k8s.state == "ready"
+    assert await engine_wake.shard_serves("shared_1") is False
+    release.set()
+    await asyncio.wrap_future(engine_wake._boot_restore)
+    assert await engine_wake.shard_serves("shared_1") is True
+
+
+async def test_a_kept_step_runs_once_when_the_terminal_is_restored(fake_k8s):
+    from provisa.api.org_runtime import OrgRuntime
+
+    default = OrgRuntime(org_id="default", shard="shared_1", engine_generation=None)
+    state = _state_with(None, [], default=default)
+    ran: list[str] = []
+    done = threading.Event()
+
+    async def _step() -> None:
+        ran.append(state.org_id)
+        done.set()
+
+    assert engine_wake.defer_to_engine("a step", _step) is True
+    assert ran == []
+    await engine_wake.restore_shared_terminal(state, "shared_1", 1)
+    assert await asyncio.to_thread(done.wait, 10)
+    assert ran == ["default"]
+    assert engine_wake._deferred_steps == []
+    # The engine is up now: a later step is the caller's to run.
+    assert engine_wake.defer_to_engine("a later step", _step) is False
+
+
+async def test_a_kept_step_outlives_a_wake_that_failed(fake_k8s, monkeypatch):
+    """Nothing is dropped: the wake that brings the engine up in the end runs it."""
+    from provisa.api.org_runtime import OrgRuntime
+
+    default = OrgRuntime(org_id="default", shard="shared_1", engine_generation=None)
+    state = _state_with(default, [], default=default)
+    done = threading.Event()
+
+    async def _step() -> None:
+        done.set()
+
+    real_wake = fake_k8s.ensure_shared_shard
+
+    async def _no_machine(shard: str) -> None:
+        raise engine_wake.k8s.K8sProvisioningError(f"{shard} had no ready replica")
+
+    monkeypatch.setattr(engine_wake.k8s, "ensure_shared_shard", _no_machine)
+    engine_wake.start_boot_wake()
+    engine_wake.finish_boot_wake(state, record_endpoint=False)
+    assert engine_wake.defer_to_engine("a step", _step) is True
+    await asyncio.wrap_future(engine_wake._boot_restore)
+    assert not done.is_set()
+
+    monkeypatch.setattr(engine_wake.k8s, "ensure_shared_shard", real_wake)
+    monkeypatch.setattr("provisa.api.app.ensure_org_runtime", _noop_rebuild, raising=False)
+    with _as_deployment_org():
+        await engine_wake.ensure_engine_awake(state)
+    assert await asyncio.to_thread(done.wait, 10)
+
+
+async def test_nothing_is_kept_where_the_engine_is_always_on(monkeypatch):
+    monkeypatch.setattr(engine_wake.k8s, "provisioning_available", lambda: False)
+
+    async def _step() -> None:
+        raise AssertionError("the caller runs it")
+
+    assert engine_wake.defer_to_engine("a step", _step) is False
+
+
+async def test_two_queries_after_a_wake_rebuild_the_orgs_runtime_once(fake_k8s, monkeypatch):
+    """A deferred build is finished by the wake's own step and by whichever query came first: one
+    rebuild serves both, rather than the second dropping the runtime the first just built."""
+    from provisa.api.org_runtime import OrgRuntime
+    from provisa.core.request_context import current_org
+
+    built: list[str] = []
+    held = {"acme": OrgRuntime(org_id="acme", shard="shared_1", engine_generation=0)}
+    default = OrgRuntime(org_id="default", shard="shared_1", engine_generation=0)
+    state = _state_with(None, [], default=default)
+    state.org_registry = SimpleNamespace(
+        get=lambda key: default if key == "default" else held.get(key),
+        invalidate=lambda key: held.pop(key, None),
+    )
+
+    async def _build(org_id, env=None, **_kwargs):
+        await asyncio.sleep(0.05)
+        built.append(org_id)
+        held[org_id] = OrgRuntime(
+            org_id=org_id, shard="shared_1", engine_generation=engine_wake.generation("shared_1")
+        )
+
+    monkeypatch.setattr("provisa.api.app.ensure_org_runtime", _build, raising=False)
+    token = current_org.set("acme")
+    try:
+        await asyncio.gather(
+            engine_wake.ensure_engine_awake(state), engine_wake.ensure_engine_awake(state)
+        )
+    finally:
+        current_org.reset(token)
+    assert built == ["acme"]
+    assert state.federation_engine.provisions == 1
+
+
+async def test_a_query_whose_time_runs_out_is_refused_naming_the_engine(fake_k8s, monkeypatch):
+    """Not "the request timed out": the statement is good and it is the engine that is away."""
+    from provisa.api.org_runtime import OrgRuntime
+    from provisa.core import request_deadline
+
+    default = OrgRuntime(org_id="default", shard="shared_1", engine_generation=None)
+    state = _state_with(None, [], default=default)
+
+    async def _never(shard: str) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(engine_wake.k8s, "ensure_shared_shard", _never)
+    engine_wake.start_boot_wake()
+    engine_wake.finish_boot_wake(state, record_endpoint=False)
+    with (
+        _as_deployment_org(),
+        request_deadline.within(1.0),
+        pytest.raises(engine_wake.EngineNotServing, match="shared_1 is still starting") as refused,
+    ):
+        await engine_wake.ensure_engine_awake(state)
+    assert refused.value.code == "query.engine_starting"
+    assert refused.value.params == {"engine": "shared_1"}
+    engine_wake._boot_converge.cancel()
+    engine_wake._boot_restore.cancel()
+
+
+async def test_a_query_whose_wake_failed_is_refused_naming_the_engine(fake_k8s, monkeypatch):
+    from provisa.api.org_runtime import OrgRuntime
+
+    default = OrgRuntime(org_id="default", shard="shared_1", engine_generation=None)
+
+    async def _no_machine(shard: str) -> None:
+        raise k8s.K8sProvisioningError(f"{shard} had no ready replica")
+
+    monkeypatch.setattr(engine_wake.k8s, "ensure_shared_shard", _no_machine)
+    with _as_deployment_org(), pytest.raises(engine_wake.EngineNotServing, match="shared_1"):
+        await engine_wake.ensure_engine_awake(_state_with(None, [], default=default))
+
+
+def test_every_locale_words_the_refusal_with_its_engine():
+    import json
+    from pathlib import Path
+
+    locales = Path(__file__).resolve().parents[2] / "provisa-ui/src/i18n/locales"
+    catalogs = sorted(locales.glob("*/serverErrors.json"))
+    assert len(catalogs) == 13
+    for catalog in catalogs:
+        said = json.loads(catalog.read_text())["serverErrors"]["query"]["engine_starting"]
+        assert "{{engine}}" in said, catalog
+
+
+async def test_a_query_cut_off_while_waiting_does_not_end_the_wake(fake_k8s, monkeypatch):
+    from provisa.api.org_runtime import OrgRuntime
+
+    default = OrgRuntime(org_id="default", shard="shared_1", engine_generation=None)
+    state = _state_with(None, [], default=default)
+    release = threading.Event()
+    real_wake = fake_k8s.ensure_shared_shard
+
+    async def _held_wake(shard: str) -> None:
+        await asyncio.to_thread(release.wait, 10)
+        await real_wake(shard)
+
+    monkeypatch.setattr(engine_wake.k8s, "ensure_shared_shard", _held_wake)
+    engine_wake.start_boot_wake()
+    engine_wake.finish_boot_wake(state, record_endpoint=False)
+    with _as_deployment_org(), pytest.raises(TimeoutError):
+        await asyncio.wait_for(engine_wake.ensure_engine_awake(state), 0.1)
+    release.set()
+    await asyncio.wrap_future(engine_wake._boot_restore)
+    assert default.engine_generation == engine_wake.generation("shared_1")
 
 
 # ── the boot's background wake (maintainer 2026-11-28) ──────────────────────────
@@ -1161,7 +1378,7 @@ def test_an_isolated_org_wakes_its_own_shard_and_skips_the_shared_terminal():
     src = inspect.getsource(engine_wake._wake_isolated)
     assert "isolated_shard(org_id)" in src
     assert "restore_shared_terminal" not in src
-    assert src.index("ensure_shard_awake(") < src.index("ensure_org_runtime(org_id, env)")
+    assert src.index("ensure_shard_awake(") < src.index("_reissue_runtime(state, org_id, env")
 
 
 # ── attach_if_serving ───────────────────────────────────────────────────────────

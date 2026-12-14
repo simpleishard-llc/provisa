@@ -27,7 +27,6 @@ struct Lookups {
     by_zoneinfo: Py<PyAny>,
     text_of: Py<PyAny>,
     calendar_text: Py<PyAny>,
-    make_calendar_text: Py<PyAny>,
 }
 
 static LOOKUPS: pyo3::sync::GILOnceCell<Lookups> = pyo3::sync::GILOnceCell::new();
@@ -45,7 +44,6 @@ impl Lookups {
             by_zoneinfo: ir_arrow.getattr("_by_zoneinfo")?.unbind(),
             text_of: ir_arrow.getattr("text_of")?.unbind(),
             calendar_text: ir_types.getattr("CalendarText")?.unbind(),
-            make_calendar_text: ir_types.getattr("calendar_text")?.unbind(),
         })
     }
 }
@@ -67,7 +65,6 @@ pub struct Cells<'py> {
     by_zoneinfo: Bound<'py, PyAny>,
     text_of: Bound<'py, PyAny>,
     calendar_text: Bound<'py, PyAny>,
-    make_calendar_text: Bound<'py, PyAny>,
 }
 
 impl<'py> Cells<'py> {
@@ -82,19 +79,12 @@ impl<'py> Cells<'py> {
             by_zoneinfo: l.by_zoneinfo.bind(py).clone(),
             text_of: l.text_of.bind(py).clone(),
             calendar_text: l.calendar_text.bind(py).clone(),
-            make_calendar_text: l.make_calendar_text.bind(py).clone(),
         })
     }
 
     /// The Decimal psycopg loads from a numeric's text (pgraw: NaN and the infinities).
     pub fn decimal_of(&self, _py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>> {
         self.decimal.call1((text,))
-    }
-
-    /// The IR value the driver loads from the text of a date or timestamp past Python's calendar
-    /// (ir_types.calendar_text; pgraw).
-    pub fn calendar_text_of(&self, _py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>> {
-        self.make_calendar_text.call1((text,))
     }
 
     /// A row result's batch, each row a sequence of `width` cells, as its columns' cells.
@@ -126,11 +116,11 @@ impl<'py> Cells<'py> {
             return Ok(P::None);
         }
         if let Ok(s) = v.downcast::<PyString>() {
-            // A BC date or one past year 9999 (ir_types.CalendarText): ISO 8601 with an expanded
-            // year, never PostgreSQL's text of it (REQ-1908, REQ-2171).
+            // A BC date or one past year 9999 (ir_types.CalendarText): the date or timestamp its
+            // PostgreSQL text says, written in each surface's form (REQ-1908, REQ-2171).
             if !s.is_exact_instance_of::<PyString>() && v.is_instance(&self.calendar_text)? {
-                let iso: String = v.getattr("iso_text")?.extract()?;
-                return Ok(P::Str(Cow::Owned(iso.into_bytes())));
+                return crate::pgraw::calendar_text(s.to_str()?.as_bytes())
+                    .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{e:?}")));
             }
             return Ok(P::Str(Cow::Owned(match s.to_str() {
                 Ok(t) => t.as_bytes().to_vec(),
@@ -158,7 +148,7 @@ impl<'py> Cells<'py> {
         }
         if let Ok(d) = v.downcast::<PyDate>() {
             return Ok(match infinity(v)? {
-                0 => P::Date(days(d.get_year(), d.get_month(), d.get_day()) as i32),
+                0 => P::Date(days(d.get_year(), d.get_month(), d.get_day())),
                 s => P::InfDate(s),
             });
         }
@@ -282,7 +272,7 @@ impl<'py> Cells<'py> {
                 (Some(offset), named.unwrap_or(Tz::Py(offset)))
             }
         };
-        Ok(P::Dt(Dt { local_us, offset, tz }))
+        Ok(P::Dt(Dt { local_us: local_us as i128, offset, tz }))
     }
 }
 

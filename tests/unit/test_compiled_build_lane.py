@@ -218,8 +218,24 @@ def _checkout(root: Path) -> Path:
     return root
 
 
-def test_the_key_follows_every_module_the_compiler_reads_and_no_other(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "imported",
+    [
+        "from provisa.transpiler import read\n",
+        "from provisa.transpiler.read import X\n",
+        "from .read import X\n",
+        "def late():\n    from provisa.transpiler.read import X\n    return X\n",
+        "import provisa.transpiler.read\n",
+    ],
+)
+def test_the_key_follows_every_module_the_compiler_reads_and_no_other(
+    imported: str, tmp_path: Path
+) -> None:
     root = _checkout(tmp_path)
+    (root / "provisa" / "transpiler" / "sqlglot_ext.py").write_text(imported)
+    for source in _BUILD.PROVISA_COMPILED:
+        if source != "provisa/transpiler/sqlglot_ext.py":
+            (root / source).write_text("")
     key = _BUILD.key(root)
     (root / "provisa" / "transpiler" / "unread.py").write_text("X = 2\n")
     assert _BUILD.key(root) == key

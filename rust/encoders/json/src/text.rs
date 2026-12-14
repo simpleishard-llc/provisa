@@ -201,15 +201,69 @@ pub fn float4_repr(out: &mut Vec<u8>, f: f32) {
 
 // ---------------------------------------------------------------- dates and times
 
-pub fn date_iso(out: &mut Vec<u8>, days: i64) {
-    let (y, m, d) = civil(days);
-    let y = y as u32;
-    push2(out, y / 100);
-    push2(out, y % 100);
+/// `YYYY-MM-DD` of a year 0 or later, its year in four digits or more.
+fn ymd(out: &mut Vec<u8>, (y, m, d): (u64, u32, u32)) {
+    if y < 10_000 {
+        push2(out, (y / 100) as u32);
+        push2(out, (y % 100) as u32);
+    } else {
+        push_int(out, y as i128);
+    }
     out.push(b'-');
     push2(out, m);
     out.push(b'-');
     push2(out, d);
+}
+
+/// `date.isoformat()`, and of a year Python has none of the astronomical year OData's and XSD's
+/// grammars have: 1 BC is `0000`, 44 BC `-0043`, year 10000 `10000`.
+pub fn date_iso(out: &mut Vec<u8>, days: i64) {
+    let (y, m, d) = civil(days);
+    if y < 0 {
+        out.push(b'-');
+    }
+    ymd(out, (y.unsigned_abs(), m, d));
+}
+
+const BC: &[u8] = b" BC";
+
+/// The date's digits as PostgreSQL writes them, 1 BC as year 1, and whether it is BC: the era ends
+/// the whole text.
+fn date_era(out: &mut Vec<u8>, days: i64) -> bool {
+    let (y, m, d) = civil(days);
+    let bc = y <= 0;
+    ymd(out, (if bc { 1 - y } else { y } as u64, m, d));
+    bc
+}
+
+/// A date as PostgreSQL's JSON writes it (REQ-1908, REQ-2171): `2024-01-02`, `0044-03-15 BC`,
+/// `10000-01-01`.
+pub fn date_json(out: &mut Vec<u8>, days: i64) {
+    if date_era(out, days) {
+        out.extend_from_slice(BC);
+    }
+}
+
+/// A timestamp as PostgreSQL's JSON writes it, a timestamptz in UTC whatever its zone
+/// (REQ-1908, REQ-2171): `2024-01-02T03:04:05.5`, `0044-03-15T01:02:03+00:00 BC`. `strip` drops
+/// the fraction's trailing zeros.
+pub fn dt_json(out: &mut Vec<u8>, dt: &Dt, strip: bool) {
+    let us = dt.local_us - dt.offset.unwrap_or(0) as i128 * 1_000_000;
+    let (day, tod) = split_days(us);
+    let bc = date_era(out, day);
+    out.push(b'T');
+    clock(out, tod, strip);
+    if dt.offset.is_some() {
+        offset_text(out, 0);
+    }
+    if bc {
+        out.extend_from_slice(BC);
+    }
+}
+
+/// Microseconds from 1970 as the day and the microseconds into it.
+pub fn split_days(us: i128) -> (i64, i64) {
+    (us.div_euclid(DAY_US as i128) as i64, us.rem_euclid(DAY_US as i128) as i64)
 }
 
 /// `HH:MM:SS` then the fraction (`.ffffff` when non-zero); `strip` drops its trailing zeros
@@ -256,8 +310,7 @@ fn offset_text(out: &mut Vec<u8>, off: i32) {
 
 /// `datetime.isoformat(sep)`; `strip` drops the fraction's trailing zeros as `temporal_text` does.
 pub fn dt_iso(out: &mut Vec<u8>, dt: &Dt, sep: u8, strip: bool) {
-    let day = dt.local_us.div_euclid(DAY_US);
-    let tod = dt.local_us.rem_euclid(DAY_US);
+    let (day, tod) = split_days(dt.local_us);
     date_iso(out, day);
     out.push(sep);
     clock(out, tod, strip);
@@ -506,5 +559,49 @@ pub fn hex_text(out: &mut Vec<u8>, b: &[u8]) {
     for &c in b {
         out.push(H[(c >> 4) as usize]);
         out.push(H[(c & 15) as usize]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(f: impl FnOnce(&mut Vec<u8>)) -> String {
+        let mut t = Vec::new();
+        f(&mut t);
+        String::from_utf8(t).unwrap()
+    }
+
+    fn dt(us: i128, offset: Option<i32>) -> Dt {
+        Dt { local_us: us, offset, tz: offset.map_or(Tz::Naive, Tz::Py) }
+    }
+
+    #[test]
+    fn a_date_of_any_year_is_postgresqls_json() {
+        for (days, json, iso) in [
+            (0, "1970-01-01", "1970-01-01"),
+            (-719_162, "0001-01-01", "0001-01-01"),
+            (-719_163, "0001-12-31 BC", "0000-12-31"),
+            (-719_529, "0002-12-31 BC", "-0001-12-31"),
+            (2_932_896, "9999-12-31", "9999-12-31"),
+            (2_932_897, "10000-01-01", "10000-01-01"),
+            (2_145_042_905, "5874897-12-31", "5874897-12-31"),
+        ] {
+            assert_eq!(text(|t| date_json(t, days)), json);
+            assert_eq!(text(|t| date_iso(t, days)), iso);
+        }
+    }
+
+    #[test]
+    fn a_timestamptz_is_written_in_utc() {
+        let end = 253_402_300_800_000_000;
+        // The wall clock is in year 10000 and its instant in 9999, and the other way round.
+        assert_eq!(text(|t| dt_json(t, &dt(end, Some(19_800)), true)), "9999-12-31T18:30:00+00:00");
+        assert_eq!(text(|t| dt_json(t, &dt(end - 500_000, Some(-3600)), true)), "10000-01-01T00:59:59.5+00:00");
+        assert_eq!(text(|t| dt_json(t, &dt(end, None), true)), "10000-01-01T00:00:00");
+        let first = -62_135_596_800_000_000;
+        assert_eq!(text(|t| dt_json(t, &dt(first, Some(1800)), false)), "0001-12-31T23:30:00+00:00 BC");
+        assert_eq!(text(|t| dt_json(t, &dt(first - 500_000, None), false)), "0001-12-31T23:59:59.500000 BC");
+        assert_eq!(text(|t| dt_iso(t, &dt(end, Some(19_800)), b'T', false)), "10000-01-01T00:00:00+05:30");
     }
 }
