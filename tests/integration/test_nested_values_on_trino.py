@@ -133,3 +133,53 @@ def test_a_masked_column_reads_null(trino_conn, column):
         return inner(root, sql.replace('"public"."vals"', masked))
 
     assert nested_values(column, run) == {1: None}
+
+
+@pytest.mark.parametrize(
+    "kind, held",
+    [
+        (
+            "interval day to second",
+            {
+                "INTERVAL '3 04:05:06.500' DAY TO SECOND": "P3DT4H5M6.5S",
+                "INTERVAL '-3 04:05:06' DAY TO SECOND": "-P3DT4H5M6S",
+                "INTERVAL '36' HOUR": "P1DT12H",
+                "INTERVAL '0' SECOND": "PT0S",
+                "INTERVAL '10' MINUTE": "PT10M",
+                "INTERVAL '10 00:00:30.010' DAY TO SECOND": "P10DT30.01S",
+                "INTERVAL '-0.001' SECOND": "-PT0.001S",
+                "INTERVAL '100' DAY": "P100D",
+                "NULL": None,
+            },
+        ),
+        (
+            "interval year to month",
+            {
+                "INTERVAL '1-2' YEAR TO MONTH": "P1Y2M",
+                "INTERVAL '-1-2' YEAR TO MONTH": "-P1Y2M",
+                "INTERVAL '10' YEAR": "P10Y",
+                "INTERVAL '-10' MONTH": "-P10M",
+                "INTERVAL '0' MONTH": "PT0S",
+                "NULL": None,
+            },
+        ),
+        # An engine that holds a source's interval as its text answers that text.
+        ("varchar", {"'1 year 2 mons'": "1 year 2 mons", "''": "", "NULL": None}),
+    ],
+)
+def test_an_interval_is_its_duration(trino_conn, kind, held):
+    run = _runner(trino_conn, {"iv": kind}, list(held))
+    said = differences(["iv"], run)
+    assert not said, "\n".join(said)
+    for place in PLACES:
+        assert nested_values("iv", run, place) == dict(enumerate(held.values(), 1)), place
+
+
+def test_a_masked_interval_reads_null(trino_conn):
+    inner = _runner(trino_conn, {}, [])
+
+    def run(root, sql):
+        masked = "(SELECT 1 AS id, 1 AS parent_id, NULL AS iv)"
+        return inner(root, sql.replace('"public"."vals"', masked))
+
+    assert nested_values("iv", run) == {1: None}

@@ -263,6 +263,82 @@ def test_the_nested_form_on_clickhouse(clickhouse, column, place):
     assert nested_values(column, clickhouse.run, place) == _CH_ALONE[column]
 
 
+def _ch_over(clickhouse, column: str, values: list[str]):
+    """The runner over rows of ``values``, each ClickHouse's own expression, in the table's place."""
+    rows = " UNION ALL ".join(
+        f"SELECT {i} AS id, {i} AS parent_id, {value} AS {column}"
+        for i, value in enumerate(values, 1)
+    )
+
+    def run(root, sql):
+        return clickhouse.run(root, sql.replace('"public"."vals"', f"({rows})"))
+
+    return run
+
+
+#: How ClickHouse holds each type it has none of its own for: a replica's or a reached source's text.
+_CH_TEXTS = {
+    "t": ["'03:04:05'", "'23:59:59.12'", "''", "NULL"],
+    "ttz": ["'03:04:05+02'", "'03:04:05.5-03:30'", "'00:00:00+00'", "NULL"],
+    "iv": ["'1 year 2 mons 3 days 04:05:06.5'", "'-3 days'", "'00:00:00'", "NULL"],
+}
+
+
+@pytest.mark.parametrize("column", list(_CH_TEXTS))
+def test_a_time_or_an_interval_held_as_text_on_clickhouse(clickhouse, column):
+    run = _ch_over(clickhouse, column, _CH_TEXTS[column])
+    said = differences([column], run)
+    assert not said, "\n".join(said)
+
+
+#: An interval of ClickHouse's own, and the duration it reads as.
+_CH_DURATIONS = {
+    "toIntervalSecond(5)": "PT5S",
+    "toIntervalSecond(-93784)": "-P1DT2H3M4S",
+    "toIntervalSecond(0)": "PT0S",
+    "toIntervalSecond(86400)": "P1D",
+    "toIntervalMillisecond(600010)": "PT10M0.01S",
+    "toIntervalMicrosecond(-1500000)": "-PT1.5S",
+    "toIntervalMicrosecond(1)": "PT0.000001S",
+    "toIntervalNanosecond(1500)": "PT0.000001S",
+    "toIntervalNanosecond(-1500)": "-PT0.000002S",
+    "CAST(NULL AS Nullable(IntervalSecond))": None,
+}
+
+
+@pytest.mark.parametrize("value", list(_CH_DURATIONS))
+def test_an_interval_of_clickhouse_is_its_duration(clickhouse, value):
+    run = _ch_over(clickhouse, "iv", [value])
+    said = differences(["iv"], run)
+    assert not said, "\n".join(said)
+    assert nested_values("iv", run) == {1: _CH_DURATIONS[value]}
+
+
+@pytest.mark.parametrize("unit", ["Minute", "Hour", "Day", "Week", "Month", "Quarter", "Year"])
+def test_an_interval_of_clickhouses_longer_units(clickhouse, unit):
+    said = differences(["iv"], _ch_over(clickhouse, "iv", [f"toInterval{unit}(3)", "NULL"]))
+    assert not said, "\n".join(said)
+
+
+def test_a_time_of_clickhouse(clickhouse):
+    said = differences(["t"], _ch_over(clickhouse, "t", ["CAST('03:04:05' AS Time)", "NULL"]))
+    assert not said, "\n".join(said)
+
+
+@pytest.mark.parametrize("place", list(PLACES))
+def test_a_time64_of_clickhouse(clickhouse, place):
+    """As PostgreSQL's JSON writes a time. The top level has ClickHouse's Arrow of one, whose bytes
+    it writes."""
+    values = {
+        "03:04:05.5": "03:04:05.5",
+        "00:00:00": "00:00:00",
+        "23:59:59.000001": "23:59:59.000001",
+        "10:20:30.120": "10:20:30.12",
+    }
+    run = _ch_over(clickhouse, "t", [f"CAST('{v}' AS Nullable(Time64(6)))" for v in values])
+    assert nested_values("t", run, place) == dict(enumerate(values.values(), 1))
+
+
 @pytest.mark.parametrize("engine", ["postgres", "duck", "clickhouse"])
 def test_a_real_reads_its_own_digits(request, engine):
     """As PostgreSQL's JSON writes it, not the digits of the double it widens to."""
