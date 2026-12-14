@@ -19,7 +19,6 @@ way; a view that reads no such input is saved and refreshed as before."""
 
 from __future__ import annotations
 
-import re
 import os
 
 import httpx
@@ -143,7 +142,8 @@ def test_saving_a_view_over_a_row_level_table_is_refused_naming_it(server):
     out = _register_view(server, "clicks_by_region", _VIEW_SQL, ["region", "n"])
     text = str(out)
     assert not (out.get("data") or {}).get("registerTable", {}).get("success"), out
-    assert re.search(r"view-[a-z0-9_]+\.clicks_by_region", text), out
+    # A client is told no internal schema (REQ-2087), so the build id reads without it.
+    assert "view-clicks_by_region" in text, out
     assert f"rowlevel.{_TABLE}" in text and "row-level replicated table" in text, out
     assert "only the rows requests have fetched" in text, out
     assert not [v for v in _views(server) if v.endswith(".clicks_by_region")]
