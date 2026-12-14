@@ -2524,6 +2524,15 @@ def _duckdb_connect_args() -> dict[str, Any]:
     return {"config": dict(load_only_config())}
 
 
+def _noted_login(url: str) -> None:
+    """Have central redaction match the password of ``url``, a database this server keeps its own
+    state in, in every org's text (REQ-2087): a driver's error may name it."""
+    from provisa.security.redaction import credential_parts, note_live_credential
+
+    for part in credential_parts(url):
+        note_live_credential("database_login", part, holder=part, platform=True)
+
+
 def sync_engine_from_url(url: str, *, pool_pre_ping: bool = True) -> Engine:
     """A **sync** SQLAlchemy engine for single-writer sync callers (e.g. otlp2sql, whose
     inserts run on a worker of its own single-loop process) — applies
@@ -2533,6 +2542,7 @@ def sync_engine_from_url(url: str, *, pool_pre_ping: bool = True) -> Engine:
         kwargs["pool_pre_ping"] = pool_pre_ping
     from sqlalchemy import make_url
 
+    _noted_login(url)
     if make_url(url).get_backend_name() == "duckdb":
         kwargs["connect_args"] = _duckdb_connect_args()
     return sa.create_engine(url, **kwargs)
@@ -2560,6 +2570,7 @@ def create_engine_from_url(
     """
     from sqlalchemy import make_url
 
+    _noted_login(url)
     parsed, use_pgbouncer, direct = _pgbouncer_flag(make_url(sync_store_url(url)))
     normalized = parsed.render_as_string(hide_password=False)
     backend = parsed.get_backend_name()
@@ -2618,6 +2629,7 @@ def pg_engine(
     session-level prepared statement does not survive the per-transaction server binding, so
     preparing is off. The choice is recorded on the engine (:func:`pg_uses_pgbouncer`) so an engine
     that mirrors this one's database inherits it."""
+    _noted_login(url)
     connect_args = {
         **_tcp_liveness(sa.engine.make_url(url)),
         **kwargs.pop("connect_args", {}),

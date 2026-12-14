@@ -1055,7 +1055,9 @@ async def bind_stored_settings(platform_url: str, org_id: str) -> None:
     from provisa.core import deployment_settings
     from provisa.core.control_plane import bring_up_platform
     from provisa.core.database import create_engine_from_url
+    from provisa.observability.redaction_otel import install_on_every_handler
 
+    install_on_every_handler()  # REQ-2087: what this process logs, as the server's
     engine = create_engine_from_url(platform_url, pool_size=1, max_overflow=0)
     deployment_settings.bind(await bring_up_platform(engine, org_id=org_id))
 

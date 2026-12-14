@@ -255,7 +255,9 @@ class TrinoBigQueryConnector(_TrinoConnector):
         )
         if creds_path and os.path.exists(creds_path):
             with open(creds_path, "rb") as f:
-                props["bigquery.credentials-key"] = base64.b64encode(f.read()).decode("ascii")
+                props["bigquery.credentials-key"] = note_live_credential(
+                    "cloud_key", base64.b64encode(f.read()).decode("ascii"), holder=source.id
+                )
         return props
 
 

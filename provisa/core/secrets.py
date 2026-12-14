@@ -65,7 +65,9 @@ def holds_secret(name: str) -> bool:
         return False
     if words[-1] == "key":
         return len(words) == 1 or words[-2] in _KEY_KINDS
-    return words[-1] in _CREDENTIAL_WORDS or words[-1] in ("apikey", "authorization")
+    if words[-1] == "json":  # a key file's text: ``credentials_json``
+        return len(words) > 1 and words[-2] in ("credential", "credentials")
+    return words[-1] in _CREDENTIAL_WORDS or words[-1] in ("apikey", "authorization", "passphrase")
 
 
 class SecretsProvider(ABC):  # REQ-125, REQ-320
