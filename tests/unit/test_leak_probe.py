@@ -246,3 +246,21 @@ def test_runtimes_answers_the_ones_kept_after_they_are_served_no_more(monkeypatc
     del runtime
     answer = client.get("/debug/leak-probe?runtimes=true").json()
     assert "sbxkeptbytest/prod" not in [k["org"] for k in answer["kept"]]
+
+
+def test_the_objects_new_since_they_were_marked_are_told_with_what_holds_them(monkeypatch):
+    from provisa.core import held_sizes
+
+    class Entry:
+        def __init__(self):
+            self.facts = []
+
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    client = TestClient(_app())
+    client.get("/debug/leak-probe?objects=grown")  # what a first call loads is there already
+    assert client.get("/debug/leak-probe?objects=mark").json()["marked"] > 0
+    monkeypatch.setitem(held_sizes.__dict__, "_entries_of_test", [Entry() for _ in range(5000)])
+    grown = client.get("/debug/leak-probe?objects=grown").json()
+    named = next(t for t in grown["types"] if t.endswith("Entry"))
+    assert 4500 < grown["types"][named] <= 5000  # a few are at a freed object's address
+    assert any("held_sizes['_entries_of_test']" in chain for chain in grown["held_by"]), grown

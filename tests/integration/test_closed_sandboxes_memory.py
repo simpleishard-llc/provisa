@@ -94,12 +94,16 @@ def _visit(tier) -> str:
     return sandbox["org_id"]
 
 
-def _runtimes(tier, watcher: dict) -> dict:
+def _probe(tier, watcher: dict, what: str) -> dict:
     answer = httpx.get(
-        f"{tier.base_url}/debug/leak-probe?runtimes=true", headers=_headers(watcher), timeout=600
+        f"{tier.base_url}/debug/leak-probe?{what}", headers=_headers(watcher), timeout=600
     )
     assert answer.status_code == 200, answer.text
     return answer.json()
+
+
+def _runtimes(tier, watcher: dict) -> dict:
+    return _probe(tier, watcher, "runtimes=true")
 
 
 def _reaped(tier, watcher: dict, orgs: list[str]) -> dict:
@@ -118,6 +122,7 @@ def test_closed_sandboxes_leave_no_runtime_and_no_growth(tier):
     process = psutil.Process(tier._proc.pid)
     watcher = _opened(tier, "beta")  # stays open: the probe is asked with its token
     first = _reaped(tier, watcher, [_visit(tier)])
+    _probe(tier, watcher, "objects=mark")
     resident = [process.memory_info().rss // 2**20]
     gone = []
     for _ in range(_VISITORS):
@@ -133,6 +138,8 @@ def test_closed_sandboxes_leave_no_runtime_and_no_growth(tier):
         f"{after['collection_s']:.2f}s; served {opened['served']}"
     )
     print(said)
+    for of, counted in _probe(tier, watcher, "objects=grown").items():
+        print(f"new objects, {of}:", *(f"{n} {what}" for what, n in counted.items()), sep="\n    ")
     kept = [*first["kept"], *after["kept"]]
     for runtime in kept:
         print(f"kept {runtime['org']}, by:", *runtime["held_by"], sep="\n    ")

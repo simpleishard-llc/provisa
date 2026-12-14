@@ -33,7 +33,7 @@ import threading
 import time
 import tracemalloc
 import types
-from typing import Any
+from typing import Any, Literal
 
 #: The flag that mounts the probe.
 ENV = "PROVISA_LEAK_PROBE"
@@ -183,6 +183,33 @@ def _told(held: Any) -> str:
     return f"{said} {[str(k)[:40] for k in list(held)[:5]]}" if isinstance(held, dict) else said
 
 
+#: How many of the objects new since they were marked are traced to what holds them.
+_TRACED = 24
+
+
+def _mark(marked: set[int]) -> dict[str, Any]:
+    """Remember the objects there are now, in ``marked``, for a later :func:`_grown`."""
+    gc.collect()
+    marked.clear()
+    marked.update(map(id, gc.get_objects()))
+    return {"marked": len(marked)}
+
+
+def _grown(marked: set[int]) -> dict[str, Any]:
+    """The objects there are now and were not when they were ``marked``: how many of each type, and
+    what holds an even sample of them. One at the address of a marked object freed since is not told
+    from it, so the counts are a little low."""
+    gc.collect()
+    every = gc.get_objects()
+    new = [o for o in every if id(o) not in marked]
+    by_type = collections.Counter(f"{type(o).__module__}.{type(o).__qualname__}" for o in new)
+    sample = new[:: max(1, len(new) // _TRACED)][:_TRACED]
+    ends = collections.Counter(
+        " < ".join(holders(o, ignore=(every, new, sample))[-5:]) for o in sample
+    )
+    return {"types": dict(by_type.most_common(12)), "held_by": dict(ends.most_common())}
+
+
 def _runtimes() -> dict[str, Any]:
     """The org runtimes this process serves, and the ones it keeps though it serves them no more,
     each with the objects that keep it (:func:`holders`); and what a full collection costs, which
@@ -222,18 +249,26 @@ def mount(app: Any) -> None:
     from concurrent.futures import ThreadPoolExecutor
 
     last: list[tracemalloc.Snapshot] = []
+    marked: set[int] = set()
     # One thread of the probe's own, there from its first call on: work handed to the loop's
     # default executor started threads of its own, read as the process's growth.
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="leak-probe")
 
     @app.get("/debug/leak-probe")
     async def leak_probe(  # pyright: ignore[reportUnusedFunction]
-        top: int = 15, stacks: bool = False, hold: bool = False, runtimes: bool = False
+        top: int = 15,
+        stacks: bool = False,
+        hold: bool = False,
+        runtimes: bool = False,
+        objects: Literal["mark", "grown"] | None = None,
     ) -> dict[str, Any]:
         if stacks:
             # What each thread is doing, without a snapshot: the next growth reading still
             # compares against the last one.
             return {"stacks": _thread_stacks()}
+        if objects is not None:
+            read = _mark if objects == "mark" else _grown
+            return await asyncio.get_running_loop().run_in_executor(worker, read, marked)
         if runtimes:
             return await asyncio.get_running_loop().run_in_executor(worker, _runtimes)
         # Garbage first: cyclic garbage awaiting its collection is not held, and counted as if it
