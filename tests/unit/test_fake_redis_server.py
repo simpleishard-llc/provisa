@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: acbcddae-89b7-4e02-9dfb-1077a0fe22dd
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -15,6 +16,8 @@ cache write asks it for room (INFO memory) first."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from provisa.cache import room
@@ -24,6 +27,8 @@ from provisa.core.redis_factory import make_redis
 from tests.embedded_redis import start_local_redis
 
 pytestmark = pytest.mark.unit
+
+_REPO = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture(params=["own process", "this process"])
@@ -50,3 +55,18 @@ async def test_a_cache_write_finds_room_in_it(url):
         assert await redis.get("k") == b"v"
     finally:
         await redis.aclose()
+
+
+def test_every_launcher_serves_its_nodes_this_server():
+    """``start-ui-install.sh --demo`` of a demo in regions, and launch-demo-regions.sh, each gave
+    their nodes a fakeredis server of their own making, which answered no INFO: a kept answer's
+    first query was a 500 there too."""
+    made = [
+        path
+        for pattern in ("*.sh", "scripts/**/*.sh", "scripts/**/*.py", "provisa/**/*.py")
+        for path in _REPO.glob(pattern)
+        if "TcpFakeServer" in path.read_text()
+    ]
+    assert [p.relative_to(_REPO).as_posix() for p in made] == ["provisa/core/fake_redis_server.py"]
+    for launcher in ("start-ui-install.sh", "scripts/launch-demo-regions.sh"):
+        assert "-m provisa.core.fake_redis_server" in (_REPO / launcher).read_text(), launcher
