@@ -44,7 +44,8 @@ def model_db(control_plane, monkeypatch):
 
     service = encryption_service()
     monkeypatch.setattr(service, "encrypt", lambda raw: b"sealed:" + raw)
-    return control_plane.org(holds="model")
+    runtime.model_db = control_plane.org(holds="model")
+    return runtime.model_db
 
 
 async def _servicenow(db, **over) -> None:

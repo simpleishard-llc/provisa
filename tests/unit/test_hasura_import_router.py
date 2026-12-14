@@ -238,6 +238,11 @@ def _wire_apply(monkeypatch) -> dict:
     )
     monkeypatch.setattr(seed, "_resolve_pk_from_sources", _pk)
 
+    async def _count(_state, _db, *_known):
+        seen["order"].append("moves counted")  # REQ-1914: before a catalog or pool follows one
+
+    monkeypatch.setattr("provisa.api.org_runtime.count_source_moves", _count)
+
     async def _residency(request, conn, config):  # noqa: ARG001
         seen["order"].append("residency")  # REQ-1921: judged before anything is loaded
 
@@ -312,6 +317,7 @@ async def test_apply_runs_the_settled_sequence(monkeypatch):
         "residency",
         "catalogs",
         "apply_config",
+        "moves counted",
         "catalogs issued",
         "pools",
         "pk",

@@ -380,6 +380,7 @@ def _run_install_cloned(
     _rt = SimpleNamespace(
         env="synthetic", model_db=_DbClone(source_rows), full_builds=[], data_mode=None
     )
+    _rt.watch_sources = lambda _db: None  # no other worker
     # prod_rt supplies the PROD-compiled state; keep it simple.
     prod_rt = SimpleNamespace(
         surfaces={},
@@ -414,6 +415,7 @@ def _run_install_cloned(
         mv_registry=None,
         bitemporal_view_reads=None,
         stored_view_reads=None,
+        stored_inputs=frozenset(),
         owned_view_reads=set(),
         class_tables=None,
         refused_classes=None,
@@ -730,6 +732,7 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
         mv_registry=None,
         bitemporal_view_reads=None,
         stored_view_reads=None,
+        stored_inputs=frozenset(),
         owned_view_reads=set(),
         class_tables=None,
         refused_classes=None,
@@ -780,6 +783,7 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
 
     db = _DbClone([_Row(id="zoo-db", binding="own")])
     _rt = SimpleNamespace(env="dev", model_db=db, schema_version=0, data_mode=None)
+    _rt.watch_sources = lambda _db: None  # no other worker
 
     class _Guard:
         def __enter__(self) -> "_Guard":
@@ -845,6 +849,7 @@ def test_cloned_env_schema_copies_source_catalogs_from_prod(monkeypatch):
         "mv_registry",
         "bitemporal_view_reads",
         "stored_view_reads",
+        "stored_inputs",
         "owned_view_reads",
         "class_tables",
         "refused_classes",
@@ -974,6 +979,7 @@ def _prod_rt_for_clone_test():
         "mv_registry",
         "bitemporal_view_reads",
         "stored_view_reads",
+        "stored_inputs",
         "owned_view_reads",
         "class_tables",
         "refused_classes",
