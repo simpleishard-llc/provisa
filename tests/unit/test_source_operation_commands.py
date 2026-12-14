@@ -33,6 +33,7 @@ from provisa.api_source.models import ApiSource
 from provisa.core.auth_models import ApiAuthBearer
 from provisa.core.models import GraphQLRemoteConfig
 from provisa.executor import source_operation as ops
+from tests.unit.asked_as import PERSON, _a_person_asks  # noqa: F401
 
 SHOP = "https://shop.example"
 GQL = "https://gql.example/graphql"
@@ -177,7 +178,10 @@ def _grpc_mutation(method: str):
 
 @pytest.fixture
 def state(monkeypatch) -> SimpleNamespace:
+    # The stand-in has no record database: a call's audit row is not this module's subject.
+    monkeypatch.setattr("provisa.audit.pipeline.enqueue_audit", lambda *_a, **_k: None)
     st = SimpleNamespace(
+        model_stamp=1,
         # A deployment of one organization: its sources reach what they name (sandbox_egress).
         multitenancy=False,
         source_types={
@@ -637,7 +641,11 @@ async def test_the_hook_is_shown_who_calls_what_with_which_arguments(state):
     state.approval_hook = hook
     await invoke_tracked_function("create_issue", {"input": {"title": "x"}}, state, "dev")
     (asked,) = hook.asked
-    assert (asked.user, asked.roles, asked.operation) == ("dev", ["dev"], "command")
+    assert (asked.user, asked.roles, asked.operation) == (
+        PERSON,
+        ["dev"],
+        "command",
+    )
     assert (asked.command, asked.arguments) == ("create_issue", {"input": {"title": "x"}})
 
 
