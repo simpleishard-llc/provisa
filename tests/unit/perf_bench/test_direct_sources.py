@@ -239,3 +239,41 @@ def test_the_store_is_the_pg_engines_own_database_and_trinos_the_platforms(tmp_p
     for env in (pg, trino):
         assert env["PROVISA_AUDIT_QUERY_LOG"] == "false"
         assert env["OTEL_SDK_DISABLED"] == "true"
+
+
+def test_the_engines_read_pool_keeps_its_connections_once_told_to(monkeypatch) -> None:
+    import psycopg2.pool
+
+    from provisa.federation.pg_runtime import _WaitingThreadedPool
+
+    class Connection:
+        closed = 0
+
+        class info:  # noqa: N801
+            transaction_status = 0  # idle
+
+        def close(self) -> None:
+            self.closed = 1
+
+    made: list[Connection] = []
+
+    def connect(*args: object, **kwargs: object) -> Connection:
+        made.append(Connection())
+        return made[-1]
+
+    monkeypatch.setattr(psycopg2, "connect", connect)
+    monkeypatch.setattr(_WaitingThreadedPool, "minconn", None, raising=False)
+    pool = _WaitingThreadedPool(1, 3, "dsn")
+
+    def both() -> None:
+        for conn in [pool.getconn(), pool.getconn()]:
+            pool.putconn(conn)
+
+    both()
+    both()
+    assert len(made) == 3  # as it is, the second connection is closed and opened again
+    _probe()._Recorder().keep()
+    both()
+    both()
+    assert len(made) == 4
+    assert [c.closed for c in made] == [0, 1, 1, 0]
