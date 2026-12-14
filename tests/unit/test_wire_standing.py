@@ -27,16 +27,30 @@ from typing import Any
 
 import bcrypt
 import pytest
+from sqlalchemy.exc import OperationalError
 
 from provisa.auth import access_watch, held_assignments, standing
 from provisa.auth.models import AuthIdentity
 from provisa.auth.pat import PersonalAccessTokenStore
 from provisa.core.connection_loop import connection_loop
+from provisa.core.request_context import require_current_org
 from provisa.security.role_probe import NOT_PERMITTED
+
+#: No org is bound outside a connection's own work, as in a server.
+pytestmark = pytest.mark.unbound
 
 ORG = "default"
 WHO = "grace"
 PASSWORD = "wire-standing-password"
+
+
+class _State(SimpleNamespace):
+    """Its compiled contexts are an org's, as the application state's are: refused with none bound."""
+
+    @property
+    def contexts(self) -> dict[str, object]:
+        require_current_org()
+        return {"analyst": object(), "steward": object()}
 
 
 class Plane:
@@ -45,7 +59,7 @@ class Plane:
     def __init__(self, control_plane) -> None:
         self._engine = control_plane.engine()
         self.model = control_plane.org(ORG)
-        self.state = SimpleNamespace(
+        self.state = _State(
             auth_config={
                 "provider": "basic",
                 "jwt_secret": "wire-standing-signing-key-not-a-secret",
@@ -62,7 +76,6 @@ class Plane:
             platform_model_db=self.model,
             roles={},
             platform_roles={},
-            contexts={"analyst": object(), "steward": object()},
             user_attributes={},
             settings_overrides={"derived_roles": []},
             meta_roles={},
@@ -331,6 +344,24 @@ def test_a_worker_that_cannot_confirm_refuses_and_keeps_the_connection(plane, co
         outage.setattr(watch, "reading", _unconfirmed)
         assert connection.asks() == "refused"
     assert connection.asks() == "served"
+
+
+def test_a_sign_in_that_cannot_be_read_again_refuses_and_keeps_the_connection(
+    plane, connect, monkeypatch
+):
+    plane.grant("analyst", "steward")
+    connection = connect()
+    plane.revoke("steward")
+    plane.watched()
+
+    async def _unreachable(*_args):
+        raise OperationalError("SELECT", {}, Exception("no server"))
+
+    with monkeypatch.context() as down:
+        down.setattr(standing, "_identity_now", _unreachable)
+        assert connection.asks() == "refused"
+    assert connection.asks() == "served"
+    assert connection.acts_as == "analyst"
 
 
 def test_a_change_made_while_it_signed_in_is_seen(plane, connect, monkeypatch):

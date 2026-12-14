@@ -280,6 +280,7 @@ _PROTOCOLS: dict[str, Callable[[Person], Read]] = {
 class Asked:
     began: float
     refusal: BaseException | None
+    ended: float
 
 
 @dataclass
@@ -299,7 +300,7 @@ class Reader:
             raise
         except BaseException as exc:  # whatever the protocol's client raises for a refusal
             refusal = exc
-        self.asked.append(Asked(began, refusal))
+        self.asked.append(Asked(began, refusal, time.monotonic()))
 
     def last_answered(self) -> float:
         return max((a.began for a in self.asked if a.refusal is None), default=0.0)
@@ -456,4 +457,8 @@ def test_a_worker_that_cannot_reach_its_control_plane_answers_nothing(server):
     # An open connection is refused the statement, not ended: the one connection answers again.
     one = next(r for r in load.readers[who.name] if r.protocol == "pgwire, one connection")
     said = {a.refusal.sqlstate for a in one.refusals(began + _BOUND_S, ended - 1)}  # type: ignore[union-attr]
-    assert said == {"57P03"}
+    assert said == {"57P03"}, [
+        (round(a.began - began, 2), round(a.ended - began, 2), str(a.refusal)[:120])
+        for a in one.asked
+        if a.ended > began
+    ]

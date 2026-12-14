@@ -31,7 +31,10 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+import sqlalchemy.exc as sa_exc
+
 from provisa.auth import access_watch
+from provisa.core.database import PoolBusy
 
 if TYPE_CHECKING:
     from provisa._encoders.token import Reading
@@ -110,6 +113,24 @@ class Renewed:
 
 
 async def again(
+    state: Any,
+    identity: AuthIdentity,
+    *,
+    org_id: str | None,
+    roles_in: str | None,
+    transport: str,
+) -> Renewed:
+    """:func:`_resolved`; :class:`access_watch.Unconfirmed` when the control plane cannot be read:
+    the connection is refused the statement, and stays."""
+    try:
+        return await _resolved(
+            state, identity, org_id=org_id, roles_in=roles_in, transport=transport
+        )
+    except (sa_exc.SQLAlchemyError, PoolBusy) as exc:
+        raise access_watch.Unconfirmed from exc
+
+
+async def _resolved(
     state: Any,
     identity: AuthIdentity,
     *,

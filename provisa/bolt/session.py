@@ -502,16 +502,15 @@ class BoltSession:
                 roles_in=self._credential_org,
                 transport="bolt",
             )
+            holds = _selectable(app_state, now.sign_in)
+            if holds is None:
+                raise standing.SignInEnded
+            default = default_request(app_state, now.identity, holds.may_name[0], holds.may_name)
         finally:
             reset_current_org(token)
-        holds = _selectable(app_state, now.sign_in)
-        if holds is None:
-            raise standing.SignInEnded
         self._lost = (self._lost | set(self.roles)) - set(holds.may_name)
         self.roles = holds.may_name
-        self.default_role = default_request(
-            app_state, now.identity, holds.may_name[0], holds.may_name
-        )
+        self.default_role = default
         self._identity = now.identity
         self._standing = now.standing
 
