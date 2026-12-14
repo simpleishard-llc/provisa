@@ -185,6 +185,27 @@ async def test_two_runners_build_each_requested_replica_once_and_both_build(plan
     assert all(r.rows_copied == 1 and r.build_method == "stream_batches" for r in records.values())
 
 
+async def test_a_completed_build_keeps_the_token_it_was_built_from_and_the_next_replaces_it(
+    plane, tmp_path
+):
+    """REQ-855: the token is the standing copy's, so a build that gives none clears it."""
+    url, connect = plane
+    db = connect()
+    tokens = ["100", None]
+
+    async def build(key, progress):
+        return BuildOutcome(rows_copied=1, method="stream_batches", source_token=tokens[len(kept)])
+
+    kept: list[str | None] = []
+    node = _Node("a", url, db, tmp_path, build=build, permits=_Permits())
+    for _ in tokens:
+        await _request(db, _key(1))
+        await node.runner.run_pass()
+        await node.drain()
+        kept.append((await _records(db))[_key(1)].source_token)
+    assert kept == tokens
+
+
 async def _replica_stamp(db) -> int:
     async with db.acquire() as conn:
         rows = await conn.fetch("SELECT stamp FROM config_stamp WHERE kind = 'replica'")

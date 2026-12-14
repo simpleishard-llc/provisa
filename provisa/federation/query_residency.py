@@ -754,10 +754,12 @@ async def ensure_resident(
     from provisa.core import request_deadline
     from provisa.core.models import READ_WAIT_NO_ROWS
     from provisa.core.request_context import current_org
-    from provisa.federation import replica_builds, replica_state
+    from provisa.federation import replica_builds, replica_probe, replica_state
+    from provisa.federation.replica_probe import gated_by_probe
     from provisa.federation.replica_routing import live_while_building
     from provisa.federation.replica_state_view import view_for
     from provisa.federation.role_ttl import never_expires, require_landing_ttl
+    from provisa.freshness.source_gate import gate_source, source_subject
 
     # What a replicated source's replica is written into: the engine's own store, or (Trino) the
     # store it reads through its connector. The plan asks for it only for a source the
@@ -825,6 +827,53 @@ async def ensure_resident(
         )
         resident = state_ is not None and state_["last_refresh_at"] is not None
         return _plan(source, is_stale, lambda sid: resident)
+
+    def _asks_probe(source: Any, key_: ReplicaKey, record: Any) -> bool:
+        """REQ-855, REQ-860: whether a read that finds the copy past its reader's tolerance asks
+        the source's probe before it asks for a build: the source's reads are gated on a probe,
+        and the copy can answer the read and has the token it was built from. A copy that is
+        missing, unusable, failed or already being rebuilt is one to build, whatever a probe
+        says."""
+        return (
+            gated_by_probe(source)
+            and record is not None
+            and record.source_token is not None
+            and record.build_state == replica_state.IDLE
+            and record.exists_in(_store())
+            and view.serves(org_id, key_, record)
+        )
+
+    def _verified_since(source: Any, key_: ReplicaKey, record: Any) -> bool:
+        """Whether a probe asked since this read began found the copy unchanged (REQ-855): that
+        answer is this read's, whatever its TTL, and so is one another reader of a burst got."""
+        return (
+            _asks_probe(source, key_, record)
+            and record.verified_at is not None
+            and record.verified_at >= asked_at
+        )
+
+    async def _unchanged_at(source: Any, table: Any, record: Any) -> datetime | None:
+        """REQ-855: when the source was asked, if it still holds what the copy was built from
+        (the gate's own predicate, REQ-860, given the probe's token and the copy's); the copy is
+        current as of then. None when it changed, or its probe gave no token."""
+        asked = datetime.now(UTC)
+        token = await replica_probe.source_token(state, source, table, sources)
+        if token is None:
+            return None
+        subject = source_subject(
+            record.current_at.timestamp(), token=token, baseline=record.source_token
+        )
+        return asked if gate_source(source, subject, asked.timestamp()).is_fresh else None
+
+    async def _request_if_stale(
+        conn: Any, source: Any, table: Any, key_: ReplicaKey, record: Any
+    ) -> Any:
+        """Ask for the build of a copy past its reader's tolerance, and its record as it then
+        stands; ``record`` as it is when the copy needs none."""
+        if not _stale(source, table, record) or never_expires(table, source):
+            return record
+        await replica_state.request_build(conn, key_, replica_state.REASON_READ, retry=retry)
+        return await replica_state.read(conn, key_)
 
     def _answers_while_refreshing(source: Any, key_: ReplicaKey, record: Any) -> bool:
         """Whether a read of a replica past its freshness is answered from the copy it holds
@@ -894,15 +943,28 @@ async def ensure_resident(
                     # Another reader of this process re-read it while this one waited.
                     _read_from(key, record)
                     continue
+                if known and _verified_since(source, key, record):
+                    _read_from(key, record)  # another reader's probe answered this one too
+                    continue
                 if not (known and _joins(record, view.age(org_id, key))):
                     async with db.acquire() as conn:
                         record = await replica_state.read(conn, key)
-                        if _stale(source, t, record) and not never_expires(t, source):
-                            await replica_state.request_build(
-                                conn, key, replica_state.REASON_READ, retry=retry
-                            )
-                            record = await replica_state.read(conn, key)
+                        probed = _stale(source, t, record) and _asks_probe(source, key, record)
+                        if not probed:
+                            record = await _request_if_stale(conn, source, t, key, record)
+                    if probed:
+                        # No control-plane connection is held while the source is asked.
+                        unchanged_at = await _unchanged_at(source, t, record)
+                        async with db.acquire() as conn:
+                            if unchanged_at is not None:
+                                await replica_state.record_verified(conn, key, now=unchanged_at)
+                                record = await replica_state.read(conn, key)
+                            else:
+                                record = await _request_if_stale(conn, source, t, key, record)
                     view.read(org_id, key, record)
+                    if _verified_since(source, key, record):
+                        _read_from(key, record)
+                        continue
             if not _stale(source, t, record):
                 _read_from(key, record)
                 continue
