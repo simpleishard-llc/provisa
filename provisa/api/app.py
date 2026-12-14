@@ -3496,7 +3496,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     sandbox's PROD runtime is always built first, so ``prod_rt`` is never None here.
     """
     from provisa.core.env_classes import BINDING_COLUMN, OWN, TEST_FAKE, UNBOUND
-    from provisa.api.model_reload import connections_of, registered_source_rows
+    from provisa.api.model_reload import connections_of, other_databases, registered_source_rows
 
     _rt = state._active_runtime()
 
@@ -3523,7 +3523,9 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
 
         _synthetic_bound = await _synthetic_sources(conn)
 
-    if _synthetic_bound:
+    # REQ-1914: so does a source that names another database than PROD's: PROD's compiled state
+    # reads it under PROD's catalog name, which is PROD's attach.
+    if _synthetic_bound or other_databases(prod_rt, connections_of(_source_rows)):
         # R508g3: a SYNTHETIC binding changes what the schema is compiled from; nothing of PROD's
         # compiled state is the env's. The runtime build starts the replica convergence.
         await _rebuild_schemas(converge=False, cause=rebuild_trace.ORG_BUILD)
@@ -4500,6 +4502,10 @@ async def _rebuild_schemas_impl(
     from provisa.security.meta_role import publish_with_meta_roles
 
     lower_view_sql(state)
+    # Before the model is in force: which views' stored rows are of the definitions it gives them.
+    from provisa.mv.view_rebuild import settle_recorded
+
+    await settle_recorded(state)
     # Read before the lock is taken: just after a settings change it is a read of the store.
     _longest_request_s = longest_request_timeout()
     _shield = request_deadline.shielded()
@@ -4757,6 +4763,11 @@ def _after_answer_steps(
             await type_check_after_build(runtime.org_id)
 
     async def view_rebuilds() -> None:
+        # A view read from its stored rows alone, now defined otherwise than they were built, is
+        # refused by name until it is built again: that build starts here (mv/view_rebuild.py).
+        from provisa.mv.view_rebuild import rebuild_redefined
+
+        await rebuild_redefined(state)
         # REQ-2131: a change to a row rule that changes which input columns a stored view's rows
         # keep builds the view again; until it publishes, a reader whose rule reads a column it
         # adds is refused by name (mv/transform_view_rules.py).

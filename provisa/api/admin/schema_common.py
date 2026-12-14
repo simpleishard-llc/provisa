@@ -1251,7 +1251,10 @@ async def _sync_view_mv(
         expose_in_sdl=False,
         status=held.status if held is not None else MVStatus.STALE,
         through=held.through if held is not None else None,
-        built=held.built if held is not None else None,
+        # What the rows stored are of, whatever the view is now: a build of it keeps none of them.
+        built=existing.built if existing is not None else None,
+        recorded=existing.recorded if existing is not None else None,
+        settled=held.settled if held is not None else None,
         freshness_mode=freshness,
         debounce_quiet=debounce_quiet,  # REQ-963
         debounce_max_delay=debounce_max_delay,  # REQ-963
@@ -1303,7 +1306,7 @@ async def activate_view_mv(schema_name: str, table_name: str) -> None:
     import logging as _logging
 
     from provisa.api.app import state
-    from provisa.mv.refresh import refresh_mv
+    from provisa.mv.view_rebuild import rebuild
 
     _log = _logging.getLogger(__name__)
     mv = state.mv_registry.get(view_build_id(schema_name, table_name))
@@ -1311,13 +1314,8 @@ async def activate_view_mv(schema_name: str, table_name: str) -> None:
         return
     # refresh_mv catches its own exceptions and marks the MV refresh-failed — no guard needed here.
     # REQ-879: pass the shared control-plane catalog so a fleet coordinates the refresh (atomic claim).
-    await refresh_mv(
-        state.federation_engine,
-        mv,
-        state.mv_registry,
-        store=state.model_db,
-        ledger=state.tenant_db,
-    )
+    # The schema build that went before may have started it already: that one is waited for.
+    await rebuild(state, mv.id)
 
     scheduler = getattr(state, "_scheduler", None)
     if scheduler is not None:

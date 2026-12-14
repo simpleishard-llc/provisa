@@ -47,6 +47,7 @@ const START: SourceFormState = {
   changeSignal: "ttl",
   sentinelPath: "",
   freshnessGate: false,
+  approvalHook: false,
   maxLiveConcurrency: "",
   path: "",
   allowedDomains: "",

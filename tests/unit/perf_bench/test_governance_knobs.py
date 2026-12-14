@@ -249,6 +249,7 @@ def _table(tid: int, columns: list[dict[str, Any]]) -> dict[str, Any]:
             "mvBusinessDayGrain": False,
             "enableAggregates": False,
             "enableGroupBy": False,
+            "approvalHook": False,
         }
     )
     return t
@@ -576,6 +577,7 @@ def test_the_table_save_is_the_editor_s(tmp_path: Path) -> None:
             "materialize": True,
             "businessKey": ["order_id"],
             "enableAggregates": True,
+            "approvalHook": True,
             "uniqueConstraints": [{"name": "u", "columns": ["order_id"]}],
             "live": {
                 "strategy": "kafka",

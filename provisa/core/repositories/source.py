@@ -41,7 +41,7 @@ KEPT_ON_FORM_EDIT: tuple[str, ...] = (
     "producer_command",
     "cache_catalog",
     "cache_schema",
-    "approval_hook",
+    "approval_hook",  # REQ-204: kept unless the form carries it (SourceInput.approval_hook)
     "is_system",
     "allowed_domains",
     "gql_naming_convention",

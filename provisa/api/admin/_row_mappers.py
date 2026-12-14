@@ -149,6 +149,7 @@ def _source_from_row(row, *, connection: bool) -> SourceType:
         sentinel_path=row.get("sentinel_path"),  # REQ-1148
         download_from=row.get("download_from"),  # REQ-2113
         freshness_gate=bool(row.get("freshness_gate", False)),  # REQ-860
+        approval_hook=row["approval_hook"],  # REQ-204
         gql_naming_convention=row.get("gql_naming_convention"),
         path=row.get("path") if connection else None,
         allowed_domains=list(row.get("allowed_domains") or []),

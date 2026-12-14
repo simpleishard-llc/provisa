@@ -324,6 +324,7 @@ def test_the_reason_is_shown_with_the_source_to_who_may_see_its_connection(monke
         "dialect": "postgres",
         "withdrawn": False,
         "setup_outcomes": {},
+        "approval_hook": False,  # REQ-204: the stored column
         "cdc": None,
     }
     assert _source_from_row(row, connection=True).indexes_unread == "permission denied"

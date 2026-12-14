@@ -783,6 +783,15 @@ The hook fires only when a query touches a scoped table or source, so every othe
 | `sources[].approval_hook: true` | All tables on that source trigger the hook |
 | `tables[].approval_hook: true` | That table triggers the hook |
 
+The flag of a table or a source is also set in the admin UI, as **Requires approval**:
+
+- For a table, on the **API** section of its form. It needs `table_registration`.
+- For a source, on the **Governance** section of its form. It needs `source_registration`.
+
+The table form says when its source's flag or `scope: all` already covers the table. Both forms say when no hook is configured. A flag set before then is kept, and applies once a hook is configured. The hook itself is set only in the configuration.
+
+A saved flag takes effect at once, as an applied configuration does, and is recorded in the change history. In the admin API it is `approvalHook` on `tables`, `sources`, `updateTable`, `createSource`, `updateSource` and `updateSourceAllowedDomains`; see [Admin GraphQL](admin-graphql.md). A save that leaves it out keeps the stored flag, and null is refused.
+
 ### Protocols
 
 Three transports are supported:

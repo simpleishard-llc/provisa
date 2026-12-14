@@ -65,6 +65,7 @@ from provisa.api.admin.capabilities import (
 from provisa.api.admin._retired_objects import RetiredObjectType
 from provisa.api.admin._text_embeddings import listed as _listed_embeddings
 from provisa.api.admin.types import (
+    ApprovalHookStatusType,
     JoinThroughType,
     JsonScalar,
     CombinedFileType,
@@ -2657,6 +2658,20 @@ class Query:  # REQ-021, REQ-042
             ],
             convergence_error=failure["cause"] if failure else None,
             convergence_error_at=failure["at"].isoformat() if failure else None,
+        )
+
+    @strawberry.field
+    def approval_hook(self, info: StrawberryInfo) -> ApprovalHookStatusType:  # REQ-204, REQ-247
+        """Whether an approval hook is in force and whether it covers every table, for the forms
+        that set a table's or a source's flag: told to who may edit either."""
+        if not has_capability(info, "source_registration"):
+            require_capability(info, "table_registration")
+        from provisa.api.app import state
+
+        config = state.approval_hook_config
+        return ApprovalHookStatusType(
+            configured=config is not None,
+            covers_all=config is not None and config.scope == "all",
         )
 
     @strawberry.field
