@@ -62,6 +62,7 @@ from botocore.exceptions import ClientError
 from dotenv import dotenv_values
 
 from tests.env_creds import env_file
+from tests.workflow_log import masked
 
 _ENV_FILE = env_file()
 
@@ -131,7 +132,7 @@ def _session() -> boto3.Session:
 def _password() -> str:
     """A Redshift-legal admin password: upper+lower+digit required, ``/ " @`` and space rejected."""
     body = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(24))
-    return f"Pv{body}9x"
+    return masked(f"Pv{body}9x")
 
 
 def _egress_ip() -> str:

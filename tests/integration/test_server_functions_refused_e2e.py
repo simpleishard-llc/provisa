@@ -33,6 +33,7 @@ import pytest
 import sqlalchemy as sa
 
 from tests.integration.worker_boot_harness import WorkerBoot
+from tests.workflow_log import masked
 
 pytestmark = [pytest.mark.integration]
 
@@ -54,7 +55,7 @@ def launch_role():
     function names: under it the refusal of ``provisa_fake_method`` is told as
     ``[REDACTED]_fake_method``. A superuser, as the shared role is: the launch makes its own
     database, control plane and sequence."""
-    role, password = f"h7_{uuid.uuid4().hex[:10]}", uuid.uuid4().hex
+    role, password = f"h7_{uuid.uuid4().hex[:10]}", masked(uuid.uuid4().hex)
     admin = sa.create_engine(
         f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}@{_PG_HOST}:{_PG_PORT}/provisa",
         isolation_level="AUTOCOMMIT",
