@@ -383,6 +383,8 @@ dev = [
     # openGauss's SQLAlchemy dialect (MIT): its values are read as the engine's in
     # tests/integration/test_nested_values_on_pg_wire_databases.py.
     "provisa[opengauss]",
+    # CockroachDB's (Apache-2.0): tests/integration/test_url_engine_psycopg2_reads.py.
+    "provisa[cockroachdb]",
 ]
 
 [build-system]

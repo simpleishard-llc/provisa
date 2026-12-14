@@ -154,6 +154,9 @@ OWNERS: dict[str, set[str]] = {
     },
     "psycopg2": {
         "provisa/federation/pg_runtime.py",
+        # REQ-2171: the readers of the PostgreSQL engine's connections and of the URL engines' over
+        # psycopg2: no connection of its own.
+        "provisa/federation/psycopg2_reads.py",
         "provisa/federation/pg_backend.py",
         "provisa/core/trino_system_catalogs.py",
     },

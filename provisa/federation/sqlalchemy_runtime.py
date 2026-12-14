@@ -172,10 +172,14 @@ def _opengauss_session(con: Any) -> None:
     default, writes 0.01 as ``.01``, which is no JSON number either. UTC: a timestamptz's text
     inside a statement's JSON is in the session's zone."""
     with con.cursor() as cur:
+        # Read first and put together here: the server refuses a list with an empty name in it, and
+        # an empty setting is neither NULL nor equal to '' in that compatibility.
+        cur.execute("SHOW behavior_compat_options")
+        held = [option for option in cur.fetchone()[0].split(",") if option]
         cur.execute(
-            "SELECT set_config('TimeZone', 'UTC', false), set_config('behavior_compat_options', "
-            "concat_ws(',', nullif(current_setting('behavior_compat_options'), ''), "
-            "'display_leading_zero'), false)"
+            "SELECT set_config('TimeZone', 'UTC', false), "
+            "set_config('behavior_compat_options', %s, false)",
+            (",".join([*held, "display_leading_zero"]),),
         )
     con.commit()  # rolled back, the settings would go with the transaction
 
