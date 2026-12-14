@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: a73b0017-b2d7-444a-90e4-8f1e9dd01a7c
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -521,6 +522,14 @@ def test_a_value_beyond_ascii_is_matched_as_each_writer_escapes_it():
     for written in (json.dumps(value), repr(value.encode()), quote(value), ascii(value), value):
         said = redaction.redact(f"refused: {written} .", "acme")
         assert "[REDACTED:auto:credential]" in said and "key" not in said, written
+
+
+@pytest.mark.parametrize(
+    "odd", ["\\\u00b2", "\\\u0669", "%zz%", "\\U99999999", "\\ud800", "\\", "\ud800"]
+)
+def test_what_looks_like_an_escape_and_is_none_stays_beside_a_value(odd):
+    redaction.note_secret_value("credential", PW)
+    assert redaction.client_redact(f"{odd} {PW}", "acme") == f"{odd} [REDACTED]"
 
 
 def test_the_rest_of_an_encoded_text_stays_as_it_was_written():

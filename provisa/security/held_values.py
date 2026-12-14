@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: a0c41e87-fbee-44ec-9ee4-c33ff472b3cb
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -174,7 +175,7 @@ def _escape(written: str) -> _Pieces:
     if len(written) > 2 and kind == "U":
         number = int(written[2:], 16)
         return [(chr(number) if number <= 0x10FFFF else "�", len(written))]
-    if kind.isdigit():
+    if kind in "01234567":  # not every digit Unicode knows is one of these
         return [(chr(int(written[1:], 8)), len(written))]
     return [(_CONTROLS.get(kind, kind), 2)]
 
