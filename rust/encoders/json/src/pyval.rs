@@ -634,11 +634,12 @@ impl Reader {
                 P::Dict(e)
             }
             Reader::Map(o, _, k, v) => {
-                let mut items = Vec::new();
+                // A dict, as a row holds it.
+                let mut entries = Vec::new();
                 for i in o[r] as usize..o[r + 1] as usize {
-                    items.push(P::Tuple(vec![k.get(i)?, v.get(i)?]));
+                    P::dict_set(&mut entries, key_text(k.get(i)?)?, v.get(i)?);
                 }
-                P::List(items)
+                P::Dict(entries)
             }
             Reader::Dict(k, _, v) => v.get(k[r])?,
             Reader::Union(ids, offs, kids) => {
@@ -714,6 +715,30 @@ fn union_at<'r>(ids: &[i8], offs: &Option<Vec<i32>>, kids: &'r [(i8, Reader)], r
         None => r,
     };
     (child, at)
+}
+
+/// A map's key as a JSON object's: its text, or what JSON writes of any other value.
+pub fn key_text(key: P<'_>) -> Res<Cow<'_, [u8]>> {
+    match key {
+        P::Str(s) => Ok(s),
+        P::Date(_) | P::Dt(_) | P::Time(_) | P::InfDate(_) | P::InfDt(..) => {
+            let mut text = Vec::new();
+            crate::pywrite::temporal_text(&mut text, &key);
+            Ok(Cow::Owned(text))
+        }
+        P::Bytes(b) => {
+            let mut text = Vec::new();
+            crate::text::hex_text(&mut text, &b);
+            Ok(Cow::Owned(text))
+        }
+        _ => {
+            let mut text = Vec::new();
+            crate::pywrite::write(&mut text, &key, 0)?;
+            // a string's quotes: what is written so here (a decimal, a uuid) has nothing escaped
+            let quoted = text.len() > 1 && text[0] == b'"';
+            Ok(Cow::Owned(if quoted { text[1..text.len() - 1].to_vec() } else { text }))
+        }
+    }
 }
 
 fn list_of(c: &Reader, from: usize, to: usize) -> Res<P<'_>> {

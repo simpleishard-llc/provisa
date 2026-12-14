@@ -917,12 +917,7 @@ fn write_json(f: &FieldDesc, v: &V, mask: Option<&Mask>, out: &mut Vec<u8>) -> R
             out.push(b']');
         }
         V::Nested(Reader::Map(o, keys, values, nulls), i) => {
-            // a list of (key, value) tuples: a dict keyed by str(key), or [] when empty; a read
-            // mask selects nothing inside one (_restrict_decoded keeps a tuple as it is)
-            if o[*i] == o[*i + 1] {
-                out.extend_from_slice(b"[]");
-                return Ok(());
-            }
+            // an object keyed by str(key), as a row's dict is; a read mask selects nothing inside one
             let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
             for j in o[*i]..o[*i + 1] {
                 let key = keys.get(j)?;

@@ -24,6 +24,7 @@ pub struct Cells<'py> {
     utc: Bound<'py, PyAny>,
     by_zoneinfo: Bound<'py, PyAny>,
     text_of: Bound<'py, PyAny>,
+    calendar_text: Bound<'py, PyAny>,
 }
 
 impl<'py> Cells<'py> {
@@ -39,6 +40,7 @@ impl<'py> Cells<'py> {
             utc: datetime.getattr("timezone")?.getattr("utc")?,
             by_zoneinfo: ir_arrow.getattr("_by_zoneinfo")?,
             text_of: ir_arrow.getattr("text_of")?,
+            calendar_text: py.import("provisa.core.ir_types")?.getattr("CalendarText")?,
         })
     }
 
@@ -144,25 +146,34 @@ impl<'py> Cells<'py> {
         if let Ok(l) = v.downcast::<PyList>() {
             let mut items = Vec::with_capacity(l.len());
             for item in l.iter() {
-                items.push(self.read(&item, None)?);
+                items.push(self.member(&item)?);
             }
             return Ok(PyVal::List(items));
         }
         if let Ok(t) = v.downcast::<PyTuple>() {
             let mut items = Vec::with_capacity(t.len());
             for item in t.iter() {
-                items.push(self.read(&item, None)?);
+                items.push(self.member(&item)?);
             }
             return Ok(PyVal::Tuple(items));
         }
         if let Ok(d) = v.downcast::<PyDict>() {
             let mut entries = Vec::with_capacity(d.len());
             for (k, item) in d.iter() {
-                entries.push((self.read(&k, None)?, self.read(&item, None)?));
+                entries.push((self.member(&k)?, self.member(&item)?));
             }
             return Ok(PyVal::Dict(entries));
         }
         Ok(PyVal::Str(self.text_of.call1((v, kind))?.extract()?))
+    }
+
+    /// A value a list, a struct or a map holds, which is JSON: a date past Python's calendar is the
+    /// text PostgreSQL's JSON writes of it.
+    fn member(&self, v: &Bound<'py, PyAny>) -> PyResult<PyVal> {
+        if v.is_instance(&self.calendar_text)? {
+            return Ok(PyVal::Str(v.getattr("iso_text")?.extract()?));
+        }
+        self.read(v, None)
     }
 
     fn datetime(&self, d: &Bound<'py, PyDateTime>) -> PyResult<PyVal> {

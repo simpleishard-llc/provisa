@@ -21,6 +21,7 @@ from __future__ import annotations
 import datetime
 import decimal
 import ipaddress
+import json
 import math
 import re
 import struct
@@ -30,6 +31,7 @@ from decimal import Decimal
 from typing import Any
 
 from buenavista.core import BVType
+from dateutil.relativedelta import relativedelta
 
 import provisa.pgwire.cast_types as ct
 import provisa.pgwire.server as srv
@@ -73,6 +75,13 @@ DEFECTS = {
     "timestamp_text_cell": "a timestamp read as PostgreSQL's text (BC, past year 9999, infinity) "
     "is sent as timestamp_out wrote it, and in binary as timestamp_send of it (the product raised "
     "AttributeError; REQ-2171)",
+    "nested_text": "a struct, map or list in a column of text is its JSON, as a column of its own "
+    "type is sent (the product sent Python's repr of it; REQ-589)",
+    "json_members": "a date, a decimal or any other value JSON has no type for is written in a "
+    "struct, map or list as PostgreSQL's to_json writes it (json.dumps refuses it)",
+    "json_text": "a string in JSON keeps its characters, and a float that is not finite is its text "
+    "in quotes (json.dumps escapes every character past ASCII, and writes a bare NaN, which is no "
+    "JSON)",
 }
 
 
@@ -102,6 +111,71 @@ def numeric_binary(v: Any) -> bytes:
     exact = decimal.Context(prec=decimal.MAX_PREC, Emax=decimal.MAX_EMAX, Emin=decimal.MIN_EMIN)
     with decimal.localcontext(exact):
         return _ORIGINAL_NUMERIC_BINARY(d)
+
+
+# --- JSON ---
+
+
+def _member_text(v: Any) -> str:
+    """What the string to_json makes of a value says: a date or timestamp in ISO form, any other
+    its type's own text."""
+    if isinstance(v, (datetime.date, PgDay, PgStamp)):
+        stamp = isinstance(v, (datetime.datetime, PgStamp))
+        said = timestamp_text(v) if stamp else date_text(v)
+        if not stamp or said.endswith("infinity"):
+            return said
+        day, clock = said.split(" ", 1)
+        clock, era, _ = clock.partition(" BC")
+        if re.search(r"[+-]\d\d$", clock):
+            clock += ":00"
+        return f"{day}T{clock}{era}"
+    for held, bvtype in (
+        (datetime.time, BVType.TIME if getattr(v, "tzinfo", None) is None else BVType.TIMETZ),
+        (datetime.timedelta, BVType.INTERVAL),
+        (relativedelta, BVType.INTERVAL),
+        (bytes, BVType.BYTES),
+        (Decimal, BVType.DECIMAL),
+        (_INTERFACES, BVType.TEXT),
+    ):
+        if isinstance(v, held):
+            return bp.BVTYPE_TO_PGTYPE[bvtype][1](v)
+    return str(v)
+
+
+def json_text(v: Any) -> str:
+    """``v`` as PostgreSQL's JSON, with json.dumps' separators."""
+    if isinstance(v, dict):
+        members = ((k if isinstance(k, str) else _key(k), json_text(x)) for k, x in v.items())
+        return "{" + ", ".join(f"{_quoted(k)}: {x}" for k, x in members) + "}"
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(json_text(x) for x in v) + "]"
+    if isinstance(v, (PgDay, PgStamp)):
+        return _quoted(_member_text(v))
+    if isinstance(v, float) and not math.isfinite(v):
+        return json.dumps(json.dumps(v))
+    if v is None or isinstance(v, (bool, int, float)):
+        return json.dumps(v)
+    if isinstance(v, Decimal) and v.is_finite():
+        return numeric_text(v)
+    return _quoted(v if isinstance(v, str) else _member_text(v))
+
+
+def _quoted(text: str) -> str:
+    return json.dumps(text, ensure_ascii=False)
+
+
+def _key(k: Any) -> str:
+    said = json_text(k)
+    return json.loads(said) if said.startswith('"') else said
+
+
+def _json_or_text(v: Any) -> str:
+    return v if isinstance(v, str) else json_text(v)
+
+
+def _nested_as_json(write: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    """``write``, given a struct, map or list as its JSON."""
+    return lambda v: write(json_text(v) if isinstance(v, (dict, list, tuple)) else v)
 
 
 # --- arrays ---
@@ -710,6 +784,12 @@ def pg17() -> Iterator[None]:
             table[stamp] = (oid, timestamp_text, _stamp_binary(binary, zoned))
         _setattr(stack, python_ref, "column_values", _reading_days(python_ref.column_values))
         table.update(_ranges())
+        for kind, (oid, text, binary) in list(table.items()):
+            if kind in (t.BOOL, t.BYTES, t.OIDVECTOR, t.INT2VECTOR):
+                continue  # what these make of a list is not its text
+            table[kind] = (oid, _nested_as_json(text), _nested_as_json(binary))
+        table[t.JSON] = (114, _json_or_text, lambda v: _json_or_text(v).encode("utf-8"))
+        table[t.JSONB] = (3802, _json_or_text, lambda v: b"\x01" + _json_or_text(v).encode("utf-8"))
         table.update(_arrays())
 
         def coerced(qr: Any, row: Any) -> list:

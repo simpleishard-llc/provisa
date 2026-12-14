@@ -208,12 +208,14 @@ pub fn type_error(what: &str, v: &PyVal) -> EncErr {
 
 // --- from Arrow ---
 
-/// What a field's extension type says its storage holds: a UUID (arrow.uuid), or one of DuckDB's
-/// types Arrow has no match for, carried in DuckDB's own bytes by its lossless export.
+/// What a field's extension type says its storage holds: a UUID (arrow.uuid), a boolean
+/// (arrow.bool8), or one of DuckDB's types Arrow has no match for, carried in DuckDB's own bytes by its lossless export.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ext {
     Plain,
     Uuid,
+    /// A boolean held in a byte (arrow.bool8), as DuckDB's lossless export carries one.
+    Bool8,
     DuckDb(duckdb::Kind),
 }
 
@@ -224,6 +226,7 @@ impl Ext {
         }
         match f.metadata().get("ARROW:extension:name").map(String::as_str) {
             Some("arrow.uuid") => Ext::Uuid,
+            Some("arrow.bool8") => Ext::Bool8,
             _ => Ext::Plain,
         }
     }
@@ -290,7 +293,7 @@ impl Reader {
     }
 
     pub fn get(&self, i: usize) -> R<PyVal> {
-        value_at(&self.arr, i, self.ext, self.tz.as_ref(), true)
+        value_at(&self.arr, i, self.ext, self.tz.as_ref())
     }
 }
 
@@ -305,10 +308,10 @@ fn dec_of(text: &str, scale: i8) -> PyVal {
     })
 }
 
-/// A timestamp column's value: `top` is a column (not a list element), the level column_values
-/// marks infinities at.
-fn timestamp_at(raw: i64, unit: TimeUnit, tz: Option<&(TzSpec, TzRepr)>, top: bool) -> R<PyVal> {
-    if top && unit == TimeUnit::Microsecond {
+/// A timestamp's value, PostgreSQL's infinities at any depth as a row holds them
+/// (duckdb_arrow._nested_temporal).
+fn timestamp_at(raw: i64, unit: TimeUnit, tz: Option<&(TzSpec, TzRepr)>) -> R<PyVal> {
+    if unit == TimeUnit::Microsecond {
         let inf = temporal::timestamp_infinity(raw);
         if inf != 0 {
             // infinite_timestamp: datetime.max or min, in datetime.timezone.utc when aware
@@ -370,7 +373,15 @@ pub fn interval_value(months: i128, days: i128, micros: i128) -> PyVal {
     PyVal::Interval(rd)
 }
 
-fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>, top: bool) -> R<PyVal> {
+/// `d[k] = v`: a repeated key keeps its first position, and its last value.
+fn dict_set(items: &mut Vec<(PyVal, PyVal)>, k: PyVal, v: PyVal) {
+    match items.iter_mut().find(|(n, _)| *n == k) {
+        Some(slot) => slot.1 = v,
+        None => items.push((k, v)),
+    }
+}
+
+fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>) -> R<PyVal> {
     if arr.is_null(i) {
         return Ok(PyVal::None);
     }
@@ -385,6 +396,7 @@ fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>, t
     Ok(match arr.data_type() {
         DataType::Null => PyVal::None,
         DataType::Boolean => PyVal::Bool(typed::<BooleanArray>(arr).value(i)),
+        DataType::Int8 if ext == Ext::Bool8 => PyVal::Bool(typed::<Int8Array>(arr).value(i) != 0),
         DataType::Int8 => int!(Int8Type),
         DataType::Int16 => int!(Int16Type),
         DataType::Int32 => int!(Int32Type),
@@ -413,7 +425,7 @@ fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>, t
         DataType::FixedSizeBinary(_) => PyVal::Bytes(typed::<FixedSizeBinaryArray>(arr).value(i).to_vec()),
         DataType::Date32 => {
             let v = typed::<Date32Array>(arr).value(i);
-            let inf = if top { temporal::date_infinity(v) } else { 0 };
+            let inf = temporal::date_infinity(v);
             match inf {
                 0 => {
                     temporal::check_date(v as i64)?;
@@ -431,7 +443,7 @@ fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>, t
         DataType::Timestamp(unit, _) => {
             let raw =
                 typed::<Int64Array>(&arrow::compute::cast(arr, &DataType::Int64).expect("timestamp storage")).value(i);
-            timestamp_at(raw, *unit, tz, top)?
+            timestamp_at(raw, *unit, tz)?
         }
         DataType::Time32(unit) => {
             let raw = typed::<Int32Array>(&arrow::compute::cast(arr, &DataType::Int32).expect("time storage")).value(i)
@@ -465,7 +477,7 @@ fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>, t
             let item = Ext::of(f);
             let mut items = Vec::with_capacity(e - s);
             for j in s..e {
-                items.push(value_at(&values, j, item, nested_tz(&values)?.as_ref(), false)?);
+                items.push(value_at(&values, j, item, nested_tz(&values)?.as_ref())?);
             }
             PyVal::List(items)
         }
@@ -474,13 +486,8 @@ fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>, t
             let mut items: Vec<(PyVal, PyVal)> = Vec::with_capacity(fields.len());
             for (k, f) in fields.iter().enumerate() {
                 let col = a.column(k).clone();
-                let v = value_at(&col, i, Ext::of(f), nested_tz(&col)?.as_ref(), false)?;
-                let key = PyVal::Str(f.name().clone());
-                // to_pylist folds a repeated field name into one key, the last value kept
-                match items.iter_mut().find(|(n, _)| *n == key) {
-                    Some(slot) => slot.1 = v,
-                    None => items.push((key, v)),
-                }
+                let v = value_at(&col, i, Ext::of(f), nested_tz(&col)?.as_ref())?;
+                dict_set(&mut items, PyVal::Str(f.name().clone()), v);
             }
             PyVal::Dict(items)
         }
@@ -492,21 +499,22 @@ fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>, t
                 DataType::Struct(kv) if kv.len() == 2 => (Ext::of(&kv[0]), Ext::of(&kv[1])),
                 _ => (Ext::Plain, Ext::Plain),
             };
-            let mut items = Vec::new();
+            // A dict, as a row holds it (duckdb_arrow.arrow_rows).
+            let mut items: Vec<(PyVal, PyVal)> = Vec::new();
             for j in o[i] as usize..o[i + 1] as usize {
-                let k = value_at(&keys, j, key_ext, nested_tz(&keys)?.as_ref(), false)?;
-                let v = value_at(&values, j, item_ext, nested_tz(&values)?.as_ref(), false)?;
-                items.push(PyVal::Tuple(vec![k, v]));
+                let k = value_at(&keys, j, key_ext, nested_tz(&keys)?.as_ref())?;
+                let v = value_at(&values, j, item_ext, nested_tz(&values)?.as_ref())?;
+                dict_set(&mut items, k, v);
             }
-            PyVal::List(items)
+            PyVal::Dict(items)
         }
         DataType::Dictionary(_, value_type) => {
             let decoded = arrow::compute::cast(arr, value_type).map_err(|e| EncErr::Value(e.to_string()))?;
-            return value_at(&decoded, i, ext, tz, top);
+            return value_at(&decoded, i, ext, tz);
         }
         DataType::Union(fields, mode) => {
             // The value is the member's whose type code it carries, read as a column of that type
-            // (duckdb_arrow._union_values), its infinities with it at any depth.
+            // (duckdb_arrow._union_values).
             let a = typed::<UnionArray>(arr);
             let code = a.type_id(i);
             let (_, f) = fields.iter().find(|(id, _)| *id == code).expect("a declared type code");
@@ -515,7 +523,7 @@ fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>, t
                 UnionMode::Sparse => i,
             };
             let member = a.child(code);
-            value_at(member, at, Ext::of(f), nested_tz(member)?.as_ref(), true).map(infinity_as_text)?
+            value_at(member, at, Ext::of(f), nested_tz(member)?.as_ref()).map(infinity_as_text)?
         }
         other => return Err(EncErr::Type(format!("no row value for Arrow type {other}"))),
     })
@@ -655,7 +663,7 @@ fn push_clock(out: &mut String, us: i64, ns: Option<u16>) {
 }
 
 /// The utcoffset as datetime.isoformat writes it: +HH:MM, then :SS when there are seconds.
-fn push_iso_offset(out: &mut String, seconds: i32) {
+pub fn push_iso_offset(out: &mut String, seconds: i32) {
     out.push(if seconds < 0 { '-' } else { '+' });
     let a = seconds.unsigned_abs() as i64;
     push_pad(out, a / 3600, 2);
