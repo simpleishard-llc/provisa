@@ -153,6 +153,7 @@ export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknow
       fakeStable: c.fakeStable || false,
       syntheticRule: c.syntheticRule?.trim() || null,
       suppliedTags: keptTags(c), // REQ-1923: a registration's; a registered column has none
+      tags: c.tags, // REQ-2282: likewise
     })),
   };
 }
