@@ -10,17 +10,19 @@
 
 """A stand-in Salesforce org (REQ-1946): the REST calls both Salesforce connectors read an org
 through, answered over HTTP. An access-token source's ``instance_url`` names it, and the real
-pgwire-salesforce server and the real trino-salesforce plugin both read it."""
+pgwire-salesforce server and the real trino-salesforce plugin both read it. Its query call answers
+the SOQL both send (:func:`_records`)."""
 
 from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 #: Each sObject of the org and its fields, named and typed as Salesforce describes them.
 SOBJECTS: dict[str, dict[str, str]] = {
@@ -72,6 +74,22 @@ PROSE: dict[str, set[str]] = {
     "FeedComment": {"CommentBody"},
 }
 
+#: The org's records, by sObject; one not here has none.
+RECORDS: dict[str, list[dict[str, str]]] = {
+    "CaseComment": [
+        {
+            "Id": "00a000000000001AAA",
+            "ParentId": "500000000000001AAA",
+            "CommentBody": "The courier never came",
+        },
+        {
+            "Id": "00a000000000002AAA",
+            "ParentId": "500000000000002AAA",
+            "CommentBody": "Please send the invoice again",
+        },
+    ],
+}
+
 _LENGTHS = {"id": 18, "reference": 18, "textarea": 32000}
 _DESCRIBE = re.compile(r"^/services/data/[^/]+/sobjects/([^/]+)/describe$")
 _LIST = re.compile(r"^/services/data/[^/]+/sobjects/?$")
@@ -98,20 +116,45 @@ def _describe(sobject: str) -> dict:
     }
 
 
-def _answer(path: str) -> dict | None:
+_SOQL = re.compile(r"^SELECT (?P<fields>.+?) FROM (?P<sobject>\w+)(?P<rest>.*)$", re.DOTALL)
+
+
+def _records(soql: str) -> list[dict]:
+    """The records ``soql`` selects. Both connectors send one sObject's fields with comparisons,
+    an order and a limit: that much of SOQL is SQL but for its null, so SQLite runs it. A field
+    the org does not have is an error, as it is to Salesforce."""
+    asked = _SOQL.match(soql)
+    assert asked is not None, soql
+    sobject = asked["sobject"]
+    fields = [name.strip() for name in asked["fields"].split(",")]
+    rest = asked["rest"].replace("!= null", "IS NOT NULL").replace("= null", "IS NULL")
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute(f'CREATE TABLE "{sobject}" ({", ".join(SOBJECTS[sobject])})')
+        for record in RECORDS.get(sobject, []):
+            row = [record.get(name) for name in SOBJECTS[sobject]]
+            db.execute(f'INSERT INTO "{sobject}" VALUES ({", ".join("?" * len(row))})', row)
+        rows = db.execute(f'SELECT {", ".join(fields)} FROM "{sobject}"{rest}').fetchall()
+    return [
+        {"attributes": {"type": sobject}, **dict(zip(fields, row, strict=True))} for row in rows
+    ]
+
+
+def _answer(path: str, query: str) -> dict | None:
     if _LIST.match(path):
         return {"sobjects": [{"name": n, "label": n, "queryable": True} for n in SOBJECTS]}
     described = _DESCRIBE.match(path)
     if described and described[1] in SOBJECTS:
         return _describe(described[1])
     if _QUERY.match(path):
-        return {"totalSize": 0, "done": True, "records": []}
+        records = _records(parse_qs(query)["q"][0])
+        return {"totalSize": len(records), "done": True, "records": records}
     return None
 
 
 class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
-        answer = _answer(urlsplit(self.path).path)
+        asked = urlsplit(self.path)
+        answer = _answer(asked.path, asked.query)
         body = json.dumps(answer if answer is not None else [{"errorCode": "NOT_FOUND"}]).encode()
         self.send_response(200 if answer is not None else 404)
         self.send_header("Content-Type", "application/json")
