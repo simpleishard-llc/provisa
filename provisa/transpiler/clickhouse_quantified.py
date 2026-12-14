@@ -139,7 +139,10 @@ def _with_rows(node: exp.Expr, every: bool, membership: bool, rows: exp.Expr) ->
         told = _of_rows(_COUNTS, rows)
     else:
         told = _of_rows(_EXTREMES, rows)
-        least, greatest = (_form(f"tupleElement(__told, {at})", told=told) for at in (3, 4))
+        least, greatest = (
+            _form("tupleElement(__told, __at)", told=told, at=exp.Literal.number(at))
+            for at in (3, 4)
+        )
         decided = _holds(node, every, least, greatest)
         decided = exp.Not(this=exp.Paren(this=decided)) if every else decided
     unknown_where = _form(

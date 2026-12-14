@@ -116,15 +116,25 @@ def _parameter_type(value: Any) -> str:
 def _list_type(values: Sequence[Any]) -> str:
     """The ClickHouse type a bound list is sent as: an array of the one type that holds each of
     its values, nullable where one is null."""
+    from decimal import Decimal
+
     held = [value for value in values if value is not None]
-    types = {_parameter_type(value) for value in held}
+    decimals = [value for value in held if isinstance(value, Decimal)]
+    if decimals and all(type(value) in (int, Decimal) for value in held):
+        # One scale holds each: that of the value with the most digits after its point.
+        types = {_parameter_type(min(decimals, key=lambda value: int(value.as_tuple().exponent)))}
+    else:
+        types = {_parameter_type(value) for value in held}
     if len(types) > 1 and types <= {"Int64", "Float64"}:
         types = {"Float64"}
     if len(types) > 1:
         raise TypeError(f"ClickHouse cannot bind a list of values of {', '.join(sorted(types))}")
     # A list of no value has no type of its own: '[]' is read as one of text, which casts to any.
     (element,) = types or {"String"}
-    return f"Array({element if len(held) == len(values) else f'Nullable({element})'})"
+    of = exp.DataType.build(element, dialect="clickhouse")
+    of.set("nullable", len(held) < len(values))
+    listed = exp.DataType(this=exp.DataType.Type.ARRAY, expressions=[of], nested=True)
+    return listed.sql("clickhouse")
 
 
 #: How the engine takes a statement's values (REQ-913, REQ-1194): each parameter a typed

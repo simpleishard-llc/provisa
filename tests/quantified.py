@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 from datetime import date
+from decimal import Decimal
 
 import pytest
 
@@ -142,6 +143,11 @@ MORE = [
         ["(n = ANY($1)) IS NULL", "(n > ALL($1)) IS NOT NULL", "NOT (n = ANY($1) AND id < 9)"],
         [[1, None]],
         id="a comparison asked whether it is null",
+    ),
+    pytest.param(
+        _over("$1::numeric[]", "n::numeric"),
+        [[Decimal("2.5"), Decimal("3"), None, Decimal("0.125")]],
+        id="bound decimals of two scales",
     ),
     pytest.param(_over("$1", "placed"), [[date(2026, 1, 1), date(2026, 1, 4)]], id="bound dates"),
 ]
