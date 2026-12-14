@@ -59,7 +59,7 @@ from provisa.compiler import walk_checks
 class _Base:
     """A column of one instance of a registered table."""
 
-    instance: int  # id() of the exp.Table node reading it
+    instance: int  # where the statement reads it (statement_order)
     table_id: int
     column: str
     #: The same column as each marked view it is read through gives it, outermost last: a column
@@ -127,6 +127,31 @@ class Unrelated:
 
 #: A registered relationship's key: (table id, table id, columns, columns).
 RelationshipKey = tuple[int, int, tuple[str, ...], tuple[str, ...]]
+
+
+def statement_order(tree: exp.Expr) -> dict[int, int]:
+    """Each table and query of ``tree``, by its node's id(), numbered from 1 in the order the
+    statement writes them (a WITH comes before the query it is written ahead of).
+
+    The number is the instance the guard knows a read by. Refusals are named and ordered by
+    instance, so the same statement names the same pairs in every process; ids of nodes are
+    addresses in memory, and say nothing of the statement."""
+    numbers: dict[int, int] = {}
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (exp.Table, exp.Query)):
+            numbers.setdefault(id(node), len(numbers) + 1)
+        ahead = node.args.get("with_")
+        stack.extend(n for n in node.iter_expressions(reverse=True) if n is not ahead)
+        if ahead is not None:
+            stack.append(ahead)
+    return numbers
+
+
+def _in_order(bases: set[_Base]) -> list[_Base]:
+    """``bases`` in the order the statement reads them."""
+    return sorted(bases, key=lambda b: (b.instance, b.column))
 
 
 @dataclass(frozen=True)
@@ -489,7 +514,8 @@ class _Pieces:
 
 
 class _Resolver:
-    def __init__(self, resolve_table_id: Any, columns_of: Any) -> None:
+    def __init__(self, root: exp.Expr, resolve_table_id: Any, columns_of: Any) -> None:
+        self._number = statement_order(root)
         self._table_id = resolve_table_id
         self._columns_of = columns_of
         self._choices: dict[int, _Choice] = {}
@@ -534,7 +560,7 @@ class _Resolver:
                 )
                 if view_id is None:
                     continue
-                instance = id(source.expression)
+                instance = self._number[id(source.expression)]
                 self.table_of[instance] = view_id
                 self.view_instances.add(instance)
                 self._view_sources.add(id(source))
@@ -564,8 +590,13 @@ class _Resolver:
         table_id = self._table_id(table)
         if table_id is None:
             return None
-        self.table_of[id(table)] = table_id
-        return _Base(id(table), table_id, "")
+        instance = self.instance(table)
+        self.table_of[instance] = table_id
+        return _Base(instance, table_id, "")
+
+    def instance(self, table: exp.Table) -> int:
+        """The instance ``table``, a node of the statement, is."""
+        return self._number[id(table)]
 
     def one(self, instances: frozenset[int]) -> _Choice:
         """The one set ``instances``."""
@@ -759,7 +790,8 @@ def unrelated_tables(
     composite: CompositeKeys = NO_COMPOSITE_KEYS,
 ) -> list[Unrelated]:
     """The pairs of registered tables ``tree`` combines outside the ``registered`` relationships
-    -- (table id, table id, column, column), both directions. ``computed``: the relationships
+    -- (table id, table id, column, column), both directions -- in the order the statement reads
+    them, the same on every run. ``computed``: the relationships
     registered with a computed side, as (table id, table id, form, form), both directions, each
     form as :func:`registered_form` writes it. ``constants``: those whose source side is a
     constant, as (source table id, target table id, the constant, the target side's form) -- the
@@ -903,7 +935,7 @@ def _unrelated_in(
     primary_keys: Mapping[int, frozenset[str]],
     composite: CompositeKeys,
 ) -> list[Unrelated]:
-    resolver = _Resolver(resolve_table_id, columns_of)
+    resolver = _Resolver(root.expression, resolve_table_id, columns_of)
     # (instance, instance) -> the composite-key column pairs the statement equates between them,
     # each in both directions as (table id, table id, column, column)
     part_of_key: dict[frozenset[int], set[tuple[int, int, str, str]]] = {}
@@ -933,12 +965,13 @@ def _unrelated_in(
     edges: set[frozenset[int]] = set()  # registered pairings, by instance pair
     # Each set of instances combined, by the choice of union branches it may be (_Choice).
     groups: list[_Choice] = []
-    found: list[Unrelated] = []
+    # Each refusal -> the two instances, in statement order, it is first made of.
+    found: dict[Unrelated, tuple[int, int]] = {}
     table_of = resolver.table_of
 
-    def refuse(item: Unrelated) -> None:
-        if item not in found:
-            found.append(item)
+    def refuse(item: Unrelated, a: int, b: int) -> None:
+        at = (min(a, b), max(a, b))
+        found[item] = min(at, found.get(item, at))
 
     def exempt(instance: int) -> bool:
         return instance in unread or exempt_table(table_of[instance])
@@ -952,8 +985,9 @@ def _unrelated_in(
         """A pairing of columns the statement makes: registered, or refused -- naming the
         condition as written, and each side of it read through a derived table or a CTE
         (``sides``), when the statement writes one."""
-        for a in left:
-            for b in right:
+        rights = _in_order(right)
+        for a in _in_order(left):
+            for b in rights:
                 if a.instance == b.instance or exempt(a.instance) or exempt(b.instance):
                     continue
                 through = next(
@@ -1010,7 +1044,9 @@ def _unrelated_in(
                             written=None if written is None else written.sql(dialect="postgres"),
                             left_written=x_said,
                             right_written=y_said,
-                        )
+                        ),
+                        a.instance,
+                        b.instance,
                     )
 
     def filters_only(a: int, b: int) -> bool:
@@ -1029,7 +1065,7 @@ def _unrelated_in(
             # One table filtered by its own rows, on whatever condition.
             edges.update(frozenset({a, b}) for a in held for b in held if a < b)
         elif len(held) >= 2:
-            refuse(Unrelated(tables[0], tables[-1], NOT_EQUALITY))
+            refuse(Unrelated(tables[0], tables[-1], NOT_EQUALITY), held[0], held[1])
 
     def columns_paired(scope: Scope, condition: exp.Expr, left: exp.Expr, right: exp.Expr) -> bool:
         """Whether ``condition`` equates two columns, ``left`` and ``right``, which pair() then
@@ -1063,9 +1099,11 @@ def _unrelated_in(
                     # Joined on FALSE: what a pattern naming a relationship that does not
                     # connect its two tables lowers to.
                     joined_source = scope.sources.get(join.this.alias_or_name)
-                    if isinstance(joined_source, exp.Table) and id(joined_source) in table_of:
-                        for other in reach - {id(joined_source)}:
-                            never_true.add(frozenset({id(joined_source), other}))
+                    if isinstance(joined_source, exp.Table):
+                        false_of = resolver.instance(joined_source)
+                        if false_of in table_of:
+                            for other in reach - {false_of}:
+                                never_true.add(frozenset({false_of, other}))
                 named = [u.name for u in join.args.get("using") or []]
                 joined = join.this
                 source = scope.sources.get(joined.alias_or_name)
@@ -1206,7 +1244,7 @@ def _unrelated_in(
             # combined with the view's own instance as well, which is what its condition relates
             # it to along the view's relationships (pair's ``through``).
             through_views = {v.instance for b in resolver.resolve(scope, column) for v in b.views}
-            for instance in resolver.touched(scope, column):
+            for instance in sorted(resolver.touched(scope, column)):
                 if instance in reach:
                     continue  # one of its own, whichever branch of a union it reads it from
                 if own.reach:
@@ -1223,7 +1261,7 @@ def _unrelated_in(
             edges.add(instances)
         else:
             for column in sorted(columns):
-                refuse(Unrelated(table_id, table_id, UNREGISTERED, column, column))
+                refuse(Unrelated(table_id, table_id, UNREGISTERED, column, column), *instances)
     # Two instances joined on a composite key's columns are related when some such key has every
     # one of its column pairs equated between them; on part of it, the part is refused.
     for instances, equated in part_of_key.items():
@@ -1237,7 +1275,7 @@ def _unrelated_in(
             continue
         for a, b, x, y in sorted(equated):
             if (a, x) <= (b, y):
-                refuse(Unrelated(a, b, PARTIAL_KEY, x, y))
+                refuse(Unrelated(a, b, PARTIAL_KEY, x, y), *instances)
 
     # Tables a statement combines must be connected by its registered pairings: one combined
     # with nothing relating it to the rest is a product of the two.
@@ -1271,8 +1309,12 @@ def _unrelated_in(
             tables = sorted((table_of[first], table_of[apart]))
             # Already refused for how it relates them: said once, as that.
             if not any({f.left_table, f.right_table} == set(tables) for f in found):
-                refuse(Unrelated(tables[0], tables[1], NEVER_TRUE if said else NO_CONDITION))
-    return found
+                refuse(
+                    Unrelated(tables[0], tables[1], NEVER_TRUE if said else NO_CONDITION),
+                    first,
+                    apart,
+                )
+    return sorted(found, key=found.__getitem__)
 
 
 def self_columns(resolver: _Resolver, source: Any) -> set[str]:
