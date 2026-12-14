@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -201,6 +201,33 @@ async def seeded_table_names(conn: "Connection") -> frozenset[str]:  # REQ-1634
             f"{row['source_id']}.{row['schema_name']}.{row['table_name']}",
         )
     )
+
+
+def product_member_namer(
+    tables: list[dict[str, Any]], *, left_out: frozenset[int]
+) -> Callable[[int, str], str]:  # REQ-1634
+    """How a written configuration names a table, by its id, in a data product of a domain: its
+    virtual name, which is read in the product's domain, or ``source.schema.table`` where that name
+    would be read as another table: the product's domain has another of the name, or another domain
+    has one and this table is not in the product's domain (a sample's view) or is left out of the
+    configuration (``left_out``)."""
+    by_id = {int(t["id"]): t for t in tables}
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for t in tables:
+        by_name.setdefault(str(t.get("alias") or t["table_name"]), []).append(t)
+
+    def member_name(table_id: int, domain_id: str) -> str:
+        table = by_id[table_id]
+        name = str(table.get("alias") or table["table_name"])
+        elsewhere = table["domain_id"] != domain_id or table_id in left_out
+        if any(
+            other is not table and (elsewhere or other["domain_id"] == domain_id)
+            for other in by_name[name]
+        ):
+            return f"{table['source_id']}.{table['schema_name']}.{table['table_name']}"
+        return name
+
+    return member_name
 
 
 _PROFILE_RESULT = re.compile(r"(.+)_(\d+)_profile_(\w+)")
@@ -502,6 +529,18 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
     # A table is named in a configuration by its virtual name: its alias when it has one.
     name_of = {int(t["id"]): str(t.get("alias") or t["table_name"]) for t in tables}
 
+    all_sources = await _all_sources(conn)
+    # REQ-1921: the model the process runs leaves a withdrawn table out too (runtime_model).
+    withdrawn_sources = {s["id"] for s in all_sources if s.get("withdrawn")}
+    member_name = product_member_namer(
+        tables,
+        left_out=frozenset(
+            i
+            for i, t in by_id.items()
+            if i in internal or t["withdrawn"] or t["source_id"] in withdrawn_sources
+        ),
+    )
+
     def _refs_internal(row: dict[str, Any]) -> bool:
         ids = [row.get(k) for k in ("source_table_id", "target_table_id", "table_id")]
         return any(i is not None and int(i) in system for i in ids)
@@ -567,12 +606,12 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
     model = {
         "stores": stores,
         "regions": regions,
-        "sources": await _all_sources(conn),
+        "sources": all_sources,
         "domains": await _domains(conn),
         "roles": await _roles(conn),
         "data_products": [
             # REQ-1634 STATUS: the stored successor_id is the config's ``successor``; its members
-            # are named as the configuration names them (a table by its virtual name).
+            # are named as the configuration names them (product_member_namer).
             _written(
                 DataProduct.model_validate(
                     _fields(
@@ -581,7 +620,7 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
                             **row,
                             "successor": row["successor_id"],
                             "tables": sorted(
-                                name_of[t]
+                                member_name(t, row["domain_id"])
                                 for t in await data_product_repo.member_table_ids(conn, row["id"])
                             ),
                             "commands": await data_product_repo.member_command_names(
@@ -591,7 +630,10 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
                             "offers": [
                                 {
                                     **_fields(DeclaredOffer, offer),
-                                    "sample_views": [name_of[v] for v in offer["sample_views"]],
+                                    "sample_views": [
+                                        member_name(v, row["domain_id"])
+                                        for v in offer["sample_views"]
+                                    ],
                                 }
                                 for offer in await offer_repo.list_offers(conn, row["id"])
                             ],

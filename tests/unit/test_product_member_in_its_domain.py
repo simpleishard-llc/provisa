@@ -311,10 +311,10 @@ async def test_a_withdrawn_member_does_not_read_as_the_other_domains_table(db, w
     assert running.data_products[0].tables == ["shop.public.pets"]
 
 
-def test_a_member_is_written_in_full_where_its_domain_has_two_of_its_name():
+def test_a_member_is_written_in_full_where_its_name_would_be_read_as_another_table():
     """No registration makes a second address in one domain (REQ-1933); a store that holds two is
     still written so that each is read back as itself."""
-    from provisa.core.store_config import product_member_names
+    from provisa.core.store_config import product_member_namer
 
     def row(table_id: int, source: str, domain: str, alias: str | None = None) -> dict[str, Any]:
         return {
@@ -332,9 +332,13 @@ def test_a_member_is_written_in_full_where_its_domain_has_two_of_its_name():
         row(3, "lake", "clinic"),
         row(4, "crm", "pet-store", alias="animals"),
     ]
-    assert product_member_names(rows, left_out=frozenset()) == {
-        1: "shop.public.pets",
-        2: "erp.public.pets",
-        3: "pets",
-        4: "animals",
-    }
+    named = product_member_namer(rows, left_out=frozenset())
+    assert [named(i, "pet-store") for i in (1, 2, 4)] == [
+        "shop.public.pets",
+        "erp.public.pets",
+        "animals",
+    ]
+    assert named(3, "clinic") == "pets"
+    # A sample's view of another domain than its product's.
+    assert named(3, "pet-store") == "lake.public.pets"
+    assert product_member_namer(rows, left_out=frozenset({3}))(3, "clinic") == "lake.public.pets"

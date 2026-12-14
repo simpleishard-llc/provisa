@@ -33,7 +33,7 @@ from sqlalchemy import (
 from provisa.core.paging import paging_row
 from provisa.core import domain_policy
 from provisa.core.ir_types import names_null_type, unsized_numeric_column
-from provisa.core.models import Column, Table
+from provisa.core.models import Column, Table, named_in_domain
 from provisa.core.numeric_type import ReportedNumericMalformed, stored_type_of
 from provisa.core.glossary import table_business_name
 from provisa.core.registration_tags import (
@@ -1477,17 +1477,36 @@ async def find_by_table_name(
     Raises ValueError if multiple tables match.
     """
     read = (registered_tables, table_version()) if to_update else (registered_tables,)
-    statement = select(*read).where(
-        (registered_tables.c.alias == table_name)
-        | ((registered_tables.c.alias.is_(None)) & (registered_tables.c.table_name == table_name))
-    )
-    result = await conn.execute_core(statement)
+    result = await conn.execute_core(select(*read).where(_virtually_named(table_name)))
     rows = result.fetchall()
     if not rows:
         return None
     if len(rows) > 1:
         raise AmbiguousTableName(table_name, [r._mapping["source_id"] for r in rows])
     return dict(rows[0]._mapping)
+
+
+def _virtually_named(table_name: str) -> "ColumnElement[bool]":
+    return (registered_tables.c.alias == table_name) | (
+        (registered_tables.c.alias.is_(None)) & (registered_tables.c.table_name == table_name)
+    )
+
+
+async def find_member(conn: "Connection", name: str, domain_id: str) -> dict | None:  # REQ-1634
+    """The registered table a data product of ``domain_id`` names ``name``: the one of that virtual
+    name in its own domain. Where its domain has none, one another domain has, which the membership
+    refuses by its domain. Raises :class:`AmbiguousTableName` if two of its domain match."""
+    rows = (
+        await conn.execute_core(
+            select(registered_tables).where(_virtually_named(name)).order_by(registered_tables.c.id)
+        )
+    ).fetchall()
+    found = named_in_domain(
+        [dict(r._mapping) for r in rows], domain_id, lambda row: row["domain_id"]
+    )
+    if len(found) > 1 and found[0]["domain_id"] == domain_id:
+        raise AmbiguousTableName(name, [r["source_id"] for r in found])
+    return found[0] if found else None
 
 
 async def list_all(

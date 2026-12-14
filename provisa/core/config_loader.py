@@ -1612,10 +1612,10 @@ async def set_product_members(  # REQ-1634
     conn: "Connection", config: ProvisaConfig, *, defer_unregistered: bool = False
 ) -> None:
     """Each declared data product's members become exactly the tables and commands it lists: the
-    product owns its membership, so its declaration is the whole of it. A table is named as a
-    relationship names one (its alias, else its table name), or as ``source.schema.table`` where
-    that name is not unique; a name no registered table answers fails the load, naming the
-    product.
+    product owns its membership, so its declaration is the whole of it. A table is named by its
+    virtual name (its alias, else its table name) in the product's domain, or as
+    ``source.schema.table`` where that name is not unique there; a name no registered table of
+    that domain answers fails the load, naming the product.
 
     ``defer_unregistered``: a product naming a table the file does not declare -- a seeded table,
     which a remote source's registration brings later in the same boot -- is left whole for the
@@ -1627,11 +1627,12 @@ async def set_product_members(  # REQ-1634
         table_ids = []
         waiting = None
         for name in dp.tables:
-            row = await _product_table(conn, name)
-            if row is None:
+            row = await _product_table(conn, name, dp.domain_id)
+            if row is None or row["domain_id"] != dp.domain_id:
                 if defer_unregistered and name not in declared:
                     waiting = name
                     break
+            if row is None:
                 raise ValueError(
                     f"data product {dp.id!r} lists table {name!r}, which no registration holds"
                 )
@@ -1647,13 +1648,14 @@ async def set_product_members(  # REQ-1634
         await _save_declared_offers(conn, dp)
 
 
-async def _product_table(conn: "Connection", name: str) -> dict | None:
-    """The registered table a data product names: by its alias, else its table name, or as
-    ``source.schema.table``; None when no registration holds it."""
+async def _product_table(conn: "Connection", name: str, domain_id: str) -> dict | None:
+    """The registered table a data product of ``domain_id`` names: by its alias, else its table
+    name, in that domain, or as ``source.schema.table``; one of another domain when its own has
+    none, and None when no registration holds the name."""
     parts = name.split(".")
     if len(parts) == 3:
         return await table_repo.get_by_name(conn, *parts)
-    return await table_repo.find_by_table_name(conn, name)
+    return await table_repo.find_member(conn, name, domain_id)
 
 
 async def _save_declared_offers(conn: "Connection", dp: DataProduct) -> None:  # REQ-2180
@@ -1669,7 +1671,7 @@ async def _save_declared_offers(conn: "Connection", dp: DataProduct) -> None:  #
     for declared in dp.offers:
         views = []
         for name in declared.sample_views:
-            row = await _product_table(conn, name)
+            row = await _product_table(conn, name, dp.domain_id)
             if row is None:
                 raise ValueError(
                     f"data product {dp.id!r}: offer {declared.name!r} names view {name!r}, "
