@@ -11,10 +11,11 @@
 """The source types the federation engine reaches that have no package of their own: its
 connectors' types, and the derived source's relations it computes (REQ-2251)."""
 
-# Requirements: REQ-2251
+# Requirements: REQ-2251, REQ-2069
 from __future__ import annotations
 
 from provisa.core.source_type_descriptor import SourceDescriptor
+from provisa.federation.jira import supplied_tags as jira_supplied_tags
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
     SourceDescriptor(
@@ -93,6 +94,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         pgwire_server_written=True,
         pgwire_server_returns_rows=True,
         takes_arguments=True,
+        supplied_tags=jira_supplied_tags,
     ),
     SourceDescriptor(
         "cloudops",

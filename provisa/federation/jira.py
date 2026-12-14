@@ -23,14 +23,18 @@ project and issue type at a time) and the issue links (``issue_links``), each li
 A form's table names its project and issue type in its ``arguments`` (REQ-2061). Each column reads
 the field its ``path`` names (a field id such as ``customfield_10021``, or a field's name), or the
 field of its own name where it names none; the fixed columns (``FIXED_COLUMNS``) are every form's
-and read no chosen field."""
+and read no chosen field.
 
-# Requirements: REQ-2069
+The prose a form is registered with (``PROSE_FIELDS``) is natural language by default: the columns
+that read it are tagged so at the form's first registration (``supplied_tags``)."""
+
+# Requirements: REQ-2069, REQ-2282
 
 from __future__ import annotations
 
 from typing import Any
 
+from provisa.core.registration_tags import PROSE_TAG, SuppliedTags, on_columns
 from provisa.core.secrets import resolve_secrets
 from provisa.federation.connector_config import MissingConnectorConfig
 from provisa.core.url_redaction import shown_address  # REQ-1575
@@ -51,6 +55,14 @@ LINKS_TABLE = "issue_links"
 
 #: The columns every form has, in this order; ``key`` is its primary key.
 FIXED_COLUMNS = ("key", "id", "summary", "status", "created", "updated")
+
+#: A form's primary key (REQ-2069).
+PRIMARY_KEY = ("key",)
+
+#: REQ-2069 (amended 2026-12-12, PROSE COLUMNS ARE NATURAL LANGUAGE BY DEFAULT): the fields that
+#: are prose, by field id. The adapter serves each as plain text: ``description`` and
+#: ``environment`` are documents in Jira's REST API, read as their words. No custom field is one.
+PROSE_FIELDS = frozenset({"summary", "description", "environment"})
 
 #: The arguments a form's table fixes (REQ-2061): its project's key and its issue type.
 FORM_ARGUMENTS = frozenset({"project", "issue_type"})
@@ -73,6 +85,24 @@ def jira_site_url(source: Any) -> str:
     return url.rstrip("/")
 
 
+def field_read(column: Any) -> str:
+    """The field ``column`` of a form reads: its own where it is a fixed column, whatever its
+    path; else the one its path names, or the one of its own name where it names none."""
+    if column.name in FIXED_COLUMNS:
+        return column.name
+    return column.path or column.name
+
+
+def supplied_tags(table: Any, manifest: Any) -> SuppliedTags:  # a Table; no code: None
+    """The ``supplied_tags`` hook of the Jira source's descriptor (REQ-1375, REQ-2069): the
+    columns of the form being registered that read a prose field (:data:`PROSE_FIELDS`), however
+    they are named. The links table holds no prose."""
+    if table.table_name == LINKS_TABLE:
+        return SuppliedTags()
+    prose = [c.name for c in table.columns if field_read(c) in PROSE_FIELDS]
+    return on_columns(table, PROSE_TAG, prose)
+
+
 def form_of(table: Any) -> dict[str, Any]:
     """The form ``table`` (a registered table of a Jira source) is, as the adapter's ``forms``
     operand takes it: its name, project and issue type, and the field each chosen column reads.
@@ -88,7 +118,7 @@ def form_of(table: Any) -> dict[str, Any]:
             + (f"; {', '.join(extra)} is not one" if extra else "")
         )
     fields = [
-        {"field": column.path or column.name, "column": column.name}
+        {"field": field_read(column), "column": column.name}
         for column in table.columns
         if column.name not in FIXED_COLUMNS
     ]

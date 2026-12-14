@@ -3433,6 +3433,36 @@ def _spec_queries(source_id: str, spec: dict) -> list:
     return held[1]
 
 
+async def _jira_columns(
+    source_id: str, schema_name: str, table_name: str
+) -> list[AvailableColumnType]:
+    """One Jira form's columns (REQ-2069), each with the field it reads as its path: what the
+    column is tagged with at registration goes by its field, not by its name."""
+    from provisa.api.admin.introspect import jira_form_columns
+    from provisa.core.ir_types import column_typing
+    from provisa.federation.jira import PRIMARY_KEY
+
+    columns: list[AvailableColumnType] = []
+    for name, data_type, field_id, _read_only in await jira_form_columns(
+        source_id, schema_name, table_name
+    ):
+        typing = column_typing(data_type, "jira")
+        columns.append(
+            AvailableColumnType(
+                name=name,
+                data_type=typing.data_type,
+                comment=None,
+                is_primary_key=name in PRIMARY_KEY,
+                path=field_id,
+                array_depth=typing.array_depth,
+                element_type=typing.element_type,
+                native_type=typing.native_type,
+                native_platform=typing.native_platform,
+            )
+        )
+    return columns
+
+
 async def _introspect_available_columns(
     source_id: str, schema_name: str, table_name: str
 ) -> list[AvailableColumnType]:
@@ -3525,6 +3555,8 @@ async def _introspect_available_columns(
         ]
     if source_type == "logs":
         return await _logs_columns(source_id)
+    if source_type == "jira":
+        return await _jira_columns(source_id, schema_name, table_name)
     if source_type == "quickbooks":
         # REQ-2197: an entity's columns are the catalog's, typed as QuickBooks' schema types them.
         from provisa.api_source.persist import data_type_for_api_column
