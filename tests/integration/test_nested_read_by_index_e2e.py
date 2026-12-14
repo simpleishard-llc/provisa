@@ -11,7 +11,8 @@
 """REQ-2404 (amended 2026-12-13): a running server reads a nested list per row of its parent only
 where the list's key is indexed, and the rows are the same either way. Over a PostgreSQL source, by
 the source's own indexes, read when it starts. Over a materialized view in the PostgreSQL engine's
-store, by the view's record: grouped while its index is not recorded as built, per row after.
+store, by the view's record: grouped while its index is not recorded as built, per row after. The source
+answers the list as an array of its rows, the engine as JSON (REQ-2404, amended 2026-12-14).
 
 The statements are those each server was sent, read from its own log."""
 
@@ -225,8 +226,9 @@ def test_a_source_s_list_is_read_by_the_indexes_the_source_has(stack):
         return _PER_ROW in _read(srv, source, "orders", "id")[1]
 
     _until(srv, "the orders are never read per row", per_row)
-    orders, _ = _read(srv, source, "orders", "id")
+    orders, sent = _read(srv, source, "orders", "id")
     assert orders == _expected(source, "orders")
+    assert "ARRAY_AGG" in sent and "JSON" not in sent, sent
     visits, sent = _read(srv, source, "visits", "id")
     assert _PER_ROW not in sent and _KEYED in sent, sent
     assert visits == _expected(source, "visits")
@@ -291,7 +293,7 @@ def test_a_view_s_list_is_grouped_until_its_index_is_recorded_built(stack):
         lambda: _PER_ROW in _read(srv, store, "visitDays", "day n")[1],
     )
     per_row, sent = _read(srv, store, "visitDays", "day n")
-    assert _VIEW_TABLE in sent
+    assert _VIEW_TABLE in sent and "ARRAY_AGG" not in sent, sent
 
     # As it stood before that build: wanted, and not built.
     _recorded(srv, lambda s: {**s, "built": [], "failed": {i["name"]: "held" for i in s["wanted"]}})
