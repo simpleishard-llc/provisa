@@ -396,6 +396,7 @@ class OrgRuntime:
     table_approval_hooks = ModelPart[dict[int, bool]]()
     source_approval_hooks = ModelPart[dict[str, bool]]()
     replica_stamp = ModelPart[int | None]()
+    read_at = ModelPart[int | None]()
     user_attributes = ModelPart[dict[str, dict[str, str]]]()
     held_entitlements = ModelPart[dict[str, HeldEntitlements]]()
     role_owner_rows = ModelPart[dict[str, tuple[HeldList, ...]]]()

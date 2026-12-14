@@ -3817,7 +3817,7 @@ async def _rebuild_schemas_impl(
         },
         read={kind: _stamps[kind] for kind in (_config_stamp.MODEL, _config_stamp.BUILD)},
     )
-    _stamped_runtime.model.read_at = _stamps[_config_stamp.BUILD]
+    _stamped_runtime.read_at = _stamps[_config_stamp.BUILD]
 
     _build.phase(rebuild_trace.STORE_CONFIG)
     # REQ-1919: the process's configuration follows the default org's model store — the file's
