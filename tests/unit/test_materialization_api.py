@@ -1397,7 +1397,7 @@ class TestMaterializeApiToEngineCache:
             hot_manager=None,
             api_endpoints={},
             replica_routes=ReplicaRoutes(),
-            graphql_remote_sources={"gh": reg},
+            graphql_remote_sources={"ghsrc": reg},
             source_types={"ghsrc": "graphql_remote", "pg": "postgresql"},
             tables=[
                 {"id": PETS, "source_id": "ghsrc", "table_name": "pets", "columns": [name]},
@@ -1454,7 +1454,7 @@ class TestMaterializeApiToEngineCache:
             hot_manager=None,
             api_endpoints={},
             replica_routes=ReplicaRoutes(),
-            graphql_remote_sources={"gh": reg},
+            graphql_remote_sources={"ghsrc": reg},
             org_id="default",
             federation_engine=SimpleNamespace(
                 materialize_store_dsn=lambda: "postgresql://x/y",
@@ -1494,7 +1494,7 @@ class TestMaterializeApiToEngineCache:
             hot_manager=None,
             api_endpoints={},
             replica_routes=ReplicaRoutes(),
-            graphql_remote_sources={"gh": reg},
+            graphql_remote_sources={"ghsrc": reg},
             org_id="default",
             federation_engine=SimpleNamespace(
                 materialize_store_dsn=lambda: "postgresql://x/y",
@@ -1536,7 +1536,7 @@ class TestMaterializeApiToEngineCache:
             hot_manager=None,
             api_endpoints={},
             replica_routes=ReplicaRoutes(),
-            graphql_remote_sources={"gh": reg},
+            graphql_remote_sources={"ghsrc": reg},
             org_id="default",
             federation_engine=SimpleNamespace(
                 materialize_store_dsn=lambda: "postgresql://x/y",
