@@ -13,7 +13,10 @@
 Every ``run_sql`` answer asks its statement's result shape, which reads the org's registered column
 types. The shape is derived through the running loop's default executor, which does not carry the
 org to a pool thread. On a server the call runs on a request thread, whose loop runs that work on
-the thread itself, so the org is there (REQ-1882)."""
+the thread itself, so the org is there (REQ-1882).
+
+A decimal in the answer, alone or at any depth of an array, is a JSON number as shipped, and the
+string of its exact digits with ``responses.exact_decimals`` on (REQ-2171, JSON FORM SETTINGS)."""
 
 # Requirements: REQ-1882, REQ-2171
 
@@ -36,19 +39,24 @@ _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 _READERS = ["org_admin", "analyst"]
 
 
-@pytest.fixture(scope="module")
-def server():
+@pytest.fixture(scope="module", params=[False, True], ids=["numbers", "exact"])
+def server(request):
+    """The server, with exact decimals off as shipped (its setting unnamed), then on."""
+    env = {"PROVISA_REDIRECT_ENABLED": "false"}
+    if request.param:
+        env["PROVISA_EXACT_DECIMALS"] = "true"
     orders = _config(_PG_HOST, _PG_PORT, "unused")["tables"][0]
     orders["columns"] += [
         {"name": "amount", "data_type": "numeric(12,2)", "visible_to": _READERS},
         {"name": "parts", "data_type": "numeric(6,2)[]", "visible_to": _READERS},
+        {"name": "grid", "data_type": "numeric(6,2)[][]", "visible_to": _READERS},
     ]
     boot = WorkerBoot(
         1,
         pg_host=_PG_HOST,
         pg_port=_PG_PORT,
         extra_config={"tables": [orders]},
-        env={"PROVISA_REDIRECT_ENABLED": "false"},
+        env=env,
     )
     boot.create_database()
     try:
@@ -57,17 +65,20 @@ def server():
             conn.execute(
                 sa.text(
                     "ALTER TABLE public.orders ADD COLUMN amount numeric(12,2), "
-                    "ADD COLUMN parts numeric(6,2)[]"
+                    "ADD COLUMN parts numeric(6,2)[], ADD COLUMN grid numeric(6,2)[][]"
                 )
             )
             conn.execute(sa.text("DELETE FROM public.orders"))
             conn.execute(
-                sa.text("INSERT INTO public.orders VALUES (1, 'east', 12.75, '{1.25,2.5}')")
+                sa.text(
+                    "INSERT INTO public.orders "
+                    "VALUES (1, 'east', 12.75, '{1.25,2.5}', '{{1.25,2.5},{3.75,4}}')"
+                )
             )
         own.dispose()
         boot.start()
         boot.wait_all_ready(timeout=300)
-        yield boot
+        yield boot, request.param
     finally:
         boot.cleanup()
 
@@ -87,24 +98,30 @@ def _run_sql(boot, sql: str) -> list[dict]:
     # Asserted out here: inside the client's task group a failure arrives wrapped in a group.
     is_error, text = asyncio.run(_call())
     assert not is_error, text
-    return json.loads(text)["rows"]
-
-
-def _digits(value):
-    """A decimal by its value, whichever JSON form it was written in (REQ-2171 decides the form)."""
-    return [_digits(v) for v in value] if isinstance(value, list) else Decimal(str(value))
+    # A JSON number is read as a Decimal, so it is never equal to the string of its digits.
+    return json.loads(text, parse_float=Decimal)["rows"]
 
 
 def test_run_sql_answers_a_read_with_no_decimal_column(server):
-    rows = _run_sql(server, "SELECT id, region FROM sales.orders")
+    boot, _exact = server
+    rows = _run_sql(boot, "SELECT id, region FROM sales.orders")
     assert rows == [{"id": 1, "region": "east"}]
 
 
 @pytest.mark.parametrize(
-    ("column", "value"),
-    [("amount", Decimal("12.75")), ("parts", [Decimal("1.25"), Decimal("2.50")])],
+    ("column", "number", "digits"),
+    [
+        ("amount", Decimal("12.75"), "12.75"),
+        ("parts", [Decimal("1.25"), Decimal("2.5")], ["1.25", "2.50"]),
+        (
+            "grid",
+            [[Decimal("1.25"), Decimal("2.5")], [Decimal("3.75"), Decimal("4")]],
+            [["1.25", "2.50"], ["3.75", "4.00"]],
+        ),
+    ],
+    ids=["scalar", "array", "nested"],
 )
-def test_run_sql_answers_a_read_with_a_decimal_column(server, column, value):
-    (row,) = _run_sql(server, f"SELECT id, {column} FROM sales.orders")
-    assert row["id"] == 1
-    assert _digits(row[column]) == value
+def test_run_sql_writes_a_decimal_in_the_form_the_setting_gives(server, column, number, digits):
+    boot, exact = server
+    rows = _run_sql(boot, f"SELECT id, {column} FROM sales.orders")
+    assert rows == [{"id": 1, column: digits if exact else number}]
