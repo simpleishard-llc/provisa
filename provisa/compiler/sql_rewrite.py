@@ -696,8 +696,9 @@ def refuse_ungoverned_reads(tree: exp.Expr, ctx: CompilationContext) -> None:  #
     the role's relation (``stage2._govern_relations``), so a table that stands bare was brought in
     by a later rewrite, and no row filter, mask or hidden column was applied to it. Not refused:
     the table a write writes (its admission governs it) and one governance ruled rule-free
-    (:data:`RULE_FREE`). An unqualified name that is still a registered table's, no CTE's and no
-    temporary table's, is refused alike. A statement is judged once, as governance left it and
+    (:data:`RULE_FREE`). An unqualified name is refused alike, whatever it names: each table the
+    model knows is named in full by now, so one that is no CTE's in scope and no temporary table's
+    is a name that lost what it read there, and a source would read its own table of it. A statement is judged once, as governance left it and
     before optimization answers its relations from elsewhere: the mark is taken off. What a later
     stage brings in is judged there (:func:`refuse_brought_in`)."""
     if tree.meta.pop(GOVERNED_STATEMENT, None):
@@ -754,22 +755,21 @@ def _stands_free(tbl: exp.Table) -> bool:
 
 
 def _ungoverned_reads(tree: exp.Expr, ctx: CompilationContext) -> Iterator[exp.Table]:
-    """Each registered table ``tree`` reads outside every governed relation, and not left standing
-    there (:data:`RULE_FREE`)."""
+    """Each registered table, and each bare name no CTE in scope and no temporary table answers,
+    that ``tree`` reads outside every governed relation, and not left standing there
+    (:data:`RULE_FREE`)."""
     from provisa.compiler import temp_tables
     from provisa.compiler.stage2 import _inside_governed
 
     registered = context_derived(ctx, "registered_relations", _registered_relations)
-    by_name, _, by_field, _ = context_derived(ctx, "table_lookups", _table_lookups)
     for tbl in tree.find_all(exp.Table):
         if not isinstance(tbl.this, exp.Identifier):
             continue
-        name = tbl.name.lower()
         if tbl.db:
-            known = (tbl.db.lower(), name) in registered
+            judged = (tbl.db.lower(), tbl.name.lower()) in registered
         else:
-            known = (name in by_name or name in by_field) and tbl.name not in temp_tables.names()
-        if not known or _stands_free(tbl) or _inside_governed(tbl):
+            judged = tbl.name not in temp_tables.names()
+        if not judged or _stands_free(tbl) or _inside_governed(tbl):
             continue
         if not is_write_target(tbl) and not names_a_cte_in_scope(tbl):
             yield tbl

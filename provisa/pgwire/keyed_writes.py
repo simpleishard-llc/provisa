@@ -86,7 +86,7 @@ def _reads(node: exp.Expr, name: str) -> bool:
 def split(tree: exp.Expr) -> TwoStepWrite:
     """``tree`` -- a governed write in the WITH-led form (:func:`leads_with_a_write`) -- as its two
     steps. ``tree`` is not changed."""
-    from provisa.compiler.cte_utils import lead_with
+    from provisa.compiler.cte_utils import ctes_read, lead_with
     from provisa.compiler.write_admission import WriteFormNotSupported, _target, the_write
     from provisa.core.domain_policy import KEY_MARK
 
@@ -94,14 +94,8 @@ def split(tree: exp.Expr) -> TwoStepWrite:
     assert found is not None
     write = found.copy()
     if found is not tree:
-        # The CTEs written before the write's own are in its scope, ahead of its own WITH.
-        cte = found.parent
-        assert isinstance(cte, exp.CTE)
-        with_ = cte.parent
-        assert isinstance(with_, exp.With)
-        ahead = with_.copy()
-        ahead.set("expressions", ahead.expressions[: with_.expressions.index(cte)])
-        lead_with(write, ahead if ahead.expressions else None)
+        # The CTEs of the statement the write reads lead it, ahead of its own WITH.
+        lead_with(write, ctes_read(found, tree.args["with_"]))
     led = write.args.get("with_")
     write.set("with_", None)
     keyed = f"{KEY_MARK}k"

@@ -7855,16 +7855,16 @@ async def _route_compiled(
         # statements they are, so what the write was governed with holds on the rows it reads.
         assert _written_table_id is not None
         from provisa.compiler.directives import NO_CACHE_HINT
+        from provisa.compiler.sql_rewrite import governed_step
 
         async def _routed(statement: Any, values: list | None) -> _Plan:
-            governed_step = statement.sql(dialect="postgres")
             return await _route_compiled(
                 sql,
                 role_id,
                 state,
                 ctx=ctx,
                 gov_ctx=gov_ctx,
-                governed_sql=governed_step,
+                governed_sql=statement.sql(dialect="postgres"),
                 governed_tree=governed_step(statement.copy()),
                 compiled_tree=statement,
                 table_ids=table_ids,

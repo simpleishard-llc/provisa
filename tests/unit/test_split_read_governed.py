@@ -24,11 +24,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import sqlglot
 import sqlglot.expressions as exp
 
 import provisa.api.app as app_mod
 from provisa.codesource import columns_stage, writes
 from provisa.compiler import temp_tables
+from provisa.compiler.cte_utils import lead_with, names_a_cte_in_scope
+from provisa.compiler.directives import NO_CACHE_HINT
+from provisa.compiler.params import entry_statement
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import TableMeta
 from provisa.executor.result import QueryResult
@@ -145,7 +149,7 @@ def _answers(read: exp.Expr) -> list[tuple]:
     """The rows of ``read``, its ``near`` holding those of ``zones``."""
     assert isinstance(read, exp.Query), read.sql()
     for table in read.find_all(exp.Table):
-        if table.name == "near":
+        if table.name == "near" and table.db:
             table.this.set("this", "zones")
     return _rows(read)
 
@@ -383,17 +387,364 @@ async def test_a_stages_read_is_the_statements(model, routed, sql, rows):
     assert _answers(await _stage_reads(sql, model, routed)) == rows
 
 
+# --- each part of a statement put together keeps its own names --------------------------------------
+
+
+def _bare(tree: exp.Expr) -> set[str]:
+    """The bare names ``tree`` reads that no CTE of it answers."""
+    return {
+        t.name
+        for t in tree.find_all(exp.Table)
+        if isinstance(t.this, exp.Identifier) and not t.db and not names_a_cte_in_scope(t)
+    }
+
+
+def _read_of(statement: exp.Expr) -> exp.Expr:
+    """The rows ``statement`` reads to write: an INSERT's, those of the key-set CTE an UPDATE or
+    DELETE matches, else its own."""
+    with_ = statement.args.get("with_")
+    if isinstance(statement, exp.Insert):
+        read = statement.expression.copy()
+        lead_with(read, with_)
+        return read
+    at = (
+        next((i for i, c in enumerate(with_.expressions) if c.this.key in _WRITES), 0)
+        if with_
+        else 0
+    )
+    if statement.key not in _WRITES and not at:
+        return statement
+    assert with_ is not None
+    # A write in a CTE reads those before it, as one at the root reads its own.
+    before = with_.copy()
+    write = statement
+    if at:
+        write = with_.expressions[at].this
+        before.set("expressions", before.expressions[:at])
+    if isinstance(write, exp.Insert):
+        read = write.expression.copy()
+        lead_with(read, before)
+        return read
+    keys = exp.select("*").from_(exp.Table(this=before.expressions[-1].args["alias"].this.copy()))
+    keys.set("with_", before)
+    return keys
+
+
+_WRITES = ("insert", "update", "delete")
+
+
+def _whole(model) -> None:
+    """Every source of ``model`` runs a write led by WITH."""
+    for table in model.tables:
+        if "write_refused_forms" in table:
+            table["write_refused_forms"] = []
+
+
+async def _first(sql: str, model, routed: list[exp.Expr]) -> exp.Expr:
+    """The first statement ``sql`` routes, whichever way it runs."""
+    routed.clear()
+    token = temp_tables.bind(temp_tables.TempSession())
+    try:
+        with pytest.raises(_Routed):
+            plan = await _pipeline._govern_and_route(sql, "analyst")
+            if plan.staged is not None:
+                stored = SimpleNamespace(materialize_store=lambda: None)
+                with pytest.MonkeyPatch.context() as patch:
+                    engine = SimpleNamespace(engine=stored)
+                    patch.setattr(model, "federation_engine", engine, raising=False)
+                    await _pipeline._run_staged(plan, model)
+            await _pipeline._run_keyed_write(plan, model)
+    finally:
+        temp_tables.unbind(token)
+    assert _bare(routed[0]) == set(), routed[0].sql()
+    return routed[0]
+
+
+#: How a statement defines a CTE ``{n}`` of the rows (1, 'own') and (2, 'own').
+_DEFINED = {
+    "plain": "WITH {n} AS (SELECT id, 'own' AS ssn FROM s.zones) ",
+    "recursive": "WITH RECURSIVE {n} AS (SELECT 1 AS id, 'own' AS ssn UNION ALL "
+    "SELECT id + 1, ssn FROM {n} WHERE id < 2) ",
+    "nested": "WITH {n} AS (WITH {n} AS (SELECT id, 'own' AS ssn FROM s.zones) "
+    "SELECT id, ssn FROM {n}) ",
+    "nested_recursive": "WITH {n} AS (WITH RECURSIVE {n} AS (SELECT 1 AS id, 'own' AS ssn "
+    "UNION ALL SELECT id + 1, ssn FROM {n} WHERE id < 2) SELECT id, ssn FROM {n}) ",
+    "read_ahead": "WITH RECURSIVE a AS (SELECT id, ssn FROM {n}), "
+    "{n} AS (SELECT id, 'own' AS ssn FROM s.zones) ",
+}
+
+#: Each form of statement that is cut into parts, or put together from them.
+_FORMS = {
+    "insert_far": "INSERT INTO box (id, name) SELECT p.id, p.ssn FROM {r} AS p "
+    "JOIN s.zones AS z ON z.id = 1",
+    "insert_own_with": "INSERT INTO box (id, name) WITH {n} AS (SELECT id + 1 AS id, ssn FROM "
+    "{r}) SELECT p.id, p.ssn FROM {r} AS p JOIN s.zones AS z ON z.id = 1",
+    "insert_near": "INSERT INTO near (id, name) SELECT p.id, p.ssn FROM {r} AS p",
+    "insert_returning": "INSERT INTO near (id, name) SELECT p.id, p.ssn FROM {r} AS p "
+    "RETURNING id, (SELECT max(id) FROM {r}) AS m",
+    "merge": "MERGE INTO box AS t USING (SELECT p.id, p.ssn FROM {r} AS p JOIN s.zones AS z "
+    "ON z.id = 1) AS p ON t.id = p.id WHEN NOT MATCHED THEN INSERT (id, name) "
+    "VALUES (p.id, p.ssn)",
+    "update": "UPDATE near SET name = p.ssn FROM {r} AS p WHERE p.id = near.id",
+    "update_returning": "UPDATE near SET name = p.ssn FROM {r} AS p WHERE p.id = near.id "
+    "RETURNING id, (SELECT max(id) FROM {r}) AS m",
+    "delete": "DELETE FROM near USING {r} AS p WHERE p.id = near.id AND p.ssn = 'own'",
+    "delete_returning": "DELETE FROM near WHERE id IN (SELECT id FROM {r}) RETURNING id",
+    "staged": ", c AS (SELECT p.id::int AS id, p.ssn::text AS ssn, enrich(p.id) FROM {r} AS p) "
+    "SELECT * FROM c",
+    "staged_own_with": ", c AS (WITH {n} AS (SELECT id + 1 AS id, ssn FROM {r}) "
+    "SELECT p.id::int AS id, p.ssn::text AS ssn, enrich(p.id) FROM {r} AS p) SELECT * FROM c",
+    "write_in_a_cte": ", w AS (UPDATE near SET name = p.ssn FROM {r} AS p "
+    "WHERE p.id = near.id RETURNING id) SELECT w.id, (SELECT max(id) FROM {r}) AS m FROM w",
+    "write_in_a_cte_own_with": ", w AS (WITH {n} AS (SELECT id, ssn FROM {r} WHERE id > 1) "
+    "UPDATE near SET name = p.ssn FROM {r} AS p WHERE p.id = near.id RETURNING id) "
+    "SELECT w.id, (SELECT max(id) FROM {r}) AS m FROM w",
+}
+
+#: A CTE's name as it is defined and as it is read: a registered table's, one of no registered
+#: table, the written table's, quoted, in other letter case.
+_NAMES = {
+    "people": "people",
+    "other": "other",
+    "near": "near",
+    "box": "box",
+    '"People"': '"People"',
+    '"other"': "OTHER",
+    "PEOPLE": "People",
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("whole", [False, True])
+@pytest.mark.parametrize("defined", _DEFINED)
+@pytest.mark.parametrize("form", _FORMS)
+async def test_a_statement_reads_the_same_whatever_its_cte_is_named(
+    model, routed, form, defined, whole
+):
+    if whole:
+        _whole(model)
+
+    async def answers(name: str, read: str) -> list[tuple]:
+        sql = (_DEFINED[defined] + _FORMS[form]).format(n=name, r=read)
+        statement = await _first(sql, model, routed)
+        if isinstance(statement, exp.Merge):
+            return []  # its USING is what it is written from, checked above
+        return _answers(_read_of(statement))
+
+    expected = await answers("plain_name", "plain_name")
+    for name, read in _NAMES.items():
+        assert await answers(name, read) == expected, name
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("whole", [False, True])
+async def test_a_read_after_a_write_in_a_cte_is_not_of_the_writes_own_cte(model, routed, whole):
+    if whole:
+        _whole(model)
+    sql = (
+        "WITH w AS (WITH {n} AS (SELECT 2 AS id, 'own' AS ssn) UPDATE s.near SET name = p.ssn "
+        "FROM {n} AS p WHERE p.id = near.id RETURNING id) "
+        "SELECT w.id, (SELECT max(id) FROM people) AS m FROM w"
+    )
+    governed = await _pipeline.govern_statement(sql.format(n="people"), "analyst")
+    after = governed.tree.expressions[-1].find(exp.Select)
+    relation = after.args["from_"].this
+    assert isinstance(relation, exp.Subquery), after.sql()  # the table's governed relation
+    (table,) = relation.find_all(exp.Table)
+    assert not names_a_cte_in_scope(table)
+    assert _answers(_read_of(await _first(sql.format(n="people"), model, routed))) == [(2, "own")]
+
+
+@pytest.mark.asyncio
+async def test_a_cte_before_a_recursive_one_reads_the_table_of_its_name(model, routed):
+    read = await _first(
+        "WITH a AS (SELECT id, pay::text AS t FROM people) INSERT INTO s.box (id, name) "
+        "WITH RECURSIVE people AS (SELECT 50 AS id UNION ALL SELECT id + 1 FROM people "
+        "WHERE id < 51) SELECT a.id, a.t FROM a JOIN people AS p ON p.id = 50",
+        model,
+        routed,
+    )
+    assert _answers(read) == [(1, None)]
+
+
+# --- the table a write writes, beside a CTE of its name --------------------------------------------
+
+
+def _codes(monkeypatch) -> None:
+    """``s.near`` is a code table, every write of it carried out by a command."""
+    monkeypatch.setattr(writes, "is_code_table", lambda _state, table_id: table_id == _NEAR)
+    prepared = AsyncMock(return_value=SimpleNamespace(manifest=None))
+    monkeypatch.setattr(writes, "_prepared", prepared)
+    monkeypatch.setattr("provisa.codesource.names.name_tables", lambda _manifest: {})
+    monkeypatch.setattr("provisa.codesource.table.export_of", lambda table: table["table_name"])
+    every = dict.fromkeys(("insert", "update", "delete"), "bound")
+    monkeypatch.setattr(writes, "bindings", lambda *_a: every)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", ["name = 'a'", "id IN (SELECT id FROM zones WHERE id = 1)"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DELETE FROM near WHERE id IN (1, 2)",
+        "WITH near AS (SELECT 2 AS id, 'a' AS name) DELETE FROM near WHERE id IN (1, 2)",
+        "WITH NEAR AS (SELECT 2 AS id, 'a' AS name) DELETE FROM near WHERE id IN (1, 2)",
+        "WITH zones AS (SELECT 2 AS id) DELETE FROM near WHERE id IN (1, 2)",
+        "WITH RECURSIVE near AS (SELECT 1 AS id, 'a' AS name UNION ALL SELECT id + 1, name "
+        "FROM near WHERE id < 2) DELETE FROM near WHERE id IN (SELECT id FROM near)",
+    ],
+)
+async def test_the_keys_of_a_write_are_the_written_tables(model, routed, monkeypatch, sql, rule):
+    _codes(monkeypatch)
+    model.rls_contexts["analyst"].rules[_NEAR] = rule
+    assert _answers(await _read(sql, routed)) == [(1,)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("whole", [False, True])
+async def test_a_merge_reads_its_target_again_and_not_a_cte_of_its_name(model, routed, whole):
+    if whole:
+        _whole(model)
+    merge = await _first(
+        "WITH box AS (SELECT 99 AS id, 'own' AS name) MERGE INTO box AS t USING (SELECT id, name "
+        "FROM box) AS p ON t.id = p.id WHEN NOT MATCHED THEN INSERT (id, name) VALUES (p.id, "
+        "p.name) WHEN NOT MATCHED BY SOURCE THEN DELETE",
+        model,
+        routed,
+    )
+    (target,) = [t for t in merge.find_all(exp.Table) if t.alias == "provisa_target"]
+    assert (target.db, target.name) == ("s", "box")
+
+
+# --- what an administrator's rule reads -------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("zones", ["zones", "s.zones"])
+@pytest.mark.parametrize("led", ["", "WITH zones AS (SELECT 2 AS id) "])
+async def test_a_row_rule_reads_its_own_table(model, routed, zones, led):
+    model.rls_contexts["analyst"].rules[_PEOPLE] = f"id IN (SELECT id FROM {zones} WHERE id = 1)"
+    assert _answers(await _read(led + "SELECT people.id FROM people", routed)) == [(1,)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("zones", ["zones", "s.zones"])
+async def test_a_view_reads_its_own_table(model, routed, zones):
+    model.contexts["analyst"].tables["said"] = _meta(5, "said", "pg")
+    model.tables.append(_table(5, "said", "pg", [_col("id")]))
+    model.view_sql_map = {"s.said": f"SELECT z.id AS id FROM {zones} AS z"}
+    model.role_build_inputs = {"withdrawn_tables": []}
+    sql = "WITH zones AS (SELECT 9 AS id) SELECT v.id FROM s.said AS v"
+    assert _answers(await _read(sql, routed)) == [(1,), (2,)]
+
+
+# --- a compiled write -------------------------------------------------------------------------------
+
+
+async def _compiled(sql: str, model, routed: list[exp.Expr]) -> exp.Expr:
+    """The first statement the compiled write ``sql`` routes."""
+    statement = entry_statement(sqlglot.parse_one(sql, read="postgres"), [])
+    with pytest.raises(_Routed):
+        plan = await _pipeline._govern_and_route_compiled(
+            statement, "analyst", state=model, cache_hint=NO_CACHE_HINT, sdl_joins=False
+        )
+        await _pipeline._run_keyed_write(plan, model)
+    assert _bare(routed[0]) == set()
+    return routed[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sql", "rows"),
+    [
+        ("DELETE FROM s.near WHERE id IN (SELECT id FROM people)", [(1,)]),
+        ("UPDATE s.near SET name = 'x' WHERE id IN (SELECT id FROM people)", [(1, "x")]),
+        (
+            "UPDATE s.near SET name = 'x' WHERE id IN (SELECT id FROM people) RETURNING id",
+            [(1, "x")],
+        ),
+        (
+            _OWN + "UPDATE s.near SET name = p.ssn FROM people AS p WHERE p.id = near.id + 6",
+            [(1, "own")],
+        ),
+        (_OWN + "INSERT INTO s.near (id, name) SELECT p.id, p.ssn FROM people AS p", [(7, "own")]),
+    ],
+)
+async def test_a_compiled_write_is_split_as_any_is(model, routed, sql, rows):
+    assert _answers(_read_of(await _compiled(sql, model, routed))) == rows
+
+
+@pytest.mark.asyncio
+async def test_a_compiled_write_by_key_is_routed(model, routed, monkeypatch):
+    answered = AsyncMock(return_value=QueryResult(rows=[(1,)], column_names=["id"]))
+    monkeypatch.setattr(_pipeline, "_execute_plan_bound", answered)
+    planned = []
+
+    async def routing(tree, *_args, **_kwargs):
+        planned.append(tree.copy())
+        raise _Routed
+
+    statement = entry_statement(
+        sqlglot.parse_one("DELETE FROM s.near WHERE id IN (SELECT id FROM people)"), []
+    )
+    real = _pipeline._route_compiled
+
+    async def keyed(*args, **kwargs):
+        # The key read is answered above; the statement and its write by key are routed.
+        tree = kwargs["compiled_tree"]
+        return (
+            SimpleNamespace(sources=())
+            if isinstance(tree, exp.Select)
+            else await real(*args, **kwargs)
+        )
+
+    monkeypatch.setattr(_pipeline, "_route_compiled", keyed)
+    monkeypatch.setattr(_pipeline, "_optimize_and_route", AsyncMock(side_effect=routing))
+    plan = await _pipeline._govern_and_route_compiled(
+        statement, "analyst", state=model, cache_hint=NO_CACHE_HINT, sdl_joins=False
+    )
+    with pytest.raises(_Routed):
+        await _pipeline._run_keyed_write(plan, model)
+    assert isinstance(planned[0], exp.Delete)
+
+
+# --- a stage's key read ------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["people", "other", '"Other"'])
+@pytest.mark.parametrize("held", ["tmp", "s.zones"])
+async def test_a_stages_key_read_names_no_cte_it_does_not_hold(model, routed, name, held):
+    session = temp_tables.TempSession()
+    session.tables["tmp"] = temp_tables.TempTable(name="tmp", columns=(("id", "integer"),))
+    token = temp_tables.bind(session)
+    try:
+        plan = await _pipeline._govern_and_route(
+            f"WITH {name} AS (SELECT 1 AS id), c AS (SELECT z.id, enrich(z.id) FROM s.zones AS z) "
+            f"SELECT c.id FROM c WHERE EXISTS (SELECT 1 FROM {held} AS y WHERE y.id = c.id "
+            f"AND y.id IN (SELECT y.id FROM {name} AS y))",
+            "analyst",
+        )
+    finally:
+        temp_tables.unbind(token)
+    assert plan.staged is not None
+    (stage,) = plan.staged.staged.stages
+    assert stage.key_read_tree is None
+    assert _bare(stage.body_tree) == set()
+
+
 # --- every one is checked -------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("named", ["s.people", "people", "other"])
 @pytest.mark.parametrize("path", ["two_step", "keyed", "staged"])
-async def test_a_table_a_split_brings_in_is_refused(model, routed, monkeypatch, path):
-    """The splitting itself bringing a registered table in: refused as it is lowered, before it
-    is routed."""
+async def test_a_table_a_split_brings_in_is_refused(model, routed, monkeypatch, path, named):
+    """The splitting itself bringing a registered table in, or a bare name nothing in the
+    statement answers: refused as it is lowered, before it is routed."""
 
     def brought(read):
-        read.set("joins", [exp.Join(this=exp.to_table("s.people", alias="b"), kind="CROSS")])
+        read.set("joins", [exp.Join(this=exp.to_table(named, alias="b"), kind="CROSS")])
         return read
 
     if path == "two_step":

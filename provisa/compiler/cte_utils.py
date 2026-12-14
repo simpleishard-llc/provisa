@@ -48,6 +48,11 @@ def _folded(identifier: exp.Expr) -> str:
     return identifier.name if quoted else identifier.name.lower()
 
 
+def folded_name(cte: exp.CTE) -> str:
+    """The name the CTE ``cte`` is read by, as PostgreSQL folds it: no two of one WITH share it."""
+    return _folded(cte.args["alias"].this)
+
+
 def cte_in_scope(table: exp.Table) -> exp.CTE | None:  # REQ-039
     """The CTE ``table`` reads, as PostgreSQL resolves a name in FROM: an unqualified name that
     folds to that of a CTE of the nearest WITH it is under that shows it one -- in that WITH's
@@ -73,18 +78,71 @@ def cte_in_scope(table: exp.Table) -> exp.CTE | None:  # REQ-039
             if below is with_ and not with_.args.get("recursive"):
                 visible = visible[: next(i for i, cte in enumerate(visible) if cte is within)]
             for cte in visible:
-                if _folded(cte.args["alias"].this) == name:
+                if folded_name(cte) == name:
                     return cte
         below = node
         node = node.parent
     return None
 
 
+#: What each table reference of a statement reads (:func:`reads_of`): the CTE, or None.
+Reads = list[tuple[exp.Table, "exp.CTE | None"]]
+
+
+def reads_of(tree: exp.Expr) -> Reads:  # REQ-039
+    """Each table reference of ``tree`` with the CTE it reads (:func:`cte_in_scope`), as the
+    statement stands: taken before its WITHs are put together, for :func:`keep_reads` after."""
+    return [(table, cte_in_scope(table)) for table in tree.find_all(exp.Table)]
+
+
+def one_with(ctes: list[exp.CTE], *parts: exp.With | None) -> exp.With:  # REQ-039
+    """The WITH holding ``ctes``, those of the WITHs ``parts`` (None: none) and any the caller
+    adds: RECURSIVE where one of them is, so a CTE that reads itself still does. What RECURSIVE
+    then shows a CTE of the others, :func:`keep_reads` keeps from it."""
+    return exp.With(
+        expressions=ctes,
+        recursive=any(part is not None and part.args.get("recursive") for part in parts),
+    )
+
+
+def keep_reads(with_: exp.With, reads: Reads) -> None:  # REQ-039
+    """Make each reference of ``reads`` read what it read there, in place, after the CTEs it may
+    name were put together in ``with_``: a CTE of ``with_`` that took a name from another CTE, or
+    from a relation, is renamed, with each reference that reads it. A name is defined once in
+    ``with_``. The one place a WITH put together from parts is made right: every caller moves
+    the CTEs and their references themselves, never copies of them. A reference whose CTE is no
+    longer in its scope is an error: its name would be read as a relation's."""
+    taken = {table.name.lower() for table, _ in reads}
+    taken |= {cte.alias.lower() for cte in with_.expressions}
+
+    def rename(cte: exp.CTE) -> None:
+        number = 1
+        while (name := f"{cte.alias}_{number}").lower() in taken:
+            number += 1
+        taken.add(name.lower())
+        for table, read in reads:
+            if read is cte:
+                if not table.alias:
+                    table.set("alias", exp.TableAlias(this=table.this.copy()))
+                table.set("this", exp.to_identifier(name, quoted=True))
+        cte.args["alias"].set("this", exp.to_identifier(name, quoted=True))
+
+    for table, read in reads:
+        while (now := cte_in_scope(table)) is not read:
+            if now is None:
+                raise ValueError(f"the CTE {table.name!r} is read outside its scope")
+            rename(now)
+    defined: set[str] = set()
+    for cte in with_.expressions:
+        if folded_name(cte) in defined:
+            rename(cte)
+        defined.add(folded_name(cte))
+
+
 def lead_with(tree: exp.Expr, ahead: exp.With | None) -> None:  # REQ-039
     """Give ``tree`` -- a query or a write that stood under the WITH ``ahead``, taken out of it --
-    the CTEs of ``ahead`` in front of its own, in place, every name reading the CTE it read there.
-    A CTE of ``ahead`` whose name ``tree``'s own WITH defines again is renamed, with each read of
-    it: one WITH defines a name once. ``ahead`` is read, never changed; None leads with none."""
+    the CTEs of ``ahead`` in front of its own, in place, every name reading what it read there
+    (:func:`keep_reads`). ``ahead`` is read, never changed; None leads with none."""
     if ahead is None:
         return
     ahead = ahead.copy()
@@ -96,32 +154,31 @@ def lead_with(tree: exp.Expr, ahead: exp.With | None) -> None:  # REQ-039
     parent = tree.parent
     stood = exp.Select(expressions=[exp.Star()], with_=ahead)
     stood.set("from_", exp.From(this=exp.Subquery(this=tree)))
-    redefined = {_folded(c.args["alias"].this) for c in own.expressions}
-    reads = [(t, cte_in_scope(t)) for t in stood.find_all(exp.Table)]
-    taken = {t.name.lower() for t, _ in reads} | {
-        c.alias.lower() for c in (*ahead.expressions, *own.expressions)
-    }
-    for cte in ahead.expressions:
-        if _folded(cte.args["alias"].this) not in redefined:
-            continue
-        number = 1
-        while (name := f"{cte.alias}_{number}").lower() in taken:
-            number += 1
-        taken.add(name.lower())
-        for table, read in reads:
-            if read is cte:
-                if not table.alias:
-                    table.set("alias", exp.TableAlias(this=table.this.copy()))
-                table.set("this", exp.to_identifier(name, quoted=True))
-        cte.args["alias"].set("this", exp.to_identifier(name, quoted=True))
+    reads = reads_of(stood)
     tree.parent = parent  # where the caller holds it
-    tree.set(
-        "with_",
-        exp.With(
-            expressions=[*ahead.expressions, *own.expressions],
-            recursive=ahead.args.get("recursive") or own.args.get("recursive"),
-        ),
-    )
+    with_ = one_with([*ahead.expressions, *own.expressions], ahead, own)
+    tree.set("with_", with_)
+    keep_reads(with_, reads)
+
+
+def ctes_read(node: exp.Expr, with_: exp.With) -> exp.With | None:  # REQ-039
+    """The CTEs of ``with_`` that ``node``, standing in their scope, reads, each with those it
+    reads in turn, in their order -- under RECURSIVE one may be written after ``node`` --: the
+    WITH ``node`` is led by as a statement of its own (:func:`lead_with`). A copy; None: it
+    reads none. A CTE that reads itself through ``node`` is refused."""
+    reached: set[int] = set()
+    pending = [node]
+    while pending:
+        for table in pending.pop().find_all(exp.Table):
+            cte = cte_in_scope(table)
+            if cte is None or cte.parent is not with_ or id(cte) in reached:
+                continue
+            reached.add(id(cte))
+            pending.append(cte)
+    kept = [cte for cte in with_.expressions if id(cte) in reached]
+    if any(node.find_ancestor(exp.CTE) is cte for cte in kept):
+        raise ValueError("a part of a statement that reads itself is no statement of its own")
+    return one_with([cte.copy() for cte in kept], with_) if kept else None
 
 
 def physical_tables(tree: exp.Expr) -> list[exp.Table]:
