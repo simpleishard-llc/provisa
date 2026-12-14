@@ -504,6 +504,18 @@ class TestRewritePrometheusLabelsForTrino:
         out = _labels(sql, {("cat1", "up"): {"job"}})
         assert "labels['job']" in out
 
+    def test_a_name_two_relations_read_their_tables_by_is_each_ones_own(self):
+        """Every governed relation reads its table by one name (REQ-039): a column of another
+        source's table called as a label is stays that table's."""
+        sql = (
+            'SELECT "u"."job", "p"."job" FROM '
+            '(SELECT "x"."job" AS "job" FROM "cat1"."default"."up" AS "x") AS "u" JOIN '
+            '(SELECT "x"."job" AS "job" FROM "pg"."hr"."people" AS "x") AS "p" ON "u"."job" = "p"."job"'
+        )
+        assert _labels(sql, {("cat1", "up"): {"job"}}) == sql.replace(
+            '"x"."job" AS "job" FROM "cat1"', '"x".labels[\'job\'] AS "job" FROM "cat1"'
+        )
+
 
 def test_trino_reads_the_epoch_of_a_timestamp_at_utc_as_postgres_does():
     """REQ-1494: PostgreSQL's EXTRACT(EPOCH FROM <timestamp>) reads the timestamp as UTC; Trino's

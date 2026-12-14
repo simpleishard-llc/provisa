@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Container
+from collections.abc import Callable, Container, Iterator
 
 import sqlglot.expressions as exp
 
@@ -83,6 +83,227 @@ def cte_in_scope(table: exp.Table) -> exp.CTE | None:  # REQ-039
 def physical_tables(tree: exp.Expr) -> list[exp.Table]:
     """Return all exp.Table nodes that are physical table refs, not CTE aliases."""
     return [t for t in tree.find_all(exp.Table) if not names_a_cte_in_scope(t)]
+
+
+def relations_of(statement: exp.Expr) -> list[exp.Expr]:
+    """The relations ``statement`` itself reads or writes: its FROM and JOIN items, those inside a
+    parenthesised group among them (:func:`_members`), and a write's target. None of those a query
+    nested in it reads."""
+    items: list[exp.Expr] = []
+    if isinstance(statement, (exp.Insert, exp.Update, exp.Delete, exp.Merge)):
+        target = statement.this
+        items.append(target.this if isinstance(target, exp.Schema) else target)
+    elif not isinstance(statement, exp.Select):
+        return items
+    from_ = statement.args.get("from_")
+    if from_ is not None:
+        items += _members(from_.this)
+    using = statement.args.get("using")
+    for item in using if isinstance(using, list) else [using] if using is not None else []:
+        items += _members(item)
+    return items + _joined(statement.args.get("joins"))
+
+
+def _joined(joins: list[exp.Join] | None) -> list[exp.Expr]:
+    return [member for join in joins or [] for member in _members(join.this)]
+
+
+def _members(item: exp.Expr) -> list[exp.Expr]:
+    """The relations the FROM item ``item`` gives its statement: its own, and those of the JOINs
+    written on it (``a JOIN b JOIN c ON .. ON ..`` joins ``c`` to ``b``)."""
+    return _own(item) + _joined(item.args.get("joins"))
+
+
+def _own(item: exp.Expr) -> list[exp.Expr]:
+    """The relations ``item`` gives without the JOINs written on it: itself, or, where it is a
+    parenthesised group, those in the group. A group's alias hides the names inside it, so a
+    group with one is the relation itself."""
+    if isinstance(item, exp.Subquery) and not item.args.get("alias"):
+        if isinstance(item.this, exp.Subquery) or not isinstance(item.this, exp.Query):
+            return _members(item.this)
+    return [item]
+
+
+def _in_scope(node: exp.Expr, below: exp.Expr, within: exp.Expr) -> list[exp.Expr]:
+    """The relations ``node`` shows what stands in ``within``, a child of its child ``below``. What
+    stands inside FROM reads the items before it, and a JOIN's condition its own item too; a CTE of
+    the statement's own WITH reads none of them, only what the statements around it show; what
+    stands elsewhere in a statement reads every one."""
+    if isinstance(below, exp.With):
+        return []
+    if isinstance(node, (exp.Insert, exp.Update, exp.Delete, exp.Merge)):
+        return relations_of(node)
+    joins = node.args.get("joins") or []
+    if isinstance(below, exp.Join) and below.parent is node:
+        at = next(i for i, join in enumerate(joins) if join is below)
+        from_ = node.args.get("from_") if isinstance(node, exp.Select) else None
+        before = _own(node) if from_ is None else _members(from_.this)
+        return before + _joined(joins[: at if within is below.this else at + 1])
+    return [] if isinstance(below, exp.From) else relations_of(node)
+
+
+def relation_named(column: exp.Column) -> exp.Expr | None:
+    """The relation ``column`` names: the one its qualifier names in the nearest scope around it
+    that shows it one by that name (:func:`_in_scope`), each name read as PostgreSQL folds it
+    (``"O"`` is not ``o``). None for an unqualified column, or a name nothing answers to."""
+    qualifier = column.args.get("table")
+    if qualifier is None:
+        return None
+    name = _folded(qualifier)
+    return next((item for item in relations_around(column) if relation_name(item) == name), None)
+
+
+def relations_around(column: exp.Column) -> Iterator[exp.Expr]:
+    """Each relation the statement shows ``column``, those of the nearest scope first."""
+    within: exp.Expr = column
+    below: exp.Expr = column
+    node = column.parent
+    while node is not None:
+        yield from _in_scope(node, below, within)
+        within, below, node = below, node, node.parent
+
+
+def relation_name(item: exp.Expr) -> str:
+    """The name the statement reads the relation ``item`` by, folded as PostgreSQL folds it."""
+    alias = item.args.get("alias")
+    said = alias.this if isinstance(alias, exp.TableAlias) else alias
+    if said is None and isinstance(item, exp.Table):
+        said = item.this
+    return _folded(said) if isinstance(said, exp.Identifier) else item.alias_or_name.lower()
+
+
+def table_read(column: exp.Column) -> exp.Table | None:
+    """The table the qualified ``column`` reads, through each derived table that passes the column
+    on under a name. None where it reads none."""
+    return _table_behind(relation_named(column), column.name)
+
+
+def _table_behind(relation: exp.Expr | None, name: str) -> exp.Table | None:
+    if isinstance(relation, exp.Table):
+        return relation
+    if not isinstance(relation, exp.Subquery) or not isinstance(relation.this, exp.Select):
+        return None
+    for projection in relation.this.expressions:
+        if projection.alias_or_name.lower() == name.lower():
+            read = projection.find(exp.Column)
+            if read is None:
+                return None
+            if read.table:
+                return table_read(read)
+            sole = relations_of(relation.this)
+            return _table_behind(sole[0], read.name) if len(sole) == 1 else None
+    return None
+
+
+#: The columns the model registers for a table, by every name a statement gives them, in lower
+#: case. None where the model does not say.
+ColumnsOf = Callable[[exp.Table], Container[str] | None]
+
+
+def unregistered(_table: exp.Table) -> None:
+    """A :data:`ColumnsOf` of no model: what any table holds is not known."""
+    return None
+
+
+def relation_gives(relation: exp.Expr, column: exp.Column, columns_of: ColumnsOf) -> bool | None:
+    """Whether ``relation``, the one ``column`` names (:func:`relation_named`), has a column of its
+    name. None where neither the statement nor ``columns_of`` says: a table the model does not
+    hold, a function's rows, an expression given no name."""
+    if isinstance(column.this, exp.Star):
+        return True
+    return _gives(relation, _folded(column.this), columns_of, frozenset())
+
+
+def _gives(
+    relation: exp.Expr, name: str, columns_of: ColumnsOf, read: frozenset[int]
+) -> bool | None:
+    """:func:`relation_gives` for the folded ``name``; ``read`` holds the CTEs already being
+    read, so that a recursive one is read once."""
+    alias = relation.args.get("alias")
+    listed = alias.args.get("columns") if isinstance(alias, exp.TableAlias) else None
+    if listed:  # ``t(a, b)``: these names, in place of the relation's first columns
+        if name in [_folded(c.this if isinstance(c, exp.ColumnDef) else c) for c in listed]:
+            return True
+        return _gives_past(relation, len(listed), name)
+    if isinstance(relation, exp.Table):
+        cte = cte_in_scope(relation)
+        if cte is not None:
+            return None if id(cte) in read else _gives(cte, name, columns_of, read | {id(cte)})
+        registered = columns_of(relation) if isinstance(relation.this, exp.Identifier) else None
+        return None if registered is None else name.lower() in registered
+    body = relation.this
+    if isinstance(relation, (exp.Subquery, exp.CTE, exp.Lateral)):
+        if isinstance(relation, exp.Subquery) and _is_a_group(body):
+            return _any_gives(_members(body), name, columns_of, read)
+        if isinstance(body, exp.Query):
+            return _query_gives(body, name, columns_of, read)
+    return None
+
+
+def _gives_past(relation: exp.Expr, renamed: int, name: str) -> bool | None:
+    """Whether a column of ``relation`` after its first ``renamed`` is called ``name``."""
+    if isinstance(relation, (exp.Values, exp.Unnest)) or isinstance(
+        relation.this, (exp.Unnest, exp.GenerateSeries, exp.ExplodingGenerateSeries)
+    ):
+        return False
+    if not isinstance(relation, (exp.Subquery, exp.CTE, exp.Lateral)) or _is_a_group(relation.this):
+        return None
+    select = _first_select(relation.this)
+    if select is None or select.is_star:
+        return None
+    return _names_one(select.expressions[renamed:], name)
+
+
+def _is_a_group(body: exp.Expr) -> bool:
+    """Whether the parentheses around ``body`` hold relations -- a table, a named derived table, a
+    join -- and not a query."""
+    if isinstance(body, exp.Subquery):
+        return bool(body.args.get("alias") or body.args.get("joins")) or _is_a_group(body.this)
+    return not isinstance(body, exp.Query)
+
+
+def _first_select(query: exp.Expr) -> exp.Select | None:
+    """The SELECT whose outputs name those of ``query``: a set operation's first branch."""
+    while isinstance(query, (exp.SetOperation, exp.Subquery)):
+        query = query.this
+    return query if isinstance(query, exp.Select) else None
+
+
+def _names_one(projections: list[exp.Expr], name: str) -> bool | None:
+    """Whether one of ``projections``, none a ``*``, is an output called ``name``."""
+    said = [
+        _folded(p.args["alias"] if isinstance(p, exp.Alias) else p.this)
+        for p in projections
+        if isinstance(p, (exp.Alias, exp.Column))
+    ]
+    return True if name in said else None if len(said) < len(projections) else False
+
+
+def _any_gives(
+    relations: list[exp.Expr], name: str, columns_of: ColumnsOf, read: frozenset[int]
+) -> bool | None:
+    given = [_gives(relation, name, columns_of, read) for relation in relations]
+    return True if True in given else None if None in given else False
+
+
+def _query_gives(
+    query: exp.Expr, name: str, columns_of: ColumnsOf, read: frozenset[int]
+) -> bool | None:
+    """Whether an output of ``query`` is called ``name``; a ``*`` gives what the relations it
+    stands for do."""
+    select = _first_select(query)
+    if select is None:
+        return None
+    starred = [p for p in select.expressions if p.is_star]
+    given = [_names_one([p for p in select.expressions if not p.is_star], name)]
+    for projection in starred:
+        named = relation_named(projection) if isinstance(projection, exp.Column) else None
+        stood_for = [named] if isinstance(projection, exp.Column) else relations_of(select)
+        star = projection.this if isinstance(projection, exp.Column) else projection
+        known = [relation for relation in stood_for if relation is not None]
+        whole = known and not any(star.args.values())  # no ``* EXCLUDE``, no name unanswered
+        given.append(_any_gives(known, name, columns_of, read) if whole else None)
+    return True if True in given else None if None in given else False
 
 
 def table_address(table: exp.Table) -> str:

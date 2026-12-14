@@ -28,6 +28,7 @@ import pytest
 from provisa.audit.context import audit_identity_scope
 from provisa.auth.approval_hook import ApprovalHookConfig, ApprovalResponse
 from provisa.compiler.directives import NO_CACHE_HINT
+from provisa.compiler.governed_relation import read_through, relations
 from provisa.core.view_builds import view_build_id
 from tests.unit.asked_as import _a_person_asks  # noqa: F401
 from tests.sql_text import apply_governance, entry_statement, statement_tree
@@ -253,7 +254,12 @@ _HELD = {
 async def test_a_filter_is_on_the_rows_of_the_tables_it_is_about(two, path, case):
     sql, predicate, held = _HELD[case]
     _install(two.state, _Hook(additional_filter=predicate), (1, 2))
-    governed = (await _PATHS[path](two, sql)).replace('"payments"."amount"', '"p"."amount"')
+    # Each table's conditions, by the name the statement reads the table by (REQ-039).
+    governed = " ; ".join(
+        condition.sql(dialect="postgres")
+        for relation in relations(statement_tree(await _PATHS[path](two, sql)))
+        for condition in read_through(relation.relation, under=relation.alias).predicates
+    )
     for condition in held:
         assert condition in governed, governed
 
