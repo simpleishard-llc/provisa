@@ -377,17 +377,15 @@ async def named_sandbox_of(user_id: str, demo: str) -> str | None:
     return row[0] if row is not None else None
 
 
-async def record_visitor_attributes(conn: Any, person: str, directory: Path) -> dict:
+async def record_visitor_attributes(conn: Any, person: str, directory: Path) -> None:
     """Record the attributes demo ``directory`` declares for its visitor as the org's attributes for
-    ``person`` (REQ-2151), as an administrator records any member's, and return the org's
-    attributes by user -- what the sandbox's runtime resolves requests against. A derived role the
-    tour acts as (REQ-2057) is then held from an attribute, as for any member."""
+    ``person`` (REQ-2151), as an administrator records any member's. A derived role the tour acts
+    as (REQ-2057) is then held from an attribute, as for any member."""
     from provisa.api.demo_templates import demo_visitor_attributes
     from provisa.core.repositories import user_attribute as attr_repo
 
     for attr_name, value in demo_visitor_attributes(directory).items():
         await attr_repo.upsert(conn, person, attr_name, value)
-    return await attr_repo.org_by_user(conn)
 
 
 #: The sandbox each open under way is opening, by the ticket its page sent with it (REQ-2006): the
@@ -669,10 +667,12 @@ async def _finish(
                 # REQ-2151: the attributes the demo's visitor carries, so a derived role its tour
                 # acts as is held from an attribute; the runtime resolves requests against them at
                 # once.
+                from provisa.api.governed_model import save_parts_on
+                from provisa.core.repositories import user_attribute
+
                 async with conn.transaction():
-                    rt.user_attributes = await record_visitor_attributes(
-                        conn, person, demo.directory
-                    )
+                    await record_visitor_attributes(conn, person, demo.directory)
+                await save_parts_on(conn, rt, user_attributes=user_attribute.org_by_user)
         from provisa.api.effective_rows import record_people
 
         await record_people(org_id, [person])

@@ -411,7 +411,13 @@ async def advance(conn: "Connection", kind: str) -> None:
 async def read(db: "Database") -> dict[str, int]:
     """The stored stamps of ``db``'s plane, by kind. One short statement."""
     async with db.acquire() as conn:
-        rows = await conn.fetch("SELECT kind, stamp FROM config_stamp")
+        return await read_on(conn)
+
+
+async def read_on(conn: "Connection") -> dict[str, int]:
+    """:func:`read` on ``conn``, for a caller whose next statements there read the rows the stamps
+    are taken before."""
+    rows = await conn.fetch("SELECT kind, stamp FROM config_stamp")
     return {row["kind"]: int(row["stamp"]) for row in rows}
 
 

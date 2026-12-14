@@ -84,6 +84,6 @@ async def record_removed_account(removed: dict) -> None:
     for org_id in removed["left_orgs"]:
         async with _prod_store(org_id) as conn:
             await store.remove_person(conn, user_id, removed["tombstone"])
-            save_idp_lists(state, user_id, None)
+            await save_idp_lists(conn, state, user_id)
             await effective_store.remove_person(conn, user_id, removed["tombstone"])
     forget_person_idp(user_id)
