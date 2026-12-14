@@ -33,6 +33,7 @@ from provisa.api_source.models import ApiSource
 from provisa.core.auth_models import ApiAuthBearer
 from provisa.core.models import GraphQLRemoteConfig
 from provisa.executor import source_operation as ops
+from tests.unit.asked_as import PERSON, _a_person_asks  # noqa: F401
 
 SHOP = "https://shop.example"
 GQL = "https://gql.example/graphql"
@@ -638,10 +639,10 @@ async def test_the_hook_is_shown_who_calls_what_with_which_arguments(state):
     await invoke_tracked_function("create_issue", {"input": {"title": "x"}}, state, "dev")
     (asked,) = hook.asked
     assert (asked.user, asked.roles, asked.operation) == (
-        "",
+        PERSON,
         ["dev"],
         "command",
-    )  # no user is signed in here
+    )
     assert (asked.command, asked.arguments) == ("create_issue", {"input": {"title": "x"}})
 
 

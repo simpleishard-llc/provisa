@@ -1905,11 +1905,12 @@ async def _govern_and_route(
     building: str | None = None,
     relation_argument: bool = False,
     parsed: Callable[[], Any] | None = None,
+    approved: bool = False,
 ) -> _Plan:
     """The top of the ONE pipeline: govern, route, then bind the org's tier ceilings (REQ-1044).
 
     ``serve_cached`` / ``wire_formats`` / ``route_hint`` / ``building``: see
-    :func:`route_governed`.
+    :func:`route_governed`. ``approved``: see :func:`_route_bounded`.
     ``product_statement`` / ``relation_argument`` / ``parsed``: see :func:`govern_statement`."""
     from provisa.api.app import state
 
@@ -1961,6 +1962,7 @@ async def _govern_and_route(
             building=building,
             relation_argument=relation_argument,
             parsed=parsed,
+            approved=approved,
         )
     plan.warnings = list(found)
     return await _attach_live_caps(await _attach_tier_caps(plan, state), state)
@@ -2036,6 +2038,7 @@ async def _govern_and_route_planned(
     building: str | None = None,
     relation_argument: bool = False,
     parsed: Callable[[], Any] | None = None,
+    approved: bool = False,
 ) -> _Plan:  # REQ-262, REQ-263, REQ-264, REQ-266, REQ-267, REQ-272, REQ-1120, REQ-1159, REQ-1163
     """Govern, then route: the two stages of the one pipeline, run back to back. ``parsed``: see
     :func:`govern_statement`."""
@@ -2075,6 +2078,7 @@ async def _govern_and_route_planned(
         )
     return await _route_bounded(
         governed,
+        approved=approved,
         params=params,
         as_of=as_of,
         deliver=deliver,
@@ -2934,9 +2938,13 @@ async def _bound_to_session(
     return dataclasses.replace(governed, tree=tree, governed_semantic=text, memo=memo)
 
 
-async def _route_bounded(governed: "_Governed", **how: Any) -> _Plan:
+async def _route_bounded(governed: "_Governed", *, approved: bool = False, **how: Any) -> _Plan:
     """:func:`route_governed`, the plan carrying the row limit the statement was bounded at
-    (REQ-1949). An EXPLAIN of the statement is no read of its rows and carries none."""
+    (REQ-1949). An EXPLAIN of the statement is no read of its rows and carries none.
+
+    ``approved`` (REQ-203): the statement is a step of one the approval hook was already asked
+    for, written from its governed tree, any filter the hook added in it: it is not asked for
+    again. Said by ``kept_mutations`` alone, whose reads are such steps."""
     from provisa.api.app import state
     from provisa.api.data.materialization import statement_scratch
     from provisa.api.governed_model import governed_on
@@ -2944,18 +2952,22 @@ async def _route_bounded(governed: "_Governed", **how: Any) -> _Plan:
     with statement_scratch() as scratch, governed_on(state, governed.surface, governed.role_id):
         # REQ-203: the approval hook is asked here, once per execution of the statement: before
         # its cached answer is looked up, its route is chosen or any of its steps is planned.
-        rules = await _approval_stage(
-            state,
-            governed.role_id,
-            governed.gov_ctx,
-            sql=governed.sql,
-            tree=governed.parsed,
-            governed_tree=governed.tree,
-            table_ids=governed.table_ids,
-            views_read=governed.views_read,
-            memo=governed.memo,
-            session_vars=governed.session_vars,
-            building=how.get("building"),
+        rules = (
+            None
+            if approved
+            else await _approval_stage(
+                state,
+                governed.role_id,
+                governed.gov_ctx,
+                sql=governed.sql,
+                tree=governed.parsed,
+                governed_tree=governed.tree,
+                table_ids=governed.table_ids,
+                views_read=governed.views_read,
+                memo=governed.memo,
+                session_vars=governed.session_vars,
+                building=how.get("building"),
+            )
         )
         if rules:
             governed = await _narrowed_by_approval(governed, rules, state)
@@ -7239,7 +7251,9 @@ async def _approval_stage(
 
     It may deny the statement, which is refused and recorded, or add a filter, returned as the row
     rules the statement must be governed again with (``compiler.approval_filter``); None when it
-    adds none. ``tree`` is the statement judged, ``governed_tree`` its governed form (both read and
+    adds none. It is told who asks (``audit.context.asking_user``): the person, or the named system
+    reader of Provisa's own work. A read that names neither is refused, loudly: it is a path that
+    forgot to say whom it reads for. ``tree`` is the statement judged, ``governed_tree`` its governed form (both read and
     never changed), ``gov_ctx`` what it was governed with: each None for rows given as values, whose
     ``columns`` are given too. ``memo``: the governed statement's own, where which tables it reads is
     kept.

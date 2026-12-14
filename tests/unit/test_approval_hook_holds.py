@@ -28,6 +28,7 @@ from sqlglot import exp
 from provisa.audit.context import audit_identity_scope
 from provisa.auth.approval_hook import ApprovalHookConfig, ApprovalResponse
 from provisa.compiler.directives import NO_CACHE_HINT
+from tests.unit.asked_as import _a_person_asks  # noqa: F401
 from tests.sql_text import apply_governance, entry_statement, statement_tree
 from tests.unit.test_cache_before_route import _CACHED, _OPT_IN, _PLAIN, pipe  # noqa: F401
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
@@ -396,10 +397,13 @@ async def test_the_hook_is_told_the_authenticated_user(two, path):
 @pytest.mark.asyncio
 @_every_path
 async def test_no_role_stands_in_for_a_user(two, path):
-    """The server's own work has no authenticated user."""
+    """The server's own work has no authenticated user: it asks by its own name."""
+    from provisa.audit.context import SystemReader, reader_scope
+
     hook = _install(two.state, _Hook())
-    await _PATHS[path](two, "SELECT id FROM sales.orders")
-    assert (hook.asked[0].user, hook.asked[0].roles) == ("", ["analyst"])
+    with reader_scope(SystemReader.VIEW_REFRESH):
+        await _PATHS[path](two, "SELECT id FROM sales.orders")
+    assert (hook.asked[0].user, hook.asked[0].roles) == ("system:view-refresh", ["analyst"])
 
 
 @pytest.mark.asyncio

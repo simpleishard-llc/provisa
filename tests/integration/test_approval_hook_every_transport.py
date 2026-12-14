@@ -385,10 +385,14 @@ def test_a_read_is_refused_once_the_policy_denies_it(server, policy, transport):
     # A view may be built in the background meanwhile: the server's own work, asked for as that.
     asked = [a for a in policy.asked if a["operation"] != "build"]
     assert asked and all(a["operation"] == "query" and a["roles"] == [_ROLE] for a in asked)
-    # Every call's asking names its user. Only the read a worker makes of itself before it reports
-    # ready (app_startup._warm_data_query), once per worker, has none.
-    assert len([a for a in asked if a["user"]]) >= 2 * _WORKERS, asked
-    assert len([a for a in asked if not a["user"]]) <= _WORKERS, asked
+    # Every asking names its user. Only the read a worker makes of itself before it reports ready
+    # (app_startup._warm_data_query), once per worker, and a view's build are the system's.
+    own = [a["user"] for a in asked if a["user"].startswith("system:")]
+    assert all(a["user"] for a in policy.asked), policy.asked
+    assert len(asked) - len(own) >= 2 * _WORKERS, asked
+    assert set(own) <= {"system:startup"} and len(own) <= _WORKERS, asked
+    builds = {a["user"] for a in policy.asked if a["operation"] == "build"}
+    assert builds <= {"system:view-refresh"}, policy.asked
     # The decision is the call's own: nothing of a denial is kept either.
     policy.approve()
     assert read(server, _ROLE) == _IDS
@@ -456,7 +460,9 @@ _FILTERED = {
 def test_the_policy_is_told_a_column_only_a_filter_or_a_sort_reads(server, policy, protocol):
     status, body = _http(server, _ROLE, *_FILTERED[protocol])
     assert status == 200, body
-    (asked,) = [a for a in policy.asked if a["operation"] == "query" and a["user"]]
+    (asked,) = [
+        a for a in policy.asked if a["operation"] == "query" and a["user"] != "system:startup"
+    ]
     assert sorted(asked["columns"]) == ["id", "region"]
 
 

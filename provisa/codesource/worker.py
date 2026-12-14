@@ -112,6 +112,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from provisa.core import request_deadline
+from provisa.audit.context import Reader, bound_reader
 from provisa.core.request_context import current_acting_role
 from provisa.otel_compat import CarriedScope, carried_scope, current_traceparent, get_tracer, stage
 
@@ -174,6 +175,9 @@ _roles: dict[tuple[str, int], str | None] = {}
 #: REQ-2133: what a preflight call checks and the products of its view, beside its scope: the
 #: services answer the call's requests for that view, under its worker's one grant.
 _preflights: dict[tuple[str, int], tuple[str, tuple[str, ...]]] = {}
+#: REQ-203: who that request reads as, beside its role: the person, or the system reader of work no
+#: person asked for.
+_readers: dict[tuple[str, int], Reader | None] = {}
 _scopes_lock = threading.Lock()
 
 
@@ -188,6 +192,13 @@ def call_role(token: str, call_id: int) -> str | None:
     while the call runs; None when it names none or is not running."""
     with _scopes_lock:
         return _roles.get((token, call_id))
+
+
+def call_reader(token: str, call_id: int) -> Reader | None:
+    """Who the request served by call ``call_id`` of the worker holding ``token`` reads as, while
+    the call runs; None when it names nobody or is not running."""
+    with _scopes_lock:
+        return _readers.get((token, call_id))
 
 
 def call_preflight(token: str, call_id: int) -> tuple[str, tuple[str, ...]] | None:
@@ -767,6 +778,7 @@ class Worker:
             with _scopes_lock:
                 _scopes.pop((self._services_token, call_id), None)
                 _roles.pop((self._services_token, call_id), None)
+                _readers.pop((self._services_token, call_id), None)
                 _preflights.pop((self._services_token, call_id), None)
 
     def _cancel(self, lane: _Lane, call_id: int) -> None:
@@ -1111,6 +1123,7 @@ class Worker:
             with _scopes_lock:
                 _scopes[(self._services_token, call_id)] = carried_scope()
                 _roles[(self._services_token, call_id)] = current_acting_role.get()
+                _readers[(self._services_token, call_id)] = bound_reader()
         extra: dict = {}
         if takes is not None:
             extra = {"takes": list(takes), "context": encode(context)}

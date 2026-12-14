@@ -213,7 +213,8 @@ async def test_a_kept_mutation_is_read_on_its_governed_tree(monkeypatch):
     read: list[str] = []
     kept: list[tuple[str, list]] = []
 
-    async def _govern(sql, role_id, *, params=None):
+    async def _govern(sql, role_id, *, params=None, approved=False):
+        assert approved, "the kept mutation's read is asked for a second time"
         read.append(sql)
         return SimpleNamespace()
 

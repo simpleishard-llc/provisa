@@ -29,6 +29,7 @@ from typing import Any
 
 import httpx
 
+from provisa.audit.context import audit_identity_scope
 from provisa.auth.approval_hook import ApprovalRequest, ApprovalResponse
 from provisa.core.models import Webhook
 
@@ -97,4 +98,5 @@ def call_webhook(
         approval_hook=hook,
         model_stamp=1,
     )
-    return asyncio.run(action_exec.invoke_tracked_webhook(webhook.name, args, state, ROLE))
+    with audit_identity_scope("dana@x", "http"):
+        return asyncio.run(action_exec.invoke_tracked_webhook(webhook.name, args, state, ROLE))

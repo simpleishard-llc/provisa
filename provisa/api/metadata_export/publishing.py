@@ -55,6 +55,7 @@ from provisa.api.metadata_export.provider import AssetError, AssetRefStub, Publi
 from provisa.api.metadata_export.registry import metadata_export
 from provisa.api.metadata_export.scope import for_domains, for_role
 from provisa.api.metadata_export.sync_values import provisa_values
+from provisa.audit.context import SystemReader, read_as
 from provisa.control_plane.entitlements import (
     EntitlementError,
     Feature,
@@ -714,6 +715,7 @@ async def entry_snapshot(org_id: str, domains: list[str], role: str) -> "Metadat
         reset_current_org(token)
 
 
+@read_as(SystemReader.METADATA_EXPORT)  # REQ-203
 async def reconcile_org(org_id: str) -> dict[str, PublishResult] | None:
     """The scheduled full reconcile for one org (REQ-1072).
 
@@ -785,6 +787,7 @@ async def drain(
     return results
 
 
+@read_as(SystemReader.METADATA_EXPORT)  # REQ-203
 async def drain_org(org_id: str) -> dict[str, PublishResult] | None:
     """The scheduled drain for one org — what the interval job fires."""
     from provisa.api.app import state

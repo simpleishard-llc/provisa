@@ -842,7 +842,8 @@ async def test_a_filter_the_approval_hook_adds_reaches_a_statement_already_kept(
     pipeline.state.approval_hook_config = ApprovalHookConfig(scope="all")
     pipeline.state.table_approval_hooks = {}
     pipeline.state.source_approval_hooks = {}
-    filtered = await _compiled(pipeline, params=[1])
+    with audit_identity_scope("alice", "test"):
+        filtered = await _compiled(pipeline, params=[1])
     assert "us-east" in filtered.sql
     pipeline.state.approval_hook = None
     again = await _compiled(pipeline, params=[1])

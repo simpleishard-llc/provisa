@@ -24,15 +24,26 @@ binds one, and the surface-coverage test asserts that.
 A deployment with no auth provider authenticates nobody, but its requests are still requests:
 every surface attributes them to :data:`ANONYMOUS_USER` (pgwire and Bolt to the principal name
 the client supplied, when it supplied one), so a transport is audited with or without auth.
+
+Work of Provisa's own that reads rows through the pipeline for no person binds a
+:class:`SystemReader` instead (REQ-203): it is no acting principal, so nothing is audited for it,
+and it is the name the approval hook is asked as.
 """
 
-# Requirements: REQ-074, REQ-1386
+# Requirements: REQ-074, REQ-203, REQ-1386
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any, ParamSpec, TypeVar
+
+_P = ParamSpec("_P")
+_T = TypeVar("_T")
 
 
 @dataclass(frozen=True)
@@ -56,9 +67,30 @@ class AuditIdentity:
 # dev identity the HTTP auth middleware binds in its no-auth mode.
 ANONYMOUS_USER = "anonymous"
 
-_current_identity: ContextVar[AuditIdentity | None] = ContextVar(
-    "provisa_audit_identity", default=None
-)
+
+class SystemReader(StrEnum):
+    """Provisa's own readers: the name the approval hook is asked as where rows are read for no
+    person (REQ-203). A policy may name each; docs/security.md lists them."""
+
+    VIEW_REFRESH = "system:view-refresh"  # a view's stored rows, every reader's
+    BUILD_CHECK = "system:build-check"  # what a check of a build's rows asks Provisa for
+    LIVE_OUTPUT = "system:live-output"  # a live query's configured output, as its named role
+    PROFILER = "system:profiler"  # a Data Profiler's scheduled run
+    FAKE_CHECKS = "system:fake-checks"  # the scheduled checks of what fakes disclose
+    MODEL_BUILD = "system:model-build"  # what a model build measures for its faked columns
+    METADATA_EXPORT = "system:metadata-export"  # the scheduled publishes to a catalog
+    DEMO_DATA = "system:demo-data"  # a demo template's profiles and generated data
+    STARTUP = "system:startup"  # the read a worker makes of itself before it is ready
+
+
+Reader = AuditIdentity | SystemReader
+
+
+class ReaderNotNamed(RuntimeError):
+    """Work that reads rows for nobody it names, where the approval hook must be told who asks."""
+
+
+_current_identity: ContextVar[Reader | None] = ContextVar("provisa_audit_identity", default=None)
 
 
 def set_audit_identity(identity: AuditIdentity) -> Token:
@@ -72,15 +104,56 @@ def reset_audit_identity(token: Token) -> None:
 
 def current_audit_identity() -> AuditIdentity | None:
     """The bound principal, or None when nothing user-initiated is running in this context."""
+    reader = _current_identity.get()
+    return reader if isinstance(reader, AuditIdentity) else None
+
+
+def bound_reader() -> Reader | None:
+    """Who the work running now reads as: a person, one of Provisa's own readers, or None where
+    nothing has said. Taken where work on someone's behalf is handed to a thread or a schedule
+    that does not carry this context, to bind there again (:func:`reader_scope`)."""
     return _current_identity.get()
 
 
 def asking_user() -> str:
-    """Who the approval hook is told asks (REQ-203): the authenticated principal, or no one
-    (empty) for the server's own work, which no user asked for. Never a role: a policy that names
-    users would judge it as one."""
-    identity = _current_identity.get()
-    return "" if identity is None else identity.user_id
+    """Who the approval hook is told asks (REQ-203): the authenticated principal, or the named
+    :class:`SystemReader` of the server's own work, which no person asked for. Never a role: a
+    policy that names users would judge it as one. Work nobody is named for is refused: asked as
+    no one, it would lose what the policy holds for the person it is done for."""
+    reader = _current_identity.get()
+    name = reader.user_id if isinstance(reader, AuditIdentity) else reader
+    if name is None or not name.strip():
+        raise ReaderNotNamed(
+            "the approval hook is not asked: the work reading here names neither the person it "
+            "reads for nor a system reader (provisa.audit.context)"
+        )
+    return str(name)
+
+
+@contextmanager
+def reader_scope(reader: Reader | None) -> Iterator[None]:
+    """Bind ``reader`` for the block, in place of whoever is bound around it."""
+    token = _current_identity.set(reader)
+    try:
+        yield
+    finally:
+        _current_identity.reset(token)
+
+
+def read_as(
+    reader: SystemReader,
+) -> Callable[[Callable[_P, Coroutine[Any, Any, _T]]], Callable[_P, Coroutine[Any, Any, _T]]]:
+    """The decorated coroutine function runs as ``reader``, whoever started it."""
+
+    def wrap(work: Callable[_P, Coroutine[Any, Any, _T]]) -> Callable[_P, Coroutine[Any, Any, _T]]:
+        @functools.wraps(work)
+        async def run(*args: _P.args, **kwargs: _P.kwargs) -> _T:
+            with reader_scope(reader):
+                return await work(*args, **kwargs)
+
+        return run
+
+    return wrap
 
 
 @contextmanager

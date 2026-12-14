@@ -28,6 +28,7 @@ from graphql import parse
 
 from provisa.auth.approval_hook import ApprovalResponse
 from provisa.compiler.directives import NO_CACHE_HINT
+from tests.unit.asked_as import _a_person_asks  # noqa: F401
 from tests.sql_text import entry_statement
 from tests.unit.test_approval_hook_holds import (  # noqa: F401
     _PATHS,

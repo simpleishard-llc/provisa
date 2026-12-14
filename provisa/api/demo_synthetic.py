@@ -38,6 +38,8 @@ from typing import Any
 
 from sqlalchemy import delete, insert, select
 
+from provisa.audit.context import SystemReader, read_as
+
 log = logging.getLogger(__name__)
 
 #: The seed's files for the generated environments: their rows' store, and their records.
@@ -129,6 +131,7 @@ async def _env_row(org_id: str, env: str) -> dict[str, Any]:
     return row
 
 
+@read_as(SystemReader.DEMO_DATA)  # REQ-203
 async def prepare(
     org_id: str,
     demo_directory: Path,

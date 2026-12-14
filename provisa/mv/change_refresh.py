@@ -49,6 +49,7 @@ from typing import TYPE_CHECKING, Any
 import sqlglot.expressions as exp
 from sqlalchemy import select, update
 
+from provisa.audit.context import SystemReader, read_as
 from provisa.core.schema_org import mv_build_state
 
 if TYPE_CHECKING:
@@ -255,6 +256,7 @@ def _landed(kept: Kept, row: dict) -> dict:
     return {name: row[name] for name, _ in _columns(kept)}
 
 
+@read_as(SystemReader.VIEW_REFRESH)  # REQ-203
 async def call_change(state: Any, kept: Kept, cursor: Any) -> list[dict]:
     """Call ``kept``'s ``@change`` function with the resolver's tables and ``cursor`` (None: no
     cursor), as the build calls the resolver: as the region's administrator."""

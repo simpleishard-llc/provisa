@@ -36,10 +36,13 @@ from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
+from provisa.audit.context import SystemReader, read_as
+
 if TYPE_CHECKING:
     from provisa.mv.models import MVDefinition
 
 
+@read_as(SystemReader.VIEW_REFRESH)  # REQ-203: its rows are every reader's, whoever asked
 async def view_build_sql(mv: "MVDefinition", engine: Any) -> exp.Expr:
     """The engine statement a build of ``mv`` lands from (the landing itself is the system's
     write), as its physical tree (REQ-913): its definition through the one pipeline as the
@@ -207,6 +210,7 @@ async def _direct_columns(
     ]
 
 
+@read_as(SystemReader.VIEW_REFRESH)
 async def view_shape_sql(mv: "MVDefinition", engine: Any) -> exp.Expr:
     """The engine statement of ``mv``'s definition as its physical tree, governed as
     :func:`view_build_sql`'s is: what
@@ -224,6 +228,7 @@ async def view_shape_sql(mv: "MVDefinition", engine: Any) -> exp.Expr:
     return plan.physical_tree
 
 
+@read_as(SystemReader.VIEW_REFRESH)
 async def view_build_rows(mv: "MVDefinition", engine: Any) -> list[dict]:
     """The rows a build of ``mv`` holds, read with :func:`view_build_sql`'s governance through
     the one pipeline's terminal."""

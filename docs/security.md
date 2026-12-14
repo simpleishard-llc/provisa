@@ -785,7 +785,7 @@ The hook fires only when a query touches a scoped table or source, so every othe
 
 A covered table triggers the hook on every protocol, for reads and writes, and when it is read through a view. Rows pushed to `POST /data/ingest/{source}/{table}` are asked for before any is written. A statement that reads no registered table, such as `SELECT 1`, is not asked for.
 
-While a hook is set, nothing Provisa keeps is answered without asking. A repeat of a prepared statement is asked for again, and so is a request whose answer is in the response cache. In an environment whose mutations are Reversible, an update or delete is asked for as a `mutation`, and the read of the rows it would change as a `query`.
+While a hook is set, nothing Provisa keeps is answered without asking. A repeat of a prepared statement is asked for again, and so is a request whose answer is in the response cache. In an environment whose mutations are Reversible, a mutation is asked for once, as a `mutation`. The read of the rows it would change is part of it, holds the same added filter, and is not asked for again.
 
 Building a materialized view over a covered table is asked for as a `build`. Your policy must allow `build`. If it denies operations it does not know, those views stop being refreshed and are read through their definitions.
 
@@ -832,7 +832,7 @@ All three transports carry the same payload:
 
 | Field | Type | Description |
 | ------- | ------ | ------------- |
-| `user` | string | The authenticated user; `anonymous` where no sign-in is configured (pgwire and Bolt give the name the client sent), and empty for the server's own work: a build no user started, or the read a worker makes before it reports ready |
+| `user` | string | The authenticated user; `anonymous` where no sign-in is configured (pgwire and Bolt give the name the client sent), or a named system reader for the server's own work. Never empty. See [Who is asked as](#who-is-asked-as) |
 | `roles` | string[] | The Provisa role the request acts as |
 | `tables` | string[] | IDs of the tables the query reads or writes, including tables behind a view |
 | `columns` | string[] | Registered names of the columns the query reads or writes, including those used only in a filter or a sort |
@@ -843,6 +843,33 @@ All three transports carry the same payload:
 The webhook and Unix socket transports exchange JSON, with `command` and `arguments` as keys. On gRPC the arguments travel as the JSON text `arguments_json`. The response must include `approved` and may include `reason` (string) and `additional_filter` (string). Only the JSON boolean `true` approves. Any other value, such as `"true"` or `1`, is a denial that says so, whatever `fallback` is set to. A body that is not a JSON object is a denial too.
 
 A denied query is refused with 403 and the code `data.approval_denied`. The reason is in the message.
+
+### Who is asked as
+
+Rows are often read after the request that wanted them has ended. `user` is then the person the read is for:
+
+- Each poll of a live query asks as its subscriber. A person your policy denies after they subscribed is sent no more rows. Each poll is also in the query audit log under that person.
+- A mutation kept in a Reversible environment asks as the person who sent it.
+- Work a request leaves running in the background, such as a discovery run, asks as the person who started it.
+- A scheduled trigger asks as `scheduler:<trigger id>`, and the scheduled relationship checks as `scheduler:relationships:kind_checks`.
+
+A read made for no person is asked for under a fixed name, which your policy can allow or deny:
+
+| `user` | What is read |
+| -------- | -------- |
+| `system:view-refresh` | The rows a materialized view stores, for every reader. This holds even when a person's request started the refresh |
+| `system:build-check` | What a check of a build's rows asks Provisa's data-quality service |
+| `system:live-output` | Rows a live query sends to a configured Kafka topic |
+| `system:profiler` | A Data Profiler source's scheduled run |
+| `system:fake-checks` | The scheduled checks of what fake values disclose |
+| `system:model-build` | What a model build measures for columns masked with fake values |
+| `system:metadata-export` | Data-quality outcomes a scheduled publish sends to a data catalog |
+| `system:demo-data` | The profiles and generated rows of a demo |
+| `system:startup` | The read a worker makes before it reports ready |
+
+A policy that allows only users it knows must allow these names, or the work stops where the hook covers a table. A sign-in whose user name equals one of these names is judged as that name, so do not issue such a user name.
+
+Provisa never asks with an empty `user`. A read that names neither a person nor a system reader is refused and logged as an error, even if `fallback` is `allow`.
 
 ### Added filters
 
