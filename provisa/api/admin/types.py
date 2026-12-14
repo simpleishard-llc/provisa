@@ -182,6 +182,9 @@ class SourceType:  # REQ-012
     # REQ-1921: out of production until put back (withdrawSource / putBackSource).
     withdrawn: bool = False
     cdc: SourceCdcConfigType | None = None  # REQ-824: source-level CDC transport
+    # REQ-2404: why this PostgreSQL source's indexes could not be read; None where they were, and
+    # for any other source.
+    indexes_unread: str | None = None
     # REQ-2262: the setup stepper's record (setSourceSetupOutcomes).
     setup_outcomes: SourceSetupOutcomesType = strawberry.field(
         default_factory=SourceSetupOutcomesType

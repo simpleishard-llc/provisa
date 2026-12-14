@@ -63,7 +63,7 @@ def _lines_table() -> dict:
     return {
         "id": LINES,
         "source_id": "pg",
-        "schema_name": "sonnets",
+        "schema_name": "public",
         "table_name": "line",
         "columns": [
             _output("id", "integer"),
@@ -77,7 +77,7 @@ def _search_table() -> dict:
     return {
         "id": NEAR,
         "source_id": "vectors",
-        "schema_name": "default",
+        "schema_name": "public",
         "table_name": "lines_like",
         "cache_ttl": 0,
         "query_template": (

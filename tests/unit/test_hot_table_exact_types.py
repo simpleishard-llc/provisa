@@ -118,7 +118,7 @@ def _entry(column: dict, rows: list[dict], *, is_api: bool = False) -> HotTableE
 
 
 def _hot(entry: HotTableEntry, column: dict, engine_dialect: str) -> _StatementHot:
-    manager = SimpleNamespace(entries_for=lambda ids: {entry.table_name: entry})
+    manager = SimpleNamespace(entries_for=lambda ids: {TABLE_ID: entry})
     state = SimpleNamespace(
         tables=[{"id": TABLE_ID, "table_name": entry.table_name, "columns": [ID, column]}],
         federation_engine=SimpleNamespace(engine=SimpleNamespace(dialect=engine_dialect)),
@@ -151,16 +151,16 @@ def test_a_numeric_that_declares_no_size_is_inlined_as_a_double(value: object) -
 @pytest.mark.parametrize("column", [NUMERIC, WIDE], ids=["unsized", "wide"])
 def test_a_hot_table_is_inlined_onto_postgresql(column: dict) -> None:
     entry = _entry(column, ROWS)
-    assert _hot(entry, column, "postgres").entries == {"ty_number": entry}
+    assert _hot(entry, column, "postgres").entries == {TABLE_ID: entry}
 
 
 def test_a_hot_table_duckdb_holds_exactly_is_inlined() -> None:
     sized = _col("c_numeric", "numeric(20,5)")
     entry = _entry(sized, ROWS)
-    assert _hot(entry, sized, "duckdb").entries == {"ty_number": entry}
+    assert _hot(entry, sized, "duckdb").entries == {TABLE_ID: entry}
 
 
 @pytest.mark.parametrize("column", [NUMERIC, WIDE], ids=["unsized", "wide"])
 def test_an_api_tables_rows_are_inlined_having_no_direct_read(column: dict) -> None:
     entry = _entry(column, ROWS, is_api=True)
-    assert _hot(entry, column, "duckdb").entries == {"ty_number": entry}
+    assert _hot(entry, column, "duckdb").entries == {TABLE_ID: entry}

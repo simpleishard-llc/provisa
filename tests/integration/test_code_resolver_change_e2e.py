@@ -30,6 +30,7 @@ import httpx
 import pytest
 import yaml
 
+from tests.helpers import served_build
 from tests.integration.test_code_sources_e2e import _ROLE, _admin, _archive, _config
 from provisa.core.port_lease import lease_ports, lease_run
 
@@ -303,7 +304,9 @@ def test_a_refresh_applies_the_changes_since_the_stored_cursor(server, kept):
     """Called with the stored cursor: store 2's match is upserted by its key with its new score,
     and store 1's match, returned as removed, removes its key."""
     del kept
-    refreshed = _admin(server, 'refreshMv(mvId: "view-store_regions")')
+    refreshed = _admin(
+        server, f'refreshMv(mvId: "{served_build(server.base_url, "store_regions")}")'
+    )
     assert refreshed["success"], refreshed
     assert _matches(server) == _BY_CURSOR
 

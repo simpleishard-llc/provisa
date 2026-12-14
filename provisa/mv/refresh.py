@@ -50,7 +50,7 @@ from provisa.mv.store_sql import (
     select_all,
 )
 from provisa.mv.bitemporal_inherit import InheritedBuild, inherited_build
-from provisa.mv.models import MVDefinition, MVStatus
+from provisa.mv.models import Definition, MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
 from provisa.observability.ops_schema import MV_REFRESH_LINEAGE_SPAN
 from provisa.otel_compat import detached_trace_context
@@ -353,7 +353,7 @@ async def apply_bitemporal_append(
     _require_registered_definition(registry, mv)
     target = _target_ref(mv)
     reason = f"mv_bitemporal_append:{mv.id}"
-    inherited = await _inherited(engine, mv, reason, full=False)
+    inherited = await _inherited(engine, mv, reason, full=mv.built_for_another)
     if inherited is not None and inherited.select is None:
         return target  # REQ-2109: no input row changed since its watermark — nothing appended
     select = (
@@ -457,6 +457,15 @@ async def _landed_count(engine, mv: MVDefinition, reason: str) -> int:
         return int(rows[0][0])
     counted = await run_as_system(engine, count_rows(mv.stored_table()), reason)
     return int(counted.rows[0][0])
+
+
+def started_definition(mv: MVDefinition) -> Definition:
+    """The definition a refresh of ``mv`` starting now builds its rows from
+    (``view_read.definition_read``)."""
+    from provisa.api.app import state
+    from provisa.mv.view_read import definition_read
+
+    return definition_read(mv, state)
 
 
 def _mv_definition_version(mv: MVDefinition) -> str:  # REQ-862
@@ -828,6 +837,11 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
 
         writer = INSTANCE_WRITER
 
+    # What this run's rows are of: they are fresh for this definition alone, however the view is
+    # defined when it ends. Rows held from another are never kept as they are, nor added to.
+    started = started_definition(mv)
+    redefined = mv.built is not None and mv.built != started
+
     target = _target_ref(mv)
     start = time.time()
 
@@ -854,7 +868,9 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
         # the atomic claim below has a row to elect on (else 0 rows → permanent STALE).
         assert store is not None  # coordinated ⇒ both stores
         await ensure_mv_row(store, ledger, mv)
-        claimed = await claim_refresh(ledger, mv.id, writer, target_token)
+        claimed = await claim_refresh(
+            ledger, mv.id, writer, target_token, definition_version=started.version
+        )
         if not claimed:
             # 0 rows: another fleet instance owns this refresh, or the store already holds this
             # exact input version. Skip — never race a second writer onto the same relation.
@@ -872,7 +888,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
         # REQ-881: probe-freshness gate — skip the expensive rebuild when every source reports
         # an unchanged input token. Runs before the size-count probe so even that is skipped.
         if mv.freshness_mode in ("probe", "ttl_probe"):
-            if target_token is not None and target_token == mv.last_input_token:
+            if target_token is not None and target_token == mv.last_input_token and not redefined:
                 if coordinated:
                     assert ledger is not None and writer is not None
                     # Advance the shared version + release the lease without a rebuild.
@@ -884,10 +900,10 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                         writer,
                         row_count=mv.row_count if mv.row_count is not None else 0,
                         input_version=target_token,
-                        definition_version=_mv_definition_version(mv),
+                        definition_version=started.version,
                         snapshot_id=None,
                     )
-                registry.mark_unchanged(mv.id)
+                registry.mark_unchanged(mv.id, started)
                 log.info("MV %s: sources unchanged (probe) — skipped rebuild", mv.id)
                 if window is not None:
                     raise SealedBuildNotDone(mv.id, window, "unchanged")
@@ -927,7 +943,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
 
         kept = await kept_by_change(state, mv)
         if kept is not None:
-            await refresh_by_change(state, engine, mv, kept, full=full)
+            await refresh_by_change(state, engine, mv, kept, full=full or redefined)
             row_count = await _landed_count(engine, mv, reason)
             if coordinated:
                 assert ledger is not None and writer is not None
@@ -939,18 +955,18 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                     writer,
                     row_count=row_count,
                     input_version=target_token,
-                    definition_version=_mv_definition_version(mv),
+                    definition_version=started.version,
                     snapshot_id=None,
                 ):
                     log.warning("MV %s: lease lost during refresh — result discarded", mv.id)
                     return
-            registry.mark_refreshed(mv.id, row_count)
-            mv.last_input_token = target_token  # REQ-881
+            if registry.mark_refreshed(mv.id, row_count, started):
+                mv.last_input_token = target_token  # REQ-881
             return
 
         # REQ-2109: a view inheriting its versions rebuilds only the valid dates its input changed
         # since its watermark; with none changed nothing is appended.
-        inherited = await _inherited(engine, mv, reason, full)
+        inherited = await _inherited(engine, mv, reason, full or redefined)
         if inherited is not None and inherited.select is None:
             if coordinated:
                 assert ledger is not None and writer is not None
@@ -962,10 +978,10 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                     writer,
                     row_count=mv.row_count if mv.row_count is not None else 0,
                     input_version=target_token,
-                    definition_version=_mv_definition_version(mv),
+                    definition_version=started.version,
                     snapshot_id=None,
                 )
-            registry.mark_unchanged(mv.id)
+            registry.mark_unchanged(mv.id, started)
             log.info("MV %s: no input row changed since its watermark — nothing appended", mv.id)
             if window is not None:
                 raise SealedBuildNotDone(mv.id, window, "unchanged")
@@ -1161,14 +1177,14 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                 writer,
                 row_count=row_count,
                 input_version=target_token,
-                definition_version=_mv_definition_version(mv),
+                definition_version=started.version,
                 snapshot_id=None,
             )
             if not committed:
                 log.warning("MV %s: lease lost during refresh — result discarded (fencing)", mv.id)
                 return
-        registry.mark_refreshed(mv.id, row_count)
-        mv.last_input_token = target_token  # REQ-881
+        if registry.mark_refreshed(mv.id, row_count, started):
+            mv.last_input_token = target_token  # REQ-881
         log.info(
             "Refreshed MV %s: %d rows in %.1fs",
             mv.id,

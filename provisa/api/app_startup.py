@@ -1042,6 +1042,7 @@ def _start_scheduler(_log: logging.Logger) -> None:
         from provisa.core.cron import cron_trigger
         from apscheduler.triggers.interval import IntervalTrigger
 
+        from provisa.core import source_indexes
         from provisa.scheduler.jobs import new_scheduler
 
         # REQ-1900: every worker process starts this scheduler, and the deployment's jobs must
@@ -1050,6 +1051,7 @@ def _start_scheduler(_log: logging.Logger) -> None:
         # view builds, source polls, row caches) run once per region, under its region's lock.
         # new_scheduler: a wakeup chain that never inherits a request's trace context -- see there.
         scheduler = new_scheduler(_scheduler_holders(state))
+        source_indexes.schedule(scheduler)  # REQ-2404: in every worker, the sandbox tier's too
         from provisa.api.sandbox_tier import serves_sandboxes
 
         if serves_sandboxes():

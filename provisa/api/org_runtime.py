@@ -42,14 +42,18 @@ from dataclasses import dataclass, field, replace
 from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, ClassVar
 
-from provisa.api.governed_model import GovernedModel, ModelPart, with_person
+from provisa.api import json_forms
+from provisa.api.errors import SourceBeingRebuilt
+from provisa.api.governed_model import SAVED_AT_ONCE, GovernedModel, ModelPart, with_person
 from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart, set_part
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.entitlements.lists import HeldEntitlements, HeldList, IdpLists
 from provisa.entitlements.mask import MaskCache
 from provisa.core import model_epochs, request_deadline
 from provisa.core.connection_loop import CrossLoopLock
+from provisa.core.env_classes import BINDING_COLUMN, SYNTHETIC
 from provisa.core.environments import PROD
+from provisa.core.source_indexes import SourceIndexes
 from provisa.executor.pool import SourcePool
 from provisa.federation.registered_tables_cache import RegisteredTablesCache
 from provisa.federation.replica_address import ReplicaRoutes, off_source
@@ -91,7 +95,16 @@ def runtime_key(org_id: str, env: str | None = None) -> str:
 
 
 #: What a request or a listing fills in from the model, which changes no plan.
-_DECIDES_NO_PLAN = frozenset({"grpc_descriptor", "mcp_catalog_index", "source_rows"})
+_DECIDES_NO_PLAN = frozenset(
+    {
+        "grpc_descriptor",
+        "index_stamp",
+        "json_form_change",
+        "mcp_catalog_index",
+        "source_rows",
+        "unreached_retry_at",
+    }
+)
 
 
 @dataclass
@@ -277,6 +290,16 @@ class OrgRuntime:
     # attach dynamically registered sources that are not in state.config (YAML-only). Keyed by
     # source_id; values are raw dicts from the DB sources table.
     runtime_sources: dict[str, dict] = field(default_factory=dict)
+    # REQ-1914: source id → how many times its connection has changed since this runtime was
+    # built. Its pool and its attach follow the rows before the model read with them is in force,
+    # so a read is refused a source this counts past its own model (:class:`SourcesRead`).
+    source_moves_now: dict[str, int] = field(default_factory=dict)
+    # The sources of an environment whose connection has changed and which have no pool on it yet.
+    # With no pool a read is routed to the engine, whose attach of the source may be the one made
+    # for its connection before, or prod's: it is refused until the pool is there
+    # (``model_reload.reconnect_moved``, not before ``unreached_retry_at``, a monotonic time).
+    unreached_sources: frozenset[str] = frozenset()
+    unreached_retry_at: float = 0.0
 
     # REQ-2228: each dbt model, by the (warehouse source, schema, relation) it is built at.
     dbt_model_tables: dict[tuple[str, str, str], tuple[str, str]] = field(default_factory=dict)
@@ -286,12 +309,6 @@ class OrgRuntime:
     # REQ-1266/REQ-286: the org's live-query engine -- its prod runtime's only; an environment's
     # live config runs once promoted. None until the runtime is built, and for an environment.
     live_engine: Any = None
-    # The organisation's API sources (source id → ApiSource: its address and credential) and the
-    # endpoints its API tables are served from ((source id, table name) → ApiEndpoint). Loaded
-    # from this organisation's control plane by its own build; source ids repeat across
-    # organisations, so these are the runtime's and never the process's.
-    api_sources: dict[str, Any] = field(default_factory=dict)
-    api_endpoints: dict[tuple[str, str], Any] = field(default_factory=dict)
     # The organisation's event loop as its wiring left it (events.app_wiring): the processors its
     # tick drains, the replicas its nodes watch and what reads them, the views waiting on an input,
     # the nodes with a poll job, and what a landed input tells. Node names repeat across
@@ -349,6 +366,10 @@ class OrgRuntime:
     # REQ-2320: each natively nested column whose type at its source is no longer the one it was
     # registered with, as last found (api/column_drift.py). The build marks them.
     column_drift: "Drifts" = field(default_factory=dict)
+    # REQ-2404: which columns of the tables are indexed, as last read (core/source_indexes.py), and
+    # the ``indexes`` stamp the copies' part was read at.
+    source_indexes: SourceIndexes = field(default_factory=SourceIndexes)
+    index_stamp: int | None = None
 
     # What a request is governed by: one object of one build, replaced by one assignment
     # (:meth:`publish_model`). Each part is read and written under its own name below.
@@ -393,10 +414,14 @@ class OrgRuntime:
     class_bodies = ModelPart[dict]()
     approval_hook = ModelPart[Any]()
     approval_hook_config = ModelPart[Any]()
-    table_approval_hooks = ModelPart[dict[int, bool]]()
+    table_approval_hooks = ModelPart[dict[str, bool]]()
     source_approval_hooks = ModelPart[dict[str, bool]]()
     replica_stamp = ModelPart[int | None]()
     read_at = ModelPart[int | None]()
+    saved_at = ModelPart[dict[str, int]]()
+    source_moves = ModelPart[dict[str, int]]()
+    api_sources = ModelPart[dict[str, Any]]()
+    api_endpoints = ModelPart[dict[tuple[str, str], Any]]()
     user_attributes = ModelPart[dict[str, dict[str, str]]]()
     held_entitlements = ModelPart[dict[str, HeldEntitlements]]()
     role_owner_rows = ModelPart[dict[str, tuple[HeldList, ...]]]()
@@ -404,6 +429,9 @@ class OrgRuntime:
     data_product_refs = ModelPart[tuple[tuple[str, str], ...]]()
     glossary_term_refs = ModelPart[tuple[tuple[str, tuple[str, ...]], ...]]()
     judgment_basis_ids = ModelPart[tuple[str, ...]]()
+
+    # REQ-2171: the last change of a JSON form setting its surfaces follow (json_forms).
+    json_form_change: int = field(default_factory=json_forms.change_in_force)
 
     #: Whether the registry serves this runtime: what is set on one still being built is no change
     #: to anything a request reads.
@@ -534,6 +562,12 @@ class OrgRuntime:
         with self._saving:
             build.saved.clear()
             build.saved_people.clear()
+            for part in SAVED_AT_ONCE:
+                # What it reads from here on is as new as its own stamp, and as every save so far.
+                build.model.saved_at[part] = max(
+                    0 if build.model.read_at is None else build.model.read_at,
+                    self.served_model.saved_at.get(part, 0),
+                )
 
     def set_by_build(self, part: str, value: Any) -> None:
         """Set ``value``, a part of SAVED_AT_ONCE as the work building a model read it, on that
@@ -553,28 +587,74 @@ class OrgRuntime:
                 for person, lists in build.saved_people.items():
                     value = with_person(value, person, lists)
             setattr(self.served_model, part, value)
+        self._as_new_as(self.served_model, build.model)
         if self.served and build.rights_read:
             model_epochs.moved()
 
-    def save_part(self, part: str, value: Any) -> None:
-        """Put ``value``, a part of SAVED_AT_ONCE a save read again whole, in the model in force."""
-        with self._saving:
-            setattr(self.served_model, part, value)
-            for build in self._unpublished:
-                build.saved[part] = value
-                if part == "idp_entitlements":
-                    build.saved_people.clear()  # in ``value``
+    @staticmethod
+    def _as_new_as(model: GovernedModel, other: GovernedModel) -> None:
+        """``model`` now holds each part of SAVED_AT_ONCE as new as the newer of the two has it."""
+        for part, stamp in other.saved_at.items():
+            model.saved_at[part] = max(stamp, model.saved_at.get(part, 0))
 
-    def save_idp_lists(self, person: str, lists: IdpLists | None) -> None:
-        """Put the lists ``person``'s identity provider sends (None: none any more) in the model in
-        force, and no one else's: a build may have read another person's newer than it has them."""
+    def _newer_than(self, parts: Iterable[str], read_at: int, after: int | None) -> int | None:
+        """Called under ``_saving``: the ``build`` stamp one of ``parts`` is as new as, in the model
+        in force or as a build read it, when rows read at ``read_at`` may be older; None when they
+        are not. ``after``: the one a save was told of before it read these rows, which they are
+        then as new as whatever stamp they were read at."""
+        models = (self.served_model, *(build.model for build in self._unpublished))
+        newest = max(model.saved_at.get(part, 0) for model in models for part in parts)
+        return None if read_at >= newest or newest == after else newest
+
+    def save_part(self, part: str, value: Any) -> None:
+        """Put ``value``, a part of SAVED_AT_ONCE, in the model in force, whatever is there
+        (:class:`ModelPart`)."""
         with self._saving:
+            self._put_part(part, value)
+
+    def _put_part(self, part: str, value: Any) -> None:
+        setattr(self.served_model, part, value)
+        for build in self._unpublished:
+            build.saved[part] = value
+            if part == "idp_entitlements":
+                build.saved_people.clear()  # in ``value``
+
+    def save_read(
+        self, values: dict[str, Any], read_at: int, after: int | None = None
+    ) -> int | None:
+        """Put ``values``, parts of SAVED_AT_ONCE by name, in the model in force: a save read them
+        again whole, after the ``build`` stamp ``read_at``. When the model in force, or a build, has
+        one of them newer, nothing is put and that stamp is returned: the save reads them again
+        (``governed_model.save_parts``) and says so in ``after``."""
+        with self._saving:
+            newer = self._newer_than(values, read_at, after)
+            if newer is not None:
+                return newer
+            for part, value in values.items():
+                self._put_part(part, value)
+                self.served_model.saved_at[part] = read_at
+        if self.served:
+            model_epochs.moved()
+        return None
+
+    def save_idp_lists(
+        self, person: str, lists: IdpLists | None, read_at: int, after: int | None = None
+    ) -> int | None:
+        """Put the lists ``person``'s identity provider sends (None: none any more) in the model in
+        force, and no one else's: a build may have read another person's newer than it has them.
+        Read at ``read_at``, dropped and answered as :meth:`save_read` does."""
+        with self._saving:
+            newer = self._newer_than(("idp_entitlements",), read_at, after)
+            if newer is not None:
+                return newer
             served = self.served_model
             served.idp_entitlements = with_person(served.idp_entitlements, person, lists)
+            served.saved_at["idp_entitlements"] = read_at
             for build in self._unpublished:
                 build.saved_people[person] = lists
         if self.served:
             model_epochs.moved()
+        return None
 
     def publish_model(self) -> None:
         """Put the model this work builds in force: one assignment, with what saves put in force
@@ -588,10 +668,10 @@ class OrgRuntime:
                 setattr(model, part, value)
             for person, lists in build.saved_people.items():
                 model.idp_entitlements = with_person(model.idp_entitlements, person, lists)
+            self._as_new_as(model, self.served_model)
             in_force = self.served_model.replica_routes
-            if build.routes_beside is not None:
-                read_at, routes = build.routes_beside
-                if model.read_at is None or read_at > model.read_at:
+            for read_at, routes in build.routes_beside:
+                if read_at is None or model.read_at is None or read_at > model.read_at:
                     model.replica_routes = off_source(model.replica_routes, routes)
             if model.replica_routes != in_force:
                 # Past every number the routes in force have had, theirs being counted apart.
@@ -623,27 +703,47 @@ class OrgRuntime:
         }
         model_epochs.moved()
 
+    def take_source_rows(self, rows: dict[str, dict]) -> None:
+        """The connections (``sources`` rows) the work building a model read. Every source one of
+        them changes or drops is refused, from now, to each read governed by another model: its
+        pool and its attach follow these rows before the masks of the same change are in force. A
+        build that ends without its model in force leaves it refused until one does."""
+        build = self._build_here("take_source_rows")
+        moved = {
+            sid: self.source_moves_now.get(sid, 0) + 1
+            for sid, row in self.runtime_sources.items()
+            if sid not in rows or _moved(row, rows[sid])
+        }
+        if moved:
+            self.source_moves_now = {**self.source_moves_now, **moved}
+        build.model.source_moves = self.source_moves_now
+        self.runtime_sources = rows
+
     def take_off_source(self, lost: ReplicaRoutes) -> None:
         """Take each table ``lost`` reads from a synthetic copy, or refuses, off its source in the
         model in force, from now (``replica_address.off_source``)."""
         with self._saving:
             self._serve_routes(off_source(self.served_model.replica_routes, lost))
+            for build in self._unpublished:
+                build.routes_beside.append((None, lost))
         model_epochs.moved()
 
-    def take_routes(self, stamp: int, routes: ReplicaRoutes, read_at: int) -> None:
+    def take_routes(self, stamp: int, routes: ReplicaRoutes, read_at: int, *, since: int) -> None:
         """Put ``routes``, read of the stored model at the ``replica`` stamp ``stamp``, in the model
         in force: what was promoted or demoted, and what the stored model takes off its source. A
         table the model in force has off its source stays off it: it returns there with the masks of
-        the same change, which a build puts in force. ``read_at``: the ``build`` stamp taken after
-        ``routes`` were read; a model put in force meanwhile that was read past it holds newer."""
+        the same change, which a build puts in force. ``since`` and ``read_at``: the ``build`` stamps
+        taken before and after ``routes`` were read. They hold every change up to the first and none
+        past the second: a model in force that was read past the first may hold newer, and they are
+        left to the next check."""
         with self._saving:
             served = self.served_model
-            if served.read_at is not None and read_at < served.read_at:
+            if served.read_at is not None and since < served.read_at:
                 return
             self._serve_routes(off_source(routes, served.replica_routes))
             served.replica_stamp = stamp
             for build in self._unpublished:
-                build.routes_beside = (read_at, routes)
+                build.routes_beside.append((read_at, routes))
         model_epochs.moved()
 
     def _serve_routes(self, routes: ReplicaRoutes) -> None:
@@ -719,12 +819,86 @@ class _Bound:
     saved_people: dict[str, IdpLists | None] = field(default_factory=dict)
     # Of a build: the parts of SAVED_AT_ONCE it has read.
     rights_read: set[str] = field(default_factory=set)
-    # Of a build: the routes last put on the model in force beside it, and the ``build`` stamp
-    # they were read at (:meth:`OrgRuntime.take_routes`).
-    routes_beside: tuple[int, ReplicaRoutes] | None = None
+    # Of a build: the routes put on the model in force beside it, each with the ``build`` stamp
+    # they were read at (:meth:`OrgRuntime.take_routes`), None for what the build itself took off
+    # (:meth:`OrgRuntime.take_off_source`). Every one of them: a table taken off its source and
+    # given it back since returns with masks this build may not have read.
+    routes_beside: list[tuple[int | None, ReplicaRoutes]] = field(default_factory=list)
 
 
 _models: ContextVar[_Bound | None] = ContextVar("governed_model_bound", default=None)
+
+
+#: The columns of a ``sources`` row that say what a read of the source reaches, and as whom.
+_READS_FROM = (
+    "type",
+    "host",
+    "port",
+    "database",
+    "username",
+    "password_ref",
+    "path",
+    "base_url",
+    "mapping",
+    "download_from",
+    "federation_hints",
+    BINDING_COLUMN,
+    "use_pgbouncer",
+    "pgbouncer_port",
+)
+
+
+def _moved(was: Mapping[str, Any], now: Mapping[str, Any]) -> bool:
+    """Whether a read of the source that followed row ``was`` reaches something else by ``now``.
+    Bound to a synthetic store it holds no connection, and its reads have left it
+    (``take_off_source``): each table is read from its copy or refused by name."""
+    if now[BINDING_COLUMN] == SYNTHETIC:
+        return False
+    return any(was[column] != now[column] for column in _READS_FROM)
+
+
+@dataclass(frozen=True)
+class SourcesRead:
+    """The sources as the model one read is governed by was read with them (REQ-1914). Taken as
+    the read is planned; asked again as its statement is sent, which may be after a wait."""
+
+    runtime: OrgRuntime
+    moves: Mapping[str, int]
+
+    @property
+    def moved(self) -> bool:
+        runtime = self.runtime
+        return runtime.source_moves_now is not self.moves or bool(runtime.unreached_sources)
+
+    def refuse_moved(self, sources: Iterable[str]) -> None:
+        """Refuse the read when the connection of one of ``sources`` has changed since, or has
+        changed and is not made yet."""
+        if not self.moved:
+            return
+        now, unreached = self.runtime.source_moves_now, self.runtime.unreached_sources
+        for source in sorted(sources):
+            if source in unreached or now.get(source, 0) != self.moves.get(source, 0):
+                raise SourceBeingRebuilt(source)
+
+
+def sources_read() -> SourcesRead | None:
+    """The sources of the model this work is governed by; None for work bound to no model."""
+    bound = _models.get()
+    if bound is None or not bound.open:
+        return None
+    return SourcesRead(bound.runtime, bound.model.source_moves)
+
+
+def refuse_moved(state: Any, sources: Iterable[str]) -> None:
+    """Refuse this work a source whose connection has changed since its model was read: the one it
+    is bound to, else the one in force. A state that routes nothing (one made for one org) is not
+    rebuilt beside its requests."""
+    read = sources_read()
+    if read is None and hasattr(type(state), "_active_runtime"):
+        runtime = state._active_runtime()
+        read = SourcesRead(runtime, runtime.model.source_moves)
+    if read is not None:
+        read.refuse_moved(sources)
 
 
 @contextmanager
@@ -812,11 +986,15 @@ class OrgRegistry:
 
     def _register(self, org_id: str, runtime: OrgRuntime) -> None:
         """Serve ``runtime`` as ``org_id``'s, with the approval hook in force now: its own model
-        may have been published before that hook was."""
+        may have been published before that hook was. Its surfaces are of the JSON forms in force:
+        a change made while it was built did not find it here (REQ-2171)."""
+        json_forms.renew_if_changed(runtime)
         with self.approval_hook_lock:
             if self._approval_hook is not None:
                 runtime.take_approval_hook(*self._approval_hook)
             self._runtimes[org_id] = runtime
+        # One put in force since, by work that listed the runtimes before this one was held.
+        json_forms.renew_if_changed(runtime)
 
     def deploy_approval_hook(self, hook: Any, config: Any) -> None:
         """Put the deployment's approval hook in force: on every runtime served, one whose

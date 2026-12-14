@@ -125,9 +125,10 @@ def bitemporal_view_tables(config: Any) -> list[str]:
     """The stored tables of a configuration's bitemporal materialized views (REQ-1162): each one's
     append log, by name."""
     from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.federation.replica_address import view_table_name
 
     return sorted(
-        f"mv_{table.table_name}"
+        view_table_name(table.schema_name, table.table_name)
         for table in config.tables
         if table.source_id == DERIVED_SOURCE_ID and table.materialize and table.is_bitemporal
     )
@@ -254,11 +255,6 @@ async def live_landing_waits(
                     f"{landed.get(partition, 0)} of {end} on partition {partition}"
                 )
     return waits
-
-
-def view_mv_id(table: str) -> str:
-    """The materialized view whose append log is the stored table ``table`` (``mv_<table name>``)."""
-    return "view-" + table.removeprefix("mv_")
 
 
 def _refreshes_path(demo_directory: Path) -> Path:
@@ -422,10 +418,10 @@ async def copy_views_to_sandbox(template_org: str, org_id: str, tables: list[str
     )
 
 
-def built_view_tables(config: Any) -> list[str]:
-    """The stored tables of a configuration's materialized views that keep no declared history,
-    and that a sandbox can be handed built: each one's built rows, by name (a bitemporal view's
-    append log is :func:`bitemporal_view_tables`).
+def built_view_tables(config: Any) -> dict[str, str]:
+    """The stored tables, by build id, of a configuration's materialized views that a sandbox can
+    be handed built: each one's built rows, by name (a bitemporal view's are its append log,
+    :func:`bitemporal_view_tables`).
 
     A view reading a live-landed table (:func:`live_landed_tables`), itself or through another
     view, is not among them. Its template's rows are as of the template's last landing, and the
@@ -435,15 +431,51 @@ def built_view_tables(config: Any) -> list[str]:
     first refresh. Left out, it is read through its SQL from the sandbox's landing until then."""
     from provisa.core.models import DERIVED_SOURCE_ID
 
+    from provisa.core.view_builds import view_build_id
+    from provisa.federation.replica_address import view_table_name
+
     follows_stream = views_reading_live_landing(config)
-    return sorted(
-        f"mv_{table.table_name}"
+    return {
+        view_build_id(table.schema_name, table.table_name): view_table_name(
+            table.schema_name, table.table_name
+        )
         for table in config.tables
         if table.source_id == DERIVED_SOURCE_ID
         and table.materialize
-        and not table.is_bitemporal
         and table.table_name not in follows_stream
-    )
+    }
+
+
+async def built_library_tables(template_org: str) -> dict[str, str]:
+    """The stored tables, by build id, of the template's library tables it holds built (REQ-2282):
+    each domain's documents and sections, which its library's documents register and no
+    configuration names."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import mv_build_state
+    from provisa.core.view_builds import built_view
+    from provisa.federation.replica_address import view_table_name
+    from provisa.reference_library.domain_tables import DOCUMENTS, SECTIONS, VIEW_SCHEMA
+
+    async with _state_db(template_org).acquire() as conn:
+        ids = (
+            (
+                await conn.execute_core(
+                    select(mv_build_state.c.mv_id).where(mv_build_state.c.status == "fresh")
+                )
+            )
+            .scalars()
+            .all()
+        )
+    out = {}
+    for mv_id in ids:
+        view = built_view(mv_id)
+        if view is None:
+            continue
+        schema, table = view.split(".", 1)
+        if schema == VIEW_SCHEMA and table.startswith((f"{DOCUMENTS}__", f"{SECTIONS}__")):
+            out[mv_id] = view_table_name(schema, table)
+    return out
 
 
 def _reads(sql: str, table: Any) -> bool:
@@ -479,9 +511,9 @@ def views_reading_live_landing(config: Any) -> set[str]:
 
 
 async def copy_built_views_to_sandbox(
-    template_org: str, org_id: str, tables: list[str]
+    template_org: str, org_id: str, table_of: dict[str, str]
 ) -> list[dict]:
-    """The template's built views among ``tables`` (:func:`built_view_tables`), into a sandbox's
+    """The template's built views among ``table_of`` (:func:`built_view_tables`), into a sandbox's
     own store with their build records (``mv_build_state``), before its runtime is built: a view
     the template's record holds as fresh is carried with its rows, so the sandbox's first reads
     are answered from them rather than by expanding the view over its sources (REQ-2006). The
@@ -496,7 +528,6 @@ async def copy_built_views_to_sandbox(
     if demo_region_seed.regional():
         return []  # REQ-2068: copied with each region's replicas and records (copy_to_sandbox)
 
-    table_of = {view_mv_id(table): table for table in tables}
     if not table_of:
         return []
     async with _state_db(template_org).acquire() as conn:
@@ -621,7 +652,7 @@ def write_refreshes(traces: str, tables: list[str], path: Path) -> int:
 
     from provisa.observability import native_traces
 
-    refreshes = native_traces.refresh_records(traces, [view_mv_id(t) for t in tables])
+    refreshes = native_traces.refresh_records(traces, tables)
     path.unlink(missing_ok=True)
     if refreshes:
         pq.write_table(pa.Table.from_pylist(refreshes, schema=native_traces.TRACES_SCHEMA), path)
