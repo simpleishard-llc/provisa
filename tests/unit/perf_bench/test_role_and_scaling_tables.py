@@ -150,7 +150,9 @@ def test_the_holder_of_a_connection_is_the_process_that_accepted_it() -> None:
                 assert ww.holder(port, 1, frozenset({os.getpid()})) is None
 
 
-def test_provisa_is_in_its_cgroup_before_it_has_started(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_provisa_is_in_its_cgroup_before_it_has_started(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     import threading
 
     placed = threading.Event()
@@ -172,9 +174,37 @@ def test_provisa_is_in_its_cgroup_before_it_has_started(monkeypatch: pytest.Monk
     stack = object.__new__(cs.Stack)
     stack._server, stack._mem_bytes, stack.workers = server, 7, 2
     stack.cgroups, stack.provisa_starts = {}, []
+    stack.out = tmp_path
     stack.plan = types.SimpleNamespace(product=(3, 4))  # type: ignore[assignment]
     stack._time_provisa(begin)
     assert stack.cgroups == {"provisa": Path("/cg")} and len(stack.provisa_starts) == 1
+
+
+def test_a_server_starts_where_one_of_a_single_worker_left_its_socket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """uvicorn with one worker dies of its signal before it removes its unix socket, and with more
+    it binds without looking: the scaling table's second step could not start."""
+    import tempfile
+
+    server = types.SimpleNamespace(_proc=None, _extra_env={}, base_url="http://x")
+    monkeypatch.setattr(cs.cl, "place_in_cgroup", lambda *a: Path("/cg"))
+    monkeypatch.setattr(cs, "wait_workers", lambda url, n: None)
+    stack = object.__new__(cs.Stack)
+    stack._server, stack._mem_bytes, stack.workers = server, 7, 2
+    stack.cgroups, stack.provisa_starts = {}, []
+    stack.plan = types.SimpleNamespace(product=(3, 4))  # type: ignore[assignment]
+    with tempfile.TemporaryDirectory(dir="/tmp") as short:  # a socket's path is short
+        stack.out = Path(short)
+
+        def begin() -> None:
+            with socket.socket(socket.AF_UNIX) as listening:
+                listening.bind(str(stack.out / "provisa-supervisor.sock"))
+            server._proc = types.SimpleNamespace(pid=2)
+
+        stack._time_provisa(begin)
+        stack._time_provisa(begin)
+    assert len(stack.provisa_starts) == 2
 
 
 def test_a_product_is_settled_once_its_background_work_is_done(
