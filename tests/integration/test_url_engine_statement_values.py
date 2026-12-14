@@ -15,8 +15,8 @@ each driver's own markers.
 
 The URL-driven engines run on real PostgreSQL, YugabyteDB, Greenplum, MariaDB, TiDB, SQL Server and
 Oracle (SingleStore: test_singlestore_bulk_load_e2e.py). Fabric's and Synapse's runtime runs on SQL
-Server, which takes the same T-SQL through the same ODBC driver: only its Azure sign-in is
-replaced. Fabric and Synapse themselves are not reached here."""
+Server, which takes the same T-SQL through the same ODBC driver: only its connection
+step (the Azure sign-in) is replaced. Fabric and Synapse themselves are not reached here."""
 
 # Requirements: REQ-913
 
@@ -155,7 +155,8 @@ async def warehouse(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
     from provisa.executor.drivers.zoned import mssql_connection
     from provisa.federation.mssql_warehouse_runtime import MssqlWarehouseRuntime
 
-    def _open(_self: MssqlWarehouseRuntime) -> Any:
+    # The whole connection step is replaced: a local server has no Azure sign-in and no capacity.
+    def _connect(_self: MssqlWarehouseRuntime) -> Any:
         return mssql_connection(
             pyodbc.connect(
                 "DRIVER={ODBC Driver 18 for SQL Server};"
@@ -165,11 +166,9 @@ async def warehouse(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
         )
 
     kind = request.param
-    monkeypatch.setattr(MssqlWarehouseRuntime, "_open", _open)
+    monkeypatch.setattr(MssqlWarehouseRuntime, "_connect", _connect)
     monkeypatch.setenv(f"{kind.upper()}_SQL_SERVER", "localhost")
     monkeypatch.setenv(f"{kind.upper()}_DATABASE", "master")
-    # No capacity is named: there is none to resume for a local server.
-    monkeypatch.setattr("provisa.federation.fabric_capacity.capacity_configured", lambda: False)
     backend = build_engine(kind).backend
     runtime = backend._new_runtime()
     try:
