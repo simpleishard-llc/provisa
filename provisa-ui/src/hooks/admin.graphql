@@ -981,6 +981,26 @@ query AvailableColumnsMetadata($sourceId: String!, $schemaName: String!, $tableN
   }
 }
 
+query TextProposal($sourceId: String!, $schemaName: String!, $tableName: String!) {
+  textProposal(sourceId: $sourceId, schemaName: $schemaName, tableName: $tableName) {
+    status
+    error
+    columns {
+      name
+      prose
+      reason
+      values
+      words
+      different
+      found
+    }
+    key
+    suggestedKey
+    updatesFollowed
+    suggestedTimestamp
+  }
+}
+
 query AvailableFunctions($sourceId: String!, $schemaName: String!) {
   availableFunctions(sourceId: $sourceId, schemaName: $schemaName) {
     name

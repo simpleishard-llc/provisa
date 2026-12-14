@@ -41,6 +41,8 @@ export interface ColumnForm {
   suppliedTags?: string[];
   /** Those of them the person removed before saving. */
   declinedTags?: string[];
+  /** REQ-2282: the text tags the registration states for it. */
+  tags?: string[];
 }
 
 /**
