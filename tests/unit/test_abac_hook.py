@@ -78,6 +78,7 @@ def _mock_httpx_response(status_code: int, body: dict) -> MagicMock:
     """Build a minimal mock httpx.Response."""
     resp = MagicMock()
     resp.status_code = status_code
+    resp.headers = {}
     resp.json.return_value = body
     if status_code >= 400:
         resp.raise_for_status.side_effect = httpx.HTTPStatusError(
@@ -169,7 +170,7 @@ class TestABACHook:
         captured_payload: dict = {}
         mock_resp = _mock_httpx_response(200, {"approved": True, "reason": ""})
 
-        def _capture_post(url, *, json=None, timeout=None):  # noqa: A002
+        def _capture_post(url, *, json=None, headers=None, timeout=None):  # noqa: A002
             captured_payload.update(json or {})
             return mock_resp
 

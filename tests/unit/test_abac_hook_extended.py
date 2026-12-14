@@ -105,6 +105,7 @@ def _request(
 def _mock_http_response(status_code: int, body: dict) -> MagicMock:
     resp = MagicMock()
     resp.status_code = status_code
+    resp.headers = {}
     resp.json.return_value = body
     if status_code >= 400:
         resp.raise_for_status.side_effect = httpx.HTTPStatusError(

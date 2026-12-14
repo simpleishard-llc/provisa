@@ -173,6 +173,7 @@ def when_query_references_table(shared_data):
 
     mock_resp = MagicMock()
     mock_resp.status_code = 200
+    mock_resp.headers = {}
     mock_resp.json.return_value = {"approved": True, "reason": "ok"}
     mock_resp.raise_for_status.return_value = None
 
@@ -288,6 +289,7 @@ def when_compiler_evaluates_query(shared_data):
         call_count["n"] += 1
         resp = MagicMock()
         resp.status_code = 200
+        resp.headers = {}
         resp.json.return_value = {"approved": True, "reason": "ok"}
         resp.raise_for_status.return_value = None
         return resp
@@ -574,6 +576,7 @@ def then_circuit_opens_then_half_open(shared_data):
     # A successful trial call must close the circuit and reset failure count.
     success_resp = MagicMock()
     success_resp.status_code = 200
+    success_resp.headers = {}
     success_resp.json.return_value = {"approved": True, "reason": "recovered"}
     success_resp.raise_for_status.return_value = None
 

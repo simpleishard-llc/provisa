@@ -110,6 +110,7 @@ def served_policy():
             answer = json.dumps(policy.answer).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
+            self.send_header("X-Provisa-Question-Id", self.headers["X-Provisa-Question-Id"])
             self.send_header("Content-Length", str(len(answer)))
             self.end_headers()
             self.wfile.write(answer)

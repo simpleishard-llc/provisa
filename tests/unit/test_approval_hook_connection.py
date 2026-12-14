@@ -9,7 +9,7 @@
 # permission from the copyright holder.
 
 """The webhook and unix socket approval hooks keep their connections between calls (REQ-203,
-REQ-2404), and no approval is lost or assumed for it.
+REQ-2404), and no approval is lost, assumed or taken for another question's.
 
 Each test asks a real HTTP service on this machine, and each call runs on an event loop of its
 own, as a request's does (REQ-1882)."""
@@ -44,13 +44,18 @@ from provisa.core.connection_loop import connection_loop, run_on_connection_loop
 
 class _Service:
     """An approval service. ``answer(user, nth)`` is what it says to the ``nth`` question of one
-    connection: the body to answer, or None to end the connection without answering."""
+    connection: the body to answer, or None to end the connection without answering. Each answer
+    names its question unless ``names_question`` is off. ``sends``, when set, writes what the
+    service sends to a question itself: ``sends(connection, user, question_id, nth)``."""
 
     def __init__(self, unix: bool, address: Any = None) -> None:
         self.answer: Callable[[str, int], dict | None] = lambda user, nth: {"approved": True}
+        self.sends: Callable[[socket.socket, str, str, int], None] | None = None
+        self.names_question = True
         self.closes_after_answering = False
         self.connections = 0
         self.asked: list[str] = []
+        self.ids: list[str] = []
         self.cookies: list[str | None] = []
         self._open: list[socket.socket] = []
         self._dir = tempfile.mkdtemp(prefix="hook") if unix and address is None else None
@@ -73,6 +78,11 @@ class _Service:
                 self.nth += 1
                 service.asked.append(asked["user"])
                 service.cookies.append(self.headers["Cookie"])
+                question = self.headers["X-Provisa-Question-Id"]
+                service.ids.append(question)
+                if service.sends is not None:
+                    service.sends(self.connection, asked["user"], question, self.nth)
+                    return
                 said = service.answer(asked["user"], self.nth)
                 if said is None:
                     self.close_connection = True
@@ -80,6 +90,8 @@ class _Service:
                 body = json.dumps(said).encode()
                 self.send_response(200)
                 self.send_header("Set-Cookie", f"asked-by={asked['user']}")
+                if service.names_question:
+                    self.send_header("X-Provisa-Question-Id", question)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -337,3 +349,186 @@ def test_the_hook_and_the_flags_change_while_requests_run(service, unix):
     finally:
         release.set()
         other.remove()
+
+
+# --- an answer is used only for the question it was given to --------------------------------------
+
+
+def _message(said: dict, question: str | None = None, status: str = "200 OK") -> bytes:
+    """One whole HTTP answer, naming ``question`` when given."""
+    body = json.dumps(said).encode()
+    named = "" if question is None else f"X-Provisa-Question-Id: {question}\r\n"
+    return f"HTTP/1.1 {status}\r\n{named}Content-Length: {len(body)}\r\n\r\n".encode() + body
+
+
+_ANNS = {"approved": True, "reason": "ann's", "additional_filter": "owner = 'ann'"}
+_BOBS = {"approved": False, "reason": "bob's"}
+
+
+def _extra(kind: str, question: str) -> bytes:
+    """What a service sends on a connection beyond the one answer it was asked for."""
+    return {
+        "again": _message(_ANNS, question),
+        "again, naming nothing": _message(_ANNS),
+        "unasked": _message({}, status="408 Request Timeout"),
+        "part of one": b"HTTP/1.1 200",
+    }[kind]
+
+
+@pytest.mark.parametrize("fallback", ["allow", "deny"])
+@pytest.mark.parametrize("kind", ["again", "again, naming nothing", "unasked", "part of one"])
+def test_what_follows_an_answer_in_its_packet_is_nobodys_answer(service, kind, fallback):
+    def sends(connection: socket.socket, user: str, question: str, nth: int) -> None:
+        if user == "ann":
+            connection.sendall(_message(_ANNS, question) + _extra(kind, question))
+        else:
+            connection.sendall(_message(_BOBS, question))
+
+    service.sends = sends
+    hook = _hook(service, fallback=fallback)
+    assert _ask(hook, "ann") == ApprovalResponse(**_ANNS)
+    assert _ask(hook, "bob") == ApprovalResponse(**_BOBS)
+    assert (service.connections, service.asked) == (2, ["ann", "bob"])
+    assert _failures(hook) == 0
+
+
+def _first_then_own(service: _Service, kind: str) -> None:
+    """Bob's question, on the connection ann's was answered on, is met by ``kind`` and then by his
+    own answer."""
+
+    def sends(connection: socket.socket, user: str, question: str, nth: int) -> None:
+        if user == "bob":
+            if nth == 2:
+                connection.sendall(_extra(kind, service.ids[0]))
+                time.sleep(0.05)
+            connection.sendall(_message(_BOBS, question))
+        else:
+            connection.sendall(_message(_ANNS, question))
+
+    service.sends = sends
+
+
+@pytest.mark.parametrize("fallback", ["allow", "deny"])
+def test_a_second_answer_after_the_next_question_went_out_is_a_failed_answer(service, fallback):
+    _first_then_own(service, "again")
+    hook = _hook(service, fallback=fallback)
+    assert _ask(hook, "ann") == ApprovalResponse(**_ANNS)
+    said = _ask(hook, "bob")
+    assert (said.approved, said.additional_filter) == (fallback == "allow", None)
+    assert said.reason.startswith(f"fallback {fallback}")
+    assert _failures(hook) == 1
+    # That connection is closed: the next question is asked on another.
+    assert _ask(hook, "bob") == ApprovalResponse(**_BOBS)
+    assert service.connections == 2
+
+
+@pytest.mark.parametrize("fallback", ["allow", "deny"])
+@pytest.mark.parametrize("kind", ["again, naming nothing", "unasked"])
+def test_an_answer_naming_nothing_on_a_kept_connection_is_not_used(service, kind, fallback):
+    """It may be anyone's, so the question is asked again on a new connection."""
+    _first_then_own(service, kind)
+    hook = _hook(service, fallback=fallback)
+    assert _ask(hook, "ann") == ApprovalResponse(**_ANNS)
+    assert _ask(hook, "bob") == ApprovalResponse(**_BOBS)
+    assert (service.connections, service.asked) == (2, ["ann", "bob", "bob"])
+    assert _failures(hook) == 0
+
+
+def test_a_service_that_returns_no_id_gets_a_new_connection_each_time(
+    service, monkeypatch: pytest.MonkeyPatch
+):
+    read: list[int] = []
+    certificates = approval_hook.httpx.create_ssl_context
+    monkeypatch.setattr(
+        approval_hook.httpx, "create_ssl_context", lambda: read.append(1) or certificates()
+    )
+    service.names_question = False
+    hook = _hook(service)
+    assert all(_ask(hook) == ApprovalResponse(True) for _ in range(5))
+    assert (service.connections, len(service.asked), len(read)) == (5, 5, 1)
+    assert _failures(hook) == 0
+
+
+@pytest.mark.parametrize("fallback", ["allow", "deny"])
+def test_an_answer_naming_another_question_is_a_failed_answer(service, fallback):
+    service.sends = lambda connection, user, question, nth: connection.sendall(
+        _message(_ANNS, "0" * len(question))
+    )
+    hook = _hook(service, fallback=fallback)
+    for failed in (1, 2):
+        said = _ask(hook, "bob")
+        assert (said.approved, said.additional_filter) == (fallback == "allow", None)
+        assert said.reason.startswith(f"fallback {fallback}")
+        assert _failures(hook) == failed
+    assert (service.connections, len(service.asked)) == (2, 2)
+
+
+def test_each_question_has_an_id_of_its_own(service):
+    service.answer = lambda user, nth: {"approved": True} if nth < 3 else None
+    hook = _hook(service)
+    assert all(_ask(hook).approved for _ in range(6))
+    assert len(service.asked) > 6  # those a closing connection lost were asked again
+    assert all(service.ids)
+    assert len(set(service.ids)) == len(service.asked)
+
+
+def test_a_connection_in_steady_use_is_opened_again_past_its_age(service, monkeypatch):
+    hook = _hook(service)
+    assert _ask(hook).approved
+    assert _ask(hook).approved
+    assert service.connections == 1
+    monkeypatch.setattr(approval_hook, "_MAX_AGE_S", 0.05)
+    time.sleep(0.1)
+    assert _ask(hook).approved
+    assert service.connections == 2
+    assert len(hook._idle) == 1
+
+
+def _answers_within(hook: Any, seconds: float) -> list[ApprovalResponse]:
+    """What a request whose own deadline is ``seconds`` away uses, having ended in its timeout."""
+    used: list[ApprovalResponse] = []
+    request = ApprovalRequest("ann", ["analyst"], ["1"], ["id"], "query")
+    with connection_loop(), pytest.raises(TimeoutError):
+        with request_deadline.within(seconds):
+            used.append(run_on_connection_loop(hook.evaluate(request)))
+    return used
+
+
+@pytest.mark.parametrize("fallback", ["allow", "deny"])
+def test_an_approval_past_the_requests_own_deadline_is_not_used(service, fallback):
+    """Its head comes in time and its last bytes do not."""
+
+    def sends(connection: socket.socket, user: str, question: str, nth: int) -> None:
+        whole = _message(_ANNS, question)
+        time.sleep(0.15)
+        connection.sendall(whole[:-5])
+        time.sleep(0.07)
+        connection.sendall(whole[-5:])
+
+    service.sends = sends
+    hook = _hook(service, fallback=fallback)
+    assert _answers_within(hook, 0.2) == []
+    assert _failures(hook) == 0
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_grpc_approval_past_the_requests_own_deadline_is_not_used(fails):
+    """Nor is the fallback's, for a call that the request's own deadline ended."""
+    config = approval_hook.load_approval_hook_config(
+        {"type": "grpc", "url": "unused", "timeout_ms": 5000, "fallback": "allow"}
+    )
+    assert config is not None
+    hook: Any = create_hook(config)
+    given: list[float] = []
+
+    def evaluate(question: Any, timeout: float) -> Any:
+        given.append(timeout)
+        time.sleep(0.12)
+        if fails:
+            raise RuntimeError("deadline exceeded")
+        return SimpleNamespace(approved=True, reason="", additional_filter="")
+
+    hook._channel, hook._stub = object(), SimpleNamespace(Evaluate=evaluate)
+    assert _answers_within(hook, 0.1) == []
+    assert len(given) == 1 and given[0] <= 0.1
+    assert _failures(hook) == 0

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 import threading
 import time
 from abc import ABC, abstractmethod
@@ -31,9 +32,46 @@ from provisa.core import request_deadline
 # An HTTP hook's idle connections: how long one is kept for the next call, and how many at most.
 _IDLE_TTL_S = 30.0
 _MAX_IDLE = 32
+# How old a kept connection gets, however busy: the next one is opened at the service's address of
+# that moment, and on its certificate.
+_MAX_AGE_S = 60.0
 
-# How a call fails when the service ended the connection instead of answering on it.
-_ENDED = (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError)
+# Carries a question's random id, which a service returns in the same header of its answer.
+_QUESTION_ID = "X-Provisa-Question-Id"
+
+
+class _NamesNoQuestion(Exception):
+    """An answer on a kept connection that says no question's id: it may be another's."""
+
+
+class _NamesAnotherQuestion(Exception):
+    """An answer that says another question's id."""
+
+
+# How a kept connection fails when the question got no answer on it.
+_UNANSWERED = (
+    httpx.RemoteProtocolError,
+    httpx.ReadError,
+    httpx.WriteError,
+    _NamesNoQuestion,
+)
+
+
+def _time_left(timeout: float) -> float:
+    """``timeout``, or what is left of the request's own deadline when that is less."""
+    budget = request_deadline.remaining()
+    return timeout if budget is None else min(timeout, budget)
+
+
+def _nothing_follows(answer: httpx.Response) -> bool:
+    """Whether the connection ``answer`` came on is open with no byte read past the answer.
+
+    Only its HTTP parser knows, and httpx gives no way to it but these attributes. A connection
+    that cannot be shown clean is not kept (REQ-203), so one that lacks them is not clean."""
+    link: Any = answer
+    for name in ("stream", "_stream", "_httpcore_stream", "_stream", "_connection", "_h11_state"):
+        link = getattr(link, name, None)
+    return getattr(link, "trailing_data", None) == (b"", False)
 
 
 class FallbackPolicy(str, Enum):  # REQ-556
@@ -176,14 +214,27 @@ class ApprovalHook(ABC):  # REQ-203
     async def evaluate(self, request: ApprovalRequest) -> ApprovalResponse: ...
 
 
+@dataclass
+class _Connection:
+    """One client, which holds one connection, between the calls it serves."""
+
+    client: httpx.Client
+    opened: float
+    idle_since: float = 0.0
+
+
 class _HttpApprovalHook(ApprovalHook):  # REQ-246, REQ-2404
     """HTTP POST approval hook that keeps its connections between calls.
 
     Each request runs on its own thread's event loop (REQ-1882, provisa.core.connection_loop), and
     an ``httpx.AsyncClient`` answers only on the loop that opened its connection, so the clients
     are synchronous. Each holds one connection and serves one call at a time: a call takes an idle
-    one, or makes one, and gives it back once the whole answer is read. One whose call ended any
-    other way is dropped, so no call can read what was left of another's."""
+    one, or makes one.
+
+    An answer belongs to a question only if it says so (REQ-203): nothing in HTTP/1.1 tells a
+    second answer to the last question from the first answer to this one. Each question carries an
+    id of its own, and a connection is kept for the next only when the answer returned that id and
+    nothing was read past it. Any other is closed."""
 
     _failed: str  # what the fallback's reason says of a call that got no answer
 
@@ -196,8 +247,7 @@ class _HttpApprovalHook(ApprovalHook):  # REQ-246, REQ-2404
         )
         # Reading the trusted certificates is most of the cost of a client: read once.
         self._ssl = httpx.create_ssl_context()
-        # Most recently used last, each with the time it was given back.
-        self._idle: list[tuple[httpx.Client, float]] = []
+        self._idle: list[_Connection] = []  # most recently used last
         self._idle_lock = threading.Lock()
 
     def _transport(self, limits: httpx.Limits) -> httpx.BaseTransport | None:
@@ -205,65 +255,95 @@ class _HttpApprovalHook(ApprovalHook):  # REQ-246, REQ-2404
         del limits
         return None
 
-    def _new_client(self) -> httpx.Client:
+    def _open(self) -> _Connection:
         limits = httpx.Limits(
             max_connections=1, max_keepalive_connections=1, keepalive_expiry=_IDLE_TTL_S
         )
-        return httpx.Client(
+        client = httpx.Client(
             verify=self._ssl,
             limits=limits,
             transport=self._transport(limits),
             # No cookie is taken: one set on a user's call would be sent with the next user's.
             cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
         )
+        return _Connection(client, opened=time.monotonic())
 
-    def _take(self) -> httpx.Client | None:
+    def _take(self) -> _Connection | None:
+        """The idle connection used last, unless it is past its age."""
         with self._idle_lock:
-            return self._idle.pop()[0] if self._idle else None
+            if not self._idle:
+                return None
+            kept = self._idle.pop()
+        if time.monotonic() - kept.opened < _MAX_AGE_S:
+            return kept
+        kept.client.close()
+        return None
 
-    def _give_back(self, client: httpx.Client) -> None:
-        now = time.monotonic()
+    def _give_back(self, used: _Connection) -> None:
+        now = used.idle_since = time.monotonic()
         with self._idle_lock:
-            self._idle.append((client, now))
+            self._idle.append(used)
             # Oldest first: those past their time, and those over the most kept.
             drop = 0
-            while len(self._idle) - drop > _MAX_IDLE or now - self._idle[drop][1] > _IDLE_TTL_S:
+            while (
+                len(self._idle) - drop > _MAX_IDLE
+                or now - self._idle[drop].idle_since > _IDLE_TTL_S
+            ):
                 drop += 1
             dropped, self._idle = self._idle[:drop], self._idle[drop:]
-        for old, _since in dropped:
-            old.close()
+        for old in dropped:
+            old.client.close()
 
     def _ask(self, payload: dict[str, Any]) -> httpx.Response:
-        """The service's answer, asked within the hook's timeout and the request's own deadline.
+        """The service's answer to this question.
+
+        Each wait on the network, for the connection and for each part of the answer, is given
+        what is left of the hook's timeout, or of the request's own deadline when that is less. An
+        answer that comes in parts may so take longer than the timeout; ``evaluate`` uses none that
+        ends past the request's deadline.
 
         A kept connection may have been closed by the service, which can show only once the question
-        is sent. The question is then asked again, once, on a new connection: no answer was given,
-        so none is lost, and none is taken as given. A connection just opened that ends the same
-        way is the service failing, as is one that is slow."""
+        is sent, and what comes on it may name no question, and so be another's. The question is
+        then asked again, once, on a new connection: no answer to it was given, so none is lost, and
+        none is taken as given. A connection just opened that ends the same way is the service
+        failing, as is one that is slow."""
         ends = time.monotonic() + self._timeout
-        client = self._take()
-        if client is not None:
+        kept = self._take()
+        if kept is not None:
             try:
-                return self._post(client, payload, ends)
-            except _ENDED:
+                return self._post(kept, payload, ends, kept=True)
+            except _UNANSWERED:
                 pass  # asked again below
-        return self._post(self._new_client(), payload, ends)
+        return self._post(self._open(), payload, ends, kept=False)
 
-    def _post(self, client: httpx.Client, payload: dict[str, Any], ends: float) -> httpx.Response:
-        left = ends - time.monotonic()
-        budget = request_deadline.remaining()
-        if budget is not None:
-            left = min(left, budget)
-        if left <= 0:
-            client.close()
-            raise httpx.PoolTimeout("no time left to ask the approval service")
+    def _post(
+        self, connection: _Connection, payload: dict[str, Any], ends: float, *, kept: bool
+    ) -> httpx.Response:
+        """The answer given on ``connection``, which is then kept or closed. One that names no
+        question is this one's only where no other was asked: not on a ``kept`` connection."""
+        question = secrets.token_hex(16)
+        keep = False
         try:
-            response = client.post(self._url, json=payload, timeout=left)
-        except BaseException:
-            client.close()
-            raise
-        self._give_back(client)
-        return response
+            left = _time_left(ends - time.monotonic())
+            if left <= 0:
+                raise httpx.PoolTimeout("no time left to ask the approval service")
+            answer = connection.client.post(
+                self._url, json=payload, headers={_QUESTION_ID: question}, timeout=left
+            )
+            named = answer.headers.get(_QUESTION_ID)
+            if named is None:
+                if kept:
+                    raise _NamesNoQuestion
+            elif named != question:
+                raise _NamesAnotherQuestion
+            else:
+                keep = _nothing_follows(answer)
+        finally:
+            if not keep:
+                connection.client.close()
+        if keep:
+            self._give_back(connection)
+        return answer
 
     async def evaluate(self, request: ApprovalRequest) -> ApprovalResponse:
         request_deadline.check()
@@ -281,6 +361,8 @@ class _HttpApprovalHook(ApprovalHook):  # REQ-246, REQ-2404
             self._breaker.record_failure()
             return self._fallback_response(self._failed)
         self._breaker.record_success()
+        # The service answered, but an approval past the request's own deadline is not used.
+        request_deadline.check()
         return _answered(resp)
 
     def _fallback_response(self, reason: str) -> ApprovalResponse:
@@ -331,6 +413,7 @@ class GrpcApprovalHook(ApprovalHook):  # REQ-246, REQ-555
                 raise RuntimeError("grpcio required for gRPC approval hook")
 
     async def evaluate(self, request: ApprovalRequest) -> ApprovalResponse:
+        request_deadline.check()
         if not self._breaker.admits():
             return self._fallback_response("circuit breaker open")
 
@@ -350,12 +433,15 @@ class GrpcApprovalHook(ApprovalHook):  # REQ-246, REQ-555
             )
             # Off the event loop: on a connection loop it runs inline, on its request's thread.
             proto_resp = await asyncio.to_thread(
-                self._stub.Evaluate, proto_req, timeout=self._timeout
+                self._stub.Evaluate, proto_req, timeout=_time_left(self._timeout)
             )
         except Exception:
+            # The request ran out of its own time: it ends, and says nothing of the service.
+            request_deadline.check()
             self._breaker.record_failure()
             return self._fallback_response("grpc call failed")
         self._breaker.record_success()
+        request_deadline.check()
         return ApprovalResponse(
             approved=proto_resp.approved,
             reason=proto_resp.reason,
