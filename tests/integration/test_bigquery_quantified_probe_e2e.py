@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: d348cf29-3a1d-48d7-9ace-5c0ab8852eb8
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """Probe, replaced by the test of the forms: what BigQuery answers each raw statement."""
 
 from __future__ import annotations
@@ -78,6 +88,18 @@ _RAW += [
     # ARRAY of rows as an array held by name, no correlated aggregate
     "SELECT MAX(n) > (SELECT MIN(_v) FROM UNNEST(@ints) AS _v) FROM t",
     # null lists
+    "SELECT id, n IN UNNEST(IFNULL(@nolist, [NULL])), NOT n IN UNNEST(IFNULL(@ints, [NULL])) FROM t",
+    "SELECT id, n IN UNNEST(IFNULL(@absent, [NULL])) FROM t",
+    "SELECT id, n IN UNNEST(IFNULL(@emptyval, [NULL])) FROM t",
+    "SELECT id, region IN UNNEST(IFNULL(CAST(NULL AS ARRAY<STRING>), [NULL])) FROM t",
+    "SELECT id, CASE WHEN NOT @absent IS NULL THEN n IN UNNEST(@absent) END FROM t",
+    "SELECT id, CASE WHEN NOT @emptyval IS NULL THEN n IN UNNEST(@emptyval) END FROM t",
+    "SELECT id FROM t WHERE @absent IS NULL OR n IN UNNEST(@absent)",
+    "SELECT id, n IN UNNEST(CAST(@absent AS ARRAY<INT64>)), CAST(@absent AS ARRAY<INT64>) IS NULL FROM t",
+    "SELECT id, region IN UNNEST(ARRAY(SELECT CAST(_e AS STRING) FROM UNNEST(['west', NULL]) AS _e)) FROM t",
+    "SELECT id, n IN UNNEST([CAST('1' AS INT64), CAST(NULL AS INT64)]) FROM t",
+    "SELECT id, n IN UNNEST([1, NULL]), placed IN UNNEST(['2026-01-01', NULL]) FROM t",
+    "SELECT id, placed IN UNNEST([NULL, '2026-01-01']), region IN UNNEST([NULL]) FROM t",
     "SELECT @nolist IS NULL, ARRAY_LENGTH(@nolist), 1 IN UNNEST(@nolist)",
     "SELECT @emptyval IS NULL, ARRAY_LENGTH(@emptyval), 1 IN UNNEST(@emptyval)",
     "SELECT @absent IS NULL, ARRAY_LENGTH(@absent), 1 IN UNNEST(@absent)",
@@ -105,6 +127,9 @@ _RAW += [
 ]
 #: Dry runs with no parameter sent: the types BigQuery reads.
 _DRY = [
+    "SELECT id FROM t WHERE region IN UNNEST(IFNULL(@p1, [NULL]))",
+    "SELECT id FROM t WHERE @p1 IS NULL OR region IN UNNEST(@p1)",
+    "SELECT id FROM t WHERE @p1 IS NULL",
     "SELECT id FROM t WHERE region IN UNNEST(@p1)",
     "SELECT id FROM t WHERE CASE WHEN NOT @p1 IS NULL THEN region IN UNNEST(@p1) END",
     f"SELECT id FROM t WHERE {_any('region', '>', '@p1')}",

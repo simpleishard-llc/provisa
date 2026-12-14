@@ -15,7 +15,9 @@ zero-copy. Skipped without GCP creds (GOOGLE_CLOUD_PROJECT + GOOGLE_APPLICATION_
 
 from __future__ import annotations
 
+import asyncio
 import os
+from datetime import date
 from types import SimpleNamespace
 
 import pytest
@@ -326,6 +328,180 @@ async def test_bigquery_reads_a_bound_list_as_postgresql_does(
         assert [row[3] for row in rows] == [a is None for a in said_all]
     finally:
         await driver.close()
+
+
+#: The rows the quantified comparisons are asked of, in BigQuery and in PostgreSQL alike: ``t``
+#: compared with lists and with the rows of ``p``, each holding nulls.
+_COMPARED = {
+    "t": (
+        [("id", "bigint"), ("region", "text"), ("n", "bigint"), ("placed", "date")],
+        [
+            (1, "west", 1, date(2026, 1, 1)),
+            (2, None, None, None),
+            (3, "east", 3, date(2026, 1, 3)),
+            (4, "north", 5, date(2026, 1, 5)),
+        ],
+    ),
+    "p": (
+        [("k", "bigint"), ("n", "bigint"), ("region", "text")],
+        [(1, 0, "west"), (1, 1, "a"), (2, 2, None), (3, None, "east"), (3, 3, "east"), (9, 5, "z")],
+    ),
+}
+_EVERY_COMPARISON = [
+    f"{{x}} {op} {quantifier}({{held}})"
+    for quantifier in ("ANY", "ALL")
+    for op in ("=", "<>", ">", ">=", "<", "<=")
+]
+
+
+def _over(held: str, x: str = "n") -> list[str]:
+    """Every comparison of ``x`` with ANY and ALL of ``held``."""
+    return [said.format(x=x, held=held) for said in _EVERY_COMPARISON]
+
+
+#: What each is compared with, the predicates, and the values bound.
+_QUANTIFIED = [
+    pytest.param(_over("SELECT n FROM {p}"), [], id="rows holding a null"),
+    pytest.param(_over("SELECT n FROM {p} WHERE n IS NOT NULL"), [], id="rows"),
+    pytest.param(_over("SELECT n FROM {p} WHERE n = 3 OR n = 3"), [], id="one row"),
+    pytest.param(_over("SELECT n FROM {p} WHERE k = 77"), [], id="no rows"),
+    pytest.param(_over("SELECT u.n FROM {p} AS u WHERE u.k = t.id"), [], id="rows of the row"),
+    pytest.param(_over("SELECT region FROM {p}", "region"), [], id="rows of text"),
+    pytest.param(_over("VALUES (1), (NULL), (3)"), [], id="values"),
+    pytest.param(_over("ARRAY[1, 3]::bigint[]"), [], id="a written list"),
+    pytest.param(_over("ARRAY[3, NULL]::bigint[]"), [], id="a written list holding a null"),
+    pytest.param(_over("ARRAY[]::bigint[]"), [], id="a written empty list"),
+    pytest.param(_over("NULL::bigint[]"), [], id="a written null list"),
+    pytest.param(
+        _over("CASE WHEN id = 1 THEN NULL ELSE ARRAY[3, 4]::bigint[] END"),
+        [],
+        id="a computed list null on one row",
+    ),
+    pytest.param(_over("$1"), [[1, 3]], id="a bound list"),
+    pytest.param(_over("$1"), [[3, None]], id="a bound list holding a null"),
+    pytest.param(_over("$1"), [[]], id="a bound empty list"),
+    pytest.param(_over("$1"), [None], id="a bound null list"),
+    pytest.param(_over("$1::text[]", "region"), [None], id="a bound null list cast"),
+    pytest.param(_over("$1::text[]", "region"), [["west", "north"]], id="a bound list cast"),
+    pytest.param(_over("'{west,north}'", "region"), [], id="text of a list"),
+    pytest.param(_over("'{west,north}'::text[]", "region"), [], id="text of a list cast"),
+    pytest.param(_over("'{west,NULL}'", "region"), [], id="text of a list holding a null"),
+    pytest.param(_over("'{west,NULL}'::text[]", "region"), [], id="text of one with a null cast"),
+    pytest.param(_over('\'{"a,b","NULL"}\'', "region"), [], id="text of a quoted list"),
+    pytest.param(_over("'{}'", "region"), [], id="text of an empty list"),
+    pytest.param(_over("'{}'::text[]", "region"), [], id="text of an empty list cast"),
+    pytest.param(_over("'{1,3}'::bigint[]"), [], id="text of numbers cast"),
+    pytest.param(_over("'{1,3}'", "n::bigint"), [], id="text of numbers beside a cast"),
+    pytest.param(_over("'{2026-01-01,2026-01-03}'", "placed"), [], id="text of dates"),
+    pytest.param(_over("'{2026-01-01,NULL}'::date[]", "placed"), [], id="text of dates cast"),
+]
+
+
+def _named(statement: str, named: str) -> str:
+    """``statement`` with each table of ``_COMPARED`` under its name in the database asked."""
+    for table in _COMPARED:
+        statement = statement.replace(f"{{{table}}}", named.format(table))
+    return statement
+
+
+async def _in_postgresql(statements: list[str], values: list) -> list[list[tuple]]:
+    """What a real PostgreSQL, the suite's own, answers each statement over ``_COMPARED``."""
+    import asyncpg
+
+    from tests.integration.conftest import _pgw_connect, _pgw_params
+
+    conn = await _pgw_connect(asyncpg, _pgw_params())
+    try:
+        for table, (columns, rows) in _COMPARED.items():
+            said = ", ".join(f"{name} {kind}" for name, kind in columns)
+            await conn.execute(f"CREATE TEMP TABLE quantified_{table} ({said})")
+            await conn.copy_records_to_table(f"quantified_{table}", records=rows)
+        return [
+            [tuple(row) for row in await conn.fetch(_named(s, "quantified_{}"), *values)]
+            for s in statements
+        ]
+    finally:
+        await conn.close()
+
+
+async def _in_bigquery(runtime, reader: str, statements: list[str], values: list) -> list:
+    """What BigQuery answers each statement over ``_COMPARED``, run as the engine runs it or as
+    the source's own driver does; a refusal is its message."""
+    from provisa.executor.drivers.bigquery import BigQueryDriver
+    from provisa.federation.engine import build_bigquery_engine
+    from provisa.transpiler.bind_style import BIGQUERY
+    from provisa.transpiler.transpile import transpile_bound
+
+    backend = build_bigquery_engine().backend
+    backend._runtime = runtime
+    driver = BigQueryDriver()
+    await driver.connect("", 0, _PROJ, "", "")
+
+    async def run(statement: str) -> list[tuple] | str:
+        said = _named(statement, f'"{_PROJ}"."{_DS}"."quantified_{{}}"')
+        try:
+            if reader == "source":
+                bound = transpile_bound(said, "bigquery", BIGQUERY, values, generated=False)
+                return [tuple(row) for row in (await driver.execute(bound)).rows]
+            tree = backend.lower_physical(backend.statement(said), generated=False)
+            bound = backend.bound_physical(tree, values)
+            table = await asyncio.to_thread(
+                backend.execute_arrow, SimpleNamespace(config=None), bound
+            )
+            return [tuple(row.values()) for row in table.to_pylist()]
+        except Exception as refused:  # noqa: BLE001 -- shown beside the answer it was to give
+            return f"{type(refused).__name__}: {str(refused).split('Location:')[0]}"
+
+    try:
+        return list(await asyncio.gather(*map(run, statements)))
+    finally:
+        await driver.close()
+
+
+@pytest.fixture(scope="module")
+def compared(runtime):
+    """The runtime, ``_COMPARED``'s tables landed in it."""
+    asyncio.run(_land_compared(runtime))
+    return runtime
+
+
+async def _land_compared(runtime) -> None:
+    for table, (columns, rows) in _COMPARED.items():
+        names = [name for name, _ in columns]
+        await runtime.land_table(
+            schema=_DS,
+            table=f"quantified_{table}",
+            columns=columns,
+            rows=[dict(zip(names, row)) for row in rows],
+        )
+
+
+async def _answers_alike(runtime, reader: str, statements: list[str], values: list) -> None:
+    expected = await _in_postgresql(statements, values)
+    answered = await _in_bigquery(runtime, reader, statements, values)
+    wrong = [
+        f"{said}\n  PostgreSQL: {told}\n  BigQuery:   {got}"
+        for said, told, got in zip(statements, expected, answered)
+        if told != got
+    ]
+    assert not wrong, "\n".join(wrong)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reader", ["engine", "source"])
+@pytest.mark.parametrize(("predicates", "values"), _QUANTIFIED)
+async def test_bigquery_answers_a_quantified_comparison_as_postgresql_does(
+    compared, predicates, values, reader
+):
+    """REQ-913: each comparison with ANY and ALL of a list or of a query's rows says of every row,
+    and keeps as a filter and as its negation, what PostgreSQL does of the same rows."""
+    said = ", ".join(f"{p} AS a{i}" for i, p in enumerate(predicates))
+    statements = [f"SELECT id, {said} FROM {{t}} AS t ORDER BY id"]
+    if reader == "engine":
+        for predicate in predicates:
+            statements.append(f"SELECT id FROM {{t}} AS t WHERE {predicate} ORDER BY id")
+            statements.append(f"SELECT id FROM {{t}} AS t WHERE NOT ({predicate}) ORDER BY id")
+    await _answers_alike(compared, reader, statements, values)
 
 
 @pytest.mark.asyncio
