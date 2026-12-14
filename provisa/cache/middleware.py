@@ -16,6 +16,7 @@ Not FastAPI middleware — these are pipeline functions that need query context.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import replace
 
 from provisa.cache.raw_sql import CacheEntry, decode_entry
@@ -44,6 +45,8 @@ async def store_result(  # REQ-544, REQ-1867
     ttl: int,
     table_ids: set[int] | None = None,
     org_id: str | None = None,
+    *,
+    replicas: Sequence[Sequence[dict[str, str]]],
 ) -> None:
     """Store an encoded response-cache entry (``cache.raw_sql``: one Arrow IPC stream).
 
@@ -54,9 +57,10 @@ async def store_result(  # REQ-544, REQ-1867
         ttl: Time-to-live in seconds.
         table_ids: Set of table IDs referenced by this query (for invalidation).
         org_id: Tenant/org identifier for key prefixing (REQ-595).
+        replicas: What each statement of the entry was read from (``CachedResult.replicas``).
     """
     try:
-        await store.set(key, data, ttl, tenant_id=org_id, table_ids=table_ids)
+        await store.set(key, data, ttl, tenant_id=org_id, table_ids=table_ids, replicas=replicas)
     except Exception:
         log.warning("Failed to store result in cache", exc_info=True)
 

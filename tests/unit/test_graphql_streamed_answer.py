@@ -29,6 +29,7 @@ import sys
 import tracemalloc
 import uuid
 from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -43,6 +44,7 @@ from graphql import parse, validate
 from provisa.api.data import endpoint as E
 from provisa.api.data import materialization as mat
 from provisa.api.json_response import Fragment
+from provisa.audit.provenance import data_age
 from provisa.cache.parts import Keep, PartsStore
 from provisa.cache.store import RedisCacheStore
 from provisa.compiler.directives import CacheHint
@@ -118,6 +120,9 @@ class _Reads:
     def __init__(self, monkeypatch: Any, rows: dict[str, Any], keep: Keep | None = None) -> None:
         self.opened: list[str] = []
         self.audits: list[tuple[int, bool]] = []
+        # What each root read from a replica, and what each hit's audit row was given of it.
+        self.replicas: dict[str, dict[tuple[str, str, str], datetime]] = {}
+        self.ages: list[Any] = []
         plans: dict[int, str] = {}
 
         async def _govern(statement: Any, role_id: str, **kw: Any) -> Any:
@@ -128,11 +133,14 @@ class _Reads:
         async def _open(plan: Any, state: Any) -> Any:
             root = plans[id(plan)]
             self.opened.append(root)
+            plan.replicas_read = self.replicas.get(root, {})
             columns, types, batches = rows[root]()
             return P.PlanRows(columns, types, batches)
 
         async def _audit(plan: Any, status: int, state: Any = None, **kw: Any) -> None:
             self.audits.append((status, kw.get("cache_hit", False)))
+            if kw.get("cache_hit"):
+                self.ages.append(data_age(plan, kw["cache_entry"], kw["cache_statement"]))
 
         monkeypatch.setattr(P, "govern_graphql_stream", _govern)
         monkeypatch.setattr(P, "open_plan_rows", _open)
@@ -455,6 +463,7 @@ async def test_a_kept_answer_streams_back_as_the_identical_document(monkeypatch)
         monkeypatch, {k: (lambda v=v: (["a"], None, _batches(v, 2))) for k, v in rows.items()}, keep
     )
     store = _store()
+    reads.replicas["pets"] = {("crm", "public", "pets"): datetime(2026, 1, 2, tzinfo=UTC)}
     first, missed = await _answer(prepared, store)
     assert first.headers["X-Provisa-Cache"] == "MISS"
     assert len(_keys(store)) == 2  # kept: the answer's two parts
@@ -464,6 +473,11 @@ async def test_a_kept_answer_streams_back_as_the_identical_document(monkeypatch)
     assert hit.headers["X-Provisa-Cache"] == "HIT"
     assert reads.opened == opened  # no cursor was opened for the hit
     assert reads.audits[-2:] == [(200, True), (200, True)]
+    # REQ-1920: each root's row names the replicas that root was read from
+    orders, pets = reads.ages
+    assert list(orders) == ["cache_age_seconds"]
+    built = {"source": "crm", "schema": "public", "table": "pets"}
+    assert pets["replicas"] == [{**built, "built_at": "2026-01-02T00:00:00+00:00"}]
 
 
 async def test_the_memory_held_does_not_grow_with_the_rows(monkeypatch):

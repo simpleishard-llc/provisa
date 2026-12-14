@@ -41,6 +41,8 @@ pub struct Event {
     pub region: Option<Arc<str>>,
     /// How old the rows are, in seconds, when the response cache answered the statement.
     pub cache_age: Option<u64>,
+    /// With it, the replicas that answer was built from, as the JSON its entry keeps.
+    pub cache_replicas: Option<Box<str>>,
 }
 
 /// One record. `C` is what the writer's side defines: the Python objects a record names (the

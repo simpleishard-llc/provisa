@@ -20,6 +20,7 @@ A failed invalidation raises instead of leaving stale entries behind.
 from __future__ import annotations
 
 import time
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -172,11 +173,39 @@ async def test_an_unhinted_plan_never_reads_an_existing_entry():
 
 
 @pytest.mark.asyncio
+async def test_a_hit_records_the_replicas_its_entry_was_built_from(monkeypatch):
+    """REQ-1920: the entry keeps each replica its rows were read from and when that build
+    completed; a hit's audit row gives those, though the replica was built again since."""
+    recorded = []
+
+    async def _write(pending, status_code, state=None, **outcome):
+        recorded.append(outcome["data_age"])
+
+    monkeypatch.setattr("provisa.audit.pipeline.write_audit", _write)
+    key = ("pg", "public", "t")
+    state = _state(FakeCacheStore())
+    read = _plan(cache_opt_in=True)
+    tee = response_cache_tee(read, state, run=None)
+    assert tee is not None
+    read.replicas_read = {key: datetime(2026, 1, 2, tzinfo=UTC)}
+    _drain(tee)
+    await tee.commit()
+
+    asked_again = _plan(cache_opt_in=True)
+    asked_again.replicas_read = {key: datetime(2026, 1, 3, tzinfo=UTC)}
+    assert await check_response_cache(asked_again, state) is not None
+    (age,) = recorded
+    assert isinstance(age.pop("cache_age_seconds"), int)
+    built = {"source": "pg", "schema": "public", "table": "t"}
+    assert age == {"replicas": [{**built, "built_at": "2026-01-02T00:00:00+00:00"}]}
+
+
+@pytest.mark.asyncio
 async def test_a_disabled_source_blocks_a_hint(monkeypatch):
     captured: list[int] = []
     store = FakeCacheStore()
 
-    async def _set(key, data, ttl, tenant_id=None, table_ids=None):
+    async def _set(key, data, ttl, tenant_id=None, table_ids=None, replicas=()):
         captured.append(ttl)
 
     monkeypatch.setattr(store, "set", _set)
