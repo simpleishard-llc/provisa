@@ -29,10 +29,11 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import itertools
 import re
 from collections.abc import Callable
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import sqlglot.expressions as exp
 
@@ -58,6 +59,7 @@ from provisa.gql.ir import (
     NodePattern,
     PathPattern,
     ProcedureCall,
+    RelPattern,
     ReturnItem,
     UnwindClause,
     WhereClause,
@@ -107,7 +109,7 @@ from provisa.gql.translator_types import (
     map_key_column,
 )
 from provisa.gql.translator_every_rel import _EveryRelMixin
-from provisa.gql.translator_rel import LATERAL_ON, _RelJoinMixin
+from provisa.gql.translator_rel import _RelJoinMixin
 from provisa.gql.translator_union import _UnionMixin
 
 
@@ -528,26 +530,6 @@ def cypher_calls_to_sql_list(  # REQ-571
     return results
 
 
-TYPE_OF = "cypher_type_of"  # meta key: the relationship variable a type(r) literal names
-
-
-_E = TypeVar("_E", bound=exp.Expr)
-
-
-def _of_branch(node: _E, rel_types: dict[str, str]) -> _E:
-    """``node`` as an extra UNION branch reads it: each ``type(r)`` its branch's own type."""
-    if not rel_types:
-        return node
-
-    def _typed(n: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        var = n.meta.get(TYPE_OF) if isinstance(n, exp.Literal) else None
-        if var in rel_types:
-            return _type_literal(var, rel_types[var])
-        return n
-
-    return cast(_E, node.copy().transform(_typed))
-
-
 _FLIPPED = {"right": "left", "left": "right", "none": "none"}
 
 
@@ -680,14 +662,21 @@ def _from_carried(clause: MatchClause, carried: set[str]) -> MatchClause:
     )
 
 
-def _type_literal(var: str, rel_type: str) -> exp.Literal:
-    lit = exp.Literal.string(rel_type)
-    lit.meta[TYPE_OF] = var
-    return lit
-
-
 #: An ISO 8601 date-time written as a string (REQ-409).
 _ISO_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?")
+
+
+def _refuse_combined_readings(items: list[ReturnItem], picks: bool) -> None:
+    """The statement after a hop several relationships serve is read once per relationship
+    (_every_reading), so a WITH or RETURN that aggregates, or a WITH that ``picks`` rows
+    (DISTINCT, SKIP, LIMIT), would do so within each relationship's rows and not over them all: a
+    wrong answer, refused by name."""
+    if picks or any(_has_aggregate(i.expression) for i in items):
+        raise CypherTranslateError(
+            "An aggregate, or a WITH with DISTINCT, SKIP or LIMIT, over a hop that several "
+            "relationships serve is not supported: name one relationship, or aggregate the rows "
+            "returned"
+        )
 
 
 def _with_uncut_column(query: "exp.Select | exp.Union") -> "exp.Select | exp.Union":
@@ -882,9 +871,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # under the name it now has, with its union's columns (__label, __id, __node and the
         # properties read of it): read where a MATCH draws it, or from a WITH carrying them.
         self._union_columns: dict[str, list[str]] = {}
-        # extra (from, joins, path_step_overrides) branches from multi-path shortestPath/allShortestPaths
-        # (FROM, joins, path steps by alias, relationship type by variable) of each extra branch
-        self._extra_path_branches: list[tuple[exp.Expression | None, list[dict], dict, dict]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        # Which of its candidates (_choose) each hop of several is read by here, in the order the
+        # statement reads them; the first of each where none is named. And how many each has.
+        self._choice: tuple[int, ...] = ()
+        self._choice_sizes: list[int] = []
         # #293: each node a WITH carries beside another node, by its variable: (the WITH's CTE,
         # the node's columns). Its columns are carried as "<var>.<column>", and a segment after
         # the WITH reads the node as its own row of them (_expose_split_nodes).
@@ -1014,10 +1004,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # every resolved rel step, including anonymous/unnamed ones, so flat-JOIN path
         # building can reconstruct full {nodes, edges} even when endpoints have no variable.
         self._rel_step_endpoints: dict[int, tuple] = {}
-        # A hop's further candidate read as its own UNION branch: (that branch's path steps,
-        # id(RelPattern), the hop's step edge as the branch matches it), so a path the branch
-        # answers carries the relationship that branch matched.
-        self._branch_rel_steps: list[tuple[dict, int, tuple]] = []
+        # The name of each hop with no variable (_hop_name) → the hop.
+        self._hop_names: dict[str, RelPattern] = {}
         # REQ-1586: (id(NodePattern), table) -> alias for a node with no variable. An anonymous endpoint
         # aliases to its table name, so a self-referencing pattern -- ()-[:KIND_OF]->() over one
         # table, which is what a junction edge between two rows of the same entity is -- would
@@ -1344,10 +1332,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         stage_where: "_StageWheres",
         joins: list[dict],
     ) -> tuple["exp.Expression | None", list[dict]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        """Build the WHERE of the MATCHes and fold each OPTIONAL MATCH's own WHERE into its join.
-
-        Also updates self._extra_path_branches with the folded joins.
-        """
+        """Build the WHERE of the MATCHes and fold each OPTIONAL MATCH's own WHERE into its join."""
         required, optional_wheres = stage_where
         where_expr = self._build_where(required)
         for step_vars, owned in optional_wheres:
@@ -1357,22 +1342,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     self._lower_where(owned), step_vars, joins
                 )
                 where_expr = _and(where_expr, kept)
-                self._extra_path_branches = [
-                    (
-                        bf,
-                        _fold_where_into_optional_joins(
-                            _of_branch(self._lower_where(owned), types), step_vars, bj
-                        )[0],
-                        bps,
-                        types,
-                    )
-                    for bf, bj, bps, types in self._extra_path_branches
-                ]
             joins = _optional_step_matches_whole(joins, step_vars)
-            self._extra_path_branches = [
-                (bf, _optional_step_matches_whole(bj, step_vars), bps, types)
-                for bf, bj, bps, types in self._extra_path_branches
-            ]
         return where_expr, joins
 
     def _build_main_query(
@@ -1406,70 +1376,6 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             query = query.having(self._parse_expr(self._ast.return_clause.having))
         return query
 
-    def _apply_extra_branches(
-        self,
-        result: "exp.Select | exp.Union",
-        select_exprs: list["exp.Expr"],
-        where_expr: "exp.Expression | None",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        joins: list[dict] | None = None,
-    ) -> "exp.Select | exp.Union":
-        """Apply UNION ALL extra branches from multi-path shortestPath/allShortestPaths. Each
-        branch is the same rows read another way, so each takes the main query's UNWINDs too;
-        a RETURN DISTINCT is distinct over every branch."""
-        distinct = bool(self._ast.return_clause and self._ast.return_clause.distinct)
-        unwinds = [j for j in joins or [] if isinstance(j["table"], exp.Unnest)]
-        for extra_from, extra_joins, extra_path_steps_map, rel_types in self._extra_path_branches:
-            branch_select_exprs = []
-            for s_expr in select_exprs:
-                alias_name = getattr(s_expr, "alias", None)
-                if alias_name and alias_name in extra_path_steps_map:
-                    sn, se = extra_path_steps_map[alias_name]
-                    new_path = self._build_path_json(sn, se)
-                    branch_select_exprs.append(exp.alias_(new_path, alias_name))
-                else:
-                    branch_select_exprs.append(_of_branch(s_expr, rel_types))
-            assert extra_from is not None
-            branch = exp.select(*branch_select_exprs).from_(extra_from)
-            if self._ast.return_clause and self._ast.return_clause.distinct:
-                branch = branch.distinct()
-            for j in extra_joins:
-                branch = branch.join(j["table"], on=j["on"], join_type=j["join_type"])
-            for j in unwinds:
-                if not any(j["table"] == held["table"] for held in extra_joins):
-                    branch = branch.join(j["table"].copy(), join_type=j["join_type"])
-            if where_expr:
-                branch = branch.where(_of_branch(where_expr, rel_types))
-            for tie in extra_from.meta.get(LATERAL_ON, ()):
-                branch = branch.where(tie.copy())
-            result = exp.Union(this=result, expression=branch, distinct=distinct)
-        return result
-
-    def _construct_branches(self) -> None:
-        """REQ-2165 (#416): the branches a CONSTRUCT's pattern is read by, one per further
-        relationship of a hop's type. A branch whose relationship goes through no junction leaves
-        out the one the hop's first relationship joins, whose rows are not its edges."""
-        read = {id(steps) for _, _, steps, _ in self._extra_path_branches}
-        branches = [b for b in self._branch_rel_steps if id(b[0]) in read]
-        if len({hop for _, hop, _ in branches}) > 1:
-            raise CypherTranslateError(
-                "A CONSTRUCT whose pattern follows more than one hop of a type that several "
-                "relationships have is not supported; write one CONSTRUCT per hop"
-            )
-        junction_of_first = {
-            id(steps): self._rel_step_endpoints[hop][6][0]
-            for steps, hop, edge in branches
-            if edge[6] is None and self._rel_step_endpoints[hop][6] is not None
-        }
-        self._extra_path_branches = [
-            (
-                source,
-                [j for j in joins if j["table"].alias_or_name != junction_of_first.get(id(steps))],
-                steps,
-                types,
-            )
-            for source, joins, steps, types in self._extra_path_branches
-        ]
-
     def _construct_union(
         self,
         from_clause: "exp.Expression | None",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -1477,8 +1383,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         where_expr: "exp.Expression | None",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         selects: list[list["exp.Expr"]],
     ) -> "exp.Select | exp.Union":
-        """REQ-2135: a CONSTRUCT's triples, one select per template triple and per branch of the
-        pattern (a hop several relationships serve is read once by each), put together with
+        """REQ-2135: a CONSTRUCT's triples, one select per template triple, put together with
         UNION ALL: the graph is a set, and its writer keeps each triple once."""
         result: exp.Select | exp.Union | None = None
         for select_exprs in selects:
@@ -1488,7 +1393,6 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 where_expr.copy() if where_expr is not None else None,
                 select_exprs,
             )
-            query = self._apply_extra_branches(query, select_exprs, where_expr, joins)
             result = (
                 query
                 if result is None
@@ -1549,7 +1453,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
     ) -> "exp.Select | exp.Union":
         """Apply ORDER BY / LIMIT / OFFSET, wrapping in outer SELECT if needed."""
         has_ordering = order_exprs or self._ast.limit is not None or self._ast.skip is not None
-        needs_outer = bool(self._ast.union_parts) or bool(self._extra_path_branches)
+        needs_outer = bool(self._ast.union_parts) or bool(self._choice_sizes)
         if needs_outer and has_ordering:
             outer = exp.select(exp.Star()).from_(
                 exp.alias_(exp.Subquery(this=result), alias="_union", table=True)
@@ -1569,15 +1473,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             result = result.offset(self._row_count(self._ast.skip, "SKIP"))
         return result
 
-    def translate(self) -> tuple[exp.Select | exp.Union, list[str], dict[str, GraphVarKind]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        if self._ast.return_clause is None and self._ast.construct is None:
-            raise CypherTranslateError(
-                "Cannot translate a CALL {}-only query directly. "
-                "Use cypher_calls_to_sql_list() instead."
-            )
-
-        refuse_unserved_ends(self._ast, self._lm)
-        refuse_unregistered_relationship_types(self._ast, self._lm)
+    def _read_once(self) -> "tuple[exp.Select | exp.Union, list[exp.Expression]]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """The statement with each hop read by the one relationship ``_choice`` names: its rows,
+        and the ORDER BY they are put in."""
         segments = self._group_pipeline()
         cte_defs: list[tuple[str, exp.Expression]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         # How many recursive CTEs the statement holds once each stage is built: a stage reads the
@@ -1592,6 +1490,13 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             cte_defs.append((cte_name, stage_query))
             walks_by_stage.append(len(self._recursive_ctes))
             self._update_var_table_for_with(with_clause.items, cte_name)
+            if self._choice_sizes:
+                _refuse_combined_readings(
+                    with_clause.items,
+                    with_clause.distinct
+                    or with_clause.skip is not None
+                    or with_clause.limit is not None,
+                )
 
         final_match_steps, final_unwinds, _ = segments[-1]
         from_clause, joins, all_matches, stage_where = self._build_final_from(
@@ -1621,14 +1526,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         if self._ast.construct is not None:
             if not all(is_all for _, is_all in self._ast.union_parts):
                 raise CypherTranslateError("A CONSTRUCT's parts are put together with UNION ALL")
-            self._construct_branches()
             result: exp.Select | exp.Union = self._construct_union(
                 from_clause, joins, where_expr, selects
             )
         else:
-            select_exprs = selects[0]
-            query = self._build_main_query(from_clause, joins, where_expr, select_exprs)
-            result = self._apply_extra_branches(query, select_exprs, where_expr, joins)
+            result = self._build_main_query(from_clause, joins, where_expr, selects[0])
 
         defined = 0
         for (cte_name, cte_query), made in zip(cte_defs, walks_by_stage, strict=True):
@@ -1641,6 +1543,75 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         if self._recursive_ctes:
             # The statement's WITH is recursive, whichever of its CTEs came first.
             result.args["with_"].set("recursive", True)
+        return result, order_exprs
+
+    def _choose(self, candidates: list) -> Any:
+        """The one of a hop's ``candidates`` this reading of the statement takes (_every_reading)."""
+        if len(candidates) == 1:
+            return candidates[0]
+        at = len(self._choice_sizes)
+        self._choice_sizes.append(len(candidates))
+        return candidates[self._choice[at] if self._choice else 0]
+
+    def _every_reading(self) -> "tuple[exp.Select | exp.Union, list[exp.Expression]]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """The statement's rows and its ORDER BY. A hop several relationships serve is one edge of
+        each (#417, #418): the statement is read once per combination of one relationship for each
+        such hop, whole, so a reading holds the joins, properties and paths of the relationships
+        it reads and of no other; the readings are put together with UNION ALL (a RETURN DISTINCT
+        is distinct over them all). A statement with no such hop is read once."""
+        unread = {
+            name: copy.copy(value) if isinstance(value, (dict, list, set)) else value
+            for name, value in vars(self).items()
+        }
+        result, order_exprs = self._read_once()
+        if not self._choice_sizes:
+            return result, order_exprs
+        returned = self._ast.return_clause
+        if returned is not None:
+            _refuse_combined_readings(returned.items, False)
+        distinct = returned is not None and returned.distinct
+        choices = itertools.product(*(range(n) for n in self._choice_sizes))
+        next(choices)  # the first of each, just read
+        held_with = result.args.get("with_")
+        for n, choice in enumerate(choices):
+            reading = object.__new__(_Translator)
+            vars(reading).update(
+                {
+                    k: copy.copy(v) if isinstance(v, (dict, list, set)) else v
+                    for k, v in unread.items()
+                }
+            )
+            reading._choice = choice
+            # One statement, one numbering of its parameters.
+            reading._param_order, reading._param_seen = self._param_order, self._param_seen
+            query, _ = reading._read_once()
+            own_with = query.args.get("with_")
+            if own_with is not None:
+                if own_with == held_with:
+                    query.set("with_", None)  # the union's own WITH, which heads every reading
+                else:
+                    query = exp.select(exp.Star()).from_(
+                        exp.alias_(exp.Subquery(this=query), alias=f"_reading{n}", table=True)
+                    )
+            result = exp.Union(this=result, expression=query, distinct=distinct)
+        if held_with is not None:
+            first = result
+            while isinstance(first, exp.Union) and first.args.get("with_") is None:
+                first = first.this
+            first.set("with_", None)
+            result.set("with_", held_with)
+        return result, order_exprs
+
+    def translate(self) -> tuple[exp.Select | exp.Union, list[str], dict[str, GraphVarKind]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        if self._ast.return_clause is None and self._ast.construct is None:
+            raise CypherTranslateError(
+                "Cannot translate a CALL {}-only query directly. "
+                "Use cypher_calls_to_sql_list() instead."
+            )
+
+        refuse_unserved_ends(self._ast, self._lm)
+        refuse_unregistered_relationship_types(self._ast, self._lm)
+        result, order_exprs = self._every_reading()
 
         # If this is the first branch of a UNION ALL and has a per-branch LIMIT/SKIP,
         # apply it to just this branch before folding the union. Without this the limit

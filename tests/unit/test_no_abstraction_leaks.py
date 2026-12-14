@@ -116,6 +116,9 @@ OWNERS: dict[str, set[str]] = {
         # to build the Arrow schema from the job's result schema, so the cast matches
         # exactly what the library's own page-fetching produces.
         "provisa/executor/drivers/bigquery.py",
+        # The BigQuery engine's runtime — sends a statement's values as typed query parameters
+        # with the client's own typing, as the direct driver does (REQ-913).
+        "provisa/federation/bigquery_runtime.py",
     },
     "asyncpg": {
         "provisa/federation/connector_postgres.py",

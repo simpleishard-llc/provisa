@@ -192,6 +192,8 @@ describe("a demo step naming a role and what to run", () => {
     expect(example.chooseOnNext).toBeUndefined();
     expect(example.openQuery).toEqual({ stateKey: "query", text: EXAMPLES[0].query });
     expect(example.element).toBe(".graphiql-response");
+    // Shown once the query has answered, not over a query still running.
+    expect(example.readySelector).toBe("[data-graphql-answered]");
     expect(sql.chooseFirst).toEqual({
       open: '[data-testid="sql-role"]',
       option: '[data-sql-role-option="analyst"]',
