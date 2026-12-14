@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -499,8 +500,11 @@ def ask(path: Path, do: str, **what: Any) -> dict[str, Any]:
 
 
 def gil_samples(raw: str) -> int:
-    """The samples of py-spy's raw output: with ``--gil``, those whose thread held the GIL."""
-    return sum(int(line.rpartition(" ")[2]) for line in raw.splitlines() if line.strip())
+    """The samples of py-spy's raw output: with ``--gil``, those whose thread held the GIL.
+
+    A stack ends its line with its count. A name py-spy read while the process changed it may hold
+    lines of its own; those have no count."""
+    return sum(int(count) for count in re.findall(r" (\d+)$", raw, re.MULTILINE))
 
 
 def per_call(replayed: Mapping[str, Any], idle_cpus: float) -> dict[str, float]:

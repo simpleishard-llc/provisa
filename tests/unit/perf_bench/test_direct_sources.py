@@ -86,6 +86,9 @@ def test_a_call_is_the_process_cpu_without_what_it_uses_idle() -> None:
 def test_the_gil_samples_are_the_counts_of_every_stack() -> None:
     assert ds.gil_samples("run (a.py:1);call (b.py:2) 12\nrun (a.py:1) 3\n") == 15
     assert ds.gil_samples("") == 0
+    # py-spy reads a running process: a frame's name may be another string, with lines of its own.
+    torn = "run (a.py:1);\n        (?P<name>[\\w\\+]+)://\n        (?: x )? (b.py:2) 4\nrun (a.py:1) 3\n"
+    assert ds.gil_samples(torn) == 7
 
 
 def test_each_database_keeps_the_names_as_they_are_written() -> None:
