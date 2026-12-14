@@ -490,7 +490,7 @@ _TWICE = {
     "{id: asc}) { id alike(where: {COLUMN: {_eq: $v}}, order_by: {id: asc}) { id } } } }",
     "in a nested list's relationship": "{ trips(order_by: {id: asc}) { id alike(where: "
     "{alike: {COLUMN: {_eq: $v}}}, order_by: {id: asc}) { id } } }",
-    "in a list nested in an aggregate's rows": "{ trips_aggregate { aggregate { count } nodes "
+    "in a list nested in an aggregate's rows": "{ trips_aggregate { nodes "
     "{ id alike(where: {COLUMN: {_eq: $v}}, order_by: {id: asc}) { id } } } }",
 }
 
