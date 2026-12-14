@@ -229,3 +229,47 @@ async def test_a_failing_phase_is_recorded_and_the_next_pass_runs_every_phase(
     second = model_builds.builds[1].after
     assert second is not None
     assert (second.outcome, _ran_for(model_builds.after.ran, 5)) == (rebuild_trace.RAN, _ALL)
+
+
+@pytest.mark.usefixtures("stored")
+async def test_a_runtime_no_longer_served_is_freed_once_its_pass_has_run(monkeypatch, model_builds):
+    """REQ-2006, REQ-2149: the pass of a runtime's last build held the runtime, and the model its
+    build read, for the life of the process: every demo sandbox opened and deleted stayed."""
+    import gc
+    import weakref
+
+    from provisa.api import build_after_answer
+    from provisa.api.app import AppState
+
+    state = AppState()
+    state.org_id = "default"
+    served = OrgRuntime(org_id="default")
+    served.model_db = cast("Database", object())
+    state.org_registry.set("default", served)
+    monkeypatch.setattr("provisa.api.app.state", state)
+    await _request_build()
+    await asyncio.to_thread(model_builds.after.settle)
+    assert model_builds.builds[0].after.outcome == rebuild_trace.RAN
+    assert build_after_answer._latest == {}
+
+    kept = OrgRuntime(org_id="default")
+    gone = weakref.ref(kept)
+    held = build_after_answer.Pass(
+        record=rebuild_trace.AfterAnswer(
+            runtime="sbxgone", org_id="sbxgone", env="prod", cause="a test", stamps={}
+        ),
+        steps={phase: _holding(kept) for phase in _ALL},
+    )
+    del kept
+    build_after_answer.publish(held)
+    await build_after_answer.run(held)
+    del held
+    gc.collect()
+    assert gone() is None
+
+
+def _holding(runtime: OrgRuntime):
+    async def step() -> None:
+        assert runtime.org_id == "default"
+
+    return step

@@ -44,5 +44,8 @@ from provisa.api.app import create_app  # noqa: E402
 # answers nothing over HTTP, and on macOS py-spy cannot attach to the hardened-runtime interpreter
 # even as root, so an in-process dump is the one diagnostic that always works:  kill -USR1 <pid>
 faulthandler.register(signal.SIGUSR1, all_threads=True)
+# A crash in native code (SIGSEGV, SIGABRT, SIGBUS) writes the same stacks before the process ends.
+# Docker Image run 49215650220: the demo tier ended while it opened a demo, and its log just stopped.
+faulthandler.enable()
 
 app = create_app()
