@@ -672,6 +672,17 @@ class EngineRuntime:  # REQ-825, REQ-840
         """REQ-1673: the tables of one schema of a source's database (see introspect_schemas)."""
         return self._backend.introspect_tables(self._state, source, schema_name)
 
+    def sample_attached(
+        self,
+        source: Any,
+        schema_name: str,
+        table_name: str,
+        read: "Callable[[exp.Table], exp.Select]",
+    ) -> list[tuple] | None:
+        """REQ-2282: the rows ``read`` takes of a table not registered yet, through an attach of
+        its source made for this one read. ``None`` = the engine has no such attach of it."""
+        return self._backend.sample_attached(self._state, source, schema_name, table_name, read)
+
     # -- source lifecycle (REQ-825/840): registration/analyze through the abstraction --------
 
     def register_source(

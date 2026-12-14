@@ -127,6 +127,7 @@ from provisa.api.admin.types import (
     SourceType,
     SystemHealthType,
     TableAccessType,
+    TextProposalType,
     LibraryCitationType,
     TagAssignmentType,
     TagParamValueType,
@@ -1972,6 +1973,25 @@ class Query:  # REQ-021, REQ-042
             if named is not None:
                 column.data_type, column.subtype = base_type(column.data_type), named
         return columns
+
+    @strawberry.field
+    async def text_proposal(  # REQ-2282
+        self,
+        info: StrawberryInfo,
+        source_id: str,
+        schema_name: str,
+        table_name: str,
+        key: Optional[list[str]] = None,
+    ) -> TextProposalType:
+        """Which columns of a table not yet registered read as prose, each with its reason, from
+        one read of its first rows; and the key and the last-modified time the sample suggests.
+        ``key`` is the key the registration declares, where the source declares none."""
+        require_capability(info, "table_registration")
+        from provisa.api.admin._text_proposal import text_proposal
+        from provisa.api.admin.describe_subject import require_source_readable
+
+        require_source_readable(info, source_id)
+        return await text_proposal(source_id, schema_name, table_name, key)
 
     @strawberry.field
     async def table_access(
