@@ -35,6 +35,7 @@ import sqlglot.expressions as exp
 import provisa.api.data.endpoint_grpc_proxy  # noqa: F401
 from provisa.executor.result import QueryResult
 from tests.grpc_model import compiled_read, grpc_model, serving_state
+from tests.helpers import stand_in_plan
 
 _COLUMNS = [
     ("order_id", "integer"),
@@ -256,7 +257,7 @@ def _context():
 async def _run(servicer, request, context, result):
     from provisa.transpiler.router import Route
 
-    plan = SimpleNamespace(
+    plan = stand_in_plan(
         route=Route.CACHE, source_id=None, cache_hit=None, warnings=[], materialize=None
     )
     with (

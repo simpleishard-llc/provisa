@@ -57,6 +57,7 @@ from provisa.pgwire import _pipeline as P
 from provisa.transpiler.router import Route
 from tests import city_rows
 from tests.unit.json_encoder.rows import identified, joined
+from tests.helpers import stand_in_plan
 
 _REPO = Path(__file__).resolve().parents[2]
 
@@ -86,7 +87,7 @@ def _compiled(root: str, columns: list[ColumnRef], **kw: Any) -> Any:
 
 
 def _plan() -> Any:
-    return SimpleNamespace(
+    return stand_in_plan(
         route=Route.ENGINE,
         sources=set(),
         source_id="pg",

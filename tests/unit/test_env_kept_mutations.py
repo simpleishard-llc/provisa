@@ -21,6 +21,7 @@ import sqlglot
 
 from provisa.core.env_changes import overlay
 from provisa.pgwire.kept_mutations import _reads
+from tests.helpers import stand_in_plan
 
 
 def overlay_sql(
@@ -215,7 +216,7 @@ async def test_a_kept_mutation_is_read_on_its_governed_tree(monkeypatch):
 
     async def _govern(sql, role_id, *, params=None):
         read.append(sql)
-        return SimpleNamespace()
+        return stand_in_plan()
 
     async def _execute(plan, state):
         return QueryResult(rows=[(1, "x")], column_names=["id", "region"])

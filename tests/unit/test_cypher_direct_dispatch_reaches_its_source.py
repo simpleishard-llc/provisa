@@ -26,7 +26,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from tests.helpers import RendersTrees
+from tests.helpers import RendersTrees, stand_in_plan
 from tests.sql_text import entry_statement
 from tests.unit.test_governed_sql_engine_internals import _state as gov_state
 
@@ -120,7 +120,7 @@ async def test_cypher_runs_its_plan_through_the_one_pipeline_terminal(monkeypatc
 
     monkeypatch.setattr("provisa.pgwire._pipeline._execute_plan", _terminal)
     monkeypatch.setattr("provisa.pgwire._pipeline.require_governed_plan", lambda _plan: None)
-    plan = type("_Plan", (), {"physical_sql": "SELECT 1", "exec_sql": "SELECT 1"})()
+    plan = stand_in_plan(physical_sql="SELECT 1", exec_sql="SELECT 1")
     assert await cypher_router._run_plan(plan, object()) == "result"  # type: ignore[arg-type]
     assert ran == [plan]
     assert not hasattr(cypher_router, "_dispatch_execution_direct")

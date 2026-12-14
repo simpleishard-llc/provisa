@@ -183,6 +183,59 @@ jobs:
           echo "shards: $SHARD; check: $CHECK"
           [ "$SHARD" = success ] && [ "$CHECK" = success ]
 
+  rust-changed:
+    name: Rust files changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.changed.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compare with the newest green run
+        id: changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: scripts/ci/rust_changed.sh >> "$GITHUB_OUTPUT"
+
+  # The Rust crates' own tests (rust/test.sh): the encoders, the compiled operations and the
+  # vendored zone tables. When Rust files changed, and on every dispatch, the nightly's included.
+  rust:
+    name: cargo test rust
+    needs: rust-changed
+    if: needs.rust-changed.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: ./.github/actions/setup-python
+        with:
+          sync: "false"
+
+      # The toolchain the wheels are built with (release-packages.yml).
+      - name: Install the Rust toolchain
+        run: rustup toolchain install 1.95.0 --profile minimal
+
+      # The crates' downloads only: a build directory is over a gigabyte of the cache's ten.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-registry-${{ hashFiles('rust/**/Cargo.lock') }}
+
+      # uv's own Python: it carries the libpython the test binaries link; the runner's does not.
+      - name: Run the crates' tests
+        env:
+          RUSTUP_TOOLCHAIN: '1.95.0'
+        run: |
+          set -euo pipefail
+          uv python install --managed-python 3.12
+          PYO3_PYTHON=$(uv python find --no-project --managed-python 3.12) rust/test.sh
+
   jdbc-driver:
     # The JDBC driver's own JUnit tests (jdbc-driver/src/test, *Test classes): no container and
     # no Provisa server — their HTTP and Flight peers are stubs inside the test JVM. The *IT

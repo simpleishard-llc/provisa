@@ -34,6 +34,7 @@ from provisa.federation.replica_routing import table_floor
 from provisa.federation.replica_state import ReplicaBuildFailed, ReplicaBuilding
 from provisa.federation.replica_state import RetryPolicy
 from provisa.federation.engine import FederationEngine
+from tests.helpers import stand_in_plan
 
 pytestmark = pytest.mark.unit
 
@@ -951,7 +952,7 @@ async def test_the_engine_residency_step_puts_what_was_read_on_the_plan(monkeypa
     monkeypatch.setattr(query_residency, "ensure_rows_resident", nothing)
     monkeypatch.setattr(query_residency, "pushdown_row_materialize", nothing)
     monkeypatch.setattr(query_residency, "ensure_resident", resident)
-    plan = SimpleNamespace(
+    plan = stand_in_plan(
         pk_bounds={},
         role_id="r",
         physical_sql="SELECT 1",
