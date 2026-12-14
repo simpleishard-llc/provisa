@@ -8,17 +8,20 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2282: the default demo (config/provisa-install.yaml, the pet store) declares what its Context
-pages show from a fresh start: the columns searched by meaning and by word. Loaded as a deployment loads it, into a real control plane (embedded PostgreSQL), twice,
+"""REQ-2282, REQ-2281: the default demo (config/provisa-install.yaml, the pet store) declares what
+its Context pages show from a fresh start: the columns searched by meaning and by word, and its
+entities. Loaded as a deployment loads it, into a real control plane (embedded PostgreSQL), twice,
 as a restart reloads it."""
 
-# Requirements: REQ-2282
+# Requirements: REQ-2281, REQ-2282
 
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import select
 
 from provisa.core.config_loader import apply_config, parse_config_dict, read_config_with_includes
+from provisa.core.schema_org import glossary_term_refs, glossary_terms, registered_tables
 from tests.unit.test_demo_class_grounding import _REPO, launched, plane  # noqa: F401 - fixtures
 
 _CONFIG = _REPO / "config" / "provisa-install.yaml"
@@ -44,3 +47,25 @@ async def test_sentence_columns_are_searched_in_two_domains_each_by_a_declared_k
         ("shelter", "animalBreeds", "description"): ["name"],
         ("pet-store", "inquiries", "message"): ["id"],
     }
+
+
+async def test_the_demo_s_entities_are_named_by_their_tables(loaded):
+    from provisa.entities import store
+
+    async with loaded.acquire() as conn:
+        entities = {e["name"]: e for e in await store.list_entities(conn)}
+        refs = (
+            await conn.execute_core(
+                select(
+                    glossary_terms.c.name,
+                    registered_tables.c.table_name,
+                    glossary_term_refs.c.column_name,
+                )
+                .join(glossary_term_refs, glossary_term_refs.c.term_id == glossary_terms.c.id)
+                .join(registered_tables, registered_tables.c.id == glossary_term_refs.c.table_id)
+            )
+        ).fetchall()
+    assert set(entities) == {"pet", "customer", "vet"}
+    grounded = {(r.name, r.table_name, r.column_name) for r in refs}
+    for entity, table in (("pet", "pets"), ("customer", "users"), ("vet", "vets")):
+        assert (entity, table, "name") in grounded
