@@ -33,6 +33,7 @@ from provisa.audit.writer import audit_writer_status, flush_audit
 from provisa.cache.store import CachedResult
 from provisa.pgwire._pipeline import _Plan, audit_on_drain, finalize_audit
 from provisa.transpiler.router import Route
+from tests.helpers import live_read
 
 
 @pytest.fixture
@@ -55,7 +56,7 @@ def rows(monkeypatch):
 
 
 # The response-cache entry a hit was served from: one statement's answer, read from no replica.
-_ENTRY = CachedResult(data=b"", cached_at=time.time() - 3, ttl=60, replicas=[[]])
+_ENTRY = CachedResult(data=b"", cached_at=time.time() - 3, ttl=60, reads=[live_read()])
 
 
 def _state():

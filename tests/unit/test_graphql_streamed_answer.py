@@ -473,9 +473,9 @@ async def test_a_kept_answer_streams_back_as_the_identical_document(monkeypatch)
     assert hit.headers["X-Provisa-Cache"] == "HIT"
     assert reads.opened == opened  # no cursor was opened for the hit
     assert reads.audits[-2:] == [(200, True), (200, True)]
-    # REQ-1920: each root's row names the replicas that root was read from
+    # REQ-1920: each root's row names the region and the replicas that root was read from
     orders, pets = reads.ages
-    assert list(orders) == ["cache_age_seconds"]
+    assert list(orders) == ["cache_age_seconds", "cached_region"]
     built = {"source": "crm", "schema": "public", "table": "pets"}
     assert pets["replicas"] == [{**built, "built_at": "2026-01-02T00:00:00+00:00"}]
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from dataclasses import replace
+from typing import Any
 
 from provisa.cache.raw_sql import CacheEntry, decode_entry
 from provisa.cache.store import CacheStore, CachedResult
@@ -46,7 +47,7 @@ async def store_result(  # REQ-544, REQ-1867
     table_ids: set[int] | None = None,
     org_id: str | None = None,
     *,
-    replicas: Sequence[Sequence[dict[str, str]]],
+    reads: Sequence[dict[str, Any]],
 ) -> None:
     """Store an encoded response-cache entry (``cache.raw_sql``: one Arrow IPC stream).
 
@@ -57,10 +58,10 @@ async def store_result(  # REQ-544, REQ-1867
         ttl: Time-to-live in seconds.
         table_ids: Set of table IDs referenced by this query (for invalidation).
         org_id: Tenant/org identifier for key prefixing (REQ-595).
-        replicas: What each statement of the entry was read from (``CachedResult.replicas``).
+        reads: What each statement of the entry was read from (``CachedResult.reads``).
     """
     try:
-        await store.set(key, data, ttl, tenant_id=org_id, table_ids=table_ids, replicas=replicas)
+        await store.set(key, data, ttl, tenant_id=org_id, table_ids=table_ids, reads=reads)
     except Exception:
         log.warning("Failed to store result in cache", exc_info=True)
 

@@ -132,9 +132,9 @@ def audit_graphql_request(
     is the role's surface the request held, whose model governed it.
 
     ``outcome`` is what the request's own terminal noted (``provisa.audit.context``): the route
-    its fields were answered by and the rows returned. A request whose statement already wrote a
-    row of its own — an action field's governed statement — is not recorded a second time: that
-    row is the request's record."""
+    its fields were answered by, why, the sources and data they were answered from, and the rows
+    returned. A request whose statement already wrote a row of its own — an action field's
+    governed statement — is not recorded a second time: that row is the request's record."""
     identity = current_audit_identity()
     if identity is None:
         return
@@ -148,6 +148,7 @@ def audit_graphql_request(
     # The request's fields were governed one by one; what the role's governance enforces on the
     # tables the request read is built on the writer's thread from inputs captured now.
     summary = enforced_for_request(state, role_id, surface)
+    read = outcome.read() if outcome is not None and ok else None
     enqueue_audit(
         PendingAudit(
             user_id=identity.user_id,
@@ -163,4 +164,8 @@ def audit_graphql_request(
         state,
         route=outcome.route() if outcome is not None and ok else None,
         row_count=outcome.rows if outcome is not None and ok else None,
+        route_reason=None if read is None else read.route_reason,
+        sources=() if read is None else read.sources,
+        data_age=None if read is None else read.data_age,
+        answered_in=None if read is None else read.answered_in,
     )

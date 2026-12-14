@@ -29,6 +29,7 @@ from provisa.cache.middleware import (
 )
 from provisa.cache.raw_sql import encode_rows_entry, entry_as_result
 from provisa.cache.store import CacheStore, CachedResult
+from tests.helpers import live_read
 
 pytestmark = [pytest.mark.e2e, pytest.mark.asyncio(loop_scope="session")]
 
@@ -46,7 +47,7 @@ class FakeStore(CacheStore):
             return None
         data, meta = self._data[key]
         return CachedResult(
-            data=data, cached_at=meta["cached_at"], ttl=meta["ttl"], replicas=meta["replicas"]
+            data=data, cached_at=meta["cached_at"], ttl=meta["ttl"], reads=meta["reads"]
         )
 
     async def set(
@@ -134,8 +135,8 @@ class TestRolePartitionedCache:
         key_admin = raw_sql_cache_key(sql, [], "admin", wire_formats=None)
         assert key_analyst != key_admin
 
-        await store_result(store, key_analyst, _entry([1]), ttl=60, replicas=[[]])
-        await store_result(store, key_admin, _entry([1, 2, 3]), ttl=60, replicas=[[]])
+        await store_result(store, key_analyst, _entry([1]), ttl=60, reads=[live_read()])
+        await store_result(store, key_admin, _entry([1, 2, 3]), ttl=60, reads=[live_read()])
 
         analyst_hit = await check_cache(store, key_analyst)
         admin_hit = await check_cache(store, key_admin)
@@ -154,7 +155,7 @@ class TestRolePartitionedCache:
         miss = await check_cache(store, key)
         assert miss is None
 
-        await store_result(store, key, _entry([1]), ttl=60, replicas=[[]])
+        await store_result(store, key, _entry([1]), ttl=60, reads=[live_read()])
 
         hit = await check_cache(store, key)
         assert hit is not None
@@ -166,7 +167,7 @@ class TestMutationInvalidatesCache:
         store = FakeStore()
         key = raw_sql_cache_key("SELECT * FROM orders", [], "analyst", wire_formats=None)
 
-        await store_result(store, key, _entry([1]), ttl=60, replicas=[[]], table_ids={42})
+        await store_result(store, key, _entry([1]), ttl=60, reads=[live_read()], table_ids={42})
 
         hit = await check_cache(store, key)
         assert hit is not None
@@ -181,7 +182,7 @@ class TestMutationInvalidatesCache:
         store = FakeStore()
         key = raw_sql_cache_key("SELECT * FROM orders", [], "analyst", wire_formats=None)
 
-        await store_result(store, key, _entry([1]), ttl=60, replicas=[[]], table_ids={42})
+        await store_result(store, key, _entry([1]), ttl=60, reads=[live_read()], table_ids={42})
 
         count = await store.invalidate_by_table(99)
         assert count == 0

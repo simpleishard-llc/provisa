@@ -298,6 +298,9 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
     # Runtime state
     status: MVStatus = MVStatus.STALE
     last_refresh_at: float | None = None
+    # REQ-1920: when the build its stored rows are from completed; ``last_refresh_at`` moves on when
+    # a check finds its inputs unchanged.
+    built_at: float | None = None
     row_count: int | None = None
     last_error: str | None = None
     last_input_token: str | None = None  # REQ-881: source version token at last materialization
@@ -344,6 +347,12 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
         from provisa.compiler.view_expand import view_key
 
         return view_key(self.view_schema, self.view_table)
+
+    @property
+    def name(self) -> str:
+        """What a record calls it (REQ-1920): its view's key, or its own id when it was declared
+        on its own."""
+        return self.id if self.view is None else self.view
 
     def holds(self, view: str, semantic_sql: str) -> bool:
         """Whether the rows stored here were built for ``view`` as ``semantic_sql`` defines it."""

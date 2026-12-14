@@ -33,6 +33,7 @@ from provisa.compiler.directives import (
 )
 from provisa.executor.result import QueryResult
 from tests.unit import test_rest_jsonapi_request_plan as _plan_tests
+from tests.helpers import live_read
 
 
 # One instant for the whole test: an entry is stored relative to it and its age is read at it, so
@@ -66,7 +67,7 @@ def _stored(age_seconds: int):
         data=b"",
         cached_at=_NOW - age_seconds,
         ttl=300,
-        replicas=[[]],
+        reads=[live_read()],
         key="k",
         tenant_id=None,
     )

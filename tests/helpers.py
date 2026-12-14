@@ -293,6 +293,13 @@ def stand_in_plan(**fields: Any) -> _Plan:
     return plan
 
 
+def live_read() -> dict[str, Any]:
+    """What a response-cache entry keeps of a statement read live in this process's region."""
+    from provisa.audit.provenance import read_from
+
+    return read_from(stand_in_plan())
+
+
 def engine_plan(sql: str, **fields: Any) -> _Plan:
     """A stand-in ENGINE plan of the physical statement ``sql``: its text and its tree
     (``_Plan.physical_tree``, REQ-913), no bound values and no column transform (REQ-2131)."""

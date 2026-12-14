@@ -239,6 +239,12 @@ class _Plan:
     # its read was answered from (``query_residency.Residency.replicas_read``) — the audit
     # record's data age. Empty: no replica was read (a live read, or residency never ran).
     replicas_read: dict[tuple[str, str, str], datetime] = field(default_factory=dict)
+    # REQ-1920: the stored views this region builds whose rows the physical statement reads, found
+    # as it was planned (``view_read.stored_views_read``), by build id.
+    stored_views: tuple[str, ...] = ()
+    # REQ-1920: every stored view the rows were read from, this region's or another's, by its name,
+    # with the completion time (UTC) of the build read. Set with ``replicas_read``.
+    views_read: dict[str, datetime] = field(default_factory=dict)
     # REQ-1922: the region whose data answered, when the statement read only what one other
     # region keeps, in place there (``query_residency.Residency.answered_in``); the audit record
     # names it. None: this node's region answered.
@@ -385,6 +391,10 @@ class _Plan:
     # REQ-1914: the sources as the model this plan is governed by was read with them
     # (``org_runtime.SourcesRead``). None for a plan minted under no model.
     sources_read: "SourcesRead | None" = field(default_factory=_sources_read, repr=False)
+
+    def read_live(self) -> None:
+        """The source itself answers: its rows are no replica's and no stored view's."""
+        self.replicas_read, self.views_read = {}, {}
 
     def refuse_moved(self) -> None:
         """Refuse the plan when a source it reads has changed its connection since its model was
@@ -1031,6 +1041,25 @@ def _kept_span_attrs(
         attrs = _plan_span_attrs(semantic_sql, role_id, query_text, audit)
         memo["span_attrs"] = attrs
     return dict(attrs) if attrs is not None else None
+
+
+def _stored_views_read(
+    memo: dict[str, Any], tree: Any, state: Any, *, kept: bool
+) -> tuple[str, ...]:
+    """``view_read.stored_views_read`` of the routed statement ``tree`` (read, never changed).
+    ``kept``: it is the kept lowering the statement's ``memo`` is of, so the answer is kept there
+    too, under the views' generation."""
+    from provisa.mv.view_read import stored_views_read
+
+    if state.mv_registry.empty:
+        return ()
+    if not kept:
+        return stored_views_read(tree, state)
+    generation = state.mv_registry.generation
+    held = memo.get("stored_views")
+    if held is None or held[0] != generation:
+        held = memo["stored_views"] = (generation, stored_views_read(tree, state))
+    return held[1]
 
 
 def _kept_refs_view(memo: dict[str, Any], governed: Any, view_map: dict, gov: Any) -> bool:
@@ -3275,9 +3304,10 @@ def _staged_plan(
 
 async def _step_rows(plan: "_Plan", read: "_Plan", state: Any) -> QueryResult:
     """The rows of ``read``, one step of the statement ``plan`` carries out in steps. The replicas
-    it was answered from are ``plan``'s: the statement's one audit row is ``plan``'s."""
+    and stored views it was answered from are ``plan``'s, which the one audit row is of."""
     result = (await _execute_plan_bound(read, state)).materialize()
     plan.replicas_read = {**plan.replicas_read, **read.replicas_read}
+    plan.views_read = {**plan.views_read, **read.views_read}
     return result
 
 
@@ -4392,6 +4422,7 @@ async def route_governed(
         # physical tree is derived from the tree itself; _engine_physical changes the tree it is
         # handed, so the kept lowering is handed as a copy (REQ-913).
         _unchanged = _qualified is _kept
+        _stored = _stored_views_read(governed.memo, _qualified, state, kept=_unchanged)
         _routed_sql = (
             _kept_lowering_text(governed.memo) if _unchanged else _qualified.sql(dialect="postgres")
         )
@@ -4427,6 +4458,7 @@ async def route_governed(
             exec_params=exec_params,
             physical_sql=physical_sql,
             physical_tree=physical_tree,
+            stored_views=_stored,
             engine_explain=explain,
             semantic_sql=_metric_semantic_sql,  # REQ-1322
             materialize=_materialize,  # REQ-1194/REQ-1195: sink delivery inherited by every transport
@@ -5020,7 +5052,7 @@ async def finalize_audit(
     """Write ``plan``'s audit row (REQ-074/REQ-1386). Idempotent per plan.
 
     ``cache_entry``: the response-cache entry a hit was served from — its age is the age of the
-    rows the statement was answered with, and it names the replicas they were read from.
+    rows the statement was answered with, and it names what they were read from.
     ``cache_statement``: which of the statements that entry answers this one is (a GraphQL
     answer's root fields, in order).
 
@@ -5051,22 +5083,33 @@ async def finalize_audit(
             "a statement answered from the response cache was finalized without the entry it was "
             "served from: its audit row could not say how old the rows were"
         )
+    from provisa.audit.context import StatementRead, note_statement_read
     from provisa.audit.provenance import data_age
 
     # Provenance (provisa/audit/provenance.py): why the plan took its route, what it read, and
     # how old the rows it was answered with are — decided by now, recorded here.
-    _outcome = {
-        "route_reason": plan.route_reason,
-        "sources": plan.sources,
-        "answered_in": plan.answered_in,
-        "time_travel": plan.cache_as_of,
-        "data_age": (
+    _read = StatementRead(
+        route_reason=plan.route_reason,
+        sources=frozenset(plan.sources or ()),
+        data_age=(
             data_age(plan, cache_entry if cache_hit else None, cache_statement)
             if status_code == 200  # noqa: PLR2004 - HTTP OK
             else None
         ),
+        # REQ-1922: a hit is answered by this node, from its region's cache; the region the answer
+        # was read from is its entry's, in the data age. What residency found is of a read not made.
+        answered_in=None if cache_hit else plan.answered_in,
+    )
+    _outcome = {
+        "route_reason": _read.route_reason,
+        "sources": _read.sources,
+        "answered_in": _read.answered_in,
+        "time_travel": plan.cache_as_of,
+        "data_age": _read.data_age,
     }
     _audit = plan.audit
+    if _audit is not None:
+        note_statement_read(_read)  # the row of the GraphQL request the statement is a field of
     if _audit is not None and (plan.limit_outcome is not None or plan.embedded is not None):
         # REQ-1949: the row says what the row limit did to the answer the caller was given.
         # REQ-2002: and which models the statement embedded with.
@@ -5367,10 +5410,9 @@ async def _have_resident(plan: _Plan, state: Any) -> None:
     # landed before the read -- here, the one seam every surface reaches, so no transport can
     # serve an empty replica the event loop has not filled yet.
     from provisa.federation.query_residency import (
-        ensure_resident,
         ensure_rows_resident,
+        make_resident,
         pushdown_row_materialize,
-        put_on_plan,
     )
     from provisa.transpiler.router import Route
 
@@ -5397,10 +5439,7 @@ async def _have_resident(plan: _Plan, state: Any) -> None:
             plan.exec_params,
             reader_role=plan.role_id,
         )
-    residency = await ensure_resident(
-        state, plan.sources, reader_role=plan.role_id, table_ids=plan.table_ids
-    )
-    put_on_plan(plan, residency)
+    await make_resident(state, plan)
 
 
 async def _execute_plan_in_org(plan: _Plan, state: Any) -> QueryResult:  # REQ-027, REQ-028
@@ -5950,7 +5989,7 @@ def _cache_tee(plan: _Plan, state: Any, run: Any | None, wire_formats: list[int]
     policy = _response_cache_policy(plan, state)
     if policy is None:
         return None
-    from provisa.audit.provenance import replicas_read
+    from provisa.audit.provenance import read_from
     from provisa.cache.raw_sql import new_tee
 
     ttl, table_ids = policy
@@ -5962,7 +6001,7 @@ def _cache_tee(plan: _Plan, state: Any, run: Any | None, wire_formats: list[int]
         table_ids,
         _response_cache_bound(),
         run,
-        functools.partial(replicas_read, plan),  # REQ-1920: kept in the entry, for a hit's record
+        functools.partial(read_from, plan),  # REQ-1920: kept in the entry, for a hit's record
     )
     if plan.row_limit is not None:
         # REQ-1949: a stream cut at its row limit is not kept as the statement's answer -- the
@@ -6362,7 +6401,7 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
     if any(step is not None for step in steps):
         # Carried out in steps: what each one's read was answered from is the statement's
         # (_step_rows), not what residency found for all its tables together.
-        plan.replicas_read = {}
+        plan.read_live()
     if plan.kept is not None:
         # REQ-1942: a Reversible environment's mutation, kept in its change log.
         from provisa.pgwire.kept_mutations import keep
@@ -6415,7 +6454,7 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
             plan.span_attrs,
         )
         if len(result.rows) <= deliv.config.threshold:
-            plan.replicas_read = {}  # the source itself answered: a live read
+            plan.read_live()  # the source itself answered: a live read
             return result
         handle = await deliver(
             state,
@@ -6486,7 +6525,7 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
         await ensure_write_pool(state, plan.source_id)
 
     if plan.route != Route.ENGINE:
-        plan.replicas_read = {}  # the source itself answers: a live read, whatever is replicated
+        plan.read_live()  # the source itself answers: a live read, whatever is replicated
     if plan.route == Route.ENGINE:
         assert plan.physical_sql is not None
         # ENGINE terminal (REQ-825): hand the federated SQL to the bound engine.
@@ -8256,6 +8295,8 @@ async def _route_compiled(
         _exec_tree, exec_params = await land_direct_reads(
             _exec_tree, exec_params, state, _table_ids
         )
+        # Before the engine's form is made of it, in place.
+        _stored = _stored_views_read(memo, _exec_tree, state, kept=_exec_tree is _kept)
         _exec_sql, physical_tree, physical_sql = await _engine_forms(_exec_tree)
         _hints = _engine_session_hints(
             state, sources, session_props, _exec_sql, writes=_is_write, tree=_compiled_tree
@@ -8280,6 +8321,7 @@ async def _route_compiled(
             exec_sql=_exec_sql,
             physical_sql=physical_sql,
             physical_tree=physical_tree,
+            stored_views=_stored,
             engine_explain=explain,
             session_hints=_hints,
             materialize=_materialize,  # REQ-1194/REQ-1195: sink delivery inherited by every transport
