@@ -3849,7 +3849,14 @@ async def _rebuild_schemas_impl(
         from provisa.core.secrets_store import bound_to_request_org
 
         async with state.model_db.acquire() as _cfg_conn, bound_to_request_org():
-            state.config = await store_config(state.raw_config, cast("Connection", _cfg_conn))
+            # A reload of the settings may set newer ones while this waits on the store: what was
+            # read for the older ones is dropped, and the store read again for those.
+            while True:
+                _settings = state.raw_config
+                _config = await store_config(_settings, cast("Connection", _cfg_conn))
+                if state.raw_config is _settings:
+                    state.config = _config
+                    break
 
     _build.phase(rebuild_trace.REMOTE_SOURCES)
     kafka_physical = getattr(state, "kafka_table_physical", {})
@@ -4457,16 +4464,27 @@ async def _rebuild_schemas_impl(
     # here, not at app creation, where the config is not loaded yet (issue #344), and with the
     # model they approve the reads of. The hook is every org's: from reading the config to the hook
     # being in force on all of them no other build puts one in force, so none is of an older config.
+    from provisa.core import request_deadline
+    from provisa.core.limits import longest_request_timeout
     from provisa.security.meta_role import publish_with_meta_roles
 
     lower_view_sql(state)
+    # Read before the lock is taken: just after a settings change it is a read of the store.
+    _longest_request_s = longest_request_timeout()
+    _shield = request_deadline.shielded()
     with state.org_registry.approval_hook_lock:
         _setup_approval_hook(state)
-        # REQ-1914: every part a request is governed by -- roles, surfaces, masks, tables, the
-        # registries above -- is in force from here, in one assignment: until it, each request was
-        # governed by the model before, whole.
-        publish_with_meta_roles(state, _stamped_runtime, {r["id"] for r in roles})
-        _deploy_approval_hook(state)
+        # REQ-1905: a request may be what builds (a configuration upload). Its deadline does not
+        # land between its model being in force and that model's hook being on every org.
+        with _shield.lock:
+            _shield.settle()
+            # REQ-1914: every part a request is governed by -- roles, surfaces, masks, tables, the
+            # registries above -- is in force from here, in one assignment: until it, each request
+            # was governed by the model before, whole.
+            publish_with_meta_roles(
+                state, _stamped_runtime, {r["id"] for r in roles}, _longest_request_s
+            )
+            _deploy_approval_hook(state)
 
     # REQ-2176: a graph session whose principal's rights this build changed (a grant of one of
     # its roles) is ended.
