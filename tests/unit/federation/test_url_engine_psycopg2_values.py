@@ -18,9 +18,11 @@ the streamed read and the buffered one, on an embedded PostgreSQL."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime
 from decimal import Decimal
 
+import psycopg2
 import pytest
 from dateutil.relativedelta import relativedelta
 from sqlalchemy.dialects.postgresql.psycopg2 import PGDialect_psycopg2
@@ -28,7 +30,9 @@ from sqlalchemy.schema import CreateTable
 
 from provisa.core.ir_types import infinity_of, interval_parts
 from provisa.federation.materialize_exec import build_table
+from provisa.federation.psycopg2_reads import read_as_held
 from provisa.federation.sqlalchemy_runtime import SqlAlchemyFederationRuntime
+from provisa.pgwire.server import BVType, _infer_row_bvtype
 
 
 @pytest.fixture(scope="module")
@@ -85,6 +89,30 @@ def test_a_date_past_pythons_calendar_is_postgresqls_text(read):
     assert read("'0044-03-15 01:02:03.5 BC'::timestamp") == "0044-03-15 01:02:03.5 BC"
     assert read("'12024-01-02'::date") == "12024-01-02"
     assert read("'24:00:00'::time") == "24:00:00"
+
+
+def test_a_date_past_postgresqls_last_is_refused(embedded_postgres):
+    """Greenplum answers '5874897-12-31'::date + 3 with one; PostgreSQL raises 22008."""
+    with contextlib.closing(psycopg2.connect(embedded_postgres.dsn())) as con:
+        read_as_held(con)
+        (reader,) = (c for c in con.string_types.values() if c.name == "PG_DATE")
+        with con.cursor() as cur:
+            assert reader("5874897-12-31", cur) == "5874897-12-31"
+            with pytest.raises(psycopg2.DataError, match="date out of range"):
+                reader("5874898-01-03", cur)
+
+
+@pytest.mark.parametrize(
+    "value, wire",
+    [
+        ("'4713-01-01 BC'::date", BVType.DATE),
+        ("'4713-01-01 00:00:00 BC'::timestamp", BVType.TIMESTAMP),
+        ("'294276-12-31 23:59:59+00'::timestamptz", BVType.TIMESTAMPTZ),
+    ],
+)
+def test_a_date_past_pythons_calendar_is_described_as_its_type(read, value, wire):
+    """The engine names no column types, so pgwire describes the column by its value."""
+    assert _infer_row_bvtype([(read(value),)], 0) is wire
 
 
 def test_a_date_and_a_time_are_pythons(read):

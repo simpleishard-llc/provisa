@@ -706,11 +706,7 @@ def _leaves(values: Iterable[Any]) -> Iterator[Any]:
 
 def _temporal_kind(value: Any) -> str | None:
     if isinstance(value, CalendarText):
-        if " " not in value.removesuffix(" BC"):
-            return "date"
-        # The clock is followed by an offset only in a timestamptz.
-        clock = value.removesuffix(" BC").split(" ")[1]
-        return "timestamptz" if "+" in clock or "-" in clock else "timestamp"
+        return value.ir_type
     if isinstance(value, datetime):
         return "timestamp" if value.tzinfo is None else "timestamptz"
     if isinstance(value, date):

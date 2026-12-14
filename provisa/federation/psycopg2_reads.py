@@ -112,6 +112,9 @@ def _money(text: str | bytes | None, _cur: Any) -> Decimal | None:
 
 _MONEY = psycopg2.extensions.new_type((790,), "PG_MONEY", _money)
 
+#: The last year PostgreSQL's dates reach (5874897-12-31).
+_LAST_YEAR = 5874897
+
 #: PostgreSQL's two infinite dates and timestamps, by their text, as the sign ir_types gives them.
 _INFINITY_SIGN = {"infinity": 1, "-infinity": -1}
 
@@ -119,7 +122,8 @@ _INFINITY_SIGN = {"infinity": 1, "-infinity": -1}
 def _calendar(oid: int, name: str, plain: Any, infinite: Any) -> Any:
     """``plain``, psycopg2's reader of a date or timestamp type, with the values Python's calendar
     does not hold: an infinity the IR's (``infinite`` of its sign), a BC one or one past year 9999
-    (its date longer than YYYY-MM-DD) the text PostgreSQL writes of it."""
+    (its date longer than YYYY-MM-DD) the text PostgreSQL writes of it. One past PostgreSQL's own
+    last is refused as PostgreSQL refuses it: Greenplum's date arithmetic overflows into one."""
 
     def read(text: str | bytes | None, cur: Any) -> Any:
         if text is None:
@@ -128,6 +132,8 @@ def _calendar(oid: int, name: str, plain: Any, infinite: Any) -> Any:
         if sign := _INFINITY_SIGN.get(written):
             return infinite(sign)
         if written.endswith(" BC") or len(written.split(" ", 1)[0]) > 10:
+            if int(written.split("-", 1)[0]) > _LAST_YEAR:
+                raise psycopg2.DataError("date out of range")
             return calendar_text(written)
         return plain(text, cur)
 
