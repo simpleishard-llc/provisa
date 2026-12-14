@@ -367,8 +367,10 @@ def test_a_read_is_refused_once_the_policy_denies_it(server, policy, transport):
     # A view may be built in the background meanwhile: the server's own work, asked for as that.
     asked = [a for a in policy.asked if a["operation"] != "build"]
     assert asked and all(a["operation"] == "query" and a["roles"] == [_ROLE] for a in asked)
-    unattributed = [a for a in asked if not a["user"]]
-    assert not unattributed, f"the policy was not told who asks: {unattributed}"
+    # Every call's asking names its user. Only the read a worker makes of itself before it reports
+    # ready (app_startup._warm_data_query), once per worker, has none.
+    assert len([a for a in asked if a["user"]]) >= 2 * _WORKERS, asked
+    assert len([a for a in asked if not a["user"]]) <= _WORKERS, asked
     # The decision is the call's own: nothing of a denial is kept either.
     policy.approve()
     assert read(server, _ROLE) == _IDS
@@ -405,7 +407,7 @@ _FILTERED = {
 def test_the_policy_is_told_a_column_only_a_filter_or_a_sort_reads(server, policy, protocol):
     status, body = _http(server, _ROLE, *_FILTERED[protocol])
     assert status == 200, body
-    (asked,) = [a for a in policy.asked if a["operation"] == "query"]
+    (asked,) = [a for a in policy.asked if a["operation"] == "query" and a["user"]]
     assert sorted(asked["columns"]) == ["id", "region"]
 
 

@@ -832,7 +832,7 @@ All three transports carry the same payload:
 
 | Field | Type | Description |
 | ------- | ------ | ------------- |
-| `user` | string | The authenticated user; `anonymous` where no sign-in is configured (pgwire and Bolt give the name the client sent), and empty for the server's own work, such as a build no user started |
+| `user` | string | The authenticated user; `anonymous` where no sign-in is configured (pgwire and Bolt give the name the client sent), and empty for the server's own work: a build no user started, or the read a worker makes before it reports ready |
 | `roles` | string[] | The Provisa role the request acts as |
 | `tables` | string[] | IDs of the tables the query reads or writes, including tables behind a view |
 | `columns` | string[] | Registered names of the columns the query reads or writes, including those used only in a filter or a sort |
