@@ -33,6 +33,7 @@ from provisa.compiler.sql_nodes import (
     key_value,
     param,
     select,
+    subquery,
     table_node,
 )
 from provisa.compiler.sql_nodes import col as _col
@@ -404,6 +405,51 @@ def _compile_group_by_order(  # REQ-2007, REQ-913
     return parts
 
 
+def _group_distinct_on(  # REQ-654, REQ-213
+    given: str | list[str] | None, by_cols: list[str], table_id: int, exposed_to_physical: dict
+) -> list[exp.Expr]:
+    """The columns a group-by's ``distinct_on`` names. Its rows are its groups, so a column the
+    statement does not group by is refused, naming it."""
+    distinct: list[exp.Expr] = []
+    for name in _sw._as_list(given) or []:
+        if name not in by_cols:
+            raise ValueError(
+                f"distinct_on {name!r} is not a group key of this statement; it groups by "
+                f"{', '.join(by_cols)}"
+            )
+        distinct.append(_col(exposed_to_physical.get((table_id, name), name)))
+    return distinct
+
+
+def _distinct_groups(  # REQ-654, REQ-213
+    groups: exp.Select, distinct: list[exp.Expr], order: list[exp.Ordered]
+) -> exp.Select:
+    """``groups`` (a group-by's, unordered), one per value of ``distinct``: the first of each in
+    ``order``, and those in ``order`` too. The groups are numbered as a relationship's
+    distinct_on numbers its rows, in a form every engine reads, so the choice is made in the
+    order asked whichever answers."""
+    from provisa.compiler.sql_selection import READ_FIRST, READ_ROW, READ_ROWS, _distinct_numbers
+
+    values = groups.expressions
+    names = [f"_v{i}" for i in range(len(values))]
+    groups.set(
+        "expressions",
+        [
+            *(as_(value.unalias(), name) for value, name in zip(values, names, strict=True)),
+            *_distinct_numbers([], distinct, order),
+        ],
+    )
+    return select(
+        [
+            as_(_col(name), value.output_name or name)
+            for value, name in zip(values, names, strict=True)
+        ],
+        subquery(groups, READ_ROWS),
+        where=exp.EQ(this=_col(READ_FIRST), expression=exp.Literal.number(1)),
+        order=[exp.Ordered(this=_col(READ_ROW), desc=False, nulls_first=False)],
+    )
+
+
 def _filtered(aggregate: exp.Expr, condition: exp.Expr | None) -> exp.Expr:
     """``aggregate FILTER (WHERE condition)``, each its own copy of the condition; the aggregate
     as it is for none."""
@@ -450,7 +496,12 @@ def _conditions(  # noqa: PLR0913 -- a where's arguments and the table's paramet
             postgraphile_tables=ctx.postgraphile_tables,
             where_values=ctx.where_values,
         )
-    api_args = _sw.native_args(args, standard, ctx.parameter_names.get(table.table_id, {}))
+    api_args = _sw.native_args(
+        args,
+        standard,
+        ctx.parameter_names.get(table.table_id, {}),
+        ctx.native_filter_columns.get(table.table_id, {}),
+    )
     conjuncts += _sw.native_arg_conditions(api_args)
     return (all_of(conjuncts) if conjuncts else None), api_args
 
@@ -621,6 +672,10 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
             order_by_val, by_cols, table.table_id, ctx.exposed_to_physical
         )
 
+    distinct = _group_distinct_on(
+        args.get("distinct_on"), by_cols, table.table_id, ctx.exposed_to_physical
+    )
+
     limit = param(collector, whole_number(args["limit"])) if "limit" in args else None
     offset = param(collector, whole_number(args["offset"])) if "offset" in args else None
 
@@ -630,12 +685,18 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
         joins=nodes[3] if nodes is not None else None,
         where=where,
         group=[_col(c) for c in phys_by_cols],
-        order=order,
-        limit=limit,
-        offset=offset,
     )
     if having is not None:
         tree.set("having", exp.Having(this=having))
+    if distinct:
+        tree = _distinct_groups(tree, distinct, order)
+    elif order:
+        tree.set("order", exp.Order(expressions=order))
+    # Over the groups kept, as a plain list's are over its rows.
+    if limit is not None:
+        tree.set("limit", exp.Limit(expression=limit))
+    if offset is not None:
+        tree.set("offset", exp.Offset(expression=offset))
 
     return _compiled(
         tree,

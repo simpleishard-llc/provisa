@@ -2638,15 +2638,20 @@ def _maven_jar_steps(job: dict) -> list[dict]:
     return [s["with"] for s in job.get("steps") or [] if s.get("uses") == _MAVEN_JARS]
 
 
-def test_the_warehouse_lane_takes_the_govdata_jar_from_the_cache():
-    """Run 49200873062: the lane fetched the 480 MB jar from Maven Central in every run and lost one
-    to a 404. It restores the entry named by the jar's sum, checks the jar on a hit and on a miss,
-    and main keeps that entry, found by the same path."""
-    lanes = yaml.safe_load((REPO / ".github/workflows/integration-suite-lanes.yml").read_text())
-    [govdata] = _maven_jar_steps(lanes["jobs"]["warehouse"])
-    assert govdata["phase"] == "keep" and govdata["script"] == "scripts/ci/fetch_govdata_jar.py"
+def test_the_warehouse_lane_fetches_no_govdata_jar():
+    """Nothing has read lib/calcite-govdata-all.jar since a80e576f02: an AskAmerica source is served
+    by the pgwire-govdata bundle, which carries the engine. The lane fetched the 460 MB jar in every
+    run, and lost one to Maven Central's 404 for it (run 49200873062)."""
     for where, step in _steps():
-        assert "fetch_govdata_jar" not in str(step.get("run")), where
+        assert "calcite-govdata" not in str(step) and "fetch_govdata" not in str(step), where
+    lanes = yaml.safe_load((REPO / ".github/workflows/integration-suite-lanes.yml").read_text())
+    warehouse = lanes["jobs"]["warehouse"]
+    assert _maven_jar_steps(warehouse) == []
+    assert _pgwire_step(warehouse["steps"], "restore")
+
+
+def test_the_maven_jars_are_checked_on_a_hit_and_on_a_miss():
+    """The entry is named by the jars' sums, and every jar is checked whether or not it was there."""
     steps = yaml.safe_load((REPO / ".github/actions/maven-jars/action.yml").read_text())["runs"][
         "steps"
     ]
@@ -2673,7 +2678,7 @@ def test_main_keeps_the_maven_jars_every_branch_restores():
         for job in yaml.safe_load((REPO / ".github/workflows" / name).read_text())["jobs"].values()
         for w in _maven_jar_steps(job)
     }
-    assert restored == held and len(held) == 2
+    assert restored == held and len(held) == 1
     assert {
         ".github/actions/maven-jars/**",
         "provisa/core/demo_spark.py",
@@ -2698,12 +2703,12 @@ def test_a_branch_saves_the_maven_jars_only_when_its_pin_script_differs_from_mai
     tmp_path, ref, mains, saved
 ):
     """The cache store holds 10 GB and was at 9.9: a branch with main's pins saves no copy."""
-    script = "scripts/ci/fetch_govdata_jar.py"
+    script = "tests/maven_jars.py"
     tools = tmp_path / "bin"
     tools.mkdir()
     (tools / "git").write_text(f'#!/bin/sh\n[ "$*" = "rev-parse HEAD:{script}" ] && echo ours\n')
     (tools / "gh").write_text(
-        '#!/bin/sh\ncase "$*" in *"repos/o/r/contents/scripts/ci?ref=main"*) '
+        '#!/bin/sh\ncase "$*" in *"repos/o/r/contents/tests?ref=main"*) '
         f"echo {mains} ;; "
         "*) exit 1 ;; esac\n"
     )
@@ -2716,6 +2721,77 @@ def test_a_branch_saves_the_maven_jars_only_when_its_pin_script_differs_from_mai
         "SCRIPT": script,
     }
     assert _action_step_outputs(tmp_path, "maven-jars", "own", script, "", env) == {"save": saved}
+
+
+_RUNTIME_WHEELS = "./.github/actions/python-runtime-wheels"
+_WHEEL_PINS = "provisa/runtime_deps/python_runtime_wheels.py"
+_WHEEL_BUILDER = "packaging/python-runtime/build_wheels.py"
+
+
+@pytest.mark.parametrize(
+    "ref, mains, saved",
+    [
+        ("main", {}, "true"),
+        ("fix/x", {_WHEEL_PINS: "ours", _WHEEL_BUILDER: "ours"}, "false"),
+        ("fix/x", {_WHEEL_PINS: "another", _WHEEL_BUILDER: "ours"}, "true"),
+        ("fix/x", {_WHEEL_PINS: "ours", _WHEEL_BUILDER: "another"}, "true"),
+    ],
+    ids=["main", "branch-with-mains-files", "branch-with-its-own-pins", "its-own-builder"],
+)
+def test_a_branch_saves_the_runtime_wheels_only_when_what_they_are_built_from_differs_from_mains(
+    tmp_path, ref, mains, saved
+):
+    """2026-12-14: main held no entry, and eleven branches each held the same 181 MB in the 10 GB
+    store, which evicts what was used longest ago."""
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "git").write_text(
+        f'#!/bin/sh\ncase "$*" in "rev-parse HEAD:{_WHEEL_PINS}"|"rev-parse HEAD:{_WHEEL_BUILDER}") '
+        "echo ours ;; *) exit 1 ;; esac\n"
+    )
+    # `gh` lists main's directory through the step's own jq filter; on main it refuses every call.
+    cases = []
+    for number, (path, sha) in enumerate(mains.items()):
+        listing = tmp_path / f"listing-{number}.json"
+        listing.write_text(json.dumps([{"path": "other", "sha": "0"}, {"path": path, "sha": sha}]))
+        url = f"repos/o/r/contents/{path.rpartition('/')[0]}?ref=main"
+        cases.append(f'"api {url} --jq") jq -r "$4" \'{listing}\' ;;')
+    (tools / "gh").write_text(
+        f'#!/bin/sh\ncase "$1 $2 $3" in {" ".join(cases)} *) exit 1 ;; esac\n'
+    )
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    env = {
+        "PATH": f"{tools}:{os.environ['PATH']}",
+        "GITHUB_REF": f"refs/heads/{ref}",
+        "GITHUB_REPOSITORY": "o/r",
+    }
+    outputs = _action_step_outputs(tmp_path, "python-runtime-wheels", "own", _WHEEL_PINS, "", env)
+    assert outputs == {"save": saved}
+
+
+def test_main_keeps_the_runtime_wheels_every_branch_restores():
+    """The workflow that holds the other shared entries in main's cache holds the wheels beside
+    them: built when an input of the build changes, restored every hour. A ref saves them only when
+    its own step says so."""
+    action = yaml.safe_load((REPO / ".github/actions/python-runtime-wheels/action.yml").read_text())
+    steps = action["runs"]["steps"]
+    [restore] = [s for s in steps if s.get("uses") == "actions/cache/restore@v4"]
+    [save] = [s for s in steps if s.get("uses") == "actions/cache/save@v4"]
+    [own] = [s for s in steps if s.get("id") == "own"]
+    miss = "steps.restore.outputs.cache-hit != 'true'"
+    assert own["if"] == miss and save["if"] == "steps.own.outputs.save == 'true'"
+    assert save["with"] == restore["with"]
+    built_from = set(re.findall(r"'([^']+)'", restore["with"]["key"]))
+    assert built_from == {_WHEEL_PINS, _WHEEL_BUILDER} == set(own["run"].split()[1:])
+    doc = yaml.safe_load((REPO / ".github/workflows/pgwire-bundle-cache.yml").read_text())
+    assert {".github/actions/python-runtime-wheels/**", *built_from} <= set(
+        doc[True]["push"]["paths"]
+    )
+    kept = [
+        s for job in doc["jobs"].values() for s in job["steps"] if s.get("uses") == _RUNTIME_WHEELS
+    ]
+    assert len(kept) == 1
 
 
 _ZAYCHIK_ACTION = "./.github/actions/zaychik-image"
