@@ -103,6 +103,13 @@ def engine_visible_s3_endpoint(endpoint: str) -> str:
     return os.environ.get("PROVISA_ENGINE_OTEL_S3_ENDPOINT", endpoint)
 
 
+#: REQ-427: a store holds embeddings as REAL[] (companion tables, replica embedding columns), and
+#: the control plane's database is the store of a deployment that names no other. The connector's
+#: default (DISABLED) neither creates nor reads an array column; AS_ARRAY maps REAL[] to
+#: array(real) both ways.
+STORE_ARRAYS = {"postgresql.array-mapping": "AS_ARRAY"}
+
+
 def control_plane_spec(url: URL) -> CatalogSpec:
     """The ``provisa_admin`` catalog: the tenant control plane's database, with NO default schema.
 
@@ -124,6 +131,7 @@ def control_plane_spec(url: URL) -> CatalogSpec:
             "connection-user": user,
             "connection-password": password,
             "statistics.enabled": "false",
+            **STORE_ARRAYS,
         },
     )
 
@@ -238,10 +246,7 @@ def store_catalog_spec(name: str, dsn: str) -> CatalogSpec:
             "connection-user": url.username,
             **password,
             "statistics.enabled": "false",
-            # REQ-427: a store holds embeddings as REAL[] (companion tables, replica embedding
-            # columns). The connector's default (DISABLED) neither creates nor reads an array
-            # column; AS_ARRAY maps REAL[] to array(real) both ways.
-            "postgresql.array-mapping": "AS_ARRAY",
+            **STORE_ARRAYS,
         },
     )
 
