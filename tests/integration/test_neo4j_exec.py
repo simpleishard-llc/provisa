@@ -325,3 +325,53 @@ class TestLiveNeo4jExecution:
         assert len(rows) == 1
         assert rows[0]["greeting"] == "hello"
         assert rows[0]["answer"] == 42
+
+
+@pytest.mark.requires_neo4j
+def test_a_request_that_ends_early_leaves_no_statement_running_in_neo4j():
+    """REQ-2282, REQ-1905: the deadline passes while Neo4j runs the statement, and Neo4j's own
+    list of transactions no longer holds it."""
+    import threading
+    import time
+
+    import httpx
+
+    from provisa.api_source.caller import call_api
+    from provisa.core.connection_loop import connection_loop
+
+    cfg = Neo4jSourceConfig(
+        source_id="neo4j-live", host="localhost", port=int(os.environ["NEO4J_HTTP_PORT"])
+    )
+    source = build_api_source(cfg)
+    long = "UNWIND range(1, 10000000) AS a UNWIND range(1, 10000000) AS held RETURN sum(held) AS n"
+    endpoint = build_endpoint(cfg, "held", long, [])
+
+    def running() -> int:
+        show = "SHOW TRANSACTIONS YIELD currentQuery WHERE currentQuery CONTAINS 'AS held' RETURN 1"
+        answer = httpx.post(
+            f"{source.base_url}/db/neo4j/tx/commit",
+            json={"statements": [{"statement": show}]},
+            timeout=10,
+        ).json()
+        assert answer["errors"] == []
+        # The listing's own transaction names the statement it looks for.
+        return len(answer["results"][0]["data"]) - 1
+
+    seen: list[int] = []
+
+    def watch() -> None:
+        ends = time.monotonic() + 4
+        while not (seen and seen[-1]) and time.monotonic() < ends:
+            seen.append(running())
+            time.sleep(0.1)
+
+    watching = threading.Thread(target=watch)
+    watching.start()
+    with connection_loop() as loop, pytest.raises(TimeoutError):
+        loop.run(call_api(endpoint, {}, source.base_url), timeout=5)
+    watching.join(30)
+    assert seen[-1] == 1  # it did run
+    ends = time.monotonic() + 10
+    while running():
+        assert time.monotonic() < ends, "the statement is still running"
+        time.sleep(0.1)
