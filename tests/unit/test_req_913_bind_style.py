@@ -142,10 +142,10 @@ DRIVERS: list[tuple[str, str, BindStyle, str, tuple[Any, ...]]] = [
     (
         "databricks",
         "databricks",
-        bind_style.DATABRICKS,
-        "WITH x AS (SELECT a, b FROM t WHERE a = :p2) SELECT a % 2 AS m, b FROM x JOIN u ON "
-        "u.k = :p1 WHERE b LIKE 'a%:z' AND x.a <> :p3 AND x.b = :p2 ORDER BY a NULLS LAST LIMIT 5",
-        _BY_NUMBER,
+        bind_style.QMARK,
+        "WITH x AS (SELECT a, b FROM t WHERE a = ?) SELECT a % 2 AS m, b FROM x JOIN u ON "
+        "u.k = ? WHERE b LIKE 'a%:z' AND x.a <> ? AND x.b = ? ORDER BY a NULLS LAST LIMIT 5",
+        _BY_OCCURRENCE,
     ),
     (
         "bigquery",

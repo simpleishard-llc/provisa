@@ -193,19 +193,20 @@ def test_snowflake_engine_statement_without_values_is_run_as_its_text() -> None:
     assert runtime_args(statement) == ("""SELECT "a" FROM "t" WHERE "d" LIKE 'x%'""", None)
 
 
-def test_databricks_engine_binds_by_the_names_its_driver_takes() -> None:
-    """The Databricks connector sends a dict of values by name, each read by the server at its
-    ``:pN``. A ``$2`` or a ``:p1`` inside a string is the string's."""
+def test_databricks_engine_binds_by_position() -> None:
+    """The Databricks connector sends a list of values in the order their ``?`` are written, a
+    value used twice sent twice. Given values by name it rewrites each ``%(word)s`` of the
+    statement, inside a string too."""
     from provisa.federation.engine import build_databricks_engine
 
     backend = build_databricks_engine().backend
     statement = backend.bound_physical(
-        _tree("SELECT a FROM t WHERE a = $2 AND b > $1 AND c <> '$2' AND d <> ':p1' AND e = $2"),
+        _tree("SELECT a FROM t WHERE a = $2 AND b > $1 AND c <> '$2' AND d <> '%(p1)s' AND e = $2"),
         [7, "x"],
     )
     assert runtime_args(statement) == (
-        "SELECT a FROM t WHERE a = :p2 AND b > :p1 AND c <> '$2' AND d <> ':p1' AND e = :p2",
-        {"p1": 7, "p2": "x"},
+        "SELECT a FROM t WHERE a = ? AND b > ? AND c <> '$2' AND d <> '%(p1)s' AND e = ?",
+        ["x", 7, "x"],
     )
 
 

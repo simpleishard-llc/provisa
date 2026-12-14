@@ -60,7 +60,7 @@ STYLES: list[tuple[str, BindStyle]] = [
     ("mysql", bind_style.FORMAT),
     ("oracle", bind_style.NUMERIC),
     ("duckdb", bind_style.DOLLAR),
-    ("databricks", bind_style.DATABRICKS),
+    ("databricks", bind_style.QMARK),
     ("postgres", bind_style.CYPHER),
     ("bigquery", bind_style.BIGQUERY),
     ("duckdb", bind_style.DIALECT),

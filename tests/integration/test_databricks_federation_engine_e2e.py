@@ -49,6 +49,14 @@ from provisa.core.catalog import _to_catalog_name  # noqa: E402
 from provisa.federation.databricks_runtime import DatabricksFederationRuntime  # noqa: E402
 from provisa.transpiler.transpile import transpile  # noqa: E402
 from tests.integration import databricks_uc, r2_objects  # noqa: E402
+from tests.integration.databricks_values import (  # noqa: E402
+    MARKER_STATEMENT,
+    MARKER_VALUE,
+    MARKERS,
+    TYPED,
+    assert_markers_unchanged,
+    assert_same_value,
+)
 from tests.integration.databricks_warehouse import warehouse_running  # noqa: E402
 from tests.integration.live_teardown import run_every, run_name  # noqa: E402
 from tests.helpers import ALL_DATA_CAPABILITIES, registry_write_ops, registry_write_returns_rows  # noqa: E402
@@ -205,9 +213,6 @@ async def test_databricks_engine_applies_rls(runtime):
 
 _TERMINALS = ["arrow", "arrow stream", "rows", "async rows"]
 
-# Text that reads as a parameter in some bind style, each inside a string: it is that string's.
-_MARKERS = ["$2", ":p1", "${1}", "?", "%(p1)s", "50%"]
-
 
 def _engine_backend(runtime):
     """The Databricks engine's own backend, on the fixture's warehouse connection."""
@@ -216,6 +221,14 @@ def _engine_backend(runtime):
     backend = build_databricks_engine().backend
     backend._runtime = runtime
     return backend
+
+
+def _engine_statement(backend, sql: str, values: list):
+    """``sql`` (PostgreSQL over physical names) written as the engine writes it with ``values``."""
+    import sqlglot
+
+    tree = backend.lower_physical(sqlglot.parse_one(sql, read="postgres"), generated=True)
+    return backend.bound_physical(tree, values)
 
 
 def _rows_of(backend, statement, terminal: str) -> list[dict]:
@@ -243,7 +256,7 @@ def _two_value_tree(backend):
     ctx = build_context(si)
     compiled = compile_query(parse_query(generate_schema(si), gql, {}, ctx=ctx), ctx)[0]
     assert sorted(compiled.params, key=str) == [150, "east"]
-    refused = " AND ".join(f"region <> '{marker}'" for marker in _MARKERS)
+    refused = " AND ".join(f"region <> '{marker}'" for marker in MARKERS)
     gov_ctx = build_governance_context(
         "admin", RLSContext(rules={1: refused}, domain_rules={}), {}, ctx, si.tables, role=_ADMIN
     )
@@ -267,14 +280,52 @@ def test_databricks_engine_binds_a_statements_values(runtime, terminal):
 def test_databricks_engine_keeps_marker_text_inside_strings(runtime, terminal):
     """REQ-913: text that reads as a parameter comes back as written, inside a string of the
     statement and inside a bound value alike."""
-    import sqlglot
-
     backend = _engine_backend(runtime)
-    literals = ", ".join(f"'{marker}' AS m{i}" for i, marker in enumerate(_MARKERS))
-    tree = sqlglot.parse_one(f"SELECT $2 AS b, $1 AS a, {literals}", read="postgres")
-    (row,) = _rows_of(backend, backend.bound_physical(tree, [7, "it's $1 :p1"]), terminal)
-    assert (int(row["a"]), row["b"]) == (7, "it's $1 :p1")
-    assert [row[f"m{i}"] for i in range(len(_MARKERS))] == _MARKERS
+    statement = _engine_statement(backend, MARKER_STATEMENT, [7, MARKER_VALUE])
+    (row,) = _rows_of(backend, statement, terminal)
+    assert_markers_unchanged(row)
+
+
+@pytest.mark.parametrize("terminal", _TERMINALS)
+@pytest.mark.parametrize("kind", list(TYPED))
+def test_databricks_engine_binds_a_value_of_each_kind(runtime, kind, terminal):
+    """REQ-913: a null, a list, a date, a decimal and a timestamp with a zone are read back as
+    the value sent."""
+    backend = _engine_backend(runtime)
+    statement = _engine_statement(backend, "SELECT $1 AS v", [TYPED[kind]])
+    (row,) = _rows_of(backend, statement, terminal)
+    assert_same_value(row["v"], TYPED[kind])
+
+
+@pytest.mark.parametrize("terminal", _TERMINALS)
+def test_databricks_engine_binds_one_value_everywhere_it_is_used(runtime, terminal):
+    """REQ-913: one ``$1`` in the filter, the select list and the grouping is one value: the
+    grouped expression is the one selected."""
+    asyncio.run(_materialize(runtime, _ROWS))
+    backend = _engine_backend(runtime)
+    statement = _engine_statement(
+        backend,
+        f'SELECT region || $1 AS k, count(*) AS n FROM "{_to_catalog_name(_SRC)}"."{_SCHEMA}"'
+        f'."{_TABLE}" WHERE region <> $1 GROUP BY region || $1',
+        ["east"],
+    )
+    rows = _rows_of(backend, statement, terminal)
+    assert [(r["k"], int(r["n"])) for r in rows] == [("westeast", 2)]
+
+
+@pytest.mark.parametrize("terminal", _TERMINALS)
+def test_databricks_engine_filters_by_a_list(runtime, terminal):
+    """REQ-913: ``= ANY($1)`` with its list bound, beside a second value."""
+    asyncio.run(_materialize(runtime, _ROWS))
+    backend = _engine_backend(runtime)
+    statement = _engine_statement(
+        backend,
+        f'SELECT id FROM "{_to_catalog_name(_SRC)}"."{_SCHEMA}"."{_TABLE}" '
+        "WHERE amount > $2 AND region = ANY($1)",
+        [["west", "north"], 150],
+    )
+    rows = _rows_of(backend, statement, terminal)
+    assert [int(r["id"]) for r in rows] == [3]
 
 
 def test_databricks_engine_writes_a_result_directory_with_its_values(runtime):

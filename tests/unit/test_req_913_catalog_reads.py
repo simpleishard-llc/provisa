@@ -52,7 +52,7 @@ KINDS: dict[str, tuple[B.BindStyle, str]] = {
     "duckdb": (B.DOLLAR, "duckdb"),
     "trino": (B.NAMED, "trino"),
     "snowflake": (B.PYFORMAT, "snowflake"),
-    "databricks": (B.DATABRICKS, "databricks"),
+    "databricks": (B.QMARK, "databricks"),
     "bigquery": (B.BIGQUERY, "bigquery"),
     "hiveserver2": (B.PYFORMAT, "hive"),
     "exasol": (B.INLINE, "exasol"),
@@ -216,8 +216,8 @@ GOLDEN = {
     ("databricks", "columns"): [
         (
             "SELECT column_name, data_type FROM "
-            "`cat`.information_schema.columns WHERE table_schema = :p1 AND "
-            "table_name = :p2 ORDER BY ordinal_position NULLS LAST",
+            "`cat`.information_schema.columns WHERE table_schema = ? AND "
+            "table_name = ? ORDER BY ordinal_position NULLS LAST",
             ("sch", "tbl"),
         )
     ],
@@ -225,7 +225,7 @@ GOLDEN = {
         (
             "SELECT table_name, column_name FROM "
             "`cat`.information_schema.columns WHERE table_schema = "
-            ":p1 ORDER BY table_name NULLS LAST, ordinal_position "
+            "? ORDER BY table_name NULLS LAST, ordinal_position "
             "NULLS LAST",
             ("sch",),
         )
@@ -240,7 +240,7 @@ GOLDEN = {
     ("databricks", "tables"): [
         (
             "SELECT table_name FROM `cat`.information_schema.tables WHERE "
-            "table_schema = :p1 ORDER BY table_name NULLS LAST",
+            "table_schema = ? ORDER BY table_name NULLS LAST",
             ("sch",),
         )
     ],
