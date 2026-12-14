@@ -24,7 +24,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from decimal import Decimal
 from typing import Any
 
@@ -67,6 +67,10 @@ READS: dict[str, tuple[str, Any]] = {
     "time": ("CAST('03:04:05' AS time)", datetime.time(3, 4, 5)),
     "end of the day": ("CAST('24:00:00' AS time)", "24:00:00"),
 }
+
+
+#: What an engine reads otherwise, by the value's name, or its name and one terminal.
+Otherwise = Mapping[str | tuple[str, str], Any]
 
 
 def _said(value: Any) -> Any:  # noqa: ANN401 -- a value a result row holds
@@ -119,12 +123,12 @@ def answers(kind: str) -> dict[tuple[str, str], Any]:
     return got
 
 
-def differences(kind: str, otherwise: dict[str, Any]) -> list[str]:
+def differences(kind: str, otherwise: Otherwise) -> list[str]:
     """Each value ``kind`` reads otherwise than PostgreSQL holds it or, named in ``otherwise``,
     than is said there: ``refused <SQLSTATE>`` of one it has no type or no input for."""
     said = []
     for (name, terminal), held in answers(kind).items():
-        want = otherwise.get(name, READS[name][1])
+        want = otherwise.get((name, terminal), otherwise.get(name, READS[name][1]))
         refused = isinstance(want, str) and want.startswith("refused ")
         same = str(held).startswith(f"{want}:") if refused else held == want
         if not same or (not refused and type(held) is not type(want) and want != str(held)):

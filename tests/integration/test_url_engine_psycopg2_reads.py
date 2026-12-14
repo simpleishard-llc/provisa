@@ -18,7 +18,6 @@ test_nested_values_on_pg_wire_databases.py."""
 from __future__ import annotations
 
 import os
-from typing import Any
 
 import psycopg2
 import pytest
@@ -28,17 +27,28 @@ from tests.integration import engine_psycopg2_reads as reads
 pytestmark = [pytest.mark.integration]
 
 
-def _check(monkeypatch: pytest.MonkeyPatch, kind: str, url: str, otherwise: dict[str, Any]) -> None:
+def _check(
+    monkeypatch: pytest.MonkeyPatch, kind: str, url: str, otherwise: reads.Otherwise
+) -> None:
     monkeypatch.setenv("PROVISA_ENGINE_URL", url)
     said = reads.differences(kind, otherwise)
     assert not said, "\n".join(said)
 
 
+#: CockroachDB v24.1 has no money type, and holds an infinite timestamp as the last one it has.
+#: A cursor's constant array of intervals it names a text[]; a column's it names an interval[].
+_COCKROACHDB: reads.Otherwise = {
+    "money": "refused 0A000",
+    "infinite timestamp": "294276-12-31 23:59:59.999999",
+    "infinite timestamptz": "294276-12-31 23:59:59.999999+00",
+    ("interval array", "run_sync"): ["3 mons", None],
+}
+
+
 @pytest.mark.requires_cockroachdb
 def test_cockroachdb(monkeypatch: pytest.MonkeyPatch) -> None:
     url = f"cockroachdb://root@localhost:{os.environ['COCKROACHDB_PORT']}/defaultdb?sslmode=disable"
-    # It has no money type.
-    _check(monkeypatch, "cockroachdb", url, {"money": "refused 0A000"})
+    _check(monkeypatch, "cockroachdb", url, _COCKROACHDB)
 
 
 @pytest.mark.requires_yugabytedb
