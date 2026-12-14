@@ -566,6 +566,12 @@ async def register_table(
     await record_table_format(model, _reg_state.source_types.get(input.source_id))
     # REQ-2230: its definition, from the source, contributes its lineage.
     await record_source_definition(model, _reg_state.source_types.get(input.source_id))
+    from provisa.api.admin._import_set import jira_form_refusal
+
+    # REQ-2069: a Jira form's project, issue type and fields, before its tags are supplied by them.
+    _form_refusal = await jira_form_refusal(_reg_state.source_types.get(input.source_id), model)
+    if _form_refusal is not None:
+        return _form_refusal
 
     from provisa.federation.replica_routing import NO_REPLICA_TYPES
 
