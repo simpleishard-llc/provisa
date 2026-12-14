@@ -12423,5 +12423,8 @@
   "zh-HK/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh-HK/yourData.json::yourData.rest": "REST",
   "zh-HK/yourData.json::yourData.sql": "SQL",
-  "zh-HK/yourData.json::yourData.title": "Your data"
+  "zh-HK/yourData.json::yourData.title": "Your data",
+  "zh-HK/sandboxOverPage.json::sandboxOverPage.title": "This sandbox has ended or is open in another tab",
+  "zh-HK/sandboxOverPage.json::sandboxOverPage.body": "You can open the demo again in a new sandbox.",
+  "zh-HK/sandboxOverPage.json::sandboxOverPage.openAgain": "Open the demo again"
 }

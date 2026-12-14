@@ -6290,10 +6290,12 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(settings_catalog_router)
+    from provisa.api.demo_sandbox_router import address_router as sandbox_address_router
     from provisa.api.demo_sandbox_router import named_router as named_sandbox_router
     from provisa.api.demo_sandbox_router import router as demo_sandbox_router  # REQ-2006
 
     app.include_router(demo_sandbox_router)
+    app.include_router(sandbox_address_router)
     app.include_router(named_sandbox_router)
     # REQ-2006 (amended 2026-11-30): a sandbox's open finished in its own process.
     from provisa.api.sandbox_process import router as sandbox_process_router

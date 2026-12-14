@@ -67,6 +67,11 @@ vi.mock("../lib/crossSubdomainAuth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/crossSubdomainAuth")>()),
   redirectToControlPlaneLogin: controlPlane.login,
 }));
+const { fetchSandboxAddress } = vi.hoisted(() => ({ fetchSandboxAddress: vi.fn() }));
+vi.mock("../api/demoSandbox", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/demoSandbox")>()),
+  fetchSandboxAddress,
+}));
 vi.mock("../pages/OnboardOrgPage", () => ({
   OnboardOrgPage: () => <div data-testid="onboard-org-page" />,
 }));
@@ -469,8 +474,40 @@ describe("a live demo's visitor", () => {
     expect(mockBootstrapStatus).not.toHaveBeenCalled();
   });
 
-  it("ends the visit when its token is refused, leaving the browser's login as it was", async () => {
-    // A sandbox past its inactivity period: its token is gone, and this still applies.
+  it("is told its sandbox is over when its token is refused, and is not sent to sign in", async () => {
+    // A sandbox past its inactivity period: it is deleted, and its token with it.
+    const onSessionExpired = vi.fn();
+    localStorage.setItem("provisa_token", "login-token");
+    visit();
+    mockFetchMe.mockRejectedValue(new AuthMeError(401));
+    fetchSandboxAddress.mockResolvedValue({ demo: "retail", ended: true });
+    mockSignOutFirebase.mockClear();
+
+    renderGate(onSessionExpired);
+
+    expect(await screen.findByTestId("sandbox-over-open")).toBeInTheDocument();
+    expect(fetchSandboxAddress).toHaveBeenCalledWith("sbx0123456789ab");
+    expect(onSessionExpired).not.toHaveBeenCalled();
+    expect(localStorage.getItem("provisa_token")).toBe("login-token");
+    expect(mockSignOutFirebase).not.toHaveBeenCalled();
+  });
+
+  it("is told when what its sandbox was could not be asked, and may ask again", async () => {
+    const onSessionExpired = vi.fn();
+    visit();
+    mockFetchMe.mockRejectedValue(new AuthMeError(401));
+    fetchSandboxAddress.mockRejectedValueOnce(new Error("fetchSandboxAddress failed (503)"));
+    fetchSandboxAddress.mockResolvedValue({ demo: "retail", ended: true });
+
+    renderGate(onSessionExpired);
+
+    (await screen.findByTestId("identity-unavailable-retry")).click();
+    expect(await screen.findByTestId("sandbox-over-open")).toBeInTheDocument();
+    expect(onSessionExpired).not.toHaveBeenCalled();
+  });
+
+  it("ends the visit when its token is refused and no sandbox was its, leaving the browser's login as it was", async () => {
+    fetchSandboxAddress.mockResolvedValue({ demo: null, ended: false });
     const onSessionExpired = vi.fn();
     localStorage.setItem("provisa_token", "login-token");
     visit();
