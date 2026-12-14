@@ -9,6 +9,7 @@
     "sourceTableLabel": "來源表格",
     "sourceColumnLabel": "來源欄",
     "selectPlaceholder": "選取…",
+    "keySizeLabel": "{{column}} 的大小",
     "targetTypeLabel": "目標類型",
     "targetTypeTable": "表格",
     "targetTypeFunction": "函式（計算所得）",

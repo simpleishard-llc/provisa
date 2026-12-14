@@ -46,6 +46,7 @@ from provisa.gql.assembler import assemble_rows, take_cut
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
+from provisa.gql.translator_types import CypherTranslateError
 from provisa.mv.bitemporal import request_as_of
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.sparql_query.compiler import compile_sparql
@@ -57,6 +58,7 @@ from provisa.sparql_query.rdf_export import (
     plan_export,
     turtle,
 )
+from provisa.sparql_query.results import rdf_term
 from provisa.sparql_query.vocabulary import (
     OWL,
     RDF_TYPE,
@@ -472,6 +474,115 @@ def test_an_edge_declares_what_its_relationships_kind_lets_a_reasoner_infer(
         and p not in (f"{RDFS}domain", f"{RDFS}range")
     }
     assert inferred == axioms
+
+
+def _moved(rel_id: int, column: str, through_junction: bool) -> dict:
+    """One of the two relationships an order has of the type MOVES to customers: by its own
+    ``column``, or by that column of the junction ``moves``."""
+    rel = {
+        "id": rel_id,
+        "source_table_id": ORDERS,
+        "target_table_id": CUSTOMERS,
+        "source_column": column,
+        "target_column": "id",
+        "cardinality": "many-to-one",
+        "alias": "MOVES",
+        "graphql_alias": f"moved{rel_id}",
+    }
+    if not through_junction:
+        return rel
+    return {
+        **rel,
+        "source_column": "id",
+        "via_table_id": MOVES,
+        "via_source_column": "order_id",
+        "via_target_column": column,
+        "via_label_source": "fixed",
+    }
+
+
+MOVES = 3
+
+
+def _moves_model(from_junction: bool, to_junction: bool) -> Model:
+    """Order 8001 moved from 7001 to 7002; 8002 from 7003 to 7003, the one edge by both; order
+    8003 states it in its own columns alone, and the junction has no row of it."""
+    ways = ["from_id", "to_id"]
+    return Model(
+        tables=[
+            _table(CUSTOMERS, "customers", ["id", "name"]),
+            _table(ORDERS, "orders", ["id", *ways]),
+            _table(MOVES, "moves", ["id", "order_id", *ways]),
+        ],
+        relationships=[_moved(1, "from_id", from_junction), _moved(2, "to_id", to_junction)],
+        column_types={
+            CUSTOMERS: _meta(("id", "integer"), ("name", "varchar")),
+            ORDERS: _meta(*((c, "integer") for c in ("id", *ways))),
+            MOVES: _meta(*((c, "integer") for c in ("id", "order_id", *ways))),
+        },
+        rows=[
+            "CREATE TABLE pg.public.customers (id INTEGER, name VARCHAR)",
+            "CREATE TABLE pg.public.orders (id INTEGER, from_id INTEGER, to_id INTEGER)",
+            "CREATE TABLE pg.public.moves "
+            "(id INTEGER, order_id INTEGER, from_id INTEGER, to_id INTEGER)",
+            "INSERT INTO pg.public.customers VALUES (7001, 'a'), (7002, 'b'), (7003, 'c')",
+            "INSERT INTO pg.public.orders VALUES "
+            "(8001, 7001, 7002), (8002, 7003, 7003), (8003, 7001, 7002)",
+            "INSERT INTO pg.public.moves VALUES (1, 8001, 7001, 7002), (2, 8002, 7003, 7003)",
+        ],
+    )
+
+
+_MOVES = f"{BASE}/vocab/rel/MOVES"
+
+
+@pytest.mark.parametrize(
+    ("from_junction", "to_junction", "of_8003"),
+    [
+        (False, False, {("8003", "7001"), ("8003", "7002")}),
+        (True, True, set()),
+        (True, False, {("8003", "7002")}),
+        (False, True, {("8003", "7001")}),
+    ],
+)
+def test_each_edge_of_two_relationships_of_one_type_is_exported_once(
+    from_junction, to_junction, of_8003
+):
+    """Issue #416: the export of a class with two relationships of one type to one table answers
+    every edge of the type once, whichever relationship it came from."""
+    model = _moves_model(from_junction, to_junction)
+    plan = _instance_plan(model, "class", ORDER)
+
+    async def collect() -> bytes:
+        return b"".join([ntriples(b) async for b in batches(plan, model.run, BASE)])
+
+    lines = asyncio.run(collect()).decode().splitlines()
+    edges = [line.split() for line in lines if f" <{_MOVES}> <" in line]
+    ends = sorted((s[:-1].rsplit("/")[-1], o[:-1].rsplit("/")[-1]) for s, _, o, _ in edges)
+    assert ends == sorted({("8001", "7001"), ("8001", "7002"), ("8002", "7003")} | of_8003)
+
+
+def test_a_construct_of_several_triples_answers_each_over_both_relationships():
+    model = _moves_model(True, True)
+    name = column_iri(BASE, "shop", "customers", "name")
+    rows = asyncio.run(
+        model.run(
+            f"CONSTRUCT {{ ?s <{_MOVES}> ?o . ?o <{name}> ?n }} "
+            f"WHERE {{ ?s a <{ORDER}> ; <{_MOVES}> ?o . ?o <{name}> ?n }}"
+        )
+    )
+    terms = [tuple(rdf_term(r[k], BASE) for k in ("s", "p", "o")) for r in rows]
+    assert {str(o) for _, p, o in terms if str(p) == name} == {"a", "b", "c"}
+    assert len({t for t in terms if str(t[1]) == _MOVES}) == 3
+
+
+def test_a_construct_over_two_hops_of_several_relationships_is_refused_by_name():
+    """Their combinations are not all read, so it is refused rather than answered in part."""
+    with pytest.raises(CypherTranslateError, match="more than one hop"):
+        _moves_model(True, True).lowered(
+            f"CONSTRUCT {{ ?s <{_MOVES}> ?o, ?w }} "
+            f"WHERE {{ ?s a <{ORDER}> ; <{_MOVES}> ?o . ?s <{_MOVES}> ?w }}"
+        )
 
 
 STATUSES = 3
