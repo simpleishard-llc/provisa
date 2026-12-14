@@ -346,10 +346,11 @@ def _read_natively(nested: NestedColumn, dialect: str) -> bool:
     return typed is not None and read_natively(typed, dialect)
 
 
-def resolve_native_json(tree: exp.Expr, dialect: str) -> exp.Expr:
+def resolve_native_json(tree: exp.Expr, dialect: str, product: str | None = None) -> exp.Expr:
     """``tree`` (to be written in ``dialect``) with every marker replaced by that backend's to-JSON
     expression, in place -- except a result column that is a typed array the backend holds
-    natively (``ir_arrays.read_natively``), which is read as the bare column."""
+    natively (``ir_arrays.read_natively``), which is read as the bare column. ``product``: the one
+    the statement is written for, where several share the dialect."""
     for node in list(tree.find_all(exp.Anonymous)):
         marked = marked_column(node)
         if marked is None:
@@ -362,7 +363,7 @@ def resolve_native_json(tree: exp.Expr, dialect: str) -> exp.Expr:
         written = to_json_sql("__col", nested, dialect, column.name)
         node.replace(fill(written, col=column, dialect=dialect))
     # A scalar column in a JSON object, from the table of its own (REQ-1867).
-    resolve_members(tree, dialect)
+    resolve_members(tree, dialect, product)
     return tree
 
 

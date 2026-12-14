@@ -327,6 +327,85 @@ def test_the_nested_form_on_clickhouse(clickhouse, column, place):
     assert read == _CH_ALONE[column]
 
 
+def _ch_over(clickhouse, column: str, values: list[str]):
+    """The runner over rows of ``values``, each ClickHouse's own expression, in the table's place."""
+    rows = " UNION ALL ".join(
+        f"SELECT {i} AS id, {i} AS parent_id, {value} AS {column}"
+        for i, value in enumerate(values, 1)
+    )
+
+    def run(root, sql):
+        return clickhouse.run(root, sql.replace('"public"."vals"', f"({rows})"))
+
+    return run
+
+
+#: How ClickHouse holds each type it has none of its own for: a replica's or a reached source's text.
+_CH_TEXTS = {
+    "t": ["'03:04:05'", "'23:59:59.12'", "''", "NULL"],
+    "ttz": ["'03:04:05+02'", "'03:04:05.5-03:30'", "'00:00:00+00'", "NULL"],
+    "iv": ["'1 year 2 mons 3 days 04:05:06.5'", "'-3 days'", "'00:00:00'", "NULL"],
+}
+
+
+@pytest.mark.parametrize("column", list(_CH_TEXTS))
+def test_a_time_or_an_interval_held_as_text_on_clickhouse(clickhouse, column):
+    run = _ch_over(clickhouse, column, _CH_TEXTS[column])
+    said = differences([column], run, written_by="clickhouse")
+    assert not said, "\n".join(said)
+
+
+#: An interval of ClickHouse's own, and the duration it reads as.
+_CH_DURATIONS = {
+    "toIntervalSecond(5)": "PT5S",
+    "toIntervalSecond(-93784)": "-P1DT2H3M4S",
+    "toIntervalSecond(0)": "PT0S",
+    "toIntervalSecond(86400)": "P1D",
+    "toIntervalMillisecond(600010)": "PT10M0.01S",
+    "toIntervalMicrosecond(-1500000)": "-PT1.5S",
+    "toIntervalMicrosecond(1)": "PT0.000001S",
+    "toIntervalNanosecond(1500)": "PT0.000001S",
+    "toIntervalNanosecond(-1500)": "-PT0.000002S",
+    "CAST(NULL AS Nullable(IntervalSecond))": None,
+}
+
+
+@pytest.mark.parametrize("value", list(_CH_DURATIONS))
+def test_an_interval_of_clickhouse_is_its_duration(clickhouse, value):
+    run = _ch_over(clickhouse, "iv", [value])
+    said = differences(["iv"], run, written_by="clickhouse")
+    assert not said, "\n".join(said)
+    assert nested_values("iv", run, written_by="clickhouse") == {1: _CH_DURATIONS[value]}
+
+
+@pytest.mark.parametrize("unit", ["Minute", "Hour", "Day", "Week", "Month", "Quarter", "Year"])
+def test_an_interval_of_clickhouses_longer_units(clickhouse, unit):
+    run = _ch_over(clickhouse, "iv", [f"toInterval{unit}(3)", "NULL"])
+    said = differences(["iv"], run, written_by="clickhouse")
+    assert not said, "\n".join(said)
+
+
+def test_a_time_of_clickhouse(clickhouse):
+    run = _ch_over(clickhouse, "t", ["CAST('03:04:05' AS Time)", "NULL"])
+    said = differences(["t"], run, written_by="clickhouse")
+    assert not said, "\n".join(said)
+
+
+@pytest.mark.parametrize("place", list(PLACES))
+def test_a_time64_of_clickhouse(clickhouse, place):
+    """As PostgreSQL's JSON writes a time. The top level has ClickHouse's Arrow of one, whose bytes
+    it writes."""
+    values = {
+        "03:04:05.5": "03:04:05.5",
+        "00:00:00": "00:00:00",
+        "23:59:59.000001": "23:59:59.000001",
+        "10:20:30.120": "10:20:30.12",
+    }
+    run = _ch_over(clickhouse, "t", [f"CAST('{v}' AS Nullable(Time64(6)))" for v in values])
+    read = nested_values("t", run, place, written_by="clickhouse")
+    assert read == dict(enumerate(values.values(), 1))
+
+
 @pytest.mark.parametrize("engine", ["postgres", "duck", "clickhouse"])
 def test_a_real_reads_its_own_digits(request, engine):
     """As PostgreSQL's JSON writes it, not the digits of the double it widens to."""
@@ -399,6 +478,49 @@ def test_a_masked_column_reads_null_on_clickhouse(clickhouse, column):
         return clickhouse.run(root, sql.replace('"public"."vals"', masked))
 
     assert nested_values(column, run, written_by="clickhouse") == {1: None}
+
+
+@pytest.mark.parametrize("place", ["ordered list", "one of each in a list"])
+@pytest.mark.parametrize("product, per_row", [("greenplum", False), ("yugabytedb", True)])
+def test_greenplum_is_read_by_grouped_reads_alone(place, product, per_row):
+    """Its segments lose the rows of a lateral whose parent another segment holds (REQ-2404)."""
+    from provisa.transpiler.transpile import lowered_statement
+    from tests.nested_values import model, statement
+
+    _root, sql = statement(model([]), PLACES[place][0].format(fields="id"))
+    written = lowered_statement(
+        sql, "postgres", generated=True, engine_kind=product, json_build_object=True
+    ).text()
+    assert ("LATERAL" in written) is per_row
+    assert ('ORDER BY "_rows"."_row"' in written) is not per_row
+
+
+@pytest.mark.parametrize("product", ["cockroachdb", "yugabytedb", "greenplum"])
+def test_an_engine_of_postgresqls_dialect_is_sent_a_call_it_parses(product):
+    """None of them reads PostgreSQL 16's JSON_OBJECT('k': v) (REQ-2404)."""
+    from provisa.transpiler.transpile import lowered_statement
+    from tests.nested_values import model, statement
+
+    _root, sql = statement(model([]), PLACES["to-many"][0].format(fields="id"))
+    written = lowered_statement(sql, "postgres", generated=True, engine_kind=product).text()
+    assert "JSON_BUILD_OBJECT('id', " in written and "JSON_OBJECT(" not in written
+
+
+@pytest.mark.parametrize("exact", [False, True])
+def test_cockroachdb_hands_a_decimal_over_as_its_digits(exact):
+    """Its JSON number of one below 1e-6 is 1.0E-9, not PostgreSQL's digits (REQ-2171, REQ-2404)."""
+    from provisa.transpiler.transpile import lowered_statement
+    from tests.nested_values import model, statement
+
+    _root, sql = statement(model(["amount"], exact), PLACES["to-one"][0].format(fields="amount"))
+
+    def sent(product):
+        return lowered_statement(
+            sql, "postgres", generated=True, engine_kind=product, json_build_object=True
+        ).text()
+
+    assert "LIKE '%E-%'" in sent("cockroachdb")
+    assert "LIKE '%E-%'" not in sent("yugabytedb")
 
 
 def test_the_form_is_the_output_values_alone():

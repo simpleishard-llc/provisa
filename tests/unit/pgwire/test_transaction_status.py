@@ -18,6 +18,7 @@ import pytest
 from provisa.pgwire.catalog import classify
 from provisa.pgwire.server import ProvisaSession, _transaction_open
 from provisa.pgwire.client_statement import ClientStatement
+from tests.helpers import stand_in_plan
 
 
 @pytest.mark.parametrize(
@@ -83,6 +84,6 @@ def test_a_temporary_table_statement_is_answered_with_its_tag(sql, kind, rowcoun
     from provisa.executor.result import QueryResult
     from provisa.pgwire.server import _status_of
 
-    plan = SimpleNamespace(writes_tables=False, temp=SimpleNamespace(kind=kind))
+    plan = stand_in_plan(writes_tables=False, temp=SimpleNamespace(kind=kind))
     result = QueryResult(rows=[], column_names=[], rowcount=rowcount)
     assert _status_of(ClientStatement(sql), result, plan) == tag

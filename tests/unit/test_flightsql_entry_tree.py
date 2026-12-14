@@ -26,6 +26,7 @@ import pytest
 from provisa.api.flight.server import ProvisaFlightServer
 from tests.unit.test_req_913_pipeline_view_trees import _statement_parses, reader  # noqa: F401
 from tests.unit.test_table_read_as_caller import _Routed
+from tests.helpers import stand_in_plan
 
 _READ = 'SELECT id FROM "sales"."orders" LIMIT 5'
 
@@ -143,7 +144,7 @@ async def test_a_batch_s_statements_are_parsed_as_themselves(reader):  # noqa: F
 
     async def _govern(sql, role_id, *, parsed=None, **_kw):
         governed.append((sql, parsed))
-        return MagicMock()
+        return stand_in_plan()
 
     with (
         patch.object(_pipeline, "_govern_and_route", new=_govern),

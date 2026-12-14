@@ -40,6 +40,7 @@ from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.pgwire import governed_plan
 from tests.role_state import RoleState
+from tests.helpers import stand_in_plan
 
 pytestmark = [pytest.mark.anyio]
 
@@ -138,8 +139,8 @@ class _Pipeline:
 
         sql, exec_params = entry_parts(statement)
         self.statements.append((sql, list(exec_params or [])))
-        return SimpleNamespace(
-            sql=sql, params=list(exec_params or []), dialect="postgres", cache_hit=None
+        return stand_in_plan(
+            sql=sql, exec_params=list(exec_params or []), dialect="postgres", cache_hit=None
         )
 
     async def execute(self, plan, state):
