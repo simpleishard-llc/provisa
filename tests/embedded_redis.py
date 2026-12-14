@@ -12,7 +12,8 @@
 
 fakeredis is a base dependency. ``TcpFakeServer`` speaks the Redis protocol on a real TCP port, so
 the production client (``redis`` / ``redis.asyncio``) connects to ``redis://127.0.0.1:port`` as it
-would to a Redis server: no client-side fake, no container.
+would to a Redis server: no client-side fake, no container. It is served as a demo's build serves
+its own (provisa.core.fake_redis_server), which answers INFO beside what fakeredis does.
 
 What it does not do: enforce ACL key patterns. ``ACL SETUSER``/``GETUSER``/``USERS``/``DELUSER``
 are accepted and a created user can authenticate, so org provisioning (REQ-700/701) runs here, but
@@ -46,9 +47,9 @@ class LocalRedis:
 
 def start_local_redis(port: int) -> LocalRedis:
     """Serve fakeredis on ``127.0.0.1:port`` until :meth:`LocalRedis.stop`."""
-    from fakeredis import TcpFakeServer
+    from provisa.core.fake_redis_server import served
 
-    server = TcpFakeServer(("127.0.0.1", port), server_type="redis")
+    server = served(port)
     thread = threading.Thread(target=server.serve_forever, name="local-redis", daemon=True)
     thread.start()
     return LocalRedis(port=port, server=server, thread=thread)

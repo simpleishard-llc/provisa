@@ -175,6 +175,8 @@ def test_the_walk_opens_each_example_query_the_tour_opens_no_tab_of(tmp_path):
     def answer(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/data/graphql":
             query = json.loads(request.content)["query"]
+            if "__schema" in query:  # the GraphQL explorer's own, sent after the examples
+                return httpx.Response(200, json={"data": {"__schema": {"queryType": {}}}})
             asked.append(
                 (query, request.headers["X-Provisa-Role"], request.headers.get("x-provisa-env"))
             )
@@ -189,3 +191,49 @@ def test_the_walk_opens_each_example_query_the_tour_opens_no_tab_of(tmp_path):
         ("{ toured { id } }", "analyst", "dev"),
         ("{ other { id } }", "analyst,sandbox", None),
     ]
+
+
+def test_the_walk_goes_on_past_a_step_that_fails_and_names_every_one(tmp_path):
+    """One run of a demo names all of it that does not answer. The first failed step was asked for
+    as long as a demo's data may take to land, so each after it is asked once."""
+    (tmp_path / "queries").mkdir()
+    for name in ("1-empty", "2-full", "3-empty"):
+        (tmp_path / "queries" / f"{name}.graphql").write_text(f"{{ {name[2:]}{name[0]} {{ id }} }}")
+    (tmp_path / "tour.yaml").write_text(
+        "steps:\n"
+        "- {key: a, route: /sql, sql: SELECT 1, target: x, title: t, body: b}\n"
+        "- {key: b, as_recorded_from: {step: a, row: 0, column: at}, sql: SELECT 2,"
+        " target: x, title: t, body: b}\n"
+    )
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else {}
+        if request.url.path == "/data/sql":
+            asked.append(body["sql"])
+            return httpx.Response(500, text="broken")
+        if request.url.path == "/data/graphql":
+            asked.append(body["query"])
+            rows = [1] if "full" in body["query"] else []
+            return httpx.Response(200, json={"data": {"rows": rows}})
+        return httpx.Response(200, json={"enabled": True})
+
+    now = [0.0]
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    client = httpx.Client(base_url="http://tier", transport=httpx.MockTransport(answer))
+    walk = walk_module.Walk(
+        client, _TOKEN, "r", AssertionError, retry_s=10, clock=lambda: now[0], sleep=sleep
+    )
+    with pytest.raises(AssertionError) as failed:
+        walk.run(tmp_path)
+    why = str(failed.value)
+    assert "a (sql): answered 500" in why
+    assert "b: step a answered no row 0" in why
+    assert "1-empty (example): no rows" in why and "3-empty (example): no rows" in why
+    assert "2-full" not in why
+    assert "2-full (example): 1 rows" in walk.walked
+    assert asked.count("SELECT 1") > 1 and "SELECT 2" not in asked
+    assert asked.count("{ empty1 { id } }") == asked.count("{ empty3 { id } }") == 1

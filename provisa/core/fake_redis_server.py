@@ -11,18 +11,43 @@
 """A fakeredis server of its own process, for the runs that start throwaway region nodes (REQ-2068):
 a demo in regions names a cache store by URL (``stores: cache``), which those nodes share -- the
 bundle build's seeding nodes (scripts/demo_bundle.py) and the demo image's check of the regions
-tier (provisa.api.demo_template_prepare)."""
+tier (provisa.api.demo_template_prepare).
 
-# Requirements: REQ-2068
+    python -m provisa.core.fake_redis_server PORT
+
+serves one on loopback until it is stopped."""
+
+# Requirements: REQ-2068, REQ-2399
 
 from __future__ import annotations
 
 import subprocess
 import sys
 
+import fakeredis
+from fakeredis._commands import command
+from fakeredis._fakesocket import FakeSocket
+
+#: A Redis with no limit set, which is what fakeredis is: it counts no memory and refuses no write.
+_INFO_MEMORY = b"# Memory\r\nused_memory:0\r\nmaxmemory:0\r\n"
+
+
+@command(name="info", fixed=(), repeat=(bytes,))
+def _info(_socket: FakeSocket, *_sections: bytes) -> bytes:
+    """INFO, which fakeredis has none of and a node asks before every cache write (cache.room)."""
+    return _INFO_MEMORY
+
+
+def served(port: int) -> fakeredis.TcpFakeServer:
+    """A fakeredis server on loopback ``port``, not serving yet, that a Provisa node can use as
+    its Redis: it answers INFO too."""
+    setattr(FakeSocket, _info.__name__, _info)
+    return fakeredis.TcpFakeServer(("127.0.0.1", port), server_type="redis")
+
 
 class FakeRedisServer:
-    """Started when made, on a leased loopback port; :attr:`url` names it until :meth:`stop`."""
+    """Started when made, on a leased loopback port, and taking clients once made; :attr:`url`
+    names it until :meth:`stop`."""
 
     def __init__(self) -> None:
         from provisa.core.port_lease import lease_ports
@@ -30,15 +55,22 @@ class FakeRedisServer:
         [port] = lease_ports(1)
         self.url = f"redis://127.0.0.1:{port}/0"
         self._process = subprocess.Popen(
-            [
-                sys.executable,
-                "-c",
-                "import sys, fakeredis; fakeredis.TcpFakeServer(('127.0.0.1', int(sys.argv[1])), "
-                "server_type='redis').serve_forever()",
-                str(port),
-            ]
+            [sys.executable, "-m", "provisa.core.fake_redis_server", str(port)],
+            stdout=subprocess.PIPE,
         )
+        assert self._process.stdout is not None  # PIPE above
+        if not self._process.stdout.readline():
+            raise RuntimeError(f"the fakeredis server ended with {self._process.wait()}")
 
     def stop(self) -> None:
         self._process.terminate()
         self._process.wait(timeout=30)
+        assert self._process.stdout is not None
+        self._process.stdout.close()
+
+
+if __name__ == "__main__":
+    _server = served(int(sys.argv[1]))
+    # Bound and listening: a client that connects from here on is taken.
+    print(f"listening on {_server.server_address[1]}", flush=True)
+    _server.serve_forever()

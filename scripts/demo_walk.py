@@ -19,6 +19,7 @@ outside its read window, with the refusal naming it, as the page shows then); th
 query the tour opens no tab of, as every role the visitor holds. A step answered
 "still being built" fails at once: every dataset a demo reads is built into its template before
 the template is ready (REQ-2006, amended 2026-11-30), so no read in a demo waits on a replica build.
+The walk goes on past a step that fails and ends by naming every one that did.
 
     python -m scripts.demo_walk verify --site https://cloud.provisa.dev
 
@@ -144,7 +145,7 @@ class Walk:
     ``as_recorded_from`` step binds to the next statement's $1 (REQ-2083), and the environment
     every request after an ``env`` step is served from.
 
-    ``fail`` turns a step's failure text into what the walk raises: the walk test's carries the
+    ``fail`` turns the failed steps' text into what the walk raises: the walk test's carries the
     server's log, the deploy's is :class:`StepFailed`."""
 
     def __init__(
@@ -172,6 +173,7 @@ class Walk:
         self.bound: list[str] = []
         self.answers: dict[str, list[dict]] = {}
         self.walked: list[str] = []
+        self.failed: list[str] = []
 
     def _role(self, chosen: str) -> str:
         return self.all_roles if chosen == "all" else chosen
@@ -201,7 +203,9 @@ class Walk:
     def send(
         self, what: str, method: str, path: str, body: dict | None, *, sql: str | None = None
     ) -> Any:
-        deadline = self.clock() + self.retry_s
+        # Once a step was asked for as long as a demo's data may take to land, all of it has landed:
+        # each step after it is asked once.
+        deadline = self.clock() + (0 if self.failed else self.retry_s)
         while True:
             try:
                 resp = self.client.request(
@@ -218,10 +222,12 @@ class Walk:
                 self.walked.append(said)
                 return answer
             except StillBuilding as building:
-                raise self.fail(str(building)) from building
+                self.failed.append(str(building))
+                return None
             except Unanswered as unanswered:
-                if self.clock() > deadline:
-                    raise self.fail(str(unanswered)) from unanswered
+                if self.clock() >= deadline:
+                    self.failed.append(str(unanswered))
+                    return None
                 self.sleep(5)
 
     def run(self, directory: Path) -> list[str]:
@@ -230,16 +236,19 @@ class Walk:
 
         examples = {q["name"]: q["query"] for q in example_queries(directory)}
         toured: set[str] = set()
-        self.walked = []
+        self.walked, self.failed = [], []
         for step in demo_tour(directory):
-            self.choose(step)
             key = step["key"]
+            if unbound := self._unbound(step):
+                self.failed.append(f"{key}: {unbound}")
+                continue
+            self.choose(step)
             if "sql" in step:
                 # A bound value goes with this statement alone, as the page sends it.
                 body = {"sql": step["sql"], **({"params": self.bound} if self.bound else {})}
                 self.bound = []
                 answer = self.send(f"{key} (sql)", "POST", "/data/sql", body, sql=step["sql"])
-                if answer is not None:  # None: refused outside a view's read window (answered)
+                if answer is not None:  # None: refused outside a view's read window, or failed
                     self.answers[key] = answer["sql"]
             if step.get("mcp_connect"):
                 # The explorer's Connect panel reads the MCP server's status; the agent's own
@@ -270,7 +279,16 @@ class Walk:
         self._open_examples(examples, toured)
         for method, path, body in _EXPLORERS:
             self.send(path, method, path, body)
+        if self.failed:
+            raise self.fail("\n".join(self.failed))
         return self.walked
+
+    def _unbound(self, step: dict) -> str | None:
+        """Why the value ``step`` binds from an earlier answer (REQ-2083) is not there, or None."""
+        taken = step.get("as_recorded_from")
+        if taken is None or len(self.answers.get(taken["step"], [])) > taken["row"]:
+            return None
+        return f"step {taken['step']} answered no row {taken['row']}"
 
     def _open_examples(self, examples: dict[str, str], toured: set[str]) -> None:
         """Each example query no step of the tour opens, as the GraphQL explorer offers them all in

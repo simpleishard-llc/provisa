@@ -237,13 +237,13 @@ _AT_ONCE = 4
 _FIRST_QUERY_S = 60.0
 
 
-def _first_queries_at_once(tier, token: dict[str, str]) -> str | None:
+def _first_queries_at_once(tier, token: dict[str, str]) -> list[str]:
     """The demo's first example query, sent ``_AT_ONCE`` times at once into the newly opened
     sandbox as "Role: All": each is the sandbox's first read of what the query reads, whose store
     each would attach. One store attached by two reads at once was refused as unreachable (503
     query.home_region_unavailable, R509-AQ, retail's EU view). Each answers alike within the
     request timeout; a read of a materialized view outside its read window is refused naming it,
-    as the page shows then. None when the demo has no example query to send."""
+    as the page shows then. Nothing said when the demo has no example query to send."""
     from concurrent.futures import ThreadPoolExecutor
 
     from provisa.api.demo_warmup import _is_subscription
@@ -251,7 +251,7 @@ def _first_queries_at_once(tier, token: dict[str, str]) -> str | None:
 
     queries = [q for q in example_queries(tier.directory) if not _is_subscription(q["query"])]
     if not queries:
-        return None
+        return []
     first = min(queries, key=lambda q: q["name"])
     headers = {**token, "X-Provisa-Role": _all_roles(tier, token)}
 
@@ -280,7 +280,7 @@ def _first_queries_at_once(tier, token: dict[str, str]) -> str | None:
             raise _failed(tier, f"{first['name']} at once took {took:.1f}s: {said[-1]}")
     if len(set(said)) != 1:
         raise _failed(tier, f"{first['name']} sent at once answered unalike: {said}")
-    return f"{first['name']} x{_AT_ONCE} at once: {said[0]}"
+    return [f"{first['name']} x{_AT_ONCE} at once: {said[0]}"]
 
 
 #: Each demo's views over a live-landed table, with the table they follow: (view, its newest
@@ -475,17 +475,25 @@ def _visit(tier, said: list[str]) -> None:
     )
     assert _places_free(tier) == free - 1
     token = {"Authorization": f"Bearer {sandbox['token']}", "x-org-provisa": sandbox["org_id"]}
-    if (at_once := _first_queries_at_once(tier, token)) is not None:
-        said.append(at_once)
-    said += _views_follow_their_stream(tier, token)
-    said += _views_ready(tier, token)
+    # One run names everything of the demo that fails: each check is made whatever another found.
+    broken: list[AssertionError] = []
+    for check in (_first_queries_at_once, _views_follow_their_stream, _views_ready):
+        try:
+            said += check(tier, token)
+        except AssertionError as failed:
+            broken.append(failed)
+            said.append(f"FAILED {str(failed).splitlines()[0]}")
 
     with httpx.Client(base_url=tier.base_url) as client:
         walk = Walk(client, token, all_roles(client, token), lambda why: _failed(tier, why))
         try:
-            walked = walk.run(tier.directory)
-        finally:
-            said += walk.walked
+            walk.run(tier.directory)
+        except AssertionError as failed:
+            broken.append(failed)
+    walked = walk.walked
+    said += [*walked, *(f"FAILED {why}" for why in walk.failed)]
+    if broken:
+        raise broken[0] if len(broken) == 1 else ExceptionGroup(f"{tier.demo}'s walk", broken)
     from provisa.core.demo import demo_tour
 
     steps = {s["key"] for s in demo_tour(tier.directory)}
