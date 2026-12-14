@@ -28889,3 +28889,15 @@ Maintainer 2026-12-13 (relates to [REQ-2406](#REQ-2406), [REQ-2407](#REQ-2407), 
 **Code:** —
 
 **Tests:** —
+
+## 1. Access Governance & Security
+
+### REQ-2410 · Audit Logging {#REQ-2410}
+
+**Status:** 💡 proposed · **Priority:** MUST · **Type:** behavioral
+
+Maintainer 2026-12-14, relayed by another session (relates to [REQ-2404](#REQ-2404), [REQ-1386](#REQ-1386)). WHAT HAPPENS WHEN THE QUERY AUDIT LOG FAILS IS AN OPERATOR SETTING, decided by the security level an install needs. Two levels. BEST EFFORT, the default: a request hands its record over in memory and never waits; when the queue is full the record is dropped and counted and the query is answered. Records are never lost silently: the operator is alerted, the drops are counted, and on recovery a gap entry is written with its start, its end and how many records are missing. These land together with the default. GUARANTEED: nothing runs without a saved audit record. Before a statement runs, a record of who, what and when is committed to the audit store and the request waits for that commit; the statement then runs; its outcome (status, rows, duration) is added in the background. A record with no outcome means started, outcome unknown, and the log and its reports show it so. When the record cannot be committed the statement is refused at once with a clear, translated error, and requests do not pile up while the store is down. It holds for reads, writes, each statement of a request that has several, and answers from the cache, on every protocol. Saved means committed in the control database, as durable as that database is set up to be. Guaranteed with the query audit log turned off is refused by name. High security mode means Guaranteed: that is its level when none was set, and an explicit Best effort is refused by name. Changing the level is audited and is for administrators only. The setting is in the settings API and on the admin page. A failure to save usage counts never stops a query at either level. Only the query audit log's records may be dropped; any other record that uses the same writer (denials, grant use, admin actions) is dropped only after the maintainer has decided so.
+
+**Code:** —
+
+**Tests:** —
