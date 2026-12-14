@@ -203,9 +203,10 @@ def test_every_identifier_is_quoted() -> None:
     assert _db2("SELECT a FROM s.t WHERE b = 1") == 'SELECT "a" FROM "s"."t" WHERE "b" = 1'
 
 
-def test_positional_parameters_are_markers() -> None:
-    assert _db2('SELECT "a" FROM "t" WHERE "a" = $1 AND "b" = $2') == (
-        'SELECT "a" FROM "t" WHERE "a" = ? AND "b" = ?'
+def test_a_parameter_is_written_by_its_number() -> None:
+    """The text without values; a driver's marker is written with them (test_req_913_engine_bound)."""
+    assert _db2('SELECT "a" FROM "t" WHERE "a" = $2 AND "b" = $1') == (
+        'SELECT "a" FROM "t" WHERE "a" = @2 AND "b" = @1'
     )
 
 
@@ -247,7 +248,6 @@ def test_writes() -> None:
         ('SELECT "a" FROM "t" WHERE "a" ~ \'x\'', "regexp_like"),
         ('SELECT DISTINCT ON ("a") "a" FROM "t"', "distinct on"),
         ('SELECT EXTRACT(DOW FROM "d") FROM "t"', "extract of dow"),
-        ('SELECT "a" FROM "t" WHERE "a" = $2 AND "b" = $1', "in order"),
         ('SELECT "a" FROM "t" LIMIT $1', "LIMIT or OFFSET"),
     ],
 )

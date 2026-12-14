@@ -228,9 +228,10 @@ def test_every_identifier_is_quoted() -> None:
     assert _hana("SELECT a FROM s.t WHERE b = 1") == 'SELECT "a" FROM "s"."t" WHERE "b" = 1'
 
 
-def test_positional_parameters_are_markers() -> None:
-    assert _hana('SELECT "a" FROM "t" WHERE "a" = $1 AND "b" = $2') == (
-        'SELECT "a" FROM "t" WHERE "a" = ? AND "b" = ?'
+def test_a_parameter_is_written_by_its_number() -> None:
+    """The text without values; a driver's marker is written with them (test_req_913_engine_bound)."""
+    assert _hana('SELECT "a" FROM "t" WHERE "a" = $2 AND "b" = $1') == (
+        'SELECT "a" FROM "t" WHERE "a" = @2 AND "b" = @1'
     )
 
 
@@ -372,9 +373,6 @@ def test_division_of_operands_not_known_to_be_integers_is_refused(sql: str) -> N
         ('DELETE FROM "t" USING "u" WHERE "t"."b" = "u"."b"', "delete using"),
         ('WITH RECURSIVE "r" AS (SELECT 1) SELECT * FROM "r"', "with recursive"),
         ('INSERT INTO "t" ("a") VALUES (1) ON CONFLICT DO NOTHING', "onconflict"),
-        ('SELECT "a" FROM "t" WHERE "a" = $2 AND "b" = $1', "in order"),
-        # The null-safe form names each operand twice, so a parameter in it is bound twice.
-        ('SELECT "a" FROM "t" WHERE "a" IS NOT DISTINCT FROM $1', "in order"),
         ('SELECT "a" FROM "t" LIMIT $1', "LIMIT or OFFSET"),
     ],
 )

@@ -328,24 +328,19 @@ def check(expression: exp.Expr) -> None:
 
 
 def _check_parameters(expression: exp.Expr) -> None:
-    """Refuse parameters Db2's positional markers cannot bind as PostgreSQL's would: each ``$n``
-    is written ``?``, so they must appear once each, in order, and none in a paging clause (which
-    Db2 writes in another order than PostgreSQL); a named parameter has no positional form."""
-    numbers: list[int] = []
-    for node in expression.walk(bfs=False):
+    """Refuse a parameter with no number, and one in a paging clause. A numbered one may be used
+    twice or out of order: each marker takes the value its parameter names, by its place in the
+    written text (``bind_style``, REQ-913)."""
+    for node in expression.walk():
         if isinstance(node, exp.Placeholder):
             if node.this is not None:
                 raise refused("a named parameter")
-            numbers.append(len(numbers) + 1)
         elif isinstance(node, exp.Parameter):
             if node.find_ancestor(exp.Limit, exp.Offset, exp.Fetch) is not None:
                 raise refused("a parameter in LIMIT or OFFSET")
             value = node.this
             if not (isinstance(value, exp.Literal) and value.this.isdigit()):
                 raise refused("a named parameter")
-            numbers.append(int(value.this))
-    if numbers != list(range(1, len(numbers) + 1)):
-        raise refused("parameters not each used once in order")
 
 
 class Db2Generator(generator.Generator):
@@ -370,12 +365,6 @@ class Db2Generator(generator.Generator):
         check(expression)
         _check_parameters(expression)
         return super().generate(expression, copy=copy)
-
-    def parameter_sql(self, expression: exp.Parameter) -> str:
-        return "?"  # ibm_db's paramstyle is qmark; their order is checked in _check_parameters
-
-    def placeholder_sql(self, expression: exp.Placeholder) -> str:
-        return "?"
 
     def offset_sql(self, expression: exp.Offset) -> str:
         return f"{super().offset_sql(expression)} ROWS"

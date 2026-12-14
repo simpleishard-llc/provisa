@@ -87,10 +87,6 @@ _NULL_ARGUMENT = "It returns NULL for any NULL argument; PostgreSQL skips it."
 _RESULT_TYPE = "Its result type follows its arguments; PostgreSQL's does not."
 _SERVER_CLOCK = "Its clock is the server's zone, not the session's."
 _NO_INTERVAL = "It has no interval type; a labeled duration keeps a date a date."
-_PARAMETER_MARKERS = (
-    "Each $n is written as a positional marker (?), so parameters must appear once each, in order."
-)
-
 _REFUSED: tuple[Feature, ...] = (
     _refused(
         UNLISTED,
@@ -341,15 +337,9 @@ _REFUSED: tuple[Feature, ...] = (
         "LIMIT $1, OFFSET $1.",
         "a parameter in LIMIT or OFFSET",
         _both(
-            "Its paging clause is written in another order than PostgreSQL's, so a positional "
-            "marker there binds another parameter."
+            "Its paging clause is written with literal counts only: a marker there has not been "
+            "run on it."
         ),
-    ),
-    _refused(
-        "parameters out of order",
-        "$2 before $1, or a parameter used twice.",
-        "parameters not each used once in order",
-        _both(_PARAMETER_MARKERS),
     ),
 )
 
