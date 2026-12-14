@@ -21,6 +21,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
+import sqlglot.expressions as exp
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
@@ -186,13 +188,14 @@ async def test_a_money_column_the_engine_types_money_is_a_number(monkeypatch):  
     assert json.loads(json.dumps(out, default=_json_default))["rows"] == [{"price": 12.34}]
 
 
+def _statement() -> exp.Expr:
+    """What the translator answers: a sqlglot statement, as the pipeline entry takes it."""
+    return sqlglot.parse_one("SELECT 1", read="postgres")
+
+
 def _stub_cypher(monkeypatch, plan, result):
     """Everything in the NL Cypher branch up to the compiled pipeline, stubbed: the statement
     the branch compiles is not under test, the typing of its result is."""
-
-    class _Ast:
-        def sql(self, dialect):
-            return "SELECT 1"
 
     async def _route(*a, **k):
         return plan
@@ -213,7 +216,9 @@ def _stub_cypher(monkeypatch, plan, result):
     monkeypatch.setattr("provisa.cypher.parser.parse_cypher", lambda q, lm: None)
     monkeypatch.setattr("provisa.cypher.params.collect_param_names", lambda q: [])
     monkeypatch.setattr("provisa.cypher.params.bind_params", lambda n, p: None)
-    monkeypatch.setattr("provisa.gql.translator.cypher_to_sql", lambda *a, **k: (_Ast(), None, {}))
+    monkeypatch.setattr(
+        "provisa.gql.translator.cypher_to_sql", lambda *a, **k: (_statement(), None, {})
+    )
     monkeypatch.setattr("provisa.gql.graph_rewriter.apply_graph_rewrites", lambda s, g, lm: s)
     monkeypatch.setattr("provisa.compiler.sql_rewrite.make_semantic_sql", lambda s, c: s)
     monkeypatch.setattr("provisa.pgwire._pipeline._govern_and_route_compiled", _route)
@@ -298,7 +303,7 @@ async def test_a_money_property_of_a_returned_node_is_a_number_in_nl_cypher(monk
     monkeypatch.setattr(
         "provisa.gql.translator.cypher_to_sql",
         lambda *a, **k: (
-            SimpleNamespace(sql=lambda dialect: "SELECT 1"),
+            _statement(),
             None,
             {"o": GraphVarKind.NODE},
         ),
@@ -343,7 +348,7 @@ async def test_a_money_attribute_of_a_returned_relationship_is_a_number_in_nl_cy
     monkeypatch.setattr(
         "provisa.gql.translator.cypher_to_sql",
         lambda *a, **k: (
-            SimpleNamespace(sql=lambda dialect: "SELECT 1"),
+            _statement(),
             None,
             {"r": GraphVarKind.EDGE},
         ),

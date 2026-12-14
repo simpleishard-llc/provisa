@@ -17,8 +17,6 @@ edges out, each edge's target term) and the depth-2 and depth-3 answers are run 
 
 import duckdb
 import pytest
-import sqlglot
-import sqlglot.expressions as exp
 from graphql import parse, validate
 
 from provisa.api._meta_seed import META_RELATIONSHIPS
@@ -27,6 +25,7 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_rewrite import make_semantic_sql
+from provisa.transpiler.transpile import transpile_to_duckdb
 from tests.unit.json_encoder.rows import serialize_rows
 
 _COLUMNS = {
@@ -121,21 +120,11 @@ def _compiled(meta, query: str):
 def _answer(meta, query: str) -> list[dict]:
     _schema, ctx, con = meta
     root = _compiled(meta, query)
-    tree = sqlglot.parse_one(
-        make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres"), read="postgres"
+    sql = transpile_to_duckdb(
+        make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres"), generated=True
     )
-    for agg in list(tree.find_all(exp.JSONArrayAgg)):
-        agg.replace(_duckdb(agg))
-    sql = tree.sql(dialect="duckdb")
     rows = con.execute(sql, root.params).fetchall()
     return serialize_rows(rows, root.columns, "on_terms")["data"]["on_terms"]
-
-
-def _duckdb(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
-    # DuckDB names Postgres's json_agg json_group_array.
-    if isinstance(node, exp.JSONArrayAgg):
-        return exp.Anonymous(this="json_group_array", expressions=[node.this])
-    return node
 
 
 def _depth(args: str, depth: int, leaf: str = "id relType") -> str:
@@ -191,15 +180,17 @@ def test_a_nested_where_is_applied_by_the_grouped_read_at_depth(meta, depth):
 @pytest.mark.parametrize(
     "args, clause",
     [
-        ("(order_by: [{ id: desc }])", "ORDER BY"),
-        ("(offset: 1)", "OFFSET"),
-        ("(distinct_on: [relType])", "DISTINCT ON"),
+        ("(order_by: [{ id: desc }])", 'ORDER BY "_rows"."_row" ASC'),
+        ("(offset: 1)", '"_row" > $'),
+        ("(distinct_on: [relType])", '"_first" = 1'),
     ],
 )
 def test_each_nested_argument_is_applied_at_depth(meta, args, clause, depth):
     sql = _compiled(meta, _depth(args, depth)).sql
-    # The deepest field is its own lateral join, applying the argument to its rows.
-    assert clause in sql.rsplit("LEFT JOIN LATERAL", 1)[1], sql
+    # REQ-2404: the deepest field's grouped read applies the argument to each parent's rows, and no
+    # field is joined row by row.
+    assert "LATERAL" not in sql, sql
+    assert clause in sql.rsplit("JSON_AGG(", 1)[1], sql
 
 
 @pytest.mark.parametrize("depth", [2, 3])

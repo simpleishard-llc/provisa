@@ -142,6 +142,23 @@ def test_a_list_at_the_ceiling_is_found_at_any_depth():
     assert at_ceiling([(nested,)], 2) and not at_ceiling([(nested,)], 3)
 
 
+@pytest.mark.parametrize(
+    "text, sizes",
+    [
+        ('[1, [2, 3], {"a": [[], "x,y]", null]}]', {3, 2, 0}),
+        ('{"a": "q\\"[1,2,3]", "b": [1.5, true]}', {2}),
+        ('{"embedded": "[{\\"k\\":\\"a,b\\"},1,2,3]"}', {4}),
+        ('[{"t":"\\\\"},\n {"t":"]"}]', {2}),
+        ("[cut short, 2", set()),
+    ],
+)
+def test_a_list_s_entries_are_counted_without_reading_a_value(text, sizes):
+    """REQ-2404: the engine's JSON is not parsed to say a list is full."""
+    from provisa._encoders.json import holds_list_of
+
+    assert {n for n in range(8) if holds_list_of(text, n)} == sizes
+
+
 def test_a_list_in_a_shape_the_cap_has_no_form_for_is_refused_by_name():
     tree = sqlglot.parse_one(
         "SELECT json_agg(a.x), json_agg(b.y) FROM a JOIN b ON a.id = b.id", read="postgres"

@@ -335,6 +335,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} is a catalog view of the meta domain and cannot be read in one statement with a table of a data source: read them in two statements.",
+      "engine_starting": "The query engine {{engine}} is still starting and this query needs it. Try again shortly.",
       "function_unsupported": "{{function}}() has no form on {{dialect}}."
     },
     "replication": {

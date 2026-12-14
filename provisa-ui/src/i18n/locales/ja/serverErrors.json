@@ -335,6 +335,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} は meta ドメインのカタログビューであり、データソースのテーブルと同じ 1 つのステートメントでは読み取れません。2 つのステートメントに分けて読み取ってください。",
+      "engine_starting": "クエリエンジン {{engine}} はまだ起動中であり、このクエリにはそれが必要です。しばらくしてからもう一度お試しください。",
       "function_unsupported": "{{function}}() には {{dialect}} での対応する形式がありません。"
     },
     "replication": {

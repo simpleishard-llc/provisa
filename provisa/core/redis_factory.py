@@ -127,7 +127,8 @@ def _deadline_bounded_classes() -> tuple[type, type]:
         without racing other threads; a bounded semaphore sized to ``max_connections`` gates
         checkout instead, waiting ``min(_POOL_WAIT_S, remaining budget)``. Once a slot is held a
         pooled connection (or a placeholder to create one) is guaranteed, so the inner get does not
-        wait.
+        wait. A request ended early, its client gone, ends its wait at once
+        (``request_deadline.take_turn``).
 
         Borrowing and returning are each a section the request's deadline does not interrupt
         (REQ-1905): a slot lost, or redis-py's own lock left held, would be missing for every later
@@ -153,7 +154,7 @@ def _deadline_bounded_classes() -> tuple[type, type]:
             try:
                 with shield.lock:
                     shield.settle()
-                    if not self._slots.acquire(timeout=wait):
+                    if not request_deadline.take_turn(self._slots, wait):
                         raise RedisConnectionError(
                             f"no Redis connection freed within {wait:.1f}s "
                             f"(all {self.max_connections} checked out)"

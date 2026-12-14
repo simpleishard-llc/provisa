@@ -168,6 +168,7 @@ def test_multi_root_graphql_query_runs_its_fields_as_one_task_on_the_request_thr
             dialect="duckdb",
             route_reason="",
             sql=statement,
+            cache_hit=None,
         )
 
     async def _open(plan, state):

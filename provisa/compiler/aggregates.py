@@ -37,6 +37,7 @@ from provisa.compiler.sql_nodes import (
 )
 from provisa.compiler.sql_nodes import col as _col
 from provisa.compiler.sql_types import (
+    BuiltJson,
     ColumnRef,
     CompilationContext,
     CompiledQuery,
@@ -245,7 +246,7 @@ def _nodes_column(
 
     pairs: list[exp.JSONKeyValue] = []
     joins: list[exp.Join] = []
-    json_text: set[str] = set()
+    built = BuiltJson()
     for node_sel in nodes_sel.selection_set.selections:
         if not isinstance(node_sel, FieldNode):
             continue
@@ -272,16 +273,16 @@ def _nodes_column(
                 alias_counter,
                 sources,
                 variables,
-                json_text=json_text,
+                built=built,
                 key_prefix=f"{key}.",
                 collector=collector,
             )
             joins.append(read_join)
-            json_text.add(key)
+            built.text.add(key)
             pairs.append(key_value(key, json_expr))
         else:
             phys = ctx.exposed_to_physical.get((table.table_id, sel_name), sel_name)
-            value = json_member(ctx, table, phys, _col(phys, root_alias))
+            value = json_member(ctx, table, phys, _col(phys, root_alias), built)
             pairs.append(key_value(key, value))
     if not pairs:
         return None
@@ -294,8 +295,7 @@ def _nodes_column(
         nested_in=None,
         cardinality="one-to-many",
         is_agg=True,
-        json=True,
-        json_text=frozenset(json_text),
+        **built.stated(),
     )
     return as_(empty_list_if_none(objects), nodes_key), column, root_alias, joins, sources
 

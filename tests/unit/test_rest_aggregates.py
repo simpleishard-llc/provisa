@@ -13,6 +13,8 @@
 from __future__ import annotations
 
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
@@ -535,7 +537,7 @@ def _make_app(state) -> FastAPI:
 
 def _patch_pipeline(monkeypatch, rows, redirect=None):
     async def fake_govern(*args, **kwargs):
-        return "fake-plan"
+        return SimpleNamespace(dialect="postgres", cache_hit=None)
 
     async def fake_execute(plan, state):
         # A column for each of a row's values, as an engine answers: the encoder reads the result

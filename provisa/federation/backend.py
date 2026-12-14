@@ -1267,6 +1267,10 @@ class TrinoBackend(EngineBackend):
             return name
         with self._provisioning_conn(state) as conn:
             if conn is None:
+                if self._shard_down(state):
+                    # The name only: the runtime is built again once its shard serves, and that
+                    # build registers it (REQ-1619).
+                    return name
                 raise RuntimeError(
                     f"no Trino terminal to register store catalog {name!r} on; the engine is "
                     "not bound"
@@ -1661,6 +1665,24 @@ class TrinoBackend(EngineBackend):
 
     # -- source lifecycle ------------------------------------------------------
 
+    @staticmethod
+    def _shard_down(state: Any) -> bool:  # REQ-1619
+        """Whether this terminal's coordinator is a shard the cluster last reported not serving."""
+        from provisa.federation import k8s_provisioner as k8s
+
+        if not k8s.provisioning_available():
+            return False
+        from provisa.federation.engine_wake import active_shard, boot_shard
+
+        # None: a coordinator this control plane does not operate. An org without an engine of its
+        # own dispatches through the shared terminal, which is the control plane's own shard's.
+        shard = active_shard(state)
+        if shard is None:
+            return False
+        if state.active_isolated_org is None:
+            shard = boot_shard()
+        return k8s.recorded_shard_address(shard) is None
+
     @contextmanager
     def _provisioning_conn(self, state: Any):
         """The connection catalog DDL is issued on, honoring the wake-on-traffic contract.
@@ -1670,8 +1692,14 @@ class TrinoBackend(EngineBackend):
         gating it on ``engine_conn`` alone made registration a silent no-op, so the org's catalogs
         were never issued onto its own coordinator and every query failed CATALOG_NOT_FOUND.
         Connect from the stored kwargs (waking the cluster) and close that connection after.
-        Yields ``None`` only when the terminal has NEITHER a connection nor kwargs.
+        Yields ``None`` when the terminal has NEITHER a connection nor kwargs, and on a
+        provisioned shard that is not serving (REQ-1619): a connection left from before it went
+        dials an address nothing answers on, and the wake that brings it back reissues every
+        catalog (engine_wake.restore_shared_terminal, the org runtime's rebuild).
         """
+        if self._shard_down(state):
+            yield None
+            return
         conn = state.engine_conn
         if conn is not None:
             yield conn
