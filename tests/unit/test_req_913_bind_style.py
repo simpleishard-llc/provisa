@@ -268,6 +268,88 @@ def test_bigquery_refuses_by_name_an_aggregate_compared_with_a_list(said: str) -
     assert refused.value.sqlstate == "0A000"
 
 
+@pytest.mark.parametrize(
+    ("dialect", "style", "said", "written"),
+    [
+        ("duckdb", bind_style.DIALECT, "a = ANY($1)", "a = ANY($1)"),
+        ("duckdb", bind_style.DIALECT, "a <> ALL($1)", "a <> ALL($1)"),
+        ("duckdb", bind_style.DIALECT, "a > ANY($1)", "a > ANY($1)"),
+        ("duckdb", bind_style.DIALECT, "a = ANY(tags)", "a = ANY(tags)"),
+        (
+            "duckdb",
+            bind_style.DIALECT,
+            "a <> ALL(tags)",
+            "CASE WHEN NOT tags IS NULL THEN a <> ALL(tags) END",
+        ),
+        ("duckdb", bind_style.DIALECT, "a = ANY('{x,y}')", "(a IN ('x', 'y'))"),
+        ("duckdb", bind_style.DIALECT, "a = ANY(SELECT b FROM u)", "a = ANY (SELECT b FROM u)"),
+        ("clickhouse", bind_style.DIALECT, "a = ANY($1)", "has(@1, a)"),
+        ("clickhouse", bind_style.DIALECT, "a = SOME($1)", "has(@1, a)"),
+        ("clickhouse", bind_style.DIALECT, "a = ANY(tags)", "(NOT (a IS NULL) AND has(tags, a))"),
+        (
+            "clickhouse",
+            bind_style.DIALECT,
+            "a <> ANY($1)",
+            "CASE WHEN (a <> arrayMin(@1) OR a <> arrayMax(@1)) THEN TRUE "
+            "WHEN a IS NULL OR has(@1, NULL) THEN NULL ELSE FALSE END",
+        ),
+        (
+            "clickhouse",
+            bind_style.DIALECT,
+            "a > ALL($1)",
+            "CASE WHEN NOT (a > arrayMax(@1)) THEN FALSE "
+            "WHEN a IS NULL OR has(@1, NULL) THEN NULL ELSE TRUE END",
+        ),
+        ("clickhouse", bind_style.DIALECT, "a = ANY(SELECT b FROM u)", "(a IN (SELECT b FROM u))"),
+        ("clickhouse", bind_style.DIALECT, "a <> ALL(ARRAY['x', 'y'])", "(NOT (a IN ('x', 'y')))"),
+    ],
+)
+def test_an_engines_own_quantified_comparison_stands_where_it_answers_alike(
+    dialect: str, style: BindStyle, said: str, written: str
+) -> None:
+    """REQ-2236: a comparison DuckDB or ClickHouse answers as PostgreSQL does is sent as it was;
+    any other is written in a form that does."""
+    bound = _bound(dialect, style, [["x"]], f"SELECT 1 FROM t WHERE {said}")
+    assert bound.text == f"SELECT 1 FROM t WHERE {written}"
+
+
+@pytest.mark.parametrize(
+    ("dialect", "values", "written"),
+    [
+        (
+            "duckdb",
+            [None],
+            "THEN a = ANY($1) END FROM t WHERE CASE WHEN NOT $1 IS NULL THEN b = ANY($1) END",
+        ),
+        ("duckdb", [[None]], None),
+        ("duckdb", [[]], None),
+        (
+            "clickhouse",
+            [None],
+            "CAST(NULL AS Nullable(Bool)) FROM t WHERE CAST(NULL AS Nullable(Bool))",
+        ),
+        ("clickhouse", [[]], "FALSE FROM t WHERE FALSE"),
+        ("clickhouse", [["x", None]], "(NOT (b IS NULL) AND has(@1, b))"),
+    ],
+)
+def test_a_kept_statement_is_told_of_the_nulls_of_the_list_bound_to_it(
+    dialect: str, values: list[Any], written: str | None
+) -> None:
+    """REQ-913, REQ-2236: a list bound to a null, to none or with a null in it is compared as
+    PostgreSQL compares it, and the same statement's next list in the form it had."""
+    lowered = lowered_statement(
+        _tree("SELECT a = ANY($1) FROM t WHERE b = ANY($1)"), dialect, generated=False
+    )
+    before = lowered.bound(bind_style.DIALECT, [["x"]]).text
+    told = lowered.bound(bind_style.DIALECT, values).text
+    assert lowered.bound(bind_style.DIALECT, [["x"]]).text == before
+    if written is None:
+        assert told == before
+    else:
+        assert told != before
+        assert told.endswith(written)
+
+
 def test_positional_values_follow_the_written_text() -> None:
     # The WITH clause is written ahead of the body the generator writes first.
     bound = _bound("trino", bind_style.QMARK, VALUES)

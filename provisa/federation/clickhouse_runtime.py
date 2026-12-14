@@ -108,13 +108,71 @@ def _parameter_type(value: Any) -> str:
         return "Date"
     if isinstance(value, str):
         return "String"
+    if isinstance(value, (list, tuple)):
+        return _list_type(value)
     raise TypeError(f"ClickHouse cannot bind a value of type {type(value).__name__!r}")
+
+
+def _list_type(values: Sequence[Any]) -> str:
+    """The ClickHouse type a bound list is sent as: an array of the one type that holds each of
+    its values, nullable where one is null."""
+    held = [value for value in values if value is not None]
+    types = {_parameter_type(value) for value in held}
+    if len(types) > 1 and types <= {"Int64", "Float64"}:
+        types = {"Float64"}
+    if len(types) > 1:
+        raise TypeError(f"ClickHouse cannot bind a list of values of {', '.join(sorted(types))}")
+    # A list of no value has no type of its own: '[]' is read as one of text, which casts to any.
+    (element,) = types or {"String"}
+    return f"Array({element if len(held) == len(values) else f'Nullable({element})'})"
 
 
 #: How the engine takes a statement's values (REQ-913, REQ-1194): each parameter a typed
 #: ClickHouse server-side parameter (``{pN:Type}``), written at the one render, its value sent by
 #: name as data, never written into the text; a repeated parameter names its one value each time.
 TYPED_PARAMETERS = clickhouse_typed(_parameter_type, compiled=True)
+
+
+class _SentAsWritten:
+    """A value's text as the server reads it. Each client sends what it has no form for as its
+    ``str``."""
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+
+    def __str__(self) -> str:
+        return self._text
+
+
+def _list_text(values: Sequence[Any]) -> _SentAsWritten:
+    """A bound list as the text the server reads an array from. Neither client writes a list with
+    a null in it as the server reads one."""
+    import datetime as _dt
+
+    from clickhouse_connect.driver.binding import str_query_value
+
+    def written(value: Any) -> str:
+        if isinstance(value, _dt.datetime):  # to the microsecond its type holds
+            held = value if value.tzinfo is None else value.astimezone(_dt.UTC)
+            return f"'{held.strftime('%Y-%m-%d %H:%M:%S.%f')}'"
+        return str_query_value(value)
+
+    return _SentAsWritten(f"[{', '.join(map(written, values))}]")
+
+
+def _native_values(params: dict | None) -> dict | None:
+    """``params`` as clickhouse-driver takes them: it puts a value it has no form for within
+    quotes and escapes nothing in it."""
+    from clickhouse_driver.util.escape import escape_chars_map
+
+    if not params:
+        return None
+    return {
+        name: _SentAsWritten("".join(escape_chars_map.get(c, c) for c in str(value)))
+        if isinstance(value, _SentAsWritten)
+        else value
+        for name, value in params.items()
+    }
 
 
 def _server_text(params: dict | None) -> dict[str, str] | None:
@@ -374,14 +432,16 @@ class _NativeBackend:
             killer.disconnect()
 
     def command(self, sql: str, params: dict | None = None) -> None:
-        self._client.execute(sql, params or None)
+        self._client.execute(sql, _native_values(params))
 
     def query(self, sql: str, params: dict | None = None) -> tuple[list[tuple], list[str]]:
         # with_column_types=True → (rows, [(name, type), ...]); the driver stub types execute() as a
         # union (row-count int for DDL), so narrow it explicitly.
         qid = str(uuid.uuid4())
         with request_deadline.cancel_on_deadline(lambda: self._kill(qid)):
-            result = self._client.execute(sql, params or None, with_column_types=True, query_id=qid)
+            result = self._client.execute(
+                sql, _native_values(params), with_column_types=True, query_id=qid
+            )
         rows, cols = cast("tuple[list[tuple], list[tuple[str, str]]]", result)
         return [tuple(r) for r in rows], [c[0] for c in cols]
 
@@ -978,6 +1038,11 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         named = statement.parameters if statement.values else None
         if named is not None and not isinstance(named, dict):
             raise TypeError(f"a ClickHouse statement's values are by name, not {type(named)}")
+        if named is not None:
+            named = {
+                name: _list_text(value) if isinstance(value, (list, tuple)) else value
+                for name, value in named.items()
+            }
         return statement.text, named
 
     def run_sync(self, statement: BoundStatement) -> ResultStream:

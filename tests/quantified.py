@@ -116,6 +116,7 @@ MORE = [
     ),
     pytest.param(_over("ARRAY(SELECT n FROM {p})"), [], id="an array of rows"),
     pytest.param(_over("ARRAY(SELECT n FROM {p} WHERE k = 77)"), [], id="an array of no rows"),
+    pytest.param(_over("'{1,3,NULL}'"), [], id="text of numbers"),
     pytest.param(_over("ARRAY[id, n]"), [], id="a written list of columns"),
     pytest.param(_over("ARRAY[-1, 3]"), [], id="a written list of a negative number"),
     pytest.param(
