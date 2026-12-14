@@ -48,7 +48,7 @@ def _cq(
 
 _ROLE = {"id": "analyst"}
 _SCHEMA = object()
-_CTX = SimpleNamespace()
+_CTX = SimpleNamespace(exact_decimals=False)
 _RLS = object()
 _DIRECTIVES = QueryDirectives()
 
@@ -80,6 +80,7 @@ def _request(state, **over) -> PlanRequest:
         query="{ orders { orderId } }",
         variables=None,
         eligible=True,
+        exact_decimals=False,
     )
     kwargs.update(over)
     return PlanRequest(state, **kwargs)

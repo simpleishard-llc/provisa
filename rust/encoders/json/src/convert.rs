@@ -1,40 +1,55 @@
 //! `serialize.column_value`: a raw value as JSON writes it. A JSON-typed column's text parsed
 //! (`json_value`, the strings at its `json_text` key paths parsed again), an integer-typed
 //! column's Decimal as its int (`integer_value`), a Float-declared column's Decimal as the JSON
-//! number of its digits (`number_value`), any other value through `_convert_value`.
+//! number of its digits (`number_value`), any other value through `_convert_value`. A decimal is the
+//! string of its exact digits, or where exact decimals are off (REQ-2171, JSON FORM SETTINGS) the
+//! JSON number of them, at every depth; its NaN and infinities are strings under either.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::json;
-use crate::pyval::{err, Error, Res, P};
+use crate::pyval::{err, Dec, Res, P};
 use crate::pywrite;
 use crate::text;
 
+/// What the encoder knows of a JSON value's insides: `ColumnRef`'s `json_text` and `json_decimals`
+/// key paths, and whether exact decimals are on (`exact_decimals`).
+#[derive(Default)]
+pub struct JsonPaths {
+    pub text: HashSet<Vec<u8>>,
+    pub decimals: HashSet<Vec<u8>>,
+    pub exact: bool,
+}
+
 #[derive(Clone)]
 pub enum Mode {
+    /// Any other value, a decimal the string of its exact digits.
     Convert,
+    /// Any other value, a decimal the JSON number of its exact digits (exact decimals off).
+    Digits,
     Integer,
     /// `col.number`: declared a GraphQL Float (money, an unsized numeric; REQ-2171).
     Number,
-    /// `col.json`, with `col.json_text`.
-    Json(Arc<HashSet<Vec<u8>>>),
+    /// `col.json`.
+    Json(Arc<JsonPaths>),
     /// `col.built` (REQ-2404): JSON the engine built from the statement Provisa compiled. Its text is
     /// written as its bytes, with no parse, no tree and no second write; `checked`, it is first
     /// looked through for what only a stored value brings (`json::suspect`). A value the driver
     /// already read is written as `Json`'s is.
-    Built { paths: Arc<HashSet<Vec<u8>>>, checked: bool },
+    Built { paths: Arc<JsonPaths>, checked: bool },
 }
 
-/// `_convert_value(p)`.
-pub fn convert<'a>(p: P<'a>) -> P<'a> {
+/// `_convert_value(p, exact_decimals)`.
+pub fn convert<'a>(p: P<'a>, exact: bool) -> P<'a> {
     match p {
-        P::Dec(ref d) => {
+        P::Dec(ref d) if exact => {
             let mut t = Vec::new();
             text::decimal_f(&mut t, d);
             P::Str(Cow::Owned(t))
         }
+        P::Dec(ref d) => digits(d),
         P::DecSpecial(s) => P::Str(Cow::Owned(s.into_owned().into_bytes())),
         P::Td(..) | P::Iv(..) => {
             let mut t = Vec::new();
@@ -51,10 +66,43 @@ pub fn convert<'a>(p: P<'a>) -> P<'a> {
             pywrite::temporal_text(&mut t, &p);
             P::Str(Cow::Owned(t))
         }
-        P::Dict(e) => P::Dict(e.into_iter().map(|(k, v)| (k, convert(v))).collect()),
-        P::List(v) => P::List(v.into_iter().map(convert).collect()),
+        P::Dict(e) => P::Dict(e.into_iter().map(|(k, v)| (k, convert(v, exact))).collect()),
+        P::List(v) => P::List(v.into_iter().map(|x| convert(x, exact)).collect()),
+        P::Tuple(_) if !exact => entry(p),
         other => other,
     }
+}
+
+/// A map's entry, written as it is but for its decimals, each the number of its digits.
+fn entry(p: P<'_>) -> P<'_> {
+    match p {
+        P::Dec(ref d) => digits(d),
+        P::Dict(e) => P::Dict(e.into_iter().map(|(k, v)| (k, entry(v))).collect()),
+        P::List(v) => P::List(v.into_iter().map(entry).collect()),
+        P::Tuple(v) => P::Tuple(v.into_iter().map(entry).collect()),
+        other => other,
+    }
+}
+
+/// The JSON number of a decimal's exact digits.
+fn digits<'a>(d: &Dec) -> P<'a> {
+    let mut t = Vec::new();
+    text::decimal_f(&mut t, d);
+    P::JNum(Cow::Owned(String::from_utf8(t).expect("decimal digits are ASCII")))
+}
+
+/// Whether `s` is a finite number as JSON spells one: what an engine writes of a decimal's digits,
+/// and not its `NaN` or `Infinity`.
+fn is_number(s: &[u8]) -> bool {
+    let run = |b: &[u8]| b.iter().take_while(|c| c.is_ascii_digit()).count();
+    let s = s.strip_prefix(b"-").unwrap_or(s);
+    let whole = run(s);
+    if whole == 0 || (whole > 1 && s[0] == b'0') {
+        return false;
+    }
+    let Some(fraction) = s[whole..].strip_prefix(b".") else { return whole == s.len() };
+    let n = run(fraction);
+    n > 0 && n == fraction.len()
 }
 
 /// `integer_value(p, field)`.
@@ -85,31 +133,28 @@ pub fn integer<'a>(p: P<'a>, field: &str) -> Res<P<'a>> {
     }
 }
 
-/// `number_value(p, field)`: a Decimal as the JSON number of its exact digits, a Decimal NaN or
-/// infinity refused by name.
-pub fn number<'a>(p: P<'a>, field: &str) -> Res<P<'a>> {
+/// `number_value(p)`: a Decimal as the JSON number of its exact digits, its NaN and infinities as
+/// their strings (REQ-2171), as a float's are.
+pub fn number(p: P<'_>) -> P<'_> {
     match p {
-        P::Dec(ref d) => {
-            let mut t = Vec::new();
-            text::decimal_f(&mut t, d);
-            Ok(P::JNum(Cow::Owned(String::from_utf8(t).expect("decimal digits are ASCII"))))
-        }
-        P::DecSpecial(s) => Err(Error::ValueRefused(field.to_string(), format!("holds {s}, a number JSON cannot carry"))),
-        other => Ok(other),
+        P::Dec(ref d) => digits(d),
+        P::DecSpecial(s) => P::Str(Cow::Owned(s.into_owned().into_bytes())),
+        other => other,
     }
 }
 
-/// `json_value(p, field, json_text)`.
-pub fn json_value<'a>(p: P<'a>, field: &str, json_text: &HashSet<Vec<u8>>) -> Res<P<'a>> {
+/// `json_value(p, field, col)`.
+pub fn json_value<'a>(p: P<'a>, field: &str, paths: &JsonPaths) -> Res<P<'a>> {
     let v = match p {
         P::Str(Cow::Borrowed(s)) => json::parse_column_text(s, field)?,
         P::Str(s) => json::parse_column_text(&s, field)?.into_owned(),
         other => other,
     };
-    walk(v, field, json_text, &mut Vec::new())
+    walk(v, field, paths, &mut Vec::new())
 }
 
-fn walk<'a>(v: P<'a>, field: &str, json_text: &HashSet<Vec<u8>>, path: &mut Vec<u8>) -> Res<P<'a>> {
+/// `path` ends with the `.` its members' keys follow; a list's elements share their list's path.
+fn walk<'a>(v: P<'a>, field: &str, paths: &JsonPaths, path: &mut Vec<u8>) -> Res<P<'a>> {
     Ok(match v {
         P::Dict(e) => {
             let mut out = Vec::with_capacity(e.len());
@@ -117,12 +162,12 @@ fn walk<'a>(v: P<'a>, field: &str, json_text: &HashSet<Vec<u8>>, path: &mut Vec<
                 let len = path.len();
                 path.extend_from_slice(&k);
                 let x = match x {
-                    P::Str(Cow::Borrowed(s)) if !json_text.is_empty() && json_text.contains(path.as_slice()) => json::parse_column_text(s, field)?,
-                    P::Str(s) if !json_text.is_empty() && json_text.contains(path.as_slice()) => json::parse_column_text(&s, field)?.into_owned(),
+                    P::Str(Cow::Borrowed(s)) if !paths.text.is_empty() && paths.text.contains(path.as_slice()) => json::parse_column_text(s, field)?,
+                    P::Str(s) if !paths.text.is_empty() && paths.text.contains(path.as_slice()) => json::parse_column_text(&s, field)?.into_owned(),
                     x => x,
                 };
                 path.push(b'.');
-                let x = walk(x, field, json_text, path)?;
+                let x = walk(x, field, paths, path)?;
                 path.truncate(len);
                 out.push((k, x));
             }
@@ -131,20 +176,66 @@ fn walk<'a>(v: P<'a>, field: &str, json_text: &HashSet<Vec<u8>>, path: &mut Vec<
         P::List(items) => {
             let mut out = Vec::with_capacity(items.len());
             for x in items {
-                out.push(walk(x, field, json_text, path)?);
+                out.push(walk(x, field, paths, path)?);
             }
             P::List(out)
         }
-        other => convert(other),
+        P::Str(s) if !paths.decimals.is_empty() && paths.decimals.contains(path.strip_suffix(b".").unwrap_or(path)) && is_number(&s) => {
+            P::JNum(match s {
+                Cow::Borrowed(b) => String::from_utf8_lossy(b),
+                Cow::Owned(b) => Cow::Owned(String::from_utf8(b).expect("decimal digits are ASCII")),
+            })
+        }
+        other => convert(other, paths.exact),
     })
 }
 
 /// `column_value(p, col)`.
 pub fn column_value<'a>(p: P<'a>, mode: &Mode, field: &str) -> Res<P<'a>> {
     match mode {
-        Mode::Convert => Ok(convert(p)),
+        Mode::Convert => Ok(convert(p, true)),
+        Mode::Digits => Ok(convert(p, false)),
         Mode::Integer => integer(p, field),
-        Mode::Number => number(p, field),
+        Mode::Number => Ok(number(p)),
         Mode::Json(paths) | Mode::Built { paths, .. } => json_value(p, field, paths),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn column(text: &str, decimals: &[&str], exact: bool) -> String {
+        let paths = JsonPaths { text: HashSet::new(), decimals: decimals.iter().map(|p| p.as_bytes().to_vec()).collect(), exact };
+        let v = column_value(P::Str(Cow::Borrowed(text.as_bytes())), &Mode::Json(Arc::new(paths)), "f").unwrap();
+        let mut out = Vec::new();
+        pywrite::write(&mut out, &v, 0).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn a_decimals_string_is_its_digits_where_its_path_says_so() {
+        let held = r#"{"id":"7","fare":"12.30","tags":["1.10",null,"NaN"],"lines":[{"p":"-0.00"},{"p":"Infinity"}]}"#;
+        let written = r#"{"id":"7","fare":12.30,"tags":[1.10,null,"NaN"],"lines":[{"p":-0.00},{"p":"Infinity"}]}"#;
+        assert_eq!(column(held, &["fare", "tags", "lines.p"], false), written);
+        assert_eq!(column(held, &[], true), held);
+        // a list at the top: the value itself
+        assert_eq!(column(r#"["1.10",["2.20"]]"#, &[""], false), "[1.10,[2.20]]");
+    }
+
+    #[test]
+    fn a_number_in_json_keeps_its_digits() {
+        let held = r#"{"fare":12345678901234567890.1234567890}"#;
+        assert_eq!(column(held, &["fare"], false), held);
+    }
+
+    #[test]
+    fn only_a_number_json_spells_is_one() {
+        for s in ["0", "-1", "12.30", "0.00", "-0.5"] {
+            assert!(is_number(s.as_bytes()), "{s}");
+        }
+        for s in ["", "-", "01", "1.", ".5", "1e5", "NaN", "-Infinity", "1.2.3", " 1"] {
+            assert!(!is_number(s.as_bytes()), "{s}");
+        }
     }
 }

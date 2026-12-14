@@ -54,6 +54,7 @@ def _col(
     json_text=(),
     is_agg=False,
     integer=False,
+    exact=False,
 ):
     return ColumnRef(
         alias=None,
@@ -65,6 +66,7 @@ def _col(
         json=json_,
         json_text=frozenset(json_text),
         integer=integer,
+        exact_decimals=exact,
     )
 
 
@@ -82,32 +84,33 @@ def _body(rows, columns, root="t"):
     return json.loads(_document(rows, columns, root))["data"][root]
 
 
-# --- Decision 1: a DECIMAL is the JSON string of its exact digits --------------------------------
+# --- Decision 1: a DECIMAL is the JSON string of its exact digits, exact decimals on (REQ-2171) ---
 
 
+@pytest.mark.usefixtures("exact_decimals")
 class TestDecimal:
     def test_digits_past_a_float_are_kept(self):
-        got = _body([(Decimal("1234567890123456.78"),)], [_col("amount")])
+        got = _body([(Decimal("1234567890123456.78"),)], [_col("amount", exact=True)])
         assert got == [{"amount": "1234567890123456.78"}]
 
     def test_a_whole_decimal_past_2_53_is_exact(self):
-        got = _body([(Decimal("9007199254740993"),)], [_col("n")])
+        got = _body([(Decimal("9007199254740993"),)], [_col("n", exact=True)])
         assert got == [{"n": "9007199254740993"}]
 
     def test_nothing_fails_past_2_64(self):
         big = Decimal(2**64) * 1000 + 1
-        assert _body([(big,)], [_col("n")]) == [{"n": str(2**64 * 1000 + 1)}]
+        assert _body([(big,)], [_col("n", exact=True)]) == [{"n": str(2**64 * 1000 + 1)}]
 
     def test_positional_never_an_exponent(self):
         got = _rows(
             [(Decimal("0E-7"), Decimal("1E+3"), Decimal("1.23E+5"))],
-            [_col("zero"), _col("k"), _col("big")],
+            [_col(c, exact=True) for c in ("zero", "k", "big")],
         )
         assert got == [{"zero": "0.0000000", "k": "1000", "big": "123000"}]
 
     def test_an_aggregate_is_exact(self):
         got = serialize_aggregate(
-            [(Decimal("100.10"),)], [_col("amount", nested_in="aggregate.sum")], "t"
+            [(Decimal("100.10"),)], [_col("amount", nested_in="aggregate.sum", exact=True)], "t"
         )
         assert got["data"]["t"]["aggregate"]["sum"]["amount"] == "100.10"
 
@@ -548,7 +551,7 @@ def test_a_rows_cache_hit_keeps_infinities_and_intervals():
         timedelta(days=2),
         Decimal("12345678901234567890.12"),
     )
-    cols = [_col(c) for c in ("d", "tz", "ts", "i", "td", "n")]
+    cols = [_col(c, exact=True) for c in ("d", "tz", "ts", "i", "td", "n")]
     miss = _body([row], cols)
     entry = decode_entry(encode_rows_entry([row], [c.field_name for c in cols], None))
     hit = entry_as_result(entry)
@@ -593,7 +596,7 @@ def test_ndjson_writes_the_values_the_json_answer_writes():
     from provisa.executor.formats.ndjson import rows_to_ndjson
 
     row = (Decimal("1234567890123456.78"), infinite_date(1), '{"a": 1}', '{"a": 1}')
-    cols = [_col("amount"), _col("day"), _col("note"), _col("prefs", json_=True)]
+    cols = [_col("amount", exact=True), _col("day"), _col("note"), _col("prefs", json_=True)]
     line = json.loads(rows_to_ndjson([row], cols))
     assert line == {
         "amount": "1234567890123456.78",
@@ -781,12 +784,14 @@ class TestIntegersAreNumbers:
         )
         assert json.loads(dumps(result_records(result))) == [{"n": _HUGE}]
 
+    @pytest.mark.usefixtures("exact_decimals")
     def test_a_decimal_column_with_no_fraction_stays_a_string(self):
         result = QueryResult(
             rows=[(Decimal(_HUGE),)], column_names=["n"], column_types=["DECIMAL(38,0)"]
         )
         assert json.loads(dumps(result_records(result))) == [{"n": str(_HUGE)}]
 
+    @pytest.mark.usefixtures("exact_decimals")
     def test_a_duckdb_hugeint_read_through_arrow_is_a_number(self):
         import duckdb
 
@@ -808,7 +813,9 @@ class TestIntegersAreNumbers:
         ]
 
     def test_an_integer_column_in_graphql_is_a_number(self):
-        got = _body([(Decimal(_HUGE), Decimal(_HUGE))], [_col("h", integer=True), _col("d")])
+        got = _body(
+            [(Decimal(_HUGE), Decimal(_HUGE))], [_col("h", integer=True), _col("d", exact=True)]
+        )
         assert got == [{"h": _HUGE, "d": str(_HUGE)}]
 
     def test_the_compiler_marks_integer_columns_by_their_registered_type(self):
@@ -836,7 +843,7 @@ class TestIntegersAreNumbers:
             "{ customers_aggregate { aggregate { count sum { visits balance } "
             "max { visits } avg { visits } } } }"
         )
-        (compiled,) = compile_query(doc, _ctx(), None)
+        (compiled,) = compile_query(doc, _ctx().with_exact_decimals(), None)
         marks = {(c.nested_in, c.field_name): c.integer for c in compiled.columns}
         assert marks[("aggregate.sum", "visits")] is True
         assert marks[("aggregate.max", "visits")] is True
@@ -900,7 +907,7 @@ class TestDecimalCursor:
             sql="",
             params=[],
             root_field="t",
-            columns=[_col("amount"), _col("id")],
+            columns=[_col("amount", exact=True), _col("id")],
             sources=set(),
             sort_columns=["amount", "id"],
             page_size=1,

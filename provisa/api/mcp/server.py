@@ -506,6 +506,7 @@ def build_mcp_server(state: Any):
         # Async on the MCP loop by necessity: the MCP SDK dispatches tools as coroutines on
         # its own loop, which must keep serving other calls while this one runs.
         from provisa.core.statement_warnings import collecting
+        from provisa.executor.serialize import json_decimals
 
         with _request_span(_tracer, f"mcp.{name}", transport="mcp"):  # REQ-1910
             # REQ-1350: what a tool's answers say about themselves goes in its result.
@@ -521,7 +522,7 @@ def build_mcp_server(state: Any):
                     if said is None:
                         raise
                     raise said from None
-            return _with_warnings(result, found)
+            return json_decimals(_with_warnings(result, found))  # REQ-2171
 
     def _tool(fn):
         """Register ``fn`` as an MCP tool run by :func:`_governed`."""

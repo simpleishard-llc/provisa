@@ -226,14 +226,13 @@ async def _execute_graphql(
 def _graphql_value(cq: Any, result: Any, *, aggregate: bool) -> Any:  # noqa: ANN401
     """A root field's value as GraphQL answers it (the Rust encoder's JSON, REQ-2194): its rows,
     or an aggregate's map; read back as the Python value this executor hands its caller."""
-    import json
-
+    from provisa.api.json_response import loads
     from provisa.executor.json_encoders import graphql_aggregate, graphql_field, result_batches
 
     batches = result_batches(result)
     if aggregate:
-        return json.loads(graphql_aggregate(batches, cq.columns, cq.agg_alias))
-    return json.loads(graphql_field(batches, cq.columns, cq.result_limit).body)
+        return loads(graphql_aggregate(batches, cq.columns, cq.agg_alias))
+    return loads(graphql_field(batches, cq.columns, cq.result_limit).body)
 
 
 async def _execute_sql(query: str, role: str, app_state: Any, deliver: "Delivery | None") -> dict:
@@ -346,8 +345,7 @@ async def _execute_grpc_masked_read(
     (``resolve_read_mask`` → ``grpc_table_to_graphql``), compiled and run as every row read is,
     and each row keyed by proto field with its relations nested, as the servicer and the HTTP
     proxy answer it (a to-one an object, a to-many a list)."""
-    import json
-
+    from provisa.api.json_response import loads
     from provisa.executor.json_encoders import graphql_field, result_batches
     from provisa.grpc.query_ir import grpc_table_to_graphql, resolve_read_mask
 
@@ -361,7 +359,7 @@ async def _execute_grpc_masked_read(
     graphql_text, _no_variables = lowered  # no filter or parameter is passed
     cq, result = await _run_single_compiled_graphql(graphql_text, role, app_state, deliver)
     answer = graphql_field(result_batches(result), cq.columns)
-    rows = [read_mask.restrict_row(row) for row in json.loads(answer.body)]
+    rows = [read_mask.restrict_row(row) for row in loads(answer.body)]
     columns = [*read_mask.columns, *(relation.field for relation in read_mask.relations)]
     return {"columns": columns, "rows": rows}
 
