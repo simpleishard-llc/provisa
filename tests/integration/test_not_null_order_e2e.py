@@ -136,6 +136,18 @@ def _config() -> dict:
                 table(sid, _ZONES, {"id": "integer"}),
             )
         ],
+        # A join is answered only where a relationship approves it.
+        "relationships": [
+            {
+                "id": f"{sid}-trip-zone",
+                "source_table_id": f"{sid}_{_TRIPS}",
+                "target_table_id": f"{sid}_{_ZONES}",
+                "source_column": "zone",
+                "target_column": "id",
+                "cardinality": "many-to-one",
+            }
+            for sid in sources
+        ],
     }
 
 
