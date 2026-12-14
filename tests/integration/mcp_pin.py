@@ -30,6 +30,8 @@ from __future__ import annotations
 import secrets
 from pathlib import Path
 
+from tests.workflow_log import masked
+
 #: The local account a test server's MCP agent acts for.
 PRINCIPAL = "mcp-harness-agent"
 
@@ -70,7 +72,7 @@ def seat_principal(platform_url: str) -> None:
         with engine.connect() as conn:
             seated = conn.execute(held).first() is not None
         if not seated:
-            secret = secrets.token_urlsafe(32).encode("utf-8")
+            secret = masked(secrets.token_urlsafe(32)).encode("utf-8")
             try:
                 with engine.begin() as conn:
                     conn.execute(
