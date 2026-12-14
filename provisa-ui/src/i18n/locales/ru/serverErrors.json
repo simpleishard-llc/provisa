@@ -503,6 +503,7 @@
       "registry_field_required": "Источник '{{source}}': для аутентификации в реестре схем '{{method}}' требуется {{field}}",
       "registry_path_not_absolute": "Источник '{{source}}': {{field}} должен быть абсолютным путём, получено '{{path}}'",
       "column_scope_invalid": "У столбца '{{column}}' область '{{scope}}'; область столбца — одна из {{scopes}}",
+      "declared_size_missing": "Столбец '{{column}}': чтобы объявить его размер, нужен числовой тип с точностью и масштабом",
       "column_alias_taken": "Все столбцы {{columns}} таблицы '{{table}}' имеют псевдоним '{{alias}}'; псевдоним столбца уникален в пределах таблицы",
       "column_field_name_taken": "Все столбцы {{columns}} таблицы '{{table}}' стали бы полем GraphQL '{{field}}'; задайте одному из них собственный псевдоним",
       "microsoft_365_invalid": "Источник Microsoft 365 {{source}}: {{error}}",

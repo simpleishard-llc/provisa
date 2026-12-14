@@ -625,6 +625,8 @@ export interface TableMetadata {
 export interface ColumnMetadata {
   name: string;
   dataType: string;
+  /** REQ-826: dataType while its size was measured from the data and not declared; else null. */
+  measuredType?: string | null;
   /** REQ-2171: the subtype the column registers as; dataType is its base. */
   subtype?: string | null;
   comment: string | null;
