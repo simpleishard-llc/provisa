@@ -81,6 +81,7 @@ class _Policy:
 
     def __init__(self) -> None:
         self.asked: list[dict] = []
+        self.connections = 0
         self.approve()
 
     def approve(self) -> None:
@@ -98,6 +99,12 @@ def served_policy():
     policy = _Policy()
 
     class _Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"  # a connection stays open for the next question
+
+        def setup(self) -> None:
+            super().setup()
+            policy.connections += 1
+
         def do_POST(self) -> None:  # noqa: N802 -- http.server's name
             policy.asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
             answer = json.dumps(policy.answer).encode()
@@ -563,3 +570,15 @@ def test_a_statement_that_reads_no_covered_table_is_not_asked_for(server, policy
     status, body = _http(server, _ROLE, "POST", "/data/sql", {"sql": "SELECT 1 AS id"})
     assert status == 200, body
     assert policy.asked == []
+
+
+def test_the_policy_is_asked_over_connections_that_are_kept(server, policy):
+    """REQ-2404: each request runs on its own thread's loop, and one after another they ask over
+    the connection their worker already has."""
+    before = policy.connections
+    for n in range(12):
+        sql = f"SELECT id FROM sales.orders WHERE id <> {100 + n}"
+        status, body = _http(server, _ROLE, "POST", "/data/sql", {"sql": sql})
+        assert status == 200, body
+    assert len(policy.asked) == 12, policy.asked
+    assert policy.connections - before <= _WORKERS

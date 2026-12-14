@@ -19,11 +19,21 @@ import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Any
 
 import httpx
 
-# Requirements: REQ-203, REQ-204, REQ-246, REQ-247
+from provisa.core import request_deadline
+
+# Requirements: REQ-203, REQ-204, REQ-246, REQ-247, REQ-2404
+
+# An HTTP hook's idle connections: how long one is kept for the next call, and how many at most.
+_IDLE_TTL_S = 30.0
+_MAX_IDLE = 32
+
+# How a call fails when the service ended the connection instead of answering on it.
+_ENDED = (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError)
 
 
 class FallbackPolicy(str, Enum):  # REQ-556
@@ -166,29 +176,110 @@ class ApprovalHook(ABC):  # REQ-203
     async def evaluate(self, request: ApprovalRequest) -> ApprovalResponse: ...
 
 
-class WebhookApprovalHook(ApprovalHook):  # REQ-246
-    """HTTP POST approval hook via httpx."""
+class _HttpApprovalHook(ApprovalHook):  # REQ-246, REQ-2404
+    """HTTP POST approval hook that keeps its connections between calls.
 
-    def __init__(self, config: ApprovalHookConfig) -> None:
-        self._url = config.url
+    Each request runs on its own thread's event loop (REQ-1882, provisa.core.connection_loop), and
+    an ``httpx.AsyncClient`` answers only on the loop that opened its connection, so the clients
+    are synchronous. Each holds one connection and serves one call at a time: a call takes an idle
+    one, or makes one, and gives it back once the whole answer is read. One whose call ended any
+    other way is dropped, so no call can read what was left of another's."""
+
+    _failed: str  # what the fallback's reason says of a call that got no answer
+
+    def __init__(self, config: ApprovalHookConfig, url: str) -> None:
+        self._url = url
         self._timeout = config.timeout_ms / 1000.0
         self._fallback = config.fallback
         self._breaker = CircuitBreaker(
             config.circuit_breaker_threshold, config.circuit_breaker_cooldown_s
         )
+        # Reading the trusted certificates is most of the cost of a client: read once.
+        self._ssl = httpx.create_ssl_context()
+        # Most recently used last, each with the time it was given back.
+        self._idle: list[tuple[httpx.Client, float]] = []
+        self._idle_lock = threading.Lock()
+
+    def _transport(self, limits: httpx.Limits) -> httpx.BaseTransport | None:
+        """What the connection is opened over; None for httpx's own."""
+        del limits
+        return None
+
+    def _new_client(self) -> httpx.Client:
+        limits = httpx.Limits(
+            max_connections=1, max_keepalive_connections=1, keepalive_expiry=_IDLE_TTL_S
+        )
+        return httpx.Client(
+            verify=self._ssl,
+            limits=limits,
+            transport=self._transport(limits),
+            # No cookie is taken: one set on a user's call would be sent with the next user's.
+            cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
+        )
+
+    def _take(self) -> httpx.Client | None:
+        with self._idle_lock:
+            return self._idle.pop()[0] if self._idle else None
+
+    def _give_back(self, client: httpx.Client) -> None:
+        now = time.monotonic()
+        with self._idle_lock:
+            self._idle.append((client, now))
+            # Oldest first: those past their time, and those over the most kept.
+            drop = 0
+            while len(self._idle) - drop > _MAX_IDLE or now - self._idle[drop][1] > _IDLE_TTL_S:
+                drop += 1
+            dropped, self._idle = self._idle[:drop], self._idle[drop:]
+        for old, _since in dropped:
+            old.close()
+
+    def _ask(self, payload: dict[str, Any]) -> httpx.Response:
+        """The service's answer, asked within the hook's timeout and the request's own deadline.
+
+        A kept connection may have been closed by the service, which can show only once the question
+        is sent. The question is then asked again, once, on a new connection: no answer was given,
+        so none is lost, and none is taken as given. A connection just opened that ends the same
+        way is the service failing, as is one that is slow."""
+        ends = time.monotonic() + self._timeout
+        client = self._take()
+        if client is not None:
+            try:
+                return self._post(client, payload, ends)
+            except _ENDED:
+                pass  # asked again below
+        return self._post(self._new_client(), payload, ends)
+
+    def _post(self, client: httpx.Client, payload: dict[str, Any], ends: float) -> httpx.Response:
+        left = ends - time.monotonic()
+        budget = request_deadline.remaining()
+        if budget is not None:
+            left = min(left, budget)
+        if left <= 0:
+            client.close()
+            raise httpx.PoolTimeout("no time left to ask the approval service")
+        try:
+            response = client.post(self._url, json=payload, timeout=left)
+        except BaseException:
+            client.close()
+            raise
+        self._give_back(client)
+        return response
 
     async def evaluate(self, request: ApprovalRequest) -> ApprovalResponse:
+        request_deadline.check()
         if not self._breaker.admits():
             return self._fallback_response("circuit breaker open")
 
         payload = _request_to_dict(request)
         try:
-            async with httpx.AsyncClient() as client:
-                resp = await client.post(self._url, json=payload, timeout=self._timeout)
-                resp.raise_for_status()
+            # Off the event loop: on a connection loop it runs inline, on its request's thread.
+            resp = await asyncio.to_thread(self._ask, payload)
+            resp.raise_for_status()
         except Exception:
+            # The request ran out of its own time: it ends, and says nothing of the service.
+            request_deadline.check()
             self._breaker.record_failure()
-            return self._fallback_response("webhook call failed")
+            return self._fallback_response(self._failed)
         self._breaker.record_success()
         return _answered(resp)
 
@@ -196,6 +287,15 @@ class WebhookApprovalHook(ApprovalHook):  # REQ-246
         if self._fallback == FallbackPolicy.ALLOW:
             return ApprovalResponse(approved=True, reason=f"fallback allow: {reason}")
         return ApprovalResponse(approved=False, reason=f"fallback deny: {reason}")
+
+
+class WebhookApprovalHook(_HttpApprovalHook):  # REQ-246
+    """HTTP POST approval hook via httpx."""
+
+    _failed = "webhook call failed"
+
+    def __init__(self, config: ApprovalHookConfig) -> None:
+        super().__init__(config, config.url)
 
 
 class GrpcApprovalHook(ApprovalHook):  # REQ-246, REQ-555
@@ -269,38 +369,17 @@ class GrpcApprovalHook(ApprovalHook):  # REQ-246, REQ-555
         return ApprovalResponse(approved=False, reason=f"fallback deny: {reason}")
 
 
-class UnixSocketApprovalHook(ApprovalHook):  # REQ-246
+class UnixSocketApprovalHook(_HttpApprovalHook):  # REQ-246
     """HTTP POST over Unix domain socket (for OPA / same-machine sidecars)."""
 
+    _failed = "unix socket call failed"
+
     def __init__(self, config: ApprovalHookConfig) -> None:
+        super().__init__(config, config.url or "http://localhost/evaluate")
         self._socket_path = config.socket_path
-        self._url = config.url or "http://localhost/evaluate"
-        self._timeout = config.timeout_ms / 1000.0
-        self._fallback = config.fallback
-        self._breaker = CircuitBreaker(
-            config.circuit_breaker_threshold, config.circuit_breaker_cooldown_s
-        )
 
-    async def evaluate(self, request: ApprovalRequest) -> ApprovalResponse:
-        if not self._breaker.admits():
-            return self._fallback_response("circuit breaker open")
-
-        payload = _request_to_dict(request)
-        try:
-            transport = httpx.AsyncHTTPTransport(uds=self._socket_path)
-            async with httpx.AsyncClient(transport=transport) as client:
-                resp = await client.post(self._url, json=payload, timeout=self._timeout)
-                resp.raise_for_status()
-        except Exception:
-            self._breaker.record_failure()
-            return self._fallback_response("unix socket call failed")
-        self._breaker.record_success()
-        return _answered(resp)
-
-    def _fallback_response(self, reason: str) -> ApprovalResponse:
-        if self._fallback == FallbackPolicy.ALLOW:
-            return ApprovalResponse(approved=True, reason=f"fallback allow: {reason}")
-        return ApprovalResponse(approved=False, reason=f"fallback deny: {reason}")
+    def _transport(self, limits: httpx.Limits) -> httpx.BaseTransport:
+        return httpx.HTTPTransport(uds=self._socket_path, verify=self._ssl, limits=limits)
 
 
 def create_hook(config: ApprovalHookConfig) -> ApprovalHook:  # REQ-246

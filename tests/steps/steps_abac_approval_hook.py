@@ -176,13 +176,13 @@ def when_query_references_table(shared_data):
     mock_resp.json.return_value = {"approved": True, "reason": "ok"}
     mock_resp.raise_for_status.return_value = None
 
-    async def fake_post(self, *args, **kwargs):  # noqa: ANN001
+    def fake_post(self, *args, **kwargs):  # noqa: ANN001
         captured["called"] = True
         captured["payload"] = kwargs.get("json")
         order.append("approval_hook")
         return mock_resp
 
-    with patch("httpx.AsyncClient.post", new=fake_post):
+    with patch("httpx.Client.post", new=fake_post):
         response = asyncio.run(hook.evaluate(request))
 
     # --- Position: BEFORE execution ----------------------------------------
@@ -284,7 +284,7 @@ def when_compiler_evaluates_query(shared_data):
     # The compiler only invokes the hook when scoping says it must.
     call_count = {"n": 0}
 
-    async def fake_post(self, *args, **kwargs):  # noqa: ANN001
+    def fake_post(self, *args, **kwargs):  # noqa: ANN001
         call_count["n"] += 1
         resp = MagicMock()
         resp.status_code = 200
@@ -292,7 +292,7 @@ def when_compiler_evaluates_query(shared_data):
         resp.raise_for_status.return_value = None
         return resp
 
-    with patch("httpx.AsyncClient.post", new=fake_post):
+    with patch("httpx.Client.post", new=fake_post):
         if triggered:
             response = asyncio.run(hook.evaluate(request))
             shared_data["response"] = response
@@ -511,13 +511,13 @@ def when_threshold_reached(shared_data):
 
     call_count = {"n": 0}
 
-    async def failing_post(self, *args, **kwargs):  # noqa: ANN001
+    def failing_post(self, *args, **kwargs):  # noqa: ANN001
         call_count["n"] += 1
         raise httpx_connect_error()
 
     # Drive exactly ``threshold`` consecutive failures through the real client.
     responses = []
-    with patch("httpx.AsyncClient.post", new=failing_post):
+    with patch("httpx.Client.post", new=failing_post):
         for _ in range(threshold):
             responses.append(asyncio.run(hook.evaluate(request)))
 
@@ -549,11 +549,11 @@ def then_circuit_opens_then_half_open(shared_data):
     # While open, the hook short-circuits and never calls the endpoint.
     open_call_count = {"n": 0}
 
-    async def tracking_post(self, *args, **kwargs):  # noqa: ANN001
+    def tracking_post(self, *args, **kwargs):  # noqa: ANN001
         open_call_count["n"] += 1
         raise httpx_connect_error()
 
-    with patch("httpx.AsyncClient.post", new=tracking_post):
+    with patch("httpx.Client.post", new=tracking_post):
         short_circuit_resp = asyncio.run(hook.evaluate(request))
 
     # No network call was made — the breaker short-circuited the request.
@@ -579,11 +579,11 @@ def then_circuit_opens_then_half_open(shared_data):
 
     trial_call_count = {"n": 0}
 
-    async def recovering_post(self, *args, **kwargs):  # noqa: ANN001
+    def recovering_post(self, *args, **kwargs):  # noqa: ANN001
         trial_call_count["n"] += 1
         return success_resp
 
-    with patch("httpx.AsyncClient.post", new=recovering_post):
+    with patch("httpx.Client.post", new=recovering_post):
         recovery_resp = asyncio.run(hook.evaluate(request))
 
     # The half-open trial request reached the endpoint exactly once.
