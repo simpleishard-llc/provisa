@@ -358,8 +358,10 @@ async def test_a_build_that_fails_for_another_reason_posts_no_check_event(posted
 
 
 async def test_a_group_build_posts_each_checked_table_s_verdict(posted):
+    from provisa.events.probe_baseline import Baseline
     from provisa.federation.replica_builds import _group_results
 
+    unprobed = Baseline(frozenset(), None)
     other = AUTH_KEY
     state = _state()
     state.replica_nodes[other] = AUTH
@@ -368,7 +370,7 @@ async def test_a_group_build_posts_each_checked_table_s_verdict(posted):
     prepared = {KEY: (None, table, None, None), other: (None, auth, None, None)}
     nodes = {KEY: NODE, other: AUTH}
     built = {"syslog": PreprocessError("bad host"), "auth": PreflightQuarantine("held")}
-    results = await _group_results(state, prepared, nodes, built, {})
+    results = await _group_results(state, prepared, nodes, built, {}, unprobed)
     assert isinstance(results[KEY], PreprocessError) and isinstance(
         results[other], PreflightQuarantine
     )
