@@ -471,6 +471,7 @@ def stream_rows_from_arrow(
     batches: Iterator[Any],
     *,
     on_release: Callable[[], None] | None = None,
+    declared: Any | None = None,
 ) -> ArrowStreamResult:
     """A lazy Arrow ``(schema, RecordBatch iterator)`` as the engine's streamed result: the
     ``run_sync`` of an engine whose one lazy primitive is Arrow (Snowflake, Databricks, BigQuery,
@@ -479,10 +480,11 @@ def stream_rows_from_arrow(
     (REQ-1867). A consumer of rows has each batch turned into row tuples as it pulls it
     (``arrow_table_rows``), so peak memory is one batch and draining the stream drains, and closes,
     the batches' own generator (REQ-1217). Column names and declared types come from the Arrow
-    schema (``arrow_type_name``); a zero-row result has the columns and no rows."""
+    schema (``arrow_type_name``), the types from ``declared``'s where the engine's own differs from
+    the batches' (ClickHouse's String of bytes); a zero-row result has the columns and no rows."""
     from provisa.executor.drivers.arrow_result import arrow_table_rows
 
-    types = [arrow_type_name(f.type) for f in schema]
+    types = [arrow_type_name(f.type) for f in (schema if declared is None else declared)]
     return ArrowStreamResult(
         schema, batches, types, to_rows=arrow_table_rows, on_release=on_release
     )

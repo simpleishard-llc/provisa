@@ -1066,7 +1066,9 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         route stays memory-bounded — no full ``QueryResult`` materialization (REQ-1217, Defect 3)."""
         schema, batches = self.run_arrow_stream(statement)
         return stream_rows_from_arrow(
-            *bytes_stream(schema, batches), on_release=getattr(batches, "close", None)
+            *bytes_stream(schema, batches),
+            on_release=getattr(batches, "close", None),
+            declared=schema,
         )
 
     def _whole(self, sql: str, params: dict | None) -> ResultStream:
@@ -1075,7 +1077,7 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
 
         schema, batches = self._backend.query_arrow_stream(sql, params)
         table = table_bytes_where_not_text(pa.Table.from_batches(batches, schema=schema))
-        return stream_rows_from_arrow(table.schema, iter(table.to_batches()))
+        return stream_rows_from_arrow(table.schema, iter(table.to_batches()), declared=schema)
 
     async def run(self, statement: BoundStatement) -> QueryResult:
         sql, params = self._driven(statement)

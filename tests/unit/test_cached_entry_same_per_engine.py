@@ -370,6 +370,7 @@ async def test_text_after_bytes_is_bytes_in_the_same_column(clickhouse):
     streamed = await _Cached(clickhouse(sql)).streamed()
     assert streamed.table.num_rows == 3 and len(streamed.table.column(0).chunks) > 1
     assert streamed.rows == [(b"\xff",), (b"a",), (b"\xfe",)]
+    assert streamed.column_types == ["VARCHAR"]  # a String, whatever it holds
     await _assert_every_hit_is_its_own_miss(clickhouse, sql)
 
 
