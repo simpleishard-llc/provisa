@@ -549,6 +549,44 @@ def _table_lookups(ctx: CompilationContext) -> TableLookups:
     return by_name, by_schema_name, by_field, by_catalog_name
 
 
+def tables_named(ctx: CompilationContext, table: exp.Table) -> list[tuple[str, str, str]]:
+    """Each registered table the name ``table`` may mean in the model ``ctx``, as its physical
+    ``(catalog, schema, table)``: the names :func:`normalized_tables` resolves by, in any letter
+    case, whatever the session running holds, and after them every name governance reads a
+    statement by (``stage2.context_table_map``). One for a name that names a table; several for an
+    unqualified name tables of several schemas share; none for a name the model has not."""
+    by_name, by_schema_name, by_field, by_catalog_name = context_derived(
+        ctx, "table_lookups", _table_lookups
+    )
+    name = table.name.lower()
+    if table.db:
+        schema = table.db.lower()
+        found = by_catalog_name.get((table.catalog.lower(), schema, name)) or by_schema_name.get(
+            (schema, name)
+        )
+        if found is not None:
+            return [found]
+        name = f"{schema}.{name}"
+    elif pairs := by_name.get(name) or ([by_field[name]] if name in by_field else []):
+        return sorted({by_schema_name[(schema.lower(), held.lower())] for schema, held in pairs})
+    return sorted(context_derived(ctx, "governed_names", _governed_names).get(name, ()))
+
+
+def _governed_names(ctx: CompilationContext) -> dict[str, set[tuple[str, str, str]]]:
+    """Each name governance reads a table of ``ctx`` by, in lower case, with the physical
+    ``(catalog, schema, table)`` of each table it is one of."""
+    from provisa.compiler.stage2 import context_table_map
+
+    physical = {
+        meta.table_id: (meta.catalog_name, meta.schema_name, meta.table_name)
+        for meta in ctx.tables.values()
+    }
+    names: dict[str, set[tuple[str, str, str]]] = {}
+    for said, table_id in context_table_map(ctx).items():
+        names.setdefault(said.lower(), set()).add(physical[table_id])
+    return names
+
+
 def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # REQ-641, REQ-913
     """Qualify and quote all table references using CompilationContext, in place; the statement
     returned is ``tree``.

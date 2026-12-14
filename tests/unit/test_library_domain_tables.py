@@ -33,6 +33,7 @@ from provisa.api import _meta_views
 from provisa.api.admin import reference_library_router as router
 from provisa.api.admin import term_finding_router as finding
 from provisa.api.errors import ApiError
+from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import domains, registered_tables, sources
@@ -453,6 +454,7 @@ def _state(owned: bool) -> Any:
         tables=[],
         role_build_inputs={"withdrawn_tables": []},
         stored_view_reads={_VIEW},
+        view_context=CompilationContext(),
         owned_view_reads={_VIEW} if owned else set(),
         bitemporal_view_reads={},
     )
