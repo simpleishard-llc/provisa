@@ -101,11 +101,7 @@ async def test_a_bulk_load_through_the_driver_is_whole_or_not_at_all(hints):  # 
     pool = SourcePool()
     await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints)
     try:
-        await pool.execute(
-            "shop",
-            pool.bound("shop", "CREATE UNIQUE INDEX one_order ON orders (id)", ()),
-        )
-        # An id the load holds twice: SQLite takes any value in an INTEGER column.
+        # A key the load holds twice.
         await load_and_fail(pool, "shop", "main", "orders", ("id", "region"), ["100", "x"])
     finally:
         await pool.close_all()

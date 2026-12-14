@@ -274,6 +274,10 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
                     res = client.query(
                         exec_sql, parameters=ch_params, settings={"query_id": query_id}
                     )
+                    if context.is_insert:
+                        # REQ-586: it answers no columns, and ClickHouse describes no INSERT: asked
+                        # to, it refused one whose rows it had just written.
+                        return QueryResult(rows=[], column_names=[])
                     names = result_names(client, exec_sql, ch_params, res.column_names)
                     return QueryResult(rows=[tuple(r) for r in res.result_rows], column_names=names)
                 # The result as Arrow (REQ-2194), its values those the row read gives.
