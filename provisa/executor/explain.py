@@ -477,6 +477,7 @@ async def explained_plan(plan: Any, state: Any, *, analyze: bool) -> dict[str, A
     pipeline's two entrances built it (REQ-1519, REQ-2222)."""
     from dataclasses import asdict
 
+    from provisa.core.domain_policy import value_without_key_marks
     from provisa.pgwire._pipeline import _execute_plan
     from provisa.transpiler.router import Route
 
@@ -491,7 +492,7 @@ async def explained_plan(plan: Any, state: Any, *, analyze: bool) -> dict[str, A
     )
     route_name = "ENGINE" if is_engine else "DIRECT"
     computed = computed_placements(plan, state)  # REQ-2378
-    return {
+    described = {
         "route": route_name,
         "route_reason": plan.route_reason,
         "dialect": dialect,
@@ -515,6 +516,7 @@ async def explained_plan(plan: Any, state: Any, *, analyze: bool) -> dict[str, A
             optimizations=(*plan.optimizations, *(c["label"] for c in computed)),
         ),
     }
+    return value_without_key_marks(described)  # REQ-039: no internal name leaves
 
 
 def computed_placements(plan: Any, state: Any) -> list[dict[str, str]]:  # REQ-2378
