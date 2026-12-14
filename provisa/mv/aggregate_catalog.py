@@ -174,8 +174,11 @@ def _reaggregate(node: exp.Expression, shape: AggregateShape) -> exp.Expression 
         count = shape.measures.get(("count", column)) if column else None
         if total is None or count is None:
             return None
+        # A decimal total, so a whole number's average keeps its fraction: times a decimal one, not
+        # cast to a numeric of no size, which DuckDB holds at three digits (REQ-826).
+        one = exp.Cast(this=exp.Literal.number(1), to=exp.DataType.build("numeric(1,0)"))
         return exp.Div(
-            this=exp.Cast(this=exp.Sum(this=_quoted(total)), to=exp.DataType.build("numeric")),
+            this=exp.Mul(this=one, expression=exp.Sum(this=_quoted(total))),
             expression=exp.Nullif(
                 this=exp.Sum(this=_quoted(count)), expression=exp.Literal.number(0)
             ),

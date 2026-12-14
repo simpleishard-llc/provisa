@@ -465,6 +465,36 @@ def test_an_aggregate_view_is_judged_by_the_columns_the_statement_reads():
     assert heaviest is not None and heaviest.floats == {"heaviest"}
 
 
+@pytest.mark.parametrize(("kind", "values"), [("DECIMAL(20,5)", (0.12345, 0.00002)),
+                                              ("INTEGER", (1, 2))])  # fmt: skip
+def test_an_average_read_from_a_views_totals_keeps_their_digits(kind, values):
+    """A view's total and count answer an average; DuckDB holds a decimal cast with no size at
+    three digits, and divides whole numbers of no cast as whole numbers."""
+    import duckdb
+
+    from provisa.transpiler.transpile import transpile_to_duckdb
+
+    view = _rollup()
+    view.sql = (
+        f'SELECT "region", SUM("price") AS "priced", COUNT("price") AS "n" '
+        f'FROM {_ORDERS} GROUP BY "region"'
+    )
+    sql = f'SELECT "region", AVG("price") AS "x" FROM {_ORDERS} GROUP BY "region"'
+    hit = _hit(sql, view, _model())
+    assert hit is not None
+    with duckdb.connect() as con:
+        for catalog, schema in (("pg", "public"), ("mat", "mv")):
+            con.execute(f"ATTACH ':memory:' AS {catalog}")
+            con.execute(f"CREATE SCHEMA {catalog}.{schema}")
+        con.execute(f"CREATE TABLE {_ORDERS} (region VARCHAR, price {kind})")
+        for value in values:
+            con.execute(f"INSERT INTO {_ORDERS} VALUES ('e', {value})")
+        con.execute(f"CREATE TABLE mat.mv.orders_by_region AS {view.sql}")
+        read = transpile_to_duckdb(hit.tree.sql(dialect="postgres"), generated=True)
+        [(_region, average)] = con.execute(read).fetchall()
+    assert float(average) == pytest.approx(sum(values) / 2, abs=1e-12)
+
+
 @pytest.mark.parametrize(("special", "answers"), [(0, True), (2, False)])
 async def test_a_float_the_view_holds_is_judged_by_its_stored_values_once_a_refresh(
     monkeypatch, special, answers
