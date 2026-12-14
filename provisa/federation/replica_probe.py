@@ -16,8 +16,9 @@ copy (``replica_state.source_token``); a read past its tolerance asks again, and
 the copy still holds what the source holds (``query_residency.ensure_resident``).
 
 The token kept is the copy's own, never the event loop's baseline
-(``node_freshness_state.probe_token``): that one moves when the loop's timer sees a change, before
-any build has read it, so it says nothing of what the copy holds.
+(``node_freshness_state.probe_token``, ``events.probe_baseline``): that one is kept only where an
+event loop polls the table, and a gated read asks the probe of a table no loop polls too (one under
+``probe`` with no cache_ttl).
 """
 
 # Requirements: REQ-855, REQ-860, REQ-982
@@ -60,8 +61,10 @@ async def source_token(state: Any, source: Any, table: Any, sources: list[Any]) 
         source,
         table,
         args,
-        probe_scalar=make_probe_scalar(engine),
-        source_probe=make_source_probe(state, build_adapter_loaders(state, engine), sources),
+        probe_scalar=make_probe_scalar(state, engine),
+        loader_probe=make_source_probe(state, build_adapter_loaders(state, engine), sources)(
+            source, table
+        ),
     )()
     try:
         return await probe()

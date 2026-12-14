@@ -288,6 +288,18 @@ async def set_node_state(
     )
 
 
+async def set_probe_baseline(conn: Any, node: str, token: str | None) -> None:
+    """The REQ-982 probe baseline of ``node`` is ``token``: what the source's probe answers while
+    its copy still holds what the source holds. None says nothing is known of the copy, so the
+    next token is a change (:func:`set_node_state` leaves a field it is given None for alone)."""
+    await conn.upsert(
+        node_freshness_state,
+        {"node": node, "probe_token": token},
+        index_elements=["node"],
+        update_columns=["probe_token"],
+    )
+
+
 async def record_refresh(conn: Any, node: str, *, at: Any, ok: bool) -> None:
     """REQ-961: stamp ``node``'s observed refresh state (the freshness-contract source). Called on
     every completed handle — success (``ok=True``) or failure (``ok=False``) — so a downstream periodic
