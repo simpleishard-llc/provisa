@@ -156,7 +156,7 @@ QMARK = BindStyle("qmark", positional=True, placeholder=_qmark)
 #: The Databricks SQL connector: ``?`` by occurrence, a list or a map written as a literal. The
 #: connector opens its session at a protocol version whose server reads no items of a nested
 #: parameter: a list sent beside the statement arrives empty, with no error.
-DATABRICKS = BindStyle("qmark", positional=True, placeholder=_qmark, nested_inline=True)
+DATABRICKS = BindStyle("databricks", positional=True, placeholder=_qmark, nested_inline=True)
 #: MySQL drivers: ``%s`` by occurrence, a literal ``%`` doubled.
 FORMAT = BindStyle("format", positional=True, placeholder=_format, percent_escaped=True)
 #: python-oracledb: ``:k`` for the k-th occurrence.
