@@ -1107,6 +1107,9 @@ async def test_a_build_puts_nothing_else_in_force_by_itself(state, monkeypatch) 
             assigned.add(name)
         sets(self, name, value)
 
+    # The tables' indexes are read after a build, on their own (REQ-2404): they decide how a nested
+    # read is stated and none of its rows, and are no part of what a build assigns.
+    monkeypatch.setattr("provisa.core.source_indexes.start", lambda _state: None)
     monkeypatch.setattr(OrgRuntime, "__setattr__", _set)
     await _build(state, masked=True, then=_unchanged)
     assert in_force

@@ -1242,12 +1242,13 @@ async def record_index_plan(
         if specs
         else None
     )
-    await conn.execute_core(
-        update(replica_state)
-        .where(_is(key), _t.completed_at == landed_at)
-        .values(index_state=state)
-    )
-    await config_stamp.advance(conn, config_stamp.INDEXES)
+    async with conn.transaction():
+        await conn.execute_core(
+            update(replica_state)
+            .where(_is(key), _t.completed_at == landed_at)
+            .values(index_state=state)
+        )
+        await config_stamp.advance(conn, config_stamp.INDEXES)
 
 
 async def record_view_index_plan(
@@ -1272,10 +1273,11 @@ async def record_view_index_plan(
         if specs
         else None
     )
-    await conn.execute_core(
-        update(mv_build_state).where(mv_build_state.c.mv_id == mv_id).values(index_state=state)
-    )
-    await config_stamp.advance(conn, config_stamp.INDEXES)
+    async with conn.transaction():
+        await conn.execute_core(
+            update(mv_build_state).where(mv_build_state.c.mv_id == mv_id).values(index_state=state)
+        )
+        await config_stamp.advance(conn, config_stamp.INDEXES)
 
 
 @dataclass(frozen=True)

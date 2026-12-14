@@ -144,7 +144,7 @@ def test_on_an_engine_a_table_nothing_is_told_of_is_read_once(product):
 def test_a_composite_key_needs_an_index_that_begins_with_all_of_it():
     sql = """
       SELECT "t0"."a", "r_read"."_value" AS "r" FROM "s"."p" AS "t0" LEFT JOIN (
-        SELECT "t1"."x" AS "_key0", "t1"."y" AS "_key1", JSON_ARRAYAGG(JSON_OBJECT('z': "t1"."z"))
+        SELECT "t1"."x" AS "_key0", "t1"."y" AS "_key1", JSON_AGG(JSON_OBJECT('z': "t1"."z"))
           AS "_value" FROM "s"."c" AS "t1" GROUP BY "t1"."x", "t1"."y") AS "r_read"
         ON "r_read"."_key0" = "t0"."a" AND "r_read"."_key1" = "t0"."b" WHERE "t0"."a" = 1"""
 
