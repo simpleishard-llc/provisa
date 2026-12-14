@@ -207,7 +207,7 @@ class EngineBackend:
 
     #: How the engine's driver takes a statement's values (REQ-913): a native runtime binds each
     #: parameter as its dialect writes it, the values a list. An engine whose driver takes them
-    #: another way names its own style (ClickHouse, Snowflake).
+    #: another way names its own style (ClickHouse, Snowflake, Fabric and Synapse, a URL engine).
     bind_style: BindStyle = DIALECT
 
     def bound_physical(

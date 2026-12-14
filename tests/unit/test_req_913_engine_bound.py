@@ -207,7 +207,6 @@ _TWO_VALUES = (
         ("mysql+pymysql://h/d", ("%s", "%s", "%s"), "x%%"),
         ("singlestoredb://h/d", ("%s", "%s", "%s"), "x%%"),
         ("mssql+pyodbc://h/d", ("?", "?", "?"), "x%"),
-        ("hana+hdbcli://h/d", ("?", "?", "?"), "x%"),
         ("oracle+oracledb://h/d", (":1", ":2", ":3"), "x%"),
     ],
 )
@@ -227,6 +226,18 @@ def test_a_url_engine_binds_as_its_driver_does(
         f"AND d LIKE '{like}' AND e <> '?' AND f = {third}"
     )
     assert params == ["x", 7, "x"]
+
+
+def test_a_hana_engine_binds_its_values_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Apart from the others: HANA's dialect refuses a value used twice or out of order by name."""
+    from provisa.federation.engine import build_engine
+
+    monkeypatch.setenv("PROVISA_ENGINE_URL", "hana+hdbcli://h/d")
+    backend = build_engine("sqlalchemy").backend
+    tree = _tree("SELECT a FROM t WHERE a = $1 AND b > $2 AND d <> 'x%'")
+    text, params = runtime_args(backend.bound_physical(tree, ["x", 7]))
+    assert text.replace('"', "") == "SELECT a FROM t WHERE a = ? AND b > ? AND d <> 'x%'"
+    assert params == ["x", 7]
 
 
 def test_a_url_engine_statement_without_values_is_run_as_its_text(
