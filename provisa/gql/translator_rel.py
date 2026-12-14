@@ -34,7 +34,6 @@ from provisa.gql.translator_helpers import (
     EitherWay,
     _is_bwd_for_candidate,
     either_way_joins,
-    _join_alias,
     _make_rel_joins,
     via_alias_for,
     via_column,
@@ -48,38 +47,6 @@ from provisa.gql.translator_types import CypherTranslateError
 #: The name a variable-length relationship's walk is held under when the pattern names no path
 #: (``MATCH (a)-[r*]->(b)``): one no statement can write, so it is never projected or shadowed.
 _WALK_OF = "__walk_of__"
-
-#: The meta key of a UNION branch's FROM holding the conditions that tie the branch to the outer
-#: row it is correlated to (a subpattern's, ``_lateral_bound``): the main query reads them from
-#: ``_lateral_conditions``, which name the main query's own joins; a branch has its own.
-LATERAL_ON = "provisa_lateral_on"
-
-
-def _branch_reads(
-    from_expr: "exp.Expression | None",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    lateral: bool,
-    held_before: "list[exp.Expression]",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    joins_before: "list[dict]",
-    extra_joins: "list[dict]",
-) -> "tuple[exp.Expression | None, list[dict]]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    """The FROM and joins of a UNION branch reading a hop by another of its relationships (an
-    undirected self-referential type's other way, another mapping of the type), and the outer-row
-    conditions it carries (LATERAL_ON). A hop from the outer row reads its own first table as its
-    FROM, tied to that row by its own first condition, as the main query does its own; a later hop
-    keeps the main query's FROM and the conditions the earlier hops tied it with."""
-    if lateral:
-        first, *rest = extra_joins
-        branch_from = first["table"].copy()
-        conditions = [*held_before, first["on"]]
-        branch_joins = joins_before + rest
-    else:
-        if from_expr is None or not held_before:
-            return from_expr, joins_before + extra_joins
-        branch_from = from_expr.copy()
-        conditions = list(held_before)
-        branch_joins = joins_before + extra_joins
-    branch_from.meta[LATERAL_ON] = [c.copy() for c in conditions]
-    return branch_from, branch_joins
 
 
 def _alternation_refused(rel: "RelPattern") -> CypherTranslateError:
@@ -154,7 +121,7 @@ class _RelJoinMixin:  # mixin for _Translator
         #: table (#303): the WHERE of the statement _build_from_joins builds the FROM of.
         _held_end_conditions: list[exp.Expression]
         _rel_step_endpoints: dict[int, tuple]
-        _branch_rel_steps: list[tuple[dict, int, tuple]]
+        _hop_names: dict[str, RelPattern]
         _anon_node_aliases: dict[tuple[int, str], str]
         _passthrough_vars: set[str]
         _all_rels_rel_vars: set[str]
@@ -164,6 +131,8 @@ class _RelJoinMixin:  # mixin for _Translator
         _all_rels_rel_col: str | None
         _all_rels_tgt_col: str | None
         _varlen_rel_vars: dict[str, str]
+
+        def _choose(self, candidates: list) -> Any: ...
 
         def _register_node(self, node: _NodePattern) -> None: ...
 
@@ -672,95 +641,16 @@ class _RelJoinMixin:  # mixin for _Translator
 
         return src_nm, tgt_nm, src_nm_explicit, tgt_nm_explicit, from_expr
 
-    def _apply_rel_join_candidates(
-        self,
-        rel: "RelPattern",
-        candidates: list,
-        src_var: "str | None",
-        src_nm: "NodeMapping",
-        tgt_nm: "NodeMapping",
-        clause: MatchClause,
-        from_expr: "exp.Expression | None",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        joins: "list[dict]",
-    ) -> "tuple[exp.Expression | None, list[dict]]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        """Apply primary and extra JOIN candidates to joins/from_expr."""
-        _refuse_optional_branches(clause, candidates)
-        join_type = "LEFT" if clause.optional else "INNER"
-        tgt_alias = tgt_nm.table_name
-        if src_var and src_var in self._cte_sources:
-            src_table_ref = self._var_table.get(src_var, (src_var, None))[0]
-        else:
-            src_table_ref = src_var or src_nm.table_name
-
-        primary_rm, primary_bwd = candidates[0]
-        # _make_rel_join derives orientation from labels for non-self-ref rels; mirror that
-        # here so the captured edge's start/end nodes match the emitted join (REQ-575).
-        _eff_bwd = (
-            (src_nm.type_name == primary_rm.target_label)
-            if primary_rm.source_label != primary_rm.target_label
-            else primary_bwd
-        )
+    def _hop_name(self, rel: "RelPattern", tgt_alias: str) -> str:
+        """What names the tables ``rel`` reads besides its ends (via_alias_for): its variable, or
+        its far end's alias; a further hop with no variable to the same end has a name of its own."""
         if rel.variable:
-            self._rel_var_types[rel.variable] = primary_rm.rel_type
-            _src_alias = src_var or src_nm.table_name
-            if _src_alias and src_nm and tgt_nm:
-                self._rel_var_endpoints[rel.variable] = (
-                    _src_alias,
-                    src_nm,
-                    tgt_alias,
-                    tgt_nm,
-                    _eff_bwd,
-                )
-
-        primary_joins = _make_rel_joins(
-            primary_rm,
-            primary_bwd,
-            tgt_nm,
-            tgt_alias,
-            src_table_ref,
-            src_nm,
-            join_type,
-            rel.variable,
-        )
-        self._register_rel_via(rel.variable, primary_rm)
-        joins_before = list(joins)
-        held_before = list(self._lateral_conditions)
-
-        # REQ-1586: a junction-backed edge emits [junction, target]; the lateral takes the first
-        # table as its FROM and its condition as the correlation, the rest stay ordinary joins.
-        lateral = bool(src_var and src_var in self._lateral_bound and from_expr is None)
-        if lateral:
-            from_expr = primary_joins[0]["table"]
-            self._lateral_conditions.append(primary_joins[0]["on"])
-            joins.extend(primary_joins[1:])
-        else:
-            joins.extend(primary_joins)
-
-        for extra_rm, extra_bwd in candidates[1:]:
-            extra_joins = _make_rel_joins(
-                extra_rm,
-                extra_bwd,
-                tgt_nm,
-                tgt_alias,
-                src_table_ref,
-                src_nm,
-                join_type,
-                rel.variable,
-            )
-            branch_from, branch_joins = _branch_reads(
-                from_expr, lateral, held_before, joins_before, extra_joins
-            )
-            # The branch is of its own relationship type, which its type(r) names.
-            self._extra_path_branches.append(
-                (
-                    branch_from,
-                    branch_joins,
-                    {},
-                    {rel.variable: extra_rm.rel_type} if rel.variable else {},
-                )
-            )
-
-        return from_expr, joins
+            return rel.variable
+        name, n = tgt_alias, 0
+        while self._hop_names.setdefault(name, rel) is not rel:
+            n += 1
+            name = f"{tgt_alias}__hop{n}"
+        return name
 
     def _build_candidate_joins(
         self,
@@ -775,10 +665,10 @@ class _RelJoinMixin:  # mixin for _Translator
         from_expr: "exp.Expression | None",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         joins: "list[dict]",
     ) -> "tuple[exp.Expression | None, list[dict]]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        """Build and register joins for a resolved set of rel candidates."""
+        """Build and register joins for the hop's candidate: the one this reading of the
+        statement takes (_choose), or the two of a hop matched either way by one join."""
         either_way = _either_way(clause, candidates)
-        if not either_way:
-            _refuse_optional_branches(clause, candidates)
+        hop_name = self._hop_name(rel, tgt_alias)
         join_type = "LEFT" if clause.optional else "INNER"
         if src_var and src_var in self._cte_sources:
             src_table_ref = self._var_table.get(src_var, (src_var, None))[0]
@@ -810,7 +700,7 @@ class _RelJoinMixin:  # mixin for _Translator
                 else bwd,
                 # REQ-1586: the junction this hop traverses, under the same alias the joins use,
                 # so a path step's edge carries the junction's columns as its properties.
-                None if rm.via is None else (via_alias_for(rm, rel.variable or _tgt_alias), rm.via),
+                None if rm.via is None else (via_alias_for(rm, hop_name), rm.via),
             )
 
         if _src_alias and _tgt_alias:
@@ -836,7 +726,7 @@ class _RelJoinMixin:  # mixin for _Translator
             src_table_ref,
             src_nm,
             join_type,
-            rel.variable,
+            hop_name,
         )
         if either_way:
             other_rm, other_bwd = candidates[1]
@@ -848,7 +738,7 @@ class _RelJoinMixin:  # mixin for _Translator
                 src_table_ref,
                 src_nm,
                 join_type,
-                rel.variable,
+                hop_name,
             )
             from provisa.gql.select_builder import node_key
 
@@ -858,15 +748,12 @@ class _RelJoinMixin:  # mixin for _Translator
                 exp.EQ(
                     this=node_key(src_table_ref, src_nm), expression=node_key(tgt_alias, tgt_nm)
                 ),
-                f"{rel.variable or tgt_alias}__way",
+                f"{hop_name}__way",
             )
             self._rel_step_either_way[id(rel)] = forward_when
             if rel.variable:
                 self._rel_var_forward_when[rel.variable] = forward_when
-            candidates = candidates[:1]
         self._register_rel_via(rel.variable, primary_rm)
-        joins_before = list(joins)
-        held_before = list(self._lateral_conditions)
 
         # REQ-1586: a junction-backed edge emits [junction, target]; the lateral takes the first
         # table as its FROM and its condition as the correlation, the rest stay ordinary joins.
@@ -877,36 +764,6 @@ class _RelJoinMixin:  # mixin for _Translator
             joins.extend(primary_joins[1:])
         else:
             joins.extend(primary_joins)
-
-        for extra_rm, extra_bwd in candidates[1:]:
-            extra_joins = _make_rel_joins(
-                extra_rm,
-                extra_bwd,
-                tgt_nm,
-                tgt_alias,
-                src_table_ref,
-                src_nm,
-                join_type,
-                rel.variable,
-            )
-            branch_from, branch_joins = _branch_reads(
-                from_expr, lateral, held_before, joins_before, extra_joins
-            )
-            # Its path steps, which a named path over the hop fills (_build_from_joins).
-            branch_steps: dict[str, tuple[list, list]] = {}
-            if _src_alias and _tgt_alias:
-                self._branch_rel_steps.append(
-                    (branch_steps, id(rel), step_edge(extra_rm, extra_bwd))
-                )
-            # The branch is of its own relationship type, which its type(r) names.
-            self._extra_path_branches.append(
-                (
-                    branch_from,
-                    branch_joins,
-                    branch_steps,
-                    {rel.variable: extra_rm.rel_type} if rel.variable else {},
-                )
-            )
 
         return from_expr, joins
 
@@ -1109,9 +966,11 @@ class _RelJoinMixin:  # mixin for _Translator
                 self._rel_var_types[rel.variable] = ""
             return from_expr, joins, True
 
+        if not _either_way(clause, candidates):
+            _refuse_optional_branches(clause, candidates)
+            candidates = [self._choose(candidates)]
         tgt_alias = self._node_alias(tgt_node, tgt_nm, as_source=False)
         from_before, joins_before = from_expr, len(joins)
-        branches_before = len(self._extra_path_branches)
         from_expr, joins = self._build_candidate_joins(
             rel,
             candidates,
@@ -1125,18 +984,8 @@ class _RelJoinMixin:  # mixin for _Translator
             joins,
         )
         if new_source:
-            if len(self._extra_path_branches) != branches_before:
-                raise CypherTranslateError(
-                    f"A later MATCH starting at {src_var or 'a new node'} is read through one "
-                    "relationship type"
-                )
             self._join_new_source(src_node, src_nm, clause, joins, joins_before)
         if held_target:
-            if len(self._extra_path_branches) != branches_before:
-                raise CypherTranslateError(
-                    f"A relationship to {tgt_var}, a node the statement already holds, is read "
-                    "through one relationship type"
-                )
             from_expr = self._held_far_end(rel, from_before, from_expr, joins, joins_before)
         if alternation or id(candidates[0][0]) in self._alternation_types:
             self._name_alternation_types(rel, candidates[0][0], tgt_alias)
@@ -1293,7 +1142,9 @@ class _RelJoinMixin:  # mixin for _Translator
         value: it has no declared name."""
         via = combined.via
         assert via is not None and via.type_column is not None
-        column = via_column(via_alias_for(combined, rel.variable or tgt_alias), via.type_column)
+        column = via_column(
+            via_alias_for(combined, self._hop_name(rel, tgt_alias)), via.type_column
+        )
         whole = via.type_value is None and not via.type_values
         named = exp.Case(
             this=column,
@@ -1528,7 +1379,6 @@ class _RelJoinMixin:  # mixin for _Translator
                     _step_nodes: list[tuple[str, NodeMapping]] = []
                     _step_edges: list[tuple] = []
                     _step_ways: list[EitherWay | None] = []
-                    _step_rels: list[int] = []
                     _seen_aliases: set[str] = set()
 
                     def _add_step_node(_alias: str, _nm: "NodeMapping | None") -> None:
@@ -1551,7 +1401,6 @@ class _RelJoinMixin:  # mixin for _Translator
                             _add_step_node(_ta, _tnm)
                             _step_edges.append(_ep)
                             _step_ways.append(self._rel_step_either_way.get(id(_rel)))
-                            _step_rels.append(id(_rel))
                         elif _rel.variable and _rel.variable in self._rel_var_endpoints:
                             _vep = self._rel_var_endpoints[_rel.variable]
                             _sa, _snm, _ta, _tnm, _rev = _vep
@@ -1570,20 +1419,8 @@ class _RelJoinMixin:  # mixin for _Translator
                                 )
                             )
                             _step_ways.append(self._rel_var_forward_when.get(_rel.variable))
-                            _step_rels.append(id(_rel))
                     if _step_nodes or _step_edges:
                         self._path_steps[clause.variable] = (_step_nodes, _step_edges)
-                        for _branch_steps, _rel_id, _branch_edge in self._branch_rel_steps:
-                            if _rel_id in _step_rels:
-                                # A branch matching one hop by another candidate: the same path,
-                                # that hop's relationship as the branch matched it.
-                                _branch_steps[clause.variable] = (
-                                    _step_nodes,
-                                    [
-                                        _branch_edge if _id == _rel_id else _edge
-                                        for _id, _edge in zip(_step_rels, _step_edges, strict=True)
-                                    ],
-                                )
                         if clause.optional:
                             self._optional_paths.add(clause.variable)
                         if any(_step_ways):
@@ -1601,28 +1438,5 @@ class _RelJoinMixin:  # mixin for _Translator
             )
         if from_expr is None:
             raise CypherTranslateError("No MATCH clause produced a FROM table")
-
-        # Supplement each extra branch with primary joins it's missing.
-        # Extra branches are created with only joins_before+[extra_join], which
-        # excludes any joins added AFTER the branch point (e.g. a second OPTIONAL
-        # MATCH). Without this, the UNION ALL branch's SELECT can reference aliases
-        # that don't exist in that branch.
-        if self._extra_path_branches:
-            primary_aliases = {_join_alias(j["table"]): j for j in joins}
-            patched: list[tuple] = []
-            for (
-                extra_from,
-                extra_joins,
-                extra_path_steps_map,
-                rel_types,
-            ) in self._extra_path_branches:
-                branch_aliases = {_join_alias(j["table"]) for j in extra_joins}
-                supplement = [
-                    pj for alias, pj in primary_aliases.items() if alias not in branch_aliases
-                ]
-                patched.append(
-                    (extra_from, extra_joins + supplement, extra_path_steps_map, rel_types)
-                )
-            self._extra_path_branches = patched
 
         return from_expr, joins

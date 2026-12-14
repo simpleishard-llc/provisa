@@ -15,7 +15,8 @@ orjson's ``dumps`` is not used: PYSEC-2026-4406 (a heap overflow closing nested 
 output) has no fixed release, and a row value may be a nested array. The body is byte for byte
 what ``orjson.dumps(content, default=..., option=OPT_NON_STR_KEYS | OPT_SERIALIZE_NUMPY)`` wrote:
 compact separators, UTF-8 text, orjson's float spelling (``1e-7``, ``0.00001``, ``1e+16``; a
-non-finite float is ``null``), orjson's UUID, enum, dataclass and numpy forms, non-string keys written as strings, and orjson's nesting limit.
+non-finite float is ``null``), orjson's UUID, enum, dataclass and numpy forms, non-string keys
+written as strings, and orjson's nesting limit.
 
 A data route returns this response directly, built from its rows. FastAPI otherwise runs
 ``jsonable_encoder`` over a returned dict before any response class sees it: a full Python walk of

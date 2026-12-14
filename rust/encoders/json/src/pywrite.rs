@@ -49,7 +49,7 @@ fn duration(out: &mut Vec<u8>, p: &P) {
 pub fn temporal_text(out: &mut Vec<u8>, p: &P) {
     match p {
         P::Date(d) => text::date_json(out, *d),
-        P::Dt(dt) => text::dt_json(out, dt, true),
+        P::Dt(dt) => text::dt_json(out, dt),
         P::Time(us) => text::time_iso(out, *us, true),
         P::InfDate(s) | P::InfDt(s, _) => out.extend_from_slice(if *s > 0 { b"infinity" } else { b"-infinity" }),
         _ => unreachable!(),
@@ -75,10 +75,8 @@ pub fn write(out: &mut Vec<u8>, p: &P, depth: usize) -> Res<()> {
         P::Bytes(b) => quoted(out, |t| text::hex_text(t, b)),
         P::Dec(d) => quoted(out, |t| text::decimal_f(t, d)),
         P::DecSpecial(s) => fmt::write_str(out, special_f(s).as_bytes()),
-        P::Date(d) => quoted(out, |t| text::date_json(t, *d)),
-        P::InfDate(s) | P::InfDt(s, _) => out.extend_from_slice(if *s > 0 { b"\"infinity\"" } else { b"\"-infinity\"" }),
-        P::Dt(dt) => quoted(out, |t| text::dt_json(t, dt, false)),
-        P::Time(us) => quoted(out, |t| text::time_iso(t, *us, false)),
+        // A map's entry reaches here with its dates and times unconverted: written as at any depth.
+        P::Date(_) | P::Dt(_) | P::Time(_) | P::InfDate(_) | P::InfDt(..) => quoted(out, |t| temporal_text(t, p)),
         P::Td(..) | P::Iv(..) => quoted(out, |t| duration(t, p)),
         P::Mdn(m, d, n) => {
             out.push(b'[');

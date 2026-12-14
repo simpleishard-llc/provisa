@@ -8,13 +8,14 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useGraphiQL, useGraphiQLActions } from "@graphiql/react";
 import { operationNameOf } from "./graphqlOperationName";
 
 /** Opens a new GraphiQL tab holding a query handed to the page, and runs it when asked.
  *  Mounted once per hand-off (keyed by the caller), whether the page was just opened or was
- *  already open. */
+ *  already open. Once the query it ran has an answer (or an error), it marks the page, which a
+ *  demo's tour waits for before it explains the answer (REQ-2010). */
 export function OpenFromNav({ query, autoRun }: { query: string; autoRun: boolean }) {
   const { addTab, updateActiveTabValues, run } = useGraphiQLActions();
   const queryEditor = useGraphiQL((s) => s.queryEditor);
@@ -22,6 +23,9 @@ export function OpenFromNav({ query, autoRun }: { query: string; autoRun: boolea
   // on one line, so it opens as Prettify would leave it (comments kept).
   const prettifyQuery = useGraphiQL((s) => s.onPrettifyQuery);
   const done = useRef(false);
+  const [ran, setRan] = useState(false);
+  // GraphiQL empties the tab's response as a run starts, and fills it with each answer.
+  const answered = useGraphiQL((s) => !s.isFetching && Boolean(s.tabs[s.activeTabIndex].response));
 
   // Wait for queryEditor to become available (it's set asynchronously by GraphiQL).
   useEffect(() => {
@@ -44,7 +48,11 @@ export function OpenFromNav({ query, autoRun }: { query: string; autoRun: boolea
       // tour hands over one query after another, each its own titled tab).
       updateActiveTabValues({ query: text, operationName: operationNameOf(text) });
       queryEditor.setValue(text);
-      if (autoRun) timer = setTimeout(() => run(), 100);
+      if (autoRun)
+        timer = setTimeout(() => {
+          run();
+          setRan(true);
+        }, 100);
     };
     void open();
     return () => {
@@ -53,5 +61,5 @@ export function OpenFromNav({ query, autoRun }: { query: string; autoRun: boolea
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per mount, when queryEditor becomes available (guarded by done); the caller remounts it per hand-off
   }, [queryEditor]);
-  return null;
+  return ran && answered ? <span hidden data-graphql-answered /> : null;
 }

@@ -245,14 +245,14 @@ pub fn date_json(out: &mut Vec<u8>, days: i64) {
 }
 
 /// A timestamp as PostgreSQL's JSON writes it, a timestamptz in UTC whatever its zone
-/// (REQ-1908, REQ-2171): `2024-01-02T03:04:05.5`, `0044-03-15T01:02:03+00:00 BC`. `strip` drops
-/// the fraction's trailing zeros.
-pub fn dt_json(out: &mut Vec<u8>, dt: &Dt, strip: bool) {
+/// (REQ-1908, REQ-2171), no trailing zeros in its fraction: `2024-01-02T03:04:05.5`,
+/// `0044-03-15T01:02:03+00:00 BC`.
+pub fn dt_json(out: &mut Vec<u8>, dt: &Dt) {
     let us = dt.local_us - dt.offset.unwrap_or(0) as i128 * 1_000_000;
     let (day, tod) = split_days(us);
     let bc = date_era(out, day);
     out.push(b'T');
-    clock(out, tod, strip);
+    clock(out, tod, true);
     if dt.offset.is_some() {
         offset_text(out, 0);
     }
@@ -596,12 +596,12 @@ mod tests {
     fn a_timestamptz_is_written_in_utc() {
         let end = 253_402_300_800_000_000;
         // The wall clock is in year 10000 and its instant in 9999, and the other way round.
-        assert_eq!(text(|t| dt_json(t, &dt(end, Some(19_800)), true)), "9999-12-31T18:30:00+00:00");
-        assert_eq!(text(|t| dt_json(t, &dt(end - 500_000, Some(-3600)), true)), "10000-01-01T00:59:59.5+00:00");
-        assert_eq!(text(|t| dt_json(t, &dt(end, None), true)), "10000-01-01T00:00:00");
+        assert_eq!(text(|t| dt_json(t, &dt(end, Some(19_800)))), "9999-12-31T18:30:00+00:00");
+        assert_eq!(text(|t| dt_json(t, &dt(end - 500_000, Some(-3600)))), "10000-01-01T00:59:59.5+00:00");
+        assert_eq!(text(|t| dt_json(t, &dt(end, None))), "10000-01-01T00:00:00");
         let first = -62_135_596_800_000_000;
-        assert_eq!(text(|t| dt_json(t, &dt(first, Some(1800)), false)), "0001-12-31T23:30:00+00:00 BC");
-        assert_eq!(text(|t| dt_json(t, &dt(first - 500_000, None), false)), "0001-12-31T23:59:59.500000 BC");
+        assert_eq!(text(|t| dt_json(t, &dt(first, Some(1800)))), "0001-12-31T23:30:00+00:00 BC");
+        assert_eq!(text(|t| dt_json(t, &dt(first - 500_000, None))), "0001-12-31T23:59:59.5 BC");
         assert_eq!(text(|t| dt_iso(t, &dt(end, Some(19_800)), b'T', false)), "10000-01-01T00:00:00+05:30");
     }
 }
