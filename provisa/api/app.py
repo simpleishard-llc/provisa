@@ -3551,7 +3551,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.table_cache = prod_rt.table_cache
     _rt.pg_notify_tables = prod_rt.pg_notify_tables
     _rt.table_watermarks = prod_rt.table_watermarks
-    _rt.user_attributes = prod_rt.user_attributes
+    _rt.user_attributes = model.user_attributes
     # masking_rules: for a plain clone (data_mode is not test_fake) PROD's rules are correct —
     # the clone has the same model, same masks, and no fake generators are needed.
     # REQ-2053 / REQ-1494: for a test_fake env PROD built with faking=False (data_mode=None),
@@ -3836,6 +3836,7 @@ async def _rebuild_schemas_impl(
         },
         read={kind: _stamps[kind] for kind in (_config_stamp.MODEL, _config_stamp.BUILD)},
     )
+    _stamped_runtime.read_at = _stamps[_config_stamp.BUILD]
 
     _build.phase(rebuild_trace.STORE_CONFIG)
     # REQ-1919: the process's configuration follows the default org's model store — the file's
@@ -4088,12 +4089,6 @@ async def _rebuild_schemas_impl(
                     k: expand_scope(v) if isinstance(v, str) and "${scope:" in v else v
                     for k, v in _src_dict.items()
                 }
-        if _env != PROD:
-            from provisa.core.env_classes import BINDING_COLUMN, OWN
-
-            state.source_binding_env = {
-                sid: _env for sid, row in sources.items() if row[BINDING_COLUMN] == OWN
-            }
         # Publish the full DB source map so NativeEngineBackend._attach_registered can attach
         # dynamically registered sources that are not in state.config (YAML-loaded only).
         state.runtime_sources = _connection_rows
@@ -4197,9 +4192,9 @@ async def _rebuild_schemas_impl(
         # source landed via TrinoPgBackedConnector) would otherwise have no relation for
         # introspect_tables to read, and _build_visible_tables silently drops every table it can't
         # find column metadata for. DDL only, best-effort like the other two call sites.
-        # REQ-1912: which tables are read from their replica, and where — published before the
-        # reconcile and before any statement is lowered against this registry; the replicas its
-        # config declares the rows of land first (REQ-2089).
+        # REQ-1912: which tables are read from their replica, and where — a part of the model
+        # being built, read before the reconcile and before any statement is lowered against this
+        # registry; the replicas its config declares the rows of land first (REQ-2089).
         from provisa.api.model_reload import publish_routes_over_declared_rows
 
         await publish_routes_over_declared_rows(_stamped_runtime)
@@ -4265,6 +4260,7 @@ async def _rebuild_schemas_impl(
         # without a read (provisa.auth.attributes).
         from provisa.core.repositories import user_attribute as _attr_repo
 
+        _stamped_runtime.reads_saved_parts()
         state.user_attributes = await _attr_repo.org_by_user(conn)
         # REQ-2219: what Provisa holds of its members' entitlements, and the products, glossary
         # terms and judgment bases a list can name, so a request's mask reads nothing.
