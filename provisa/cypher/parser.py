@@ -1175,6 +1175,7 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
             "OPTIONAL",
             "CALL",
             "UNWIND",
+            "UNION",
         }
         if self._writes:
             _clause_kws |= _WRITE_KEYWORDS  # REQ-2176: a write clause ends it too
@@ -1190,7 +1191,8 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
                     depth -= 1
                 else:
                     break  # unmatched } — stop
-            elif depth == 0:
+            elif depth == 0 and parts[-1:] not in (["."], [":"]):
+                # A word after a dot or a colon is a property's or a label's name (n.union).
                 kw = t.value.upper() if t.type == "IDENT" else ""
                 if kw in _clause_kws:
                     if kw == "WITH" and parts and parts[-1].upper() in _string_pred_prefixes:

@@ -21,8 +21,9 @@ from collections import Counter
 import pytest
 import sqlglot
 
-from provisa.cypher.parser import parse_cypher
+from provisa.cypher.parser import CypherParseError, parse_cypher
 from provisa.gql.assembler import assemble_rows, take_overrun
+from provisa.gql.expr_ast import Parameter
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.translator import cypher_to_sql
 from tests.unit.test_cypher_hops_of_one_type import _label_map, con  # noqa: F401
@@ -105,6 +106,58 @@ def test_each_part_reads_its_own_parameters(con):  # noqa: F811
     )
     params = {"low": 10, "high": 3, "one": 1, "name": "x"}
     assert _answer(con, query, params) == [(13,), (12,), (2,), (1,)]
+
+
+@pytest.mark.parametrize("union", ["UNION ALL", "UNION"])
+def test_every_part_counts_its_rows_by_parameters_of_its_own(con, union):  # noqa: F811
+    parts = [
+        f"{PAPERS} ORDER BY p.id DESC SKIP $s1 LIMIT $l1",
+        f"{VENUES} ORDER BY v.id SKIP $s2 LIMIT $l2",
+        f"{PAPERS} ORDER BY p.id SKIP $s3 LIMIT $l3",
+    ]
+    params = {"s1": 1, "l1": 2, "s2": 2, "l2": 1, "s3": 0, "l3": 1}
+    got = _answer(con, f" {union} ".join(parts), params)
+    assert sorted(got) == [(3,), (10,), (11,), (12,)]
+
+
+@pytest.mark.parametrize(
+    ("modifier", "ids"),
+    [
+        ("SKIP $n", [12, 13]),
+        ("LIMIT $n", [10, 11]),
+        ("SKIP 1 LIMIT $n", [11, 12]),
+        ("SKIP $n LIMIT 1", [12]),
+        ("LIMIT toInteger(ceil(1.7))", [10, 11]),
+        ("SKIP toInteger(2.5)", [12, 13]),
+    ],
+)
+@pytest.mark.parametrize("union", ["UNION ALL", "union"])
+def test_an_expression_count_ends_at_the_union(con, modifier, ids, union):  # noqa: F811
+    params = {"n": 2} if "$n" in modifier else {}
+    got = _answer(con, f"{PAPERS} ORDER BY p.id {modifier} {union} {VENUES}", params)
+    assert sorted(got) == sorted((i,) for i in [*ids, 1, 2, 3])
+
+
+def test_a_subquerys_expression_count_ends_at_its_union():
+    body = f"{PAPERS} LIMIT $n UNION {VENUES} SKIP $n"
+    (call,) = parse_cypher(f"CALL {{ {body} }} RETURN id").call_subqueries
+    ((second, is_all),) = call.body.union_parts
+    assert (call.body.limit, second.skip, is_all) == (Parameter("n"), Parameter("n"), False)
+
+
+def test_a_where_without_a_return_is_refused_at_the_union():
+    with pytest.raises(CypherParseError, match="^Missing RETURN clause$"):
+        parse_cypher(f"MATCH (p:Papers) WHERE p.id > 1 UNION {VENUES}")
+
+
+@pytest.mark.parametrize("where", ["p.union = 1", "p:Union", "p.a = 1 AND p.union IS NULL"])
+def test_a_property_or_label_named_union_does_not_end_a_where(where):
+    (match,) = parse_cypher(f"MATCH (p:Papers) WHERE {where} RETURN p.id AS id").pipeline
+    (spaced,) = parse_cypher(
+        f"MATCH (p:Papers) WHERE {where.replace('union', 'onion').replace('Union', 'Onion')} "
+        "RETURN p.id AS id"
+    ).pipeline
+    assert repr(match).replace("union", "onion").replace("Union", "Onion") == repr(spaced)
 
 
 @pytest.mark.parametrize("last", [False, True])
