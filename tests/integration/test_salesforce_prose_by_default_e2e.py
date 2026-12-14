@@ -9,13 +9,15 @@
 # permission from the copyright holder.
 
 """REQ-1946 (amended 2026-12-12, PROSE COLUMNS ARE NATURAL LANGUAGE BY DEFAULT), REQ-2282: a
-Salesforce object's prose fields are found under the names each real reader serves them by.
+Salesforce object's prose fields are found under the names each real reader serves them by, and
+are searched by meaning once the object is registered: its ``Id`` is its key with no one marking it.
 
 The ``test`` instance: one isolated server on DuckDB, which reads Salesforce through the real
 pgwire-salesforce server, and one on Trino, which reads it through the real trino-salesforce
 plugin. Both read the same stand-in org (tests/salesforce_double.py) over HTTP. Every object of
 the org is listed, its columns offered with their tags, and registered, as the Register Table form
-does it; a tag taken off stays off when the server restarts.
+does it; a tag taken off stays off when the server restarts. The embedding model is a stand-in too: an
+OpenAI-compatible server giving each text a fixed vector.
 
 Reachability: Trino runs in a container and the stand-in org on the test host, as in
 tests/integration/test_code_source_sidecar_trino.py: on Linux it listens on the default bridge's
@@ -30,7 +32,10 @@ import asyncio
 import json
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from typing import Any
 
 import httpx
@@ -40,7 +45,7 @@ import yaml
 from tests import salesforce_double
 from tests.helpers import registered_id
 from tests.integration.test_code_source_sidecar_trino import _container_reach
-from tests.salesforce_double import PROSE, SOBJECTS
+from tests.salesforce_double import PROSE, RECORDS, SOBJECTS
 
 pytestmark = [pytest.mark.integration]
 
@@ -58,8 +63,52 @@ class Org:
     spell: Callable[[str], str]
 
 
-def _config(engine: str) -> dict:
+#: A question sharing no word with the comment it is about, and the vectors of both; any other
+#: text's is ``_ELSE``.
+_QUESTION = "missed delivery"
+_LATE, _INVOICE = RECORDS["CaseComment"]
+_MEANING = {
+    _QUESTION: [1.0, 0.0, 0.1],
+    _LATE["CommentBody"]: [0.9, 0.1, 0.0],
+    _INVOICE["CommentBody"]: [0.0, 1.0, 0.0],
+}
+_ELSE = [0.0, 0.0, 1.0]
+
+
+class _Embeddings(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        data = [{"embedding": _MEANING.get(text, _ELSE)} for text in asked["input"]]
+        body = json.dumps({"data": data}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - the base's name
+        return None
+
+
+@contextmanager
+def _embedding_model() -> Iterator[str]:
+    """The stand-in embedding model served on loopback; yields its base address."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Embeddings)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/v1"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def _config(engine: str, embedding_url: str) -> dict:
     return {
+        "vector_models": [
+            {"id": "stub-3d", "provider": "openai", "dimensions": 3, "base_url": embedding_url}
+        ],
         "federation_engine": engine,
         "auth": {
             "provider": "none",
@@ -111,10 +160,10 @@ def org(request, tmp_path_factory) -> Iterator[Org]:
     org_id = f"sfprose_{engine}"
     work = tmp_path_factory.mktemp(org_id)
     path = work / "config.yaml"
-    path.write_text(yaml.safe_dump(_config(engine)))
     reach = _container_reach() if engine == "trino" else {}
     bind = reach.get(pr.BIND_HOST_ENV, "127.0.0.1")
-    with salesforce_double.serving(bind) as port:
+    with salesforce_double.serving(bind) as port, _embedding_model() as embedding_url:
+        path.write_text(yaml.safe_dump(_config(engine, embedding_url)))
         srv = IsolatedServer(
             org_id,
             engine=engine,
@@ -203,6 +252,36 @@ def test_the_form_is_offered_each_prose_field_tagged(org, schema, sobject):
     assert {c["name"]: c["suppliedTags"] for c in columns if c["suppliedTags"]} == {
         org.spell(field): [_TAG] for field in PROSE.get(sobject, ())
     }
+
+
+def _search(org: Org) -> list[dict]:
+    response = httpx.post(
+        f"{org.server.base_url}/data/sql",
+        json={
+            "sql": f"select * from provisa.search_text('{_QUESTION}', 1, '{_DOMAIN}', '')",
+            "role": _ROLE,
+        },
+        headers={"X-Provisa-Role": _ROLE},
+        timeout=org.server.request_timeout + 60,
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["data"]["sql"]
+
+
+def test_a_comment_is_found_by_meaning_with_no_one_marking_a_key(org, registered):
+    tables = _ask(org.server, "{ tables { id columns { columnName isPrimaryKey } } }")["tables"]
+    keys = {t["id"]: [c["columnName"] for c in t["columns"] if c["isPrimaryKey"]] for t in tables}
+    assert {i: keys[i] for i in registered.values()} == {
+        i: [org.spell("Id")] for i in registered.values()
+    }
+    # Registering started the embedding in the background.
+    deadline = time.monotonic() + 180
+    while not (found := [r for r in _search(org) if r["not_searched"] is None]):
+        assert time.monotonic() < deadline, _search(org)
+        time.sleep(2)
+    assert [(r["row_key"], r["snippet"]) for r in found] == [(_LATE["Id"], _LATE["CommentBody"])]
+    assert found[0]["ranked_by"].startswith("meaning")
+    assert not set(_QUESTION.split()) & set(_LATE["CommentBody"].lower().split())
 
 
 def test_registering_tags_them_and_a_tag_taken_off_stays_off_after_a_restart(org, registered):
