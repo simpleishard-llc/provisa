@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from provisa.compiler.sql_types import key_list
+from provisa.federation.replica_address import view_table_name
 
 #: A landed table's identity across the plan: ``source_id.schema_name.table_name``.
 Identity = str
@@ -110,7 +111,8 @@ class KeyPlan:
     # to it is withdrawn; a tag of any other origin is never touched.
     known_tags: frozenset[str] = frozenset()
     # Each entry's store address. It is not derivable from the entry's identity: a replica is
-    # named by the replica rule in the replicas schema, an MV as mv_<id> in the MV schema.
+    # named by the replica rule in the replicas schema, a view by its own in the views schema
+    # (replica_address).
     store_parts: dict[Identity, tuple[str, str, str]] = field(default_factory=dict)
     # The export view over an entry's replica, on a store that publishes one (Snowflake): the
     # export schema, never the entry's registered address (REQ-1912). Absent for every other
@@ -374,13 +376,12 @@ def with_terms(landed: list[LandedTable], glossary: dict[str, Any]) -> list[Land
 def derived_registration(
     registered: list[dict[str, Any]], store_table: str
 ) -> dict[str, Any] | None:
-    """The ``__derived__`` registration row behind an MV's store table ``mv_<id>`` (REQ-1654): the
-    row is keyed by the MV id, the store table by the MV's target name."""
+    """The ``__derived__`` registration row behind an MV's store table (REQ-1654), named
+    for the view's schema and name (``replica_address.view_table_name``)."""
     for row in registered:
         if row.get("source_id") != "__derived__":
             continue
-        name = str(row["table_name"])
-        if store_table in (name, f"mv_{name.replace('-', '_')}"):
+        if store_table == view_table_name(str(row["schema_name"]), str(row["table_name"])):
             return row
     return None
 

@@ -89,7 +89,7 @@ def test_a_config_view_declares_how_it_keeps_its_versions():
 
 def test_the_append_logs_are_those_of_the_bitemporal_materialized_views():
     config = parse_config_dict(_config())
-    assert demo_replicas.bitemporal_view_tables(config) == ["mv_view_sat_customer"]
+    assert demo_replicas.bitemporal_view_tables(config) == ["mv_views__view_sat_customer"]
 
 
 def _store(path: Path, schema: str, tables: dict[str, list[tuple]]) -> None:
@@ -159,28 +159,35 @@ def test_the_history_reaches_the_template_and_each_sandbox(data_dir, tmp_path):
     _store(
         data_dir / "default" / "materialize.duckdb",
         _views("default"),
-        {"mv_view_sat_customer": _HISTORY, "mv_view_mart": [("h1", "x", "2026-03-01 00:00:00")]},
+        {
+            "mv_views__view_sat_customer": _HISTORY,
+            "mv_views__view_mart": [("h1", "x", "2026-03-01 00:00:00")],
+        },
     )
-    demo_replicas.export_views("default", demo, ["mv_view_sat_customer"])
+    demo_replicas.export_views("default", demo, ["mv_views__view_sat_customer"])
     record = json.loads((demo / "seeded" / "views.json").read_text())
-    assert record["tables"] == ["mv_view_sat_customer"]
+    assert record["tables"] == ["mv_views__view_sat_customer"]
 
     assert demo_replicas.adopt_views("sbxtpldv", demo)
     template = data_dir / "sbxtpldv" / "materialize.duckdb"
-    assert _rows(template, _views("sbxtpldv"), "mv_view_sat_customer") == _HISTORY
+    assert _rows(template, _views("sbxtpldv"), "mv_views__view_sat_customer") == _HISTORY
 
     asyncio.run(
-        demo_replicas.copy_views_to_sandbox("sbxtpldv", "sbx0a1b", ["mv_view_sat_customer"])
+        demo_replicas.copy_views_to_sandbox("sbxtpldv", "sbx0a1b", ["mv_views__view_sat_customer"])
     )
     sandbox = data_dir / "sbx0a1b" / "materialize.duckdb"
-    assert _rows(sandbox, _views("sbx0a1b"), "mv_view_sat_customer") == _HISTORY
-    assert _tables(sandbox, _views("sbx0a1b")) == ["mv_view_sat_customer"]
+    assert _rows(sandbox, _views("sbx0a1b"), "mv_views__view_sat_customer") == _HISTORY
+    assert _tables(sandbox, _views("sbx0a1b")) == ["mv_views__view_sat_customer"]
 
 
 def test_a_template_already_holding_the_history_is_left_as_it_is(data_dir, tmp_path):
     demo = tmp_path / "demo"
-    _store(data_dir / "default" / "materialize.duckdb", _views("default"), {"mv_view_s": _HISTORY})
-    demo_replicas.export_views("default", demo, ["mv_view_s"])
+    _store(
+        data_dir / "default" / "materialize.duckdb",
+        _views("default"),
+        {"mv_views__view_s": _HISTORY},
+    )
+    demo_replicas.export_views("default", demo, ["mv_views__view_s"])
     assert demo_replicas.adopt_views("sbxtpldv", demo)
     assert not demo_replicas.adopt_views("sbxtpldv", demo)
 
@@ -191,9 +198,15 @@ def test_a_demo_with_no_views_history_adopts_nothing(tmp_path):
 
 
 def test_a_bitemporal_view_the_setup_never_built_fails_the_build(data_dir, tmp_path):
-    _store(data_dir / "default" / "materialize.duckdb", _views("default"), {"mv_view_s": _HISTORY})
-    with pytest.raises(RuntimeError, match="mv_view_absent"):
-        demo_replicas.export_views("default", tmp_path / "demo", ["mv_view_s", "mv_view_absent"])
+    _store(
+        data_dir / "default" / "materialize.duckdb",
+        _views("default"),
+        {"mv_views__view_s": _HISTORY},
+    )
+    with pytest.raises(RuntimeError, match="mv_views__view_absent"):
+        demo_replicas.export_views(
+            "default", tmp_path / "demo", ["mv_views__view_s", "mv_views__view_absent"]
+        )
 
 
 def _refresh(mv_id: str, start_s: int, name: str | None = None) -> dict:
@@ -205,7 +218,11 @@ def _refresh(mv_id: str, start_s: int, name: str | None = None) -> dict:
         parent_span_id=None,
         name=name or MV_REFRESH_LINEAGE_SPAN,
         kind=1,
-        attributes={"mv.id": mv_id, "lineage.definition_version": "sha256:d"},
+        attributes={
+            "mv.id": mv_id,
+            "mv.target_table": mv_id.replace("view-views.", "mv_views__"),
+            "lineage.definition_version": "sha256:d",
+        },
         resource_attributes={"service.name": "provisa"},
         scope_name="provisa",
         start_ns=start_s * 1_000_000_000,
@@ -222,7 +239,7 @@ def _landed_refreshes(org: str) -> list[tuple[str, str]]:
     return [
         (r["trace_id"], r["tenant_id"])
         for r in native_traces.refresh_records(
-            native_traces.traces_dir(), ["view-view_sat_customer"]
+            native_traces.traces_dir(), ["mv_views__view_sat_customer"]
         )
         if r["tenant_id"] == org
     ]
@@ -235,19 +252,19 @@ def test_the_refreshes_that_built_the_history_travel_with_it(data_dir, tmp_path,
     _store(
         data_dir / "default" / "materialize.duckdb",
         _views("default"),
-        {"mv_view_sat_customer": _HISTORY},
+        {"mv_views__view_sat_customer": _HISTORY},
     )
     # The build's own refreshes: the view's two, another view's and a span that is no refresh.
     native_traces.write_batch(
         native_traces.traces_dir(),
         [
-            _refresh("view-view_sat_customer", 1_790_000_000),
-            _refresh("view-view_sat_customer", 1_790_000_005),
-            _refresh("view-view_mart", 1_790_000_003),
-            _refresh("view-view_sat_customer", 1_790_000_004, name="mv.refresh"),
+            _refresh("view-views.view_sat_customer", 1_790_000_000),
+            _refresh("view-views.view_sat_customer", 1_790_000_005),
+            _refresh("view-views.view_mart", 1_790_000_003),
+            _refresh("view-views.view_sat_customer", 1_790_000_004, name="mv.refresh"),
         ],
     )
-    demo_replicas.export_views("default", demo, ["mv_view_sat_customer"])
+    demo_replicas.export_views("default", demo, ["mv_views__view_sat_customer"])
     assert json.loads((demo / "seeded" / "views.json").read_text())["refreshes"] == 2
 
     built = [(f"{s:032x}", "default") for s in (1_790_000_000, 1_790_000_005)]
@@ -256,7 +273,7 @@ def test_the_refreshes_that_built_the_history_travel_with_it(data_dir, tmp_path,
     monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(tmp_path / "telemetry" / "sbxtpldv"))
     demo_replicas.adopt_views("sbxtpldv", demo)
     asyncio.run(
-        demo_replicas.copy_views_to_sandbox("sbxtpldv", "sbx0a1b", ["mv_view_sat_customer"])
+        demo_replicas.copy_views_to_sandbox("sbxtpldv", "sbx0a1b", ["mv_views__view_sat_customer"])
     )
     # The copy lands none in the template's folder: the sandbox's process never reads it.
     assert _landed_refreshes("sbx0a1b") == []
@@ -274,8 +291,8 @@ def test_a_bundle_carrying_no_refresh_records_lands_none(data_dir, tmp_path):
     _store(
         data_dir / "default" / "materialize.duckdb",
         _views("default"),
-        {"mv_view_sat_customer": _HISTORY},
+        {"mv_views__view_sat_customer": _HISTORY},
     )
-    demo_replicas.export_views("default", demo, ["mv_view_sat_customer"])
+    demo_replicas.export_views("default", demo, ["mv_views__view_sat_customer"])
     assert not (demo / "seeded" / "refresh_lineage.parquet").exists()
     assert demo_replicas.land_refreshes(demo, "sbx0a1b") == 0

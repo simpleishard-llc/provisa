@@ -24,19 +24,19 @@ pgwire catalog statement is addressed to the meta domain and governed as an ordi
 shared un-stubbed, real-Postgres pgwire server (``pgwire_pg_backend`` fixture in conftest) and the
 real DIRECT pipeline.
 
-The pgjdbc jar is fetched once from Maven Central into ~/.cache/provisa-test-jars;
-the test skips if it cannot be provisioned or the JVM cannot start.
+The pgjdbc jar is the pinned one (tests/maven_jars.py), checked each time it is used; the tests
+fail if it cannot be provisioned.
 """
 
 from __future__ import annotations
 
 import asyncio
-import urllib.request
 from pathlib import Path
 
 import pytest
 import yaml
 
+from tests import maven_jars
 from tests.integration.isolated_server import IsolatedServer, drop_org_schema
 
 # `isolated`: pgjdbc runs in a jpype JVM, which is process-global and cannot be
@@ -45,23 +45,6 @@ from tests.integration.isolated_server import IsolatedServer, drop_org_schema
 pytestmark = [pytest.mark.integration, pytest.mark.isolated]
 
 jpype = pytest.importorskip("jpype", reason="jpype required to drive the real pgjdbc driver")
-
-_PGJDBC_VERSION = "42.7.4"
-_PGJDBC_URL = (
-    "https://repo1.maven.org/maven2/org/postgresql/postgresql/"
-    f"{_PGJDBC_VERSION}/postgresql-{_PGJDBC_VERSION}.jar"
-)
-_JAR_DIR = Path.home() / ".cache" / "provisa-test-jars"
-_JAR_PATH = _JAR_DIR / f"postgresql-{_PGJDBC_VERSION}.jar"
-
-
-def _ensure_pgjdbc_jar() -> str:
-    if _JAR_PATH.exists():
-        return str(_JAR_PATH)
-    _JAR_DIR.mkdir(parents=True, exist_ok=True)
-    urllib.request.urlretrieve(_PGJDBC_URL, _JAR_PATH)  # noqa: S310  # fixed Maven Central URL
-    return str(_JAR_PATH)
-
 
 _PGJDBC: dict[str, object] = {}
 
@@ -72,7 +55,7 @@ def jvm():
     process, and test_jdbc_source_jar_e2e may start the JVM first, without pgjdbc on its
     classpath; jpype cannot restart it. So pgjdbc is loaded by a class loader of its own, as
     Provisa loads a customer's driver (provisa.jdbc_source.jdbc), and connected to directly."""
-    jar = _ensure_pgjdbc_jar()
+    jar = str(maven_jars.jar(maven_jars.PGJDBC))
     # jpype.dbapi2 (the JDBC source's) makes java.sql.SQLException's Python class derive from its
     # Error, which it can only do before that class is first made -- and a PSQLException this
     # module's driver raises makes it. Register dbapi2 first, whichever module runs first.

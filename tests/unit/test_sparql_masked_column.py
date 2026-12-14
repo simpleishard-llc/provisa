@@ -80,7 +80,8 @@ class Masked(Model):
         names = [d[0] for d in cur.description]
         rows = [dict(zip(names, r)) for r in cur.fetchall()]
         solutions = [
-            {k: v["literal"] for k, v in row.items() if v is not None and "literal" in v}
+            # A column the ORDER BY alone reads is a plain value, no term of the answer.
+            {k: v["literal"] for k, v in row.items() if isinstance(v, dict) and "literal" in v}
             for row in assemble_rows(take_cut(rows, []), graph_vars)
         ]
         return sorted(solutions, key=str)
@@ -105,11 +106,25 @@ def test_the_implied_condition_reads_the_mask():
         "SELECT ?t ?n WHERE {{ ?c {TIER} ?t OPTIONAL {{ ?c {NAME} ?n }} }}",
         "SELECT (COUNT(?n) AS ?c) WHERE {{ ?x {NAME} ?n }}",
         "SELECT ?n WHERE {{ ?c {NAME} ?n }} ORDER BY ?n",
+        "CONSTRUCT {{ ?c {NAME} ?n . ?c {TIER} ?t }} WHERE {{ ?c {NAME} ?n ; {TIER} ?t }} "
+        "ORDER BY ?n ?t LIMIT 1",
         "SELECT ?n WHERE {{ ?c {NAME} ?n ; {TIER} ?t FILTER(?t = 'gold') }}",
+        "SELECT ?n WHERE {{ ?c {NAME} ?n }} ORDER BY DESC(BOUND(?n)) ASC(?n)",
         "SELECT ?s ?p ?o WHERE {{ ?s ?p ?o }}",
+        "SELECT ?s ?p ?o WHERE {{ ?s ?p ?o }} ORDER BY ?o",
         "SELECT ?t ?p ?o WHERE {{ ?c {TIER} ?t OPTIONAL {{ ?c ?p ?o }} }}",
     ],
-    ids=["optional", "count", "order", "filter-on-another", "open", "open-optional"],
+    ids=[
+        "optional",
+        "count",
+        "order",
+        "construct-order",
+        "filter-on-another",
+        "order-as-exported",
+        "open",
+        "open-order",
+        "open-optional",
+    ],
 )
 def test_a_pattern_over_a_masked_column_is_answered(query):
     rows = Masked(STARS).values(query.format(NAME=NAME, TIER=TIER))

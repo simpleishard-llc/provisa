@@ -23,6 +23,8 @@ import types
 import pytest
 
 from provisa.api.admin import schema_common
+from provisa.mv.models import MVDefinition, MVStatus
+from provisa.mv.registry import MVRegistry
 from tests.role_state import RoleState
 
 
@@ -73,13 +75,14 @@ def test_deterministic_mv_registers(fake_state):
             "sales",
             "SELECT region, sum(amt) AS t FROM o GROUP BY region",
             300,
+            schema_name="views",
             withdrawn=False,
             region=None,
             bitemporal_columns=[],
         )
     )
     assert len(fake_state.registered) == 1
-    assert fake_state.registered[0].id == "view-sales"
+    assert fake_state.registered[0].id == "view-views.sales"
 
 
 @pytest.mark.parametrize(
@@ -94,7 +97,13 @@ def test_non_deterministic_mv_rejected(fake_state, sql):
     with pytest.raises(ValueError, match="non-deterministic MV"):
         asyncio.run(
             schema_common._sync_view_mv(
-                "bad", sql, 300, withdrawn=False, region=None, bitemporal_columns=[]
+                "bad",
+                sql,
+                300,
+                schema_name="views",
+                withdrawn=False,
+                region=None,
+                bitemporal_columns=[],
             )
         )
     assert fake_state.registered == []
@@ -110,6 +119,7 @@ def test_a_view_of_another_org_targets_that_org_s_store(fake_state):
             "sales",
             "SELECT region, sum(amt) AS t FROM o GROUP BY region",
             300,
+            schema_name="views",
             withdrawn=False,
             region=None,
             bitemporal_columns=[],
@@ -130,6 +140,7 @@ def test_consistency_tier_sets_mvdefinition(fake_state, tier):
             _DET_SQL,
             300,
             consistency=tier,
+            schema_name="views",
             withdrawn=False,
             region=None,
             bitemporal_columns=[],
@@ -141,7 +152,13 @@ def test_consistency_tier_sets_mvdefinition(fake_state, tier):
 def test_consistency_defaults_to_shared(fake_state):
     asyncio.run(
         schema_common._sync_view_mv(
-            "sales", _DET_SQL, 300, withdrawn=False, region=None, bitemporal_columns=[]
+            "sales",
+            _DET_SQL,
+            300,
+            schema_name="views",
+            withdrawn=False,
+            region=None,
+            bitemporal_columns=[],
         )
     )
     assert fake_state.registered[0].consistency == "shared"
@@ -155,6 +172,7 @@ def test_invalid_consistency_rejected(fake_state):
                 _DET_SQL,
                 300,
                 consistency="bogus",
+                schema_name="views",
                 withdrawn=False,
                 region=None,
                 bitemporal_columns=[],
@@ -235,13 +253,14 @@ def test_a_view_over_a_row_level_table_is_refused_and_not_registered(fake_state,
                 "clicks_by_region",
                 "SELECT region, count(*) AS n FROM clicks GROUP BY region",
                 300,
+                schema_name="views",
                 withdrawn=False,
                 region=None,
                 bitemporal_columns=[],
             )
         )
     message = str(raised.value)
-    assert "'view-clicks_by_region'" in message
+    assert "'view-views.clicks_by_region'" in message
     assert "'clicks' is a row-level replicated table" in message
     assert "only the rows requests have fetched" in message
     assert fake_state.registered == []
@@ -252,7 +271,13 @@ def test_a_withdrawn_view_is_held_to_every_rule_and_registered_for_nothing(fake_
     builds it until it is put back."""
     asyncio.run(
         schema_common._sync_view_mv(
-            "sales", _DET_SQL, 300, withdrawn=True, region=None, bitemporal_columns=[]
+            "sales",
+            _DET_SQL,
+            300,
+            schema_name="views",
+            withdrawn=True,
+            region=None,
+            bitemporal_columns=[],
         )
     )
     assert fake_state.registered == []
@@ -262,8 +287,41 @@ def test_a_withdrawn_view_is_held_to_every_rule_and_registered_for_nothing(fake_
                 "bad",
                 "SELECT now() AS t, random() AS r FROM o",
                 300,
+                schema_name="views",
                 withdrawn=True,
                 region=None,
                 bitemporal_columns=[],
             )
         )
+
+
+_SAVED = {"withdrawn": False, "region": None, "bitemporal_columns": []}
+
+
+@pytest.mark.parametrize(
+    ("schema", "sql", "status"),
+    [
+        ("sales", _DET_SQL, MVStatus.FRESH),  # saved again as it was: its rows are still its own
+        ("sales", _DET_SQL + " ORDER BY 1", MVStatus.STALE),
+        ("hr", _DET_SQL, MVStatus.STALE),
+    ],
+)
+def test_stored_rows_answer_a_saved_view_only_when_built_for_it(fake_state, schema, sql, status):
+    """A saved view keeps the rows stored under its build only when they were built for that view
+    (its schema and name) as it is defined now; else it is stale until it is built again."""
+    fake_state.mv_registry = MVRegistry()
+
+    def save(schema_name: str, view_sql: str) -> MVDefinition:
+        asyncio.run(
+            schema_common._sync_view_mv("totals", view_sql, 300, schema_name=schema_name, **_SAVED)
+        )
+        mv = fake_state.mv_registry.get(f"view-{schema_name}.totals")
+        assert mv is not None and mv.view == f"{schema_name}.totals"
+        return mv
+
+    built = save("sales", _DET_SQL)
+    built.status = MVStatus.FRESH
+    assert save(schema, sql).status == status
+    if schema != "sales":  # a view of that name elsewhere: a build of its own, this one kept
+        assert fake_state.mv_registry.get("view-sales.totals") is built
+        assert built.status == MVStatus.FRESH

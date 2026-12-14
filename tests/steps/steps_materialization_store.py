@@ -231,7 +231,7 @@ def given_probe_mv_with_matching_token(shared_data, monkeypatch):
     registry.register(mv)
 
     # Simulate a previous successful refresh
-    registry.mark_refreshed("rel-mv", 10)
+    registry.mark_refreshed("rel-mv", 10, built=registry.get("rel-mv").definition)
     # Set the stored token to match the current snapshot
     mv.last_input_token = f"iceberg_snapshot:{snapshot_id}"
 
@@ -348,7 +348,7 @@ def then_partial_signal_degrades_to_ttl(shared_data):
     registry = MVRegistry()
     mv2 = _make_probe_mv("rel-mv-two", source_tables=["orders", "products"])
     registry.register(mv2)
-    registry.mark_refreshed("rel-mv-two", 7)
+    registry.mark_refreshed("rel-mv-two", 7, built=registry.get("rel-mv-two").definition)
     # Set a token that only covers one source — partial
     mv2.last_input_token = "iceberg_snapshot:555"
 
@@ -372,7 +372,7 @@ def then_partial_signal_degrades_to_ttl(shared_data):
     # when the stored token was None (first refresh, no prior token).
     mv3 = _make_probe_mv("rel-mv-none", source_tables=["orders"])
     registry.register(mv3)
-    registry.mark_refreshed("rel-mv-none", 5)
+    registry.mark_refreshed("rel-mv-none", 5, built=registry.get("rel-mv-none").definition)
     mv3.last_input_token = None  # no stored token → cannot skip
 
     conn_none = _FakeConn(snapshot=42)

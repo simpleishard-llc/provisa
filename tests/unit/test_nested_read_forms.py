@@ -33,6 +33,7 @@ from provisa.transpiler.transpile import transpile
 from tests import city_rows
 from tests.nested_forms import QUERIES, ROOTS, answer, city, compiled
 from tests.nested_values import model, statement
+from tests.helpers import stand_in_plan
 
 # --- The answers of the two forms -------------------------------------------------------------
 
@@ -53,7 +54,19 @@ def duck():
 
 
 @pytest.fixture(scope="module")
-def postgres(embedded_postgres):
+def postgres(_city_on_postgres):
+    """PostgreSQL whose keys are indexed: each read is stated per row of its parent."""
+    return _city_on_postgres(city_rows.on_postgres)
+
+
+@pytest.fixture(scope="module")
+def unindexed(_city_on_postgres):
+    """PostgreSQL with no index: each read is grouped."""
+    return _city_on_postgres(city_rows.unindexed)
+
+
+@pytest.fixture(scope="module")
+def _city_on_postgres(embedded_postgres):
     name = f"nested_forms_{uuid.uuid4().hex[:8]}"
     with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as admin:
         admin.execute(f"CREATE DATABASE {name}")  # pyright: ignore[reportArgumentType]
@@ -69,18 +82,21 @@ def postgres(embedded_postgres):
                         CITY[table],
                     )
 
-            def read(tree, params):
-                cur = psycopg.RawCursor(con)
-                cur.execute(city_rows.on_postgres(tree), params)
-                return cur.fetchall()
+            def read_by(written):
+                def read(tree, params):
+                    cur = psycopg.RawCursor(con)
+                    cur.execute(written(tree), params)
+                    return cur.fetchall()
 
-            yield read
+                return read
+
+            yield read_by
         admin.execute(f"DROP DATABASE {name}")  # pyright: ignore[reportArgumentType]
 
 
 @pytest.mark.parametrize("roots", ROOTS)
 @pytest.mark.parametrize("case", list(QUERIES))
-@pytest.mark.parametrize("engine", ["postgres", "duck"])
+@pytest.mark.parametrize("engine", ["postgres", "unindexed", "duck"])
 def test_the_answer_is_the_flat_rowsanswer(request, engine, case, roots):
     read = request.getfixturevalue(engine)
     query = f"{{ zones({roots}) {{ id kind {QUERIES[case]} }} }}"
@@ -89,7 +105,7 @@ def test_the_answer_is_the_flat_rowsanswer(request, engine, case, roots):
     assert len(nested) == (9 if "limit" in roots else 40)
 
 
-@pytest.mark.parametrize("engine", ["postgres", "duck"])
+@pytest.mark.parametrize("engine", ["postgres", "unindexed", "duck"])
 def test_a_to_one_s_answer_is_the_flat_rowsanswer(request, engine):
     read = request.getfixturevalue(engine)
     query = (
@@ -160,7 +176,7 @@ def test_the_roots_are_chosen_before_a_read_runs_for_each():
     assert tree.sql("postgres").endswith(f" {tree.args['limit'].sql('postgres').strip()}")
 
 
-@pytest.mark.parametrize("engine", ["postgres", "duck"])
+@pytest.mark.parametrize("engine", ["postgres", "unindexed", "duck"])
 def test_a_name_selected_twice_is_one_member(request, engine):
     read = request.getfixturevalue(engine)
     root, tree = compiled("{ zones { id trips { fare id fare } } }")
@@ -217,7 +233,7 @@ def _decimals(text: str, by: str, exact: bool) -> list[dict]:
     return json.loads(body, parse_float=lambda digits: ("number", digits))[0]["trips"]
 
 
-@pytest.mark.parametrize("by", ["duckdb", "trino", "clickhouse"])
+@pytest.mark.parametrize("by", ["duckdb", "trino", "clickhouse", "cockroachdb"])
 def test_digits_an_engine_hands_over_as_a_string_are_the_number_the_setting_asks_for(by):
     """REQ-2171: exact decimals off, such an engine's JSON is not yet the answer's."""
     text = '[{"a":"1.50"},{"a":null}]'
@@ -230,6 +246,22 @@ def test_postgresql_s_own_number_is_written_as_its_bytes():
     batches = je._encoders().RowBatches([[(_SPACED,)]], None)
     body = je.graphql_field(batches, [column], None, "postgres").body.decode()
     assert body == '[{"trips":' + _SPACED + "}]"
+
+
+@pytest.mark.parametrize(
+    "product, by",
+    [
+        ("cockroachdb", "cockroachdb"),
+        ("yugabytedb", "postgres"),
+        ("greenplum", "postgres"),
+        (None, "postgres"),
+    ],
+)
+def test_a_product_with_json_forms_of_its_own_is_the_writer(product, by):
+    """CockroachDB hands a decimal's digits over as a string, which PostgreSQL's dialect alone does
+    not say (REQ-2404, REQ-2171)."""
+    plan = stand_in_plan(dialect="postgres", product=product)
+    assert je.written_by(plan) == by
 
 
 @pytest.mark.parametrize("exact, built", [(False, None), (True, "checked")])
@@ -322,7 +354,7 @@ _HOSTILE = [
 ]
 
 
-@pytest.mark.parametrize("engine", ["postgres", "duck"])
+@pytest.mark.parametrize("engine", ["postgres", "unindexed", "duck"])
 def test_hostile_strings_are_read_back_as_they_are(engine, embedded_postgres):
     root, sql = statement(model(["txt"]), "{ vals { children(order_by: [{id: asc}]) { id txt } } }")
     tree = sqlglot.parse_one(sql, read="postgres")
@@ -353,8 +385,8 @@ def test_hostile_strings_are_read_back_as_they_are(engine, embedded_postgres):
 
 
 def test_a_cached_result_s_writer_is_not_the_plan_s_to_say():
-    plan = SimpleNamespace(dialect="duckdb", cache_hit=None)
+    plan = stand_in_plan(dialect="duckdb")
     fresh, kept = SimpleNamespace(cache_entry=None), SimpleNamespace(cache_entry=object())
     assert je.written_by(plan) == je.written_by(plan, fresh) == "duckdb"
     assert je.written_by(plan, kept) is None
-    assert je.written_by(SimpleNamespace(dialect="duckdb", cache_hit=([], None))) is None
+    assert je.written_by(stand_in_plan(dialect="duckdb", cache_hit=([], None))) is None

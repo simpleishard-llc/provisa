@@ -209,7 +209,7 @@ async def test_a_built_view_retired_blocks_none_of_the_tables_it_read(plane):
     async with plane.acquire() as conn:
         await conn.execute_core(
             insert(materialized_views).values(
-                id=f"view-{SET_ID}",
+                id=f"view-views.{SET_ID}",
                 source_tables=[],
                 target_catalog="mat_store",
                 target_schema="public",

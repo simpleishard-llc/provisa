@@ -41,6 +41,13 @@ class HotRows(Protocol):
     def column_types(self) -> Mapping[str, str]: ...
 
 
+class HotEntry(HotRows, Protocol):
+    """A hot table's rows with the name its references carry."""
+
+    @property
+    def table_name(self) -> str: ...
+
+
 @dataclass(frozen=True)
 class InlineRows:
     """Rows fetched for one statement and substituted into it alone — never held by the hot
@@ -283,7 +290,7 @@ def build_values_cte_sql(
 
 
 def build_values_ctes_sql(
-    sql: str, entries: dict[str, HotRows], alias_names: dict[str, str | None] | None = None
+    sql: str, entries: Mapping[str, HotRows], alias_names: dict[str, str | None] | None = None
 ) -> str:  # REQ-232, REQ-233
     """:func:`build_values_cte_sql` for every table of ``entries`` at once: the statement is
     parsed once and written once, whatever the number of tables -- each table rewritten on its
@@ -308,37 +315,42 @@ def build_values_ctes_sql(
 
 def with_values_ctes(
     tree: Any,  # noqa: ANN401 — a sqlglot statement
-    entries: dict[str, HotRows],
+    entries: Mapping[str, HotRows],
     alias_names: dict[str, str | None] | None = None,
 ) -> Any:  # noqa: ANN401
     """``tree``, rewritten in place, with each table of ``entries`` read from its VALUES CTE
-    (:func:`build_values_ctes_sql`, on a statement already a tree)."""
+    (:func:`build_values_ctes_sql`, on a statement already a tree). ``entries`` is keyed by each
+    table's key in the statement (``cte_utils.read_tables``): its name, or its full name where the
+    statement reads another table of that name, which is left as it is."""
     import sqlglot.expressions as exp
 
-    from provisa.compiler.cte_utils import names_a_cte_in_scope
+    from provisa.compiler.cte_utils import read_key
 
-    rewritten = {tn: e for tn, e in entries.items() if e.column_names}
+    rewritten = {key: e for key, e in entries.items() if e.column_names}
+    if not rewritten:
+        return tree
+    ctes: dict[str, str] = {}
+    for tbl in list(tree.find_all(exp.Table)):
+        key = read_key(tbl, rewritten)
+        if key is None:
+            continue
+        # Two tables of one name have a CTE each, the second and on told apart by a number.
+        if key not in ctes:
+            ctes[key] = f"_hot_{tbl.name}" if key == tbl.name else f"_hot{len(ctes)}_{tbl.name}"
+        # Preserve the original table name as an alias when the ref is
+        # unaliased, so column qualifiers (e.g. shelter__animalBreeds.name)
+        # still resolve after the relation is renamed to the CTE.
+        if not tbl.alias:
+            alias_name = (alias_names or {}).get(key)
+            tbl.set("alias", exp.TableAlias(this=exp.to_identifier(alias_name or tbl.name)))
+        tbl.set("catalog", None)
+        tbl.set("db", None)
+        tbl.set("this", exp.to_identifier(ctes[key], quoted=True))
 
-    for table_name, entry in rewritten.items():
-        cte_name = f"_hot_{table_name}"
-        alias_name = (alias_names or {}).get(table_name)
-
-        for tbl in tree.find_all(exp.Table):
-            if tbl.name == table_name and not names_a_cte_in_scope(tbl):
-                # Preserve the original table name as an alias when the ref is
-                # unaliased, so column qualifiers (e.g. shelter__animalBreeds.name)
-                # still resolve after the relation is renamed to the CTE.
-                if not tbl.alias:
-                    tbl.set(
-                        "alias", exp.TableAlias(this=exp.to_identifier(alias_name or table_name))
-                    )
-                tbl.set("catalog", None)
-                tbl.set("db", None)
-                tbl.set("this", exp.to_identifier(cte_name, quoted=True))
-
+    for key, entry in rewritten.items():
         # The CTE is built as an expression and attached to the query's WITH: the injection
         # point is chosen structurally, never by matching a leading "WITH" in the query text.
-        cte_node = _values_cte(cte_name, entry)
+        cte_node = _values_cte(ctes.get(key, f"_hot_{key}"), entry)
         existing_with = tree.args.get("with_")
         if existing_with is not None:
             existing_with.set("expressions", [cte_node, *existing_with.expressions])

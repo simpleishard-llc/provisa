@@ -18,6 +18,7 @@ page and the tour do it:
 
 - the visitor opens a sandbox through the public route (``POST /public/demos/<name>``), taking a
   place;
+- every view the demo keeps is built, or is within three minutes of the open;
 - each tour step that runs something runs as the visitor, with the visitor's token, through the
   transport its page uses, in the role, environment and time travel the steps before it chose (as
   provisa-ui/src/tour/demoTour.ts sets them), and answers with rows (or, reading a materialized
@@ -128,6 +129,19 @@ def _regions_tier(demo: str, bundle: Path, work: Path) -> Iterator[tuple[Any, Pa
         yield server, synced_into
 
 
+def _cloud_tier_config(path: Path) -> None:
+    """The plain tier's config.yaml at ``path``, its orgs named as the cloud's sandbox tier names
+    them (config/provisa-install-base.yaml, first-launch.sh): its naming block, whose domain prefix
+    the demos' example queries and Cypher labels are written against (c__viewChurnFeatures), with
+    the domains that block stands beside -- it turns domains off, and a config that names any then
+    is refused at the start (REQ-2400)."""
+    _deployment_config(path)
+    served = yaml.safe_load(path.read_text())
+    cloud = yaml.safe_load(_CLOUD_TIER_CONFIG.read_text())
+    served["naming"], served["domains"] = cloud["naming"], cloud["domains"]
+    path.write_text(yaml.safe_dump(served))
+
+
 @contextlib.contextmanager
 def _plain_tier(
     demo: str, bundle: Path, work: Path, *, control_plane: str = "postgres"
@@ -147,13 +161,7 @@ def _plain_tier(
         print(synced.stdout, synced.stderr)
         assert synced.returncode == 0, (demo, synced.stdout, synced.stderr)
         config = work / "config.yaml"
-        _deployment_config(config)
-        # The deployment's naming is the one every org's schema is named by: the cloud's sandbox
-        # tier runs on config/provisa-install-base.yaml (first-launch.sh), whose domain prefix the
-        # demos' example queries and Cypher labels are written against (c__viewChurnFeatures).
-        served = yaml.safe_load(config.read_text())
-        served["naming"] = yaml.safe_load(_CLOUD_TIER_CONFIG.read_text())["naming"]
-        config.write_text(yaml.safe_dump(served))
+        _cloud_tier_config(config)
         server = IsolatedServer(
             f"visitor{demo}",
             engine="duckdb",
@@ -182,6 +190,7 @@ def _open_sandbox(tier) -> dict:
     while True:
         opened = httpx.post(f"{tier.base_url}/public/demos/{tier.demo}", timeout=600)
         if opened.status_code == 200:
+            tier.open_s = opened.elapsed.total_seconds()
             return opened.json()
         if not (
             opened.status_code == 503 and opened.json().get("code") == "sandbox.demo_not_ready"
@@ -228,13 +237,13 @@ _AT_ONCE = 4
 _FIRST_QUERY_S = 60.0
 
 
-def _first_queries_at_once(tier, token: dict[str, str]) -> str | None:
+def _first_queries_at_once(tier, token: dict[str, str]) -> list[str]:
     """The demo's first example query, sent ``_AT_ONCE`` times at once into the newly opened
     sandbox as "Role: All": each is the sandbox's first read of what the query reads, whose store
     each would attach. One store attached by two reads at once was refused as unreachable (503
     query.home_region_unavailable, R509-AQ, retail's EU view). Each answers alike within the
     request timeout; a read of a materialized view outside its read window is refused naming it,
-    as the page shows then. None when the demo has no example query to send."""
+    as the page shows then. Nothing said when the demo has no example query to send."""
     from concurrent.futures import ThreadPoolExecutor
 
     from provisa.api.demo_warmup import _is_subscription
@@ -242,7 +251,7 @@ def _first_queries_at_once(tier, token: dict[str, str]) -> str | None:
 
     queries = [q for q in example_queries(tier.directory) if not _is_subscription(q["query"])]
     if not queries:
-        return None
+        return []
     first = min(queries, key=lambda q: q["name"])
     headers = {**token, "X-Provisa-Role": _all_roles(tier, token)}
 
@@ -271,7 +280,7 @@ def _first_queries_at_once(tier, token: dict[str, str]) -> str | None:
             raise _failed(tier, f"{first['name']} at once took {took:.1f}s: {said[-1]}")
     if len(set(said)) != 1:
         raise _failed(tier, f"{first['name']} sent at once answered unalike: {said}")
-    return f"{first['name']} x{_AT_ONCE} at once: {said[0]}"
+    return [f"{first['name']} x{_AT_ONCE} at once: {said[0]}"]
 
 
 #: Each demo's views over a live-landed table, with the table they follow: (view, its newest
@@ -307,18 +316,54 @@ def _newest(tier, token: dict[str, str], table: str, column: str) -> datetime:
     return datetime.fromisoformat(str(row["newest"]).replace("Z", "+00:00")).replace(tzinfo=None)
 
 
-def _view_status(tier, token: dict[str, str], view: str) -> str | None:
+def _view_statuses(tier, token: dict[str, str]) -> dict[str, str]:
+    """Each view the demo keeps, by id, with its status as the visitor's Views page lists it."""
     listed = httpx.post(
         f"{tier.base_url}/admin/graphql",
-        json={"query": "{ mvList { id status } }"},
+        json={"query": "{ mvList { id status lastError } }"},
         headers={**token, "X-Provisa-Role": _all_roles(tier, token)},
         timeout=60,
     )
     assert listed.status_code == 200 and not listed.json().get("errors"), listed.text
+    return {
+        m["id"]: m["status"] if m["status"] == "fresh" else f"{m['status']}: {m['lastError']}"
+        for m in listed.json()["data"]["mvList"]
+    }
+
+
+def _view_status(tier, token: dict[str, str], view: str) -> str | None:
     table = view.split(".")[-1].strip('"')
-    return next(
-        (m["status"] for m in listed.json()["data"]["mvList"] if m["id"] == f"view-{table}"), None
-    )
+    return _view_statuses(tier, token).get(f"view-views.{table}")
+
+
+def _views_ready(tier, token: dict[str, str]) -> list[str]:
+    """Every view the demo keeps, ready in the sandbox: as the template built it, or built again
+    by the sandbox within ``_FIRST_BUILD_S``. One that never is fails by name."""
+    opened = time.monotonic()
+    at_open = statuses = _view_statuses(tier, token)
+    while unready := {view: s for view, s in statuses.items() if s != "fresh"}:
+        if time.monotonic() - opened > _FIRST_BUILD_S:
+            raise _failed(tier, f"views never ready: {unready}")
+        time.sleep(5)
+        statuses = _view_statuses(tier, token)
+    return [
+        f"views ready: {len(statuses)} of {len(statuses)} after {time.monotonic() - opened:.1f}s",
+        *(f"{view} at the open: {status}" for view, status in sorted(at_open.items())),
+    ]
+
+
+@contextlib.contextmanager
+def _report(demo: str) -> Iterator[list[str]]:
+    """What the walk of ``demo`` found, line by line, kept beside the run's results whether it
+    passed or not (PROVISA_TEST_LOG_DIR; demo-bundles.yml shows it in the run's summary)."""
+    said: list[str] = []
+    try:
+        yield said
+    finally:
+        print("\n".join(said))
+        if kept := os.environ.get("PROVISA_TEST_LOG_DIR"):
+            Path(kept).mkdir(parents=True, exist_ok=True)
+            (Path(kept) / f"visitor-walk-{demo}.txt").write_text("\n".join(said) + "\n")
 
 
 def _views_follow_their_stream(tier, token: dict[str, str]) -> list[str]:
@@ -414,19 +459,41 @@ def _build_live_source(tier, token: dict[str, str]) -> list[str]:
 
 
 def test_a_visitor_opens_the_demo_walks_its_tour_and_closes_it(tier):
+    with _report(tier.demo) as said:
+        _visit(tier, said)
+
+
+def _visit(tier, said: list[str]) -> None:
     from provisa.api.demo_sandbox import CLOSE_GRACE_S
 
     free = _places_free(tier)
+    asked = time.monotonic()
     sandbox = _open_sandbox(tier)
+    said.append(
+        f"opened in {tier.open_s:.1f}s; {time.monotonic() - asked:.1f}s after it was first asked "
+        "for, its template prepared in between"
+    )
     assert _places_free(tier) == free - 1
     token = {"Authorization": f"Bearer {sandbox['token']}", "x-org-provisa": sandbox["org_id"]}
-    print(_first_queries_at_once(tier, token))
-    print("\n".join(_views_follow_their_stream(tier, token)))
+    # One run names everything of the demo that fails: each check is made whatever another found.
+    broken: list[AssertionError] = []
+    for check in (_first_queries_at_once, _views_follow_their_stream, _views_ready):
+        try:
+            said += check(tier, token)
+        except AssertionError as failed:
+            broken.append(failed)
+            said.append(f"FAILED {str(failed).splitlines()[0]}")
 
     with httpx.Client(base_url=tier.base_url) as client:
         walk = Walk(client, token, all_roles(client, token), lambda why: _failed(tier, why))
-        walked = walk.run(tier.directory)
-    print("\n".join(walked))
+        try:
+            walk.run(tier.directory)
+        except AssertionError as failed:
+            broken.append(failed)
+    walked = walk.walked
+    said += [*walked, *(f"FAILED {why}" for why in walk.failed)]
+    if broken:
+        raise broken[0] if len(broken) == 1 else ExceptionGroup(f"{tier.demo}'s walk", broken)
     from provisa.core.demo import demo_tour
 
     steps = {s["key"] for s in demo_tour(tier.directory)}
@@ -436,7 +503,7 @@ def test_a_visitor_opens_the_demo_walks_its_tour_and_closes_it(tier):
         # and the tour's source form's values saved from the org's own copy where the demo ships it.
         assert not steps, f"{tier.demo} is toured by the core tour and has a tour of its own"
         built = _build_live_source(tier, token)
-        print("\n".join(built))
+        said += built
         # The core tour's RBAC step opens the Roles page, whose derived rows are read with the
         # page's right (REQ-1327: access_config or user_management); the visitor holds access_config
         # and never user_management, and was refused, the page saying "fetch derived roles failed".

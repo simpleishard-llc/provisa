@@ -184,7 +184,11 @@ async def test_a_joins_key_read_goes_through_the_pipeline_with_its_names_quoted(
     monkeypatch.setattr(_pipeline, "_govern_and_route", _govern)
     monkeypatch.setattr(_pipeline, "_execute_plan", _execute)
     parent = SimpleNamespace(
-        table_name='pa"rent', schema_name="s;x", display_name='pa"rent', domain_id="s;x"
+        table_name='pa"rent',
+        schema_name="s;x",
+        catalog_name="pg",
+        display_name='pa"rent',
+        domain_id="s;x",
     )
     ctx = SimpleNamespace(tables={"parent": parent})
     query = sqlglot.parse_one(

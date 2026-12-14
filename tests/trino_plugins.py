@@ -70,8 +70,10 @@ _TRINO_PLUGIN_SHA256 = {
 
 # Maven Central answers a burst with HTTP 429 (run 45293530114: the priming job's first jar, on a
 # cache miss). A 429 is retried after a growing wait, or the server's Retry-After when it asks
-# for longer, up to _FETCH_ATTEMPTS tries in all; the last refusal fails by name. Any other error
-# is not retried.
+# for longer, up to _FETCH_ATTEMPTS tries in all; the last refusal fails by name. A 404 is retried
+# the same way: every jar here is pinned, so it is published, and Central has answered 404 for a
+# published jar and served it minutes later (run 49200873062). Any other error is not retried.
+_FETCH_RETRY_STATUSES = frozenset({404, 429})
 _FETCH_ATTEMPTS = 5
 _FETCH_BACKOFF_SECONDS = (15, 30, 60, 120)
 _FETCH_RETRY_AFTER_CAP_SECONDS = 300
@@ -117,8 +119,9 @@ def jar_problem(path: str, name: str) -> str | None:
     return None
 
 
-def _rate_limited(exc: urllib.error.URLError) -> bool:
-    return isinstance(exc, urllib.error.HTTPError) and exc.code == 429
+def _passing(exc: urllib.error.URLError) -> bool:
+    """Whether ``exc`` is a refusal Maven Central takes back for a pinned jar."""
+    return isinstance(exc, urllib.error.HTTPError) and exc.code in _FETCH_RETRY_STATUSES
 
 
 def _retry_wait(exc: urllib.error.URLError, attempt: int) -> int:
@@ -150,13 +153,13 @@ def fetch(target: str, name: str) -> str:
         except urllib.error.URLError as exc:
             if os.path.exists(part):
                 os.unlink(part)
-            if not _rate_limited(exc) or attempt == _FETCH_ATTEMPTS:
-                tries = f" after {attempt} tries" if _rate_limited(exc) else ""
+            if not _passing(exc) or attempt == _FETCH_ATTEMPTS:
+                tries = f" after {attempt} tries" if _passing(exc) else ""
                 raise TrinoPluginRefused(
                     f"Trino plugin {name}: {url} was refused{tries}: {exc}"
                 ) from exc
             wait = _retry_wait(exc, attempt)
-            print(f"[trino-plugins] {name}: HTTP 429, retrying in {wait}s", flush=True)
+            print(f"[trino-plugins] {name}: {exc}; retrying in {wait}s", flush=True)
             time.sleep(wait)
     problem = jar_problem(part, name)
     if problem is not None:

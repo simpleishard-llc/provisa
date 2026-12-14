@@ -125,24 +125,26 @@ def test_a_regions_demo_s_setup_history_is_carried_in_its_home_region_s_seed(tmp
     seed = seed_dir(demo, "warehouse")
     seed.mkdir(parents=True)
     region = tmp_path / "warehouse.duckdb"
-    _append_log(region, views_schema("default", "warehouse"), "mv_view_eod_totals", 30)
-    region_store = _store(region, views_schema("default", "warehouse"), mv_view_plain=9)
-    _store(seed / "store.duckdb", "views", mv_view_eod_totals=1, mv_view_plain=2)
+    _append_log(region, views_schema("default", "warehouse"), "mv_views__view_eod_totals", 30)
+    region_store = _store(region, views_schema("default", "warehouse"), mv_views__view_plain=9)
+    _store(seed / "store.duckdb", "views", mv_views__view_eod_totals=1, mv_views__view_plain=2)
     (seed / "record.json").write_text(
-        json.dumps({"tables": [], "views": ["mv_view_eod_totals", "mv_view_plain"]})
+        json.dumps({"tables": [], "views": ["mv_views__view_eod_totals", "mv_views__view_plain"]})
     )
 
     carried = carry_setup_history(
         "default", demo, {"warehouse": region_store}, {"warehouse": str(tmp_path / "traces")}
     )
 
-    assert carried == {"warehouse": ["mv_view_eod_totals"]}
+    assert carried == {"warehouse": ["mv_views__view_eod_totals"]}
     assert held_rows(
-        f"duckdb:///{seed / 'store.duckdb'}", "views", ["mv_view_eod_totals", "mv_view_plain"]
-    ) == {"mv_view_eod_totals": 30, "mv_view_plain": 2}
+        f"duckdb:///{seed / 'store.duckdb'}",
+        "views",
+        ["mv_views__view_eod_totals", "mv_views__view_plain"],
+    ) == {"mv_views__view_eod_totals": 30, "mv_views__view_plain": 2}
     assert json.loads((seed / "record.json").read_text())["views"] == [
-        "mv_view_eod_totals",
-        "mv_view_plain",
+        "mv_views__view_eod_totals",
+        "mv_views__view_plain",
     ]
 
 
@@ -172,7 +174,11 @@ def _refresh(mv_id: str, start_s: int) -> dict:
         parent_span_id=None,
         name=MV_REFRESH_LINEAGE_SPAN,
         kind=1,
-        attributes={"mv.id": mv_id, "lineage.definition_version": "sha256:d"},
+        attributes={
+            "mv.id": mv_id,
+            "mv.target_table": mv_id.replace("view-views.", "mv_views__"),
+            "lineage.definition_version": "sha256:d",
+        },
         resource_attributes={"service.name": "provisa"},
         scope_name="provisa",
         start_ns=start_s * 1_000_000_000,
@@ -197,8 +203,8 @@ def test_each_region_carries_the_refreshes_that_built_its_history_and_a_sandbox_
     demo = tmp_path / "banking"
     urls, traces = {}, {}
     for region, view, start in (
-        ("ledger", "mv_view_l", 1_790_000_000),
-        ("warehouse", "mv_view_w", 1_790_000_100),
+        ("ledger", "mv_views__view_l", 1_790_000_000),
+        ("warehouse", "mv_views__view_w", 1_790_000_100),
     ):
         seed = seed_dir(demo, region)
         seed.mkdir(parents=True)
@@ -211,8 +217,8 @@ def test_each_region_carries_the_refreshes_that_built_its_history_and_a_sandbox_
         native_traces.write_batch(
             traces[region],
             [
-                _refresh(demo_replicas.view_mv_id(view), start),
-                _refresh("view-view_not_carried", start + 1),
+                _refresh(view.replace("mv_views__", "view-views."), start),
+                _refresh("view-views.view_not_carried", start + 1),
             ],
         )
 
@@ -224,7 +230,8 @@ def test_each_region_carries_the_refreshes_that_built_its_history_and_a_sandbox_
     monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(tmp_path / "telemetry" / "sbx0a1b"))
     assert demo_replicas.land_refreshes(demo, "sbx0a1b") == 2
     landed = native_traces.refresh_records(
-        native_traces.traces_dir(), ["view-view_l", "view-view_w", "view-view_not_carried"]
+        native_traces.traces_dir(),
+        ["mv_views__view_l", "mv_views__view_w", "mv_views__view_not_carried"],
     )
     assert [(r["trace_id"], r["tenant_id"]) for r in landed] == [
         (f"{1_790_000_000:032x}", "sbx0a1b"),

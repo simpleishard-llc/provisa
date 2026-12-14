@@ -677,6 +677,8 @@ def _install_two_mvs(monkeypatch) -> None:
     def _mv(mv_id, source_tables):
         return types.SimpleNamespace(
             id=mv_id,
+            table_id=None,  # declared on its own, no registered view's
+            region=None,
             source_tables=source_tables,
             target_table="",
             refresh_interval=60,

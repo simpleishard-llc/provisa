@@ -30,6 +30,7 @@ from functools import lru_cache
 from typing import Any
 
 from provisa.core.read_refusal import ReadRefused
+from provisa.core.view_builds import view_build_id
 from provisa.federation.scheduled_refresh import (
     OffPeakWindow,
     next_window_open,
@@ -74,7 +75,7 @@ def _window(row: dict, state: Any) -> OffPeakWindow | None:
     """The load management window of ``row`` when it is a materialized view that has one."""
     if not (row.get("view_sql") and row.get("off_peak_window")):
         return None
-    if state.mv_registry.get(f"view-{row['table_name']}") is None:
+    if state.mv_registry.get(view_build_id(row["schema_name"], row["table_name"])) is None:
         return None  # a view that is not materialized is read through its SQL, never stored
     # A view's own zone, else its source's: the derived source's is UTC (Source.off_peak_tz).
     return _parsed(row["off_peak_window"], row.get("off_peak_tz") or "UTC")
@@ -161,7 +162,7 @@ def closed_to_reader(state: Any) -> frozenset[str]:
         return frozenset()
     now = time.time()
     return frozenset(
-        f"view-{row['table_name']}"
+        view_build_id(row["schema_name"], row["table_name"])
         for row in _windowed(state)
         if (window := _window(row, state)) is not None and not window_open(window, now)
     )
