@@ -10374,7 +10374,7 @@ When `cache.enabled` is omitted from config, caching defaults to ENABLED. A Cach
 
 **Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
-ClickHouse federation engine must expose Arrow-native transport through the Provisa Arrow Flight server to honor its declared ARROW and ARROW_STREAM capabilities, enabling columnar data streaming without row materialization.
+ClickHouse federation engine must expose Arrow-native transport through the Provisa Arrow Flight server to honor its declared ARROW and ARROW_STREAM capabilities, enabling columnar data streaming without row materialization. (Amended 2026-12-14, lead; CLICKHOUSE CONDITION CACHE) ClickHouse before 26.12 can leave rows out of a filter that holds a lambda while its query condition cache is on (ClickHouse issue 139553). Provisa turns that cache off for every statement it sends to a ClickHouse engine or source, on every version that has the setting. A source login that may not change settings, on a server where the cache is on, is refused when it connects, in words that name the remedies, which are to turn the cache off in the login's profile, to let it change settings, or to upgrade the server.
 
 **Use case:** ClickHouse can deliver Arrow data natively over HTTP and native TCP protocols, but currently Provisa collapses these to row tuples. Exposing this capability via Arrow Flight matches Trino's architecture and enables efficient columnar streaming for high-throughput federated queries.
 
