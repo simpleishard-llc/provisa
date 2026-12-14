@@ -17,6 +17,7 @@
     "profilerFailed": "{{table}}: {{error}}",
     "profilerNotRead": "{{table}}: no leída. Exige {{parameters}}, por lo que no se puede contar ni perfilar.",
     "withdrawConsequence": "Ningún rol lee ninguna de sus tablas, ningún motor lo conecta y se eliminan las réplicas de sus tablas. Su definición, tablas y permisos se conservan, y Restituir lo devuelve tal como estaba.",
-    "withdrawnNote": "Retirado: ninguna de sus tablas sirve a ningún rol hasta que se restituya."
+    "withdrawnNote": "Retirado: ninguna de sus tablas sirve a ningún rol hasta que se restituya.",
+    "indexesUnread": "No se pudieron leer sus índices, por lo que las listas anidadas se leen como si sus tablas no tuvieran ninguno: {{reason}}"
   }
 }

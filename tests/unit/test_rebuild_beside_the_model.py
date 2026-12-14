@@ -443,34 +443,37 @@ async def _end_product(conn: Any) -> None:
 
 
 async def _save_attributes(state: Any, conn: Any) -> None:
+    from provisa.api.governed_model import save_parts
     from provisa.core.repositories import user_attribute
 
-    state.user_attributes = await user_attribute.org_by_user(conn)
+    await save_parts(conn, state, user_attributes=user_attribute.org_by_user)
 
 
 async def _save_held(state: Any, conn: Any) -> None:
+    from provisa.api.governed_model import save_parts
     from provisa.entitlements import store
 
-    state.held_entitlements = await store.load_held(conn)
+    await save_parts(conn, state, held_entitlements=store.load_held)
 
 
 async def _save_idp(state: Any, conn: Any) -> None:
     from provisa.api.governed_model import save_idp_lists
-    from provisa.entitlements import store
 
-    save_idp_lists(state, "ann", (await store.load_idp(conn, "ann")).get("ann"))
+    await save_idp_lists(conn, state, "ann")
 
 
 async def _save_role_rows(state: Any, conn: Any) -> None:
+    from provisa.api.governed_model import save_parts
     from provisa.entitlements import store
 
-    state.role_owner_rows = await store.load_role_owner_rows(conn)
+    await save_parts(conn, state, role_owner_rows=store.load_role_owner_rows)
 
 
 async def _save_products(state: Any, conn: Any) -> None:
+    from provisa.api.governed_model import save_parts
     from provisa.core.repositories import data_product
 
-    state.data_product_refs = await data_product.refs(conn)
+    await save_parts(conn, state, data_product_refs=data_product.refs)
 
 
 #: Each part a save sets at once: how the store is given one, how it ends, what the save that wrote
@@ -626,11 +629,11 @@ def test_one_persons_sign_in_during_a_build_leaves_what_it_read_of_the_others() 
     rt = OrgRuntime(org_id="default")
     rt.idp_entitlements = {p: _lists("before") for p in ("ann", "bob", "cid", "dan")}
     with rt.building():
-        _elsewhere(lambda: rt.save_idp_lists("dan", _lists("here, before the read")))
+        _elsewhere(lambda: rt.save_idp_lists("dan", _lists("here, before the read"), 0))
         rt.reads_saved_parts()
         rt.idp_entitlements = {p: _lists("read") for p in ("ann", "bob", "dan", "eve")}
-        _elsewhere(lambda: rt.save_idp_lists("ann", _lists("before")))
-        _elsewhere(lambda: rt.save_idp_lists("eve", None))
+        _elsewhere(lambda: rt.save_idp_lists("ann", _lists("before"), 0))
+        _elsewhere(lambda: rt.save_idp_lists("eve", None, 0))
         rt.publish_model()
     assert rt.idp_entitlements == {
         "ann": _lists("before"),
@@ -1047,7 +1050,7 @@ def test_a_build_that_fails_leaves_the_rights_saved_since_it_read_them() -> None
         rt.held_entitlements = {"ann": HeldEntitlements()}
         rt.idp_entitlements = {"ann": _lists("read"), "bob": _lists("read")}
         _elsewhere(lambda: setattr(rt, "user_attributes", {}))
-        _elsewhere(lambda: rt.save_idp_lists("ann", None))
+        _elsewhere(lambda: rt.save_idp_lists("ann", None, 0))
         raise ValueError("the stored model is refused")
     assert rt.user_attributes == {}
     assert "ann" in rt.held_entitlements
@@ -1094,6 +1097,9 @@ async def test_a_build_puts_nothing_else_in_force_by_itself(state, monkeypatch) 
     from provisa.api.governed_model import GovernedModel
     from provisa.api.org_runtime import OrgRuntime
 
+    # Read after each build, on their own (REQ-2404): the tables' indexes decide how
+    # a nested read is stated and none of its rows, and are no part of what a build assigns.
+    monkeypatch.setattr("provisa.core.source_indexes.start", lambda _state: None)
     await _build(state, masked=False, then=_unchanged)
     parts = {f.name for f in fields(GovernedModel)}
     assigned: set[str] = set()

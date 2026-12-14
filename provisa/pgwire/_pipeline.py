@@ -44,7 +44,7 @@ from provisa.federation.model_answers import answers_in_force, holds_no_rows_asi
 
 from provisa.api.org_runtime import sources_read as _sources_read
 from provisa.audit.pipeline import PendingAudit
-from provisa.core import handed_failure
+from provisa.core import handed_failure, source_indexes
 from provisa.core.session_time_zone import zone_cache_key
 from provisa.executor.result import ArrowResult, QueryResult
 from provisa.otel_compat import get_tracer as _get_tracer
@@ -961,7 +961,12 @@ async def _bound_statement(
 
 
 async def _kept_engine_form(
-    memo: dict[str, Any], exec_sql: str, state: Any, derive: Callable[[], Awaitable[Any]]
+    memo: dict[str, Any],
+    exec_sql: str,
+    state: Any,
+    derive: Callable[[], Awaitable[Any]],
+    *,
+    indexes: int = 0,
 ) -> Any:
     """What the ENGINE branch derives from the routed statement text — the unknown-catalog check,
     the literal-predicate carry (REQ-1880), the catalog fold (REQ-1730) and the engine transpile —
@@ -970,12 +975,13 @@ async def _kept_engine_form(
     statement's ``memo`` and answers only for the exact text it was derived from, the engine it
     was derived for and the session zone written into it (REQ-2171): an optimization that rewrites
     the text (a hot-table inline follows the data), a swapped engine or a SET derives it again. A
-    refusal raises and is never kept."""
+    refusal raises and is never kept. ``indexes``: the turn of the copies' indexes a compiled
+    statement's nested reads are stated by (REQ-2404)."""
 
     async def build() -> tuple[Any, bool]:
         return await derive(), True
 
-    under = (exec_sql, zone_cache_key())
+    under = (exec_sql, zone_cache_key(), indexes)
     return await planned(DecisionSlot(memo, _ENGINE_FORM, (state.federation_engine,), under), build)
 
 
@@ -7921,6 +7927,7 @@ async def _route_compiled(
             _kept_lowering_text(memo) if _unchanged else _routed.sql(dialect="postgres"),
             state,
             lambda: _engine_form(_routed.copy() if _unchanged else _routed),
+            indexes=source_indexes.turn(state, None),
         )
         # REQ-041/402: RLS is added to the governed semantic SQL as a
         # current_setting('provisa.<var>') predicate. The request's literal is already
@@ -8029,6 +8036,7 @@ async def _route_compiled(
         # values — so it is kept with the governed statement (as route_governed keeps its own).
         _direct_key = (
             f"direct_sql\x00{_direct_sid}\x00{dialect}\x00{_flat}\x00{_cap}\x00{zone_cache_key()}"
+            f"\x00{source_indexes.turn(state, _direct_sid)}"
         )
         _direct = None if _optimized else memo.get(_direct_key)
         if _direct is None:
@@ -8048,7 +8056,11 @@ async def _route_compiled(
             # The physical statement as the plan reports it, written before the dialect's
             # transpile takes the tree.
             physical_sql = physical.sql(dialect="postgres")
+            from provisa.transpiler.nested_reads import mark_indexes
             from provisa.transpiler.transpile import lowered_statement
+
+            # REQ-2404: each nested read is stated by the indexes its table has at the source.
+            mark_indexes(physical, source_indexes.of_source(state, _direct_sid))
 
             # REQ-913: lowered once for the source's dialect and kept as its tree; the values are
             # bound at the terminal (_Plan.bound_statement).

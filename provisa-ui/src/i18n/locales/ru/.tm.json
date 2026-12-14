@@ -9137,6 +9137,7 @@
   "ru/sourceDetailPanel.json::sourceDetailPanel.refreshKaggleTitle": "Refresh from Kaggle",
   "ru/sourceDetailPanel.json::sourceDetailPanel.runProfilerTitle": "Run now for every member table",
   "ru/sourceDetailPanel.json::sourceDetailPanel.withdrawConsequence": "No role reads any of its tables, no engine attaches it, and its tables' replicas are removed. Its definition, tables and grants stay, and Put back returns it as it was.",
+  "ru/sourceDetailPanel.json::sourceDetailPanel.indexesUnread": "Its indexes could not be read, so nested lists are read as if its tables had none: {{reason}}",
   "ru/sourceDetailPanel.json::sourceDetailPanel.withdrawnNote": "Withdrawn: none of its tables serves any role until it is put back.",
   "ru/sourceFormFields.json::sourceFormFields.accessKey": "Access Key",
   "ru/sourceFormFields.json::sourceFormFields.accessKeyId": "Access Key ID",
