@@ -6,7 +6,7 @@ A polyfill is how Provisa gives a PostgreSQL client PostgreSQL's behaviour on a 
 
 ## [PostgreSQL](postgres.md)
 
-651 of the grid's 652 features are native on PostgreSQL and left out.
+654 of the grid's 655 features are native on PostgreSQL and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: pg, sqlalchemy, cockroachdb, yugabytedb, greenplum, opengauss. Verified on: pg, sqlalchemy, cockroachdb, yugabytedb, greenplum, opengauss, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>person_name($g, $m, $f, $s)
@@ -18,7 +18,7 @@ Hints: 1, listed under each source on [its page](postgres.md#hints).
 
 ## [DuckDB](duckdb.md)
 
-271 of the grid's 652 features are native on DuckDB and left out.
+272 of the grid's 655 features are native on DuckDB and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.duckdb_of_dimensions: On DuckDB, a call of an array of more than one dimension the statement writes or casts, as</code></pre></td><td><ul><li>Only an array the statement writes, or casts to an array of arrays, is read by its dimensions: a column of DuckDB&#x27;s list of lists keeps DuckDB&#x27;s own answer.</li><li>array_larger and array_smaller of arrays of different dimensions answer only for integer arrays of constants, as each answers a list of its own nesting: any other pair is refused. <code>0A000</code> array_larger() and array_smaller() of arrays of different dimensions have no form on duckdb unless both are integer arrays of constants</li></ul></td><td></td><td></td></tr>
@@ -111,6 +111,8 @@ CASE WHEN $a &lt; $b THEN $a WHEN $a &gt;= $b THEN $b END</code></pre></td><td><
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>A NULL list is read as an empty one: ANY of it is false and ALL true, where PostgreSQL&#x27;s are NULL. ALL of a natively array column is NULL of a NULL array.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>The text with no cast fails with DuckDB&#x27;s own error (it unnests no text). Cast to its array type, &#x27;{a,b}&#x27;::text[], it is read.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
@@ -1082,7 +1084,7 @@ No hint is known.
 
 ## [Trino](trino.md)
 
-186 of the grid's 652 features are native on Trino and left out.
+187 of the grid's 655 features are native on Trino and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: trino. Verified on: trino, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.of_dimensions: cardinality, unnest or array_to_string of an array of more than one dimension: of every</code></pre></td><td></td><td></td><td></td></tr>
@@ -1193,6 +1195,8 @@ function provisa.transpiler.polyfill.arrays.ordered_arrays: Two arrays ordered a
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: trino. Verified on: trino, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.arrays.ordered_arrays: Two arrays ordered as btree&#x27;s array_cmp orders them, on Trino, where both are said to hold</code></pre></td><td><ul><li>Only arrays of one dimension said to be of smallint, integer, bigint, boolean or date: any other (text, which orders by the database&#x27;s collation, or a column of no said type) is refused by name, as Trino&#x27;s own comparison refuses a NULL element.</li><li>Refused for a call of (anyarray, anyarray) at some of its values. <code>0A000</code> btarraycmp() has no form on trino</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: trino. Verified on: trino, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>Trino compares with ANY and ALL of a query&#x27;s rows only: of a list, bound or written, the statement fails with the engine&#x27;s own error. Of a natively array column the comparison is written with any_match and all_match.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: trino. Verified on: trino, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>Trino has no comparison with ANY or ALL of a list, so none of its text.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: trino. Verified on: trino, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
@@ -2255,7 +2259,7 @@ No hint is known.
 
 ## [Presto](presto.md)
 
-187 of the grid's 652 features are native on Presto and left out.
+188 of the grid's 655 features are native on Presto and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.of_dimensions: cardinality, unnest or array_to_string of an array of more than one dimension: of every</code></pre></td><td></td><td></td><td></td></tr>
@@ -2366,6 +2370,8 @@ function provisa.transpiler.polyfill.arrays.ordered_arrays: Two arrays ordered a
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.arrays.ordered_arrays: Two arrays ordered as btree&#x27;s array_cmp orders them, on Trino, where both are said to hold</code></pre></td><td><ul><li>Only arrays of one dimension said to be of smallint, integer, bigint, boolean or date: any other (text, which orders by the database&#x27;s collation, or a column of no said type) is refused by name, as Trino&#x27;s own comparison refuses a NULL element.</li><li>Refused for a call of (anyarray, anyarray) at some of its values. <code>0A000</code> btarraycmp() has no form on presto</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td></td><td><ul><li>Presto compares with ANY and ALL of a query&#x27;s rows only: of a list, bound or written, the statement fails with the engine&#x27;s own error. Of a natively array column the comparison is written with any_match and all_match.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td></td><td><ul><li>Presto has no comparison with ANY or ALL of a list, so none of its text.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
@@ -3427,7 +3433,7 @@ No hint is known.
 
 ## [Athena](athena.md)
 
-187 of the grid's 652 features are native on Athena and left out.
+188 of the grid's 655 features are native on Athena and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.of_dimensions: cardinality, unnest or array_to_string of an array of more than one dimension: of every</code></pre></td><td></td><td></td><td></td></tr>
@@ -3538,6 +3544,8 @@ function provisa.transpiler.polyfill.arrays.ordered_arrays: Two arrays ordered a
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.arrays.ordered_arrays: Two arrays ordered as btree&#x27;s array_cmp orders them, on Trino, where both are said to hold</code></pre></td><td><ul><li>Only arrays of one dimension said to be of smallint, integer, bigint, boolean or date: any other (text, which orders by the database&#x27;s collation, or a column of no said type) is refused by name, as Trino&#x27;s own comparison refuses a NULL element.</li><li>Refused for a call of (anyarray, anyarray) at some of its values. <code>0A000</code> btarraycmp() has no form on athena</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td></td><td><ul><li>Athena compares with ANY and ALL of a query&#x27;s rows only: of a list, bound or written, the statement fails with the engine&#x27;s own error. Of a natively array column the comparison is written with any_match and all_match.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td></td><td><ul><li>Athena has no comparison with ANY or ALL of a list, so none of its text.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
@@ -4599,7 +4607,7 @@ No hint is known.
 
 ## [ClickHouse](clickhouse.md)
 
-92 of the grid's 652 features are native on ClickHouse and left out.
+92 of the grid's 655 features are native on ClickHouse and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: clickhouse, clickhouse-server. Verified on: clickhouse, clickhouse-server, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.of_dimensions: cardinality, unnest or array_to_string of an array of more than one dimension: of every</code></pre></td><td><ul><li>Of an array the statement writes with nested braces only: a column&#x27;s array of arrays keeps each call&#x27;s own form. array_larger and array_smaller of arrays of different dimensions are refused by name: either is the answer, and ClickHouse&#x27;s CASE answers one type. <code>0A000</code> array_larger() of arrays of different dimensions has no form on clickhouse</li><li>array_smaller of arrays of different dimensions is refused by name. <code>0A000</code> array_smaller() of arrays of different dimensions has no form on clickhouse</li><li>array_cat of an array of more than one dimension is refused by name where another call reads its answer: that call would read an array of arrays as an array of one dimension. <code>0A000</code> array_cat() of an array of more than one dimension read by another call has no form on clickhouse</li></ul></td><td></td><td></td></tr>
@@ -4689,6 +4697,9 @@ CASE WHEN $a &lt; $b THEN $a WHEN $a &gt;= $b THEN $b END</code></pre></td><td><
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: clickhouse, clickhouse-server. Verified on: clickhouse, clickhouse-server, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a query&#x27;s rows</strong><br>x = ANY (SELECT ...), x &gt; ALL (SELECT ...) and the other comparisons: ANY is true where one row&#x27;s is, ALL where every row&#x27;s is; NULL where a NULL leaves it unknown, and of no rows ANY is false and ALL true.<br><em>Made on: clickhouse, clickhouse-server. Verified on: clickhouse, clickhouse-server, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>= ANY and &lt;&gt; ANY of a query fail with ClickHouse&#x27;s syntax error.</li><li>The ordered comparisons (&gt;, &gt;=, &lt;, &lt;=) pass over a NULL among the rows, where PostgreSQL answers NULL unless another row decides; of no rows they are NULL, where PostgreSQL&#x27;s ANY is false and its ALL true.</li><li>= ALL of no rows is false, where PostgreSQL&#x27;s is true.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: clickhouse, clickhouse-server. Verified on: clickhouse, clickhouse-server, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>= ANY is ClickHouse&#x27;s has, which answers false where PostgreSQL&#x27;s is NULL: a NULL compared with a list of none, and a value beside a NULL it does not find.</li><li>&lt;&gt; ANY is answered as &lt;&gt; ALL, whether the list holds no element equal to the value, where PostgreSQL&#x27;s asks whether it holds one that is not.</li><li>Every other comparison with ANY or ALL of a list fails with ClickHouse&#x27;s own error.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: clickhouse, clickhouse-server. Verified on: clickhouse, clickhouse-server, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>The text with no cast fails with ClickHouse&#x27;s own error (has takes no text). Cast to its array type, it is read as a list is.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: clickhouse, clickhouse-server. Verified on: clickhouse, clickhouse-server, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 CAST(hasAll(arrayFlatten($a), arrayFlatten($b)) AND NOT has(arrayFlatten($b), NULL) AS Nullable(Bool))</code></pre></td><td></td><td></td><td></td></tr>
@@ -5868,7 +5879,7 @@ No hint is known.
 
 ## [Snowflake](snowflake.md)
 
-289 of the grid's 652 features are native on Snowflake and left out.
+289 of the grid's 655 features are native on Snowflake and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -5950,6 +5961,9 @@ CASE WHEN $a &lt; $b THEN $a WHEN $a &gt;= $b THEN $b END</code></pre></td><td><
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a query&#x27;s rows</strong><br>x = ANY (SELECT ...), x &gt; ALL (SELECT ...) and the other comparisons: ANY is true where one row&#x27;s is, ALL where every row&#x27;s is; NULL where a NULL leaves it unknown, and of no rows ANY is false and ALL true.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td></td><td><ul><li>Only in a WHERE clause, and not as an operand of OR: anywhere else the statement fails with Snowflake&#x27;s own error.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td></td><td><ul><li>Snowflake compares with ANY and ALL of a query&#x27;s rows only: of a list, bound or written, the statement fails with the engine&#x27;s own error.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td></td><td><ul><li>Snowflake has no comparison with ANY or ALL of a list, so none of its text.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: arraycontains($a::anyarray, $b::anyarray). <code>0A000</code> arraycontains() has no form on snowflake</li></ul></td><td></td><td></td></tr>
@@ -6918,7 +6932,7 @@ No hint is known.
 
 ## [Databricks](databricks.md)
 
-290 of the grid's 652 features are native on Databricks and left out.
+290 of the grid's 655 features are native on Databricks and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: databricks. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -7000,6 +7014,9 @@ CASE WHEN $a &lt; $b THEN $a WHEN $a &gt;= $b THEN $b END</code></pre></td><td><
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: databricks. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a query&#x27;s rows</strong><br>x = ANY (SELECT ...), x &gt; ALL (SELECT ...) and the other comparisons: ANY is true where one row&#x27;s is, ALL where every row&#x27;s is; NULL where a NULL leaves it unknown, and of no rows ANY is false and ALL true.<br><em>Made on: databricks. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td></td><td><ul><li>Databricks has no comparison with ANY or ALL of a query&#x27;s rows: the statement fails with the engine&#x27;s own error. IN and NOT IN of the query are its forms of = ANY and &lt;&gt; ALL.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: databricks. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td></td><td><ul><li>Databricks has no comparison with ALL of a list: the statement fails with the engine&#x27;s own error. ANY of one is written with its exists.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: databricks. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td></td><td><ul><li>The text fails with Databricks&#x27; own error: its exists takes no text.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: databricks. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: arraycontains($a::anyarray, $b::anyarray). <code>0A000</code> arraycontains() has no form on databricks</li></ul></td><td></td><td></td></tr>
@@ -7967,7 +7984,7 @@ No hint is known.
 
 ## [BigQuery](bigquery.md)
 
-290 of the grid's 652 features are native on BigQuery and left out.
+290 of the grid's 655 features are native on BigQuery and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: bigquery. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -8049,6 +8066,9 @@ CASE WHEN $a &lt; $b THEN $a WHEN $a &gt;= $b THEN $b END</code></pre></td><td><
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: bigquery. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a query&#x27;s rows</strong><br>x = ANY (SELECT ...), x &gt; ALL (SELECT ...) and the other comparisons: ANY is true where one row&#x27;s is, ALL where every row&#x27;s is; NULL where a NULL leaves it unknown, and of no rows ANY is false and ALL true.<br><em>Made on: bigquery. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>function provisa.transpiler.bigquery_lists.quantified: A comparison with ANY or ALL as IN, or as the comparison with each element counted.</code></pre></td><td><ul><li>A comparison other than = ANY and &lt;&gt; ALL whose left side holds an aggregate or a window function fails with BigQuery&#x27;s own error: it is made in a subquery, which takes neither from the query around it.</li><li>A NaN is compared as BigQuery&#x27;s own operators compare it: equal to nothing and neither above nor below any number, where PostgreSQL&#x27;s is equal to itself and above every number.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: bigquery. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>function provisa.transpiler.bigquery_lists.quantified: A comparison with ANY or ALL as IN, or as the comparison with each element counted.</code></pre></td><td><ul><li>A comparison other than = ANY and &lt;&gt; ALL whose left side holds an aggregate or a window function fails with BigQuery&#x27;s own error: it is made in a subquery, which takes neither from the query around it.</li><li>A NaN is compared as BigQuery&#x27;s own operators compare it: equal to nothing and neither above nor below any number, where PostgreSQL&#x27;s is equal to itself and above every number.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: bigquery. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>function provisa.transpiler.bigquery_lists.quantified: A comparison with ANY or ALL as IN, or as the comparison with each element counted.</code></pre></td><td><ul><li>The list is of text unless the statement says the type of x by a cast: a list of numbers or truth values compared with a column of them fails with BigQuery&#x27;s own error (no operator of INT64 and STRING). Cast the text to its array type, &#x27;{1,2}&#x27;::int[]. A date or a timestamp reads its text.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: bigquery. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: arraycontains($a::anyarray, $b::anyarray). <code>0A000</code> arraycontains() has no form on bigquery</li></ul></td><td></td><td></td></tr>
@@ -9016,7 +9036,7 @@ No hint is known.
 
 ## [T-SQL (SQL Server, Fabric, Synapse)](tsql.md)
 
-290 of the grid's 652 features are native on T-SQL (SQL Server, Fabric, Synapse) and left out.
+291 of the grid's 655 features are native on T-SQL (SQL Server, Fabric, Synapse) and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: mssql, fabric, synapse. Verified on: mssql, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -9098,6 +9118,8 @@ CASE WHEN $a &lt; $b THEN $a WHEN $a &gt;= $b THEN $b END</code></pre></td><td><
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: mssql, fabric, synapse. Verified on: mssql, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: mssql, fabric, synapse. Verified on: mssql, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>T-SQL compares with ANY and ALL of a query&#x27;s rows only: of a list, bound or written, the statement fails with the engine&#x27;s own error.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: mssql, fabric, synapse. Verified on: mssql, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>T-SQL has no comparison with ANY or ALL of a list, so none of its text.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: mssql, fabric, synapse. Verified on: mssql, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: arraycontains($a::anyarray, $b::anyarray). <code>0A000</code> arraycontains() has no form on tsql</li></ul></td><td></td><td></td></tr>
@@ -10065,7 +10087,7 @@ No hint is known.
 
 ## [Redshift](redshift.md)
 
-290 of the grid's 652 features are native on Redshift and left out.
+290 of the grid's 655 features are native on Redshift and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: redshift. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -10147,6 +10169,9 @@ CASE WHEN $a &lt; $b THEN $a WHEN $a &gt;= $b THEN $b END</code></pre></td><td><
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: redshift. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a query&#x27;s rows</strong><br>x = ANY (SELECT ...), x &gt; ALL (SELECT ...) and the other comparisons: ANY is true where one row&#x27;s is, ALL where every row&#x27;s is; NULL where a NULL leaves it unknown, and of no rows ANY is false and ALL true.<br><em>Made on: redshift. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td></td><td><ul><li>Only = ANY and &lt;&gt; ALL: any other comparison with ANY or ALL fails with Redshift&#x27;s own error.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: redshift. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td></td><td><ul><li>Redshift compares with ANY and ALL of a query&#x27;s rows only: of a list, bound or written, the statement fails with the engine&#x27;s own error.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: redshift. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td></td><td><ul><li>Redshift has no comparison with ANY or ALL of a list, so none of its text.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: redshift. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: arraycontains($a::anyarray, $b::anyarray). <code>0A000</code> arraycontains() has no form on redshift</li></ul></td><td></td><td></td></tr>
@@ -11114,7 +11139,7 @@ No hint is known.
 
 ## [MySQL](mysql.md)
 
-289 of the grid's 652 features are native on MySQL and left out.
+290 of the grid's 655 features are native on MySQL and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -11196,6 +11221,8 @@ CASE WHEN $a &lt; $b THEN $a WHEN $a &gt;= $b THEN $b END</code></pre></td><td><
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>MySQL compares with ANY and ALL of a query&#x27;s rows only: of a list, bound or written, the statement fails with the engine&#x27;s own error.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>MySQL has no comparison with ANY or ALL of a list, so none of its text.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: arraycontains($a::anyarray, $b::anyarray). <code>0A000</code> arraycontains() has no form on mysql</li></ul></td><td></td><td></td></tr>
@@ -12164,7 +12191,7 @@ No hint is known.
 
 ## [SingleStore](singlestore.md)
 
-290 of the grid's 652 features are native on SingleStore and left out.
+290 of the grid's 655 features are native on SingleStore and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: singlestore. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -12246,6 +12273,9 @@ CASE WHEN $a &lt; $b THEN $a WHEN $a &gt;= $b THEN $b END</code></pre></td><td><
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: singlestore. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a query&#x27;s rows</strong><br>x = ANY (SELECT ...), x &gt; ALL (SELECT ...) and the other comparisons: ANY is true where one row&#x27;s is, ALL where every row&#x27;s is; NULL where a NULL leaves it unknown, and of no rows ANY is false and ALL true.<br><em>Made on: singlestore. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td></td><td><ul><li>SingleStore has no comparison with ANY or ALL of a query&#x27;s rows: the statement fails with the engine&#x27;s own error. IN and NOT IN of the query are its forms of = ANY and &lt;&gt; ALL.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: singlestore. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td></td><td><ul><li>SingleStore has no comparison with ANY or ALL of a list: the statement fails with the engine&#x27;s own error.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: singlestore. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td></td><td><ul><li>SingleStore has no comparison with ANY or ALL of a list, so none of its text.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: singlestore. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: arraycontains($a::anyarray, $b::anyarray). <code>0A000</code> arraycontains() has no form on singlestore</li></ul></td><td></td><td></td></tr>
@@ -13213,7 +13243,7 @@ No hint is known.
 
 ## [SQLite](sqlite.md)
 
-290 of the grid's 652 features are native on SQLite and left out.
+290 of the grid's 655 features are native on SQLite and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -13295,6 +13325,9 @@ CASE WHEN $a &lt; $b THEN $a WHEN $a &gt;= $b THEN $b END</code></pre></td><td><
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a query&#x27;s rows</strong><br>x = ANY (SELECT ...), x &gt; ALL (SELECT ...) and the other comparisons: ANY is true where one row&#x27;s is, ALL where every row&#x27;s is; NULL where a NULL leaves it unknown, and of no rows ANY is false and ALL true.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td></td><td><ul><li>SQLite has no comparison with ANY or ALL of a query&#x27;s rows: the statement fails with the engine&#x27;s own error. IN and NOT IN of the query are its forms of = ANY and &lt;&gt; ALL.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td></td><td><ul><li>SQLite has no comparison with ANY or ALL of a list: the statement fails with the engine&#x27;s own error.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td></td><td><ul><li>SQLite has no comparison with ANY or ALL of a list, so none of its text.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: arraycontains($a::anyarray, $b::anyarray). <code>0A000</code> arraycontains() has no form on sqlite</li></ul></td><td></td><td></td></tr>
@@ -14262,7 +14295,7 @@ No hint is known.
 
 ## [Oracle](oracle.md)
 
-290 of the grid's 652 features are native on Oracle and left out.
+291 of the grid's 655 features are native on Oracle and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: oracle. Verified on: oracle, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -14344,6 +14377,8 @@ CASE WHEN $a &lt; $b THEN $a WHEN $a &gt;= $b THEN $b END</code></pre></td><td><
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: oracle. Verified on: oracle, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: oracle. Verified on: oracle, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>Oracle compares with ANY and ALL of a query&#x27;s rows or of expressions written out, and has no array: of a list the statement fails with the engine&#x27;s own error.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: oracle. Verified on: oracle, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>Oracle has no comparison with ANY or ALL of a list, so none of its text.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: oracle. Verified on: oracle, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: arraycontains($a::anyarray, $b::anyarray). <code>0A000</code> arraycontains() has no form on oracle</li></ul></td><td></td><td></td></tr>
@@ -15311,7 +15346,7 @@ No hint is known.
 
 ## [Hive](hive.md)
 
-290 of the grid's 652 features are native on Hive and left out.
+290 of the grid's 655 features are native on Hive and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -15393,6 +15428,9 @@ CASE WHEN $a &lt; $b THEN $a WHEN $a &gt;= $b THEN $b END</code></pre></td><td><
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a query&#x27;s rows</strong><br>x = ANY (SELECT ...), x &gt; ALL (SELECT ...) and the other comparisons: ANY is true where one row&#x27;s is, ALL where every row&#x27;s is; NULL where a NULL leaves it unknown, and of no rows ANY is false and ALL true.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td></td><td><ul><li>Only of a query that reads nothing of the query around it: any other fails with Hive&#x27;s own error.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td></td><td><ul><li>Hive compares with ANY and ALL of a query&#x27;s rows only: of a list, bound or written, the statement fails with the engine&#x27;s own error.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td></td><td><ul><li>Hive has no comparison with ANY or ALL of a list, so none of its text.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: arraycontains($a::anyarray, $b::anyarray). <code>0A000</code> arraycontains() has no form on hive</li></ul></td><td></td><td></td></tr>
@@ -16360,7 +16398,7 @@ No hint is known.
 
 ## [Exasol](exasol.md)
 
-290 of the grid's 652 features are native on Exasol and left out.
+290 of the grid's 655 features are native on Exasol and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: exasol. Verified on: exasol, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -16442,6 +16480,9 @@ CASE WHEN $a &lt; $b THEN $a WHEN $a &gt;= $b THEN $b END</code></pre></td><td><
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: exasol. Verified on: exasol, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a query&#x27;s rows</strong><br>x = ANY (SELECT ...), x &gt; ALL (SELECT ...) and the other comparisons: ANY is true where one row&#x27;s is, ALL where every row&#x27;s is; NULL where a NULL leaves it unknown, and of no rows ANY is false and ALL true.<br><em>Made on: exasol. Verified on: exasol, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>Exasol has no comparison with ANY or ALL of a query&#x27;s rows: the statement fails with the engine&#x27;s own error. IN and NOT IN of the query are its forms of = ANY and &lt;&gt; ALL.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: exasol. Verified on: exasol, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>Exasol has no comparison with ANY or ALL of a list: the statement fails with the engine&#x27;s own error.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: exasol. Verified on: exasol, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>Exasol has no comparison with ANY or ALL of a list, so none of its text.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: exasol. Verified on: exasol, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: arraycontains($a::anyarray, $b::anyarray). <code>0A000</code> arraycontains() has no form on exasol</li></ul></td><td></td><td></td></tr>
@@ -17409,7 +17450,7 @@ No hint is known.
 
 ## [Druid](druid.md)
 
-290 of the grid's 652 features are native on Druid and left out.
+290 of the grid's 655 features are native on Druid and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -17491,6 +17532,9 @@ CASE WHEN $a &lt; $b THEN $a WHEN $a &gt;= $b THEN $b END</code></pre></td><td><
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a query&#x27;s rows</strong><br>x = ANY (SELECT ...), x &gt; ALL (SELECT ...) and the other comparisons: ANY is true where one row&#x27;s is, ALL where every row&#x27;s is; NULL where a NULL leaves it unknown, and of no rows ANY is false and ALL true.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td></td><td><ul><li>Druid has no comparison with ANY or ALL of a query&#x27;s rows: the statement fails with the engine&#x27;s own error. IN and NOT IN of the query are its forms of = ANY and &lt;&gt; ALL.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td></td><td><ul><li>Druid has no comparison with ANY or ALL of a list: the statement fails with the engine&#x27;s own error.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td></td><td><ul><li>Druid has no comparison with ANY or ALL of a list, so none of its text.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: arraycontains($a::anyarray, $b::anyarray). <code>0A000</code> arraycontains() has no form on druid</li></ul></td><td></td><td></td></tr>
@@ -18458,7 +18502,7 @@ No hint is known.
 
 ## [Db2](db2.md)
 
-249 of the grid's 652 features are native on Db2 and left out.
+249 of the grid's 655 features are native on Db2 and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: db2. Verified on: db2, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -18552,6 +18596,9 @@ refused (its error is under the limitations)</code></pre></td><td><ul><li>Refuse
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: db2. Verified on: db2, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Refused for a call of (anyarray, anyarray). <code>0A000</code> array has no form on Db2 that gives PostgreSQL&#x27;s answer</li><li>Refused for a call of (anyarray, anyarray). <code>0A000</code> the type int[] has no form on Db2 that gives PostgreSQL&#x27;s answer</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a query&#x27;s rows</strong><br>x = ANY (SELECT ...), x &gt; ALL (SELECT ...) and the other comparisons: ANY is true where one row&#x27;s is, ALL where every row&#x27;s is; NULL where a NULL leaves it unknown, and of no rows ANY is false and ALL true.<br><em>Made on: db2. Verified on: db2, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>Refused by name with ANY: no form there is held exact. <code>0A000</code> any has no form on Db2 that gives PostgreSQL&#x27;s answer</li><li>Refused by name with ALL: no form there is held exact. <code>0A000</code> all has no form on Db2 that gives PostgreSQL&#x27;s answer</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: db2. Verified on: db2, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>Refused by name with ANY: no form there is held exact. <code>0A000</code> any has no form on Db2 that gives PostgreSQL&#x27;s answer</li><li>Refused by name with ALL: no form there is held exact. <code>0A000</code> all has no form on Db2 that gives PostgreSQL&#x27;s answer</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: db2. Verified on: db2, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>Refused by name with ANY: no form there is held exact. <code>0A000</code> any has no form on Db2 that gives PostgreSQL&#x27;s answer</li><li>Refused by name with ALL: no form there is held exact. <code>0A000</code> all has no form on Db2 that gives PostgreSQL&#x27;s answer</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: db2. Verified on: db2, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: arraycontains($a::anyarray, $b::anyarray). <code>0A000</code> arraycontains() has no form on db2</li></ul></td><td></td><td></td></tr>
@@ -19570,7 +19617,7 @@ No hint is known.
 
 ## [SAP HANA](saphana.md)
 
-236 of the grid's 652 features are native on SAP HANA and left out.
+236 of the grid's 655 features are native on SAP HANA and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: saphana. Verified on: saphana, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -19664,6 +19711,9 @@ refused (its error is under the limitations)</code></pre></td><td><ul><li>Refuse
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: saphana. Verified on: saphana, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Refused for a call of (anyarray, anyarray). <code>0A000</code> array has no form on SAP HANA that gives PostgreSQL&#x27;s answer</li><li>Refused for a call of (anyarray, anyarray). <code>0A000</code> the type int[] has no form on SAP HANA that gives PostgreSQL&#x27;s answer</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a query&#x27;s rows</strong><br>x = ANY (SELECT ...), x &gt; ALL (SELECT ...) and the other comparisons: ANY is true where one row&#x27;s is, ALL where every row&#x27;s is; NULL where a NULL leaves it unknown, and of no rows ANY is false and ALL true.<br><em>Made on: saphana. Verified on: saphana, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>Refused by name with ANY: no form there is held exact. <code>0A000</code> any has no form on SAP HANA that gives PostgreSQL&#x27;s answer</li><li>Refused by name with ALL: no form there is held exact. <code>0A000</code> all has no form on SAP HANA that gives PostgreSQL&#x27;s answer</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: saphana. Verified on: saphana, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>Refused by name with ANY: no form there is held exact. <code>0A000</code> any has no form on SAP HANA that gives PostgreSQL&#x27;s answer</li><li>Refused by name with ALL: no form there is held exact. <code>0A000</code> all has no form on SAP HANA that gives PostgreSQL&#x27;s answer</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: saphana. Verified on: saphana, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>Refused by name with ANY: no form there is held exact. <code>0A000</code> any has no form on SAP HANA that gives PostgreSQL&#x27;s answer</li><li>Refused by name with ALL: no form there is held exact. <code>0A000</code> all has no form on SAP HANA that gives PostgreSQL&#x27;s answer</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: saphana. Verified on: saphana, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: arraycontains($a::anyarray, $b::anyarray). <code>0A000</code> arraycontains() has no form on saphana</li></ul></td><td></td><td></td></tr>

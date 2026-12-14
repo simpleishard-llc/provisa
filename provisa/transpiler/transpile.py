@@ -2320,7 +2320,7 @@ def clickhouse_try_casts(tree: exp.Expr) -> exp.Expr:  # REQ-778
 
 #: The targets whose own null-on-failure cast sqlglot does not write (REQ-778).
 #: The dialects whose cast does not read an array's text form ('{1,2}'), array_in's.
-_ARRAY_TEXT_UNREAD = ("trino", "presto", "athena", "clickhouse")
+_ARRAY_TEXT_UNREAD = ("trino", "presto", "athena", "clickhouse", "bigquery")
 
 _OWN_TRY_CASTS = {
     "postgres": postgres_try_casts,

@@ -73,7 +73,8 @@ class Rewrite:
     #: descend into what a rule writes.
     argued: bool = False
     #: The form of a dialect that keeps the old table's (polyfill.trino.KEPT): the function
-    #: answers None of every node, so the grid's walk does not call it.
+    #: answers None of every node, so the grid's walk does not call it. Or the function is run by
+    #: another step of the translator (polyfill.quantified), not the walk.
     keeps_old: bool = False
 
     @property

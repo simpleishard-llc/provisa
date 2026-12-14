@@ -12,7 +12,7 @@ Rules on this page: 414, of which 260 are only the name of a rewrite function. A
 
 The rows below are made on the Conformance (functions) legs of MySQL: `mysql` on mysql@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00; `mariadb` on mariadb@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc; `tidb` on pingcap/tidb@sha256:49159e21bdb8671cca48394ab4b6dc4e92527a775d24daf5a4b4c8d6f175a9fe. They were last verified by run 47663096076 at 097545ee1e, on mysql, mariadb, tidb. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-289 of the grid's 652 features are native on MySQL and left out.
+290 of the grid's 655 features are native on MySQL and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -94,6 +94,8 @@ CASE WHEN $a &lt; $b THEN $a WHEN $a &gt;= $b THEN $b END</code></pre></td><td><
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>MySQL compares with ANY and ALL of a query&#x27;s rows only: of a list, bound or written, the statement fails with the engine&#x27;s own error.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>MySQL has no comparison with ANY or ALL of a list, so none of its text.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: arraycontains($a::anyarray, $b::anyarray). <code>0A000</code> arraycontains() has no form on mysql</li></ul></td><td></td><td></td></tr>

@@ -12,7 +12,7 @@ Rules on this page: 414, of which 273 are only the name of a rewrite function. A
 
 The rows below are made on the Conformance (functions) legs of Snowflake: `snowflake` on none (the warehouse lane&#x27;s Snowflake account) (not judged by the last run). No run has verified them: run 47663096076, the last measured, judged none of its legs. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-289 of the grid's 652 features are native on Snowflake and left out.
+289 of the grid's 655 features are native on Snowflake and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -94,6 +94,9 @@ CASE WHEN $a &lt; $b THEN $a WHEN $a &gt;= $b THEN $b END</code></pre></td><td><
 <tr><td><strong>btarraycmp</strong><br>btree&#x27;s comparison of two arrays: -1, 0 or 1, a NULL element after any value.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>btarraycmp($a::anyarray, $b::anyarray)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a query&#x27;s rows</strong><br>x = ANY (SELECT ...), x &gt; ALL (SELECT ...) and the other comparisons: ANY is true where one row&#x27;s is, ALL where every row&#x27;s is; NULL where a NULL leaves it unknown, and of no rows ANY is false and ALL true.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td></td><td><ul><li>Only in a WHERE clause, and not as an operand of OR: anywhere else the statement fails with Snowflake&#x27;s own error.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list</strong><br>x = ANY (list), x &gt; ALL (list) and the other comparisons, of an array that is bound, written or computed: as of a query&#x27;s rows, and NULL of a NULL array.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td></td><td><ul><li>Snowflake compares with ANY and ALL of a query&#x27;s rows only: of a list, bound or written, the statement fails with the engine&#x27;s own error.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>comparison with ANY or ALL of a list written as text</strong><br>x = ANY (&#x27;{a,b}&#x27;): the text of an array with no cast, read as an array of the type of x.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td></td><td><ul><li>Snowflake has no comparison with ANY or ALL of a list, so none of its text.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>arraycontains</strong><br>Whether an array holds every element of another; a NULL element of the other is held by none.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>arraycontains($a::anyarray, $b::anyarray)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: arraycontains($a::anyarray, $b::anyarray). <code>0A000</code> arraycontains() has no form on snowflake</li></ul></td><td></td><td></td></tr>
