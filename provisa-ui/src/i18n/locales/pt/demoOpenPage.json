@@ -15,7 +15,7 @@
     "serverStarting": "O servidor de demonstração está iniciando…",
     "connecting": "Conectando ao servidor…",
     "elapsed": "{{time}} até agora",
-    "coldStart": "Uma demonstração inativa leva cerca de um minuto para iniciar.",
+    "coldStart": "Uma demonstração inativa geralmente inicia em menos de um minuto, ou em até três minutos quando o servidor de demonstrações está ocupado.",
     "gaveUp": "A demonstração não abriu em {{minutes}} minutos. Tente novamente mais tarde.",
     "queuedHeadline": "Nossas demos estão muito procuradas agora.",
     "queuedPlaceEta_one": "Você é o nº {{position}} na fila — sua demo começa sozinha em cerca de {{count}} minuto.",

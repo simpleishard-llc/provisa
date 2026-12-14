@@ -22,8 +22,8 @@ import pytest_asyncio
 import trino
 
 from provisa.compiler import naming as _naming
-from tests import store_credentials
-from tests.env_creds import load_provider_creds
+from tests import store_credentials, workflow_log, workflow_log_plugin
+from tests.env_creds import credential_values, key_file_secrets, load_provider_creds
 from tests.itest_stack import (
     COMPOSE_ARGS,
     acquire_stack_slot,
@@ -853,6 +853,13 @@ class _DockerServiceManager:
 
 
 def pytest_configure(config):
+    # First: a fixture or a collected module may make or send a credential.
+    config.pluginmanager.register(workflow_log_plugin)
+    # The runner masks the repository's secrets in the log; a failing test's report is its own file.
+    for credential in credential_values():
+        workflow_log.hold(credential)
+    for key in key_file_secrets():
+        workflow_log.masked(key)
     if not hasattr(config, "workerinput"):
         # The run's controller, not an xdist worker: whichever worker starts the run's Postgres,
         # this process's exit removes it (tests/unit_postgres.py).
