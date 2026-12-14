@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import JSON, LargeBinary, Text, bindparam, cast, column, func, insert, select
 
+from provisa.core import identity_caches
 from provisa.core.schema_org import query_audit_log
 
 if TYPE_CHECKING:
@@ -125,7 +126,9 @@ async def init_audit_schema(
 # writer named every row by walking the whole list, about 25 µs a row at 300 tables.
 _NAMED_LISTS = 16
 _NAMED_STATEMENTS = 1024
-_named: dict[int, tuple[Sequence[dict], dict[str, str], dict[tuple[str, ...], list[str]]]] = {}
+_named: dict[int, tuple[Sequence[dict], dict[str, str], dict[tuple[str, ...], list[str]]]] = (
+    identity_caches.registered({})
+)
 _named_lock = threading.Lock()
 
 
@@ -141,14 +144,6 @@ def _names_of(tables: Sequence[dict]) -> tuple[dict[str, str], dict[tuple[str, .
             _named.clear()
         _named[id(tables)] = (tables, by_id, statements)
     return by_id, statements
-
-
-def forget_tables(tables: Sequence[dict]) -> None:
-    """Drop the names held of ``tables``, a model's that is served no more, and the list itself: a
-    deleted org's stayed until sixteen later models had been named (REQ-2149). A row of it written
-    after this names them again."""
-    with _named_lock:
-        _named.pop(id(tables), None)
 
 
 def qualified_table_names(table_ids: Sequence[int | str], tables: Sequence[dict]) -> list[str]:

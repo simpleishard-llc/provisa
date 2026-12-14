@@ -1565,15 +1565,7 @@ def _stop_retired_runtime_listeners(runtime: OrgRuntime) -> None:
     stop_runtime_listeners(state, runtime.org_id, runtime.env)
 
 
-def _forget_retired_runtime_tables(runtime: OrgRuntime) -> None:
-    """REQ-2149: the audit writer holds each named model's table list."""
-    from provisa.audit.query_log import forget_tables
-
-    forget_tables(runtime.served_model.tables)
-
-
 retire_hooks.append(_stop_retired_runtime_listeners)
-retire_hooks.append(_forget_retired_runtime_tables)
 
 # REQ-1678: the engine layer asks for the active org's own engine DSN (REQ-1418) and the persisted
 # platform config through core.request_context, never by importing this module.
