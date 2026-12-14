@@ -16,7 +16,9 @@ Nothing in the tier's log said whether its process or the whole machine had stop
 in the check's own process, asks the tier ``/live`` on a timer. A tier that does not answer has
 every thread's stack written to its log (SIGUSR1, main.py: written without the GIL, so a thread
 that keeps it is named too), and the machine's memory is printed beside it. A watch that was
-itself held up says so: then the machine stopped, not the tier."""
+itself held up says so: then the machine stopped, not the tier. Either is also written to
+:data:`FROZE` beside the tier's log, and the job keeps the logs of a run that has one, green or
+red."""
 
 # Requirements: REQ-2006
 
@@ -34,6 +36,8 @@ import httpx
 #: How often the tier is asked, and how long it has to answer before its stacks are written.
 _ASK_EVERY_S = 2.0
 _ANSWER_WITHIN_S = 5.0
+#: The file a freeze is recorded in, beside the tier's log: docker-image.yml keeps a run's logs by it.
+FROZE = "froze.log"
 #: The memory lines the check prints: the machine's, which a container's /proc shows.
 _MEMINFO = ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree")
 _VMSTAT = ("oom_kill", "pgmajfault", "pswpout")
@@ -61,6 +65,7 @@ class TierWatch:
         self,
         base: str,
         process: subprocess.Popen,
+        froze: Path,
         *,
         ask_every: float = _ASK_EVERY_S,
         answer_within: float = _ANSWER_WITHIN_S,
@@ -69,6 +74,7 @@ class TierWatch:
     ) -> None:
         self._base = base
         self._process = process
+        self._froze = froze
         self._ask_every = ask_every
         self._answer_within = answer_within
         self._memory = memory
@@ -87,6 +93,12 @@ class TierWatch:
         self._thread.join()
         self._say(f"memory when the demos ended: {self._memory()}; least available: {self._least}")
 
+    def _record(self, line: str) -> None:
+        """Say ``line``, of a freeze, and keep it in the freeze's own file."""
+        self._say(line)
+        with self._froze.open("a") as kept:
+            kept.write(f"{line}\n")
+
     def _answers(self) -> bool:
         try:
             httpx.get(f"{self._base}/live", timeout=self._answer_within)
@@ -101,7 +113,7 @@ class TierWatch:
             woke = time.monotonic()
             late = woke - asked - self._ask_every
             if late > self._answer_within:
-                self._say(f"the watch itself was held up {late:.0f}s: the machine stopped")
+                self._record(f"the watch itself was held up {late:.0f}s: the machine stopped")
             answered = self._answers()
             now = time.monotonic()
             memory = self._memory()
@@ -113,7 +125,7 @@ class TierWatch:
                 silent_since = None
             elif self._process.poll() is None:
                 silent_since = woke if silent_since is None else silent_since
-                self._say(
+                self._record(
                     f"the tier has not answered for {now - silent_since:.0f}s; its threads are in "
                     f"its log: {memory}"
                 )
