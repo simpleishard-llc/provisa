@@ -31,6 +31,7 @@
     "registrationFailed": "Registration failed",
     "firebaseSignInFailed": "Firebase sign-in failed",
     "inviteNoLongerValid": "That invitation link is no longer valid, so it was not used. Sign in again to continue without it.",
+    "inviteAskForNew": "Ask the person who invited you for a new invitation. You can still sign in without it.",
     "operatorSignIn": "Operator sign-in",
     "operatorSignInTitle": "Operator sign-in",
     "backToSignIn": "Back to sign-in",

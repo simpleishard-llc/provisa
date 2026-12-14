@@ -206,7 +206,8 @@ class EngineBackend:
         return written(tree, self.dialect)
 
     #: How the engine's driver takes a statement's values (REQ-913): a native runtime binds each
-    #: parameter as its dialect writes it, the values a list.
+    #: parameter as its dialect writes it, the values a list. An engine whose driver takes them
+    #: another way names its own style (ClickHouse, Snowflake).
     bind_style: BindStyle = DIALECT
 
     def bound_physical(
@@ -1187,6 +1188,9 @@ class TrinoBackend(EngineBackend):
     reads_other_regions = True  # REQ-1922: a catalog of that region's store
     computes_fakes = True  # REQ-1494: the provisa-functions plugin
     starts_apart = True  # REQ-1448, REQ-2073: the coordinator is a process of its own
+    #: REQ-2073: the coordinator start the records of what was issued belong to; None before one
+    #: is seen, and on a provisioned shard, whose new coordinator is told by ``provision``.
+    _start_seen: str | None = None
 
     @property
     def takes_arrow(self) -> bool:
@@ -1250,9 +1254,17 @@ class TrinoBackend(EngineBackend):
         )
         return RoutinesHead(this=tree)
 
+    def _on_new_coordinator(self) -> None:  # REQ-2073
+        """Start the record of what was issued afresh: the store catalogs and the region's ops
+        views are held in the memory of the coordinator they were issued to, and another one has
+        none of them. The records are replaced, not emptied, so a registration under way on the
+        coordinator that went is not taken for one on the coordinator that came."""
+        self.__dict__["_store_catalogs"] = {}
+        self.__dict__["_region_ops_defined"] = set()
+
     def _store_catalog_named(self, state: Any, name: str, dsn: str) -> str:
-        """Register (once per process) and return the catalog Trino reads the store ``dsn`` under
-        (REQ-1048, REQ-1922): an org's own store, or another region's replicas store."""
+        """Register (once per coordinator and process) and return the catalog Trino reads the store
+        ``dsn`` under (REQ-1048, REQ-1922): an org's own store, or another region's replicas store."""
         import re
 
         from provisa.core.trino_system_catalogs import (
@@ -1290,8 +1302,8 @@ class TrinoBackend(EngineBackend):
     def attach_region_read(
         self, state: Any, region: Any, schema: str, table: str, build: object
     ) -> None:
-        """REQ-1922: the catalog of that region's store, registered once per process (it reads
-        the store's tables as they are, so a rebuild needs nothing more)."""
+        """REQ-1922: the catalog of that region's store, registered once per coordinator and
+        process (it reads the store's tables as they are, so a rebuild needs nothing more)."""
         import trino.exceptions
 
         del schema, table, build
@@ -1306,7 +1318,7 @@ class TrinoBackend(EngineBackend):
         """REQ-1922: in a region, the ops views over its own record and state. Trino reads each of
         the region's stores through a catalog of its own (``_store_catalog_named``) and defines the
         views in a memory catalog of their own, over those and ``provisa_admin``, once per org and
-        definition in this process -- as it registers a store's catalog once. The memory catalog is
+        definition on a coordinator -- as it registers a store's catalog once. The memory catalog is
         created only if absent: every process of the deployment defines its orgs' views in it."""
         from provisa.api.region_ops_views import (
             CATALOG,
@@ -1480,7 +1492,12 @@ class TrinoBackend(EngineBackend):
     def provision(self, state: Any, ops_views: list) -> None:
         from provisa.federation import trino_lifecycle
 
+        # What a wake restores the terminal on is a new coordinator (engine_wake).
+        self._on_new_coordinator()
         trino_lifecycle.provision(state, ops_views)
+        # The deployment org's own store (its region's, REQ-1922): a tenant's runtime is built again
+        # after a wake and asks for its catalog then, the deployment org's is not.
+        self.materialize_store_target(state, state.org_id)
 
     def connect_terminal(self, state: Any) -> None:  # REQ-1900
         from provisa.federation import trino_lifecycle
@@ -1506,9 +1523,15 @@ class TrinoBackend(EngineBackend):
         from provisa.core import settings_registry
         from provisa.federation import trino_lifecycle
 
-        return trino_lifecycle.coordinator_start(
+        start = trino_lifecycle.coordinator_start(
             state.engine_conn_kwargs, settings_registry.value("engine.ready_timeout"), fresh=fresh
         )
+        # REQ-2073: every build and query asks this first, so a build that is the first to see a
+        # restart issues its catalogs to the coordinator it is stamped with.
+        if start != self._start_seen:
+            self._on_new_coordinator()
+            self._start_seen = start
+        return start
 
     def answering_start(self, state: Any) -> str | None:  # REQ-1900
         import httpx

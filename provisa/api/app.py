@@ -3551,7 +3551,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.table_cache = prod_rt.table_cache
     _rt.pg_notify_tables = prod_rt.pg_notify_tables
     _rt.table_watermarks = prod_rt.table_watermarks
-    _rt.user_attributes = prod_rt.user_attributes
+    _rt.user_attributes = model.user_attributes
     # masking_rules: for a plain clone (data_mode is not test_fake) PROD's rules are correct —
     # the clone has the same model, same masks, and no fake generators are needed.
     # REQ-2053 / REQ-1494: for a test_fake env PROD built with faking=False (data_mode=None),
@@ -3836,6 +3836,7 @@ async def _rebuild_schemas_impl(
         },
         read={kind: _stamps[kind] for kind in (_config_stamp.MODEL, _config_stamp.BUILD)},
     )
+    _stamped_runtime.read_at = _stamps[_config_stamp.BUILD]
 
     _build.phase(rebuild_trace.STORE_CONFIG)
     # REQ-1919: the process's configuration follows the default org's model store — the file's
@@ -3848,7 +3849,14 @@ async def _rebuild_schemas_impl(
         from provisa.core.secrets_store import bound_to_request_org
 
         async with state.model_db.acquire() as _cfg_conn, bound_to_request_org():
-            state.config = await store_config(state.raw_config, cast("Connection", _cfg_conn))
+            # A reload of the settings may set newer ones while this waits on the store: what was
+            # read for the older ones is dropped, and the store read again for those.
+            while True:
+                _settings = state.raw_config
+                _config = await store_config(_settings, cast("Connection", _cfg_conn))
+                if state.raw_config is _settings:
+                    state.config = _config
+                    break
 
     _build.phase(rebuild_trace.REMOTE_SOURCES)
     kafka_physical = getattr(state, "kafka_table_physical", {})
@@ -4088,12 +4096,6 @@ async def _rebuild_schemas_impl(
                     k: expand_scope(v) if isinstance(v, str) and "${scope:" in v else v
                     for k, v in _src_dict.items()
                 }
-        if _env != PROD:
-            from provisa.core.env_classes import BINDING_COLUMN, OWN
-
-            state.source_binding_env = {
-                sid: _env for sid, row in sources.items() if row[BINDING_COLUMN] == OWN
-            }
         # Publish the full DB source map so NativeEngineBackend._attach_registered can attach
         # dynamically registered sources that are not in state.config (YAML-loaded only).
         state.runtime_sources = _connection_rows
@@ -4197,9 +4199,9 @@ async def _rebuild_schemas_impl(
         # source landed via TrinoPgBackedConnector) would otherwise have no relation for
         # introspect_tables to read, and _build_visible_tables silently drops every table it can't
         # find column metadata for. DDL only, best-effort like the other two call sites.
-        # REQ-1912: which tables are read from their replica, and where — published before the
-        # reconcile and before any statement is lowered against this registry; the replicas its
-        # config declares the rows of land first (REQ-2089).
+        # REQ-1912: which tables are read from their replica, and where — a part of the model
+        # being built, read before the reconcile and before any statement is lowered against this
+        # registry; the replicas its config declares the rows of land first (REQ-2089).
         from provisa.api.model_reload import publish_routes_over_declared_rows
 
         await publish_routes_over_declared_rows(_stamped_runtime)
@@ -4265,6 +4267,7 @@ async def _rebuild_schemas_impl(
         # without a read (provisa.auth.attributes).
         from provisa.core.repositories import user_attribute as _attr_repo
 
+        _stamped_runtime.reads_saved_parts()
         state.user_attributes = await _attr_repo.org_by_user(conn)
         # REQ-2219: what Provisa holds of its members' entitlements, and the products, glossary
         # terms and judgment bases a list can name, so a request's mask reads nothing.
@@ -4461,16 +4464,27 @@ async def _rebuild_schemas_impl(
     # here, not at app creation, where the config is not loaded yet (issue #344), and with the
     # model they approve the reads of. The hook is every org's: from reading the config to the hook
     # being in force on all of them no other build puts one in force, so none is of an older config.
+    from provisa.core import request_deadline
+    from provisa.core.limits import longest_request_timeout
     from provisa.security.meta_role import publish_with_meta_roles
 
     lower_view_sql(state)
+    # Read before the lock is taken: just after a settings change it is a read of the store.
+    _longest_request_s = longest_request_timeout()
+    _shield = request_deadline.shielded()
     with state.org_registry.approval_hook_lock:
         _setup_approval_hook(state)
-        # REQ-1914: every part a request is governed by -- roles, surfaces, masks, tables, the
-        # registries above -- is in force from here, in one assignment: until it, each request was
-        # governed by the model before, whole.
-        publish_with_meta_roles(state, _stamped_runtime, {r["id"] for r in roles})
-        _deploy_approval_hook(state)
+        # REQ-1905: a request may be what builds (a configuration upload). Its deadline does not
+        # land between its model being in force and that model's hook being on every org.
+        with _shield.lock:
+            _shield.settle()
+            # REQ-1914: every part a request is governed by -- roles, surfaces, masks, tables, the
+            # registries above -- is in force from here, in one assignment: until it, each request
+            # was governed by the model before, whole.
+            publish_with_meta_roles(
+                state, _stamped_runtime, {r["id"] for r in roles}, _longest_request_s
+            )
+            _deploy_approval_hook(state)
 
     # REQ-2176: a graph session whose principal's rights this build changed (a grant of one of
     # its roles) is ended.

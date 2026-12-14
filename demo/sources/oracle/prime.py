@@ -61,7 +61,7 @@ def main() -> int:
                 END;
                 """
             )
-            cur.execute("CREATE TABLE widgets (id NUMBER PRIMARY KEY, name VARCHAR2(64))")
+            cur.execute("CREATE TABLE widgets (id NUMBER(10) PRIMARY KEY, name VARCHAR2(64))")
             cur.executemany("INSERT INTO widgets VALUES (:1, :2)", _WIDGETS)
         finally:
             cur.close()

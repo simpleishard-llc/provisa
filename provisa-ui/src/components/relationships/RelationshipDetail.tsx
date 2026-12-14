@@ -22,6 +22,7 @@ import { RELATION_KINDS, type Relationship, type ListedTable } from "../../types
 import type { TrackedFunction } from "../../api/actions";
 import { kindLabel, oneColumn, tableRef, unpairedKeys, type RelForm } from "./relationship-types";
 import { KeyColumnsSelect } from "./KeyColumnsSelect";
+import { KeyColumnSizes } from "./KeyColumnSizes";
 import { domainToSqlName } from "../../naming";
 import { RelationshipRead } from "./RelationshipRead";
 import { JunctionPanel } from "./JunctionPanel";
@@ -314,6 +315,12 @@ export function RelationshipDetail({
                     />
                   </FormField>
                 )}
+                <KeyColumnSizes
+                  tables={tables}
+                  end={{ table: editingRel.sourceTableId, columns: editingRel.sourceColumn }}
+                  sizes={editingRel.keySizes}
+                  onChange={(keySizes) => setEditingRel({ ...editingRel, keySizes })}
+                />
               </FormLayout>
             );
           })()}
@@ -400,6 +407,12 @@ export function RelationshipDetail({
                       unpaired={unpaired}
                       testId="rel-edit-target-column"
                     />
+                    <KeyColumnSizes
+                      tables={tables}
+                      end={{ table: editingRel.targetTableId, columns: editingRel.targetColumn }}
+                      sizes={editingRel.keySizes}
+                      onChange={(keySizes) => setEditingRel({ ...editingRel, keySizes })}
+                    />
                   </>
                 );
               })()
@@ -430,7 +443,11 @@ export function RelationshipDetail({
           </FormLayout>
           {/* REQ-2371: the steward's pick confirms the kind; until one is picked the Select shows
               the suggested kind, and a save keeps it as suggested. */}
-          <FormField size="medium" help={t("relationshipRow.relationKindHint")} docs="ontology/#relationship-kinds">
+          <FormField
+            size="medium"
+            help={t("relationshipRow.relationKindHint")}
+            docs="ontology/#relationship-kinds"
+          >
             <Select
               label={t("relationshipRow.relationKind")}
               data={RELATION_KINDS.map((k) => ({

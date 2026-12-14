@@ -482,6 +482,7 @@ function EditableColumns({
                             key={col.name}
                             dataType={col.dataType}
                             onChange={(v) => updateCol(i, "dataType", v)}
+                            inKey={col.isPrimaryKey}
                             testId={`register-table-col-numeric-size-${col.name}`}
                           />
                         )}

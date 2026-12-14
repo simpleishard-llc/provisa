@@ -49,6 +49,8 @@ const NATIVE_TO_IR: Record<string, string> = {
   float8: "double",
   "double precision": "double",
   decimal: "numeric",
+  dec: "numeric",
+  number: "numeric", // Oracle and Snowflake; JSON Schema
   datetime: "timestamp",
   "timestamp without time zone": "timestamp",
   "timestamp with time zone": "timestamptz",
@@ -77,13 +79,27 @@ export interface NumericSize {
   scale: number;
 }
 
-const SIZED_NUMERIC = /^\s*(?:numeric|decimal)\s*\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\)\s*$/i;
+const SIZED_NUMERIC = /^\s*(?:numeric|decimal|dec|number)\s*\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\)\s*$/i;
 
 /** The precision and scale a column type declares, or null when it declares none. */
 export function numericSize(dataType: string): NumericSize | null {
   const sized = SIZED_NUMERIC.exec(dataType);
   if (!sized) return null;
   return { precision: Number(sized[1]), scale: sized[2] === undefined ? 0 : Number(sized[2]) };
+}
+
+/** Whether a column type is a numeric that declares no precision and scale: refused in a key
+ *  (REQ-826). Money is a sized decimal. */
+export function isUnsizedNumeric(
+  dataType: string | null | undefined,
+  subtype: string | null | undefined,
+): boolean {
+  return (
+    !!dataType &&
+    subtype !== "money" &&
+    toIrType(dataType) === "numeric" &&
+    numericSize(dataType) === null
+  );
 }
 
 /** Whether a precision and scale size a numeric column: 1 to 76 digits, 0 to all of them after the point. */

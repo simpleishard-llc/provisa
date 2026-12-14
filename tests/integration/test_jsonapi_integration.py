@@ -158,6 +158,9 @@ def _make_app_state(schema=None):
     state.source_pools = MagicMock()
     state.engine_conn = None
     state.schema_build_cache = {"column_types": {1: []}, "tables": []}
+    # The org's real store of kept plans: a mock one answers every lookup with a mock plan, so the
+    # request's GraphQL would never be compiled (REQ-1877, REQ-2404).
+    state.compiled_query_cache = CompiledQueryCache()
     state.tables = []
     # The org's store of kept plans (REQ-1877): the router compiles through it, and a mock store
     # answers every lookup with a mock in a plan's place.
