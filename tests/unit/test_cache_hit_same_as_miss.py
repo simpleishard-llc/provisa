@@ -341,13 +341,17 @@ def test_the_client_export_of_a_slice_is_the_slice_of_the_client_export(type_nam
 
 
 def test_a_union_is_exported_as_duckdb_exports_it():
+    """But a HUGEINT member's type, which is wide enough for its values."""
     sql = (
         "SELECT v::UNION(h HUGEINT, t VARCHAR) AS v FROM (SELECT 5::HUGEINT AS v) "
         "UNION ALL SELECT 'x'::UNION(h HUGEINT, t VARCHAR)"
     )
     table, want = _duck(sql)[0], _duck(sql, lossless=False)[0]
     schema, convert = client_export(table.schema)
-    assert convert is not None and schema == want.schema
+    assert convert is not None
+    codes = want.schema.field("v").type.type_codes
+    members = [pa.field("h", pa.decimal256(39, 0)), pa.field("t", pa.string())]
+    assert schema == pa.schema([pa.field("v", pa.sparse_union(members, type_codes=codes))])
     (batch,) = table.combine_chunks().to_batches()
     assert convert(batch).to_pylist() == want.to_pylist()
     # A slice of a union: pyarrow reads its type codes from the array's start, so it is read by

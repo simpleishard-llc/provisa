@@ -297,6 +297,13 @@ impl Reader {
             let held = a.as_fixed_size_binary();
             return Reader::Py((0..a.len()).map(|i| if a.is_null(i) { Pv::Null } else { Pv::Str(uuid_text(held.value(i))) }).collect());
         }
+        if f.metadata().get("ARROW:extension:name").is_some_and(|n| n == "arrow.bool8") {
+            let D::Int8 = a.data_type() else {
+                return Reader::Refused(format!("a boolean held as {}", a.data_type()));
+            };
+            let held = a.as_primitive::<Int8Type>();
+            return Reader::Bool(held.iter().map(|b| b.map(|b| b != 0)).collect());
+        }
         match a.data_type() {
             D::Null => Reader::Null,
             D::Boolean => Reader::Bool(a.as_boolean().clone()),
@@ -917,7 +924,7 @@ fn write_json(f: &FieldDesc, v: &V, mask: Option<&Mask>, out: &mut Vec<u8>) -> R
             out.push(b']');
         }
         V::Nested(Reader::Map(o, keys, values, nulls), i) => {
-            // an object keyed by str(key), as a row's dict is; a read mask selects nothing inside one
+            // an object keyed by str(key), as a row's dict is; a read mask selects its keys
             let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
             for j in o[*i]..o[*i + 1] {
                 let key = keys.get(j)?;
@@ -929,9 +936,18 @@ fn write_json(f: &FieldDesc, v: &V, mask: Option<&Mask>, out: &mut Vec<u8>) -> R
                     }
                     _ => return type_err("a map key of type", &key),
                 }
+                let name = String::from_utf8(k).unwrap();
+                let below = match mask.map(|m| m.get(&name)) {
+                    None => None,
+                    Some(Some(below)) => below.as_ref(),
+                    Some(None) => {
+                        values.check_if(nulls, j)?;
+                        continue;
+                    }
+                };
                 let mut item = Vec::new();
-                write_item(f, values, nulls, j, None, &mut item)?;
-                json::put(&mut entries, String::from_utf8(k).unwrap(), item);
+                write_item(f, values, nulls, j, below, &mut item)?;
+                json::put(&mut entries, name, item);
             }
             out.push(b'{');
             for (n, (k, item)) in entries.iter().enumerate() {

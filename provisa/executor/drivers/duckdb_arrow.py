@@ -343,16 +343,18 @@ def _plain(column: pa.Array | pa.ChunkedArray) -> list[Any]:
     return column.to_pylist()
 
 
-def _any_union(t: pa.DataType) -> bool:
-    """Whether ``t`` is a UNION, or nests one at any depth."""
+def _by_parts(t: pa.DataType) -> bool:
+    """Whether ``t`` is, or nests at any depth, what pyarrow does not read whole: a UNION, or a MAP
+    whose keys are read from their storage, as its cast of a map's keys ends the process."""
     if pa.types.is_union(t):
         return True
     if pa.types.is_struct(t):
-        return any(_any_union(f.type) for f in t)
+        return any(_by_parts(f.type) for f in t)
     if pa.types.is_map(t):
-        return _any_union(t.key_type) or _any_union(t.item_type)
+        stored = _retyped(_retyped(t.key_type, _read_leaf), _storage_leaf)
+        return stored != t.key_type or _by_parts(t.key_type) or _by_parts(t.item_type)
     if pa.types.is_list(t) or pa.types.is_large_list(t) or pa.types.is_fixed_size_list(t):
-        return _any_union(t.value_type)
+        return _by_parts(t.value_type)
     return False
 
 
@@ -364,10 +366,10 @@ def _union_codes(column: pa.Array) -> pa.Array:
     )
 
 
-def _union_values(column: pa.Array) -> list[Any]:
-    """A column that is a UNION or nests one. A value of one is of the type of the member it
-    holds, which only its type code tells, so each member is read as a column of its own type and
-    each value taken from its member's; what nests a union is built from its parts read so."""
+def _part_values(column: pa.Array) -> list[Any]:
+    """A column read by its parts (:func:`_by_parts`). A value of a UNION is of the type of the
+    member it holds, which only its type code tells, so each member is read as a column of its own
+    type and each value taken from its member's; what nests one is built from its parts read so."""
     t = column.type
     if pa.types.is_union(t):  # DuckDB's is sparse: each member is as long as the column
         members = {code: _column(column.field(i)) for i, code in enumerate(t.type_codes)}
@@ -398,8 +400,8 @@ def _union_values(column: pa.Array) -> list[Any]:
 
 
 def _column(column: pa.Array | pa.ChunkedArray) -> list[Any]:
-    if _any_union(column.type):
-        return [v for chunk in _chunks(column) for v in _union_values(chunk)]
+    if _by_parts(column.type):
+        return [v for chunk in _chunks(column) for v in _part_values(chunk)]
     read = _retyped(column.type, _read_leaf)
     if read != column.type:
         column = column.cast(read, safe=False)
@@ -528,7 +530,8 @@ def client_export(
     """The schema an Arrow client is given a lossless read in, and what gives each batch in it;
     None where the read holds nothing that differs. A ``TIMETZ`` is its text with its offset, a
     ``HUGEINT`` and a ``UHUGEINT`` a ``decimal256(39, 0)``, a ``VARINT``, a ``BIT``, a UUID and a
-    JSON value their text, a ``BOOLEAN`` a bit rather than a byte, at every depth. Every other type is the lossless read's own."""
+    JSON value their text, a ``BOOLEAN`` a bit rather than a byte, at every depth. Every other type
+    is the lossless read's own."""
     exported = pa.schema(
         [f.with_type(_retyped(f.type, _client_leaf)) for f in schema], metadata=schema.metadata
     )

@@ -24,6 +24,7 @@ from buenavista.core import wire_type_name
 
 from provisa._encoders import pgwire as encoder
 from provisa.core.ir_arrow import column_values
+from provisa.core.ir_types import interval_value
 from provisa.executor.drivers.duckdb_arrow import arrow_rows, engine_rows
 from provisa.executor.result import ArrowResult, QueryResult
 from provisa.pgwire.server import _sql_type_to_bvtype
@@ -175,12 +176,29 @@ def test_rest_writes_a_map_as_an_object(key):
     assert _rest(_rows_of(result)) == {_KEYS[key]: 5}
 
 
-@pytest.mark.parametrize("shape", ["struct", "map", "nested"])
-@pytest.mark.parametrize("type_name", list(_DUCKDB))
-async def test_rest_and_grpc_answer_a_nested_value_alike_from_arrow_and_rows(type_name, shape):
+#: The types whose nested value a row holds in full. A REAL's row is the Python float nearest it,
+#: which does not say it was a REAL.
+_ALIKE = [name for name in _DUCKDB if name != "real"]
+
+
+@pytest.mark.parametrize("shape", list(_NESTED))
+@pytest.mark.parametrize("type_name", _ALIKE)
+async def test_rest_answers_a_nested_value_alike_from_arrow_and_rows(type_name, shape):
     for value in _DUCKDB[type_name]:
+        if value == "TIME '24:00:00'":
+            continue  # refused at any depth: no datetime.time, nor Arrow time, is one
         result = _read(_SHAPES[shape].format(v=value))
         assert _rest(result) == _rest(_rows_of(result))
+
+
+#: gRPC writes an Arrow timestamp's nanoseconds, which a row does not hold.
+@pytest.mark.parametrize("shape", list(_NESTED))
+@pytest.mark.parametrize("type_name", [name for name in _ALIKE if name != "timestamp_ns"])
+async def test_grpc_answers_a_nested_value_alike_from_arrow_and_rows(type_name, shape):
+    for value in _DUCKDB[type_name]:
+        if value == "TIME '24:00:00'":
+            continue  # as over REST
+        result = _read(_SHAPES[shape].format(v=value))
         sent = await _grpc(result)
         assert isinstance(sent, list), sent
         assert sent == await _grpc(_rows_of(result))
@@ -201,6 +219,8 @@ def test_any_engines_arrow_map_is_the_dict_its_rows_hold():
     assert column_values(maps) == held
     assert column_values(pa.ListArray.from_arrays([0, 3], maps)) == [held]
     assert column_values(pa.StructArray.from_arrays([maps], ["m"])) == [{"m": m} for m in held]
+    spans = pa.array([[pa.MonthDayNano([1, 2, 3000])]], pa.list_(pa.month_day_nano_interval()))
+    assert column_values(spans) == [[interval_value(1, 2, 3)]]
     past = pa.array([[("k", 2**31 - 2)]], pa.map_(pa.string(), pa.int32()))
     past = past.cast(pa.map_(pa.string(), pa.date32()))
     assert list(column_values(past)[0]) == ["k"]

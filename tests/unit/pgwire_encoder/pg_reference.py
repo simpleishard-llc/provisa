@@ -173,6 +173,14 @@ def _json_or_text(v: Any) -> str:
     return v if isinstance(v, str) else json_text(v)
 
 
+def _writes_repr(text: Callable[[Any], Any]) -> bool:
+    """Whether a type's writer makes of a list what str() does."""
+    try:
+        return text([None]) == "[None]"
+    except (AttributeError, KeyError, TypeError, ValueError, IndexError, ArithmeticError):
+        return False  # it refuses one
+
+
 def _nested_as_json(write: Callable[[Any], Any]) -> Callable[[Any], Any]:
     """``write``, given a struct, map or list as its JSON."""
     return lambda v: write(json_text(v) if isinstance(v, (dict, list, tuple)) else v)
@@ -771,6 +779,7 @@ def pg17() -> Iterator[None]:
         _setattr(stack, bp, "_interval_parts", interval_parts)
         _setattr(stack, bp, "_money_text", money_text)
         _setattr(stack, bp, "_numeric_to_pg_binary", numeric_binary)
+        _setattr(stack, bp, "PG_UNKNOWN", (705, _nested_as_json(str)))
         t = BVType
         table[t.DECIMAL] = (1700, numeric_text, numeric_binary)
         table[t.MONEY] = (790, money_text, table[t.MONEY][2])
@@ -784,10 +793,15 @@ def pg17() -> Iterator[None]:
             table[stamp] = (oid, timestamp_text, _stamp_binary(binary, zoned))
         _setattr(stack, python_ref, "column_values", _reading_days(python_ref.column_values))
         table.update(_ranges())
-        for kind, (oid, text, binary) in list(table.items()):
-            if kind in (t.BOOL, t.BYTES, t.OIDVECTOR, t.INT2VECTOR):
-                continue  # what these make of a list is not its text
-            table[kind] = (oid, _nested_as_json(text), _nested_as_json(binary))
+        for kind, (oid, *writers) in list(table.items()):
+            if _writes_repr(writers[0]):
+                table[kind] = (oid, *map(_nested_as_json, writers))
+        point_oid, point_text, point_binary = table[t.POINT]  # a list is its coordinates
+        table[t.POINT] = (
+            point_oid,
+            lambda v: json_text(v) if isinstance(v, dict) else point_text(v),
+            point_binary,
+        )
         table[t.JSON] = (114, _json_or_text, lambda v: _json_or_text(v).encode("utf-8"))
         table[t.JSONB] = (3802, _json_or_text, lambda v: b"\x01" + _json_or_text(v).encode("utf-8"))
         table.update(_arrays())

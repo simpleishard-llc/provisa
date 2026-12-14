@@ -798,7 +798,8 @@ fn member_text(v: &PyVal, out: &mut Vec<u8>) -> R<()> {
         PyVal::Date { inf, .. } | PyVal::DateTime(pyval::DateTime { inf, .. }) if *inf != 0 => {
             text(out, if *inf > 0 { "infinity" } else { "-infinity" });
         }
-        PyVal::Date { days, .. } => iso_date(*days, "", out),
+        PyVal::Date { days, .. } => text(out, &pyval::dated(*days, "")),
+        PyVal::Past { iso, .. } => text(out, iso),
         PyVal::DateTime(d) if d.tz != pyval::TzRepr::Clock => {
             let mut rest = vec![b'T'];
             temporal::clock_text(clock_of_day(d), &mut rest);
@@ -807,7 +808,7 @@ fn member_text(v: &PyVal, out: &mut Vec<u8>) -> R<()> {
                 pyval::push_iso_offset(&mut zone, east);
             }
             text(&mut rest, &zone);
-            iso_date(d.local.div_euclid(DAY_US) as i64, utf8(&rest)?, out);
+            text(out, &pyval::dated(d.local.div_euclid(DAY_US) as i64, utf8(&rest)?));
         }
         PyVal::Time(_) | PyVal::DateTime(_) => clock_of(v, out)?,
         PyVal::TimeDelta(_) | PyVal::PdTimedelta(Some(_)) | PyVal::Interval(_) => {
@@ -819,13 +820,6 @@ fn member_text(v: &PyVal, out: &mut Vec<u8>) -> R<()> {
         _ => text(out, &str_of(v)),
     }
     Ok(())
-}
-
-/// A date of any year, `rest` (its clock and offset), then its era.
-fn iso_date(days: i64, rest: &str, out: &mut Vec<u8>) {
-    let (y, m, d) = temporal::civil(days);
-    let (year, era) = if y > 0 { (y, "") } else { (1 - y, " BC") };
-    text(out, &format!("{year:04}-{m:02}-{d:02}{rest}{era}"));
 }
 
 fn bytes_of(v: &PyVal) -> R<&[u8]> {

@@ -840,12 +840,10 @@ def test_read_mask_selects_inside_a_struct(svc):
     values = [{"a": 1, "b": {"c": 2, "d": "x"}, "e": [{"c": 3, "d": "y"}]}, None]
     for mask in ({"a": None}, {"b": {"c": None}}, {"e": {"d": None}}, {"zz": None}):
         compare(svc, "Orders", one("payload", pa.array(values, struct)), masks=[mask])
-    compare(
-        svc,
-        "Orders",
-        one("payload", pa.array([[("a", 1)]], pa.map_(pa.string(), pa.int64()))),
-        masks=[{"b": None}],
-    )
+    # a map is the object a row's dict is: its keys are selected as a struct's fields
+    keyed = pa.array([[("a", values[0]), ("b", None)]], pa.map_(pa.string(), struct))
+    for mask in ({"a": None}, {"b": None}, {"zz": None}, {"a": {"b": {"c": None}}}):
+        compare(svc, "Orders", one("payload", keyed), masks=[mask])
 
 
 # ---- bytes ------------------------------------------------------------------------------------

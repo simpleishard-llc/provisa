@@ -167,11 +167,10 @@ impl<'py> Cells<'py> {
         Ok(PyVal::Str(self.text_of.call1((v, kind))?.extract()?))
     }
 
-    /// A value a list, a struct or a map holds, which is JSON: a date past Python's calendar is the
-    /// text PostgreSQL's JSON writes of it.
+    /// A value a list, a struct or a map holds: a date past Python's calendar with its text in JSON.
     fn member(&self, v: &Bound<'py, PyAny>) -> PyResult<PyVal> {
         if v.is_instance(&self.calendar_text)? {
-            return Ok(PyVal::Str(v.getattr("iso_text")?.extract()?));
+            return Ok(PyVal::Past { text: v.extract()?, iso: v.getattr("iso_text")?.extract()? });
         }
         self.read(v, None)
     }

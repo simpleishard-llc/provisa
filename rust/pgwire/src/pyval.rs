@@ -158,6 +158,12 @@ pub enum PyVal {
         inf: i32,
     },
     DateTime(DateTime),
+    /// ir_types.CalendarText inside a list, a struct or a map: a date or timestamp Python's
+    /// calendar cannot hold (BC, past year 9999), its text and its text in JSON.
+    Past {
+        text: String,
+        iso: String,
+    },
     /// datetime.time: microseconds since midnight.
     Time(i64),
     /// datetime.timedelta: microseconds.
@@ -183,7 +189,7 @@ impl PyVal {
             PyVal::Int(_) | PyVal::BigInt(_) => "int",
             PyVal::Float(_) => "float",
             PyVal::Dec(_) => "decimal.Decimal",
-            PyVal::Str(_) => "str",
+            PyVal::Str(_) | PyVal::Past { .. } => "str",
             PyVal::Bytes(_) => "bytes",
             PyVal::Date { .. } => "datetime.date",
             PyVal::DateTime(d) if d.ns.is_some() => "Timestamp",
@@ -373,6 +379,69 @@ pub fn interval_value(months: i128, days: i128, micros: i128) -> PyVal {
     PyVal::Interval(rd)
 }
 
+/// A date of any year, `rest` (its clock and offset), then its era.
+pub fn dated(days: i64, rest: &str) -> String {
+    let (y, m, d) = temporal::civil(days);
+    let (year, era) = if y > 0 { (y, "") } else { (1 - y, " BC") };
+    format!("{year:04}-{m:02}-{d:02}{rest}{era}")
+}
+
+/// The value at `i` of what a list, a struct or a map holds.
+fn nested_at(arr: &ArrayRef, i: usize, ext: Ext) -> R<PyVal> {
+    let tz = nested_tz(arr)?;
+    match past_calendar(arr, i, tz.as_ref())? {
+        Some(past) if !arr.is_null(i) => Ok(past),
+        _ => value_at(arr, i, ext, tz.as_ref()),
+    }
+}
+
+/// A finite date or timestamp outside years 1 to 9999 as a row holds it (ir_types.calendar_text):
+/// a zoned one's text in its zone, in UTC in JSON. None for every other value.
+fn past_calendar(arr: &ArrayRef, i: usize, tz: Option<&(TzSpec, TzRepr)>) -> R<Option<PyVal>> {
+    let years = temporal::MIN_DAY..=temporal::MAX_DAY;
+    let day = match arr.data_type() {
+        DataType::Date32 => {
+            let v = typed::<Date32Array>(arr).value(i);
+            if temporal::date_infinity(v) != 0 {
+                return Ok(None);
+            }
+            v as i64
+        }
+        DataType::Date64 => typed::<Date64Array>(arr).value(i).div_euclid(86_400_000),
+        DataType::Timestamp(unit, _) => {
+            let raw =
+                typed::<Int64Array>(&arrow::compute::cast(arr, &DataType::Int64).expect("timestamp storage")).value(i);
+            if *unit == TimeUnit::Nanosecond
+                || (*unit == TimeUnit::Microsecond && temporal::timestamp_infinity(raw) != 0)
+            {
+                return Ok(None); // an int64 of nanoseconds is of the years 1677 to 2262
+            }
+            let micros = temporal::micros_of(raw, *unit)?;
+            let offset = tz.and_then(|t| t.0.offset_at(micros));
+            let local = micros + offset.unwrap_or(0) as i128 * 1_000_000;
+            if years.contains(&(local.div_euclid(DAY_US) as i64)) {
+                return Ok(None);
+            }
+            let clock = |us: i128, mark: u8| {
+                let mut said = vec![mark];
+                temporal::clock_text(us.rem_euclid(DAY_US) as i64, &mut said);
+                said
+            };
+            let (mut text, mut iso) = (clock(local, b' '), clock(micros, b'T'));
+            if let Some(east) = offset {
+                temporal::offset_text(east, &mut text);
+                iso.extend_from_slice(b"+00:00");
+            }
+            let of = |us: i128, rest: Vec<u8>| {
+                dated(us.div_euclid(DAY_US) as i64, std::str::from_utf8(&rest).expect("a clock is ASCII"))
+            };
+            return Ok(Some(PyVal::Past { text: of(local, text), iso: of(micros, iso) }));
+        }
+        _ => return Ok(None),
+    };
+    Ok((!years.contains(&day)).then(|| PyVal::Past { text: dated(day, ""), iso: dated(day, "") }))
+}
+
 /// `d[k] = v`: a repeated key keeps its first position, and its last value.
 fn dict_set(items: &mut Vec<(PyVal, PyVal)>, k: PyVal, v: PyVal) {
     match items.iter_mut().find(|(n, _)| *n == k) {
@@ -477,7 +546,7 @@ fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>) -
             let item = Ext::of(f);
             let mut items = Vec::with_capacity(e - s);
             for j in s..e {
-                items.push(value_at(&values, j, item, nested_tz(&values)?.as_ref())?);
+                items.push(nested_at(&values, j, item)?);
             }
             PyVal::List(items)
         }
@@ -486,7 +555,7 @@ fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>) -
             let mut items: Vec<(PyVal, PyVal)> = Vec::with_capacity(fields.len());
             for (k, f) in fields.iter().enumerate() {
                 let col = a.column(k).clone();
-                let v = value_at(&col, i, Ext::of(f), nested_tz(&col)?.as_ref())?;
+                let v = nested_at(&col, i, Ext::of(f))?;
                 dict_set(&mut items, PyVal::Str(f.name().clone()), v);
             }
             PyVal::Dict(items)
@@ -502,8 +571,8 @@ fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>) -
             // A dict, as a row holds it (duckdb_arrow.arrow_rows).
             let mut items: Vec<(PyVal, PyVal)> = Vec::new();
             for j in o[i] as usize..o[i + 1] as usize {
-                let k = value_at(&keys, j, key_ext, nested_tz(&keys)?.as_ref())?;
-                let v = value_at(&values, j, item_ext, nested_tz(&values)?.as_ref())?;
+                let k = nested_at(&keys, j, key_ext)?;
+                let v = nested_at(&values, j, item_ext)?;
                 dict_set(&mut items, k, v);
             }
             PyVal::Dict(items)
@@ -514,7 +583,7 @@ fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>) -
         }
         DataType::Union(fields, mode) => {
             // The value is the member's whose type code it carries, read as a column of that type
-            // (duckdb_arrow._union_values).
+            // (duckdb_arrow._part_values).
             let a = typed::<UnionArray>(arr);
             let code = a.type_id(i);
             let (_, f) = fields.iter().find(|(id, _)| *id == code).expect("a declared type code");
@@ -523,7 +592,7 @@ fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>) -
                 UnionMode::Sparse => i,
             };
             let member = a.child(code);
-            value_at(member, at, Ext::of(f), nested_tz(member)?.as_ref()).map(infinity_as_text)?
+            nested_at(member, at, Ext::of(f)).map(infinity_as_text)?
         }
         other => return Err(EncErr::Type(format!("no row value for Arrow type {other}"))),
     })
@@ -967,7 +1036,7 @@ pub fn inet_addr_text(v: &Inet, out: &mut String) {
 /// str(value), Python's.
 pub fn py_str(v: &PyVal, out: &mut String) {
     match v {
-        PyVal::Str(s) => out.push_str(s),
+        PyVal::Str(s) | PyVal::Past { text: s, .. } => out.push_str(s),
         PyVal::Dec(d) => dec_str(d, out),
         PyVal::Date { days, .. } => push_date(out, *days),
         PyVal::DateTime(d) => datetime_iso(d, ' ', out),
@@ -1059,7 +1128,7 @@ pub fn py_repr(v: &PyVal, out: &mut String) {
             dec_str(d, out);
             out.push_str("')");
         }
-        PyVal::Str(s) => str_repr(s, out),
+        PyVal::Str(s) | PyVal::Past { text: s, .. } => str_repr(s, out),
         PyVal::Bytes(b) => bytes_repr(b, out),
         PyVal::Date { days, inf } => {
             let (y, m, d) = ymd(*days);
