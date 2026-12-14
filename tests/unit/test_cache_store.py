@@ -50,7 +50,7 @@ class TestRedisCacheStoreGet:
     @pytest.mark.asyncio
     async def test_get_no_tenant_uses_base_prefix(self):
         store = self._make_store()
-        meta = json.dumps({"cached_at": time.time(), "ttl": 60, "replicas": [[]]}).encode()
+        meta = json.dumps({"cached_at": time.time(), "ttl": 60, "reads": [{}]}).encode()
         mock_redis = MagicMock()
         mock_redis.mget = AsyncMock(return_value=[b"data", meta])
         store._redis = mock_redis
@@ -63,7 +63,7 @@ class TestRedisCacheStoreGet:
     @pytest.mark.asyncio
     async def test_get_with_tenant_uses_tenant_prefix(self):
         store = self._make_store()
-        meta = json.dumps({"cached_at": time.time(), "ttl": 60, "replicas": [[]]}).encode()
+        meta = json.dumps({"cached_at": time.time(), "ttl": 60, "reads": [{}]}).encode()
         mock_redis = MagicMock()
         mock_redis.mget = AsyncMock(return_value=[b"data", meta])
         store._redis = mock_redis

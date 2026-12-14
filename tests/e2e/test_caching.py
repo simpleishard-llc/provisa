@@ -16,6 +16,7 @@ build_cache_headers) and cache key role-partitioning.
 
 from __future__ import annotations
 
+
 from collections.abc import Sequence
 
 import pytest
@@ -57,11 +58,11 @@ class FakeStore(CacheStore):
         ttl: int,
         tenant_id: str | None = None,
         table_ids: set[int] | None = None,
-        replicas: Sequence[Sequence[dict[str, str]]] = (),
+        reads: Sequence[dict] = (),
     ) -> bool:
         import time
 
-        self._data[key] = (data, {"cached_at": time.time(), "ttl": ttl, "replicas": replicas})
+        self._data[key] = (data, {"cached_at": time.time(), "ttl": ttl, "reads": reads})
         self._encoded.pop(key, None)
         if table_ids:
             for tid in table_ids:
