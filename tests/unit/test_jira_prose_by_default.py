@@ -129,9 +129,13 @@ def _info() -> Any:
 
 
 async def _register(
-    names: list[str] = COLUMNS, kept: dict[str, list[str]] | None = None, **settings
+    names: list[str] = COLUMNS,
+    kept: dict[str, list[str]] | None = None,
+    key: str | None = None,
+    **settings,
 ) -> Any:
-    """Registered as an agent's tool does it: the form and its columns by name alone."""
+    """Registered as an agent's tool does it: the form and its columns by name alone, ``key``
+    marked as its primary key when given."""
     return await schema_mutation_ops.register_table(
         _info(),
         TableInput(
@@ -145,6 +149,7 @@ async def _register(
                     data_type="timestamp" if name in ("created", "updated") else "varchar",
                     visible_to=["agent"],
                     supplied_tags=(kept or {}).get(name),
+                    is_primary_key=name == key,
                 )
                 for name in names
             ],
@@ -328,9 +333,21 @@ async def test_a_registration_that_names_no_form_or_field_is_refused(org, names,
         assert await tag_repo.resolve_table_id(conn, "tickets", "tickets", "incident") is None
 
 
-async def test_a_configuration_tags_them_once_and_a_reapply_never_returns_a_removed_one(org):
-    """The file states no key: the form's rows are told apart by the key every form has, which
-    search by meaning needs, as an admin's registration records it."""
+async def test_a_key_the_registration_states_stays_the_only_one(org):
+    result = await _register(key="summary")
+    assert result.success, result.message
+    assert await _key(org.db) == ["summary"]
+
+
+async def test_a_key_the_configuration_states_stays_the_only_one(org):
+    for _ in range(2):  # applied, and applied again over the registered form
+        await _apply(org.db, key="summary")
+        assert await _key(org.db) == ["summary"]
+
+
+async def _apply(db, key: str | None = None) -> None:
+    """The form loaded from a configuration, which states ``key`` as its primary key or, with
+    none given, states no key."""
     from provisa.core.config_loader import apply_config, parse_config_dict
 
     config = {
@@ -379,14 +396,20 @@ async def test_a_configuration_tags_them_once_and_a_reapply_never_returns_a_remo
         ],
     }
 
-    async def apply() -> None:
-        async with org.db.acquire() as conn:
-            await apply_config(parse_config_dict(config), conn)
+    for column in config["tables"][0]["columns"]:
+        if column["name"] == key:
+            column["is_primary_key"] = True
+    async with db.acquire() as conn:
+        await apply_config(parse_config_dict(config), conn)
 
-    await apply()
+
+async def test_a_configuration_tags_them_once_and_a_reapply_never_returns_a_removed_one(org):
+    """The file states no key: the form's rows are told apart by the key every form has, which
+    search by meaning needs, as an admin's registration records it."""
+    await _apply(org.db)
     assert await _key(org.db) == ["key"]
     assert await _prose(org.db) == {"summary": SOURCE, "what_happened": SOURCE}
     await _untag(org.db, "summary")
-    await apply()
+    await _apply(org.db)
     assert await _key(org.db) == ["key"]
     assert await _prose(org.db) == {"what_happened": SOURCE}
