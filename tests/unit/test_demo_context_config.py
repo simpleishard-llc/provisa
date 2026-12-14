@@ -22,6 +22,7 @@ from sqlalchemy import select
 
 from provisa.core.config_loader import apply_config, parse_config_dict, read_config_with_includes
 from provisa.core.schema_org import glossary_term_refs, glossary_terms, registered_tables
+from provisa.federation.engine import build_engine
 from tests.unit.test_demo_class_grounding import _REPO, launched, plane  # noqa: F401 - fixtures
 
 _CONFIG = _REPO / "config" / "provisa-install.yaml"
@@ -29,9 +30,12 @@ _CONFIG = _REPO / "config" / "provisa-install.yaml"
 
 @pytest.fixture
 async def loaded(plane):  # noqa: F811
+    # The engine the demo runs on: it settles the name each landed table is registered under, which
+    # a tag's table_ref must state.
+    engine = build_engine("duckdb")
     for _boot in range(2):
         async with plane.acquire() as conn:
-            await apply_config(parse_config_dict(read_config_with_includes(_CONFIG)), conn)
+            await apply_config(parse_config_dict(read_config_with_includes(_CONFIG)), conn, engine)
     return plane
 
 
@@ -44,7 +48,7 @@ async def test_sentence_columns_are_searched_in_two_domains_each_by_a_declared_k
         keys = await declared_keys(conn, [t.table_id for t in targets])
     found = {(t.domain_id, t.table_name, t.column_name): keys.get(t.table_id) for t in targets}
     assert found == {
-        ("shelter", "animalBreeds", "description"): ["name"],
+        ("shelter", "animal_breeds", "description"): ["name"],
         ("pet-store", "inquiries", "message"): ["id"],
     }
 

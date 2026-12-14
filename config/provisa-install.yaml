@@ -642,7 +642,8 @@ tables:
   schema: graphql
   source_id: graphql-demo
   class_term: animal breed
-  table: animalBreeds
+  # The name a landed table is registered under (REQ-471), which its tag_assignments entry states.
+  table: animal_breeds
 - columns:
   - description: Breed the employee is assigned to care for
     name: breed_name
@@ -1814,7 +1815,7 @@ tag_assignments:
 # word, each located by its table's declared key (a breed's name, an inquiry's id).
 - tag_id: natural_language
   object_type: column
-  table_ref: graphql-demo.graphql.animalBreeds
+  table_ref: graphql-demo.graphql.animal_breeds
   column_name: description
 - tag_id: natural_language
   object_type: column
