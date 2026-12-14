@@ -470,7 +470,7 @@ async def test_bolt_admits_a_logon_whose_certificate_names_the_user(ca, monkeypa
 
     await session.handle_logon([{"principal": "alice", "credentials": "s3cret"}])
 
-    assert session.user_id == "alice"
+    assert session._sign_in.user_id == "alice"
 
 
 def test_pgwire_refuses_a_startup_user_the_certificate_does_not_name(ca, monkeypatch):
