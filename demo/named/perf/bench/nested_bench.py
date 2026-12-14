@@ -24,7 +24,16 @@ keys in the data (nested_forms.py), the same one for both. ``run`` plays, in thi
 * ``statements``: what each product's statements take alone in PostgreSQL (statements.py);
 * ``carried``: the slower cases of the run of 2026-12-13, measured again here;
 * ``paths``: the breakdown of every case in which Provisa was the slower (nested_paths.py);
-* ``scaling``: form 1 and form 3 at 1, 2, 4 and 8 CPUs, Provisa with a worker for each.
+* ``scaling``: form 1 and form 3 at 1, 2, 4 and 8 CPUs, Provisa with a worker for each;
+* ``wide``: one, twenty, one in a hundred and all of 200 thousand parents with their children;
+* ``plans``: the statements each product sends for one request of every form, with their plans;
+* ``reader``: whether Provisa states the same SQL for a source it may only read;
+* ``aggregate``: ``zone_aggregate_1`` again and again;
+* ``pools``: Provisa's pool of connections at each of ``--pools``.
+
+With ``--no-child-index`` every part is played on the same database without the indexes on the
+relationships' child key columns (nested_index.py). ``--limit-s`` is how long a request may take:
+one that takes longer is a timeout of its step, and a percentile that falls among them is none.
 
 Each part writes ``nested-PART.json`` as it goes. ``nested_report.py`` turns them into the tables,
 and its ``slower`` lists the slower cases and fails while one has no breakdown.
@@ -36,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -55,6 +65,7 @@ import configurations as cf
 import loadgen
 import nested_flags as fl
 import nested_forms as nf
+import nested_index as ni
 import nested_paths as np
 import nested_slower as sl
 import scaling_table as sc
@@ -87,10 +98,39 @@ PARTS = (
     "carried",
     "paths",
     "scaling",
+    "wide",
+    "plans",
+    "reader",
+    "aggregate",
+    "pools",
 )
+# Those of the run beside the one without the child keys' indexes, or asked for by name alone.
+ASKED_FOR = ("wide", "plans", "reader", "aggregate", "pools")
 # The rows an answer is put under when the draws of a form differ in size.
 BANDS = (1, 10, 30, 100, 300, 1_000, 3_000, 10_000, 30_000)
 SAMPLE_S = 0.2
+# With a limit on a request: how long after a window its open requests are waited for, and how long
+# PostgreSQL may go on with what was given up before it is told to stop.
+GRACE_S, LEFT_S = 5.0, 1.0
+# The gate compares answers that take longer than a timed request may, up to this.
+GATE_LIMIT_S = 120.0
+# Alone a scan uses several of PostgreSQL's processes, which many clients at once have to share.
+SCAN_PROCESSES = 2.0
+# Answers of tens of megabytes: no step or warm-up has more connections than this.
+HUGE, HUGE_CLIENTS = 100_000, 16
+AGGREGATE_ROUNDS = 5
+POOLED = (
+    nf.Cell("zone_trips", 1),
+    nf.Cell("zone_trips", 1_000),
+    nf.Cell("two_lists", 100),
+    nf.Cell("zones_few", 2_500),
+)
+POOL_CLIENTS = (16, 64)
+READ_AS_READER = (
+    nf.Cell("zone_trips", 100),
+    nf.Cell("two_lists", 100),
+    nf.Cell("zones_few", 2_500),
+)
 
 
 class NestedStack(cs.Stack):
@@ -106,6 +146,10 @@ class NestedStack(cs.Stack):
         # like for like (nested_flags.py): with no limit asked for, every row is answered
         self.extra_env["provisa"] = serving.environment(self.probes) | fl.ROW_LIMIT.env
         self.with_types = False  # the table of one column of each type, on both products
+        self.with_wide = "wide" in args.parts
+        self.child_index = not args.no_child_index
+        self.limit_s: float = args.limit_s
+        self.dropped: list[str] = []
 
     def __enter__(self) -> NestedStack:
         super().__enter__()
@@ -116,16 +160,55 @@ class NestedStack(cs.Stack):
             f"CREATE INDEX IF NOT EXISTS bench_zone_time ON {tlc.TRIPS_TABLE} "
             f"({tlc.TRIP_ZONE}, {', '.join(nf.BY_TIME)})"
         )
+        if self.with_wide:
+            self.execute(ni.wide_sql())
+        if not self.child_index:
+            self.dropped = ni.drop(self.rows, self.execute)
         self.vacuum()
         return self
 
+    def facts(self) -> dict[str, Any]:
+        held = [i["definition"] for i in ni.indexes(self.rows)]
+        return super().facts() | {
+            "child_index": self.child_index,
+            "indexes": held,
+            "indexes_dropped": self.dropped,
+        }
+
+    def _at_work(self) -> list[int]:
+        """PostgreSQL's processes that run a product's statement for a request."""
+        sql = (
+            "SELECT pid FROM pg_stat_activity WHERE datname = current_database() "
+            "AND backend_type = 'client backend' AND state = 'active' "
+            "AND pid <> pg_backend_pid() AND query NOT LIKE '%hdb_catalog%'"
+        )
+        return [r["pid"] for r in self.rows(sql)]
+
+    def quiet(self, timeout: float = 60.0) -> None:
+        """Until PostgreSQL runs nothing for either product. What it still does after ``LEFT_S`` is
+        for requests that were given up, which no later step may pay for: it is cancelled."""
+        began, calm = time.monotonic(), 0
+        while calm < 2:
+            pids = self._at_work()
+            calm = 0 if pids else calm + 1
+            waited = time.monotonic() - began
+            if waited > timeout:
+                raise RuntimeError(f"PostgreSQL still works for a product after {timeout:.0f} s")
+            if pids and waited > LEFT_S:
+                self.rows(f"SELECT pg_cancel_backend(pid) FROM unnest(ARRAY{pids}) AS pid")
+            time.sleep(0.05)
+
     def declare_provisa(self, config: dict[str, Any], conf: cf.Configuration) -> None:
         nf.add_relationships(config)
+        if self.with_wide:
+            ni.declare_provisa(config)
         if self.with_types:
             fl.declare_provisa(config)
 
     def declare_hasura(self, metadata: dict[str, Any], conf: cf.Configuration) -> None:
         nf.add_hasura_relationships(metadata, conf.governed)
+        if self.with_wide:
+            ni.declare_hasura(metadata)
         if self.with_types:
             fl.declare_hasura(metadata)
 
@@ -169,12 +252,25 @@ class Unanswered(RuntimeError):
     """A product answered a request with an error, or not in time."""
 
 
+class TimedOut(Unanswered):
+    """No answer within the request's limit, or the product's own (its HTTP 504)."""
+
+
 def ask(
-    stack: cs.Stack, product: str, body: Mapping[str, Any], headers: Mapping[str, str]
+    stack: cs.Stack,
+    product: str,
+    body: Mapping[str, Any],
+    headers: Mapping[str, str],
+    limit_s: float = loadgen.LIMIT_S,
 ) -> tuple[dict[str, Any], int, float]:
     """One request: its data, the bytes of its answer and its milliseconds."""
-    with httpx.Client(timeout=ct.REQUEST_TIMEOUT) as client:
-        ms, status, answer = ct.timed_request(client, stack.url(product), body, headers)
+    with httpx.Client(timeout=httpx.Timeout(limit_s, connect=30.0)) as client:
+        try:
+            ms, status, answer = ct.timed_request(client, stack.url(product), body, headers)
+        except httpx.ReadTimeout as exc:
+            raise TimedOut(f"{product}: no answer within {limit_s:g} s to {body}") from exc
+    if status == 504:
+        raise TimedOut(f"{product}: HTTP 504: {answer[:600].decode(errors='replace')} to {body}")
     if status != 200 or b'"errors"' in answer:
         raise Unanswered(
             f"{product}: HTTP {status}: {answer[:600].decode(errors='replace')} to {body}"
@@ -205,33 +301,49 @@ def proves_nothing(draws: Iterable[Mapping[str, Any]]) -> bool:
     return not any(d["rows"] for d in draws)
 
 
-def gate_failures(stack: cs.Stack, how: Setup, asked: nf.Asked) -> dict[str, str]:
-    """The products that do not answer a form at all, each with what it says."""
-    out = {}
+def gate_failures(
+    stack: NestedStack, how: Setup, asked: nf.Asked, limit_s: float
+) -> tuple[dict[str, str], list[str], float]:
+    """The products that do not answer a form at all, each with what it says; those of them that
+    ran out of time; and the milliseconds of the slowest answer."""
+    out, late, slowest = {}, [], 0.0
     for product in nf.PRODUCTS:
-        body = nf.spelled(product, nf.KINDS[asked.cell.kind], asked.values, False)
+        body = nf.spelled(product, nf.FORMS[asked.cell.kind], asked.values, False)
         try:
-            ask(stack, product, body, how.headers(product))
+            slowest = max(slowest, ask(stack, product, body, how.headers(product), limit_s)[2])
         except Unanswered as exc:
             out[product] = str(exc)[:400]
-    return out
+            if isinstance(exc, TimedOut):
+                late.append(product)
+                stack.quiet()
+    return out, late, slowest
 
 
-def gate(stack: cs.Stack, how: Setup, keys: nf.Keys, cells: Iterable[nf.Cell]) -> list[dict]:
+def gate(
+    stack: NestedStack,
+    how: Setup,
+    keys: nf.Keys,
+    cells: Iterable[nf.Cell],
+    draws: int = GATE_DRAWS,
+    limit_s: float = loadgen.LIMIT_S,
+) -> list[dict]:
     """Every form's answers read from both products for a sample of its drawn values, and compared
     whole. A difference stops the run: nothing is timed that does not answer the same. A form a
-    product fails to answer is kept as that, and the product is not timed on it."""
+    product fails to answer is kept as that, and the product is not timed on it, unless what it
+    ran out of is time: its steps then say how many requests did."""
     stack.thaw()
     out = []
     for cell in cells:
-        kind = nf.KINDS[cell.kind]
+        kind = nf.FORMS[cell.kind]
         rows = []
-        failed = gate_failures(stack, how, nf.alone(cell, keys, "timed", 1)[0])
+        first_draw = nf.alone(cell, keys, "timed", 1)[0]
+        failed, late, slowest_ms = gate_failures(stack, how, first_draw, limit_s)
         if failed:
-            out.append({"form": cell.key, "draws": [], "failed": failed})
+            out.append({"form": cell.key, "draws": [], "failed": failed, "late": late})
             print(f"gate {how.name} {cell.key}: FAILS: {failed}", flush=True)
             continue
-        for asked in nf.alone(cell, keys, "timed", GATE_DRAWS):
+        # one draw of a request of seconds is compared, not every one
+        for asked in nf.alone(cell, keys, "timed", 1 if slowest_ms > SLOW_DRAW_MS else draws):
             answers: dict[str, Any] = {}
             sizes = {}
             for product in nf.PRODUCTS:
@@ -295,6 +407,20 @@ def rows_failure(mine: Mapping[int, int], its: Mapping[int, int]) -> str | None:
     return f"request {wrong[0][0]}: {wrong[0][1]} and {wrong[0][2]} rows" if wrong else None
 
 
+def with_timeouts(row: Mapping[str, Any], answers: Iterable[loadgen.Sample]) -> dict[str, Any]:
+    """The percentiles of a step's requests, those that timed out the slowest of all: None where
+    one falls among them, which is past the limit and no more is known."""
+    took = sorted(ms for _, ms, _, _ in answers) + [math.inf] * row["timeouts"]
+    if not took:
+        return {f"p{q}_ms": None for q in (50, 95, 99)}
+    at = {q: cv.percentile(took, q) for q in (50, 95, 99)}
+    return {f"p{q}_ms": ms if math.isfinite(ms) else None for q, ms in at.items()}
+
+
+def clients_of(cell: nf.Cell, clients: Sequence[int]) -> list[int]:
+    return [n for n in clients if cell.size < HUGE or n <= HUGE_CLIENTS]
+
+
 def window_for(one_ms: float, clients: int, base_s: float) -> float:
     """A window in which every one of ``clients`` finishes two answers or more, when one request
     alone takes ``one_ms`` and about four run at once."""
@@ -310,12 +436,16 @@ class Player:
         # what each request of a sequence returned, for the comparison across the products
         self.rows: dict[str, dict[int, int]] = {}
         self.warm_failures: list[dict[str, Any]] = []
+        self.limit_s = stack.limit_s
+        self.limited = self.limit_s < loadgen.LIMIT_S
+        self.grace_s = GRACE_S if self.limited else loadgen.LIMIT_S
+        self.warm_connections = max(64, 8 * stack.workers)
 
     def sent(self, asked: Sequence[nf.Asked], how: str) -> list[loadgen.Sent]:
         url, headers = self.stack.url(self.product), self.how.headers(self.product)
         out = []
         for a in asked:
-            kind = nf.KINDS[a.cell.kind]
+            kind = nf.FORMS[a.cell.kind]
             body = nf.spelled(self.product, kind, a.values, how == TEXT)
             request = loadgen.request_bytes(url, body, headers)
             out.append(loadgen.Sent(request, 0, nf.marker(self.product, kind)))
@@ -331,6 +461,8 @@ class Player:
         for _ in range(WARM_ROUNDS):
             before = self.probe.read() if self.probe else None
             failed = self._warm_round(sent, seconds)
+            if self.limited:
+                self.stack.quiet()
             if failed:
                 self.warm_failures.append(failed)
                 print(f"{self.how.name} {self.product} warm-up: {failed}", flush=True)
@@ -350,10 +482,12 @@ class Player:
             self.binary,
             self.stack.url(self.product),
             sent,
-            max(64, 8 * self.stack.workers),
+            self.warm_connections,
             0.0,
             seconds,
             {},
+            limit_s=self.limit_s,
+            grace_s=self.grace_s,
         )
         if not row["errors"]:
             return None
@@ -393,6 +527,29 @@ class Player:
         warmup_s: float,
         window_s: float,
     ) -> tuple[dict[str, Any], list[loadgen.Sample]]:
+        """A step, and once more over the longest window where fewer requests than clients came to
+        an end in it (``replayed``): its figures would be those of the quickest alone."""
+        step, answers = self._window(name, sent, how, clients, warmup_s, window_s)
+        ended = len(answers) + step["timeouts"]
+        if self.limited and ended < clients and window_s < LONGEST_WINDOW_S:
+            step, answers = self._window(name, sent, how, clients, warmup_s, LONGEST_WINDOW_S)
+            step["replayed"] = {"window_s": window_s, "ended": ended}
+        if not answers and not step["timeouts"]:
+            raise RuntimeError(
+                f"{self.how.name} {self.product} {name} at {clients}: no answer in "
+                f"{step['window_s']:.0f} s, {step['errors']} errors: {step['error_samples']}"
+            )
+        return step, answers
+
+    def _window(
+        self,
+        name: str,
+        sent: Sequence[loadgen.Sent],
+        how: str,
+        clients: int,
+        warmup_s: float,
+        window_s: float,
+    ) -> tuple[dict[str, Any], list[loadgen.Sample]]:
         stack, product = self.stack, self.product
         before = self.probe.read() if self.probe else None
         sampler = cl.Sampler(
@@ -416,9 +573,15 @@ class Player:
                 "postgresql": stack.postgresql_cpu_seconds,
             },
             samples=True,
+            limit_s=self.limit_s,
+            grace_s=self.grace_s,
         )
         usage = sampler.stop()
-        if row["errors"] or not answers:
+        if self.limited:
+            stack.quiet()
+            row |= with_timeouts(row, answers)
+        # with a limit an error is kept in its step, where the report names it
+        elif row["errors"] or row["timeouts"] or not answers:
             raise RuntimeError(
                 f"{self.how.name} {product} {name} at {clients}: {row['errors']} of "
                 f"{row['requests'] + row['errors']} failed: {row['error_samples']}"
@@ -429,8 +592,9 @@ class Player:
         step = row | {
             "clients": clients,
             "values_in": how,
-            "bytes_mean": sum(a[2] for a in answers) / len(answers),
-            "rows_mean": sum(a[3] for a in answers) / len(answers),
+            "limit_s": self.limit_s,
+            "bytes_mean": sum(a[2] for a in answers) / len(answers) if answers else None,
+            "rows_mean": sum(a[3] for a in answers) / len(answers) if answers else None,
             "by_rows": banded(answers),
             "served": serving.between(before, self.probe.read())
             if self.probe and before is not None
@@ -477,16 +641,27 @@ class Run:
         timed = nf.alone(cell, keys, "timed", length)
         warm = nf.alone(cell, keys, "warm", length)
         slow = cell.size >= LARGE
+        if cell.size >= HUGE:
+            player.warm_connections = HUGE_CLIENTS
         player.warm(warm, VARIABLES, self.args.warm_s * (2 if slow else 1))
-        body = nf.spelled(player.product, nf.KINDS[cell.kind], timed[0].values, False)
-        _, _, one_ms = ask(self.stack, player.product, body, player.how.headers(player.product))
+        body = nf.spelled(player.product, nf.FORMS[cell.kind], timed[0].values, False)
         base = self.args.window_s * (1.6 if slow else 1)
+        headers, limit = player.how.headers(player.product), self.stack.limit_s
+        try:
+            _, _, one_ms = ask(self.stack, player.product, body, headers, limit)
+        except TimedOut:
+            if not player.limited:
+                raise
+            self.stack.quiet()
+            # a window in which a request of every client reaches the limit
+            windows = dict.fromkeys(clients, limit + 1)
+        else:
+            alone_ms = one_ms * (1 if self.stack.child_index else SCAN_PROCESSES)
+            windows = {n: window_for(alone_ms, n, base) for n in clients}
         return [
             {"form": cell.key, "kind": cell.kind, "size": cell.size}
-            | player.step(
-                cell.key, timed, VARIABLES, n, self.args.warmup_s, window_for(one_ms, n, base)
-            )
-            for n in clients
+            | player.step(cell.key, timed, VARIABLES, n, self.args.warmup_s, windows[n])
+            for n in clients_of(cell, clients)
         ]
 
     def mix(self, keys: nf.Keys, stream: str, without: Collection[str]) -> list[nf.Asked]:
@@ -501,27 +676,39 @@ class Run:
             timed = self.mix(keys, "timed", without)
             player.warm(warm, how, self.args.mix_warm_s)
             for n in self.args.clients:
-                window = self.args.window_s * 2
+                window = self.args.mix_window_s or self.args.window_s * 2
                 step = player.step(MIX, timed, how, n, self.args.warmup_s, window)
                 out.append({"form": MIX, "kind": MIX, "size": None} | step)
         return out
 
     def forms(self, name: str) -> None:
         """One of the three tables of every form: gate, then each product alone."""
-        how = setup(name)
+        self.table(name, setup(name), self.cells(), not self.args.forms)
+
+    def wide(self) -> None:
+        self.table("wide", setup("lean"), nf.cells(nf.WIDE), False)
+
+    def table(self, name: str, how: Setup, cells: Sequence[nf.Cell], mix: bool) -> None:
         self.up(how)
         keys = self.keys(how.restricted)
-        cells = self.cells()
+        limited = self.stack.limit_s < loadgen.LIMIT_S
+        gate_limit = GATE_LIMIT_S if limited else loadgen.LIMIT_S
         result: dict[str, Any] = {
             "setup": name,
             "facts": self.stack.facts(),
             "settings": {k: v for k, v in vars(self.args).items() if k != "func"},
             "workers": self.stack.workers,
             "not_expressible": {f"{p}/{k}": v for (p, k), v in nf.NOT_EXPRESSIBLE.items()},
-            "gate": gate(self.stack, how, keys, cells),
+            "gate": gate(self.stack, how, keys, cells, self.args.gate_draws, gate_limit),
             "steps": [],
         }
-        failures = {g["form"]: g["failed"] for g in result["gate"] if "failed" in g}
+        failures = {
+            g["form"]: {
+                p: said for p, said in g["failed"].items() if not limited or p not in g["late"]
+            }
+            for g in result["gate"]
+            if "failed" in g
+        }
         seen: dict[str, dict[str, dict[int, int]]] = {}
         for product in nf.PRODUCTS:
             self.stack.run_alone(product)
@@ -536,8 +723,9 @@ class Run:
                     continue
                 for step in self.alone_steps(player, keys, cell, self.args.clients):
                     self._add(result, how, product, step)
-            if not self.args.forms:
-                for step in self.mix_steps(player, keys, failures):
+            if mix:
+                unanswered = [form for form, said in failures.items() if said]
+                for step in self.mix_steps(player, keys, unanswered):
                     self._add(result, how, product, step)
             seen[product] = player.rows
             result.setdefault("warm_failures", []).extend(player.warm_failures)
@@ -555,7 +743,7 @@ class Run:
         said = serving.said(step["served"]) if step["served"] else ""
         print(
             f"{how.name} {product} {step['form']} {step['values_in']} x{step['clients']}: "
-            f"p50 {step['p50_ms']:.2f} ms, {step['rps']:.0f}/s {said}",
+            f"p50 {said_ms(step)}, {step['rps']:.0f}/s {said}",
             flush=True,
         )
 
@@ -627,7 +815,7 @@ class Run:
         """The statements ``product`` sends for ``asked``, read from PostgreSQL's log and timed
         with nothing but PostgreSQL in the way."""
         return self._alone(
-            [nf.spelled(product, nf.KINDS[a.cell.kind], a.values, False) for a in asked],
+            [nf.spelled(product, nf.FORMS[a.cell.kind], a.values, False) for a in asked],
             how.headers(product),
             product,
             seconds,
@@ -877,6 +1065,147 @@ class Run:
                     self.stack.stop(product)
             self.stack.plan, self.stack.workers = whole, workers
 
+    # ---- every statement's plan
+    def plans(self) -> None:
+        how = setup("lean")
+        self.up(how)
+        keys = self.keys(False)
+        # the run of the many parents keeps theirs, every other those of the forms
+        cells = nf.cells(nf.WIDE) if self.stack.with_wide else self.cells()
+        rows = []
+        for cell in cells:
+            (asked,) = nf.alone(cell, keys, "timed", 1)
+            for product in nf.PRODUCTS:
+                body = nf.spelled(product, nf.FORMS[cell.kind], asked.values, False)
+                ran, late = self.sent_for(product, body, how.headers(product))
+                rows.append(
+                    {
+                        "product": product,
+                        "form": cell.key,
+                        "values": asked.values,
+                        "timed_out": late,
+                        "sql": [s.sql for s in ran],
+                        "parameters": [s.values for s in ran],
+                        "plans": st.plans(self.stack.dsn, ran, self.stack.limit_s),
+                    }
+                )
+                print(f"plan {product} {cell.key}: {'timed out' if late else 'kept'}", flush=True)
+            self.write("plans", {"facts": self.stack.facts(), "rows": rows})
+
+    def sent_for(
+        self, product: str, body: Mapping[str, Any], headers: Mapping[str, str]
+    ) -> tuple[list[st.Statement], bool]:
+        """The statements of one request, and whether it timed out. It is sent once before: what a
+        first request reads beside its answer is not its SQL."""
+        late = False
+
+        def send() -> None:
+            nonlocal late
+            try:
+                ask(self.stack, product, body, headers, self.stack.limit_s)
+            except TimedOut:
+                late = True
+                self.stack.quiet()
+
+        send()
+        log = st.Log(self.stack.container("postgresql"), self.stack.dsn)
+        return log.of(send, begun=True), late
+
+    # ---- a source Provisa may only read
+    def reader(self) -> None:
+        """The SQL Provisa sends as the owner of the tables and as a role that may only read them:
+        the same, or the run stops."""
+        stack, how = self.stack, setup("lean")
+        stack.stop("hasura")  # its sessions are the owner's
+        stack.execute(ni.reader_sql())
+        rights = ni.rights(stack.rows)
+        if not ni.only_reads(rights):
+            raise RuntimeError(f"the role may do more than read: {rights}")
+        keys = self.keys(False)
+        sql: dict[str, dict[str, list[str]]] = {}
+        sessions: dict[str, list[str]] = {}
+        try:
+            for who, login in (("owner", {}), (ni.READER, ni.READER_LOGIN)):
+                stack.provisa_source = login
+                stack.bring_up(how.confs["provisa"])
+                stack.run_alone("provisa")
+                stack.settle("provisa")
+                for cell in READ_AS_READER:
+                    (asked,) = nf.alone(cell, keys, "timed", 1)
+                    body = nf.spelled("provisa", nf.FORMS[cell.kind], asked.values, False)
+                    ran, _ = self.sent_for("provisa", body, how.headers("provisa"))
+                    sql.setdefault(cell.key, {})[who] = [s.sql for s in ran]
+                sessions[who] = [r["usename"] for r in stack.rows(_SESSIONS)]
+                stack.thaw()
+        finally:
+            stack.provisa_source = {}
+        self.write(
+            "reader", {"rights": rights, "sessions": sessions, "sql": sql, "facts": stack.facts()}
+        )
+        if sessions[ni.READER] != [ni.READER]:
+            raise RuntimeError(f"Provisa was to read as {ni.READER} alone: {sessions}")
+        other = [form for form, said in sql.items() if said["owner"] != said[ni.READER]]
+        if other:
+            raise RuntimeError(f"read-only, Provisa sends other SQL for {other}")
+
+    # ---- one small form again and again
+    def aggregate(self) -> None:
+        how = setup("lean")
+        self.up(how)
+        keys, steps = self.keys(False), []
+        for again in range(AGGREGATE_ROUNDS):
+            for product in nf.PRODUCTS:
+                self.stack.run_alone(product)
+                self.stack.settle(product)
+                player = Player(self.stack, how, product, self.binary)
+                cell = nf.Cell("zone_aggregate", 1)
+                for step in self.alone_steps(player, keys, cell, self.args.clients):
+                    steps.append({"setup": how.name, "product": product, "round": again, **step})
+                    print(f"aggregate {product} {again} x{step['clients']}: {said_ms(step)}")
+        self.stack.thaw()
+        self.write("aggregate", {"facts": self.stack.facts(), "steps": steps})
+
+    # ---- Provisa's connections a worker
+    def pools(self) -> None:
+        stack, how = self.stack, setup("lean")
+        stack.stop("hasura")
+        keys, steps = self.keys(False), []
+        try:
+            for size in self.args.pools:
+                stack.provisa_source = {"pool_max": size}
+                stack.bring_up(how.confs["provisa"])
+                stack.settle("provisa")
+                player = Player(stack, how, "provisa", self.binary)
+                for again in range(self.args.pool_rounds):
+                    for cell in POOLED:
+                        for step in self.alone_steps(player, keys, cell, POOL_CLIENTS):
+                            steps.append(
+                                {"product": "provisa", "pool": size, "round": again} | step
+                            )
+                            print(
+                                f"pool {size} {cell.key} x{step['clients']}: {said_ms(step)}, "
+                                f"{step['rps']:.0f}/s",
+                                flush=True,
+                            )
+                self.write("pools", {"facts": stack.facts(), "steps": steps})
+        finally:
+            stack.provisa_source = {}
+
+
+_SESSIONS = (
+    "SELECT DISTINCT usename::text AS usename FROM pg_stat_activity "
+    "WHERE datname = current_database() AND backend_type = 'client backend' "
+    f"AND pid <> pg_backend_pid() AND application_name <> '{st.MINE}' "
+    "AND query NOT LIKE '%hdb_catalog%' ORDER BY 1"
+)
+
+
+def said_ms(step: Mapping[str, Any]) -> str:
+    """A step's p50, or that it is past the limit."""
+    late = f" ({step['timeouts']} timed out)" if step["timeouts"] else ""
+    p50 = f"over {step['limit_s']:g} s" if step["p50_ms"] is None else f"{step['p50_ms']:.2f} ms"
+    return p50 + late
+
 
 SCALED = (
     nf.Cell("zone_trips", 1),
@@ -911,6 +1240,11 @@ def run_all(args: argparse.Namespace) -> int:
             "carried": run.carried,
             "paths": run.paths,
             "scaling": run.scaling,
+            "wide": run.wide,
+            "plans": run.plans,
+            "reader": run.reader,
+            "aggregate": run.aggregate,
+            "pools": run.pools,
         }
         for part in args.parts:
             began = time.monotonic()
@@ -924,7 +1258,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = parser.add_subparsers(required=True)
     run = commands.add_parser("run")
     cs.add_arguments(run)
-    run.add_argument("--parts", nargs="+", choices=PARTS, default=list(PARTS))
+    run.add_argument(
+        "--parts", nargs="+", choices=PARTS, default=[p for p in PARTS if p not in ASKED_FOR]
+    )
     run.add_argument("--forms", nargs="+", choices=list(nf.KINDS))
     run.add_argument("--largest", type=int, help="no size above this")
     run.add_argument("--clients", nargs="+", type=int, default=list(CLIENTS))
@@ -933,6 +1269,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--mix-warm-s", type=float, default=10.0)
     run.add_argument("--warmup-s", type=float, default=0.5)
     run.add_argument("--window-s", type=float, default=5.0)
+    run.add_argument("--mix-window-s", type=float, help="default: twice --window-s")
+    run.add_argument("--limit-s", type=float, default=loadgen.LIMIT_S, help="of one request")
+    run.add_argument("--gate-draws", type=int, default=GATE_DRAWS)
+    run.add_argument("--no-child-index", action="store_true")
+    run.add_argument("--pools", nargs="+", type=int, default=[5, 10, 20])
+    run.add_argument("--pool-rounds", type=int, default=3)
     run.add_argument("--restarts", type=int, default=3)
     run.add_argument("--statement-draws", type=int, default=6)
     run.add_argument("--trace-s", type=float, default=3.0)

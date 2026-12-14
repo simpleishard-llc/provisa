@@ -28,6 +28,9 @@ from typing import Any
 from urllib.parse import urlsplit
 
 SOURCE = Path(__file__).resolve().parent / "loadgen.rs"
+# A request's limit, and how long after a window one sent in it is still waited for, where a caller
+# states neither.
+LIMIT_S = 600.0
 # A part using this share of its CPUs or more may be what limits a step.
 LIMIT_SHARE = 0.9
 
@@ -70,12 +73,16 @@ def spec_bytes(
     warmup_s: float,
     window_s: float,
     samples: bool,
+    limit_s: float = LIMIT_S,
+    grace_s: float = LIMIT_S,
 ) -> bytes:
     head = (
         f"address {urlsplit(url).netloc}\n"
         f"connections {connections}\n"
         f"warmup_ms {round(warmup_s * 1000)}\n"
         f"window_ms {round(window_s * 1000)}\n"
+        f"limit_ms {round(limit_s * 1000)}\n"
+        f"grace_ms {round(grace_s * 1000)}\n"
         f"samples {int(samples)}\n"
         f"requests {len(requests)}\n"
     ).encode()
@@ -118,14 +125,20 @@ def play(
     cpu: Mapping[str, Callable[[], float]],
     during: Callable[[], Any] | None = None,
     samples: bool = False,
+    limit_s: float = LIMIT_S,
+    grace_s: float = LIMIT_S,
 ) -> tuple[dict[str, Any], list[Sample]]:
     """``requests`` in order, over and over, shared by ``connections`` connections: the
     generator's figures, requests a second, and each of ``cpu``'s seconds over the window and
     milliseconds a request, and with ``samples`` every answer of the window. ``during`` is read as
-    the window ends, the connections still open."""
+    the window ends, the connections still open. A request with no whole answer ``limit_s`` after it
+    was sent has timed out: it is counted in ``timeouts``, and its connection closed. One sent in the
+    window and still open at its end counts as nothing, and is given up ``grace_s`` later."""
     proc = subprocess.Popen([str(binary)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     assert proc.stdin is not None and proc.stdout is not None
-    proc.stdin.write(spec_bytes(url, requests, connections, warmup_s, window_s, samples))
+    proc.stdin.write(
+        spec_bytes(url, requests, connections, warmup_s, window_s, samples, limit_s, grace_s)
+    )
     proc.stdin.close()
 
     def until(word: str) -> None:
@@ -146,7 +159,7 @@ def play(
     ]
     if proc.wait() != 0:
         raise RuntimeError(f"the load generator failed with exit code {proc.returncode}")
-    answered = figures["requests"] + figures["errors"]
+    answered = figures["requests"] + figures["errors"] + figures["timeouts"]
     used = {name: after[name] - before[name] for name in cpu}
     row = {
         "connections": connections,

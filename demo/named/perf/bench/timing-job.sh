@@ -68,6 +68,33 @@ smoke_scaling() {
     --cpus 1 2 --clients 1 --warm-s 1 --window-s 1
 }
 
+# Of the stage nested-index: how long one request may take, each round's windows, and what a
+# database without the child keys' indexes is played with.
+LIMITED="--limit-s 30 --window-s 2.5 --warm-s 1.5 --mix-warm-s 5"
+NO_INDEX="--no-child-index --mix-window-s 35"
+
+indexed() {
+  # indexed NAME ARGS: one step on the database with the indexes
+  local name=$1; shift
+  # shellcheck disable=SC2086
+  step "$name" bench nested_bench.py "$name" $LIMITED "$@"
+}
+
+no_index() {
+  # shellcheck disable=SC2086
+  indexed "$@" $NO_INDEX
+}
+
+scaled() {
+  # shellcheck disable=SC2086
+  indexed "$1" --parts scaling $WIDE
+}
+
+up_for() {
+  # up_for MINUTES: whether the VM has been up for less
+  [ "$(cut -d. -f1 /proc/uptime)" -lt $(($1 * 60)) ]
+}
+
 step setup setup
 for stage in $STAGES; do
   case $stage in
@@ -104,6 +131,25 @@ for stage in $STAGES; do
       step "nested-$part" bench nested_bench.py "nested-$part" --parts "$part" \
         --window-s 4
     done;;
+  nested-index)
+    SMOKE="--clients 1 16 --warm-s 1 --window-s 1 --mix-warm-s 2 --gate-draws 1"
+    # shellcheck disable=SC2086
+    indexed smoke-index --parts lean wide plans reader aggregate pools --largest 100 $SMOKE \
+      --pools 5 10 --pool-rounds 1
+    # shellcheck disable=SC2086
+    no_index smoke-no-index --parts lean plans reader --largest 100 $SMOKE
+    indexed indexed-1 --parts lean plans reader
+    no_index no-index-1 --parts lean plans reader --gate-draws 2
+    indexed indexed-wide --parts wide plans aggregate pools
+    no_index no-index-wide --parts wide plans
+    indexed indexed-2 --parts lean --gate-draws 1
+    scaled scaling-1
+    no_index no-index-2 --parts lean --gate-draws 1
+    indexed indexed-3 --parts lean --gate-draws 1
+    scaled scaling-2
+    scaled scaling-3
+    # The VM ends at 230 minutes; a third round without the indexes takes about 35.
+    if up_for 185; then no_index no-index-3 --parts lean --gate-draws 1; fi;;
   nested-scaling)
     smoke_scaling
     # shellcheck disable=SC2086
