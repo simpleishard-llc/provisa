@@ -59,6 +59,21 @@ runs:
       run: |
         python3 "$GITHUB_ACTION_PATH/pins.py" < provisa/runtime_deps/pgwire_bundles.py >> "$GITHUB_OUTPUT"
 
+    # What the job stages and reads is where PROVISA_RUNTIME_DEPS_CACHE says (default_cache_root).
+    # Four live lanes set it to a directory of their own: the bundles were restored here, the lane
+    # found none there and asked Maven Central for them (runs 49395077507 and 49397925592: HTTP
+    # 429). Such a job is refused, naming both.
+    - name: The job reads the bundles from where they are kept
+      id: root
+      shell: bash
+      env:
+        DIR: ${{ steps.pins.outputs.dir }}
+      run: |
+        if [ -n "${PROVISA_RUNTIME_DEPS_CACHE:-}" ] && [ "$PROVISA_RUNTIME_DEPS_CACHE" != "$DIR" ]; then
+          echo "::error::PROVISA_RUNTIME_DEPS_CACHE is $PROVISA_RUNTIME_DEPS_CACHE, but the pgwire bundles are kept in $DIR: the job would find none of them. Leave it unset."
+          exit 1
+        fi
+
     - name: Name the bundles' directory for an image build
       shell: bash
       env:

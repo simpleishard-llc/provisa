@@ -4271,7 +4271,7 @@ def test_the_nixos_deploy_job_reads_the_services_own_runtime_deps_cache():
     )
     assert (
         "export PROVISA_RUNTIME_DEPS_CACHE=/var/lib/provisa/runtime-deps"
-        in runs["AskAmerica bundle fetched before the spec"]
+        in runs["pgwire bundles into the service's cache before the spec"]
     )
     spec = runs[
         "AskAmerica through the deployed UI (add a source; its server listens, its JVM is up)"
