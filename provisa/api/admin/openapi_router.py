@@ -180,6 +180,9 @@ async def _load_and_register(  # REQ-314, REQ-315, REQ-316, REQ-317, REQ-320, RE
         await register_openapi_source(cast("Connection", _conn), source_id, resolved_base_url)
         if store_auth:
             await store_openapi_auth(cast("Connection", _conn), source_id, api_auth(auth_config))
+    from provisa.api.org_runtime import count_source_moves
+
+    await count_source_moves(state, pool)  # REQ-1914: before its document and address follow
 
     queries, mutations = parse_spec(spec, operation_overrides=operation_overrides)
 

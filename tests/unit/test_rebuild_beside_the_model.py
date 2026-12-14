@@ -1373,37 +1373,44 @@ async def test_a_command_of_a_repointed_source_is_refused_until_the_swap(state, 
     rows = {sid: dict(row) for sid, row in rt.runtime_sources.items()}
     rows["crm"]["database"] = "elsewhere"
     with rt.building():
-        rt.take_source_rows(rows)
+        stamp = rt.sources_at
+        rt.take_source_rows(rows, {"crm": stamp + 1})
         assert (_called("crm"), _called("erp")) == (True, False)
+        rt.sources_at = stamp + 1
         rt.publish_model()
     assert (_called("crm"), _called("erp")) == (False, False)
     assert sent
 
 
+@pytest.mark.parametrize("state", ["prod"], indirect=True)
 @pytest.mark.parametrize(
     ("column", "value", "refused"),
     [
         ("database", "e", True),
         ("mapping", {"k": "v"}, True),
-        ("binding", "own", True),
+        ("binding", "unbound", True),
         ("binding", "synthetic", False),
         ("pool_max", 9, False),
     ],
 )
 async def test_a_source_is_refused_for_a_change_of_what_a_read_reaches(
-    column, value, refused
+    state, column, value, refused
 ) -> None:
-    from provisa.api.org_runtime import _READS_FROM, OrgRuntime, SourcesRead
+    from sqlalchemy import update
 
-    rt = OrgRuntime(org_id="default")
-    row: dict[str, Any] = {**dict.fromkeys(_READS_FROM), "binding": "unbound", "pool_max": 5}
-    with rt.building():
-        rt.take_source_rows({"crm": row})
-        rt.publish_model()
-    read = SourcesRead(rt, rt.served_model.source_moves)
-    with rt.building():
-        rt.take_source_rows({"crm": {**row, column: value}})
+    from provisa.api.org_runtime import SourcesRead, count_source_moves
+    from provisa.core.schema_org import sources
+
+    await _build(state, masked=False, then=_unchanged)
+    rt = state._active_runtime()
+    read = SourcesRead(rt, rt.served_model.sources_at)
+    async with state.model_db.acquire() as conn:
+        await conn.execute_core(
+            update(sources).where(sources.c.id == "crm").values({column: value})
+        )
+    await count_source_moves(state, state.model_db)
     assert _refuses(lambda: read.refuse_moved(["crm"])) is refused
+    assert not _refuses(lambda: read.refuse_moved(["erp"]))
 
 
 # -- an environment's source pointed at another database (REQ-1914, REQ-1942) ----------------------

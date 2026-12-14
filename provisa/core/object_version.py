@@ -59,12 +59,17 @@ class ObjectRow(NamedTuple):
     owner: tuple[str, str, str] | None = None
 
 
+#: A source. Its key is ``sources.id``. What a read of it reaches is versioned by the fields that
+#: say so (:mod:`provisa.core.source_version`).
+SOURCE = "source"
+
 WRITE_GRANT = "write_grant"
 
 _TABLE_OWNER = ("registered_tables", "id", "integer")
 
 OBJECT_ROWS: dict[str, ObjectRow] = {
     "registered_tables": ObjectRow(TABLE, "id"),
+    "sources": ObjectRow(SOURCE, "id"),
     "table_columns": ObjectRow(TABLE, "table_id", "column", ("column_name",), _TABLE_OWNER),
     "table_write_grants": ObjectRow(
         TABLE, "table_id", WRITE_GRANT, ("role_id", "operation"), _TABLE_OWNER
@@ -155,6 +160,9 @@ def trigger_statements() -> str:
         )
         for table, row in sorted(OBJECT_ROWS.items())
     )
+    keys_before = " ".join(
+        f"WHEN '{table}' THEN v_old->>'{row.key}'" for table, row in sorted(OBJECT_ROWS.items())
+    )
     differing = (
         "SELECT array_agg(n.key) FROM jsonb_each(v_new) n "
         f"WHERE n.value IS DISTINCT FROM v_old->n.key AND n.key <> ALL ({_literals(NOT_EDITED)})"
@@ -198,6 +206,9 @@ def trigger_statements() -> str:
         f"fields = $4->''fields'', replaced = NULL WHERE {own}', TG_TABLE_SCHEMA) "
         "USING v_kind, v_key, v_part, v_prior; "
         "END IF; "
+        # A row moved to another key is made whole there: another object had that key, or none.
+        f"ELSIF v_key IS DISTINCT FROM (CASE TG_TABLE_NAME {keys_before} END) THEN "
+        f"v_changed := ARRAY['{WHOLE}']; "
         "ELSE "
         f"v_changed := ({differing}); "
         "END IF; "

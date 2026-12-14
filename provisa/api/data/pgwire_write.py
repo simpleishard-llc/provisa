@@ -76,7 +76,11 @@ async def ensure_write_pool(state: Any, source_id: str) -> None:
     source = await _source_for_introspection(source_id)
     if source is None:
         raise LookupError(f"source {source_id!r} is not registered")
+    from provisa.api.org_runtime import count_source_moves
     from provisa.executor.drivers.pgwire_server import PgwireServerDriver
+
+    # REQ-1914: the stored source, which this worker's model may not have been read with.
+    await count_source_moves(state, state.model_db)
 
     ports = await asyncio.to_thread(ensure_endpoint_for_discovery, source)
     driver = PgwireServerDriver()

@@ -151,6 +151,8 @@ async def _save_mapping(source_id: str, mapping: dict) -> None:
 
     from provisa.api.admin.schema_helpers import _rebuild_schemas
     from provisa.api.admin.schema_mutation import _get_pool
+    from provisa.api.app import state
+    from provisa.api.org_runtime import count_source_moves
     from provisa.codesource.source import forget
 
     pool = await _get_pool()
@@ -160,6 +162,7 @@ async def _save_mapping(source_id: str, mapping: dict) -> None:
         changed = await source_repo.update_values(conn, source_id, {"mapping": mapping})
     if changed == 0:
         raise RemoteRefused("not_found", f"There is no source {source_id!r}", source=source_id)
+    await count_source_moves(state, pool)  # REQ-1914: before its host follows
     forget(source_id)  # its workers and what was prepared for it go
     await _rebuild_schemas()
 

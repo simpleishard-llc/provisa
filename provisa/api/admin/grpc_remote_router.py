@@ -155,6 +155,9 @@ async def _load_and_register(  # REQ-322, REQ-323, REQ-324, REQ-325, REQ-326, RE
 
             # REQ-1919: written when created; "" is the column's own default.
             await domain_repo.ensure(conn, domain_id, "")
+    from provisa.api.org_runtime import count_source_moves
+
+    await count_source_moves(state, state.model_db)  # REQ-1914: before its address follows
 
     # REQ-322 (amended 2026-10-02): adding or refreshing the source registers no table. The
     # tables already registered are brought up to date with the proto; every other query method

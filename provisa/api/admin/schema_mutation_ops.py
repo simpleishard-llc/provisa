@@ -300,6 +300,7 @@ async def reprovision_source_after_registration(pool, state, source_id: str) -> 
     registered (REQ-1730) — under the org's vault (REQ-1695), as createSource does: the source's
     password is a ``${secret:...}`` reference into it, which resolves only while it is bound."""
     from provisa.api.admin.schema_common import _synthesize_mapping_dsl_tables
+    from provisa.api.org_runtime import count_source_moves
     from provisa.core.secrets import resolve_secrets
     from provisa.core.secrets_store import bound_to_request_org
     import asyncio
@@ -310,6 +311,8 @@ async def reprovision_source_after_registration(pool, state, source_id: str) -> 
     model = next((s for s in await registered_sources(state) if s.id == source_id), None)
     if model is None:
         return
+    # REQ-1914: the stored source, which this worker's model may not have been read with.
+    await count_source_moves(state, pool)
     async with bound_to_request_org():
         await _synthesize_mapping_dsl_tables(pool, model)
         # REQ-540: the source's first registered table is its first use by the engine.

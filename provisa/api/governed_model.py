@@ -183,9 +183,10 @@ class GovernedModel:
     # this environment, for each source it bound itself. Empty for prod: prod branches from
     # nothing, so every binding it has is its own. Read by the write path.
     source_binding_env: dict[str, str] = field(default_factory=dict)
-    # REQ-1914: source id -> how many times its connection had changed (``OrgRuntime.source_moves_now``)
-    # in the rows this model was read with. Its rules hold for a source only while that stands.
-    source_moves: dict[str, int] = field(default_factory=dict)
+    # REQ-1914: the ``model`` stamp taken before this model's rows were read. Its rules hold for a
+    # source whose connection changed no later (``core.source_version``). 0 until the first build:
+    # no table is registered yet.
+    sources_at: int = 0
     # The organisation's API sources (source id -> ApiSource: its address and credential) and the
     # endpoints its API tables are served from ((source id, table name) -> ApiEndpoint): a read
     # calls the address its own model was read with. Source ids repeat across organisations, so

@@ -599,6 +599,7 @@ async def apply_configuration(
     among them, and the configuration is registered under it."""
     from provisa.api.app import _rebuild_schemas, state
     from provisa.api.startup_seed import _resolve_pk_from_sources, _track_config_foreign_keys
+    from provisa.api.org_runtime import count_source_moves
     from provisa.core import domain_policy
     from provisa.core.config_loader import apply_config, register_sources
     from provisa.core.org_settings import (
@@ -616,6 +617,8 @@ async def apply_configuration(
     async with model_db.acquire() as conn:
         with domain_policy.trial():
             await apply_config(config, conn, state.federation_engine, naming_by=applied_by)
+    # REQ-1914: the changed sources are refused before the catalogs and pools below follow them.
+    await count_source_moves(state, model_db)
     if declared_org_naming(config) is not None:
         state.settings_overrides = await read_org_overrides(model_db)
         domain_policy.configure(*own_domain_policy(state.settings_overrides))

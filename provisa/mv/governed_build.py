@@ -48,6 +48,7 @@ async def view_build_sql(mv: "MVDefinition", engine: Any) -> exp.Expr:
     ``render``. The tree is the plan's: a statement built over it embeds a copy
     (``store_sql.beneath_head``)."""
     from provisa.api.app import state
+    from provisa.federation.execution_auth import plan_authorization
     from provisa.federation.query_residency import prepare_engine_residency
 
     from provisa.transpiler.router import Route
@@ -58,6 +59,7 @@ async def view_build_sql(mv: "MVDefinition", engine: Any) -> exp.Expr:
         # Its inputs are made readable as the administrator's read's are, before it runs.
         await prepare_engine_residency(state, plan)
         plan.refuse_moved()  # REQ-1914
+        await engine.refuse_stored_moves(plan_authorization(plan))
         assert plan.physical_tree is not None  # an ENGINE plan always carries it
     if plan.columns is not None:
         # REQ-2131: a column transform's outputs are computed by its function, not the engine:

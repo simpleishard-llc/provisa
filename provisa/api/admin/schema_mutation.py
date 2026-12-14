@@ -3080,6 +3080,9 @@ async def _delete_source_row(id: str, reader: "DependentsReader", pool) -> Mutat
             )
     if deleted:
         assert _existing is not None  # delete reported a row, so get found one
+        from provisa.api.org_runtime import count_source_moves
+
+        await count_source_moves(state, pool, id)  # REQ-1914: before its connections go
         # A catalog walk still reading the source ends before its catalog goes: left running,
         # it failed on the source the org no longer has.
         # REQ-1824: cancelled, not waited for -- a walk inside an adapter read ends only once
@@ -3834,6 +3837,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 return _err
 
         from provisa.api.app import state
+        from provisa.api.org_runtime import count_source_moves
         from provisa.core.secrets_store import bound_to_request_org
 
         # REQ-012: validate the direct connection before persisting; reject on failure
@@ -3895,6 +3899,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 _cp_refusal = _control_plane_source_refusal(input)
                 if _cp_refusal is not None:
                     return _cp_refusal
+                # REQ-1914: a model read while another source had this id is not its model.
+                await count_source_moves(state, pool, input.id)
                 await _add_source_pool(state, input)
         except Exception as _conn_err:
             logging.getLogger(__name__).exception(
@@ -4408,6 +4414,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     conn, input.id, {"allowed_domains": input.allowed_domains}
                 )
 
+        from provisa.api.org_runtime import count_source_moves
+
+        await count_source_moves(_app_state, pool)  # REQ-1914: before any connection follows
         if input.type == "quickbooks":
             from provisa.quickbooks.token import entered_on_save
 

@@ -31,6 +31,7 @@ from pydantic import BaseModel
 from sqlalchemy import and_, select
 
 from provisa.api.errors import ApiError
+from provisa.api.org_runtime import count_source_moves
 from provisa.core.schema_org import registered_tables, sources, table_columns
 from provisa.api.admin.capabilities import require_capability_request
 from provisa.api.admin.schema_common import remote_source_counts
@@ -340,6 +341,7 @@ async def _register_branded_source(request: Request, body: "GraphQLRemoteSourceR
             setup=setup,
             mapping=mapping,
         )
+    await count_source_moves(state, state.model_db)  # REQ-1914: before its address follows
     state.graphql_remote_sources[body.source_id] = {
         "source_id": body.source_id,
         "url": url,
@@ -738,6 +740,7 @@ async def register_graphql_remote_source(
 
             # REQ-1919: written when created; "" is the column's own default.
             await domain_repo.ensure(_conn, body.domain_id, "")
+    await count_source_moves(state, state.model_db)  # REQ-1914: before its address follows
     state.graphql_remote_sources[body.source_id] = {
         "source_id": body.source_id,
         "url": url,

@@ -126,6 +126,11 @@ class EngineBackend:
     #: REQ-1448, REQ-2073, REQ-2403: whether the engine starts and stops apart from this process
     #: and loses its catalogs with it (``coordinator_start``): a read makes sure it serves first.
     starts_apart = False
+    #: REQ-1914: whether what the engine attaches is one for every worker (a coordinator's catalog,
+    #: a server's foreign tables), so that the worker that changes a source moves it for them all.
+    #: A governed statement is then refused a source whose stored connection has changed since its
+    #: model was read (``GovernedPlanAuth.refuse_stored``). Not so for an engine inside each worker.
+    attaches_shared = True
 
     def __init__(self, engine: FederationEngine) -> None:
         self.engine = engine

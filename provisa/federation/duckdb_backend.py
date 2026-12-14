@@ -42,6 +42,8 @@ class DuckDBBackend(NativeEngineBackend):
     connection, whose catalog-physical views resolve the names the compiler emits."""
 
     reads_other_regions = True  # REQ-1922: ATTACH of that region's store
+    # REQ-1914: its attaches are this process's own, made from the rows this worker has read.
+    attaches_shared = False
 
     # UnreachableSource must stay in this tuple (base default in NativeEngineBackend) — REQ-841/REQ-947:
     # a leftover source of an unreachable type (e.g. a connector-only source left registered after a

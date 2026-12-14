@@ -36,6 +36,7 @@ from provisa.api.engine_error_names import client_text
 from provisa.federation.colocation import colocation_key
 from provisa.federation.registry_view import read_registry
 from provisa.core import model_change, model_epochs, registry_generation, source_indexes
+from provisa.core import source_version
 from provisa.core.source_indexes import SourceIndexes
 from provisa.core.config_location import config_path_str
 from provisa.core.connection_loop import (
@@ -3655,6 +3656,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     # REQ-1914: the env's own stamps, read above before its model.
     _rt.model_stamp = _stamps[_config_stamp.MODEL]
     _rt.build_stamp = _stamps[_config_stamp.BUILD]
+    _rt.sources_at = _stamps[_config_stamp.MODEL]
 
     # --- Schema versioning ---
     next_schema_version()
@@ -3864,6 +3866,7 @@ async def _rebuild_schemas_impl(
         read={kind: _stamps[kind] for kind in (_config_stamp.MODEL, _config_stamp.BUILD)},
     )
     _stamped_runtime.read_at = _stamps[_config_stamp.BUILD]
+    _stamped_runtime.sources_at = _stamps[_config_stamp.MODEL]
 
     _build.phase(rebuild_trace.STORE_CONFIG)
     # REQ-1919: the process's configuration follows the default org's model store — the file's
@@ -4129,7 +4132,10 @@ async def _rebuild_schemas_impl(
         # Publish the full DB source map so NativeEngineBackend._attach_registered can attach
         # dynamically registered sources that are not in state.config (YAML-loaded only). From here
         # to the swap, a source whose connection these rows change is refused to every request.
-        _stamped_runtime.take_source_rows(_connection_rows)
+        _stamped_runtime.take_source_rows(
+            _connection_rows,
+            await source_version.read_on(conn, _stamped_runtime.runtime_sources),
+        )
         # REQ-1914: this worker's per-source state follows the rows — a source another worker
         # registered, changed or deleted gets its pool, dialect and catalog name here.
         from provisa.api.model_reload import reconcile_sources

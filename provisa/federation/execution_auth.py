@@ -49,6 +49,7 @@ from sqlglot import exp
 from provisa.transpiler.sqlglot_nodes import ExecuteImmediate, RoutinesHead, Statement
 
 if TYPE_CHECKING:
+    from provisa.api.org_runtime import SourcesRead
     from provisa.executor.result import QueryResult, ResultStream
     from provisa.transpiler.bind_style import BoundStatement
 
@@ -82,6 +83,10 @@ class GovernedPlanAuth:
     """A query response already verified by require_governed_plan (REQ-1176)."""
 
     stamp: str
+    # REQ-1914: the sources the plan reads, as the model it is governed by was read with them.
+    # None for a plan minted under no model.
+    sources_read: "SourcesRead | None" = None
+    sources: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -162,7 +167,7 @@ def plan_authorization(plan: Any) -> GovernedPlanAuth:
             "ungoverned plan rejected: no pipeline stamp — every executed plan is produced by the "
             "one governed pipeline (_govern_and_route / _govern_and_route_compiled)"
         )
-    return GovernedPlanAuth(stamp)
+    return GovernedPlanAuth(stamp, plan.sources_read, frozenset(plan.sources))
 
 
 #: The schemas an engine keeps its catalog in; a relation in one describes tables, and holds no
@@ -198,6 +203,22 @@ def _not_a_catalog_read(tree: exp.Expr | None) -> str | None:
         if not isinstance(table.this, exp.Identifier) or table.db.lower() not in _CATALOG_SCHEMAS:
             return f"it reads {table.sql()}"
     return None
+
+
+async def refuse_stored_moves(auth: ExecutionAuthorization | None) -> None:
+    """REQ-1914: refuse a governed statement a source whose connection, as the control plane holds
+    it, has changed since the plan's model was read. Asked last before the statement is sent to an
+    engine whose attaches the workers share (``EngineBackend.attaches_shared``): the worker that
+    changed the source stored it before it moved the attach, so no statement this lets through
+    was let through for what the attach was moved to. The system's own work has no model."""
+    if isinstance(auth, GovernedPlanAuth) and auth.sources_read is not None and auth.sources:
+        await auth.sources_read.refuse_stored(auth.sources)
+
+
+def refuse_stored_moves_sync(auth: ExecutionAuthorization | None) -> None:
+    """:func:`refuse_stored_moves` for the terminals that run on a worker thread."""
+    if isinstance(auth, GovernedPlanAuth) and auth.sources_read is not None and auth.sources:
+        auth.sources_read.refuse_stored_sync(auth.sources)
 
 
 def verify_governed_authorization(auth: ExecutionAuthorization | None) -> None:
