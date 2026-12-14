@@ -173,9 +173,9 @@ async def test_a_supplied_column_reads_one_select_and_its_rows_land_for_the_stat
 
     pool = SourcePool()
     hints = {"url": "sqlite:///{files}/shop.db", "sql_dialect": "sqlite"}
-    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints)
+    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints, made_at=0)
     sent: list[str] = []
-    driver = pool.get("shop")
+    driver = pool.now("a test").get("shop")
     opened = driver.open_stream
 
     async def recording(statement):
@@ -204,9 +204,9 @@ async def test_a_row_limit_is_met_by_reading_the_cursor_in_batches_and_stopping(
 
     pool = SourcePool()
     hints = {"url": "sqlite:///{files}/shop.db", "sql_dialect": "sqlite"}
-    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints)
+    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints, made_at=0)
     fetched: list[int] = []
-    driver = pool.get("shop")
+    driver = pool.now("a test").get("shop")
     opened = driver.open_stream
 
     async def counting(statement):
@@ -241,8 +241,8 @@ async def test_the_row_limit_is_read_from_the_tree_before_the_reads_first_await(
 
     pool = SourcePool()
     hints = {"url": "sqlite:///{files}/shop.db", "sql_dialect": "sqlite"}
-    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints)
-    driver = pool.get("shop")
+    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints, made_at=0)
+    driver = pool.now("a test").get("shop")
     opened = driver.open_stream
     tree = sqlglot.parse_one("SELECT id FROM orders LIMIT 2", read="postgres")
 

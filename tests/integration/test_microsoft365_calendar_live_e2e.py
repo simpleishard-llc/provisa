@@ -123,7 +123,9 @@ def _driver(token, send_updates: bool) -> MailWriteDriver:
         with httpx.Client() as client:
             yield GraphWriter(_graph(client, token), ADA, send_updates)
 
-    return MailWriteDriver(cm.MICROSOFT, accounts, writer_for)
+    return MailWriteDriver(
+        cm.MICROSOFT, accounts, writer_for, lambda _versions: _driver(token, send_updates)
+    )
 
 
 def _run(token, sql: str, params: list | None = None, *, send_updates: bool = False) -> int:

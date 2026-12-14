@@ -63,6 +63,7 @@ from provisa.pgwire.governed_plan import (
 
 if TYPE_CHECKING:
     from provisa.api.org_runtime import SourcesRead
+    from provisa.executor.pool import SourceHandles
     from provisa.compiler.directives import CacheHint
     from provisa.compiler.params import EntryStatement
     from provisa.pgwire.client_statement import ClientStatement
@@ -392,6 +393,11 @@ class _Plan:
         the response cache reads no source."""
         if self.sources_read is not None and self.cache_hit is None:
             self.sources_read.refuse_moved(self.sources)
+
+    def handles(self, state: Any) -> "SourceHandles":
+        """The sources at the version this plan was compiled under (REQ-1914): what each of its
+        statements is sent to a source through."""
+        return state.source_pools.of(self.sources_read)
 
     def bound_statement(
         self, pools: Any, values: list | None = None
@@ -3400,7 +3406,7 @@ async def _run_code_write(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2100
 
     write, read = plan.code_write
     rows = (await _execute_plan_bound(read, state)).materialize().rows if read else None
-    count = await writes.run(state, write, rows)
+    count = await writes.run(state, write, rows, plan.sources_read)
     return QueryResult(rows=[], column_names=[], rowcount=count)
 
 
@@ -6190,7 +6196,8 @@ async def _direct_plan_rows(plan: _Plan, state: Any) -> PlanRows:
     permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
     try:
         handed_failure.raise_for_read()  # REQ-2404
-        cursor = await state.source_pools.open_stream(
+        assert plan.source_id is not None  # a DIRECT plan names its source
+        cursor = await plan.handles(state).open_stream(
             plan.source_id, plan.bound_statement(state.source_pools)
         )
     except BaseException as exc:
@@ -6361,7 +6368,7 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
 
         deliv = cast(Delivery, plan.auto_deliver)
         result = await engine.execute_native(
-            state.source_pools,
+            plan.handles(state),
             plan.source_id,
             plan.bound_statement(state.source_pools),
             plan.span_attrs,
@@ -6434,7 +6441,7 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
         from provisa.api.data.pgwire_write import ensure_write_pool
 
         assert plan.source_id is not None  # a DIRECT plan names its source
-        await ensure_write_pool(state, plan.source_id)
+        await ensure_write_pool(state, plan.source_id, plan.sources_read)
 
     if plan.route == Route.ENGINE:
         assert plan.physical_sql is not None
@@ -6525,7 +6532,7 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
             {"reports_generated": True} if key is not None and key.by == LAST_INSERT_ID else {}
         )
         result = await engine.execute_native(
-            state.source_pools,
+            plan.handles(state),
             plan.source_id,
             plan.bound_statement(state.source_pools),
             plan.span_attrs,
@@ -8429,7 +8436,7 @@ async def reporting_generated(plan: _Plan, state: Any) -> _Plan:  # REQ-2167
         # Carried out in steps by the pipeline terminal (REQ-2001, REQ-2100, REQ-039): no one
         # statement of it runs on the source's driver, so there is none to report from.
         return plan
-    driver = state.source_pools.get(plan.source_id)
+    driver = plan.handles(state).get(plan.source_id)
     if driver.generated_keys is None:
         return plan
     assert plan.direct is not None, "a DIRECT plan without its lowered statement"

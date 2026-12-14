@@ -116,11 +116,12 @@ async def test_databricks_named_source_reads_through_source_pool(seeded):
         password=os.environ["DATABRICKS_TOKEN"],
         # http_path can't ride the standard args — it comes via federation_hints → configure.
         extra={"http_path": os.environ["DATABRICKS_HTTP_PATH"]},
+        made_at=0,
     )
     assert pool.has(_SID)
     assert pool.dialect_for(_SID) == "databricks"  # drives transpile of the direct-read SQL
 
-    driver = pool.get(_SID)
+    driver = pool.now("a test").get(_SID)
     # The test's own Databricks SQL, written from its tree for the driver (REQ-913).
     result = await driver.execute(
         authored(f"SELECT id, name FROM {seeded} ORDER BY id", "databricks", driver.bind_style)

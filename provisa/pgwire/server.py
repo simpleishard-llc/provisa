@@ -3071,7 +3071,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                         passthrough=(
                             result_fmt,
                             lambda: state.federation_engine.execute_pg_passthrough(
-                                state.source_pools,
+                                direct_plan.handles(state),
                                 direct_plan.source_id,
                                 direct_plan.sql,
                                 direct_plan.exec_params,
@@ -3080,7 +3080,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                             ),
                         ),
                         open_rows=lambda: state.federation_engine.execute_native_stream(
-                            state.source_pools,
+                            direct_plan.handles(state),
                             direct_plan.source_id,
                             direct_plan.bound_statement(state.source_pools),
                             run=cl.run,
@@ -3106,7 +3106,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                         check_rows=True,
                         passthrough=None,
                         open_rows=lambda: state.federation_engine.execute_native_stream(
-                            state.source_pools,
+                            direct_plan.handles(state),
                             direct_plan.source_id,
                             direct_plan.bound_statement(state.source_pools),
                             run=cl.run,

@@ -105,7 +105,7 @@ async def _candidates_live(
                 source_id,
                 source_type,
                 schema_name,
-                state.source_pools,
+                state.source_pools.now("the Sources page lists tables"),
                 config_conn,
                 state,
             )

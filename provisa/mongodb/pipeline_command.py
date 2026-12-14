@@ -32,9 +32,9 @@ async def run_command(state: Any, fn: dict, args: dict) -> list[dict]:
     """Run the pipeline command ``fn`` with ``args`` (by argument name) and return its rows."""
     from bson import json_util
 
-    from provisa.api.org_runtime import refuse_moved
+    from provisa.api.org_runtime import sources_of
     from provisa.core.parameter_values import convert
-    from provisa.federation.registry_view import registered_sources
+    from provisa.federation.registry_view import registered_source
     from provisa.mongodb.fetch import MongoConnection, aggregate_row_batches
     from provisa.mongodb.native_query import bind, check, native_query_text
 
@@ -49,11 +49,10 @@ async def run_command(state: Any, fn: dict, args: dict) -> list[dict]:
         for a in declared
     }
     pipeline = bind(query, values)
-    found = [s for s in await registered_sources(state) if s.id == fn["source_id"]]
-    if not found or found[0].type.value != "mongodb":
+    # REQ-1914: refused when its row may be newer than the model the call is governed by.
+    source = await registered_source(state, fn["source_id"], sources_of(state))
+    if source is None or source.type.value != "mongodb":
         raise ValueError(f"Command {name!r}: its source {fn['source_id']!r} is no MongoDB source")
-    source = found[0]
-    refuse_moved(state, [source.id])  # REQ-1914: its row may be newer than the call's model
     from provisa.core.secrets import resolve_secrets
 
     conn = MongoConnection.from_source(source)

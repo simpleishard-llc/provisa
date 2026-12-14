@@ -179,13 +179,20 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
             {sid: rt.env for sid, row in rows.items() if row[BINDING_COLUMN] == OWN},
         )
     seen = connections_of(rows)
+    # REQ-1914: what is here was made before the source's last change, whatever its row says now:
+    # no statement is handed its driver (SourcePool.of).
+    behind = state.source_pools.behind(rt.source_versions_now)
     known = rt.source_rows
     if known is None:
         # This runtime's first schema build: its per-source state was built by the boot or the
-        # org build just before, from these rows. Recorded as the state to compare against.
-        rt.source_rows = seen
-        return
-    changed = [sid for sid in seen if sid in known and known[sid] != seen[sid]]
+        # org build just before. Recorded as the state to compare against, but for the sources
+        # another worker changed in between.
+        before = (None,) * len(_CONNECTION_COLUMNS)
+        known = {sid: before if sid in behind else row for sid, row in seen.items()}
+        if not behind & seen.keys():
+            rt.source_rows = seen
+            return
+    changed = [sid for sid in seen if sid in known and (known[sid] != seen[sid] or sid in behind)]
     added = [sid for sid in seen if sid not in known]
     removed = [sid for sid in known if sid not in seen]
     # REQ-1921: an added source this worker has published no catalog for -- one put back, or
@@ -197,8 +204,7 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
         # Before its pool goes: with none a read goes to the engine's attach of the source.
         connected = {sid for sid in seen if rows[sid][BINDING_COLUMN] not in (UNBOUND, SYNTHETIC)}
         _put_unreached(rt, frozenset((rt.unreached_sources | moved) & connected))
-    for sid in (*changed, *removed):
-        await state.source_pools.remove(sid)
+    await state.source_pools.remove(*changed, *removed)
     # REQ-1914: the engine's attach is of the connection before. Its reads are refused already
     # (take_source_rows), and the model being built comes into force with it gone.
     for sid in sorted(moved):
@@ -236,7 +242,8 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
             for sid in (*added, *changed)
             if rows[sid][BINDING_COLUMN] not in (UNBOUND, SYNTHETIC)
         ]
-        await _connect_sources(state, models, [m for m in models if m.id in unattached])
+        attach = [m for m in models if m.id in unattached]
+        await _connect_sources(state, models, attach, made_at=rt.sources_at)
         _reached(state, rt, models)
         log.info("source state rebuilt: added=%s changed=%s", added, changed)
     if removed:
@@ -304,8 +311,10 @@ async def _renew_clone(rt: "OrgRuntime") -> object:
     return NOT_RELOADED
 
 
-async def _connect_sources(state: Any, models: list[Any], attach: list[Any]) -> list[str]:
-    """Give each of ``models`` its pool, and attach those of ``attach`` on this worker's engine.
+async def _connect_sources(
+    state: Any, models: list[Any], attach: list[Any], *, made_at: int
+) -> list[str]:
+    """Give each of ``models``, read after the ``model`` stamp ``made_at``, its pool, and attach those of ``attach`` on this worker's engine.
     The ids the engine did not attach."""
     from provisa.api.app_loaders import _build_source_pools_and_enums
 
@@ -314,7 +323,9 @@ async def _connect_sources(state: Any, models: list[Any], attach: list[Any]) -> 
         # A first-run install has no config file, so no domain declares a write target yet.
         domains=state.config.domains if state.config is not None else [],
     )
-    await _build_source_pools_and_enums(cast("ProvisaConfig", shim), extra_sources=models)
+    await _build_source_pools_and_enums(
+        cast("ProvisaConfig", shim), extra_sources=models, made_at=made_at
+    )
     if not attach:
         return []
     from provisa.core.config_loader import register_sources, resolved_source
@@ -363,9 +374,10 @@ async def reconnect_moved(rt: "OrgRuntime") -> None:
         for sid in sorted(rt.unreached_sources):
             try:
                 async with asyncio.timeout(_RECONNECT_WITHIN_S):
-                    model = source_from_row(rt.runtime_sources[sid])
+                    # The stamp first: the rows are none older (publish_source_rows).
+                    made_at, model = rt.runtime_sources_at, source_from_row(rt.runtime_sources[sid])
                     await state.source_pools.remove(sid)
-                    await _connect_sources(state, [model], [])
+                    await _connect_sources(state, [model], [], made_at=made_at)
             except Exception:  # allow-ble: it stays refused by name, and is tried again
                 log.exception("source %s could not be connected", sid)
                 rt.unreached_retry_at = time.monotonic() + _RECONNECT_AFTER_S
@@ -402,6 +414,8 @@ async def connect_kept_source(state: Any, source_id: str) -> None:
     first one another region reads of its table (REQ-1921), asked for after the table's own.
     Raises :class:`KeptSourceNotConnected` when it cannot; the next build tries again."""
     from provisa.api.app_loaders import takes_pool
+    from provisa.api.org_runtime import raise_stored_versions
+    from provisa.core import config_stamp
     from provisa.core.repositories.source import source_from_row
 
     rt = state._active_runtime()
@@ -411,8 +425,12 @@ async def connect_kept_source(state: Any, source_id: str) -> None:
         if source_id not in rt.kept_unconnected:
             return  # another build connected it while this one waited
         async with state.model_db.acquire() as conn:
+            made_at = (await config_stamp.read_on(conn))[config_stamp.MODEL]
             source = source_from_row((await registered_source_rows(conn))[source_id])
-        unattached = await _connect_sources(state, [source], [source])
+            # REQ-1914: its row may be newer than the models here, whose reads are refused it
+            # before it is connected.
+            await raise_stored_versions(state, conn)
+        unattached = await _connect_sources(state, [source], [source], made_at=made_at)
         if unattached or (takes_pool(source) and not state.source_pools.has(source_id)):
             raise KeptSourceNotConnected(source_id)
         rt.kept_unconnected.discard(source_id)

@@ -443,7 +443,7 @@ def takes_pool(source: Source) -> bool:
 
 
 async def _build_source_pools_and_enums(
-    config: ProvisaConfig, extra_sources: list[Source] | None = None
+    config: ProvisaConfig, extra_sources: list[Source] | None = None, *, made_at: int
 ) -> None:  # REQ-012, REQ-221, REQ-1730
     """Build direct source connection pools, register websocket/rss sources, and fetch enum types.
 
@@ -455,6 +455,9 @@ async def _build_source_pools_and_enums(
     catalog attach succeeded, but the query still failed with a raw asyncpg/SQLAlchemy error
     naming a table that plainly existed, because the actual read path for these types is this
     pool, not the engine's ATTACH.
+
+    ``made_at`` (REQ-1914): the ``model`` stamp these sources were read after, or stored at
+    (``SourcePool.add``).
     """
     from provisa.api.app import state
     from provisa.api.data.pgwire_write import start_write_server
@@ -531,6 +534,7 @@ async def _build_source_pools_and_enums(
                         # Warehouse connection extras (Databricks http_path, Snowflake account/
                         # warehouse, ClickHouse scheme) the standard args can't carry (REQ-986/987/988).
                         extra={k: resolve_secrets(v) for k, v in src.federation_hints.items()},
+                        made_at=made_at,
                     )
 
     # WebSocket + RSS sources — register for SSE subscription dispatch
@@ -557,7 +561,7 @@ async def _read_source_enums(sources: Iterable[Source]) -> None:  # REQ-221, REQ
     rt = state._active_runtime()
     for src in sources:
         if src.type.value == "postgresql" and state.source_pools.has(src.id):
-            driver = state.source_pools.get(src.id)
+            driver = state.source_pools.now("the enum types it declares").get(src.id)
             if hasattr(driver, "fetch_enums"):
                 # Swallowing here silently mistypes enum columns — propagate.
                 rt.pg_enums_by_source[src.id] = (
@@ -599,8 +603,8 @@ async def apply_configuration(
     among them, and the configuration is registered under it."""
     from provisa.api.app import _rebuild_schemas, state
     from provisa.api.startup_seed import _resolve_pk_from_sources, _track_config_foreign_keys
-    from provisa.api.org_runtime import count_source_moves
-    from provisa.core import domain_policy
+    from provisa.api.org_runtime import count_source_moves, saved_to_its_end
+    from provisa.core import config_stamp, domain_policy
     from provisa.core.config_loader import apply_config, register_sources
     from provisa.core.org_settings import (
         declared_org_naming,
@@ -612,28 +616,34 @@ async def apply_configuration(
     model_db = state.model_db
     assert model_db is not None, "the caller refuses a request with no org bound"
     _populate_source_catalog_names(config)
+
     # REQ-1327: the mode an apply registers under is its transaction's alone. Once it has committed,
     # the org's mode is read from its settings, here as on every other worker.
-    async with model_db.acquire() as conn:
-        with domain_policy.trial():
-            await apply_config(config, conn, state.federation_engine, naming_by=applied_by)
-    # REQ-1914: the changed sources are refused before the catalogs and pools below follow them.
-    await count_source_moves(state, model_db)
-    if declared_org_naming(config) is not None:
-        state.settings_overrides = await read_org_overrides(model_db)
-        domain_policy.configure(*own_domain_policy(state.settings_overrides))
-    async with bound_to_request_org():
-        register_sources(state.federation_engine, list(config.sources), state.source_catalogs)
-    await _build_source_pools_and_enums(config)
-    await _resolve_pk_from_sources()
-    await _track_config_foreign_keys(config)  # REQ-2400
-    await _rebuild_schemas()
-    # REQ-2185 (TERMS ARE EMBEDDED AS THEY CHANGE): the glossary terms the configuration declared,
-    # approved, retired or redefined are embedded in the background.
-    from provisa.api.admin.glossary_router import embed_terms
-    from provisa.core.request_context import require_current_org
+    async def _save() -> None:
+        """Store it, and have this worker and its engine follow it."""
+        async with model_db.acquire() as conn:
+            with domain_policy.trial():
+                await apply_config(config, conn, state.federation_engine, naming_by=applied_by)
+            made_at = (await config_stamp.read_on(conn))[config_stamp.MODEL]
+        # REQ-1914: the changed sources are refused before the catalogs and pools below follow them.
+        await count_source_moves(state, model_db)
+        if declared_org_naming(config) is not None:
+            state.settings_overrides = await read_org_overrides(model_db)
+            domain_policy.configure(*own_domain_policy(state.settings_overrides))
+        async with bound_to_request_org():
+            register_sources(state.federation_engine, list(config.sources), state.source_catalogs)
+        await _build_source_pools_and_enums(config, made_at=made_at)
+        await _resolve_pk_from_sources()
+        await _track_config_foreign_keys(config)  # REQ-2400
+        await _rebuild_schemas()
+        # REQ-2185 (TERMS ARE EMBEDDED AS THEY CHANGE): the glossary terms the configuration declared,
+        # approved, retired or redefined are embedded in the background.
+        from provisa.api.admin.glossary_router import embed_terms
+        from provisa.core.request_context import require_current_org
 
-    await embed_terms(require_current_org())
+        await embed_terms(require_current_org())
+
+    await saved_to_its_end(_save())
 
 
 async def _load_openapi_specs() -> None:

@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     import pyarrow as pa
     from buenavista.postgres import BVContext
 
+    from provisa.api.org_runtime import SourcesRead
     from provisa.executor.result import QueryResult
     from provisa.compiler.sql_gen import TableMeta
     from provisa.pgwire._pipeline import _Plan
@@ -304,9 +305,15 @@ def _find_table_meta(schema: str | None, table: str, role_id: str) -> tuple[Tabl
 
 
 async def _insert_rows(
-    source_id: str, schema: str, table: str, col_names: list[str], rows: list[list]
+    source_id: str,
+    schema: str,
+    table: str,
+    col_names: list[str],
+    rows: list[list],
+    versions: SourcesRead | None,
 ) -> int:
-    """Bulk-insert *rows* into a writable source, one parameterised INSERT per row."""
+    """Bulk-insert *rows* into a writable source, one parameterised INSERT per row. ``versions``:
+    the sources as the model the COPY was admitted under was read with them (REQ-1914)."""
     import provisa.pgwire.copy_handler as _m
 
     _state = _m.state
@@ -319,7 +326,7 @@ async def _insert_rows(
     # REQ-1946: a source written through its own pgwire server gets its pool from the first write.
     from provisa.api.data.pgwire_write import ensure_write_pool
 
-    await ensure_write_pool(_state, source_id)
+    await ensure_write_pool(_state, source_id, versions)
 
     # Positional placeholders in the form every direct driver takes ($1 … $n).
     placeholders = exp.Tuple(
@@ -333,7 +340,7 @@ async def _insert_rows(
         columns=[exp.to_identifier(c, quoted=True) for c in col_names],
     )
     # REQ-913: lowered once for the source; each row's values bound at its own render.
-    pools = _state.source_pools  # type: ignore[union-attr]
+    pools = _state.source_pools.of(versions)  # type: ignore[union-attr]
     lowered = pools.lowered(source_id, insert)
     style = pools.bind_style(source_id)
 
@@ -550,6 +557,9 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         if _state is None:
             from provisa.api.app import state as _state  # type: ignore[assignment]
 
+        from provisa.api.org_runtime import sources_of
+
+        versions = sources_of(_state)  # REQ-1914: before anything of the model is read
         tm, col_names = _find_table_meta(schema, table, role_id)
 
         use_cols = explicit_cols if explicit_cols else col_names
@@ -585,7 +595,7 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         target_table = tm.original_table_name or tm.table_name
 
         inserted = run_on_connection_loop(
-            _insert_rows(tm.source_id, target_schema, target_table, use_cols, rows),
+            _insert_rows(tm.source_id, target_schema, target_table, use_cols, rows, versions),
             timeout=request_timeout_for("pgwire"),
         )
         # What follows a write on every surface: the table's cached responses dropped, the views

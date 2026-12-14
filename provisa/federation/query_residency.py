@@ -1288,6 +1288,7 @@ async def pushdown_row_materialize(
         build_keyed_adapter_loaders,
         build_keyed_arrow_loaders,
     )
+    from provisa.api.org_runtime import refuse_moved
     from provisa.events.source_loader import SourceRowLoader
     from provisa.federation.registry_view import registered_sources
 
@@ -1475,6 +1476,7 @@ async def pushdown_row_materialize(
                 [(v,) for v in stale_or_missing],
                 admit=fetch_predicate(state, table),
             )
+            refuse_moved(state, [source.id])  # REQ-1914: its rows of another place are not kept
             fetched = admit_rows(state, table, fetched)
             if fetched.num_rows == 0:
                 landed_this_call.add(name)
@@ -1836,6 +1838,7 @@ async def ensure_rows_resident(
 
     from provisa.events.app_wiring import build_adapter_loaders, build_keyed_adapter_loaders
     from provisa.events.row_lock import row_lock
+    from provisa.api.org_runtime import refuse_moved
     from provisa.events.source_loader import SourceRowLoader
     from provisa.federation.registry_view import registered_sources
     from provisa.federation.residency import resolve_landing_args
@@ -1939,6 +1942,7 @@ async def ensure_rows_resident(
             fetched = await loader.load_keys(
                 source, table, pk_columns, still_needed, admit=fetch_predicate(state, table)
             )
+            refuse_moved(state, [source.id])  # REQ-1914: its rows of another place are not kept
             fetched = admit_row_dicts(state, table, fetched)
             fetched_keys = {tuple(row.get(pk) for pk in pk_columns) for row in fetched}
             # Tombstone: a requested key the source returned no row for (section 6a) -- deleted

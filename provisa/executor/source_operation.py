@@ -38,13 +38,16 @@ import json
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from provisa.api.errors import ApiError
-from provisa.api.org_runtime import refuse_moved
+from provisa.api.org_runtime import refuse_moved, sources_of
 from provisa.core.ir_types import bytea_hex
+
+if TYPE_CHECKING:
+    from provisa.executor.pool import SourceHandles
 
 # The schema name a source's operations are registered under, per source type.
 OPERATION_SCHEMA = {
@@ -246,6 +249,11 @@ def _grpc_operations(state, source_id: str) -> list[Operation] | None:
     ]
 
 
+def _handles(state) -> SourceHandles:
+    """The sources as the model this work is governed by was read with them (REQ-1914)."""
+    return state.source_pools.of(sources_of(state))
+
+
 async def _snowflake_operations(state, source_id: str, schema_name: str) -> list[Operation] | None:
     """REQ-2230: what can be run on the Dynamic Tables and Tasks of ``schema_name``; None when the
     source is not connected."""
@@ -255,7 +263,7 @@ async def _snowflake_operations(state, source_id: str, schema_name: str) -> list
 
     return [
         Operation(name=name, comment=statement, arguments=())
-        for name, statement in await operations(state.source_pools, source_id, schema_name)
+        for name, statement in await operations(_handles(state), source_id, schema_name)
     ]
 
 
@@ -277,9 +285,7 @@ async def _spark_operations(state, source_id: str, schema_name: str) -> list[Ope
         return None
     from provisa.executor.spark_objects import runnables
 
-    return [
-        _spark_operation(r) for r in await runnables(state.source_pools, source_id, schema_name)
-    ]
+    return [_spark_operation(r) for r in await runnables(_handles(state), source_id, schema_name)]
 
 
 async def _dbt_operations(state, source_id: str) -> list[Operation] | None:  # REQ-2228
@@ -364,7 +370,7 @@ async def offered_operation(
         from provisa.executor.spark_objects import runnable_named
 
         assert schema_name is not None  # a Spark source's commands are registered under one
-        named = await runnable_named(state.source_pools, source_id, schema_name, name)
+        named = await runnable_named(_handles(state), source_id, schema_name, name)
         offered = [] if named is None else [_spark_operation(named)]
     else:
         offered = await offered_operations(state, source_id, schema_name)
@@ -611,7 +617,7 @@ async def _call_spark(
     from provisa.executor.spark_objects import run, runnable_named
 
     assert schema_name is not None  # a Spark source's commands are registered under one
-    runnable = await runnable_named(state.source_pools, source_id, schema_name, operation)
+    runnable = await runnable_named(_handles(state), source_id, schema_name, operation)
     if runnable is None:
         raise _not_offered(source_id, operation)
     refuse_moved(state, [source_id])  # REQ-1914: it may have moved while its catalog was read
@@ -631,7 +637,7 @@ async def call_operation(
         from provisa.executor.snowflake_objects import run
 
         assert schema_name is not None  # the operation was offered in it
-        return await run(state.source_pools, source_id, schema_name, operation)
+        return await run(_handles(state), source_id, schema_name, operation)
     if source_type == "openapi":
         return await _call_openapi(state, source_id, operation, args)
     if source_type == "graphql_remote":

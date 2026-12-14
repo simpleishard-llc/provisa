@@ -276,7 +276,10 @@ def _before_expression(columns: list[str | None]) -> tuple[str, ...]:
 async def read_sources(state: Any) -> None:
     """Read the indexes of each PostgreSQL source of the bound runtime, and put in force what
     changed."""
+    from provisa.api.org_runtime import sources_of
+
     runtime = state._active_runtime()
+    handles = state.source_pools.of(sources_of(state))
     found: dict[str, Indexes] = {}
     values: dict[str, Values] = {}
     failed: dict[str, str] = {}
@@ -287,7 +290,7 @@ async def read_sources(state: Any) -> None:
             failed[source_id] = "the source has no connection of its own"
             continue
         try:
-            driver = state.source_pools.get(source_id)
+            driver = handles.get(source_id)
             found[source_id], values[source_id] = (
                 await driver.fetch_indexes(),
                 await driver.fetch_values(),

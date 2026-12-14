@@ -187,6 +187,10 @@ class GovernedModel:
     # source whose connection changed no later (``core.source_version``). 0 until the first build:
     # no table is registered yet.
     sources_at: int = 0
+    # REQ-1914: the ``model`` stamp this model is loaded at: ``sources_at``, brought forward over a
+    # change no build reads. What is kept of this model's answers is kept under it
+    # (``cache.tenancy``), by a request still read on this model when the next is in force too.
+    model_stamp: int | None = None
     # REQ-1914: the sources the rows of its stored views (read from their stored tables, not by
     # their SQL) come from, directly or through another view (app_rebuild.lower_view_sql).
     stored_inputs: frozenset[str] = frozenset()

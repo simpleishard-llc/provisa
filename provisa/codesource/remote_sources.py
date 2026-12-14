@@ -156,15 +156,22 @@ async def _save_mapping(source_id: str, mapping: dict) -> None:
     from provisa.codesource.source import forget
 
     pool = await _get_pool()
-    async with pool.acquire() as conn:
-        from provisa.core.repositories import source as source_repo
 
-        changed = await source_repo.update_values(conn, source_id, {"mapping": mapping})
-    if changed == 0:
-        raise RemoteRefused("not_found", f"There is no source {source_id!r}", source=source_id)
-    await count_source_moves(state, pool)  # REQ-1914: before its host follows
-    forget(source_id)  # its workers and what was prepared for it go
-    await _rebuild_schemas()
+    async def _save() -> None:
+        """Store it, and have this worker follow it."""
+        async with pool.acquire() as conn:
+            from provisa.core.repositories import source as source_repo
+
+            changed = await source_repo.update_values(conn, source_id, {"mapping": mapping})
+        if changed == 0:
+            raise RemoteRefused("not_found", f"There is no source {source_id!r}", source=source_id)
+        await count_source_moves(state, pool)  # REQ-1914: before its host follows
+        forget(source_id)  # its workers and what was prepared for it go
+        await _rebuild_schemas()
+
+    from provisa.api.org_runtime import saved_to_its_end
+
+    return await saved_to_its_end(_save())
 
 
 async def _source(state: Any, source_id: str) -> Any:

@@ -97,6 +97,8 @@ from collections.abc import AsyncGenerator, Callable, Coroutine, Generator
 from types import FrameType, ModuleType, TracebackType
 from typing import Any
 
+import anyio
+
 log = logging.getLogger(__name__)
 
 
@@ -1097,7 +1099,11 @@ async def to_its_end[T](work: Coroutine[Any, Any, T], *, uncharged: float = 0.0)
         task = asyncio.get_running_loop().create_task(work, context=context)
         while not task.done():
             try:
-                await asyncio.wait({task})
+                # anyio (Starlette, MCP) cancels the waits of a cancelled scope again at every
+                # turn of the loop, for as long as one is open: this one is out of its reach, and
+                # the scope is told at the caller's next wait.
+                with anyio.CancelScope(shield=True):
+                    await asyncio.wait({task})
             except asyncio.CancelledError as left:
                 given_up = left
     if given_up is None:

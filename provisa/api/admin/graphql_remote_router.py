@@ -31,7 +31,7 @@ from pydantic import BaseModel
 from sqlalchemy import and_, select
 
 from provisa.api.errors import ApiError
-from provisa.api.org_runtime import count_source_moves
+from provisa.api.org_runtime import count_source_moves, saved_to_its_end
 from provisa.core.schema_org import registered_tables, sources, table_columns
 from provisa.api.admin.capabilities import require_capability_request
 from provisa.api.admin.schema_common import remote_source_counts
@@ -327,46 +327,53 @@ async def _register_branded_source(request: Request, body: "GraphQLRemoteSourceR
     # reference; the code is written from the brand's shipped schema, with no call to the remote.
     held = await _auth_held(body.source_id, brand.auth(token))
     mapping = await _recorded_mapping(state.model_db, body.source_id, url, held, brand.id)
-    async with state.model_db.acquire() as conn:
-        await _persist_source(
-            request,
-            body.source_id,
-            url,
-            body.description,
-            namespace,
-            held,
-            brand.id,
-            conn,
-            cache_ttl=_declared_cache_ttl(body),
-            setup=setup,
-            mapping=mapping,
-        )
-    await count_source_moves(state, state.model_db)  # REQ-1914: before its address follows
-    state.graphql_remote_sources[body.source_id] = {
-        "source_id": body.source_id,
-        "url": url,
-        "namespace": namespace,
-        "domain_id": body.domain_id,
-        "auth": auth,
-        "cache_ttl": body.cache_ttl,
-        "brand": brand.id,
-        "setup": setup,
-        "error_policy": brand.error_policy,
-        "tables": [],
-        "functions": [],
-        "relationships": [],
-    }
-    await _rebuild_schemas()
-    log.info("Added %s source %s", brand.label, body.source_id)
-    return {
-        "source_id": body.source_id,
-        "brand": brand.id,
-        **remote_source_counts(
-            0, len(available_tables(brand, namespace)), offered_mutation_count(brand.schema())
-        ),
-        "relationships": 0,
-        "table_names": [],
-    }
+
+    db = state.model_db
+
+    async def _save() -> dict:
+        """Store the source, and have this worker follow it."""
+        async with db.acquire() as conn:
+            await _persist_source(
+                request,
+                body.source_id,
+                url,
+                body.description,
+                namespace,
+                held,
+                brand.id,
+                conn,
+                cache_ttl=_declared_cache_ttl(body),
+                setup=setup,
+                mapping=mapping,
+            )
+        await count_source_moves(state, db)  # REQ-1914: before its address follows
+        state.graphql_remote_sources[body.source_id] = {
+            "source_id": body.source_id,
+            "url": url,
+            "namespace": namespace,
+            "domain_id": body.domain_id,
+            "auth": auth,
+            "cache_ttl": body.cache_ttl,
+            "brand": brand.id,
+            "setup": setup,
+            "error_policy": brand.error_policy,
+            "tables": [],
+            "functions": [],
+            "relationships": [],
+        }
+        await _rebuild_schemas()
+        log.info("Added %s source %s", brand.label, body.source_id)
+        return {
+            "source_id": body.source_id,
+            "brand": brand.id,
+            **remote_source_counts(
+                0, len(available_tables(brand, namespace)), offered_mutation_count(brand.schema())
+            ),
+            "relationships": 0,
+            "table_names": [],
+        }
+
+    return await saved_to_its_end(_save())
 
 
 async def _introspect_and_map(  # REQ-307, REQ-308, REQ-312, REQ-597, REQ-600
@@ -722,47 +729,56 @@ async def register_graphql_remote_source(
     # build reads it, introspected with the credential the reference names.
     held = await _auth_held(body.source_id, body.auth)
     mapping = await _recorded_mapping(state.model_db, body.source_id, body.url, held, None)
-    async with state.model_db.acquire() as _conn:
-        await _persist_source(
-            request,
-            body.source_id,
-            body.url,
-            body.description,
-            body.namespace,
-            held,
-            None,
-            _conn,
-            cache_ttl=_declared_cache_ttl(body),
-            mapping=mapping,
-        )
-        if body.domain_id:
-            from provisa.core.repositories import domain as domain_repo
 
-            # REQ-1919: written when created; "" is the column's own default.
-            await domain_repo.ensure(_conn, body.domain_id, "")
-    await count_source_moves(state, state.model_db)  # REQ-1914: before its address follows
-    state.graphql_remote_sources[body.source_id] = {
-        "source_id": body.source_id,
-        "url": url,
-        "namespace": body.namespace,
-        "domain_id": body.domain_id,
-        "auth": called,
-        "cache_ttl": body.cache_ttl,
-        "field_overrides": body.field_overrides or {},
-        # Kept so the picker and each table registration read it without asking the remote again.
-        "schema": schema,
-        "tables": [],
-        "functions": [],
-        "relationships": body.relationships or [],
-    }
-    await _rebuild_schemas()
-    log.info("Added GraphQL remote source %s (%d tables on offer)", body.source_id, len(offered))
-    return {
-        "source_id": body.source_id,
-        **remote_source_counts(0, len(offered), offered_mutation_count(schema)),
-        "relationships": 0,
-        "table_names": [],
-    }
+    db = state.model_db
+
+    async def _save() -> dict:
+        """Store the source, and have this worker follow it."""
+        async with db.acquire() as _conn:
+            await _persist_source(
+                request,
+                body.source_id,
+                body.url,
+                body.description,
+                body.namespace,
+                held,
+                None,
+                _conn,
+                cache_ttl=_declared_cache_ttl(body),
+                mapping=mapping,
+            )
+            if body.domain_id:
+                from provisa.core.repositories import domain as domain_repo
+
+                # REQ-1919: written when created; "" is the column's own default.
+                await domain_repo.ensure(_conn, body.domain_id, "")
+        await count_source_moves(state, db)  # REQ-1914: before its address follows
+        state.graphql_remote_sources[body.source_id] = {
+            "source_id": body.source_id,
+            "url": url,
+            "namespace": body.namespace,
+            "domain_id": body.domain_id,
+            "auth": called,
+            "cache_ttl": body.cache_ttl,
+            "field_overrides": body.field_overrides or {},
+            # Kept so the picker and each table registration read it without asking the remote again.
+            "schema": schema,
+            "tables": [],
+            "functions": [],
+            "relationships": body.relationships or [],
+        }
+        await _rebuild_schemas()
+        log.info(
+            "Added GraphQL remote source %s (%d tables on offer)", body.source_id, len(offered)
+        )
+        return {
+            "source_id": body.source_id,
+            **remote_source_counts(0, len(offered), offered_mutation_count(schema)),
+            "relationships": 0,
+            "table_names": [],
+        }
+
+    return await saved_to_its_end(_save())
 
 
 @router.post("/{source_id}/refresh")

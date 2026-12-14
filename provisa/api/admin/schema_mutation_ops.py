@@ -1022,7 +1022,7 @@ async def register_table(
                     _naming_cfg = getattr(getattr(_state, "config", None), "naming", None)
                     _v2_style = bool(getattr(_naming_cfg, "hasura_v2_relationship_style", False))
                     fk_count = await auto_register_fk_relationships(
-                        _state.source_pools,
+                        _state.source_pools.now("registration reads declared keys"),
                         source_type,
                         input.source_id,
                         input.schema_name,
@@ -1309,7 +1309,10 @@ async def deploy_view_to_db(info: StrawberryInfo, table_id: int) -> MutationResu
     ddl = state.source_pools.bound(
         target_source_id, view_ddl(target_schema, view_name, physical_sql), ()
     )
-    await state.source_pools.execute_ddl(target_source_id, ddl)
+    from provisa.api.org_runtime import sources_of
+
+    # REQ-1914: the view's statement was compiled under this work's model.
+    await state.source_pools.of(sources_of(state)).execute_ddl(target_source_id, ddl)
 
     async with pool.acquire() as conn:
         from provisa.core.repositories import table as table_repo

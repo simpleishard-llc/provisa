@@ -21,10 +21,13 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from collections.abc import Iterable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.core.models import BUILT_IN_SOURCE_IDS, Source
 from provisa.core.org_settings import graphql_remote_max_rows
+
+if TYPE_CHECKING:
+    from provisa.executor.pool import SourceVersions
 
 
 def _source_from_row(row: dict) -> Source:
@@ -106,6 +109,20 @@ async def registered_sources(state: Any, conn: Any | None = None) -> list[Source
         await raise_stored_versions(state, _conn)
     rs_cache.put(generation, out)
     return out
+
+
+async def registered_source(  # REQ-1914
+    state: Any, source_id: str, versions: SourceVersions | None
+) -> Source | None:
+    """The registered source ``source_id``, for one statement or call which dials what its row
+    says, compiled under the model ``versions`` are of: the plan's, or those of the model the work
+    is governed by (``org_runtime.sources_of``). Refused when the row may be of a connection newer
+    than that model. None for a source that is not registered; ``versions`` of None for work under
+    no model of a state that keeps no versions."""
+    found = next((s for s in await registered_sources(state) if s.id == source_id), None)
+    if found is not None and versions is not None:
+        versions.refuse_source(source_id)  # after the row is taken: its version is known by then
+    return found
 
 
 async def _attach_file_glob_tables(sources: list[Source], conn: Any) -> None:

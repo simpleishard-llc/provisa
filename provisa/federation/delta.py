@@ -205,6 +205,8 @@ async def apply_sql_delta(
         )
     import sqlglot.expressions as exp
 
+    from provisa.api.org_runtime import sources_of
+
     # REQ-913: built as a tree, its cursor a parameter node, lowered for the source and written
     # for its driver with the cursor's value.
     watermark = exp.column(wm, quoted=True)
@@ -218,7 +220,7 @@ async def apply_sql_delta(
     )
     if kept is not None:
         select = select.where(kept.copy())
-    pools = state.source_pools
+    pools = state.source_pools.of(sources_of(state))
     statement = pools.bound(source.id, select, [cursor])
     result = await engine.execute_native(pools, source.id, statement)
     rows = [dict(zip(result.column_names, r, strict=False)) for r in result.rows]
@@ -276,11 +278,13 @@ async def source_max_watermark(state: Any, engine: Any, source: Any, table: Any)
         raise ValueError(f"table {table.table_name!r}: delta needs watermark_column")
     import sqlglot.expressions as exp
 
+    from provisa.api.org_runtime import sources_of
+
     # REQ-913: built as a tree, lowered for the source and written for its driver (no values).
     select = exp.select(exp.Max(this=exp.column(wm, quoted=True))).from_(
         exp.table_(table.table_name, db=table.schema_name, quoted=True)
     )
-    pools = state.source_pools
+    pools = state.source_pools.of(sources_of(state))
     result = await engine.execute_native(pools, source.id, pools.bound(source.id, select, []))
     if not result.rows or result.rows[0][0] is None:
         return None

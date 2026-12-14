@@ -221,9 +221,10 @@ def _partition(name: str, arguments: dict[str, tuple[Any, Any]]) -> Any:
 
 async def read(state: Any, table: dict, given: dict | None) -> Any:
     """Read ``table`` with the arguments ``given`` and return its checked rows."""
+    from provisa.api.org_runtime import sources_of
     from provisa.core.ir_types import to_ir
     from provisa.cosmosdb.fetch import CosmosConnection, iter_query_batches
-    from provisa.federation.registry_view import registered_sources
+    from provisa.federation.registry_view import registered_source
     from provisa.mongodb.pipeline_rows import OutputColumn, project
     from provisa.mongodb.pipeline_table import PipelineRead
 
@@ -234,10 +235,10 @@ async def read(state: Any, table: dict, given: dict | None) -> Any:
         for c in table["columns"]
         if c["native_filter_type"] is None
     ]
-    found = [s for s in await registered_sources(state) if s.id == table["source_id"]]
-    if not found:
+    source = await registered_source(state, table["source_id"], sources_of(state))
+    if source is None:
         raise ValueError(f"Table {name!r}: its source {table['source_id']!r} is not registered")
-    conn = CosmosConnection.from_source(found[0])
+    conn = CosmosConnection.from_source(source)
 
     def _run() -> list[dict]:
         return [

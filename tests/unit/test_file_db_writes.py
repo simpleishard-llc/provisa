@@ -58,6 +58,7 @@ def duck(tmp_path):
 def _pool_with(source_id: str, driver) -> SourcePool:
     pool = SourcePool.__new__(SourcePool)
     pool._drivers = {source_id: driver}  # type: ignore[attr-defined]
+    pool._made_at = {source_id: 0}  # type: ignore[attr-defined]
     return pool
 
 

@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     from provisa.redis.fetch import RedisConnection
     from provisa.api.admin.types import AvailableTableType
     from provisa.core.database import Connection
-    from provisa.executor.pool import SourcePool
+    from provisa.executor.pool import SourceHandles
 
 
 async def _source_database(source_id: str, config_conn: "Connection") -> str:
@@ -256,7 +256,7 @@ PROVISA_INTERNAL_SCHEMAS: frozenset[str] = frozenset(
 )
 
 
-def _jdbc_source_driver(pool: "SourcePool", source_id: str):  # REQ-2191
+def _jdbc_source_driver(pool: "SourceHandles", source_id: str):  # REQ-2191
     """A JDBC source's driver, which lists what its database holds through its dialect."""
     from provisa.executor.drivers.jdbc_source import JdbcSourceDriver
 
@@ -313,7 +313,7 @@ PROVISA_INTERNAL_TABLES: frozenset[str] = frozenset(
 async def native_schemas(  # REQ-012, REQ-250, REQ-252
     source_id: str,
     source_type: str,
-    pool: "SourcePool",
+    pool: "SourceHandles",
     config_conn: "Connection",
 ) -> list[str] | None:
     """Return schema list via native introspection or None to fall back to the engine."""
@@ -1266,7 +1266,7 @@ async def _native_tables_rdbms(  # REQ-012, REQ-252
     source_id: str,
     source_type: str,
     schema_name: str,
-    pool: "SourcePool",
+    pool: "SourceHandles",
 ) -> "list[AvailableTableType] | None":
     from provisa.api.admin.types import AvailableTableType
 
@@ -1556,7 +1556,7 @@ async def spark_table_format(source_id: str, schema_name: str, table_name: str) 
     """REQ-2272: a Spark table's format, read from the cluster's catalog."""
     from provisa.api.app import state
 
-    pool = state.source_pools
+    pool = state.source_pools.now("registration reads the table's format")
     described = exp.Describe(this=_relation(schema_name, table_name), style="EXTENDED")
     result = await pool.execute(source_id, catalog_read(pool, source_id, described))
     return spark_described_format(result.rows)
@@ -1587,7 +1587,11 @@ async def record_source_definition(model: Any, source_type: str | None) -> None:
 
     if not state.source_pools.has(model.source_id):
         return
-    found = await dynamic_tables(state.source_pools, model.source_id, model.schema_name)
+    found = await dynamic_tables(
+        state.source_pools.now("registration reads the table's definition"),
+        model.source_id,
+        model.schema_name,
+    )
     model.source_definition = next(
         (t.definition or "" for t in found if t.name == model.table_name), ""
     )
@@ -1750,7 +1754,7 @@ _NUMERIC_SCALE_WITHOUT_VALUES = 10
 
 
 async def _sized_numeric(
-    pool: "SourcePool",
+    pool: "SourceHandles",
     source_id: str,
     schema_name: str,
     table_name: str,
@@ -1786,7 +1790,7 @@ async def _sized_numeric(
 
 
 async def _domain_bases(
-    pool: "SourcePool", source_id: str, schema_name: str, table_name: str, kind: str
+    pool: "SourceHandles", source_id: str, schema_name: str, table_name: str, kind: str
 ) -> "dict[str, ColumnTyping]":
     """What each domain column of a PostgreSQL table registers as: what a column of its base type
     does. A sized numeric records its base as its native type too: an engine does not read a
@@ -1812,7 +1816,7 @@ async def native_column_typings(  # REQ-1965
     source_type: str,
     schema_name: str,
     table_name: str,
-    pool: "SourcePool",
+    pool: "SourceHandles",
     config_conn: "Connection | None" = None,
 ) -> "list[tuple[str, ColumnTyping]] | None":
     """``[(column_name, what it registers as)]`` via native introspection, or None to fall back
@@ -1886,7 +1890,7 @@ async def native_columns(  # REQ-1732
     source_type: str,
     schema_name: str,
     table_name: str,
-    pool: "SourcePool",
+    pool: "SourceHandles",
     config_conn: "Connection | None" = None,
 ) -> "list[tuple[str, str]] | None":
     """``[(column_name, data_type)]`` via native introspection, or None to fall back to the engine.
@@ -2211,7 +2215,7 @@ async def native_schema_columns(  # REQ-464
     source_id: str,
     source_type: str,
     schema_name: str,
-    pool: "SourcePool",
+    pool: "SourceHandles",
     config_conn: "Connection | None" = None,
 ) -> "dict[str, list[str]] | None":
     """``{table: [column, ...]}`` for every table of ``schema_name``, in ONE statement through
@@ -2253,7 +2257,7 @@ async def native_primary_keys(  # REQ-1912
     source_type: str,
     schema_name: str,
     table_name: str,
-    pool: "SourcePool",
+    pool: "SourceHandles",
 ) -> "list[str] | None":
     """The table's primary-key columns, in key order, through the source's own driver; None for a
     type with no driver listing of keys (the caller then asks the engine's catalog, when the
@@ -2329,7 +2333,7 @@ async def native_tables(  # REQ-012, REQ-250, REQ-252, REQ-295, REQ-307, REQ-314
     source_id: str,
     source_type: str,
     schema_name: str,
-    pool: "SourcePool",
+    pool: "SourceHandles",
     config_conn: "Connection",
     state,
 ) -> "list[AvailableTableType] | None":
@@ -2741,7 +2745,7 @@ async def native_routines(  # REQ-887
     source_id: str,
     source_type: str,
     schema_name: str,
-    pool: "SourcePool",
+    pool: "SourceHandles",
 ) -> "list[DiscoveredRoutine] | None":
     """Discover + classify stored procedures/functions in a schema.
 

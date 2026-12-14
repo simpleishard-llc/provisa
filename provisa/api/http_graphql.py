@@ -522,9 +522,11 @@ class Observed:
     def keep(self, raw_request: Request, state: Any, request: Any, response: Any) -> None:
         """Keep the read just answered with ``response``, when another request of it is decided
         the same way."""
+        from provisa.api.errors import SourceBeingRebuilt
+
         try:
             self._keep(raw_request, state, request, response)
-        except _Pythons as why:
+        except (_Pythons, SourceBeingRebuilt) as why:  # REQ-1914: its source has moved since
             log.debug("a GraphQL read is not kept: %s", why)
 
     def _keep(self, raw_request: Request, state: Any, request: Any, response: Any) -> None:
@@ -583,8 +585,9 @@ class Observed:
             _kept_field(f, n, binding, state, record)
             for n, (f, record) in enumerate(zip(self.fields, self.records))
         ]
-        source_id = self.fields[0].plan.source_id
-        pool = state.source_pools.get(source_id).pool_name
+        plan = self.fields[0].plan
+        source_id = plan.source_id
+        pool = plan.handles(state).get(source_id).pool_name
         return (binding.names, fields), {"source_id": source_id, "pool": pool}
 
     def _cached(self, serving: _Serving, state: Any) -> tuple[Any, ...]:
@@ -832,7 +835,7 @@ def _check_plan(answered: Any, state: Any) -> None:
         raise _Pythons(f"its route is {plan.route}")
     if plan.cache_opt_in:
         raise _Pythons("its answer is kept by the response cache, which had none")
-    pools = state.source_pools
+    pools = plan.handles(state)
     if not pools.has(plan.source_id) or type(pools.get(plan.source_id)) is not PostgreSQLDriver:
         raise _Pythons("its source is not PostgreSQL")
     if answered.libpq_columns is None:
@@ -1023,7 +1026,7 @@ def _kept_field(
     return http_graphql.Field(
         dumps(compiled.root_field) + b":",
         template,
-        state.source_pools.get(plan.source_id).lender,
+        plan.handles(state).get(plan.source_id).lender,
         plan_tuples(compiled.columns, written_by(plan)),
         answered.libpq_columns,
         kind=kind,

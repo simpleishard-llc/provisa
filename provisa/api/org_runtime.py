@@ -357,12 +357,11 @@ class OrgRuntime:
     hot_counts: Any = None
 
     # REQ-1914: the config stamps this runtime's copies were loaded at — the tenant plane's
-    # ``model`` stamp read before the schema build read the model, and its ``settings`` stamp read
+    # ``model`` stamp (``GovernedModel.model_stamp``), and its ``settings`` stamp read
     # before ``settings_overrides`` was. ``None`` until the first load. The process's config
     # watcher (provisa/api/model_reload.py) compares each with the stored stamp and reloads the
     # copy when they differ, so a change made through another worker process or instance is in
     # force here within the reload interval; no request reads the control plane for it.
-    model_stamp: int | None = None
     # The ``build`` stamp the schema build read beside ``model_stamp``. It stays while the model
     # stamp is brought forward over a change the build does not read.
     build_stamp: int | None = None
@@ -428,6 +427,7 @@ class OrgRuntime:
     read_at = ModelPart[int | None]()
     saved_at = ModelPart[dict[str, int]]()
     sources_at = ModelPart[int]()
+    model_stamp = ModelPart[int | None]()
     stored_inputs = ModelPart[frozenset[str]]()
     api_sources = ModelPart[dict[str, Any]]()
     api_endpoints = ModelPart[dict[tuple[str, str], Any]]()
@@ -891,6 +891,27 @@ class SourcesRead:
         is its inputs: another worker may have built it from where one of them is now."""
         unreached = self.runtime.unreached_sources
         self._refuse_newer(sources, self.runtime.source_versions_now, unreached)
+
+    def refuse_source(self, source: str, held_at: int | None = None) -> None:
+        """:meth:`refuse_moved` for one source, which is no stored view: asked as its driver or its
+        row is handed to a statement (``SourcePool.of``, ``registry_view.registered_source``).
+        ``held_at``: the ``model`` stamp its driver was made at. One made before the source's last
+        change is refused too, until the source is connected again."""
+        runtime = self.runtime
+        now = runtime.source_versions_now.get(source, 0)
+        if (
+            now > self.read_at
+            or (held_at is not None and now > held_at)
+            or source in runtime.unreached_sources
+        ):
+            raise SourceBeingRebuilt(source)
+
+    def version_of(self, source: str) -> int:
+        """The version of ``source``'s connection this model reads it at, refused as
+        :meth:`refuse_source` refuses: what is kept of its answers is kept under it. 0 for one that
+        has never changed."""
+        self.refuse_source(source)
+        return self.runtime.source_versions_now.get(source, 0)
 
     def _refuse_newer(
         self, sources: Iterable[str], now: Mapping[str, int], unreached: frozenset[str]

@@ -145,7 +145,7 @@ async def test_source_procedure_runs_through_the_source_pool_terminal():
 
     pool = SourcePool()
     driver = _RecordingDriver()
-    await pool.add_driver("s1", driver, "postgres")
+    await pool.add_driver("s1", driver, "postgres", made_at=0)
     st = _state(pools=pool)
     fn = _fn(schema_name='odd"schema', function_name="create_order")
     rows = await dispatch_function(fn, {"a0": 7, "a1": "x"}, st, "ops")

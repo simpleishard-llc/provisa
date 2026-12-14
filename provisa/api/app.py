@@ -1468,9 +1468,14 @@ class AppState:
 
     @property
     def model_stamp(self) -> int | None:
-        """The control plane's model stamp the acting runtime's copy was loaded at (REQ-1914).
-        Read-only here: the schema build is the one writer, on the runtime it built."""
-        return self._active_runtime().model_stamp
+        """The control plane's model stamp the model this work is governed by was loaded at
+        (REQ-1914). Read-only here: the schema build is the one writer, on the runtime it built. A
+        build puts its model in force before it records the stamp: until then the model answers by
+        the stamp taken before its rows were, and nothing kept of the one before is read for it."""
+        model = self._active_runtime().model
+        if model.model_stamp is None:
+            return None
+        return max(model.model_stamp, model.sources_at)
 
     @property
     def settings_overrides(self) -> dict:
@@ -1994,6 +1999,7 @@ async def _load_and_build(
     state.raw_config = raw_config
     state.seed_config = _seed_file
     _seeded_now = False
+    from provisa.core import config_stamp
     from provisa.core.secrets_store import bound_to_request_org
 
     async with model_db.acquire() as conn:
@@ -2044,6 +2050,8 @@ async def _load_and_build(
         # A stored source's password is a ${secret:NAME} reference the org's vault resolves. From
         # here on every reader of a model section (views, hot tables, the schema build) reads the
         # store's model, never the file's.
+        # REQ-1914: the stamp before the sources its connections are made from.
+        _pools_made_at = (await config_stamp.read_on(conn))[config_stamp.MODEL]
         raw_config = await store_raw(raw_config, conn)
         async with bound_to_request_org():
             config = parse_store_raw(raw_config)
@@ -2087,7 +2095,8 @@ async def _load_and_build(
     await _build_source_pools_and_enums(
         config.model_copy(
             update={"sources": [s for s in config.sources if s.id not in _kept_at_boot]}
-        )
+        ),
+        made_at=_pools_made_at,
     )
 
     # REQ-1730: Trino's prometheus connector exposes a FIXED per-metric schema (labels
@@ -3248,6 +3257,10 @@ async def _build_org_runtime(
                         await _reload(rt)
                         # The rebuild's apply set the configuration's mode: the org's own again.
                         domain_policy.configure(*own_domain_policy(rt.settings_overrides))
+                    from provisa.core import config_stamp
+
+                    # REQ-1914: the stamp before the sources its connections are made from.
+                    pools_made_at = (await config_stamp.read_on(conn))[config_stamp.MODEL]
                     async with bound_to_request_org():
                         org_config = await store_config(state.raw_config, conn)
                     unbound: set[str] = set()
@@ -3298,7 +3311,8 @@ async def _build_org_runtime(
                         update={
                             "sources": [s for s in org_config.sources if s.id not in uncontacted]
                         }
-                    )
+                    ),
+                    made_at=pools_made_at,
                 )
                 await _resolve_pk_from_sources()
                 if reload_demo:
@@ -3528,7 +3542,13 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
 
     # REQ-1914: so does a source that names another database than PROD's: PROD's compiled state
     # reads it under PROD's catalog name, which is PROD's attach.
-    if _synthetic_bound or other_databases(prod_rt, connections_of(_source_rows)):
+    # And one changed since this env's own connections were made, a moment ago: a build makes
+    # them again.
+    if (
+        _synthetic_bound
+        or other_databases(prod_rt, connections_of(_source_rows))
+        or _rt.source_pools.behind(_source_versions)
+    ):
         # R508g3: a SYNTHETIC binding changes what the schema is compiled from; nothing of PROD's
         # compiled state is the env's. The runtime build starts the replica convergence.
         await _rebuild_schemas(converge=False, cause=rebuild_trace.ORG_BUILD)

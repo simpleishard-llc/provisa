@@ -126,19 +126,16 @@ async def _prepared(
     *,
     to_call: bool = False,
 ) -> Any:
-    """The source as its row holds it now. ``to_call``: refused when the model the call is
-    governed by is of its connection before (REQ-1914), asked once the row is read."""
+    """The source as its row holds it now, for an admin asking what it offers. ``to_call``:
+    refused when the model the call is governed by is of its connection before (REQ-1914)."""
+    from provisa.api.org_runtime import sources_of
     from provisa.codesource.source import context_for, prepare
-    from provisa.federation.registry_view import registered_sources
+    from provisa.federation.registry_view import registered_source
 
-    found = [s for s in await registered_sources(state) if s.id == source_id]
-    if not found:
+    versions = sources_of(state) if to_call else None
+    source = await registered_source(state, source_id, versions)
+    if source is None:
         raise CodeCommandRefused(function, f"source {source_id!r} is not registered")
-    source = found[0]
-    if to_call:
-        from provisa.api.org_runtime import refuse_moved
-
-        refuse_moved(state, [source_id])
     return await prepare(source.id, source.type.value, source.mapping, await context_for(state))
 
 

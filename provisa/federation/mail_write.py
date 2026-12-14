@@ -38,15 +38,18 @@ import datetime as dt
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlglot import exp
 
 from provisa.transpiler.bind_style import TREE, BoundStatement
 from provisa.core import canonical_mail as cm
-from provisa.executor.drivers.base import DirectDriver
+from provisa.executor.drivers.base import RegistryDriver
 from provisa.federation.sql_nodes import count_star, placeholders
 from provisa.executor.result import QueryResult
+
+if TYPE_CHECKING:
+    from provisa.executor.pool import SourceVersions
 
 
 class WriteRefused(ValueError):
@@ -210,7 +213,7 @@ def holds(where: exp.Expression, table: str, row: dict[str, Any]) -> bool:
     return answer is not None and answer[0] == 1
 
 
-class MailWriteDriver(DirectDriver):
+class MailWriteDriver(RegistryDriver):
     """The DIRECT driver of a mail source's writes. ``writer_for(account)`` opens the writer of
     one account (an async context manager); ``accounts`` answers the source's accounts now;
     ``provider`` is ``canonical_mail.GOOGLE`` or ``MICROSOFT``."""
@@ -224,11 +227,16 @@ class MailWriteDriver(DirectDriver):
         provider: str,
         accounts: Callable[[], Awaitable[tuple[str, ...]]],
         writer_for: WriterFor,
+        of_version: Callable[[SourceVersions | None], MailWriteDriver],
     ) -> None:
         self._provider = provider
         self._accounts = accounts
         self._writer_for = writer_for
+        self._of_version = of_version
         self._connected = False
+
+    def reading_as(self, versions: SourceVersions | None) -> MailWriteDriver:
+        return self._of_version(versions)
 
     async def connect(self, host, port, database, user, password, min_pool=1, max_pool=5) -> None:
         self._connected = True

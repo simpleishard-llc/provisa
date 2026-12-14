@@ -206,6 +206,7 @@ def make_floored_direct_loader(state: Any, engine: Any) -> AdapterLoader:  # REQ
     relation on the engine at all. The land is the one sanctioned pull from the source, so it reads
     the source directly, on the refresh policy the operator set; queries never do."""
 
+    from provisa.api.org_runtime import sources_of
     from provisa.core.operator_floor import floor_setting
     from provisa.federation.strategy import engine_attaches
     from provisa.jdbc_source.attach import reach_type
@@ -213,7 +214,7 @@ def make_floored_direct_loader(state: Any, engine: Any) -> AdapterLoader:  # REQ
     async def _load(source: Any, table: Any) -> list[dict]:
         if floor_setting(source) is None and engine_attaches(engine, reach_type(source, engine)):
             return await engine_table_rows(engine, source, table)
-        pools = state.source_pools
+        pools = state.source_pools.of(sources_of(state))
         dialect = _source_dialect(pools, source.id)
         # REQ-1965: a natively array/struct/map column is landed as JSON the source produces.
         tree = exp.select(*_projection_nodes(table, lambda: dialect)).from_(
@@ -257,12 +258,14 @@ def make_direct_keyed_loader(state: Any, engine: Any) -> AdapterKeyedLoader:  # 
     source's OWN pool, in its own dialect (``engine.execute_native``), never the engine terminal --
     a source the engine cannot attach has no relation there for a keyed SELECT to address."""
 
+    from provisa.api.org_runtime import sources_of
+
     async def _load(
         source: Any, table: Any, pk_columns: list[str], keys: list[tuple[Any, ...]]
     ) -> list[dict]:
         if not keys:
             return []
-        pools = state.source_pools
+        pools = state.source_pools.of(sources_of(state))
         tree = direct_keyed_select(table, pk_columns, keys)
         result = await engine.execute_native(
             pools, source.id, direct_statement(pools, source.id, tree)
@@ -351,6 +354,7 @@ class SourceRowLoader:
         # reader below (an adapter's own client, a scratch attach, the engine).
         source = pinned_source(source)
 
+        from provisa.api.org_runtime import sources_of
         from provisa.compiler.naming import source_to_catalog
         from provisa.core import landing_filter
         from provisa.core.operator_floor import floor_setting
@@ -378,8 +382,9 @@ class SourceRowLoader:
                 # REQ-1163: PostgreSQL's commit time of each row is read by the source's own driver,
                 # whatever the engine: an engine's attach of the table cannot see its xmin.
                 statement = _direct_landing_read(pools, source, table, source_expression(source))
+                handles = pools.of(sources_of(state))
                 return DirectTableSource(
-                    lambda: open_direct_stream(pools, source.id, statement), columns
+                    lambda: open_direct_stream(handles, source.id, statement), columns
                 )
         if (
             floor_setting(source) is not None
@@ -393,8 +398,9 @@ class SourceRowLoader:
             statement = _direct_landing_read(
                 pools, source, table, _no_commit_time() if carries else None
             )
+            handles = pools.of(sources_of(state))
             return DirectTableSource(
-                lambda: open_direct_stream(pools, source.id, statement), columns
+                lambda: open_direct_stream(handles, source.id, statement), columns
             )
         loader = (
             self._adapter_loaders.get(stype)

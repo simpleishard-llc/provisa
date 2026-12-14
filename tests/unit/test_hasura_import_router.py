@@ -206,7 +206,7 @@ def _wire_apply(monkeypatch) -> dict:
         seen["order"].append("catalogs issued")
         seen["catalog_names"] = catalog_names
 
-    async def _pools(config):  # noqa: ARG001
+    async def _pools(config, *, made_at):  # noqa: ARG001
         seen["order"].append("pools")
 
     async def _pk():

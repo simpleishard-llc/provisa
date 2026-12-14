@@ -230,7 +230,7 @@ async def _delta_refresh(two_databases, key: list[str], rows: int, change: str) 
 
     pools = SourcePool()
     await pools.add(
-        "pg", "postgresql", at["host"], at["port"], source_db, at["user"], at["password"]
+        "pg", "postgresql", at["host"], at["port"], source_db, at["user"], at["password"], made_at=0
     )
     sent: list[tuple[str, int]] = []
 

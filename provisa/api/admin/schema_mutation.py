@@ -3998,7 +3998,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         async def _save() -> MutationResult:
             """Store the source, and have this worker and the engine take it up."""
             try:
-                await _upsert_source_with_domains(pool, model, input, create=True)
+                _stored_at = await _upsert_source_with_domains(pool, model, input, create=True)
             except _source_repo.SourceIdTaken as taken:
                 # Its id was free when judged above and was taken since, by another create of the
                 # same source (two devices of one person at once): refused by name, never overwritten.
@@ -4010,6 +4010,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     params={"source": input.id},
                 )
 
+            state.source_pools.stored(input.id, _stored_at)  # REQ-1914
             _domains = [d for d in (input.allowed_domains or []) if d.strip()]
             if _domains:
                 state.source_allowed_domains[input.id] = _domains
@@ -4417,12 +4418,15 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
         async def _save() -> MutationResult:
             """Store the source, and have this worker and the engine follow it."""
+            from provisa.core import config_stamp
+
             async with pool.acquire() as conn:
                 await source_repo.upsert(cast("Connection", conn), model)
                 if input.allowed_domains is not None:
                     await source_repo.update_values(
                         conn, input.id, {"allowed_domains": input.allowed_domains}
                     )
+                _stored_at = (await config_stamp.read_on(conn))[config_stamp.MODEL]
 
             from provisa.api.org_runtime import count_source_moves
 
@@ -4470,6 +4474,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             extra={
                                 k: resolve_secrets(v) for k, v in model.federation_hints.items()
                             },
+                            made_at=_stored_at,
                         )
                 except Exception:
                     logging.getLogger(__name__).exception(
@@ -4527,7 +4532,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     input.id,
                     pool,
                     state.federation_engine,
-                    state.source_pools,
+                    state.source_pools.now("the catalog index"),
                     state.source_types,
                     state,
                 )

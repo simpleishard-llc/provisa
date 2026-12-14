@@ -106,12 +106,13 @@ async def _read(source_type, port, database, user, password, sql):
         database=database,
         user=user,
         password=password,
+        made_at=0,
     )
     try:
         sid = f"durations-{source_type}"
         # The test's own SQL in the source's dialect, written from its tree (REQ-913).
         statement = authored(sql, dialect_of(source_type), pool.bind_style(sid))
-        return (await pool.execute(sid, statement)).rows
+        return (await pool.now("a test").execute(sid, statement)).rows
     finally:
         await pool.close_all()
 

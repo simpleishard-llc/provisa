@@ -336,6 +336,35 @@ def test_work_run_to_its_end_outlasts_a_cancelled_wait():
     asyncio.run(_request())
 
 
+def test_work_run_to_its_end_waits_once_under_a_cancelled_scope(monkeypatch):
+    """The scope Starlette and MCP run a request in cancels a wait again at each turn of the loop:
+    this one is out of its reach, and the scope is told once the work is done."""
+    import anyio
+
+    done: list[str] = []
+    waits: list[None] = []
+    real = asyncio.wait
+
+    async def _counted(*args, **kwargs):
+        waits.append(None)
+        return await real(*args, **kwargs)
+
+    async def _work() -> None:
+        await asyncio.sleep(0.3)
+        done.append("followed")
+
+    async def _request() -> None:
+        with anyio.move_on_after(0.05) as scope:
+            await request_deadline.to_its_end(_work())
+            await asyncio.sleep(0)
+            done.append("went on")
+        assert scope.cancelled_caught
+
+    monkeypatch.setattr(asyncio, "wait", _counted)
+    asyncio.run(_request())
+    assert (done, len(waits)) == (["followed"], 1)
+
+
 def test_work_run_to_its_end_answers_or_fails_as_it_does():
     async def _work(value: int) -> int:
         return 10 // value

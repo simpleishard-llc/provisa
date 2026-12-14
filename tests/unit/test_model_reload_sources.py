@@ -77,7 +77,7 @@ def _row(sid: str, host: str = "db1") -> dict:
 def worker(monkeypatch):
     """A worker's state with one runtime, and the pool builder recorded instead of dialled."""
     runtime = OrgRuntime(org_id="acme")
-    runtime.source_pools = SimpleNamespace(remove=AsyncMock())
+    runtime.source_pools = SimpleNamespace(remove=AsyncMock(), behind=lambda _versions: set())
     attached: list[tuple[str, str | None]] = []
     released: list[tuple[str, str]] = []
     engine = SimpleNamespace(
@@ -96,7 +96,7 @@ def worker(monkeypatch):
     )
     built: list[list[Source]] = []
 
-    async def _build(config, extra_sources=None):
+    async def _build(config, extra_sources=None, *, made_at):
         assert list(config.sources) == []
         built.append(list(extra_sources or []))
         # As the build publishes them (_populate_source_catalog_names).
@@ -357,7 +357,7 @@ def test_a_source_the_config_declares_is_built_from_its_row(worker):
 def test_a_failure_to_build_source_state_does_not_stop_the_schema_build(
     worker, monkeypatch, caplog
 ):
-    async def _refused(config, extra_sources=None):
+    async def _refused(config, extra_sources=None, *, made_at):
         raise RuntimeError("the vault could not be opened")
 
     monkeypatch.setattr("provisa.api.app_loaders._build_source_pools_and_enums", _refused)

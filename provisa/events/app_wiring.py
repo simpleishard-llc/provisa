@@ -170,6 +170,7 @@ def make_probe_scalar(state: Any, engine: Any) -> Callable[[Any, Any], Any]:
     (``source_loader.make_floored_direct_loader``): through the engine where the engine reads the
     source in place, else through the source's own driver -- the engine has no relation for a
     source it cannot attach, nor for one the operator floors, whose only copy there is the replica."""
+    from provisa.api.org_runtime import sources_of
     from provisa.core.operator_floor import floor_setting
     from provisa.events.source_loader import direct_statement
     from provisa.federation.strategy import engine_attaches_source
@@ -179,7 +180,7 @@ def make_probe_scalar(state: Any, engine: Any) -> Callable[[Any, Any], Any]:
     def probe_scalar(src: Any, _tbl: Any) -> Any:
         async def _scalar(tree: exp.Expr) -> Any:
             with bound_to(wiring):
-                pools = state.source_pools
+                pools = state.source_pools.of(sources_of(state))
                 in_place = floor_setting(src) is None and engine_attaches_source(engine, src)
                 if not in_place and pools.has(src.id):
                     for table in tree.find_all(exp.Table):

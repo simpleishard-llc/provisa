@@ -73,14 +73,22 @@ def _columns_export(manifest: Any, function: str) -> Any:
     return next((e for e in manifest.exports if e.name == function and e.kind == "columns"), None)
 
 
-async def _prepared(state: Any, source_id: str) -> Any:  # the app state
+async def _prepared(
+    state: Any,  # the app state
+    source_id: str,
+    *,
+    to_call: bool = False,
+) -> Any:
+    """The source as its row holds it now, for an admin asking what it offers. ``to_call``:
+    refused when the model the call is governed by is of its connection before (REQ-1914)."""
+    from provisa.api.org_runtime import sources_of
     from provisa.codesource.source import context_for, prepare
-    from provisa.federation.registry_view import registered_sources
+    from provisa.federation.registry_view import registered_source
 
-    found = [s for s in await registered_sources(state) if s.id == source_id]
-    if not found:
+    versions = sources_of(state) if to_call else None
+    source = await registered_source(state, source_id, versions)
+    if source is None:
         raise ColumnTransformRefused(source_id, f"source {source_id!r} is not registered")
-    source = found[0]
     return await prepare(source.id, source.type.value, source.mapping, await context_for(state))
 
 
@@ -146,7 +154,7 @@ async def runner(state: Any, command: dict) -> Runner:
     from provisa.codesource.arrow_rows import row_schema, schema_text
 
     function = command["function_name"]
-    prepared = await _prepared(state, command["source_id"])
+    prepared = await _prepared(state, command["source_id"], to_call=True)
     export = _columns_export(prepared.manifest, function)
     if export is None:
         raise ColumnTransformRefused(

@@ -14,8 +14,8 @@ Installed by ``tests.integration.driver_sql_tap_app`` after the app is imported.
 behaviour: every wrapper calls straight through. It appends one JSON line per statement to
 ``$PROVISA_TEST_DRIVER_SQL_TAP``:
 
-- ``source``: the statement a source's own driver receives — ``SourcePool.execute`` (the buffered
-  DIRECT read) and ``SourcePool.open_stream`` (the streamed DIRECT read);
+- ``source``: the statement a source's own driver receives — ``SourceHandles.execute`` (the buffered
+  DIRECT read) and ``SourceHandles.open_stream`` (the streamed DIRECT read);
 - ``engine``: the physical statement the federation engine receives —
   ``EngineRuntime.execute_engine`` / ``execute_engine_sync``;
 - ``sqlglot``: one record per SQL tokenization (every parse starts with one) and per expression
@@ -96,11 +96,11 @@ def install(path: str) -> None:
     global _out_fd
     _out_fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
 
-    from provisa.executor.pool import SourcePool
+    from provisa.executor.pool import SourceHandles
     from provisa.federation.runtime import EngineRuntime
 
-    real_execute = SourcePool.execute
-    real_open_stream = SourcePool.open_stream
+    real_execute = SourceHandles.execute
+    real_open_stream = SourceHandles.open_stream
     real_engine = EngineRuntime.execute_engine
     real_engine_sync = EngineRuntime.execute_engine_sync
 
@@ -125,8 +125,8 @@ def install(path: str) -> None:
         _write("engine", bound.text, None, bound.values)
         return real_engine_sync(self, bound, **kwargs)
 
-    SourcePool.execute = execute  # type: ignore[method-assign]
-    SourcePool.open_stream = open_stream  # type: ignore[method-assign]
+    SourceHandles.execute = execute  # type: ignore[method-assign]
+    SourceHandles.open_stream = open_stream  # type: ignore[method-assign]
     EngineRuntime.execute_engine = execute_engine  # type: ignore[method-assign]
     EngineRuntime.execute_engine_sync = execute_engine_sync  # type: ignore[method-assign]
     _install_sqlglot_tap()

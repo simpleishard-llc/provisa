@@ -281,7 +281,7 @@ async def _pools(path: str) -> Any:
     from provisa.executor.pool import SourcePool
 
     pools = SourcePool()
-    await pools.add("src", "duckdb", "", 0, path, "", "")
+    await pools.add("src", "duckdb", "", 0, path, "", "", made_at=0)
     return pools
 
 

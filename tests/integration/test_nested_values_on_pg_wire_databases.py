@@ -163,7 +163,7 @@ def _on_source(source_type: str, *, port: int, database: str, user: str, passwor
     loop = asyncio.new_event_loop()
     pool = SourcePool()
     loop.run_until_complete(
-        pool.add(source_id="src", source_type=source_type, database=database, **at)
+        pool.add(source_id="src", source_type=source_type, database=database, **at, made_at=0)
     )
 
     def run(_root, sql, *, as_engine=False):
@@ -177,7 +177,7 @@ def _on_source(source_type: str, *, port: int, database: str, user: str, passwor
         ).bound(pool.bind_style("src"), ())
 
         async def read():
-            stream = await pool.open_stream("src", statement)
+            stream = await pool.now("a test").open_stream("src", statement)
             try:
                 batches = []
                 while batch := await stream.fetch_raw(1000):

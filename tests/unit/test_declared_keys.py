@@ -74,7 +74,7 @@ async def sqlite_pool(tmp_path):
         for ddl in _PETS_DDL:
             db.execute(ddl)
     pool = SourcePool()
-    await pool.add("pets", "sqlite", "", 0, str(path), "", "")
+    await pool.add("pets", "sqlite", "", 0, str(path), "", "", made_at=0)
     yield pool
     await pool.close_all()
 
@@ -151,7 +151,7 @@ async def test_sqlite_says_what_it_declares_not_null(tmp_path):
     with sqlite3.connect(path) as db:
         db.execute("CREATE TABLE t (a INTEGER NOT NULL, b TEXT)")
     pool = SourcePool()
-    await pool.add("strict", "sqlite", "", 0, str(path), "", "")
+    await pool.add("strict", "sqlite", "", 0, str(path), "", "", made_at=0)
     try:
         declared = await declared_keys(pool, "sqlite", "strict", "main", "t")
     finally:
@@ -271,7 +271,7 @@ async def test_a_source_that_declares_no_keys_records_none(tmp_path):
     with sqlite3.connect(path) as db:
         db.execute("CREATE TABLE notes (body TEXT)")
     pool = SourcePool()
-    await pool.add("plain", "sqlite", "", 0, str(path), "", "")
+    await pool.add("plain", "sqlite", "", 0, str(path), "", "", made_at=0)
     try:
         assert await declared_keys(pool, "sqlite", "plain", "main", "notes") == DeclaredKeys()
     finally:
@@ -290,7 +290,7 @@ async def test_duckdb_declares_its_keys_in_duckdb_constraints(tmp_path):
         for ddl in _PETS_DDL:
             db.execute(ddl)
     pool = SourcePool()
-    await pool.add("pets", "duckdb", "", 0, str(path), "", "")
+    await pool.add("pets", "duckdb", "", 0, str(path), "", "", made_at=0)
     try:
         assert _keys(await declared_keys(pool, "duckdb", "pets", "main", "pets")) == _keys(_PETS)
     finally:
@@ -310,7 +310,14 @@ async def test_postgresql_declares_its_keys_in_its_catalog(control_plane):
             )
     pool = SourcePool()
     await pool.add(
-        "pg", "postgresql", "127.0.0.1", control_plane.pg.port, control_plane.name, ROLE, PASSWORD
+        "pg",
+        "postgresql",
+        "127.0.0.1",
+        control_plane.pg.port,
+        control_plane.name,
+        ROLE,
+        PASSWORD,
+        made_at=0,
     )
     try:
         keys = await declared_keys(pool, "postgresql", "pg", "zoo", "pets")
@@ -401,7 +408,7 @@ async def test_a_composite_primary_key_is_read_in_key_order_and_a_unique_index_i
         )
         db.execute("CREATE UNIQUE INDEX visits_note ON visits (note)")
     pool = SourcePool()
-    await pool.add("vet", "sqlite", "", 0, str(path), "", "")
+    await pool.add("vet", "sqlite", "", 0, str(path), "", "", made_at=0)
     try:
         keys = await declared_keys(pool, "sqlite", "vet", "main", "visits")
     finally:
@@ -425,7 +432,14 @@ async def test_a_composite_foreign_key_keeps_its_pairing_column_by_column(contro
             await conn.execute(ddl)
     pool = SourcePool()
     await pool.add(
-        "pg", "postgresql", "127.0.0.1", control_plane.pg.port, control_plane.name, ROLE, PASSWORD
+        "pg",
+        "postgresql",
+        "127.0.0.1",
+        control_plane.pg.port,
+        control_plane.name,
+        ROLE,
+        PASSWORD,
+        made_at=0,
     )
     try:
         child = await declared_keys(pool, "postgresql", "pg", "s", "child")

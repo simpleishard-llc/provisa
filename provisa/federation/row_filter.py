@@ -127,6 +127,7 @@ async def spool_filtered_rows(
     The request's deadline is checked between batches; a fetch it cuts leaves nothing behind."""
     import pyarrow as pa
 
+    from provisa.api.org_runtime import sources_of
     from provisa.core import request_deadline
     from provisa.executor.direct import open_direct_stream
     from provisa.executor.drivers.registry import has_driver
@@ -151,7 +152,8 @@ async def spool_filtered_rows(
     # REQ-913: the filter and the region's rule joined as trees.
     fetched = where.copy() if region is None else exp.and_(where.copy(), region)
     statement = pools.bound(source.id, source_select(table, names, fetched), [])
-    reader = DirectTableSource(lambda: open_direct_stream(pools, source.id, statement), columns)
+    handles = pools.of(sources_of(state))
+    reader = DirectTableSource(lambda: open_direct_stream(handles, source.id, statement), columns)
 
     from provisa.core import org_files
 
@@ -345,6 +347,7 @@ async def ensure_filtered_rows_resident(
         _node,
         _row_cache_ttls,
     )
+    from provisa.api.org_runtime import refuse_moved
     from provisa.federation.registry_view import registered_sources, registered_tables
     from provisa.federation.residency import resolve_landing_args
 
@@ -395,6 +398,7 @@ async def ensure_filtered_rows_resident(
                 reap=reap,
             )
             try:
+                refuse_moved(state, [source.id])  # REQ-1914: rows of another place are not kept
                 landed = await replace_filtered_rows(
                     state,
                     backend,

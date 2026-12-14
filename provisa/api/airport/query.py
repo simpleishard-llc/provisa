@@ -173,7 +173,7 @@ def governed_table_scan_stream(
                 # REQ-1190: single-reachable-source scan streams via the source's server-side cursor.
                 plan.loop_run = run_on_connection_loop  # REQ-1949: the stream-end check's too
                 stream = state.federation_engine.execute_native_stream(
-                    state.source_pools,
+                    plan.handles(state),
                     plan.source_id,
                     plan.bound_statement(state.source_pools),
                     run=run_on_connection_loop,
@@ -183,7 +183,7 @@ def governed_table_scan_stream(
                 # (bounded by the source's capability); the airport still emits typed row-batches.
                 stream = run_on_connection_loop(
                     state.federation_engine.execute_native(
-                        state.source_pools,
+                        plan.handles(state),
                         plan.source_id,
                         plan.bound_statement(state.source_pools),
                     )
@@ -304,7 +304,7 @@ def governed_table_scan_schema(
             ):
                 plan.loop_run = run_on_connection_loop  # REQ-1949: the stream-end check's too
                 stream = state.federation_engine.execute_native_stream(
-                    state.source_pools,
+                    plan.handles(state),
                     plan.source_id,
                     plan.bound_statement(state.source_pools),
                     run=run_on_connection_loop,
@@ -323,7 +323,7 @@ def governed_table_scan_schema(
                 return typed
             result = run_on_connection_loop(
                 state.federation_engine.execute_native(
-                    state.source_pools,
+                    plan.handles(state),
                     plan.source_id,
                     plan.bound_statement(state.source_pools),
                 )

@@ -268,17 +268,17 @@ async def read_each(
     which calls the function per set in its own process. A ``joined`` read of a function that
     takes a ``loader`` (REQ-2100) calls it with the sets as keys, in batches (codesource.loader);
     a read of it with its own arguments calls it without one."""
+    from provisa.api.org_runtime import sources_of
     from provisa.codesource.source import context_for, prepare
     from provisa.core.ir_types import to_ir
-    from provisa.federation.registry_view import registered_sources
+    from provisa.federation.registry_view import registered_source
     from provisa.mongodb.pipeline_rows import OutputColumn, project
     from provisa.mongodb.pipeline_table import PipelineRead
 
     name = table["table_name"]
-    found = [s for s in await registered_sources(state) if s.id == table["source_id"]]
-    if not found:
+    source = await registered_source(state, table["source_id"], sources_of(state))
+    if source is None:
         raise ValueError(f"Table {name!r}: its source {table['source_id']!r} is not registered")
-    source = found[0]
     prepared = await prepare(source.id, source.type.value, source.mapping, await context_for(state))
     function = export_of(table)
     export = next(

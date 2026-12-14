@@ -1348,7 +1348,7 @@ async def _resolve_pk_from_sources() -> None:
             else:
                 try:
                     declared = await declared_keys(
-                        state.source_pools,
+                        state.source_pools.now("the seed reads declared keys"),
                         _pk_t["source_type"],
                         _pk_t["source_id"],
                         _pk_t["schema_name"],
@@ -1401,7 +1401,7 @@ async def _track_config_foreign_keys(config: Any) -> int:  # REQ-2400
             try:
                 async with conn.transaction():
                     created += await auto_register_fk_relationships(
-                        state.source_pools,
+                        state.source_pools.now("the seed reads declared keys"),
                         source_types[tbl.source_id],
                         tbl.source_id,
                         tbl.schema_name,

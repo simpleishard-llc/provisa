@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 from provisa.openapi.servicenow import MAPPING_KEY, companion_id, companion_spec_path
 
 if TYPE_CHECKING:
-    from provisa.core.database import Connection
+    from provisa.core.database import Connection, Database
 
 
 def held(mapping: dict | None) -> dict:
@@ -112,6 +112,17 @@ async def change_companion(conn: "Connection", source_id: str, **changes: Any) -
     _forget_spec(cid)
 
 
+async def _change(pool: "Database", source_id: str, **changes: Any) -> None:
+    """:func:`change_companion`, stored and followed to its end."""
+    from provisa.api.org_runtime import saved_to_its_end
+
+    async def _save() -> None:
+        async with pool.acquire() as conn:
+            await change_companion(conn, source_id, **changes)
+
+    await saved_to_its_end(_save())
+
+
 def _forget_spec(cid: str) -> None:
     """Drop the companion's document from this process, so its next use assembles it afresh."""
     from provisa.api.app import state
@@ -172,8 +183,7 @@ async def set_api(source_id: str, namespace: str, name: str, added: bool) -> Non
         [{"namespace": namespace, "name": name, "version": "latest"}] if added else []
     )
     pool = await _get_pool()
-    async with pool.acquire() as conn:
-        await change_companion(conn, source_id, apis=wanted)
+    await _change(pool, source_id, apis=wanted)
 
 
 async def set_import_set(source_id: str, table_name: str, staging: str, added: bool) -> None:
@@ -206,5 +216,4 @@ async def set_import_set(source_id: str, table_name: str, staging: str, added: b
             {"staging": staging, "table": table_name, "columns": [list(c) for c in columns]}
         ]
     pool = await _get_pool()
-    async with pool.acquire() as conn:
-        await change_companion(conn, source_id, import_sets=wanted)
+    await _change(pool, source_id, import_sets=wanted)

@@ -60,8 +60,9 @@ def cache_arguments(table: dict, given: dict | None) -> dict[str, str]:
 
 async def read(state: Any, table: dict, given: dict | None) -> PipelineRead:
     """Run ``table``'s pipeline with the arguments ``given`` and return its checked rows."""
+    from provisa.api.org_runtime import sources_of
     from provisa.core.ir_types import to_ir
-    from provisa.federation.registry_view import registered_sources
+    from provisa.federation.registry_view import registered_source
     from provisa.mongodb.fetch import MongoConnection, aggregate_row_batches
     from provisa.mongodb.native_query import bind, check
     from provisa.mongodb.pipeline_rows import OutputColumn, project
@@ -75,10 +76,9 @@ async def read(state: Any, table: dict, given: dict | None) -> PipelineRead:
         for c in table["columns"]
         if c["native_filter_type"] is None
     ]
-    found = [s for s in await registered_sources(state) if s.id == table["source_id"]]
-    if not found:
+    source = await registered_source(state, table["source_id"], sources_of(state))
+    if source is None:
         raise ValueError(f"Table {name!r}: its source {table['source_id']!r} is not registered")
-    source = found[0]
     from provisa.core.secrets import resolve_secrets
 
     conn = MongoConnection.from_source(source)

@@ -25,9 +25,10 @@ import time as _time
 log = logging.getLogger(__name__)
 
 
-# Source-level hydration expiry: source_id -> monotonic expiry.
+# Source-level hydration expiry: where its fills are kept (the acting org's cache schema, the source
+# and the version of its connection, REQ-1914) -> monotonic expiry.
 # When set, the entire source is skipped (no pool acquire, no PG queries).
-_source_hydration_expiry: dict[str, float] = {}
+_source_hydration_expiry: dict[tuple[str, str, int], float] = {}
 
 
 async def _hydrate_collection(
@@ -69,6 +70,8 @@ async def _hydrate_api_tables_before_engine(
         landing_ttl,
         registration_of,
     )
+    from provisa.api_source.engine_cache import org_cache_schema
+    from provisa.api_source.fill_cache import source_version
     from provisa.api_source.models import ParamType
 
     dataloader_sources: set = set()
@@ -90,12 +93,13 @@ async def _hydrate_api_tables_before_engine(
 
     for source_id in compiled.sources:
         _t_src = _time.perf_counter()
-        if _source_hydration_expiry.get(source_id, 0) > _time.monotonic():
-            hydration_times[source_id] = (_time.perf_counter() - _t_src) * 1000
-            cache_hit_sources.add(source_id)
-            continue
         src = (state.api_sources or {}).get(source_id)
         if src is None:
+            continue
+        kept = (org_cache_schema(state), source_id, source_version(state, source_id))
+        if _source_hydration_expiry.get(kept, 0) > _time.monotonic():
+            hydration_times[source_id] = (_time.perf_counter() - _t_src) * 1000
+            cache_hit_sources.add(source_id)
             continue
         _min_ttl = None
         for (_ep_source, table_name), endpoint in state.api_endpoints.items():
@@ -137,6 +141,6 @@ async def _hydrate_api_tables_before_engine(
 
         hydration_times[source_id] = (_time.perf_counter() - _t_src) * 1000
         if _min_ttl is not None:
-            _source_hydration_expiry[source_id] = _time.monotonic() + _min_ttl
+            _source_hydration_expiry[kept] = _time.monotonic() + _min_ttl
 
     return dataloader_sources, hydration_times, hydration_rows, cache_hit_sources

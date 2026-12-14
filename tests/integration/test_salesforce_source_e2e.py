@@ -131,23 +131,23 @@ async def write_pool(endpoint):
     against the live server."""
     from types import SimpleNamespace
 
-    from provisa.api.admin import schema_query
     from provisa.api.data.pgwire_write import ensure_write_pool
     from provisa.executor.pool import SourcePool
+    from provisa.federation import registry_view
 
     del endpoint
     state = SimpleNamespace(source_types={_source_id(): "salesforce"}, source_pools=SourcePool())
 
-    async def _registered(source_id: str):
+    async def _registered(_state, _source_id, _versions):
         return _source()
 
-    original = schema_query._source_for_introspection
-    schema_query._source_for_introspection = _registered
+    original = registry_view.registered_source
+    registry_view.registered_source = _registered
     try:
-        await ensure_write_pool(state, _source_id())
+        await ensure_write_pool(state, _source_id(), None)
         yield state.source_pools
     finally:
-        schema_query._source_for_introspection = original
+        registry_view.registered_source = original
         await state.source_pools.close_all()
 
 
@@ -183,7 +183,7 @@ def _own_account_name() -> str:
 
 
 async def _industry(pool, name: str) -> list[str]:
-    result = await pool.execute(
+    result = await pool.now("a test").execute(
         _source_id(), f'SELECT "Industry" FROM {_table()} WHERE "Name" = $1', [name]
     )
     return [r[0] for r in result.rows]
@@ -195,20 +195,22 @@ async def test_an_account_is_inserted_updated_and_deleted_on_the_write_route(wri
     pool = write_pool
     name = _own_account_name()
     try:
-        await pool.execute(
+        await pool.now("a test").execute(
             _source_id(),
             f'INSERT INTO {_table()} ("Name", "Industry") VALUES ($1, $2)',
             [name, "Energy"],
         )
         assert await _industry(pool, name) == ["Energy"]
-        await pool.execute(
+        await pool.now("a test").execute(
             _source_id(),
             f'UPDATE {_table()} SET "Industry" = $1 WHERE "Name" = $2',
             ["Banking", name],
         )
         assert await _industry(pool, name) == ["Banking"]
     finally:
-        await pool.execute(_source_id(), f'DELETE FROM {_table()} WHERE "Name" = $1', [name])
+        await pool.now("a test").execute(
+            _source_id(), f'DELETE FROM {_table()} WHERE "Name" = $1', [name]
+        )
     assert await _industry(pool, name) == []
 
 
@@ -219,7 +221,7 @@ async def test_each_write_returns_the_rows_it_wrote(write_pool):
     pool = write_pool
     name = _own_account_name()
     try:
-        inserted = await pool.execute(
+        inserted = await pool.now("a test").execute(
             _source_id(),
             f'INSERT INTO {_table()} ("Name", "Industry") VALUES ($1, $2) '
             'RETURNING "Id", "Name", "Industry"',
@@ -228,19 +230,21 @@ async def test_each_write_returns_the_rows_it_wrote(write_pool):
         assert [(r[1], r[2]) for r in inserted.rows] == [(name, "Energy")]
         account_id = inserted.rows[0][0]
         assert account_id
-        updated = await pool.execute(
+        updated = await pool.now("a test").execute(
             _source_id(),
             f'UPDATE {_table()} SET "Industry" = $1 WHERE "Name" = $2 RETURNING "Id", "Industry"',
             ["Banking", name],
         )
         assert [tuple(r) for r in updated.rows] == [(account_id, "Banking")]
-        deleted = await pool.execute(
+        deleted = await pool.now("a test").execute(
             _source_id(), f'DELETE FROM {_table()} WHERE "Name" = $1 RETURNING "Id"', [name]
         )
         assert [r[0] for r in deleted.rows] == [account_id]
     finally:
         # Whatever failed above, the Account this test created does not outlive it.
-        await pool.execute(_source_id(), f'DELETE FROM {_table()} WHERE "Name" = $1', [name])
+        await pool.now("a test").execute(
+            _source_id(), f'DELETE FROM {_table()} WHERE "Name" = $1', [name]
+        )
     assert await _industry(pool, name) == []
 
 

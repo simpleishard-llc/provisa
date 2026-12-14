@@ -476,6 +476,7 @@ class TestRESTAutoGenEndpoint:
             # REQ-2387: the source signs in as the source login, not the control plane's.
             user=source_login.USER,
             password=source_login.password(),
+            made_at=0,
         )
         state.source_pools = source_pool
         _wire_audit_plane(state, rest_audit_plane)
@@ -518,6 +519,7 @@ class TestRESTAutoGenEndpoint:
             # REQ-2387: the source signs in as the source login, not the control plane's.
             user=source_login.USER,
             password=source_login.password(),
+            made_at=0,
         )
         state.source_pools = source_pool
         _wire_audit_plane(state, rest_audit_plane)
@@ -563,6 +565,7 @@ class TestRESTAutoGenEndpoint:
             # REQ-2387: the source signs in as the source login, not the control plane's.
             user=source_login.USER,
             password=source_login.password(),
+            made_at=0,
         )
         state.source_pools = source_pool
         _wire_audit_plane(state, rest_audit_plane)

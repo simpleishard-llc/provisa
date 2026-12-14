@@ -81,10 +81,11 @@ async def test_clickhouse_named_source_reads_through_source_pool(seeded):
         database="default",
         user=os.environ.get("CLICKHOUSE_USER", "default"),
         password=os.environ.get("CLICKHOUSE_PASSWORD", ""),
+        made_at=0,
     )
     assert pool.has(_SID)
     assert pool.dialect_for(_SID) == "clickhouse"
-    driver = pool.get(_SID)
+    driver = pool.now("a test").get(_SID)
     result = await driver.execute(_ch(f"SELECT id, name FROM {seeded} ORDER BY id"))
     assert result.column_names == ["id", "name"]
     assert result.rows == [(1, "a"), (2, "b"), (3, "c")]
@@ -113,6 +114,7 @@ def test_concurrent_requests_on_one_worker_each_get_their_own_session(seeded):
             user=os.environ.get("CLICKHOUSE_USER", "default"),
             password=os.environ.get("CLICKHOUSE_PASSWORD", ""),
             max_size=4,
+            made_at=0,
         )
     )
     n = 8
@@ -126,7 +128,9 @@ def test_concurrent_requests_on_one_worker_each_get_their_own_session(seeded):
             with connection_loop() as cl:
                 # sleep() keeps each statement in flight long enough to overlap the others
                 results[i] = cl.run(
-                    pool.execute(_SID, _ch(f"SELECT count() AS n, sleep(0.5) AS s FROM {seeded}"))
+                    pool.now("a test").execute(
+                        _SID, _ch(f"SELECT count() AS n, sleep(0.5) AS s FROM {seeded}")
+                    )
                 )
         except BaseException as exc:
             errors.append(exc)
@@ -320,8 +324,9 @@ async def test_a_result_read_as_arrow_holds_the_row_reads_values(seeded):
         database="default",
         user=os.environ.get("CLICKHOUSE_USER", "default"),
         password=os.environ.get("CLICKHOUSE_PASSWORD", ""),
+        made_at=0,
     )
-    driver = pool.get(_SID)
+    driver = pool.now("a test").get(_SID)
     client = clickhouse_connect.get_client(
         host=_HOST or "localhost",
         port=_port(),
