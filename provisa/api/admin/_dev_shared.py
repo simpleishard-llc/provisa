@@ -15,12 +15,16 @@ from typing import Literal
 
 
 def detect_target(query: str) -> Literal["graphql", "sql", "cypher", "sparql"]:  # REQ-274
+    from provisa.cypher.detect import with_language
     from provisa.sparql_query.detect import is_sparql
 
     # REQ-2070: asked first -- a SPARQL SELECT opens as SQL does, and a prefixed name in a call
     # (`FILTER(ex:p)`) reads as a Cypher node pattern.
     if is_sparql(query):
         return "sparql"
+    opened = with_language(query)
+    if opened is not None:
+        return opened
     stripped = query.strip()
     first = stripped.split()[0].lower() if stripped.split() else ""
     if first in ("query", "mutation", "subscription", "fragment") or stripped.startswith("{"):
