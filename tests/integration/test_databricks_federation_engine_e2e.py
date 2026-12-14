@@ -20,7 +20,9 @@ In a TLS-intercepting dev environment, point SSL_CERT_FILE at a CA bundle that i
 
 from __future__ import annotations
 
+import asyncio
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -199,6 +201,100 @@ async def test_databricks_engine_applies_rls(runtime):
     regions = table.column("region").to_pylist()
     assert regions and all(r == "west" for r in regions)  # RLS removed the 'east' row
     assert table.num_rows == 2
+
+
+_TERMINALS = ["arrow", "arrow stream", "rows", "async rows"]
+
+# Text that reads as a parameter in some bind style, each inside a string: it is that string's.
+_MARKERS = ["$2", ":p1", "${1}", "?", "%(p1)s", "50%"]
+
+
+def _engine_backend(runtime):
+    """The Databricks engine's own backend, on the fixture's warehouse connection."""
+    from provisa.federation.engine import build_databricks_engine
+
+    backend = build_databricks_engine().backend
+    backend._runtime = runtime
+    return backend
+
+
+def _rows_of(backend, statement, terminal: str) -> list[dict]:
+    """``statement`` run by the engine on one of its terminals."""
+    from provisa.federation.native_backend import runtime_args
+
+    state = SimpleNamespace(config=None)
+    if terminal == "arrow":
+        return backend.execute_arrow(state, statement).to_pylist()
+    if terminal == "arrow stream":
+        _schema, batches = backend.execute_stream(state, statement)
+        return [row for batch in batches for row in batch.to_pylist()]
+    if terminal == "rows":
+        result = backend.execute_sync(state, statement)
+        return [dict(zip(result.column_names, row)) for row in result.iter_rows()]
+    # What the engine's async ``execute`` awaits, without the registry walk it makes first.
+    result = asyncio.run(backend._runtime.run(*runtime_args(statement)))
+    return [dict(zip(result.column_names, row)) for row in result.rows]
+
+
+def _two_value_tree(backend):
+    """The engine's tree, and its two values, of a governed query over the registered table."""
+    si = _schema_input()
+    gql = '{ orders(where: { region: { eq: "east" }, amount: { gt: 150 } }) { id region amount } }'
+    ctx = build_context(si)
+    compiled = compile_query(parse_query(generate_schema(si), gql, {}, ctx=ctx), ctx)[0]
+    assert sorted(compiled.params, key=str) == [150, "east"]
+    refused = " AND ".join(f"region <> '{marker}'" for marker in _MARKERS)
+    gov_ctx = build_governance_context(
+        "admin", RLSContext(rules={1: refused}, domain_rules={}), {}, ctx, si.tables, role=_ADMIN
+    )
+    physical_pg = rewrite_semantic_to_catalog_physical(apply_governance(compiled.sql, gov_ctx), ctx)
+    return backend.lower_physical(backend.statement(physical_pg), generated=True), compiled.params
+
+
+@pytest.mark.parametrize("terminal", _TERMINALS)
+def test_databricks_engine_binds_a_statements_values(runtime, terminal):
+    """REQ-913: a statement with two values over a registered table, run as the engine runs it
+    (``bound_physical``, then the backend's own terminal): each value is bound where its ``$N``
+    stood."""
+    asyncio.run(_materialize(runtime, _ROWS))
+    backend = _engine_backend(runtime)
+    tree, values = _two_value_tree(backend)
+    rows = _rows_of(backend, backend.bound_physical(tree, values), terminal)
+    assert [(int(r["id"]), r["region"], float(r["amount"])) for r in rows] == [(2, "east", 200.0)]
+
+
+@pytest.mark.parametrize("terminal", _TERMINALS)
+def test_databricks_engine_keeps_marker_text_inside_strings(runtime, terminal):
+    """REQ-913: text that reads as a parameter comes back as written, inside a string of the
+    statement and inside a bound value alike."""
+    import sqlglot
+
+    backend = _engine_backend(runtime)
+    literals = ", ".join(f"'{marker}' AS m{i}" for i, marker in enumerate(_MARKERS))
+    tree = sqlglot.parse_one(f"SELECT $2 AS b, $1 AS a, {literals}", read="postgres")
+    (row,) = _rows_of(backend, backend.bound_physical(tree, [7, "it's $1 :p1"]), terminal)
+    assert (int(row["a"]), row["b"]) == (7, "it's $1 :p1")
+    assert [row[f"m{i}"] for i in range(len(_MARKERS))] == _MARKERS
+
+
+def test_databricks_engine_writes_a_result_directory_with_its_values(runtime):
+    """REQ-1194: the result redirect's statement (``databricks_insert``) runs with the query's
+    values. Its directory is a volume of the run's own catalog, dropped with it."""
+    from provisa.federation import result_sink
+    from provisa.federation.native_backend import runtime_args
+
+    asyncio.run(_materialize(runtime, _ROWS))
+    cat = _to_catalog_name(_SRC)
+    runtime.run_sync(f"CREATE VOLUME IF NOT EXISTS `{cat}`.`{_SCHEMA}`.`results`").rows
+    target = SimpleNamespace(directory_url=f"/Volumes/{cat}/{_SCHEMA}/results/bound/")
+    backend = _engine_backend(runtime)
+    tree, values = _two_value_tree(backend)
+    insert = backend.bound_physical(
+        tree, values, wrap=lambda t: result_sink.databricks_insert(t, target)
+    )
+    _ = runtime.run_sync(*runtime_args(insert)).rows
+    ((count,),) = runtime.run_sync(result_sink.databricks_count(target)).rows
+    assert int(count) == 1
 
 
 _R2 = (
