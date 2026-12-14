@@ -283,6 +283,27 @@ def test_runtimes_answers_the_ones_kept_after_they_are_served_no_more(monkeypatc
     assert "sbxkeptbytest/prod" not in [k["org"] for k in answer["kept"]]
 
 
+def test_runtimes_answers_the_models_kept_after_a_rebuild_replaced_them(monkeypatch):
+    """REQ-2149: a model in force on no runtime is counted, and the oldest told with its holders."""
+    from provisa.api.app import state
+    from provisa.api.org_runtime import OrgRegistry, OrgRuntime
+
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    registry = OrgRegistry()
+    monkeypatch.setattr(state, "org_registry", registry)
+    runtime = OrgRuntime("rebuiltbytest")
+    registry.set("rebuiltbytest", runtime)
+    client = TestClient(_app())
+    before = client.get("/debug/leak-probe?runtimes=true").json()["old_models"]
+    replaced = [runtime.served_model]
+    with runtime.building():
+        runtime.publish_model()
+    answer = client.get("/debug/leak-probe?runtimes=true").json()
+    assert answer["old_models"] == before + 1 and answer["oldest_model_held_by"]
+    replaced.clear()
+    assert client.get("/debug/leak-probe?runtimes=true").json()["old_models"] == before
+
+
 def test_the_objects_new_since_they_were_marked_are_told_with_what_holds_them(monkeypatch):
     from provisa.core import held_sizes
 

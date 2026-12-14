@@ -218,9 +218,11 @@ def _grown(marked: set[int]) -> dict[str, Any]:
 
 def _runtimes() -> dict[str, Any]:
     """The org runtimes this process serves, and the ones it keeps though it serves them no more,
-    each with the objects that keep it (:func:`holders`); and what a full collection costs, which
-    stops every thread: its seconds, and how many objects it walks."""
+    each with the objects that keep it (:func:`holders`); how many governed models it keeps that
+    are in force on none of them, and what keeps the oldest; and what a full collection costs,
+    which stops every thread: its seconds, and how many objects it walks."""
     from provisa.api.app import state
+    from provisa.api.governed_model import GovernedModel
     from provisa.api.org_runtime import OrgRuntime
 
     # What the process froze once it was ready (app_startup) is walked too: it may be what holds.
@@ -232,12 +234,17 @@ def _runtimes() -> dict[str, Any]:
     served = {id(rt) for rt in state.org_registry.every_runtime()}
     every = [o for o in gc.get_objects() if type(o) is OrgRuntime]
     kept = [rt for rt in every if id(rt) not in served]
+    in_force = {id(rt.served_model) for rt in every}
+    models = [o for o in gc.get_objects() if type(o) is GovernedModel]
+    old = sorted((m for m in models if id(m) not in in_force), key=lambda m: m.serial)
     return {
         "served": sorted(f"{rt.org_id}/{rt.env}" for rt in every if id(rt) in served),
         "kept": [
             {"org": f"{rt.org_id}/{rt.env}", "held_by": holders(rt, ignore=(every, kept))}
             for rt in kept
         ],
+        "old_models": len(old),
+        "oldest_model_held_by": holders(old[0], ignore=(every, kept, models, old)) if old else [],
         "collection_s": took,
         "objects": len(gc.get_objects()),
     }
