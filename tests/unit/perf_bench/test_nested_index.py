@@ -129,6 +129,12 @@ def test_both_products_are_told_of_the_parents_and_their_children() -> None:
     assert using["column_mapping"] == {"parent_id": "of_parent"}
 
 
+def test_a_row_is_counted_with_and_without_a_space_before_the_colon() -> None:
+    marker = nf.marker("provisa", nf.KINDS["zones_page"])
+    for answer in (b'[{"tripId":1,"zone":"a"}]', b'[{"tripId" : 1, "zone" : "a"}]'):
+        assert answer.count(marker) == 1
+
+
 @pytest.mark.parametrize(
     "wrong", [{"superuser": True}, {"relations_owned": 1}, {"member_of": 1}, {"may_change": True}]
 )

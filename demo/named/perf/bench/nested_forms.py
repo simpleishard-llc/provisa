@@ -622,8 +622,9 @@ def spelled(product: str, kind: Kind, values: Values, in_text: bool, cached: boo
 
 
 def marker(product: str, kind: Kind) -> bytes:
-    """What stands once in an answer for each of its rows."""
-    return f'"{_styled(product, kind.counted)}":'.encode()
+    """What stands once in an answer for each of its rows: the key alone, as PostgreSQL's JSON
+    functions do not agree on a space before the colon."""
+    return f'"{_styled(product, kind.counted)}"'.encode()
 
 
 # --------------------------------------------------------------------------------------------
