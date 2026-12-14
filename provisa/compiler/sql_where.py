@@ -1064,12 +1064,15 @@ def _order_items(  # REQ-913
     table_id: int | None = None,
     exposed_to_physical: dict | None = None,
     reverse: bool = False,
+    related: Callable[[str, dict], list[exp.Ordered]] | None = None,
 ) -> list[exp.Ordered]:
     """Compile an order_by input list to its ORDER BY terms.
 
     Hasura v2 format: each item is {column_name: direction} where direction
     is one of: asc, desc, asc_nulls_first, asc_nulls_last, desc_nulls_first,
     desc_nulls_last. ``reverse`` takes each direction's reverse (REQ-218: a backward page).
+    ``related`` gives the terms of an entry ordering by a related object's fields, ``{relationship:
+    {column: direction}}`` (REQ-202); a list read with no such joins refuses the entry.
     """
     items: list[exp.Ordered] = []
     _e2p = exposed_to_physical or {}
@@ -1087,16 +1090,22 @@ def _order_items(  # REQ-913
     for item in order_by_list:
         for col_name, direction in item.items():
             if isinstance(direction, dict):
-                # Nested relationship order-by: { rel_field: { col: dir } }
-                # Flatten one level — qualify with the relationship field name as alias.
-                for nested_col, nested_dir in direction.items():
-                    items.append(ordered(col(nested_col, col_name), nested_dir))
+                if related is None:
+                    raise ValueError(f"order_by cannot order these rows by {col_name!r}'s fields")
+                items += related(col_name, direction)
                 continue
             phys_col = (
                 _e2p.get((table_id, col_name), col_name) if table_id is not None else col_name
             )
             items.append(ordered(col(phys_col, alias), direction))
     return items
+
+
+def order_names_relationship(order_by: object) -> bool:  # object-ok: an order_by argument's value
+    """Whether ``order_by`` orders by a related object's fields (REQ-202), which reads the
+    field's rows under an alias."""
+    items = order_by if isinstance(order_by, list) else [order_by]
+    return any(isinstance(i, dict) and any(isinstance(v, dict) for v in i.values()) for i in items)
 
 
 def where_names_relationship(  # REQ-2136

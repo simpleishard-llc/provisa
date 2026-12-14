@@ -1527,9 +1527,9 @@ El ordenamiento por relación se admite mediante objetos anidados:
 
 ```graphql
 {
-  orders(order_by: [{customers: {name: asc}}]) {
+  orders(order_by: [{customer: {name: asc}}]) {
     id
-    customers { name }
+    customer { name }
   }
 }
 ```

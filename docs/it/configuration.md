@@ -1528,9 +1528,9 @@ L'ordinamento sulle relazioni è supportato tramite oggetti annidati:
 
 ```graphql
 {
-  orders(order_by: [{customers: {name: asc}}]) {
+  orders(order_by: [{customer: {name: asc}}]) {
     id
-    customers { name }
+    customer { name }
   }
 }
 ```

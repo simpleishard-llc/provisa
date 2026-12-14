@@ -133,6 +133,15 @@ def _context(role: str) -> CompilationContext:
     ctx.tables = {"pets": _PETS, "users": _USERS, "inquiries": _INQUIRIES}
     ctx.joins[("Pets", "inquirers")] = _through_inquiries(None)
     ctx.joins[("Pets", "openInquirers")] = _through_inquiries("open")
+    ctx.joins[("Inquiries", "inquirer")] = JoinMeta(
+        source_column="user_id",
+        target_column="id",
+        source_column_type="integer",
+        target_column_type="integer",
+        target=_USERS,
+        cardinality="many-to-one",
+        registered=True,
+    )
     return ctx
 
 
@@ -275,6 +284,30 @@ async def test_the_field_takes_where_order_by_and_limit(served):
         " { name } } }",
     )
     assert _reached(rows, "inquirers") == {"Rex": ["Bob"], "Tom": ["Ann"], "Kit": []}
+
+
+@pytest.mark.parametrize(
+    ("role", "key", "placed"),
+    [
+        ("full", "email", [8, 9, 7]),
+        # Bob's row is withheld, so his inquiry is placed as one of no user: last, nulls last.
+        ("regional", "email", [9, 7, 8]),
+        # Every email reads alike, so the id alone places them.
+        ("masked", "email", [9, 8, 7]),
+        ("masked", "name", [8, 9, 7]),
+    ],
+)
+async def test_an_order_by_a_related_object_reads_it_as_the_role_is_served_it(
+    served, role, key, placed
+):
+    """REQ-202: the join made for the order alone passes the pipeline as any registered one does."""
+    rows = await _query(
+        served,
+        role,
+        f"{{ inquiries(order_by: [{{inquirer: {{{key}: desc_nulls_last}}}}, {{id: desc}}])"
+        " { id } }",
+    )
+    assert [r["id"] for r in rows] == placed
 
 
 async def test_a_where_states_the_field_as_a_condition(served):
