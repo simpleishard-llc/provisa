@@ -140,11 +140,6 @@ async def test_a_column_named_as_its_table_is_no_read_of_the_table(monkeypatch):
     assert await source._physical(monkeypatch, "SELECT id FROM s.trips", rule)
 
 
-def test_a_rule_unparseable_by_postgresql_is_refused_when_a_configuration_is_loaded():
-    with pytest.raises(ValidationError, match="Row rule does not parse"):
-        RLSRule(table_id="t", role_id="a", filter="fare > (1", description="d")
-
-
 def test_a_write_holds_no_name_of_its_target_the_statement_gives_another():
     with pytest.raises(RuleNameUnanswered):
         qualified_filter(as_rule("trips.fare > 15"), "t")

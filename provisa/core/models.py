@@ -1956,16 +1956,19 @@ def own_names_refused(sql: str, what: str) -> str:  # REQ-266
 
 def row_predicate_refused(sql: str, what: str) -> str:  # REQ-039, REQ-266, REQ-1676
     """:func:`own_names_refused` of a predicate over a row, refused too where it reads of a
-    relation of its own a column that relation does not have (``rls.read_rule``)."""
-    from sqlglot.errors import SqlglotError
+    relation of its own a column that relation does not have (``rls.read_rule``). One that does not
+    parse reads nothing yet: it is refused as such where it is read to be applied."""
+    from sqlglot.errors import ParseError
 
     from provisa.compiler.rls import read_rule
 
     own_names_refused(sql, what)
     try:
         read_rule(sql)
-    except SqlglotError as exc:
-        raise ValueError(f"{what} does not parse: {exc}") from exc
+    except ParseError:
+        # REQ-1676: a configuration's rule that does not parse fails closed when it is read
+        # (read_rule raises again there); this check judges only the names of one that does.
+        return sql
     return sql
 
 
