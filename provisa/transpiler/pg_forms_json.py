@@ -32,6 +32,7 @@ from provisa.transpiler.node_names import pg_type_name
 from provisa.transpiler.row_fields import named_row
 
 from provisa.core.pg_error import END, MARK, PostgresError, raising
+from provisa.transpiler import jsonb_equality
 from provisa.transpiler.form_templates import fill, template
 
 _D, _T, _C = "duckdb", "trino", "clickhouse"
@@ -1051,6 +1052,14 @@ def lowered(
         if kind is exp.ArrayContainsAll and isinstance(node.expression, exp.Literal):
             if ":" in node.expression.this:  # a text[] literal has none outside its quotes
                 return operated(_ON_JSONB[kind], node, kind)
+        if isinstance(node, (exp.EQ, exp.NEQ)) and jsonb_equality.with_a_constant(node):
+            # REQ-2398: no engine here has a jsonb, and its own = compares two JSON values' texts.
+            if dialect not in jsonb_equality.WRITTEN:
+                raise NoForm("jsonb_eq" if kind is exp.EQ else "jsonb_ne")
+            for side in (node.this, node.expression):
+                if jsonb_equality.constant(side) is None:
+                    side.replace(side.transform(rewrite))
+            return jsonb_equality.compared(node, dialect)
         if kind in (exp.EQ, exp.NEQ) and _said_jsonb(node.this) and _said_jsonb(node.expression):
             if on_duckdb or (_literal_jsonb(node.this) and _literal_jsonb(node.expression)):
                 return operated("jsonb_eq" if kind is exp.EQ else "jsonb_ne", node, kind)

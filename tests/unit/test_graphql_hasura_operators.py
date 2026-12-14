@@ -412,6 +412,22 @@ def test_a_null_in_a_json_value_is_the_json_null(model, duck, op):
         duck.execute("ROLLBACK")
 
 
+@pytest.mark.parametrize(
+    ("where", "expected"),
+    [
+        ("{doc: {eq: {a: 2}}}", [2]),
+        ("{doc: {eq: {b: 2.0, a: 1}}}", [1]),
+        ("{doc: {eq: {c: [1, 2]}}}", [3]),
+        ("{doc: {eq: {c: [2, 1]}}}", []),
+        ("{doc: {neq: {a: 2}}}", [1, 3]),
+        ("{_not: {doc: {eq: {a: 2}}}}", [1, 3]),
+    ],
+)
+def test_a_jsonb_equality_compares_documents_not_texts(model, duck, where, expected):
+    """#420: the stored documents are spaced, as _ROWS writes them."""
+    assert _ids(model, duck, where) == expected
+
+
 @pytest.mark.parametrize("engine", ["postgres", "trino", "snowflake", "bigquery", "tsql", "oracle"])
 @pytest.mark.parametrize("op", ["in", "nin"])
 def test_a_comparison_with_no_value_is_no_empty_list_on_any_engine(model, op, engine):
