@@ -67,8 +67,8 @@ that one process.
 - **A sandbox's process started ahead.** An open that finds its template's process not ready
   (``PUT /children/<template org>?opening=1``) has the process of the sandbox it will open started
   at the same time, under an id minted here: one after the other, the two starts were half of a
-  cold open's time (measured 2026-12-14, tests/integration/test_demo_cold_open.py). The open takes
-  the id once it reaches its template's process (``POST /ahead/<demo>``, :meth:`Supervisor.claim`);
+  cold open's time (15 of 30 s, 2026-12-14; tests/integration/test_demo_cold_open.py). The open
+  takes the id once it reaches its template's process (``POST /ahead/<demo>``, :meth:`Supervisor.claim`);
   one no open takes within :data:`AHEAD_KEPT_S` is discarded.
 - **Once for the tier.** The work a single tier process did once -- reaping the sandboxes past
   their expiry or of an earlier release, and suspending the VM when the tier is idle -- runs once
