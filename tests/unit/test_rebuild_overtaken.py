@@ -78,6 +78,7 @@ async def _nothing() -> None:
 @pytest.fixture
 def state(control_plane, monkeypatch):
     from provisa.api import app as app_module
+    from provisa.api import startup_seed
     from provisa.api.org_runtime import OrgRuntime
 
     monkeypatch.setenv("TENANT_DATABASE_URL", control_plane.url)
@@ -87,7 +88,9 @@ def state(control_plane, monkeypatch):
     runtime.model_db = control_plane.org()
     runtime.tenant_db = control_plane.org()
     made.org_registry.set("default", runtime)
+    # startup_seed keeps the state it was imported with: imported first, then given this one too.
     monkeypatch.setattr(app_module, "state", made)
+    monkeypatch.setattr(startup_seed, "state", made)
     monkeypatch.setattr(
         app_module,
         "_after_answer_steps",
