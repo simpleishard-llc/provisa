@@ -92,6 +92,50 @@ async def test_clickhouse_named_source_reads_through_source_pool(seeded):
 
 
 @pytest.mark.requires_clickhouse_26
+@pytest.mark.asyncio
+async def test_a_write_to_a_clickhouse_source_is_answered_once_made(seeded):  # REQ-586
+    """An INSERT (its values given, or read from a query), an UPDATE and a DELETE each change the
+    table and are answered without an error."""
+    pool = SourcePool()
+    await pool.add(
+        source_id=_SID,
+        source_type="clickhouse",
+        host=_HOST or "localhost",
+        port=_port(),
+        database="default",
+        user=os.environ.get("CLICKHOUSE_USER", "default"),
+        password=os.environ.get("CLICKHOUSE_PASSWORD", ""),
+    )
+
+    async def held() -> list[tuple]:
+        read = _ch(f"SELECT id, name FROM {seeded} ORDER BY id")
+        return (await pool.execute(_SID, read)).rows
+
+    try:
+        # What ClickHouse asks of a table before it takes an UPDATE statement.
+        await pool.execute(
+            _SID,
+            _ch(
+                f"ALTER TABLE {seeded} MODIFY SETTING enable_block_number_column = 1, "
+                "enable_block_offset_column = 1"
+            ),
+        )
+        wrote = await pool.execute(_SID, _ch(f"INSERT INTO {seeded} (id, name) VALUES (4, 'd')"))
+        assert (wrote.rows, wrote.column_names) == ([], [])
+        assert await held() == [(1, "a"), (2, "b"), (3, "c"), (4, "d")]
+        await pool.execute(
+            _SID, _ch(f"INSERT INTO {seeded} (id, name) SELECT id + 4, name FROM {seeded}")
+        )
+        assert await held() == [(n, name) for n, name in enumerate("abcdabcd", start=1)]
+        await pool.execute(_SID, _ch(f"DELETE FROM {seeded} WHERE id > 3"))
+        assert await held() == [(1, "a"), (2, "b"), (3, "c")]
+        await pool.execute(_SID, _ch(f"UPDATE {seeded} SET name = 'z' WHERE id = 2"))
+        assert await held() == [(1, "a"), (2, "z"), (3, "c")]
+    finally:
+        await pool.close_all()
+
+
+@pytest.mark.requires_clickhouse_26
 def test_concurrent_requests_on_one_worker_each_get_their_own_session(seeded):
     """REQ-1882: every request runs on its own thread and a connection is used by one request at a
     time. The driver held ONE clickhouse-connect client — one ClickHouse session — for the whole
