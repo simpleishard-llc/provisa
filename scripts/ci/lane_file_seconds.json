@@ -867,6 +867,7 @@
   "tests/integration/test_lock_holder_database_suspended.py": 110.0,
   "tests/integration/test_demo_stores_kafka_probe.py": 0.0,
   "tests/integration/test_sandbox_supervised.py": 0.0,
+  "tests/integration/test_quantified_comparisons_e2e.py": 60.0,
   "tests/integration/test_sandbox_child_rss.py": 60.0
  }
 }
