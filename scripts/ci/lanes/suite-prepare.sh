@@ -26,11 +26,12 @@ sudo apt-get install -y -qq -o Acquire::Retries=5 -o Acquire::http::Timeout=30 \
 
 # REQ-294: a running Provisa never fetches a connector bundle. The suite's tests attach a files
 # source, whose server is the pgwire-file bundle (test_files_*, test_duckdb_attach_calcite_pgwire.py,
-# the insider demo's control room), and a Splunk source, the pgwire-splunk bundle
-# (test_splunk_duckdb_attach.py). A test lands in whichever shard the planner gives it, so every lane
-# stages both from Maven (pgwire_bundles.py RELEASE_TAG), as the salesforce and
-# servicenow jobs stage theirs. Unstaged, the source is refused with BundleNotStaged.
-uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file --only splunk
+# the insider demo's control room), a Splunk source, the pgwire-splunk bundle
+# (test_splunk_duckdb_attach.py), and a Salesforce source over a stand-in org, the
+# pgwire-salesforce bundle (test_salesforce_prose_by_default_e2e.py). A test lands in whichever shard
+# the planner gives it, so every lane stages all three from Maven (pgwire_bundles.py RELEASE_TAG), as
+# the salesforce and servicenow jobs stage theirs. Unstaged, the source is refused with BundleNotStaged.
+uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file --only splunk --only salesforce
 
 # REQ-2016: the vector lane's tests embed with a local sentence-transformers model, the vector
 # extra. Every lane's `uv sync --extra dev` already has it (dev carries provisa[vector], torch from
