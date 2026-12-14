@@ -120,11 +120,14 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
         refuse_live_in_write_surface(schema, table)  # REQ-1912
         cur = open_cursor(self._conn)
         try:
-            from provisa.federation.sql_nodes import create_schema
+            from provisa.federation.sql_nodes import create_schema, drop_table
             from provisa.federation.sql_nodes import table as table_node
 
             cur.execute(_dbx(exp.Create(this=table_node(catalog), kind="CATALOG", exists=True)))
             cur.execute(_dbx(create_schema(table_node(catalog, schema))))
+            # REQ-1914: one left by an earlier process may be of another connection: only its
+            # catalog entry goes, the files are the source's.
+            cur.execute(_dbx(drop_table(table_node(catalog, schema, table))))
             # The external table's format and location are SQLGlot's Databricks table properties.
             properties = exp.Properties(
                 expressions=[

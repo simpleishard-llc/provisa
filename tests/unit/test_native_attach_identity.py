@@ -45,6 +45,8 @@ class _Backend(NativeEngineBackend):
         self._walks = {}
         self._failed = {}
         self._starting = set()
+        self._connections = {}
+        self._apart = {}
 
 
 def _src(source_id: str):

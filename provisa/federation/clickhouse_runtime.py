@@ -54,6 +54,7 @@ from provisa.core.session_time_zone import clickhouse_spelling, told_as
 import sqlglot.expressions as exp
 from sqlglot.dialects.clickhouse import ClickHouse
 
+from provisa.federation.attach_connection import AttachedElsewhere, connection_mark, is_prods
 from provisa.federation.clickhouse_quoting import bind_table, ch_ident, ch_lit
 from provisa.federation.clickhouse_store import drop_table_ddl, system_rows
 from provisa.federation.sql_nodes import insert_select, select_all
@@ -431,6 +432,10 @@ def _answer_of(raw: bytes) -> pa.Table:
     return table
 
 
+class ChdbRefused(RuntimeError):
+    """chdb refused a statement. chdb raises a bare RuntimeError, which says nothing of who did."""
+
+
 @contextlib.contextmanager
 def _engine_text() -> Iterator[None]:
     """chdb's error with its message as text. chdb decodes the engine's message as strict UTF-8,
@@ -443,7 +448,9 @@ def _engine_text() -> Iterator[None]:
         # A decode of the engine's diagnostic text, not a fallback for a missing value: the bytes
         # it echoes stay as backslash escapes.
         message = undecoded.object.decode("utf-8", errors="backslashreplace")
-        raise RuntimeError(message) from undecoded
+        raise ChdbRefused(message) from undecoded
+    except RuntimeError as refused:
+        raise ChdbRefused(str(refused)) from refused
 
 
 class _EmbeddedBackend:
@@ -537,11 +544,19 @@ def _create_database(name: str) -> str:
 
 
 def _create_view(schema: str, name: str, source: exp.Table) -> str:
-    """``CREATE VIEW IF NOT EXISTS "schema"."name" AS SELECT * FROM source``."""
+    """``CREATE OR REPLACE VIEW "schema"."name" AS SELECT * FROM source``: a view keeps the
+    columns its table had when it was made, and the table may be made again (REQ-1914)."""
     view = exp.Create(
-        this=table_node(schema, name), kind="VIEW", exists=True, expression=select_all(source)
+        this=table_node(schema, name), kind="VIEW", replace=True, expression=select_all(source)
     )
     return view.sql("clickhouse")
+
+
+def _marked(ddl: str, mark: str) -> str:
+    """``ddl``, a CREATE DATABASE or CREATE TABLE whose last clause is its ENGINE, carrying the
+    connection mark ``mark`` as its comment."""
+    # REQ-913: writer, a connector's ENGINE clause is written as given; the mark is a ch_lit literal.
+    return f"{ddl} COMMENT {ch_lit(mark)}"
 
 
 class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
@@ -555,10 +570,13 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         # for it — a read-triggered land stays on its request's thread (REQ-1882), where a
         # one-worker pool took it off.
         self._land_guard = LandGuard("ClickHouse store client")
-        # What attach_source made for each source, by source id: its live views, its staged
-        # engine tables and the databases its relational engine mounted (drop_source).
+        # What attach_source made for each source, by source id and catalog (an environment's own,
+        # REQ-1529): its live views, its staged engine tables and the databases its relational
+        # engine mounted (drop_source, release_source).
         self._made_lock = threading.Lock()
-        self._made: dict[str, set[tuple[str, tuple[str, ...]]]] = {}
+        self._made: dict[tuple[str, str], set[tuple[str, tuple[str, ...]]]] = {}
+        # REQ-1914: the mark of the connection each of those was made of.
+        self._marks: dict[tuple[str, str], str] = {}
 
     # -- backend selection (REQ-912) -------------------------------------------
 
@@ -683,17 +701,27 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
                 # directly — the DATABASE name IS the live-view schema, no VIEW needed.
                 from provisa.federation.clickhouse_connectors import database_ddl
 
-                self._backend.command(database_ddl(schema, details["database_engine"]))
-                self._made_for(source.id, ("database", (schema,)))
+                self._own(source, "database", (schema,))
+                self._backend.command(
+                    _marked(
+                        database_ddl(schema, details["database_engine"]), connection_mark(source)
+                    )
+                )
                 return
-            for stmt in details["attach_ddl"]:
+            self._own(source, "database", (details["local_schema"],))
+            *before, mount = details["attach_ddl"]
+            for stmt in before:
                 self._backend.command(stmt)
-            self._made_for(source.id, ("database", (details["local_schema"],)))
+            self._backend.command(_marked(mount, connection_mark(source)))
             remote = table_node(details["local_schema"], source.table_name)
             self._backend.command(_create_view(schema, source.table_name, remote))
-            self._made_for(source.id, ("view", (schema, source.table_name)))
+            self._made_for(source, "view", (schema, source.table_name))
             return
         # per-table TABLE engine (file S3/URL/File, or MongoDB)
+        from provisa.compiler.naming import store_scoped_table
+
+        staged_parts = (self._staging, store_scoped_table(schema, source.table_name))
+        mark = connection_mark(source)
         clause = bind_table(details["engine_clause"], source.table_name)
         staged = ch_ident(self._staging, f"{schema}__{source.table_name}")
         if details.get("requires_columns"):
@@ -703,37 +731,90 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
                     "MongoDB's ClickHouse engine cannot infer its schema"
                 )
             col_ddl = ", ".join(f"{ch_ident(n)} {t}" for n, t in columns)
+            self._own(source, "table", staged_parts)
             # REQ-913: writer, the connector's table ENGINE clause (bind_table) is written as given.
             self._backend.command(
-                f"CREATE TABLE IF NOT EXISTS {staged} ({col_ddl}) ENGINE = {clause}"
+                _marked(f"CREATE TABLE IF NOT EXISTS {staged} ({col_ddl}) ENGINE = {clause}", mark)
             )
         else:  # file engine — ClickHouse infers the columns
+            self._own(source, "table", staged_parts)
             # REQ-913: writer, the connector's table ENGINE clause (bind_table) is written as given.
-            self._backend.command(f"CREATE TABLE IF NOT EXISTS {staged} ENGINE = {clause}")
-        from provisa.compiler.naming import store_scoped_table
-
-        self._made_for(
-            source.id, ("table", (self._staging, store_scoped_table(schema, source.table_name)))
-        )
-        staged_node = table_node(self._staging, store_scoped_table(schema, source.table_name))
+            self._backend.command(
+                _marked(f"CREATE TABLE IF NOT EXISTS {staged} ENGINE = {clause}", mark)
+            )
+        staged_node = table_node(*staged_parts)
         self._backend.command(_create_view(schema, source.table_name, staged_node))
-        self._made_for(source.id, ("view", (schema, source.table_name)))
+        self._made_for(source, "view", (schema, source.table_name))
 
-    def _made_for(self, source_id: str, made: tuple[str, tuple[str, ...]]) -> None:
+    def _own(self, source: Any, kind: str, parts: tuple[str, ...]) -> None:
+        """REQ-1914: leave ``parts`` (a database or a staged table) only if it was made of
+        ``source``'s connection. It outlives the process that made it, and its DDL makes only what
+        is not there: one made of another connection is dropped first. Each carries its
+        connection's mark as its comment; one with none was made of an unknown connection."""
         with self._made_lock:
-            self._made.setdefault(source_id, set()).add(made)
+            if (kind, parts) in self._made.get((source.id, source.catalog), ()):
+                return
+        held = self._mark_held(kind, parts)
+        if held is not None and held != connection_mark(source):
+            if is_prods(source.catalog):
+                raise AttachedElsewhere(source.id)
+            self._drop(kind, parts)
+        self._made_for(source, kind, parts)
+
+    def _mark_held(self, kind: str, parts: tuple[str, ...]) -> str | None:
+        """The connection mark ``parts`` carries, empty for none; None when it is not there."""
+        if kind == "database":
+            rows = system_rows(self._backend, "databases", "comment", name=parts[0])
+        else:
+            rows = system_rows(self._backend, "tables", "comment", database=parts[0], name=parts[1])
+        return rows[0][0] if rows else None
+
+    def _drop(self, kind: str, parts: tuple[str, ...]) -> None:
+        gone = exp.Drop(tables=[table_node(*parts)], kind=kind.upper(), exists=True)
+        self._backend.command(gone.sql("clickhouse"))
+
+    def _made_for(self, source: Any, kind: str, parts: tuple[str, ...]) -> None:
+        key = (source.id, source.catalog)
+        with self._made_lock:
+            self._made.setdefault(key, set()).add((kind, parts))
+            self._marks[key] = connection_mark(source)
 
     def drop_source(self, source_id: str) -> None:
         """Drop what attach_source made for ``source_id``: a deleted source's, or one whose
         server is gone for good (REQ-2267: a dev-mode code source's sidecar stopped), so the next
-        attach mounts the source as it is then. Its views first, then its staged tables, then the
-        databases its relational engine mounted."""
+        attach mounts the source as it is then."""
         with self._made_lock:
-            made = self._made.pop(source_id, set())
+            keys = [key for key in self._made if key[0] == source_id]
+        for key in keys:
+            self._drop_made(key)
+
+    def release_source(self, source_id: str, catalog: str) -> None:
+        """REQ-1914: drop what attach_source made for ``source_id`` under ``catalog``, whose
+        connection has changed -- unless another process has made it again since, of the new
+        connection."""
+        key = (source_id, catalog)
+        with self._made_lock:
+            made, mark = set(self._made.get(key, ())), self._marks.get(key)
+        mounted = [self._mark_held(kind, parts) for kind, parts in made if kind != "view"]
+        if any(held is not None and held != mark for held in mounted):
+            self._forget_made(key)
+            return
+        self._drop_made(key)
+
+    def _drop_made(self, key: tuple[str, str]) -> None:
+        """Its views first, then its staged tables, then the databases its relational engine
+        mounted; forgotten once all are gone."""
+        with self._made_lock:
+            made = set(self._made.get(key, ()))
         for kind in ("view", "table", "database"):
             for parts in sorted(n for k, n in made if k == kind):
-                gone = exp.Drop(tables=[table_node(*parts)], kind=kind.upper(), exists=True)
-                self._backend.command(gone.sql("clickhouse"))
+                self._drop(kind, parts)
+        self._forget_made(key)
+
+    def _forget_made(self, key: tuple[str, str]) -> None:
+        with self._made_lock:
+            self._made.pop(key, None)
+            self._marks.pop(key, None)
 
     def detach_source(self, source: Any) -> None:
         """Remove the live view of ``source``'s table. Called when the table's reads move to its
@@ -992,3 +1073,12 @@ def driver_errors() -> tuple[tuple[type[BaseException], ...], tuple[type[BaseExc
     import clickhouse_connect.driver.exceptions as ch
 
     return (ch.OperationalError, ch.InterfaceError), (ch.DatabaseError,)
+
+
+def attach_errors() -> tuple[type[BaseException], ...]:
+    """What an attach this engine could not make raises (``NativeEngineBackend._attach_errors``):
+    the error of each of the three ways it is reached."""
+    from clickhouse_connect.driver.exceptions import ClickHouseError
+    from clickhouse_driver.errors import Error
+
+    return ClickHouseError, Error, ChdbRefused

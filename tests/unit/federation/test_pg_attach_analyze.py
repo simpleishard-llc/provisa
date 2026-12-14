@@ -36,6 +36,8 @@ class _Cur:
     def fetchone(self):
         if "pg_namespace WHERE nspname" in self._log[-1]:
             return (1,)  # the schema is there: creating one takes a server (its lock's session)
+        if "to_regclass" in self._log[-1]:
+            return (None,)  # nothing imported yet
         return None
 
 
@@ -51,6 +53,7 @@ def _runtime(details: dict, log: list[str]) -> PgFederationRuntime:
     rt = PgFederationRuntime.__new__(PgFederationRuntime)
     rt._con = _Con(log)
     rt._raw_attached = set()
+    rt._servers, rt._views = {}, {}
     rt._engine = types.SimpleNamespace(
         resolve=lambda source: types.SimpleNamespace(details=details)
     )
@@ -80,6 +83,7 @@ def test_an_imported_foreign_table_is_analyzed_right_after_attach() -> None:
         {
             "attach_ddl": ["IMPORT FOREIGN SCHEMA public FROM SERVER s INTO fdw_pg"],
             "local_schema": "fdw_pg",
+            "server": "s",
         },
         log,
     )
@@ -96,6 +100,7 @@ def test_a_second_attach_of_the_same_source_does_not_re_analyze() -> None:
         {
             "attach_ddl": ["IMPORT FOREIGN SCHEMA public FROM SERVER s INTO fdw_pg"],
             "local_schema": "fdw_pg",
+            "server": "s",
         },
         log,
     )

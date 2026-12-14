@@ -1142,6 +1142,7 @@ class PgClickHouseFdwConnector(Connector):  # REQ-1870
                 import_foreign_schema_ddl(remote_database, server, local_schema),
             ],
             "local_schema": local_schema,
+            "server": server,
         }
 
 
@@ -1278,6 +1279,8 @@ class _PgPgwireConnector(Connector):  # REQ-1730
         if password:
             mapping.append(("password", password))
         server = engine_attach_name("fdw_pgwire", attach_catalog(source))
+        # Where this process's own server listens: another process's, or another start's, differs.
+        endpoint = f"{ports.pgwire_host}:{ports.pgwire_port}"
         local_schema = engine_attach_name("fdw_pgwire", attach_catalog(source))
         server_ddl = [
             "CREATE EXTENSION IF NOT EXISTS postgres_fdw",
@@ -1309,6 +1312,7 @@ class _PgPgwireConnector(Connector):  # REQ-1730
                 "local_schema": local_schema,
                 "server_ddl_for_copy": server_ddl,
                 "server": server,
+                "endpoint": endpoint,
                 "remote_schema": schema,
             }
         return {
@@ -1318,6 +1322,8 @@ class _PgPgwireConnector(Connector):  # REQ-1730
                 import_foreign_schema_ddl(schema_name(source), server, local_schema),
             ],
             "local_schema": local_schema,
+            "server": server,
+            "endpoint": endpoint,
         }
 
 
@@ -1418,6 +1424,7 @@ class SqliteFdwConnector(Connector):  # REQ-907
                 import_foreign_schema_ddl("public", server, local_schema),
             ],
             "local_schema": local_schema,
+            "server": server,
         }
 
 
@@ -1459,6 +1466,7 @@ class MysqlFdwConnector(Connector):  # REQ-907
                 import_foreign_schema_ddl(remote_schema, server, local_schema),
             ],
             "local_schema": local_schema,
+            "server": server,
         }
 
 
@@ -1508,6 +1516,7 @@ class TdsFdwConnector(Connector):  # REQ-900
                 import_foreign_schema_ddl(remote_schema, server, local_schema),
             ],
             "local_schema": local_schema,
+            "server": server,
         }
 
 
@@ -1553,6 +1562,7 @@ class OracleFdwConnector(Connector):  # REQ-900
                 import_foreign_schema_ddl(remote_schema, server, local_schema),
             ],
             "local_schema": local_schema,
+            "server": server,
         }
 
 

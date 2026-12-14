@@ -259,7 +259,7 @@ class GenericPgFdwConnector(Connector):  # REQ-1177
                     _value(self._remote_schema, fields), server, local_schema
                 ),
             ]
-            return {"attach_ddl": ddl, "local_schema": local_schema}
+            return {"attach_ddl": ddl, "local_schema": local_schema, "server": server}
         # No IMPORT: the pg runtime completes an explicit CREATE FOREIGN TABLE from column metadata,
         # binding these per-table OPTIONS (e.g. mongo_fdw's database/collection).
         return {

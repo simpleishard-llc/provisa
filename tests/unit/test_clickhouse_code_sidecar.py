@@ -89,6 +89,9 @@ class _Backend:
     def command(self, sql: str) -> None:
         self.commands.append(sql)
 
+    def query(self, sql: str) -> tuple[list[tuple], list[str]]:
+        return [], ["comment"]  # nothing left from an earlier process
+
 
 def _runtime(backend: _Backend) -> ClickHouseFederationRuntime:
     rt = ClickHouseFederationRuntime(backend)  # type: ignore[arg-type] -- a recording backend
@@ -108,6 +111,7 @@ def _runtime(backend: _Backend) -> ClickHouseFederationRuntime:
 def _table(source_id: str, table: str):
     return SimpleNamespace(
         id=source_id,
+        type=SimpleNamespace(value="postgresql"),
         catalog=f"org_acme__{source_id.replace('-', '_')}",
         schema_name="default",
         table_name=table,

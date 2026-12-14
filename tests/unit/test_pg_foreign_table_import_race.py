@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import threading
 import uuid
+from types import SimpleNamespace
 
 import psycopg2
 import pytest
@@ -98,14 +99,18 @@ def test_two_processes_ensuring_one_foreign_table_both_converge_on_it(engine_and
     dsn, details = engine_and_source
     both_checked = threading.Barrier(2)
     failures: list[BaseException] = []
+    source = SimpleNamespace(id="src", catalog="src", table_name="orders", host="127.0.0.1")
 
     def _ensure() -> None:
         con = psycopg2.connect(dsn)
         con.autocommit = True
         try:
             with con.cursor() as cur:
-                PgFederationRuntime._ensure_foreign_table(
-                    _PausesAfterItsCheck(cur, both_checked), details, "orders"
+                # Each thread stands for a process of its own.
+                runtime = PgFederationRuntime.__new__(PgFederationRuntime)
+                runtime._servers = {}
+                runtime._ensure_foreign_table(
+                    _PausesAfterItsCheck(cur, both_checked), details, source
                 )
         except BaseException as exc:  # noqa: BLE001 -- the outcome is what this test reports
             failures.append(exc)
@@ -123,5 +128,55 @@ def test_two_processes_ensuring_one_foreign_table_both_converge_on_it(engine_and
         with con.cursor() as cur:
             cur.execute('SELECT to_regclass(\'"fdw_src"."orders"\') IS NOT NULL')
             assert cur.fetchone()[0]
+    finally:
+        con.close()
+
+
+def test_a_source_served_by_this_process_is_read_where_this_process_serves_it(engine_and_source):
+    """REQ-1914: the foreign server an earlier process made names an address that is gone. It is
+    pointed at this process's, and what was imported through it stays."""
+    dsn, details = engine_and_source
+    source = SimpleNamespace(
+        id="src",
+        catalog="src",
+        table_name="orders",
+        type=SimpleNamespace(value="files"),
+        host="",
+        port=0,
+        base_url=None,
+        database="",
+        username="",
+        password="",
+        path="/data",
+        federation_hints={},
+        mapping={},
+        download_from=None,
+    )
+    con = psycopg2.connect(dsn)
+    con.autocommit = True
+    try:
+        with con.cursor() as cur:
+            cur.execute(
+                "SELECT split_part(o, '=', 2) FROM pg_foreign_server, unnest(srvoptions) o "
+                "WHERE srvname = 'src' AND o LIKE 'port=%'"
+            )
+            port = cur.fetchone()[0]
+
+            def attach(listening: str) -> int:
+                """An attach by a process that has just started, serving the source there."""
+                runtime = PgFederationRuntime.__new__(PgFederationRuntime)
+                runtime._servers = {}
+                at = {**details, "endpoint": f"127.0.0.1:{listening}"}
+                runtime._ensure_foreign_table(cur, at, source)
+                cur.execute("SELECT 'fdw_src.orders'::regclass::oid")
+                return cur.fetchone()[0]
+
+            imported = attach(port)
+            assert attach("1") == imported  # nothing listens there
+            with pytest.raises(psycopg2.OperationalError):
+                cur.execute("SELECT count(*) FROM fdw_src.orders")
+            assert attach(port) == imported
+            cur.execute("SELECT count(*) FROM fdw_src.orders")
+            assert cur.fetchone() == (0,)
     finally:
         con.close()

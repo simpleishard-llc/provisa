@@ -56,7 +56,7 @@ def test_stage_and_external_table_ddl_stage_creds_and_validate():
     }
     stmts = stage_and_external_table_ddl("db", "sch", "orders", "stg", d)
     joined = " | ".join(stmts)  # written by SQLGlot's Snowflake generator (REQ-913)
-    assert 'CREATE STAGE IF NOT EXISTS "db"."sch"."stg"' in joined
+    assert 'CREATE OR REPLACE STAGE "db"."sch"."stg"' in joined
     assert "URL='s3://b/dir/'" in joined  # file URI → directory as the stage URL
     assert "AWS_KEY_ID='AK'" in joined and "AWS_SECRET_KEY='SK'" in joined
     assert 'CREATE OR REPLACE EXTERNAL TABLE "db"."sch"."orders"' in joined

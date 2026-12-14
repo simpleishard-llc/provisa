@@ -698,6 +698,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             self._ch_relations.pop((parts[0].lower(), parts[1].lower(), parts[2].lower()), None)
         with self._dbx_lock:
             self._dbx_relations.pop(self._phys_key(source), None)
+        self._remote_tables.pop(self._phys_parts(source), None)
         if parts[0] not in self._phys_catalogs:
             return  # nothing of this source was ever exposed on this connection
 
@@ -728,12 +729,43 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         aliases = [a for a, sid in self._attach_source.items() if sid == source_id]
         with self._catalog_gate.write():
             for alias in aliases:
-                self._on_instance(f"DETACH {ident(alias)}")
-                del self._attach_source[alias]
-                self._raw_attached.discard(alias)
-                self._raw_attach_ddl.pop(alias, None)
-                self._phys_catalogs.discard(alias)
-                self._let_file_go(alias)
+                self._detach(alias)
+
+    def release_source(self, source_id: str, catalog: str) -> None:
+        """REQ-1914: let go of what this connection attached for ``source_id`` under ``catalog``,
+        whose connection has changed: the catalog its views stand in, and each remote database no
+        other catalog's view reads (an environment on the same connection shares it, REQ-1529).
+        Not under the catalogue gate, which waits for every reader: a statement waits for this,
+        and its own request may hold a result open. DuckDB keeps a detached database for the
+        results still reading it."""
+        if catalog in self._attach_source:
+            self._detach(catalog)
+        read = {alias for alias, _schema, _table in list(self._remote_tables.values())}
+        for alias in [a for a, sid in list(self._attach_source.items()) if sid == source_id]:
+            if alias in self._raw_attach_ddl and alias not in read:
+                self._detach(alias)
+
+    def _detach(self, alias: str) -> None:
+        """Detach one database attached for a source -- a remote one, or the catalog its views
+        stand in -- and forget what was exposed there."""
+        if alias not in self._unreachable:  # else it is detached already (_set_aside_unreachable)
+            self._on_instance(f"DETACH {ident(alias)}")
+        self._unreachable.pop(alias, None)
+        del self._attach_source[alias]
+        self._raw_attached.discard(alias)
+        self._raw_attach_ddl.pop(alias, None)
+        self._let_file_go(alias)
+        if alias not in self._phys_catalogs:
+            return
+        self._phys_catalogs.discard(alias)
+        for view in [v for v in list(self._remote_tables) if v[0] == alias]:
+            del self._remote_tables[view]
+        with self._ch_lock:
+            for key in [k for k in self._ch_relations if k[0] == alias.lower()]:
+                del self._ch_relations[key]
+        with self._dbx_lock:
+            for key in [k for k in self._dbx_relations if k[0] == alias.lower()]:
+                del self._dbx_relations[key]
 
     def _listing(self, run: Callable[[], _T]) -> _T:
         """``run`` -- a catalog listing on this connection -- with any raw attach whose server
@@ -935,7 +967,6 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         the source's http secret (credentials only there — never in a URL or a log line), and reads
         the table's (name, type) list from ClickHouse's system.columns over the same interface; a
         table ClickHouse does not have raises here, at attach."""
-        from provisa.core.catalog import _to_catalog_name
         from provisa.federation.clickhouse_http_scan import (
             ClickHouseRelation,
             columns_query,
@@ -965,11 +996,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 f"ClickHouse table {source.schema_name}.{source.table_name} (source "
                 f"{source.id!r}) does not exist or has no columns"
             )
-        key = (
-            _to_catalog_name(source.id).lower(),
-            source.schema_name.lower(),
-            source.table_name.lower(),
-        )
+        key = self._phys_key(source)  # REQ-1529: under the catalog of the environment served
         relation = ClickHouseRelation(
             base_url=base_url,
             database=source.schema_name,
