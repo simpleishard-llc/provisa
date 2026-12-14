@@ -490,9 +490,8 @@ async def test_a_role_that_may_not_call_the_command_is_refused(databases, app):
 
 
 async def test_a_source_deleted_since_the_model_was_built_is_left_out(databases, app):
-    databases.tables = {"broken_notes": "broken", "quick_notes": "quick"}
     databases.deleted = {"broken"}
-    client, request = _ask(app, {"question": QUESTION})
+    client, request = _ask(app, {"question": QUESTION, "tables": "quick_notes,broken_notes"})
     await asyncio.wait_for(request, 10)
     assert client.status == 200, client.raw
     start, quick, done = client.messages
