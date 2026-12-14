@@ -335,7 +335,8 @@ async def refresh_by_change(
     state: Any, engine: Any, mv: "MVDefinition", kept: Kept, *, full: bool = False
 ) -> Applied:
     """Refresh ``mv`` through its ``@change`` function: whole when the replicas' rule says so
-    (no cursor, an operator's ``full`` refresh, ``rebuild_every`` elapsed), else by the stored
+    (no cursor, rows of another definition, an operator's ``full`` refresh,
+    ``rebuild_every`` elapsed), else by the stored
     cursor. ``engine`` is the EngineRuntime it lands through."""
     from provisa.federation import replica_state as rs
     from provisa.federation.delta import delta_build_reason
@@ -354,7 +355,7 @@ async def refresh_by_change(
         has_delta=True,
         has_cursor=cursor is not None,
         reason=rs.REASON_OPERATOR if full else "",
-        definition_changed=False,
+        definition_changed=mv.built_for_another,
         store_applies_delta=True,
         rebuild_due=due,
     )

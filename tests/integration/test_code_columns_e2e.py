@@ -33,6 +33,7 @@ import httpx
 import pytest
 import yaml
 
+from tests.helpers import served_build
 from tests.integration.test_code_source_llm import _MODEL, _Endpoint
 from tests.integration.test_code_sources_e2e import (
     _ROLE,
@@ -288,7 +289,9 @@ def test_each_row_holds_the_values_returned_for_it_one_llm_call_a_batch(
 
 
 def test_a_materialized_view_recomputes_them_when_it_is_refreshed(server, code_source):
-    refreshed = _admin(server, 'refreshMv(mvId: "view-clean_suppliers")')
+    refreshed = _admin(
+        server, f'refreshMv(mvId: "{served_build(server.base_url, "clean_suppliers")}")'
+    )
     assert refreshed["success"], refreshed
     deadline = time.monotonic() + 300
     while True:
@@ -306,9 +309,10 @@ def test_a_function_that_returns_fewer_results_than_rows_is_refused_naming_it(se
     assert refused.status_code != 200
     assert "short_address" in refused.text and "returned 999 results" in refused.text
     # The refresh of a view applying it is refused, naming it: refreshMv answers the build's error.
+    short = served_build(server.base_url, "short_suppliers")
     response = httpx.post(
         f"{server.base_url}/admin/graphql",
-        json={"query": 'mutation { refreshMv(mvId: "view-short_suppliers") { success message } }'},
+        json={"query": f'mutation {{ refreshMv(mvId: "{short}") {{ success message }} }}'},
         headers={"X-Provisa-Role": _ROLE},
         timeout=server.request_timeout + 300,
     )
@@ -328,13 +332,7 @@ def test_a_plain_view_applying_it_is_landed_and_a_filter_on_an_output_answers(se
         f"columns: [{_column('id', 'bigint')}, {_column('street', 'text')}, "
         f"{_column('city', 'text')}, {_column('country', 'text')}]}})",
     )
-    views = httpx.post(
-        f"{server.base_url}/admin/graphql",
-        json={"query": "{ mvList { id } }"},
-        headers={"X-Provisa-Role": _ROLE},
-        timeout=60,
-    ).json()["data"]["mvList"]
-    assert "view-plain_suppliers" in [v["id"] for v in views]  # landed, as a materialized view is
+    assert served_build(server.base_url, "plain_suppliers")  # landed, as a materialized view is
     deadline = time.monotonic() + 300
     while True:
         response = _sql(

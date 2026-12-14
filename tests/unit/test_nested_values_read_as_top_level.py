@@ -34,6 +34,7 @@ from provisa.executor import json_encoders as je
 from provisa.executor.drivers import postgresql as pgd
 from provisa.executor.drivers.duckdb_arrow import LOSSLESS_ARROW
 from provisa.transpiler.json_member import MARKER
+from provisa.transpiler.nested_reads import mark_indexes
 from provisa.transpiler.transpile import transpile, transpile_to_duckdb
 from tests.bound_statements import ch, ch_authored
 from tests.nested_values import COLUMNS, PLACES, decimal_texts, differences, nested_values
@@ -99,7 +100,7 @@ def postgres(embedded_postgres):
 
     def run(root, sql):
         cur = con.cursor()
-        cur.execute(transpile(sql, "postgres", generated=True, json_build_object=True))
+        cur.execute(transpile(_indexed(sql), "postgres", generated=True, json_build_object=True))
         raw = pgd._raw_rows(con, cur.pgresult)
         if raw is None:  # a type the libpq reader does not read: psycopg's rows
             types = pgd.PostgreSQLDriver()._type_names(held, [d.type_code for d in cur.description])
@@ -110,6 +111,14 @@ def postgres(embedded_postgres):
     con.close()
     with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as admin:
         admin.execute(pgsql.SQL("DROP DATABASE {}").format(pgsql.Identifier(name)))
+
+
+def _indexed(sql: str) -> exp.Expr:
+    """The statement with its tables' keys told indexed: its nested reads are per row (REQ-2404)."""
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return mark_indexes(
+        tree, {(t.db, t.name): (("id",), ("parent_id",)) for t in tree.find_all(exp.Table)}
+    )
 
 
 _DUCK_TYPES = {
@@ -268,7 +277,7 @@ def test_postgresql_formats_no_decimal_where_exact_decimals_are_off(postgres):
     query = "{ vals { children { price amount } } }"
     sent = {
         exact: transpile(
-            statement(model(["price", "amount"], exact), query)[1],
+            _indexed(statement(model(["price", "amount"], exact), query)[1]),
             "postgres",
             generated=True,
             json_build_object=True,
@@ -481,16 +490,23 @@ def test_a_masked_column_reads_null_on_clickhouse(clickhouse, column):
 
 
 @pytest.mark.parametrize("place", ["ordered list", "one of each in a list"])
-@pytest.mark.parametrize("product, per_row", [("greenplum", False), ("yugabytedb", True)])
-def test_greenplum_is_read_by_grouped_reads_alone(place, product, per_row):
-    """Its segments lose the rows of a lateral whose parent another segment holds (REQ-2404)."""
+@pytest.mark.parametrize("product", ["greenplum", "yugabytedb"])
+@pytest.mark.parametrize("indexed", [True, False])
+def test_greenplum_is_read_by_grouped_reads_alone(place, product, indexed):
+    """Its segments lose the rows of a lateral whose parent another segment holds, and any other
+    product's reads are per row where the key is known to be indexed alone (REQ-2404)."""
     from provisa.transpiler.transpile import lowered_statement
     from tests.nested_values import model, statement
 
     _root, sql = statement(model([]), PLACES[place][0].format(fields="id"))
     written = lowered_statement(
-        sql, "postgres", generated=True, engine_kind=product, json_build_object=True
+        _indexed(sql) if indexed else sql,
+        "postgres",
+        generated=True,
+        engine_kind=product,
+        json_build_object=True,
     ).text()
+    per_row = indexed and product != "greenplum"
     assert ("LATERAL" in written) is per_row
     assert ('ORDER BY "_rows"."_row"' in written) is not per_row
 

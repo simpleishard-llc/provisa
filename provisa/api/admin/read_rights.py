@@ -39,6 +39,8 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
+from provisa.core.view_builds import built_view
+
 if TYPE_CHECKING:
     from provisa.core.database import Connection
     from provisa.core.repositories.integrity import Dependent
@@ -126,6 +128,7 @@ async def _readable(conn: "Connection", reader: DependentsReader, dependent: "De
     from provisa.core.schema_org import (
         materialized_views,
         metrics,
+        registered_tables,
         rls_rules,
         table_columns,
         tag_assignments,
@@ -163,10 +166,15 @@ async def _readable(conn: "Connection", reader: DependentsReader, dependent: "De
         ).fetchone()
         return row is not None and await _tag_assignment_readable(conn, reader, dict(row._mapping))
     if kind == "materialized_view":
-        # A view's storage row is kept under ``view-<table name>`` (integrity._attributes); any
-        # other materialized view is named by the tables it reads.
-        if str(key).startswith("view-"):
-            names = [str(key)[len("view-") :]]
+        # A view's storage row is kept under its build's id (core.view_builds); any other materialized view is named by the tables it reads.
+        view = built_view(str(key))
+        if view is not None:
+            res = await conn.execute_core(
+                select(registered_tables.c.id).where(
+                    registered_tables.c.schema_name + "." + registered_tables.c.table_name == view
+                )
+            )
+            tables = [r.id for r in res.fetchall()]
         else:
             row = (
                 await conn.execute_core(
@@ -174,7 +182,7 @@ async def _readable(conn: "Connection", reader: DependentsReader, dependent: "De
                 )
             ).fetchone()
             names = list(row.source_tables or []) if row is not None else []
-        tables = await _tables_named(conn, names)
+            tables = await _tables_named(conn, names)
         return bool(tables) and all(reader.column(t, None) for t in tables)
     return True
 

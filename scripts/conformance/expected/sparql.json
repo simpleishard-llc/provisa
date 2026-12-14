@@ -1874,22 +1874,10 @@
       "reason": "403: Table 'ontology.d000_t0' belongs to domain 'ontology' which is not in role's domain_access"
     },
     {
-      "case": "syntax-query::test_35a",
-      "job": "SPARQL-G11",
-      "since": "2026-11-22",
-      "reason": "400: The engine refused the query: Parser Error: SELECT clause without selection list"
-    },
-    {
       "case": "syntax-query::test_36a",
       "job": "SPARQL-G7",
       "since": "2026-11-22",
       "reason": "400: Sub-SELECTs are not supported"
-    },
-    {
-      "case": "syntax-query::test_38a",
-      "job": "SPARQL-G11",
-      "since": "2026-11-22",
-      "reason": "400: The engine refused the query: Parser Error: SELECT clause without selection list"
     },
     {
       "case": "syntax-query::test_4",

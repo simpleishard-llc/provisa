@@ -118,11 +118,7 @@ else
 fi
 
 # --- one shared fakeredis TCP server (cache for both regions) ---
-"$PY" - "$REDIS_PORT" <<'PY' &
-import sys, fakeredis
-srv = fakeredis.TcpFakeServer(("127.0.0.1", int(sys.argv[1])), server_type="redis")
-srv.serve_forever()
-PY
+"$PY" -m provisa.core.fake_redis_server "$REDIS_PORT" &
 echo $! >>"$PIDS_FILE"
 REDIS_URL="redis://127.0.0.1:$REDIS_PORT/0"
 

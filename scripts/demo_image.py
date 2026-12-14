@@ -18,7 +18,10 @@
     ``DIR/demo-image.json`` records the commit and each version (provisa.core.demo_image). A bundle
     built from a later commit, or from one outside that history (a dispatch on another branch), is
     never staged: code and its demos travel together. A published demo with no such bundle fails
-    the staging, by name.
+    the staging, by name, and so does a bundle carrying views built under names this code does not
+    read (:func:`misnamed_views`). A bundle built before the last change to its demo's directory is
+    named on stderr; with ``--release``, as a release build stages, it fails the staging
+    (:func:`changed_since`).
 
 ``prepare --staged DIR --image APP_IMAGE --work WORK --out TEMPLATES``
     every demo template the sandbox tier serves prepared and exported (REQ-2006, HOW THE DEMO
@@ -54,6 +57,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -143,18 +147,106 @@ def versions_for(names: list[str], commit: str, registry: bundles.Registry) -> d
     return chosen
 
 
-def stage(names: list[str], commit: str, out: Path, registry: bundles.Registry) -> StagedDemos:
+def changed_since(version: str, name: str, commit: str) -> str | None:
+    """The last commit that changed demo ``name``'s directory at ``commit``, when bundle
+    ``version`` was built without that change; None when it was built from the demo as it is
+    there."""
+    built = version.rpartition("-")[2]
+    home = f"demo/named/{name}"
+    same = _git("diff", "--quiet", built, commit, "--", home)
+    if same.returncode == 0:
+        return None
+    if same.returncode != 1:
+        raise StageError(f"git diff {built} {commit} -- {home}: {same.stderr.strip()}")
+    last = _git("log", "-1", "--format=%h (%cs)", "--abbrev=9", commit, "--", home)
+    if last.returncode != 0:
+        raise StageError(f"git log {commit} -- {home}: {last.stderr.strip()}")
+    return last.stdout.strip()
+
+
+def misnamed_views(home: Path) -> str | None:
+    """Why the views the bundle unpacked at ``home`` carries built are not the ones its
+    configuration names, or None: a bitemporal view's history (``seeded/views.json``) and the views
+    each region of a regions demo keeps (``seeded/regions/<region>/record.json``) are found by the
+    name their stored table has (view_table_name). A bundle built before that name last changed
+    would start the history again and leave a region's views unread, saying nothing."""
+    from provisa.api.demo_region_seed import REGIONS_DIR
+    from provisa.api.demo_replicas import SEED_DIR, views_seed_paths
+    from provisa.core.config_loader import read_config_with_includes
+    from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.federation.replica_address import view_table_name
+
+    _store, history = views_seed_paths(home)
+    regions = sorted((home / SEED_DIR / REGIONS_DIR).glob("*/record.json"))
+    if not history.exists() and not regions:
+        return None  # it carries no view built: each is built when its template is prepared
+    built = [
+        table
+        for table in read_config_with_includes(home / "config.yaml").get("tables") or []
+        if table["source_id"] == DERIVED_SOURCE_ID and table.get("materialize")
+    ]
+
+    def named(tables: list[dict]) -> set[str]:
+        return {view_table_name(t["schema"], t["table"]) for t in tables}
+
+    carried = [(record, "views", record.parent.name) for record in regions]
+    if history.exists():
+        carried.append((history, "tables", None))
+    for record, listed, region in carried:
+        wanted = named(
+            [t for t in built if t.get("region") == region]
+            if region is not None
+            else [t for t in built if t.get("business_key")]
+        )
+        held = set(json.loads(record.read_text())[listed])
+        if held != wanted:
+            return (
+                f"{record.relative_to(home)} carries the views {sorted(held)}, and its "
+                f"configuration's are stored as {sorted(wanted)}"
+            )
+    return None
+
+
+def stage(
+    names: list[str],
+    commit: str,
+    out: Path,
+    registry: bundles.Registry,
+    release: bool = False,
+) -> StagedDemos:
     """Pull the bundle of each demo of ``names`` built for ``commit`` into ``out``, a new
-    directory, and record them."""
+    directory, and record them. ``release``: refuse a bundle older than its demo's last change;
+    main's build only names it, its own bundle being published some time after the change lands."""
     if out.exists():
         raise StageError(f"{out} exists; the demo image is staged into a new directory")
     chosen = versions_for(names, commit, registry)
+    stale = [
+        f"{name} {version}: its demo last changed in {change}"
+        for name, version in chosen.items()
+        if (change := changed_since(version, name, commit)) is not None
+    ]
+    if stale and release:
+        raise StageError(
+            "these bundles must be built again (demo-bundles.yml), they are older than their "
+            f"demos: {'; '.join(stale)}"
+        )
+    for old_bundle in stale:
+        print(f"older than its demo: {old_bundle}", file=sys.stderr)
     out.mkdir(parents=True)
+    old = []
     for name, version in chosen.items():
         target = out / name / version
         target.parent.mkdir()
         registry.pull(name, version, target, bundles.running_provisa())
+        why = misnamed_views(target)
+        if why is not None:
+            old.append(f"{name} {version}: {why}")
         print(f"demo {name}: staged {version}")
+    if old:
+        raise StageError(
+            "these bundles must be built again (demo-bundles.yml), their views are stored under "
+            f"other names: {'; '.join(old)}"
+        )
     staged = StagedDemos(commit, chosen)
     staged.write(out)
     return staged
@@ -451,6 +543,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument(
         "--registry", default=os.environ.get("PROVISA_DEMO_REGISTRY", bundles.PUBLISHED_AT)
     )
+    s.add_argument(
+        "--release", action="store_true", help="refuse a bundle older than its demo's last change"
+    )
     p = sub.add_parser("prepare", help="prepare and export every template for the demo image")
     p.add_argument("--staged", type=Path, required=True)
     p.add_argument("--image", required=True, help="the app image the demo image is built from")
@@ -480,7 +575,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"prepared {len(demos)} templates into {args.out}")
         return 0
     try:
-        staged = stage(offered_demos(), args.commit, args.out, bundles.Registry(args.registry))
+        registry = bundles.Registry(args.registry)
+        staged = stage(offered_demos(), args.commit, args.out, registry, args.release)
     except (StageError, bundles.BundleError) as refused:
         print(f"ERROR: {refused}", file=sys.stderr)
         return 2

@@ -43,6 +43,7 @@ def _table(name: str, *params: dict) -> dict:
     return {
         "id": TABLE,
         "source_id": "src",
+        "schema_name": "public",
         "table_name": name,
         "columns": [{"column_name": "id", "native_filter_type": None}, *params],
     }
