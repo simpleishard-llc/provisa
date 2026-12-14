@@ -4,7 +4,7 @@ Static, framework-free landing page for provisa.dev. No build step.
 
 ```text
 site/
-  index.html            hero (the words beside one query in eight languages and two roles' rows), job cards, one-model list and role proof, top sources, download, FAQ
+  index.html            hero (the words beside one query in eight languages and two roles' rows), the definition band, job cards, one-model list and role proof, top sources, download, FAQ
   register.html         free license registration form (REQ-1793)
   contact.html          Contact sales form; functions/api/contact.js mails it to SALES_INBOX (REQ-2286)
   start/                one page per home-page problem card: the pain, then a five-minute quick start

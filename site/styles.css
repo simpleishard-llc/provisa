@@ -197,6 +197,13 @@ code { font-family: var(--mono); font-size: .87rem; line-height: 1.7; color: #cb
   .stage-result { grid-column: 1 / -1; }
 }
 
+/* ── Home: the definition, a band of its own under the hero ── */
+.definition { padding: 52px 0; background: var(--bg-elev); border-block: 1px solid var(--border-soft); }
+.definition p {
+  margin: 0; max-width: 960px; font-size: clamp(1.3rem, 2.4vw, 1.75rem); line-height: 1.4;
+  font-weight: 600; letter-spacing: -0.015em; color: var(--text); text-wrap: balance;
+}
+
 /* ── Jobs: one project-sized entry point each ──────── */
 .jobs { padding: 64px 24px 8px; }
 .jobs-kicker {
