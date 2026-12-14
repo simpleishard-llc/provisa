@@ -503,6 +503,7 @@
       "registry_field_required": "Origine '{{source}}': l'autenticazione del registro degli schemi '{{method}}' richiede {{field}}",
       "registry_path_not_absolute": "Origine '{{source}}': {{field}} deve essere un percorso assoluto, ricevuto '{{path}}'",
       "column_scope_invalid": "La colonna '{{column}}' ha ambito '{{scope}}'; l'ambito di una colonna è uno tra {{scopes}}",
+      "declared_size_missing": "Colonna '{{column}}': per dichiararne la dimensione serve un tipo numerico con precisione e scala",
       "column_alias_taken": "Le colonne {{columns}} della tabella '{{table}}' hanno tutte l'alias '{{alias}}'; un alias di colonna è unico nella sua tabella",
       "column_field_name_taken": "Le colonne {{columns}} della tabella '{{table}}' sarebbero tutte il campo GraphQL '{{field}}'; date a una di esse un alias proprio",
       "microsoft_365_invalid": "Origine Microsoft 365 {{source}}: {{error}}",

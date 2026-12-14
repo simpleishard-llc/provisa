@@ -503,6 +503,7 @@
       "registry_field_required": "स्रोत '{{source}}': स्कीमा रजिस्ट्री प्रमाणीकरण '{{method}}' के लिए {{field}} आवश्यक है",
       "registry_path_not_absolute": "स्रोत '{{source}}': {{field}} निरपेक्ष पथ होना चाहिए, मिला '{{path}}'",
       "column_scope_invalid": "कॉलम '{{column}}' का स्कोप '{{scope}}' है; कॉलम का स्कोप इनमें से एक होता है: {{scopes}}",
+      "declared_size_missing": "कॉलम '{{column}}': इसका आकार घोषित करने के लिए परिशुद्धता और स्केल वाला संख्यात्मक प्रकार चाहिए",
       "column_alias_taken": "तालिका '{{table}}' के कॉलम {{columns}} सभी का उपनाम '{{alias}}' है; कॉलम उपनाम अपनी तालिका में अद्वितीय होता है",
       "column_field_name_taken": "तालिका '{{table}}' के कॉलम {{columns}} सभी GraphQL फ़ील्ड '{{field}}' बन जाएँगे; उनमें से एक को अपना उपनाम दें",
       "microsoft_365_invalid": "Microsoft 365 स्रोत {{source}}: {{error}}",
