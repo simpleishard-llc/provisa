@@ -46,6 +46,8 @@ import {
   useDeleteRelationships,
 } from "../hooks/useAdminQueries";
 import { useCodeResolverForm } from "../components/relationships/useCodeResolverForm";
+import { givenSizes, useSaveKeySizes } from "../components/relationships/keySizes";
+import { relationshipInput } from "../components/relationships/relationshipInput";
 import { tagLossInput, tagLossOf } from "../components/relationships/tagLoss";
 import { fetchActions } from "../api/actions";
 import type { TrackedFunction } from "../api/actions";
@@ -95,6 +97,7 @@ export function RelationshipsPage() {
   // REQ-2187: the ERD in the list's place, its state in the URL.
   const erd = useErdView();
   const { upsertRelationship } = useUpsertRelationship();
+  const saveKeySizes = useSaveKeySizes();
   const { deleteRelationship } = useDeleteRelationship();
   const [functions, setFunctions] = useState<TrackedFunction[]>([]);
   const [saving, setSaving] = useState<string | null>(null);
@@ -248,7 +251,16 @@ export function RelationshipsPage() {
     [deleteRelationship, refusal, refetchRels, closeDetail],
   );
 
-  const rs = useCodeResolverForm({ form, setForm, setShowForm, setSaveProblem, detail, refusal });
+  const rs = useCodeResolverForm({
+    form,
+    tables,
+    saveKeySizes,
+    setForm,
+    setShowForm,
+    setSaveProblem,
+    detail,
+    refusal,
+  });
 
   const handleAdd = useCallback(
     async (resolve?: TagLossResolution) => {
@@ -259,34 +271,13 @@ export function RelationshipsPage() {
       setSaveProblem("");
       let result: MutationResult;
       try {
+        const unsaved = await saveKeySizes(givenSizes(form, tables)); // REQ-826
+        if (unsaved !== null) {
+          setSaveProblem(unsaved);
+          return;
+        }
         result = await upsertRelationship(
-          {
-            id: form.id,
-            sourceTableId: form.sourceTableId,
-            targetTableId: form.targetType === "table" ? form.targetTableId : "",
-            sourceColumn: form.sourceColumn,
-            targetColumn: form.targetType === "table" ? form.targetColumn : "",
-            cardinality: form.targetType === "function" ? "one-to-many" : form.cardinality,
-            materialize: form.materialize,
-            refreshInterval: parseInt(form.refreshInterval) || 300,
-            targetFunctionName: form.targetType === "function" ? form.targetFunctionName : null,
-            functionArg: form.targetType === "function" ? form.functionArg : null,
-            alias: form.alias || null,
-            graphqlAlias: form.graphqlAlias || null,
-            disableCypher: form.disableCypher,
-            sameEntity: form.sameEntity,
-            // REQ-2371: a picked kind confirms it; none picked takes the suggested kind.
-            relationKind: form.relationKind || null,
-            // REQ-1586: the junction declaration saves with the edge.
-            viaTable: form.viaTable,
-            viaSourceColumn: form.viaSourceColumn,
-            viaTargetColumn: form.viaTargetColumn,
-            viaTypeColumn: form.viaTypeColumn || null,
-            viaTypeValue: form.viaTypeValue || null,
-            viaLabelSource: form.viaLabelSource,
-            parameters: form.parameters,
-            ...tagLossInput(resolve),
-          },
+          { ...relationshipInput(form), ...tagLossInput(resolve) },
           true,
         );
       } catch (err) {
@@ -309,11 +300,11 @@ export function RelationshipsPage() {
       // The relationship exists now, with everything else at its defaults: it is selected in the
       // list and its detail opens in edit, where the rest is filled in.
       openDetail(form.id);
-      setEditingRel({ ...form, originalId: form.id });
+      setEditingRel({ ...form, originalId: form.id, keySizes: {} });
       setForm(EMPTY_FORM);
       setShowForm(false);
     },
-    [form, upsertRelationship, openDetail],
+    [form, tables, saveKeySizes, upsertRelationship, openDetail],
   );
 
   const handleEditSave = useCallback(
@@ -322,37 +313,13 @@ export function RelationshipsPage() {
       setSaving(editingRel.originalId || editingRel.id);
       setSaveProblem("");
       try {
+        const unsaved = await saveKeySizes(givenSizes(editingRel, tables)); // REQ-826
+        if (unsaved !== null) {
+          setSaveProblem(unsaved);
+          return;
+        }
         const result = await upsertRelationship(
-          {
-            id: editingRel.id,
-            sourceTableId: editingRel.sourceTableId,
-            targetTableId: editingRel.targetType === "table" ? editingRel.targetTableId : "",
-            sourceColumn: editingRel.sourceColumn,
-            targetColumn: editingRel.targetType === "table" ? editingRel.targetColumn : "",
-            cardinality:
-              editingRel.targetType === "function" ? "one-to-many" : editingRel.cardinality,
-            materialize: editingRel.materialize,
-            refreshInterval: parseInt(editingRel.refreshInterval) || 300,
-            targetFunctionName:
-              editingRel.targetType === "function" ? editingRel.targetFunctionName : null,
-            functionArg: editingRel.targetType === "function" ? editingRel.functionArg : null,
-            alias: editingRel.alias || null,
-            graphqlAlias: editingRel.graphqlAlias || null,
-            disableCypher: editingRel.disableCypher,
-            sameEntity: editingRel.sameEntity,
-            // REQ-2371: a picked kind confirms it; none picked keeps the stored kind.
-            relationKind: editingRel.relationKind || null,
-            // REQ-1586: the junction declaration saves with the edge.
-            viaTable: editingRel.viaTable,
-            viaSourceColumn: editingRel.viaSourceColumn,
-            viaTargetColumn: editingRel.viaTargetColumn,
-            viaTypeColumn: editingRel.viaTypeColumn || null,
-            viaTypeValue: editingRel.viaTypeValue || null,
-            viaLabelSource: editingRel.viaLabelSource,
-            // REQ-2099: the parameters the edge feeds save with it.
-            parameters: editingRel.parameters,
-            ...tagLossInput(resolve),
-          },
+          { ...relationshipInput(editingRel), ...tagLossInput(resolve) },
           editingRel.id !== editingRel.originalId, // renamed: made anew, the old one deleted
         );
         const lost = tagLossOf(result);
@@ -375,7 +342,7 @@ export function RelationshipsPage() {
         setSaving(null);
       }
     },
-    [editingRel, upsertRelationship, deleteRelationship],
+    [editingRel, tables, saveKeySizes, upsertRelationship, deleteRelationship],
   );
 
   // The refused save or delete again, as the reader resolved its tags.
@@ -892,7 +859,13 @@ export function RelationshipsPage() {
         discovery={discovery}
         tables={tables}
         defaultDomains={domainsEnabled ? [...checkedDomains] : []}
-        suggestions={{ tableDomainById, tableNameById, tableColumnsById, onApplied: handleApplied }}
+        suggestions={{
+          tables,
+          tableDomainById,
+          tableNameById,
+          tableColumnsById,
+          onApplied: handleApplied,
+        }}
       />
       {discoverMsg && (
         <Text c="var(--approve)" mb="md" fz="0.875rem" data-testid="rels-discover-msg">

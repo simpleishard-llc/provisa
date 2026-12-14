@@ -272,6 +272,7 @@ def _build_visible_tables(  # REQ-008, REQ-039, REQ-363
                 enable_group_by=bool(table.get("enable_group_by", False)),
                 read_only=bool(table.get("view_sql")),  # REQ-1157: MV/view → query-only
                 time_travel=si.time_travel.get(table_id),  # REQ-1163
+                exact_decimals=si.exact_decimals,  # REQ-2171
                 write_ops=frozenset(table["write_ops"]),
                 # REQ-2272: only a table whose format decides its writes carries a limit.
                 write_limit=table.get("write_limit"),
@@ -1005,6 +1006,7 @@ def _build_aggregate_query_field(
         _agg_field_names(t),
         agg_fields_type,
         hasura=t.hasura,
+        exact_decimals=t.exact_decimals,
     )
     if not agg_type:
         return None
@@ -1044,7 +1046,11 @@ def _build_group_by_query_field(
 
     if agg_fields_type is None:
         agg_fields_type = build_agg_fields_type(
-            t.type_name, t.visible_columns, t.column_metadata, _agg_field_names(t)
+            t.type_name,
+            t.visible_columns,
+            t.column_metadata,
+            _agg_field_names(t),
+            exact_decimals=t.exact_decimals,
         )
 
     # REQ-655: aggregates field accepts where: arg for FILTER (WHERE ...) per function. REQ-194: a
@@ -1583,6 +1589,7 @@ def generate_schema(
                 _agg_field_names(t),
                 metrics=t.metrics,  # REQ-1319: metrics block inside the aggregate result
                 hasura=t.hasura,
+                exact_decimals=t.exact_decimals,
             )
 
         # REQ-653: table-level enable_aggregates gates the _aggregate root field.

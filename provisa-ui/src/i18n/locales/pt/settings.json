@@ -924,6 +924,16 @@
         "label": "Meta de cobertura da ontologia",
         "help": "A parcela de colunas não técnicas, em percentagem, que a ontologia deve cobrir. Não definida até que você a defina: o Context Health mostra a cobertura em qualquer caso e só a compara com a meta quando há uma definida."
       }
+    },
+    "responses": {
+      "exact_decimals": {
+        "label": "Decimais exatos em JSON",
+        "help": "Desativado, um decimal em uma resposta JSON é um número, com os dígitos que o PostgreSQL escreve. Ativado, é uma string dos seus dígitos exatos. NaN e Infinity são strings nos dois casos. Isso se aplica a todas as respostas JSON, no nível superior e em valores aninhados. OData e RDF mantêm as formas dos seus próprios padrões.",
+        "confirm": {
+          "on": "Ativar os decimais exatos envia cada decimal como string. Clientes que esperam números precisam convertê-los, as respostas ficam maiores e os valores aninhados dão mais trabalho para escrever.",
+          "off": "Desativar os decimais exatos envia cada decimal como número. Os dígitos enviados continuam exatos, mas um cliente que lê números como double, como o JavaScript, arredonda depois de cerca de 15 dígitos."
+        }
+      }
     }
   }
 }

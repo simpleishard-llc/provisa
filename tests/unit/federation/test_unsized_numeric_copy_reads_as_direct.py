@@ -42,6 +42,11 @@ from tests.governed_pg import governed_database
 from tests.helpers import registry_column
 from tests.sql_text import apply_governance
 
+#: What a source's numeric with no size registers as: as it is, or, from PostgreSQL, with the size
+#: measured from its values, the bare type it was measured for its native type.
+UNSIZED = {"data_type": "numeric", "native_type": None}
+MEASURED = {"data_type": "numeric(38,1)", "native_type": "numeric"}
+
 VALUES = {
     "one decimal": ["0.3"],
     "five decimals": ["0.12345"],
@@ -61,10 +66,12 @@ def rows(request) -> list[dict]:
     return [{"id": i, "ratio": Decimal(v)} for i, v in enumerate(request.param)]
 
 
-def _governed(sql: str = "SELECT ratio FROM sales.orders ORDER BY id") -> str:
+def _governed(
+    sql: str = "SELECT ratio FROM sales.orders ORDER BY id", column: dict = UNSIZED
+) -> str:
     gov = GovernanceContext()
     gov.table_map = {"sales.orders": 1, "orders": 1}
-    gov.all_columns = {1: [("id", "integer"), ("ratio", "numeric")]}
+    gov.all_columns = {1: [("id", "integer"), ("ratio", column["data_type"])]}
     return apply_governance(sql, gov)
 
 
@@ -74,10 +81,10 @@ def _direct(pg, rows: list[dict]) -> list[tuple]:
     return answer
 
 
-def _landing_columns() -> list[tuple[str, str]]:
+def _landing_columns(column: dict = UNSIZED) -> list[tuple[str, str]]:
     columns = [
         Column(name="id", data_type="integer", visible_to=["*"]),
-        Column(name="ratio", data_type="numeric", visible_to=["*"]),
+        Column(name="ratio", visible_to=["*"], **column),
     ]
     source = Source(
         id="pg", type=SourceType.postgresql, host="h", port=5432, database="d", username="u"
@@ -161,7 +168,37 @@ STATEMENTS = {
 }
 
 
-def _hot_rows(rows: list[dict]) -> dict[str, HotTableEntry]:
+#: The same, of a column whose size was measured when every value had one decimal.
+MEASURED_STATEMENTS = {
+    "measured comparison": (
+        ["0.1", "0.14"],
+        "SELECT count(*) FROM sales.orders WHERE ratio > 0.1",
+        [(1,)],
+    ),
+    "measured sum": (
+        ["0.1", "0.14"],
+        "SELECT sum(ratio) FROM sales.orders",
+        [(Decimal("0.24"),)],
+    ),
+    "measured bare": (
+        ["0.1", "0.14"],
+        "SELECT ratio FROM sales.orders ORDER BY id",
+        [(Decimal("0.1"),), (Decimal("0.14"),)],
+    ),
+    "measured distinct": (
+        ["0.1", "0.14"],
+        "SELECT count(DISTINCT ratio) FROM sales.orders",
+        [(2,)],
+    ),
+}
+CASES = [
+    pytest.param(column, *statement, id=name)
+    for column, statements in ((UNSIZED, STATEMENTS), (MEASURED, MEASURED_STATEMENTS))
+    for name, statement in statements.items()
+]
+
+
+def _hot_rows(rows: list[dict], column: dict) -> dict[str, HotTableEntry]:
     """The rows a statement over the table, held by the hot tier, is given to read in its place on
     a DuckDB engine."""
     entry = HotTableEntry(
@@ -172,12 +209,12 @@ def _hot_rows(rows: list[dict]) -> dict[str, HotTableEntry]:
         pk_column="id",
         rows=rows,
         column_names=["id", "ratio"],
-        column_types={"id": "integer", "ratio": "numeric"},
+        column_types={"id": "integer", "ratio": column["data_type"]},
         is_api=False,
     )
     columns = [
         {"column_name": "id", "data_type": "integer"},
-        {"column_name": "ratio", "data_type": "numeric"},
+        {"column_name": "ratio", **column},
     ]
     state = SimpleNamespace(
         tables=[{"id": 1, "table_name": "orders", "columns": columns}],
@@ -187,7 +224,7 @@ def _hot_rows(rows: list[dict]) -> dict[str, HotTableEntry]:
     return _StatementHot(manager, state, [1]).entries
 
 
-def _may_be_promoted() -> bool:
+def _may_be_promoted(column: dict) -> bool:
     """Whether the table, busy on a DuckDB engine, is one Hot promotion may replicate."""
     table = SimpleNamespace(
         id=1,
@@ -198,7 +235,7 @@ def _may_be_promoted() -> bool:
         load_protected=None,
         change_signal=None,
         cache_ttl=None,
-        columns=[registry_column("id", "integer"), registry_column("ratio", "numeric")],
+        columns=[registry_column("id", "integer"), registry_column("ratio", **column)],
         row_materialize=False,
         region=None,
     )
@@ -215,39 +252,41 @@ def _may_be_promoted() -> bool:
     return bool(judged)
 
 
-@pytest.mark.parametrize("statement", STATEMENTS.values(), ids=STATEMENTS.keys())
-def test_a_statement_answers_the_same_with_the_table_held_hot(pg, statement):
-    values, sql, answer = statement
+@pytest.mark.parametrize(("column", "values", "sql", "answer"), CASES)
+def test_a_statement_answers_the_same_with_the_table_held_hot(pg, column, values, sql, answer):
     rows = [{"id": i, "ratio": Decimal(v)} for i, v in enumerate(values)]
-    quiet = pg.answer(_governed(sql), {"sales.orders": rows})
+    quiet = pg.answer(_governed(sql, column), {"sales.orders": rows})
     assert quiet == answer
     busy = quiet
-    for entry in _hot_rows(rows).values():
+    for entry in _hot_rows(rows, column).values():
         inlined = transpile(
-            build_values_cte_sql(_governed(sql), "orders", entry), "duckdb", generated=True
+            build_values_cte_sql(_governed(sql, column), "orders", entry), "duckdb", generated=True
         )
         with duckdb.connect() as engine:
             busy = engine.execute(inlined).fetchall()
     assert busy == quiet
 
 
-@pytest.mark.parametrize("statement", STATEMENTS.values(), ids=STATEMENTS.keys())
-def test_a_statement_answers_the_same_with_the_table_promoted(pg, statement, tmp_path):
-    values, sql, answer = statement
+@pytest.mark.parametrize(("column", "values", "sql", "answer"), CASES)
+def test_a_statement_answers_the_same_with_the_table_promoted(
+    pg, column, values, sql, answer, tmp_path
+):
     rows = [{"id": i, "ratio": Decimal(v)} for i, v in enumerate(values)]
-    quiet = pg.answer(_governed(sql), {"sales.orders": rows})
+    quiet = pg.answer(_governed(sql, column), {"sales.orders": rows})
     assert quiet == answer
     busy = quiet
-    if _may_be_promoted():
+    if _may_be_promoted(column):
         path = str(tmp_path / "materialize.duckdb")
         get_broker(path).land(
             "sales",
             "orders",
-            _landing_columns(),
+            _landing_columns(column),
             rows,
             change_signal="ttl",
             watermark_column=None,
         )
         with duckdb.connect(path, read_only=True) as store:
-            busy = store.execute(transpile(_governed(sql), "duckdb", generated=True)).fetchall()
+            busy = store.execute(
+                transpile(_governed(sql, column), "duckdb", generated=True)
+            ).fetchall()
     assert busy == quiet

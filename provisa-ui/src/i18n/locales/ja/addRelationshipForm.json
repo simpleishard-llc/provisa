@@ -9,6 +9,7 @@
     "sourceTableLabel": "ソーステーブル",
     "sourceColumnLabel": "ソース列",
     "selectPlaceholder": "選択...",
+    "keySizeLabel": "{{column}} のサイズ",
     "targetTypeLabel": "ターゲットタイプ",
     "targetTypeTable": "テーブル",
     "targetTypeFunction": "関数（計算値）",

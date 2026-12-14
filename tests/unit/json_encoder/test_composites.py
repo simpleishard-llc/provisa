@@ -44,13 +44,17 @@ _PERSON = pa.struct(
 )
 
 
-def _graphql(batch: pa.RecordBatch) -> list:
-    doc = json.loads(rs.encode_response([batch], [C(n) for n in batch.schema.names], "t"))
+def _graphql(batch: pa.RecordBatch, exact: bool = False) -> list:
+    doc = json.loads(
+        rs.encode_response([batch], [C(n, exact=exact) for n in batch.schema.names], "t")
+    )
     return doc["data"]["t"]
 
 
-def _rest(batch: pa.RecordBatch) -> list:
-    return json.loads(rs.encode_rest([batch], [C(n) for n in batch.schema.names]))["data"]
+def _rest(batch: pa.RecordBatch, exact: bool = False) -> list:
+    return json.loads(rs.encode_rest([batch], [C(n, exact=exact) for n in batch.schema.names]))[
+        "data"
+    ]
 
 
 SURFACES = [_graphql, _rest]
@@ -73,7 +77,9 @@ def test_a_nested_composite_writes_each_field_by_the_column_rules(surface):
         "seen": datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc),
     }
     b = pa.record_batch({"p": pa.array([person], _PERSON)})
-    assert surface(b) == [
+    (off,) = surface(b)
+    assert off["p"]["balance"] == 10.5  # exact decimals off (REQ-2171)
+    assert surface(b, exact=True) == [
         {
             "p": {
                 "name": "Ada",

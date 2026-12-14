@@ -9,7 +9,7 @@
 # permission from the copyright holder.
 
 """A value inside a relationship's list or object, or an aggregate's ``nodes``, reads as the same
-column does at the top level (REQ-1867, REQ-2171): a decimal as the string of its digits, a
+column does at the top level (REQ-1867, REQ-2171): a decimal in the form responses.exact_decimals gives it, a
 timestamp with its T and its offset's minutes, binary as ``\\x00ff``, NaN and the infinities as
 text. Each column is read at the top level and at every place a row nests, on PostgreSQL read
 directly (through the encoder's libpq reader), on DuckDB and on ClickHouse (embedded chdb), each
@@ -19,6 +19,7 @@ through its engine's own transpile. Trino: tests/integration/test_nested_values_
 
 from __future__ import annotations
 
+import json
 import uuid
 from types import SimpleNamespace
 
@@ -35,7 +36,7 @@ from provisa.executor.drivers.duckdb_arrow import LOSSLESS_ARROW
 from provisa.transpiler.json_member import MARKER
 from provisa.transpiler.transpile import transpile, transpile_to_duckdb
 from tests.bound_statements import ch, ch_authored
-from tests.nested_values import COLUMNS, PLACES, differences, nested_values
+from tests.nested_values import COLUMNS, PLACES, decimal_texts, differences, nested_values
 
 _UUID = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
 
@@ -63,6 +64,8 @@ _PG_ROWS = [
     "NULL, 'x', '1'",
     ", ".join(["NULL"] * 18),
 ]
+#: Exact decimals off, which is the default, and on (REQ-2171, JSON FORM SETTINGS).
+_EITHER = pytest.mark.parametrize("exact", [False, True], ids=["numbers", "exact decimals"])
 #: PostgreSQL holds a decimal that is no number; DuckDB and ClickHouse hold none.
 _PG_NAN = ("price", "'NaN'")
 
@@ -103,7 +106,7 @@ def postgres(embedded_postgres):
             return je._encoders().RowBatches([cur.fetchall()], types)
         return je.result_batches(_Result([raw]))
 
-    yield SimpleNamespace(con=con, run=run)
+    yield SimpleNamespace(con=con, run=run, dialect="postgres")
     con.close()
     with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as admin:
         admin.execute(pgsql.SQL("DROP DATABASE {}").format(pgsql.Identifier(name)))
@@ -149,7 +152,7 @@ def duck():
     def run(root, sql):
         return je.arrow_batches(con.sql(transpile_to_duckdb(sql, generated=True)).to_arrow_reader())
 
-    yield SimpleNamespace(con=con, run=run)
+    yield SimpleNamespace(con=con, run=run, dialect="duckdb")
     con.close()
 
 
@@ -205,26 +208,84 @@ def clickhouse():
     def run(root, sql):
         return je.result_batches(runtime.run_sync(ch(sql, generated=True)))
 
-    yield SimpleNamespace(run=run)
+    yield SimpleNamespace(run=run, dialect="clickhouse")
     does("DROP TABLE IF EXISTS public.vals")
 
 
-def test_on_postgresql_read_directly(postgres):
-    said = differences(list(COLUMNS), postgres.run)
+@_EITHER
+def test_on_postgresql_read_directly(postgres, exact):
+    said = differences(list(COLUMNS), postgres.run, exact_decimals=exact)
     assert not said, "\n".join(said)
 
 
-def test_on_duckdb(duck):
+@_EITHER
+def test_on_duckdb(duck, exact):
     # ttz: the top level reads a timetz as PostgreSQL's text of it (+02) on an engine and as the
     # encoder writes one (+02:00) on PostgreSQL read directly; the nested form is the second.
-    said = differences([c for c in COLUMNS if c != "ttz"], duck.run)
+    columns = [c for c in COLUMNS if c != "ttz"]
+    said = differences(columns, duck.run, exact_decimals=exact, written_by="duckdb")
     assert not said, "\n".join(said)
+
+
+#: ``price`` and ``amount``, as PostgreSQL writes their digits.
+_DIGITS = {
+    "price": {1: "12.50", 2: "-99999999.90", 3: "0.00", 4: "0.01", 5: "1.00", 6: "1.10", 7: None},
+    "amount": {
+        1: "12.5000000000",
+        2: "1234567890123456789012345678.0123456789",
+        3: "0.0000000000",
+        4: "0.0000000010",
+        5: "-1.0000000000",
+        7: None,
+    },
+}
+
+
+@_EITHER
+@pytest.mark.parametrize("place", [None, *PLACES])
+@pytest.mark.parametrize("engine", ["postgres", "duck", "clickhouse"])
+@pytest.mark.parametrize("column", list(_DIGITS))
+def test_a_decimal_is_its_digits_as_the_setting_writes_them(request, engine, column, place, exact):
+    """REQ-2171 (JSON FORM SETTINGS): off, the JSON number of PostgreSQL's digits, the zeros of its
+    scale kept and no exponent; on, the string of them. At the top level and nested alike."""
+    held = request.getfixturevalue(engine)
+    read = decimal_texts(column, held.run, place, exact, held.dialect)
+    for i, digits in _DIGITS[column].items():
+        assert read[i] == (None if digits is None else (str if exact else float, digits)), i
+
+
+@_EITHER
+@pytest.mark.parametrize("place", [None, *PLACES])
+def test_a_decimal_that_is_no_number_is_its_string_either_way(postgres, place, exact):
+    """JSON has no NaN: PostgreSQL's own form of one is its string."""
+    assert decimal_texts("price", postgres.run, place, exact)[90] == (str, "NaN")
+
+
+def test_postgresql_formats_no_decimal_where_exact_decimals_are_off(postgres):
+    """REQ-2171: the number is the one PostgreSQL's own JSON writes; no cast or format is asked."""
+    from tests.nested_values import model, statement
+
+    query = "{ vals { children { price amount } } }"
+    sent = {
+        exact: transpile(
+            statement(model(["price", "amount"], exact), query)[1],
+            "postgres",
+            generated=True,
+            json_build_object=True,
+        )
+        for exact in (False, True)
+    }
+    # The row PostgreSQL writes as JSON under its columns' names (REQ-2404).
+    unformatted = 'SELECT "t1"."price" AS "price", "t1"."amount" AS "amount" FROM'
+    assert unformatted in sent[False]
+    assert unformatted not in sent[True]
 
 
 @pytest.mark.parametrize("place", list(PLACES))
 @pytest.mark.parametrize("engine", ["postgres", "duck"])
 def test_a_zoned_time_has_its_offsets_minutes(request, engine, place):
-    read = nested_values("ttz", request.getfixturevalue(engine).run, place)
+    held = request.getfixturevalue(engine)
+    read = nested_values("ttz", held.run, place, written_by=held.dialect)
     assert {i: read[i] for i in range(1, 8)} == {
         1: "03:04:05+02:00",
         2: "03:04:05.5-03:30",
@@ -252,21 +313,25 @@ _CH_ALONE = {
 }
 
 
-def test_on_clickhouse(clickhouse):
-    said = differences([c for c in _CH_TYPES if c not in _CH_ALONE], clickhouse.run)
+@_EITHER
+def test_on_clickhouse(clickhouse, exact):
+    columns = [c for c in _CH_TYPES if c not in _CH_ALONE]
+    said = differences(columns, clickhouse.run, exact_decimals=exact, written_by="clickhouse")
     assert not said, "\n".join(said)
 
 
 @pytest.mark.parametrize("place", list(PLACES))
 @pytest.mark.parametrize("column", list(_CH_ALONE))
 def test_the_nested_form_on_clickhouse(clickhouse, column, place):
-    assert nested_values(column, clickhouse.run, place) == _CH_ALONE[column]
+    read = nested_values(column, clickhouse.run, place, written_by="clickhouse")
+    assert read == _CH_ALONE[column]
 
 
 @pytest.mark.parametrize("engine", ["postgres", "duck", "clickhouse"])
 def test_a_real_reads_its_own_digits(request, engine):
     """As PostgreSQL's JSON writes it, not the digits of the double it widens to."""
-    read = nested_values("r", request.getfixturevalue(engine).run)
+    held = request.getfixturevalue(engine)
+    read = nested_values("r", held.run, written_by=held.dialect)
     assert {i: read[i] for i in range(1, 8)} == {
         1: 0.1,
         2: 16777216,
@@ -315,7 +380,7 @@ def test_a_year_outside_four_digits_reads_as_postgresqls_json(request, engine, p
         "(2, 2, '10000-01-01', '10000-01-01 00:00:00', '10000-01-01 00:00:00.1+00')",
     )
     for column, read in _PAST.items():
-        assert nested_values(column, run, place) == read
+        assert nested_values(column, run, place, written_by=held.dialect) == read
 
 
 @pytest.mark.parametrize("engine", ["postgres", "duck"])
@@ -324,7 +389,7 @@ def test_a_masked_column_reads_null(request, engine, column):
     """A mask gives an untyped NULL in the column's place (REQ-2131): each form takes it."""
     held = request.getfixturevalue(engine)
     run = _over(held.con, held.run, f"AS SELECT 1 AS id, 1 AS parent_id, NULL AS {column}", "")
-    assert nested_values(column, run) == {1: None}
+    assert nested_values(column, run, written_by=held.dialect) == {1: None}
 
 
 @pytest.mark.parametrize("column", [c for c in COLUMNS if c != "js"])
@@ -333,7 +398,7 @@ def test_a_masked_column_reads_null_on_clickhouse(clickhouse, column):
         masked = f"(SELECT 1 AS id, 1 AS parent_id, NULL AS {column})"
         return clickhouse.run(root, sql.replace('"public"."vals"', masked))
 
-    assert nested_values(column, run) == {1: None}
+    assert nested_values(column, run, written_by="clickhouse") == {1: None}
 
 
 def test_the_form_is_the_output_values_alone():
@@ -352,3 +417,35 @@ def test_the_form_is_the_output_values_alone():
     for dialect in ("postgres", "trino", "clickhouse", "snowflake", "mysql"):
         assert MARKER not in transpile(sql, dialect, generated=True).lower(), dialect
     assert MARKER not in transpile_to_duckdb(sql, generated=True).lower()
+
+
+@pytest.mark.parametrize(
+    ("array", "value", "written"),
+    [
+        (
+            "numeric(38,2)[]",
+            "[12345678901234567890123.40, NULL, -0.50]::DECIMAL(38,2)[]",
+            ["12345678901234567890123.40", None, "-0.50"],
+        ),
+        (
+            "numeric(5,2)[][]",
+            "[[1.50], [2.25, NULL]]::DECIMAL(5,2)[][]",
+            [["1.50"], ["2.25", None]],
+        ),
+        ("numeric(5,2)[]", "NULL::DECIMAL(5,2)[]", None),
+    ],
+)
+@pytest.mark.parametrize("exact", [False, True])
+def test_duckdb_hands_an_array_of_decimals_in_an_object_over_as_its_digits(
+    array, value, written, exact
+):
+    """REQ-2171: DuckDB's own JSON of one rounds its elements, so it writes their digits, which the
+    encoder writes as the setting says."""
+    from provisa.transpiler.json_member import array_kind, member_form
+
+    kind = array_kind(array, exact=exact)
+    assert kind is not None
+    form, _ = member_form(sqlglot.column("v"), kind, "duckdb")
+    sql = f"SELECT json_object('v', {form.sql(dialect='duckdb')}) FROM (SELECT {value} AS v)"
+    ((answered,),) = duckdb.connect().execute(sql).fetchall()
+    assert json.loads(answered) == {"v": written}

@@ -49,6 +49,8 @@ REGISTRY_ONLY_TABLES = {
     "cluster_nodes",
     # REQ-812: the platform state store's running client-started Kafka sinks. Portable metadata only.
     "running_sinks",
+    # REQ-1900: the platform state store's open MCP sessions. Portable metadata only.
+    "mcp_sessions",
     # REQ-1429: the platform state store's record of each coordinator's system catalogs.
     "engine_system_catalogs",
     "orgs",

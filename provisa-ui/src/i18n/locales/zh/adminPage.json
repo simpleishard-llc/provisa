@@ -106,7 +106,8 @@
         "telemetry": "遥测",
         "mcp": "MCP",
         "provisioning": "资源配置",
-        "bootstrap": "引导"
+        "bootstrap": "引导",
+        "responses": "响应"
       },
       "reason": {
         "not_in_choices": "请选择列出的值之一。",

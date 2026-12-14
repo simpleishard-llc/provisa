@@ -132,7 +132,7 @@ GOLDEN = {
     ],
     ("cockroachdb", "columns"): [
         (
-            "SELECT column_name, data_type, udt_name, NULL, NULL FROM "
+            "SELECT column_name, data_type, udt_name, NULL, NULL, numeric_precision, numeric_scale FROM "
             "information_schema.columns WHERE table_schema = %(p1)s AND "
             "table_name = %(p2)s ORDER BY ordinal_position",
             ("sch", "tbl"),
@@ -215,7 +215,7 @@ GOLDEN = {
     ],
     ("databricks", "columns"): [
         (
-            "SELECT column_name, data_type FROM "
+            "SELECT column_name, data_type, numeric_precision, numeric_scale FROM "
             "`cat`.information_schema.columns WHERE table_schema = ? AND "
             "table_name = ? ORDER BY ordinal_position NULLS LAST",
             ("sch", "tbl"),
@@ -325,7 +325,7 @@ GOLDEN = {
     ],
     ("fabric", "columns"): [
         (
-            "SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE "
+            "SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE FROM INFORMATION_SCHEMA.COLUMNS WHERE "
             "TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY CASE WHEN "
             "ORDINAL_POSITION IS NULL THEN 1 ELSE 0 END, ORDINAL_POSITION",
             ("sch", "tbl"),
@@ -365,7 +365,7 @@ GOLDEN = {
     ("hiveserver2", "tables"): [("SHOW TABLES IN `sch`", ())],
     ("mysql", "columns"): [
         (
-            "SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS WHERE "
+            "SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE FROM information_schema.COLUMNS WHERE "
             "TABLE_SCHEMA = %s AND TABLE_NAME = %s ORDER BY CASE WHEN "
             "ORDINAL_POSITION IS NULL THEN 1 ELSE 0 END, ORDINAL_POSITION",
             ("sch", "tbl"),
@@ -568,7 +568,7 @@ GOLDEN = {
     ],
     ("redshift", "columns"): [
         (
-            "SELECT column_name, data_type, udt_name, NULL, NULL FROM "
+            "SELECT column_name, data_type, udt_name, NULL, NULL, numeric_precision, numeric_scale FROM "
             "information_schema.columns WHERE table_schema = :p1 AND "
             "table_name = :p2 ORDER BY ordinal_position",
             ("sch", "tbl"),
@@ -614,7 +614,7 @@ GOLDEN = {
     ],
     ("saphana", "columns"): [
         (
-            'SELECT "COLUMN_NAME", "DATA_TYPE_NAME" FROM "SYS"."TABLE_COLUMNS" '
+            'SELECT "COLUMN_NAME", "DATA_TYPE_NAME", "LENGTH", "SCALE" FROM "SYS"."TABLE_COLUMNS" '
             'WHERE "SCHEMA_NAME" = :p1 AND "TABLE_NAME" = :p2 ORDER BY '
             '"POSITION" NULLS LAST',
             ("sch", "tbl"),
@@ -647,7 +647,7 @@ GOLDEN = {
     ],
     ("snowflake", "columns"): [
         (
-            "SELECT column_name, data_type FROM information_schema.columns "
+            "SELECT column_name, data_type, numeric_precision, numeric_scale FROM information_schema.columns "
             "WHERE table_schema = %(p1)s AND table_name = %(p2)s ORDER BY "
             "ordinal_position",
             ("sch", "tbl"),
@@ -683,7 +683,7 @@ GOLDEN = {
     ],
     ("sqlserver", "columns"): [
         (
-            "SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS "
+            "SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE FROM INFORMATION_SCHEMA.COLUMNS "
             "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY CASE WHEN "
             "ORDINAL_POSITION IS NULL THEN 1 ELSE 0 END, ORDINAL_POSITION",
             ("sch", "tbl"),
@@ -770,7 +770,7 @@ GOLDEN = {
     ],
     ("synapse", "columns"): [
         (
-            "SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS "
+            "SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE FROM INFORMATION_SCHEMA.COLUMNS "
             "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY CASE WHEN "
             "ORDINAL_POSITION IS NULL THEN 1 ELSE 0 END, ORDINAL_POSITION",
             ("sch", "tbl"),

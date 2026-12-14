@@ -156,6 +156,10 @@ def _result_type(func_name: str, table_id: int, phys: str, ctx: CompilationConte
     return registered_type(ctx, table_id, phys) if func_name in _SAME_TYPE else None
 
 
+#: The functions whose result is computed, a number on every engine and declared a Float, whatever
+#: column they read (REQ-1961).
+_COMPUTED = frozenset({"avg", "stddev", "variance"})
+
 #: Each aggregate function a field selects, as its node.
 _AGG_FUNCS: dict[str, type[exp.AggFunc]] = {
     "sum": exp.Sum,
@@ -199,6 +203,7 @@ def _build_agg_func_parts(
                 field_name=field_name,
                 nested_in=f"{agg_key}.{fn_key}",
                 integer=_integer_result(func_name, table_id, phys, ctx),
+                number=func_name in _COMPUTED,
                 data_type=_result_type(func_name, table_id, phys, ctx),
             )
         )
@@ -225,7 +230,12 @@ def _nodes_column(
     ColumnRef, the alias the table is read under and the reads joined to it, the tables it
     reads), or None when ``nodes`` is not selected. One statement: the rows are never read again
     beside it, nor joined back to the groups (REQ-196)."""
-    from provisa.compiler.sql_selection import empty_list_if_none, grouped_read, json_member
+    from provisa.compiler.sql_selection import (
+        empty_list_if_none,
+        grouped_read,
+        holds_decimals,
+        json_member,
+    )
 
     assert field_node.selection_set is not None
     nodes_sel: FieldNode | None = None
@@ -283,6 +293,8 @@ def _nodes_column(
         else:
             phys = ctx.exposed_to_physical.get((table.table_id, sel_name), sel_name)
             value = json_member(ctx, table, phys, _col(phys, root_alias), built)
+            if holds_decimals(ctx, table.table_id, phys):
+                built.decimals.add(key)
             pairs.append(key_value(key, value))
     if not pairs:
         return None
@@ -555,6 +567,7 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
                     field_name=col_aliases.get(func_name, {}).get(col_name, col_name),
                     nested_in=f"aggregate.{func_name}",
                     integer=_integer_result(func_name, table.table_id, phys, ctx),
+                    number=func_name in _COMPUTED,
                     data_type=_result_type(func_name, table.table_id, phys, ctx),
                 )
             )
