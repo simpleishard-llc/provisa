@@ -189,6 +189,7 @@
     "numericPrecision": "精度",
     "numericScale": "小數位數",
     "numericSizeNone": "未設定大小：按近似數讀取",
+    "numericSizeKey": "鍵欄需要大小：請指定精度和小數位數",
     "numericSizeExact": "精確：按這些位數讀取",
     "numericSizeInvalid": "精度為 1 至 {{max}}；小數位數為 0 至精度",
     "sqlAliasHeader": "SQL 別名",

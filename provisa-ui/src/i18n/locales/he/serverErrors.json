@@ -335,6 +335,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} היא תצוגת קטלוג של תחום meta ולא ניתן לקרוא אותה בהוראה אחת יחד עם טבלה של מקור נתונים: קראו אותן בשתי הוראות.",
+      "engine_starting": "מנוע השאילתות {{engine}} עדיין עולה, והשאילתה הזו זקוקה לו. נסה שוב בקרוב.",
       "function_unsupported": "ל-{{function}}() אין מקבילה ב-{{dialect}}."
     },
     "replication": {
@@ -590,6 +591,7 @@
       "table_not_in_graphql": "{{table}} אינה חשופה בסכמת GraphQL המהודרת של אף תפקיד",
       "table_not_in_cypher": "{{table}} אינה חשופה בסכמת הגרף Cypher המהודרת",
       "relationship_column_not_registered": "הקשר '{{relationship}}' מצטרף על עמודה שאינה רשומה בטבלה '{{table}}': {{columns}}. יש לרשום תחילה את העמודה בטבלה.",
+      "key_column_unsized": "לטבלה '{{table}}' יש מפתח על עמודה מספרית ללא דיוק וקנה מידה: {{columns}}. יש להגדיר גודל לעמודה.",
       "role_request_approved": "התפקיד {{role}} אושר עבור {{user}}",
       "column_request_approved": "קריאה הוענקה ל-{{roles}} ב-{{domain}}",
       "relationship_same_entity_unpaired": "לא ניתן לסמן את הקשר '{{relationship}}' כאותה ישות: העמודות מותאמות לפי הסדר, ומספר העמודות {{source_columns}} של {{source}} שונה ממספר העמודות {{target_columns}} של {{target}}"

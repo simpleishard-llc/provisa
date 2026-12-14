@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from provisa.core.http_failure import describe_http_failure
+from provisa.core.url_redaction import shown_address  # REQ-1575
 from provisa.reference_library import extract, store
 from provisa.reference_library.passages import cut
 
@@ -182,7 +183,7 @@ async def fetch(url: str, org_id: str | None) -> Content:
         ) as client:
             async with client.stream("GET", url) as response:
                 if response.status_code >= 400:
-                    raise FetchFailed(f"{url} answered {response.status_code}")
+                    raise FetchFailed(f"{shown_address(url)} answered {response.status_code}")
                 media_type, charset = _readable(
                     lambda: extract.media_type_of_response(
                         response.headers.get("content-type"), url
@@ -193,7 +194,7 @@ async def fetch(url: str, org_id: str | None) -> Content:
                     data += chunk
                     if len(data) > MAX_BYTES:
                         raise LibraryRefused(
-                            f"{url} serves more than {MAX_BYTES // (1024 * 1024)} MB"
+                            f"{shown_address(url)} serves more than {MAX_BYTES // (1024 * 1024)} MB"
                         )
     except httpx.HTTPError as exc:
         raise FetchFailed(f"could not be fetched: {describe_http_failure(exc)}") from None

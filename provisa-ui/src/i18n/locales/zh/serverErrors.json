@@ -335,6 +335,7 @@
     },
     "query": {
       "catalog_view_refused": "{{view}} 是 meta 域的目录视图,不能与数据源的表在同一条语句中读取:请用两条语句分别读取。",
+      "engine_starting": "查询引擎 {{engine}} 仍在启动,而此查询需要它。请稍后重试。",
       "function_unsupported": "{{function}}() 在 {{dialect}} 上没有对应形式。"
     },
     "replication": {
@@ -590,6 +591,7 @@
       "table_not_in_graphql": "{{table}} 未在任何角色的已编译 GraphQL 架构中公开",
       "table_not_in_cypher": "{{table}} 未在已编译的 Cypher 图架构中公开",
       "relationship_column_not_registered": "关系 '{{relationship}}' 通过未在表 '{{table}}' 中注册的列进行连接：{{columns}}。请先在该表中注册该列。",
+      "key_column_unsized": "表 '{{table}}' 的键使用了没有精度和小数位数的数值列：{{columns}}。请为该列指定大小。",
       "role_request_approved": "已为 {{user}} 批准角色 {{role}}",
       "column_request_approved": "已在 {{domain}} 中授予 {{roles}} 读取权限",
       "relationship_same_entity_unpaired": "关系 '{{relationship}}' 不能标记为同一实体：列按顺序配对，而 {{source}} 的 {{source_columns}} 与 {{target}} 的 {{target_columns}} 列数不同"

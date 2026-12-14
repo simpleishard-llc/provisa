@@ -51,8 +51,9 @@ fn py_err(e: Error) -> PyErr {
 }
 
 /// One column: `(field_name, nested_in, cardinality, is_agg, json, json_text, integer, number,
-/// row_id)`.
-type ColumnTuple = (String, Option<String>, Option<String>, bool, bool, Vec<String>, bool, bool, Option<RowIdName>);
+/// row_id, built)`; `built` is None for a value that is parsed, else whether JSON the engine built is
+/// checked before its bytes are written (`Mode::Built`).
+type ColumnTuple = (String, Option<String>, Option<String>, bool, bool, Vec<String>, bool, bool, Option<RowIdName>, Option<bool>);
 
 /// `ColumnRef.row_id`: `"number"` or `"row"`.
 struct RowIdName(nest::RowId);
@@ -70,14 +71,18 @@ impl<'py> FromPyObject<'py> for RowIdName {
 fn spec_of(columns: Vec<ColumnTuple>) -> Vec<Col> {
     columns
         .into_iter()
-        .map(|(field, nested_in, card, is_agg, json, json_text, integer, number, row_id)| Col {
+        .map(|(field, nested_in, card, is_agg, json, json_text, integer, number, row_id, built)| Col {
             row_id: row_id.map(|r| r.0),
             field,
             nested_in,
             one_to_many: card.as_deref() == Some("one-to-many"),
             is_agg,
             mode: if json {
-                Mode::Json(Arc::new(json_text.into_iter().map(String::into_bytes).collect::<HashSet<_>>()))
+                let paths = Arc::new(json_text.into_iter().map(String::into_bytes).collect::<HashSet<_>>());
+                match built {
+                    Some(checked) => Mode::Built { paths, checked },
+                    None => Mode::Json(paths),
+                }
             } else if integer {
                 Mode::Integer
             } else if number {
@@ -481,6 +486,13 @@ fn encode_odata_navigation<'py>(
     })
 }
 
+/// `holds_list_of(text, n) -> bool`: whether JSON text holds a list of exactly `n` entries, at any
+/// depth (`json::holds_list_of`).
+#[pyfunction]
+fn holds_list_of(text: &str, n: usize) -> bool {
+    json::holds_list_of(text.as_bytes(), n)
+}
+
 /// A submodule of `parent` named `name`, registered in sys.modules under its qualified name: the
 /// only place the import system finds an extension's submodules.
 fn submodule<'py>(parent: &Bound<'py, PyModule>, name: &str) -> PyResult<Bound<'py, PyModule>> {
@@ -503,6 +515,7 @@ pub fn module<'py>(py: Python<'py>, qualified: &str) -> PyResult<Bound<'py, PyMo
     m.add("ResponseRefused", py.get_type::<ResponseRefused>())?;
     m.add("ODataRefused", py.get_type::<ODataRefused>())?;
     m.add_class::<RowBatches>()?;
+    m.add_function(wrap_pyfunction!(holds_list_of, &m)?)?;
     m.add_function(wrap_pyfunction!(pyrows::prepare, &m)?)?;
     m.add_class::<pgraw::PgBatches>()?;
     m.add_function(wrap_pyfunction!(pgraw::prepare_pg, &m)?)?;

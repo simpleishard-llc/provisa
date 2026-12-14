@@ -42,7 +42,7 @@ from provisa.federation.sql_nodes import table as table_node
 from provisa.federation.land_guard import LandGuard
 from provisa.core.ir_types import to_ir
 from provisa.executor.result import QueryResult, ResultStream
-from provisa.federation.replica_decimals import Size, declared_size, resized, sized
+from provisa.federation.replica_decimals import Size, declared_size, resized, sizes_checked
 from provisa.federation.runtime_support import (
     close_cursor,
     open_cursor,
@@ -376,7 +376,7 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
                 cur.execute(f"CREATE TABLE {fq} ({cols_ddl})")
                 outcome = "created"
             elif have == want and not (
-                sized(columns)
+                sizes_checked(columns)
                 and resized(self._existing_decimals(cur, schema, table), columns, "fabric")
             ):
                 outcome = "kept"

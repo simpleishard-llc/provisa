@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::{Limits, Progress, Queue, Record, Refused};
+use crate::{Haste, Limits, Progress, Queue, Record, Refused};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -21,7 +21,8 @@ struct State<C> {
     phase: Phase,
     progress: Progress,
     /// The number of records the writer sleeps until; None while it is not sleeping. A caller
-    /// wakes it at that number alone, so a batch costs two wake-ups whatever its size.
+    /// wakes it at that number alone, so a batch costs two wake-ups whatever its size, and one of
+    /// `Haste::None` at a whole batch alone.
     wanted: Option<usize>,
     /// Callers held by a full queue.
     held: usize,
@@ -85,7 +86,7 @@ impl<C> Bounded<C> {
     }
 
     /// Accepts the record, waiting for room no later than `until`; else gives it back.
-    pub fn offer(&self, record: Record<C>, until: Instant) -> Result<(), Box<(Record<C>, Refused)>> {
+    pub fn offer(&self, record: Record<C>, haste: Haste, until: Instant) -> Result<(), Box<(Record<C>, Refused)>> {
         let mut waited_from = None;
         let mut state = self.lock();
         loop {
@@ -111,7 +112,11 @@ impl<C> Bounded<C> {
         }
         state.records.push_back(record);
         state.progress.accepted += 1;
-        let wake = state.wanted.is_some_and(|wanted| state.records.len() >= wanted);
+        let enough = |wanted: usize| match haste {
+            Haste::Wake => wanted,
+            Haste::None => self.limits.batch.min(self.limits.capacity),
+        };
+        let wake = state.wanted.is_some_and(|wanted| state.records.len() >= enough(wanted));
         if wake {
             state.wanted = None;
         }
@@ -151,13 +156,13 @@ impl<C> Bounded<C> {
 }
 
 impl<C: Send + Sync> Queue<C> for Bounded<C> {
-    fn enqueue(&self, record: Record<C>, deadline: Option<Instant>) -> Result<(), Refused> {
+    fn enqueue(&self, record: Record<C>, haste: Haste, deadline: Option<Instant>) -> Result<(), Refused> {
         let until = deadline.unwrap_or_else(|| Instant::now() + self.limits.no_deadline_wait);
-        self.offer(record, until).map_err(|refused| refused.1)
+        self.offer(record, haste, until).map_err(|refused| refused.1)
     }
 
-    fn try_enqueue(&self, record: Record<C>) -> Result<(), Box<(Record<C>, Refused)>> {
-        self.offer(record, Instant::now())
+    fn try_enqueue(&self, record: Record<C>, haste: Haste) -> Result<(), Box<(Record<C>, Refused)>> {
+        self.offer(record, haste, Instant::now())
     }
 
     fn drain(&self, most: usize, idle: Duration) -> Vec<Record<C>> {
@@ -259,7 +264,7 @@ mod tests {
             } else {
                 Record::Parts(Arc::clone(&constant), event(n as u64))
             };
-            queue.try_enqueue(record).unwrap();
+            queue.try_enqueue(record, Haste::Wake).unwrap();
         }
         assert_eq!(numbers(&queue.drain(2, SOON)), [0, 1]);
         assert_eq!(numbers(&queue.drain(10, SOON)), [2, 3, 4]); // no more than a batch
@@ -270,11 +275,11 @@ mod tests {
     #[test]
     fn a_queue_accepts_only_between_open_and_close() {
         let queue = Bounded::new(queue(1, 1, SOON).limits());
-        assert_eq!(queue.enqueue(Record::Whole(1), None), Err(Refused::NotRunning));
+        assert_eq!(queue.enqueue(Record::Whole(1), Haste::Wake, None), Err(Refused::NotRunning));
         assert!(queue.open() && queue.is_open());
-        queue.enqueue(Record::Whole(2), None).unwrap();
+        queue.enqueue(Record::Whole(2), Haste::Wake, None).unwrap();
         queue.close();
-        let (back, refused) = *queue.try_enqueue(Record::Whole(3)).unwrap_err();
+        let (back, refused) = *queue.try_enqueue(Record::Whole(3), Haste::Wake).unwrap_err();
         assert_eq!((numbers(&[back]), refused), (vec![3], Refused::NotRunning));
         assert!(!queue.open());
         assert_eq!(numbers(&queue.drain(1, LONG)), [2]);
@@ -284,13 +289,13 @@ mod tests {
     #[test]
     fn a_full_queue_holds_its_caller_and_then_gives_the_record_back() {
         let queue = queue(1, 1, SOON);
-        queue.try_enqueue(Record::Whole(1)).unwrap();
-        let (back, refused) = *queue.try_enqueue(Record::Whole(2)).unwrap_err();
+        queue.try_enqueue(Record::Whole(1), Haste::Wake).unwrap();
+        let (back, refused) = *queue.try_enqueue(Record::Whole(2), Haste::Wake).unwrap_err();
         assert_eq!(numbers(&[back]), [2]);
         assert!(matches!(refused, Refused::Full { capacity: 1, .. }));
         let from = Instant::now();
         assert!(matches!(
-            queue.enqueue(Record::Whole(2), None),
+            queue.enqueue(Record::Whole(2), Haste::Wake, None),
             Err(Refused::Full { capacity: 1, waited }) if waited >= SOON
         ));
         assert!(from.elapsed() >= SOON);
@@ -300,10 +305,10 @@ mod tests {
     #[test]
     fn a_held_caller_is_let_in_by_a_drain_and_refused_by_a_close() {
         let queue = queue(1, 1, SOON);
-        queue.try_enqueue(Record::Whole(1)).unwrap();
+        queue.try_enqueue(Record::Whole(1), Haste::Wake).unwrap();
         let hold = |n| {
             let queue = Arc::clone(&queue);
-            thread::spawn(move || queue.enqueue(Record::Whole(n), Some(Instant::now() + LONG)))
+            thread::spawn(move || queue.enqueue(Record::Whole(n), Haste::Wake, Some(Instant::now() + LONG)))
         };
         let first = hold(2);
         while queue.lock().held == 0 {
@@ -329,12 +334,12 @@ mod tests {
                 thread::spawn(move || queue.drain(100, LONG))
             };
             for n in 0..3 {
-                queue.try_enqueue(Record::Whole(n)).unwrap();
+                queue.try_enqueue(Record::Whole(n), Haste::Wake).unwrap();
             }
             assert_eq!(numbers(&drained.join().unwrap()), [0, 1, 2]);
         }
         let queue = queue(10, 10, LONG);
-        queue.try_enqueue(Record::Whole(7)).unwrap();
+        queue.try_enqueue(Record::Whole(7), Haste::Wake).unwrap();
         let drained = {
             let queue = Arc::clone(&queue);
             thread::spawn(move || queue.drain(100, LONG))
@@ -347,10 +352,40 @@ mod tests {
     }
 
     #[test]
+    fn a_record_in_no_haste_leaves_the_writer_asleep() {
+        let queue = queue(10, 3, Duration::ZERO);
+        let draining = || {
+            let drained = {
+                let queue = Arc::clone(&queue);
+                thread::spawn(move || queue.drain(100, LONG))
+            };
+            while queue.lock().wanted.is_none() {
+                thread::yield_now();
+            }
+            drained
+        };
+        // It leaves with the next that wakes the writer.
+        let drained = draining();
+        queue.try_enqueue(Record::Whole(1), Haste::None).unwrap();
+        assert_eq!(queue.lock().wanted, Some(1));
+        queue.try_enqueue(Record::Whole(2), Haste::Wake).unwrap();
+        assert_eq!(numbers(&drained.join().unwrap()), [1, 2]);
+        // A batch of them does not wait.
+        let drained = draining();
+        for n in 3..6 {
+            queue.try_enqueue(Record::Whole(n), Haste::None).unwrap();
+        }
+        assert_eq!(numbers(&drained.join().unwrap()), [3, 4, 5]);
+        // Nor does one wait longer than the writer sleeps.
+        queue.try_enqueue(Record::Whole(6), Haste::None).unwrap();
+        assert_eq!(numbers(&queue.drain(100, SOON)), [6]);
+    }
+
+    #[test]
     fn flush_waits_for_what_was_accepted_before_it() {
         let queue = queue(10, 10, Duration::ZERO);
         assert!(queue.flush(Instant::now()));
-        queue.try_enqueue(Record::Whole(1)).unwrap();
+        queue.try_enqueue(Record::Whole(1), Haste::Wake).unwrap();
         assert!(!queue.flush(Instant::now() + SOON));
         let writer = {
             let queue = Arc::clone(&queue);
@@ -374,7 +409,7 @@ mod tests {
                 let (queue, accepted) = (Arc::clone(&queue), Arc::clone(&accepted));
                 thread::spawn(move || {
                     for n in 0..EACH {
-                        match queue.enqueue(Record::Whole(caller * EACH + n), Some(Instant::now() + LONG)) {
+                        match queue.enqueue(Record::Whole(caller * EACH + n), Haste::Wake, Some(Instant::now() + LONG)) {
                             Ok(()) => accepted.fetch_add(1, Ordering::Relaxed),
                             Err(refused) => {
                                 assert_eq!(refused, Refused::NotRunning);
