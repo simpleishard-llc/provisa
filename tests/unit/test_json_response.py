@@ -282,6 +282,8 @@ def test_strings_dates_and_keys_are_written_as_orjson_wrote_them():
 
     body = {
         "s": 'a\x00\x1f\x7f"\\\n\t\b\f\r é😀',
+        # A timestamptz in UTC, as every JSON surface writes one (REQ-1908, amended 2026-12-12),
+        # where orjson wrote its own offset.
         "at": dt.datetime(2020, 1, 2, 3, 4, 5, 6, tzinfo=dt.timezone(dt.timedelta(hours=-5))),
         "naive": dt.datetime(1, 1, 1),
         "day": dt.date(2020, 1, 1),
@@ -298,7 +300,7 @@ def test_strings_dates_and_keys_are_written_as_orjson_wrote_them():
     }
     assert dumps(body) == (
         b'{"s":"a\\u0000\\u001f\x7f\\"\\\\\\n\\t\\b\\f\\r\xe2\x80\xa8\xc3\xa9\xf0\x9f\x98\x80",'
-        b'"at":"2020-01-02T03:04:05.000006-05:00","naive":"0001-01-01T00:00:00",'
+        b'"at":"2020-01-02T08:04:05.000006+00:00","naive":"0001-01-01T00:00:00",'
         b'"day":"2020-01-01","clock":"01:02:03.000004",'
         b'"uid":"00000000-0000-0000-0000-000000000007","colour":"red","point":{"x":3},'
         b'"7":"int key","true":"bool key","null":"null key","2.5":"float key",'
