@@ -93,6 +93,29 @@ _PG_COLUMN_TYPES_SQL = (
     "JOIN pg_catalog.pg_type t ON t.oid = a.atttypid "
     "WHERE c.table_schema = $1 AND c.table_name = $2 ORDER BY c.ordinal_position"
 )
+# What each domain column of a table is underneath, in the same columns: its base type, through a
+# domain over a domain, with the size the innermost declares (REQ-826: a domain is judged by its
+# base type). The markers are information_schema's: an array, and a type of no pg_catalog name.
+_PG_DOMAIN_BASES_SQL = (
+    "WITH RECURSIVE base AS ("
+    "SELECT a.attname AS column_name, t.typbasetype AS typid, t.typtypmod AS typmod "
+    "FROM pg_catalog.pg_attribute a "
+    "JOIN pg_catalog.pg_class r ON r.oid = a.attrelid "
+    "JOIN pg_catalog.pg_namespace n ON n.oid = r.relnamespace "
+    "JOIN pg_catalog.pg_type t ON t.oid = a.atttypid "
+    "WHERE n.nspname = $1 AND r.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped "
+    "AND t.typtype = 'd' "
+    "UNION ALL SELECT b.column_name, t.typbasetype, t.typtypmod "
+    "FROM base b JOIN pg_catalog.pg_type t ON t.oid = b.typid WHERE t.typtype = 'd') "
+    "SELECT b.column_name, "
+    "CASE WHEN t.typelem <> 0 AND t.typlen = -1 THEN 'ARRAY' "
+    "WHEN n.nspname = 'pg_catalog' THEN pg_catalog.format_type(t.oid, NULL) "
+    "ELSE 'USER-DEFINED' END, "
+    "t.typname, pg_catalog.format_type(t.oid, b.typmod), t.typtype "
+    "FROM base b JOIN pg_catalog.pg_type t ON t.oid = b.typid "
+    "JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace WHERE t.typtype <> 'd'"
+)
+_PG_DOMAIN = "d"  # pg_type.typtype of a domain
 # The other kinds that speak the wire protocol list only information_schema's own columns; an
 # array's element is read from udt_name (``_int4``).
 _PG_WIRE_COLUMN_TYPES_SQL = (
@@ -1669,7 +1692,7 @@ def _pg_column_typing(
     (the one native→canonical authority) resolves — an unknown type raises there rather than
     registering an unmappable column. Its two markers are resolved here: ``ARRAY`` from the
     array type's own spelling, and ``USER-DEFINED`` as a composite (JSON, REQ-1965) or as an enum
-    or domain (text)."""
+    (text). A domain's row is its base type's (``_PG_DOMAIN_BASES_SQL``)."""
     from provisa.core.ir_types import (
         ColumnTyping,
         character_typing,
@@ -1727,11 +1750,19 @@ _NUMERIC_SCALE_WITHOUT_VALUES = 10
 
 
 async def _sized_numeric(
-    pool: "SourcePool", source_id: str, schema_name: str, table_name: str, column: str
+    pool: "SourcePool",
+    source_id: str,
+    schema_name: str,
+    table_name: str,
+    column: str,
+    *,
+    platform: str,
 ) -> "ColumnTyping":
     """An unsized numeric column as ``numeric(38,s)``: ``s`` the largest scale among its values
     (a bounded sample), so an engine that cannot hold an unbounded numeric (DuckDB reads one as
-    a double) reads it exactly at the source instead."""
+    a double) reads it exactly at the source instead. Its native type, the bare ``numeric`` the
+    source (of kind ``platform``) declares, records that the size was measured and not declared
+    (REQ-826, ``ir_types.size_measured``)."""
     from provisa.core.ir_types import ColumnTyping
 
     sampled = (
@@ -1747,7 +1778,33 @@ async def _sized_numeric(
     scale = result.rows[0][0] if result.rows else None
     if scale is None:
         scale = _NUMERIC_SCALE_WITHOUT_VALUES
-    return ColumnTyping(f"numeric({_NUMERIC_PRECISION},{min(int(scale), _NUMERIC_PRECISION)})")
+    return ColumnTyping(
+        f"numeric({_NUMERIC_PRECISION},{min(int(scale), _NUMERIC_PRECISION)})",
+        native_type="numeric",
+        native_platform=platform,
+    )
+
+
+async def _domain_bases(
+    pool: "SourcePool", source_id: str, schema_name: str, table_name: str, kind: str
+) -> "dict[str, ColumnTyping]":
+    """What each domain column of a PostgreSQL table registers as: what a column of its base type
+    does. A sized numeric records its base as its native type too: an engine does not read a
+    domain as the numeric under it, so the read casts it at the source (``exact_numeric``)."""
+    from dataclasses import replace
+
+    from provisa.core.numeric_type import numeric_size
+
+    result = await pool.execute(
+        source_id, catalog_read(pool, source_id, _PG_DOMAIN_BASES_SQL, [schema_name, table_name])
+    )
+    bases: dict[str, ColumnTyping] = {}
+    for row in result.rows:
+        typing = _pg_column_typing(kind, *row[1:5])
+        if numeric_size(typing.data_type) is not None:
+            typing = replace(typing, native_type=typing.data_type, native_platform=kind)
+        bases[row[0]] = typing
+    return bases
 
 
 async def native_column_typings(  # REQ-1965
@@ -1775,8 +1832,14 @@ async def native_column_typings(  # REQ-1965
             else (row[0], _pg_wire_column_typing(kind, *row[1:7]))
             for row in result.rows
         ]
+        if kind in _PG_CATALOG_KINDS and any(row[4] == _PG_DOMAIN for row in result.rows):
+            bases = await _domain_bases(pool, source_id, schema_name, table_name, kind)
+            typings = [(name, bases.get(name, typing)) for name, typing in typings]
         return [
-            (name, await _sized_numeric(pool, source_id, schema_name, table_name, name))
+            (
+                name,
+                await _sized_numeric(pool, source_id, schema_name, table_name, name, platform=kind),
+            )
             if typing.data_type == "numeric"
             else (name, typing)
             for name, typing in typings

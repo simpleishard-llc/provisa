@@ -543,7 +543,10 @@ def _worklist(
                 reg["schema_name"],
                 reg["table_name"],
                 [
-                    (c["column_name"], landing_type(c["data_type"], engine.dialect))
+                    (
+                        c["column_name"],
+                        landing_type(c["data_type"], engine.dialect, c.get("native_type")),
+                    )
                     for c in data_cols
                 ],
                 [c["column_name"] for c in data_cols if c["is_primary_key"]],

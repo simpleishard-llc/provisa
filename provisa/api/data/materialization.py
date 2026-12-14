@@ -143,7 +143,7 @@ def _statement_endpoints(state, table_ids: Iterable[int]) -> dict:
     }
 
 
-def _is_api_table(state, table: dict) -> bool:
+def is_api_table(state, table: Mapping[str, Any]) -> bool:
     """Whether ``table`` is registered as an API endpoint (OpenAPI and the sources built on it)."""
     endpoints = getattr(state, "api_endpoints", None) or {}
     return (table["source_id"], table["table_name"]) in endpoints
@@ -164,9 +164,7 @@ def _never_expires(state, table: dict) -> bool:
 def _kept_api_table(state, table: dict) -> bool:
     """Whether API table ``table`` never expires and its replica has landed here (REQ-2031)."""
     return (
-        _is_api_table(state, table)
-        and _never_expires(state, table)
-        and _kept_for_good(state, table)
+        is_api_table(state, table) and _never_expires(state, table) and _kept_for_good(state, table)
     )
 
 
@@ -185,7 +183,7 @@ def api_answered_from_replica(state, table: dict) -> bool:
     (its cache_ttl floors it): the backstop (``query_residency.ensure_resident``) waits on its
     requested or running build, or refuses it by name with none pending; it is never read live.
     A parameterized table is a function of its arguments: a new argument set is read live."""
-    if not _is_api_table(state, table):
+    if not is_api_table(state, table):
         return False
     if _never_expires(state, table):
         if _kept_for_good(state, table):
@@ -276,11 +274,17 @@ def _table_index(state) -> _TableIndex:
 def _registered_types(table: dict) -> dict[str, str]:
     """Each column of the registered ``table`` and its registered type, under the name it is
     registered with and the SQL name a statement's rows carry for it: the type a VALUES CTE casts
-    the column's literals to (REQ-232), so a jsonb, numeric or date value is not read as text."""
+    the column's literals to (REQ-232), so a jsonb, numeric or date value is not read as text. A
+    numeric whose size was measured is cast to no size: a later value may have more decimals
+    (REQ-826)."""
+    from provisa.core.ir_types import size_measured
+
     types: dict[str, str] = {}
     for c in table["columns"]:
-        types[c["column_name"]] = c["data_type"]
-        types[_sql_name(c["column_name"])] = c["data_type"]
+        measured = size_measured(c["data_type"], c.get("native_type"))
+        held = "numeric" if measured else c["data_type"]
+        types[c["column_name"]] = held
+        types[_sql_name(c["column_name"])] = held
     return types
 
 
