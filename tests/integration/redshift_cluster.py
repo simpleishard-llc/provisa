@@ -48,8 +48,10 @@ import secrets
 import socket
 import ssl
 import string
+import sys
 import time
 import urllib.request
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -276,23 +278,37 @@ def _request_workgroup_delete(rss: Any, workgroup: str) -> None:
 
 
 def _finish_delete(rss: Any, workgroup: str, namespace: str) -> None:
-    _delete_workgroup(rss, workgroup)
-    _delete_namespace(rss, namespace)
-    print("== redshift teardown done ==", flush=True)
+    """Both deleted and read back gone; one still there fails the process. Run at interpreter exit,
+    where an exception is printed and the exit code stays the tests' own, so the process is ended
+    with its own failure: a lane never passes over a cluster that may be billing."""
+    try:
+        _delete_workgroup(rss, workgroup)
+        _delete_namespace(rss, namespace)
+    except Exception as exc:  # noqa: BLE001 -- printed, and the process fails
+        print(f"redshift teardown failed: {exc}", flush=True)
+        sys.stderr.flush()
+        os._exit(1)
+    print("== redshift teardown done: workgroup and namespace read back gone ==", flush=True)
+
+
+def _wait_gone(read: Callable[[], object], what: str) -> None:
+    """Until ``read`` answers that ``what`` does not exist; raises when it is still there."""
+    deadline = time.monotonic() + _DELETE_TIMEOUT_S
+    while time.monotonic() < deadline:
+        try:
+            read()
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ResourceNotFoundException":
+                return
+            print(f"reading {what}: {exc}", flush=True)
+        time.sleep(10)
+    raise RuntimeError(f"{what} still present: DELETE IT MANUALLY, it may be billing")
 
 
 def _delete_workgroup(rss: Any, workgroup: str) -> None:
     _request_workgroup_delete(rss, workgroup)
     # The namespace cannot be deleted while a workgroup still references it, so block until gone.
-    deadline = time.monotonic() + _DELETE_TIMEOUT_S
-    while time.monotonic() < deadline:
-        try:
-            rss.get_workgroup(workgroupName=workgroup)
-        except ClientError as exc:
-            if exc.response["Error"]["Code"] == "ResourceNotFoundException":
-                return
-        time.sleep(10)
-    print(f"workgroup {workgroup} still present — DELETE IT MANUALLY", flush=True)
+    _wait_gone(lambda: rss.get_workgroup(workgroupName=workgroup), f"workgroup {workgroup}")
 
 
 def _delete_namespace(rss: Any, namespace: str) -> None:
@@ -302,13 +318,9 @@ def _delete_namespace(rss: Any, namespace: str) -> None:
         # rejected delete would leave the namespace standing and billing for managed storage.
         rss.delete_namespace(namespaceName=namespace)
     except ClientError as exc:
-        if exc.response["Error"]["Code"] == "ResourceNotFoundException":
-            return
-        print(
-            f"namespace {namespace} delete failed ({exc}) — DELETE IT MANUALLY; it accrues "
-            "managed-storage charges while it exists",
-            flush=True,
-        )
+        # Read back below whatever the answer: a delete already asked for is refused too.
+        print(f"delete_namespace {namespace}: {exc}", flush=True)
+    _wait_gone(lambda: rss.get_namespace(namespaceName=namespace), f"namespace {namespace}")
 
 
 @pytest.fixture(scope="session")

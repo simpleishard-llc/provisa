@@ -36,6 +36,8 @@
 #   odbc          true when the dialect connects through Microsoft's ODBC Driver 18
 #   source-host   runner when the engine runs in a container and reads the conformance PostgreSQL
 #                 itself (ATTACH), by the runner's own address; else the source is read by Provisa
+#   statement-values  true when the leg also runs statements with values on its engine (REQ-913,
+#                 statement_values.py): the engines whose dialect no integration lane installs
 #   wait          seconds the service gets to become ready (default 600)
 
 legs:
@@ -121,6 +123,7 @@ legs:
     engine-url: cockroachdb://root@127.0.0.1:26257/defaultdb?sslmode=disable
     ready-sql: SELECT 1
     extras: dev cockroachdb
+    statement-values: true
   - engine: yugabytedb
     lane: free
     image: yugabytedb/yugabyte@sha256:3926eedf0ff4b99426fbff533128ff16635ed5697a5cf086dde4fafec28e6f75  # yugabytedb/yugabyte:2026.1.1.1-b2
@@ -147,6 +150,7 @@ legs:
     ready-sql: SELECT 1
     extras: dev exasol
     wait: 900
+    statement-values: true
 
   # --- containers started for this run alone (docker-compose.test.yml, no test of their own) --
   - engine: monetdb
@@ -163,6 +167,7 @@ legs:
     engine-url: opengauss://gaussdb:Provisa_2026!@127.0.0.1:15433/postgres
     ready-sql: SELECT 1
     extras: dev opengauss
+    statement-values: true
   - engine: db2
     lane: free
     image: icr.io/db2_community/db2@sha256:77095d4e04cf4448c0257086afcb2c166193d718dc33441da3b949f97e21efd5  # icr.io/db2_community/db2:11.5.9.0
@@ -171,6 +176,7 @@ legs:
     ready-sql: SELECT 1 FROM SYSIBM.SYSDUMMY1
     extras: dev db2
     wait: 1200
+    statement-values: true
 
   # --- a container another CI lane already starts (demo/sources) ---------------------------
   # The SAP HANA express edition the swap UI lane boots on amd64 (ui-e2e-swap-amd64.yml,
@@ -184,6 +190,7 @@ legs:
     ready-sql: SELECT 1 FROM DUMMY
     extras: dev saphana
     wait: 1200
+    statement-values: true
 
   # --- live warehouses: the integration suite's warehouse lane's, by its secrets ------------
   # warehouse_leg.py up wakes or provisions each with that lane's own helpers and writes its engine

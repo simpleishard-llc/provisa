@@ -229,15 +229,43 @@ def test_a_url_engine_binds_as_its_driver_does(
 
 
 @pytest.mark.parametrize("dialect", ["saphana", "db2"])
-def test_hana_and_db2_bind_their_values_in_order(dialect: str) -> None:
+def test_hana_and_db2_bind_a_value_used_twice_and_out_of_order(dialect: str) -> None:
     """hdbcli and ibm_db declare ``qmark``, each in an extra of its own, so the form is written
-    here without its driver. Both dialects refuse a value used twice or out of order by name."""
+    here without its driver: each ``?`` takes the value its parameter names."""
     from provisa.transpiler.transpile import Lowered
 
-    tree = _tree("SELECT a FROM t WHERE a = $1 AND b > $2 AND d <> 'x%'")
-    text, params = runtime_args(Lowered(tree, dialect).bound(bind_style.QMARK, ["x", 7]))
-    assert text.replace('"', "") == "SELECT a FROM t WHERE a = ? AND b > ? AND d <> 'x%'"
-    assert params == ["x", 7]
+    text, params = runtime_args(
+        Lowered(_tree(_TWO_VALUES), dialect).bound(bind_style.QMARK, [7, "x"])
+    )
+    assert text.replace('"', "").replace(" ESCAPE '\\'", "") == (
+        "SELECT a FROM t WHERE a = ? AND b > ? AND c <> '$2' AND d LIKE 'x%' AND e <> '?' AND f = ?"
+    )
+    assert params == ["x", 7, "x"]
+
+
+def test_hanas_null_safe_comparison_binds_its_value_at_each_marker() -> None:
+    """The form names each operand more than once, so its parameter is bound more than once."""
+    from provisa.transpiler.transpile import Lowered
+
+    tree = _tree("SELECT a FROM t WHERE b > $2 AND a IS NOT DISTINCT FROM $1")
+    text, params = runtime_args(Lowered(tree, "saphana").bound(bind_style.QMARK, ["x", 7]))
+    assert text.count("?") == 4
+    assert params == [7, "x", "x", "x"]
+
+
+@pytest.mark.parametrize("dialect", ["saphana", "db2"])
+def test_hana_and_db2_text_names_each_parameter(dialect: str) -> None:
+    """The text written without values (a plan's kept text) tells ``$1`` from ``$2``."""
+    from provisa.transpiler.transpile import Lowered
+
+    one, other = (
+        Lowered(_tree(sql), dialect).text()
+        for sql in (
+            "SELECT a FROM t WHERE a = $1 AND b = $2",
+            "SELECT a FROM t WHERE a = $2 AND b = $1",
+        )
+    )
+    assert one != other
 
 
 def test_a_url_engine_statement_without_values_is_run_as_its_text(

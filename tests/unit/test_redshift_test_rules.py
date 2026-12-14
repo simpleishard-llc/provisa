@@ -9,9 +9,12 @@
 # permission from the copyright holder.
 
 """The Redshift fixture removes only the inbound rules it added: the ones on its port carrying
-its description, never a rule anyone else made."""
+its description, never a rule anyone else made. What it made is deleted and read back gone."""
 
 from __future__ import annotations
+
+import pytest
+from botocore.exceptions import ClientError
 
 from tests.integration import redshift_cluster as rc
 
@@ -55,3 +58,50 @@ def test_revoking_names_exactly_the_cidrs_given_and_nothing_when_none():
     (call,) = ec2.revoked
     assert call["GroupId"] == "sg-1"
     assert call["IpPermissions"] == [_perm(5439, {"CidrIp": "1.1.1.1/32"})]
+
+
+class _Serverless:
+    """A Redshift Serverless API whose namespace outlives its delete by ``reads`` reads."""
+
+    def __init__(self, reads: int) -> None:
+        self.reads = reads
+        self.deleted: list[str] = []
+
+    def delete_workgroup(self, workgroupName):  # noqa: N803 - boto3's parameter name
+        self.deleted.append(workgroupName)
+
+    def delete_namespace(self, namespaceName):  # noqa: N803
+        self.deleted.append(namespaceName)
+
+    def _gone(self, operation: str) -> ClientError:
+        return ClientError({"Error": {"Code": "ResourceNotFoundException"}}, operation)
+
+    def get_workgroup(self, workgroupName):  # noqa: N803
+        raise self._gone("GetWorkgroup")
+
+    def get_namespace(self, namespaceName):  # noqa: N803
+        if self.reads == 0:
+            raise self._gone("GetNamespace")
+        self.reads -= 1
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(rc.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(rc.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+
+
+def test_a_deleted_namespace_is_read_back_until_it_is_gone(clock):
+    rss = _Serverless(reads=3)
+    rc._finish_delete(rss, "wg", "ns")
+    assert rss.deleted == ["wg", "ns"]
+    assert rss.reads == 0
+
+
+def test_a_namespace_still_there_fails_the_process_by_name(clock, monkeypatch, capsys):
+    codes: list[int] = []
+    monkeypatch.setattr(rc.os, "_exit", codes.append)
+    rc._finish_delete(_Serverless(reads=10_000), "wg", "ns")
+    assert codes == [1]
+    assert "namespace ns still present" in capsys.readouterr().out

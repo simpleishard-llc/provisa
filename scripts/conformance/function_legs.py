@@ -65,6 +65,7 @@ FIELDS = (
     "apt",
     "odbc",
     "source-host",
+    "statement-values",
     "wait",
     "control-plane-url",
     "boot-attempts",
@@ -78,6 +79,7 @@ STEPS = (
     ("odbc", "installing ODBC Driver 18"),
     ("client", "installing the engine's client"),
     ("service", "starting the engine's server"),
+    ("values", "running statements with values on the engine"),
     ("trino", "starting the Trino stack"),
     ("warehouse", "bringing up the warehouse"),
     ("seed", "seeding the column table"),
@@ -124,6 +126,7 @@ def matrix_entries(leg: dict[str, Any]) -> list[dict[str, Any]]:
     """The leg's jobs: one, or one per shard."""
     entry = {field: leg.get(field, "") for field in FIELDS if field not in URLS}
     entry["odbc"] = bool(leg.get("odbc"))
+    entry["statement-values"] = bool(leg.get("statement-values"))
     entry["wait"] = str(leg.get("wait", 600))
     entry["boot-attempts"] = str(leg.get("boot-attempts", 90))
     entry["extras"] = leg.get("extras", "dev")
@@ -189,13 +192,16 @@ def refused(leg: dict[str, Any]) -> str | None:
     )
 
 
-def plan(lanes: str, doc: dict[str, Any]) -> dict[str, Any]:
+def plan(lanes: str, doc: dict[str, Any], *, statement_values_only: bool = False) -> dict[str, Any]:
     """The matrix of the legs in ``lanes`` that ``build_engine`` builds, the engines the merge
     expects of them, and the engines it refuses by name, each with why: a leg of a refused engine
-    could only fail at startup, so it is not run, and the report lists it as refused."""
+    could only fail at startup, so it is not run, and the report lists it as refused.
+    ``statement_values_only``: the legs that run statements with values, and no other."""
     if lanes not in LANES:
         raise ValueError(f"lanes must be one of {sorted(LANES)}, not {lanes!r}")
     lane = [leg for leg in doc["legs"] if leg["lane"] in LANES[lanes]]
+    if statement_values_only:
+        lane = [leg for leg in lane if leg.get("statement-values")]
     refusals = {leg["engine"]: why for leg in lane if (why := refused(leg)) is not None}
     legs = [leg for leg in lane if leg["engine"] not in refusals]
     return {
@@ -273,6 +279,7 @@ def main(argv: list[str]) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("plan")
     p.add_argument("--lanes", required=True, choices=sorted(LANES))
+    p.add_argument("--statement-values-only", action="store_true")
     u = sub.add_parser("urls")
     u.add_argument("--engine", required=True)
     w = sub.add_parser("wait")
@@ -289,7 +296,7 @@ def main(argv: list[str]) -> int:
     f.add_argument("--out", required=True, type=Path)
     args = parser.parse_args(argv[1:])
     if args.command == "plan":
-        planned = plan(args.lanes, load())
+        planned = plan(args.lanes, load(), statement_values_only=args.statement_values_only)
         print(f"matrix={json.dumps(planned['matrix'])}")
         print(f"engines={planned['engines']}")
         print(f"refused={json.dumps(planned['refused'])}")
