@@ -54,6 +54,7 @@ import yaml
 from scripts.demo_walk import Walk, all_roles, published_demos
 from tests.integration.regions_tier import regions_tier, serves_on_regions_tier
 from tests.integration.test_demo_sandboxes_e2e import _JWT_SECRET, _deployment_config
+from tests.pg_control_plane import ControlPlane
 
 # local_platform: the tier's control plane is the local platform's, no shared stack (only the
 # demo's own stores run in Docker). demo_walk: each demo's bundle is built and walked on its own, in
@@ -70,8 +71,9 @@ _CLOUD_TIER_CONFIG = _REPO / "config" / "provisa-install-base.yaml"
 _BUILT = "PROVISA_TEST_DEMO_BUNDLES_DIR"
 
 
-def _bundle(demo: str, out: Path) -> Path:
-    """The demo's bundle: the one built for this run when there is one, else built now."""
+def _bundle(demo: str, out: Path, named: Path = _NAMED) -> Path:
+    """The demo's bundle: the one built for this run when there is one, else built now from its
+    directory under ``named``."""
     built = os.environ.get(_BUILT)
     if built:
         found = sorted(Path(built).glob(f"{demo}-*.tar.gz"))
@@ -79,7 +81,8 @@ def _bundle(demo: str, out: Path) -> Path:
             assert len(found) == 1, f"{built} holds {len(found)} bundles of {demo}: {found}"
             return found[0]
     done = subprocess.run(
-        [sys.executable, str(_SCRIPT), "build", demo, "--out", str(out), "--timeout", "1500"],
+        [sys.executable, str(_SCRIPT), "build", demo, "--out", str(out), "--timeout", "1500"]
+        + ["--named-dir", str(named)],
         capture_output=True,
         text=True,
         timeout=3600,
@@ -144,10 +147,11 @@ def _cloud_tier_config(path: Path) -> None:
 
 @contextlib.contextmanager
 def _plain_tier(
-    demo: str, bundle: Path, work: Path, *, control_plane: str = "postgres"
+    demo: str, bundle: Path, work: Path, *, control_plane: str | ControlPlane = "postgres"
 ) -> Iterator[tuple[Any, Path]]:
     """``control_plane``: IsolatedServer's; "own" for a tier restarted on its own record of what
-    it built (a template another test recorded in the shared one has no folder here)."""
+    it built (a template another test recorded in the shared one has no folder here), a
+    ControlPlane for a tier started outside a test session (demo_tour_tier.py)."""
     from tests.integration.demo_registry import DemoRegistry
     from tests.integration.isolated_server import IsolatedServer
 

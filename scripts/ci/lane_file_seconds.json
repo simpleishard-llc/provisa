@@ -152,6 +152,7 @@
   "tests/integration/test_demo_open_steady_e2e.py": 75.6,
   "tests/integration/test_demo_sandbox_concurrent_open_e2e.py": 67.9,
   "tests/integration/test_demo_sandbox_status_close_e2e.py": 63.0,
+  "tests/integration/test_demo_entities_in_template.py": 240.0,
   "tests/integration/test_demo_sandboxes_e2e.py": 226.9,
   "tests/integration/test_demo_seed_e2e.py": 139.6,
   "tests/integration/test_demo_stores_elasticsearch.py": 0.0,
