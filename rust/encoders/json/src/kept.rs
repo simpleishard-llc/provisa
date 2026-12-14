@@ -15,6 +15,7 @@ use crate::field::FieldWriter;
 use crate::nest::{Batch, Col};
 use crate::pgraw::{without_python, PgRead};
 use crate::pyval::Error;
+pub use crate::rows::Kind;
 use crate::{spec_of, surfaces, ColumnTuple, Source};
 
 /// The rows taken from the source at a time. A row with a list PostgreSQL wrote as JSON has no
@@ -40,7 +41,7 @@ pub struct KeptField {
     spec: Vec<Col>,
     shape: Shape,
     /// Each column's type oid and its kind for the reader, as the plan's own read had them.
-    columns: Vec<(u32, i64)>,
+    columns: Vec<(u32, Kind)>,
     /// The columns whose text is JSON.
     json: Vec<c_int>,
 }
@@ -80,7 +81,7 @@ impl KeptField {
         kind: &str,
         limit: Option<usize>,
         alias: Option<String>,
-        read: Vec<(u32, i64)>,
+        read: Vec<(u32, Kind)>,
     ) -> PyResult<Self> {
         let shape = match (kind, alias) {
             ("rows", None) => Shape::Rows(limit),
@@ -214,7 +215,7 @@ impl KeptField {
 
     /// The cells of `rows`, which hold them for as long as the batches are used.
     fn read(&self, rows: &[Arc<RawResult>], zone: Option<&str>, python: bool) -> Result<Vec<Batch>, Unwritten> {
-        let kinds = self.columns.iter().map(|(_, kind)| *kind).collect();
+        let kinds = self.columns.iter().map(|(_, kind)| kind.clone()).collect();
         let read = PgRead::of(rows.iter().map(|r| &**r), zone, kinds).map_err(|_| Unwritten::Python)?;
         let cells = || Source::Pg(read).prepare(&self.spec);
         if python {
