@@ -256,11 +256,11 @@ class OrgRuntime:
 
     # REQ-1877: the org's kept governed plans (pgwire/governed_plan.py) and validate outcomes —
     # see provisa/compiler/compiled_query_cache.py. Scoped per org, same as
-    # `contexts`/`rls_contexts`, so one org's plans never leak into another's. Not reset by a
-    # schema rebuild: a plan answers only lookups made under its own schema_boot_id/
-    # schema_version (REQ-2404), so a stale generation's entries simply stop matching. No time expiry (amended 2026-10-01): a plan is
-    # invalidated by its generation and anchors, and the store is bounded by size, dropping the
-    # least recently used.
+    # `contexts`/`rls_contexts`, so one org's plans never leak into another's. A plan answers only
+    # lookups made under its own schema_boot_id/schema_version (REQ-2404), and holds the model it
+    # was made from: a rebuild lets go of the old model's (:meth:`publish_model`, REQ-2149). No
+    # time expiry (amended 2026-10-01): a plan is invalidated by its generation and anchors, and
+    # the store is bounded by size, dropping the least recently used.
     compiled_query_cache: CompiledQueryCache = field(
         default_factory=lambda: CompiledQueryCache(expires=False)
     )
@@ -467,6 +467,12 @@ class OrgRuntime:
         """Whether this work builds a model of this runtime, not yet in force."""
         bound = self._bound_here()
         return bound is not None and bound.builds
+
+    @property
+    def reads_in_force(self) -> bool:
+        """Whether this work reads the model in force, and not one a rebuild has replaced since it
+        began or one it builds."""
+        return self.model is self.served_model
 
     @property
     def refused_by(self) -> GovernedModel:
@@ -688,6 +694,9 @@ class OrgRuntime:
             self.served_model = model
             build.open = False
             self._unpublished.remove(build)
+        # After the model: whoever takes the new store's registry then sees which model is in force
+        # (``governed_plan.PlanSlot.may_keep``), and none made from the old one is kept there.
+        self.compiled_query_cache.renew()
 
     def take_approval_hook(self, hook: Any, config: Any) -> None:
         """Ask ``hook``, the deployment's, from here on, in the model in force. Which tables and
