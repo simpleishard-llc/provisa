@@ -244,8 +244,9 @@ def _jdbc_columns(md: Any, schema: str, table: str) -> list[tuple[str, str]]:
 class JdbcResultStream(DirectResultStream):  # REQ-2191, REQ-1190
     """One statement's result read a batch at a time from the JDBC cursor; the connection is held
     for the statement until the stream is read to its end, closed or dropped. Taking it (waiting at
-    most what is left of the request's budget) and giving it back are sections the deadline does
-    not interrupt (REQ-1905): left held, it would block every later statement of the source."""
+    most what is left of the request's budget, and no longer once its client has gone) and giving it
+    back are sections the deadline does not interrupt (REQ-1905): left held, it would
+    block every later statement of the source."""
 
     _lock: threading.Lock | None = None
     _cursor: Any = None
@@ -257,7 +258,7 @@ class JdbcResultStream(DirectResultStream):  # REQ-2191, REQ-1190
         try:
             with shield.lock:
                 shield.settle()
-                if not (lock.acquire() if budget is None else lock.acquire(timeout=budget)):
+                if not request_deadline.take_turn(lock, budget):
                     raise TimeoutError(
                         "the source's JDBC connection stayed busy with another statement for the "
                         f"rest of this request's budget ({budget:.1f}s)"

@@ -108,3 +108,10 @@ def test_direct_statement_to_a_clickhouse_source_is_a_server() -> None:
 @pytest.mark.parametrize("dialect", ["postgres", "duckdb", "mysql", "db2"])
 def test_direct_statement_to_another_source_names_no_product(dialect: str) -> None:
     assert direct_engine_kind(dialect) is None
+
+
+@pytest.mark.parametrize("product", ["cockroachdb", "yugabytedb", "greenplum"])
+def test_a_product_that_is_not_postgresql_is_named(product: str) -> None:
+    """REQ-2404: PostgreSQL's per-row nested read is not written for it."""
+    assert direct_engine_kind("postgres", product) == product
+    assert direct_engine_kind("postgres", "postgresql") is None

@@ -974,7 +974,7 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
 
         from provisa.core.statement_warnings import warn
         from provisa.executor.json_encoders import rest as rest_json
-        from provisa.executor.json_encoders import rest_csv, result_batches
+        from provisa.executor.json_encoders import rest_csv, result_batches, written_by
         from provisa.executor.serialize import to_one_truncated
 
         batches = result_batches(result)
@@ -986,7 +986,10 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
         # own row.
         if is_group_by or is_aggregate:
             body, truncated = rest_json(
-                batches, compiled.columns, compiled.agg_alias if is_aggregate else None
+                batches,
+                compiled.columns,
+                compiled.agg_alias if is_aggregate else None,
+                written_by(plan, result),
             )
         elif "text/csv" in accept:
             body, truncated = rest_csv(batches, compiled.columns)
@@ -1007,7 +1010,9 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
             # timestamp a timestamp), each column named by its field.
             return _arrow_file(batches, compiled.columns, accept, table_name, cache_headers)
         else:
-            body, truncated = rest_json(batches, compiled.columns)
+            body, truncated = rest_json(
+                batches, compiled.columns, written_by=written_by(plan, result)
+            )
         # A to-one relationship that matched several rows for one row: the response says so in
         # its X-Provisa-Warnings header (REQ-1350).
         for path in truncated:

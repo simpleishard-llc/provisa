@@ -52,7 +52,7 @@ def _arrow_result(cur: Any) -> bool:
     return getattr(cur, "_query_result_format", "arrow") == "arrow"
 
 
-def _execute_within_deadline(cur: Any, sql: str, params: list | None) -> None:
+def _execute_within_deadline(cur: Any, sql: str, params: dict[str, object] | None) -> None:
     """``cur.execute`` bounded by the request deadline (REQ-1882).
 
     The Snowflake query id (``sfqid``) is only assigned once ``execute`` returns, so a watchdog has
@@ -433,7 +433,7 @@ class SnowflakeFederationRuntime:  # REQ-825, REQ-840, REQ-988
 
     # -- execution -------------------------------------------------------------
 
-    def run_sync(self, sql: str, params: list | None = None) -> ResultStream:
+    def run_sync(self, sql: str, params: dict[str, object] | None = None) -> ResultStream:
         """Execute SQL already in the Snowflake dialect (transpiled by the backend seam) and STREAM it.
 
         Built on the lazy ``fetch_arrow_batches`` terminal (``run_arrow_stream``) so the pgwire ENGINE
@@ -441,12 +441,12 @@ class SnowflakeFederationRuntime:  # REQ-825, REQ-840, REQ-988
         schema, batches = self.run_arrow_stream(sql, params)
         return stream_rows_from_arrow(schema, batches)
 
-    async def run(self, sql: str, params: list | None = None) -> QueryResult:
+    async def run(self, sql: str, params: dict[str, object] | None = None) -> QueryResult:
         return await run_async_materialized(self.run_sync, sql, params)
 
     # -- Arrow transport (REQ-988) ---------------------------------------------
 
-    def run_arrow(self, sql: str, params: list | None = None) -> Any:
+    def run_arrow(self, sql: str, params: dict[str, object] | None = None) -> Any:
         """Execute Snowflake-dialect SQL and return a ``pyarrow.Table`` — Snowflake exports Arrow
         natively (``fetch_arrow_all``), so no Python rows are materialized for the Flight transport.
         An empty result set yields an empty table rather than ``None``."""
@@ -463,7 +463,9 @@ class SnowflakeFederationRuntime:  # REQ-825, REQ-840, REQ-988
         finally:
             close_cursor(cur)
 
-    def run_arrow_stream(self, sql: str, params: list | None = None) -> tuple[Any, Any]:
+    def run_arrow_stream(
+        self, sql: str, params: dict[str, object] | None = None
+    ) -> tuple[Any, Any]:
         """Execute Snowflake-dialect SQL and return ``(schema, batch_generator)`` for lazy
         record-batch streaming through the Flight server's GeneratorStream (REQ-988, REQ-1214).
 

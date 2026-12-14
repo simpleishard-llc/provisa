@@ -18,6 +18,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from provisa.federation.native_backend import NativeEngineBackend, runtime_args
+from provisa.transpiler.bind_style import PYFORMAT
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
@@ -26,6 +27,10 @@ if TYPE_CHECKING:
 class SnowflakeBackend(NativeEngineBackend):
     """A self-only MPP warehouse: sources land into Snowflake and governed SQL runs against it, with
     Arrow-native read transport (execute_arrow/execute_stream via NativeEngineBackend → runtime)."""
+
+    #: REQ-913: the connector's own paramstyle, as the direct driver's (``SnowflakeDriver``):
+    #: ``%(pN)s`` by name. Snowflake reads ``$N`` as a column's position, never as a value.
+    bind_style = PYFORMAT
 
     def _driver_errors(
         self,

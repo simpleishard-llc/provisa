@@ -8217,6 +8217,7 @@
   "es/serverErrors.json::serverErrors.profile.role_header_required": "X-Provisa-Role header required to profile a view",
   "es/serverErrors.json::serverErrors.profile.table_not_found": "Table {{table_id}} not found",
   "es/serverErrors.json::serverErrors.query.catalog_view_refused": "{{view}} is a catalog view of the meta domain and cannot be read in one statement with a table of a data source: read them in two statements.",
+  "es/serverErrors.json::serverErrors.query.engine_starting": "The query engine {{engine}} is still starting and this query needs it. Try again shortly.",
   "es/serverErrors.json::serverErrors.query.function_unsupported": "{{function}}() has no form on {{dialect}}.",
   "es/serverErrors.json::serverErrors.redaction.pattern_backtracks": "Redaction rule {{rule}}: the pattern can backtrack catastrophically (a repeat nested inside an unbounded repeat, or alternatives inside one that can begin with the same text). Rewrite it without that shape.",
   "es/serverErrors.json::serverErrors.redaction.pattern_too_large": "Redaction rule {{rule}}: the pattern is too large once its repeats are counted out. Use a smaller repeat count.",

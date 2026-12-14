@@ -25,6 +25,7 @@ from typing import Any
 
 from provisa.core.secrets import resolve_secrets
 from provisa.federation.connector_config import MissingConnectorConfig
+from provisa.core.url_redaction import shown_address  # REQ-1575
 
 INSTANCE_URL_SCHEME = "https://"
 
@@ -57,7 +58,7 @@ def servicenow_instance_url(source: Any) -> str:
     if not url.startswith(INSTANCE_URL_SCHEME) or url == INSTANCE_URL_SCHEME:
         raise MissingConnectorConfig(
             f"{who}: instanceUrl must be the full {INSTANCE_URL_SCHEME}… address "
-            f"(for example https://acme.service-now.com), got {url!r}"
+            f"(for example https://acme.service-now.com), got {shown_address(url)!r}"
         )
     return url.rstrip("/")
 

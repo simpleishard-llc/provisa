@@ -17,6 +17,9 @@ digits it has no room for, so every value that fits is exact and one that does n
 the store as an overflow; a scale the store cannot hold at all is refused by name
 (:class:`DecimalNotHeld`) before anything is created.
 
+A column registered ``numeric`` with no size lands as a double on every engine but PostgreSQL
+(``ir_types.landing_type``), so a decimal standing where a double is declared is drift too.
+
 A replica standing with another size was built before this rule, or under another registration:
 :func:`resized` names such columns, and every reconcile re-creates the table, whose build record
 is then cleared and a build requested."""
@@ -120,22 +123,31 @@ def staged_decimal(store: str, unsized: pa.DataType) -> Any:
     return decimal_of
 
 
-def sized(columns: list[tuple[str, str]]) -> bool:
-    """Whether any of the landing ``columns`` is a decimal with a declared size."""
-    return any(numeric_size(ir_type) is not None for _name, ir_type in columns)
+def size_checked(ir_type: str) -> bool:
+    """Whether a landing column of ``ir_type`` is compared with the decimal a standing table may
+    hold it as: one with a declared size, and a double, which a decimal with no declared size
+    lands as."""
+    return ir_type == "double" or numeric_size(ir_type) is not None
+
+
+def sizes_checked(columns: list[tuple[str, str]]) -> bool:
+    """Whether any of the landing ``columns`` is :func:`size_checked`."""
+    return any(size_checked(ir_type) for _name, ir_type in columns)
 
 
 def resized(
     standing: Mapping[str, Size | None], columns: list[tuple[str, str]], store: str
 ) -> list[str]:
-    """The decimals of ``columns`` that a standing table holds at another size than ``store``
-    gives them. ``standing`` is the size the store reports for each of its decimal columns, None
+    """The ``columns`` that a standing table holds as a decimal of another size than ``store``
+    gives them, or as a decimal where a double is declared. ``standing`` is the size the store reports for each of its decimal columns, None
     for one with no size; a column it does not name is one the store reports no size for, and is
     not taken for drift."""
     changed = []
     for name, ir_type in columns:
-        want = declared_size(ir_type, store)
-        if want is not None and name in standing and standing[name] != want:
+        if name not in standing or not size_checked(ir_type):
+            continue
+        # A double declares no size, and a store names only its decimals in ``standing``.
+        if ir_type == "double" or standing[name] != declared_size(ir_type, store):
             changed.append(name)
     return changed
 
@@ -144,24 +156,24 @@ def reflected_resized(
     conn: Any, schema: str | None, table: str, columns: list[tuple[str, str]]
 ) -> list[str]:
     """:func:`resized` of the table a SQLAlchemy connection's inspector reports. The store is
-    asked only when a column declares a size."""
+    asked only when a column's size is checked (:func:`sizes_checked`)."""
     from sqlalchemy import Float, Integer, Numeric, inspect
 
-    if not sized(columns):
+    if not sizes_checked(columns):
         return []
     types = {c["name"]: c["type"] for c in inspect(conn).get_columns(table, schema=schema)}
     standing: dict[str, Size | None] = {}
     for name, ir_type in columns:
-        size, kind = numeric_size(ir_type), types.get(name)
-        if size is None:
+        if not size_checked(ir_type):
             continue
+        size, kind = numeric_size(ir_type), types.get(name)
         # Numeric first: Oracle's NUMBER is both a Numeric and an Integer to SQLAlchemy.
         if isinstance(kind, Numeric) and not isinstance(kind, Float):
             if kind.precision is not None:
                 standing[name] = (kind.precision, kind.scale or 0)
-            elif conn.dialect.name == "postgresql":
+            elif size is None or conn.dialect.name == "postgresql":
                 standing[name] = None  # a numeric with no size, as PostgreSQL has one
-        elif isinstance(kind, Integer) and size[1] > 0:
+        elif isinstance(kind, Integer) and (size is None or size[1] > 0):
             # Oracle reports a decimal created with no size, which it rounds to whole numbers,
             # as an integer; a dialect may report any decimal of scale 0 as one.
             standing[name] = None

@@ -169,7 +169,8 @@ class _PgDateLoader(Loader):
     """A date as the IR date it is: ``infinity`` and ``-infinity`` the IR infinities
     (ir_types.infinite_date); a date Python's calendar cannot hold (BC, past year 9999) the text
     PostgreSQL writes of it (ir_types.calendar_text, which pgwire sends as it is and the JSON
-    surfaces write as ISO 8601 with an expanded year); any other as psycopg reads it. psycopg refuses the first two kinds, which failed the whole read."""
+    surfaces write as PostgreSQL's JSON does); any other as psycopg reads it. psycopg refuses the
+    first two kinds, which failed the whole read."""
 
     def __init__(self, oid: int, context: AdaptContext | None = None):
         super().__init__(oid, context)

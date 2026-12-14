@@ -132,6 +132,19 @@ Errors: `ValueRefused` -> `JsonValueRefused`, `ResponseRefused` -> `JsonResponse
    relationship's join column (`rel_links`). A join column `fields[<type>]` names (`asked`) is an
    attribute beside the link; unasked, it is answered as the link only, unless it is in the id.
    `test_surfaces.py::test_jsonapi_link_by_join_column`, `tests/unit/test_jsonapi_link_by_join.py`.
+15. **A date or timestamp of any year is written as PostgreSQL's JSON writes it** (REQ-2171 and
+   REQ-1908, amended 2026-12-12, superseding the ISO expanded year of the 2026-12-11 amendment): a
+   BC date is `0044-03-15 BC`, a year past 9999 `10000-01-01`, a timestamp takes its `T`
+   (`0044-03-15T01:02:03.5 BC`). An Arrow result holding one (date32, date64, a timestamp of any
+   unit) was refused for the whole column, `year N is out of range`; it is read. PostgreSQL's
+   infinities (the ends of date32 and of a second, millisecond or microsecond timestamp) are read at
+   any depth, not at the top level alone. A timestamptz is written in UTC whatever the zone of its
+   column or session. OData keeps its ABNF's form: a value's own offset, and an astronomical year
+   with a sign only before year 0 (`-0043-03-15`, `10000-01-01`).
+   `test_defects.py::test_a_duckdb_date_of_any_year_is_written_as_postgresqls_json`,
+   `test_a_timestamptz_is_written_in_utc_whatever_its_zone`, `test_odata_writes_the_years_its_abnf_has`,
+   the `any-year` cases of `cases.py`, `tests/unit/test_pg_driver_temporal_text.py`,
+   `tests/unit/test_pg_raw_encoder.py`; Rust: `text::tests`, `pyval::tests`.
 
 Found while wiring: an aggregate whose first batch was empty read row 0 of it (`nest::aggregate`
 now takes the first row of the first non-empty batch); the row-engine fetch boundary
@@ -167,7 +180,8 @@ Each is a correction in `oracle.py`: the encoders' answer is the corrected one.
   floored, no `NaT` (3); the NULL group key (4); one include per name (5); ids as written text and
   `id` kept as an attribute (6); truncation warnings in JSON:API's meta (7); OData's typed
   Edm.Date, Edm.TimeOfDay and Edm.Boolean and its infinities (9); a float's NaN and infinities as
-  PostgreSQL's text (10); a finite float as its shortest JSON number at its width (11).
+  PostgreSQL's text (10); a finite float as its shortest JSON number at its width (11); a date or
+  timestamp of any year, and a timestamptz in UTC (15).
 - REST Parquet and Arrow IPC (8) carry the engine's rows as they are: native types and field
   names, and every row, as the JSON answer holds.
   Contract change for those two media types.

@@ -29,7 +29,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
 from dateutil.relativedelta import relativedelta
@@ -748,8 +748,9 @@ def infinity_of(value: object) -> int:  # object-ok: any value a result row hold
 
 class CalendarText(str):
     """A date or timestamp Python's calendar cannot hold (a BC one, one past year 9999): the text
-    PostgreSQL writes of it, which pgwire sends as it is, carrying ``iso_text``, the ISO 8601 form
-    with an expanded year that every JSON surface writes of it (REQ-1908, REQ-2171)."""
+    PostgreSQL writes of it, which pgwire sends as it is, carrying ``iso_text``, the text
+    PostgreSQL's JSON writes of it and so every JSON surface (REQ-1908, REQ-2171, amended
+    2026-12-12): ``0044-03-15 BC``, ``10000-01-01T00:00:00``, a timestamptz in UTC."""
 
     iso_text: str
 
@@ -765,29 +766,48 @@ _PG_CALENDAR = re.compile(
 
 def calendar_text(text: str) -> CalendarText:
     """``text``, PostgreSQL's text of a date or timestamp past Python's calendar, as the IR value
-    of it (:class:`CalendarText`). ISO 8601's year is astronomical: 1 BC is year 0000 and 44 BC
-    -0043; a year before 0 or past 9999 is signed (``-0043-03-15``, ``+10000-01-01``). A timestamp
-    takes the ``T``; an offset is written ``+HH:MM`` (with ``:SS`` when it has seconds), as
-    ``isoformat`` writes one."""
+    of it (:class:`CalendarText`)."""
     found = _PG_CALENDAR.fullmatch(text)
     if found is None:
         raise ValueError(f"not PostgreSQL's text of a date or timestamp: {text!r}")
     year_text, month, day, clock, offset, era = found.groups()
-    year = 1 - int(year_text) if era else int(year_text)
-    if year < 0:
-        iso = f"-{-year:04d}"
-    elif year > 9999:
-        iso = f"+{year}"
-    else:
-        iso = f"{year:04d}"
-    iso += f"-{month}-{day}"
-    if clock:
-        iso += f"T{clock}"
-    if offset:
-        iso += offset if ":" in offset else f"{offset}:00"
     value = CalendarText(text)
-    value.iso_text = iso
+    if clock is None:
+        value.iso_text = f"{year_text}-{month}-{day}{era or ''}"
+        return value
+    east = None
+    if offset is not None:
+        hours, minutes, seconds = (int(p) for p in (offset[1:] + ":00:00").split(":")[:3])
+        east = timedelta(hours=hours, minutes=minutes, seconds=seconds)
+        east = -east if offset[0] == "-" else east
+    year = 1 - int(year_text) if era else int(year_text)
+    value.iso_text = _json_timestamp(year, int(month), int(day), time.fromisoformat(clock), east)
     return value
+
+
+def _json_timestamp(year: int, month: int, day: int, clock: time, offset: timedelta | None) -> str:
+    """A timestamp of any year (astronomical: 1 BC is 0) as PostgreSQL's JSON writes it, one at
+    ``offset`` in UTC. The calendar repeats every 400 years, so the date is moved to UTC in the
+    years from 2000 and its year moved back."""
+    cycles, within = divmod(year, 400)
+    at = datetime(2000 + within, month, day) + (
+        datetime.combine(date.min, clock.replace(tzinfo=None)) - datetime.min
+    )
+    if offset is not None:
+        at -= offset
+    year = at.year - 2000 + 400 * cycles
+    said = at.time().isoformat()
+    if at.microsecond:
+        said = said.rstrip("0")
+    zone = "" if offset is None else "+00:00"
+    shown, era = (year, "") if year > 0 else (1 - year, " BC")
+    return f"{shown:04d}-{at.month:02d}-{at.day:02d}T{said}{zone}{era}"
+
+
+def json_instant(value: datetime) -> str:
+    """An aware datetime as every JSON surface writes a timestamptz: PostgreSQL's JSON of it in a
+    UTC session, whatever zone ``value`` is in (REQ-1908, REQ-2171, amended 2026-12-12)."""
+    return _json_timestamp(value.year, value.month, value.day, value.time(), value.utcoffset())
 
 
 def iso8601_duration(value: timedelta | relativedelta) -> str:
@@ -857,18 +877,36 @@ def to_ir(native_type: str, platform: str | None = None) -> str:
     return named if named is not None else "text"
 
 
+def unsized_numeric(data_type: str) -> bool:
+    """Whether ``data_type`` is a decimal that declares no precision and scale: one a read
+    that shows it as it is serves as a double (REQ-1961). Money is a sized decimal
+    (:data:`SUBTYPES`)."""
+    from provisa.core.numeric_type import numeric_size_of
+
+    base = base_type(data_type)
+    return to_ir(base) == "numeric" and numeric_size_of(base) is None
+
+
+#: The engine whose decimal with no declared size holds every value exactly, by its dialect.
+_UNSIZED_NUMERIC_ENGINES = frozenset({"postgres", "postgresql"})
+
+
 def landing_type(data_type: str, platform: str | None = None) -> str:
-    """The type a replica's column is landed as: the IR name :func:`to_ir` gives ``data_type``,
-    and a decimal with the precision and scale it declares (REQ-826, A COPY KEEPS A DECIMAL'S
-    SIZE). A replica's columns are typed here and nowhere else: what a build creates, stages,
-    records and is compared by are one spelling."""
+    """The type a replica's column is landed as by an engine of dialect ``platform``: the IR name
+    :func:`to_ir` gives ``data_type``, and a decimal with the precision and scale it declares
+    (REQ-826, A COPY KEEPS A DECIMAL'S SIZE). One that declares none is a double on every engine
+    but PostgreSQL: reads serve it as a double (REQ-1961), and any size another engine gave it
+    would round it or refuse it. A replica's columns are typed here and nowhere else: what a
+    build creates, stages, records and is compared by are one spelling."""
     from provisa.core.numeric_type import numeric_size_of, numeric_type
 
     ir = to_ir(data_type, platform)
     if ir != "numeric":
         return ir
     size = numeric_size_of(base_type(data_type))
-    return ir if size is None else numeric_type(*size)
+    if size is not None:
+        return numeric_type(*size)
+    return ir if platform in _UNSIZED_NUMERIC_ENGINES else "double"
 
 
 def _named_ir(native_type: str, platform: str | None) -> str | None:

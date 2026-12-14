@@ -4405,7 +4405,7 @@ async def route_governed(
                 # REQ-2236: Db2 and SAP HANA write by their operands' registered types.
                 column_types=direct_column_types(state, _direct_sid, dialect),
                 # REQ-2236: the product a dialect two products share is written for.
-                engine_kind=direct_engine_kind(dialect),
+                engine_kind=direct_engine_kind(dialect, state.source_types.get(_direct_sid)),
                 generated=False,  # REQ-2236: SQL a client wrote
                 # As a source of PostgreSQL's dialect is sent it (direct_physical).
                 json_build_object=dialect == "postgres",
@@ -6835,6 +6835,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
             steward_hint,
             session_props,
             sdl_joins,
+            statement.implied,
         )
         # REQ-2066: judged per call on the statement as written.
         from provisa.mv.load_window import refuse_named_outside_window
@@ -6904,6 +6905,7 @@ def _compiled_pre_key(
     steward_hint: str | None,
     session_props: dict[str, str] | None,
     sdl_joins: bool,
+    implied: bool,
 ) -> Any:
     """The pre-key of a compiled request (``request_prekey``): the compiled statement the surface
     produced from its request text through its own text-only kept plan (Cypher's kept
@@ -6923,6 +6925,7 @@ def _compiled_pre_key(
         steward_hint or "",
         sorted((session_props or {}).items()),
         sdl_joins,
+        implied,
         held=(surface,),
     )
 
@@ -6983,6 +6986,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
         role_id,
         sql,
         sdl_joins,
+        statement.implied,  # as validated: the text does not say it (EntryStatement)
         as_of or "",
         temp_tables.plan_key(),
         held=(surface,),
@@ -8204,7 +8208,7 @@ async def _route_compiled(
                 # REQ-2236: Db2 and SAP HANA write by their operands' registered types.
                 column_types=direct_column_types(state, _direct_sid, dialect),
                 # REQ-2236: the product a dialect two products share is written for.
-                engine_kind=direct_engine_kind(dialect),
+                engine_kind=direct_engine_kind(dialect, state.source_types.get(_direct_sid)),
                 # REQ-2236: the compiled path's statement is Provisa's own, from a graph IR.
                 generated=True,
                 # As a source of PostgreSQL's dialect is sent it (direct_physical).

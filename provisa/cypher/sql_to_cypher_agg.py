@@ -28,9 +28,11 @@ from provisa.cypher.sql_to_cypher_helpers import (
     _resolve_label,
     _src_alias_from_on,
     is_true,
+    lateral_pick,
     rel_pattern,
 )
 from provisa.cypher.sql_to_cypher_junction import _end_subquery
+from provisa.transpiler.json_member import marked_member
 
 
 def _extract_array_agg_col_and_from(
@@ -604,6 +606,8 @@ def _field_value(
     hop = f"({parent_var}){rel}({var}:{label})"
     lines = [f"MATCH {hop}"] if is_array else scope_lines
     if not is_array:
+        if sel.args.get("order") or sel.args.get("offset"):
+            raise UntranslatableSubquery(f"a to-one field's pick of its rows: {sel.sql()}")
         lines.append(f"OPTIONAL MATCH {hop}")
 
     # Tables JOINed inside the subquery are further hops off the node.
@@ -635,7 +639,9 @@ def _field_value(
         if not isinstance(kv, exp.JSONKeyValue):
             continue
         key = _json_key(kv)
-        val = kv.expression
+        # A column whose JSON form the statement states is that column (json_member).
+        marked = marked_member(kv.expression)
+        val = kv.expression if marked is None else marked[0]
         if isinstance(val, exp.Column):
             t = val.table or inner
             if t not in fc.agg_seen:
@@ -657,7 +663,11 @@ def _field_value(
             raise UntranslatableSubquery(f"nested field value {val.sql()}")
     value = "{" + ", ".join(pairs) + "}"
     if is_array:
-        return "COLLECT { " + " ".join(lines) + f" RETURN {value} }}"
+        # The field's own pick of each parent's rows, in its order (REQ-2136).
+        pmap = fc.prop_map_for_label(label)
+        pick = lateral_pick(sel, True)
+        chosen = "" if pick is None else pick.clauses(lambda c: f"{var}.{pmap.get(c, c)}")
+        return "COLLECT { " + " ".join(lines) + f" RETURN {value}{chosen} }}"
     key_prop = fc.key_prop_for_label(label)
     return f"CASE WHEN {var}.{key_prop} IS NULL THEN NULL ELSE {value} END"
 
@@ -674,7 +684,8 @@ def _junction_field_value(
     relationships it holds beside ``parent_var``: ``COLLECT { MATCH (p)-[r:T]->(far) RETURN map }``,
     each junction column read off the hop and each end's to-one field its node's map. A condition
     beyond its key and types, a cap on its rows, or a join inside it has no form here."""
-    if not is_array or hop.rest or sel.args.get("limit") or sel.args.get("joins"):
+    picks = any(sel.args.get(part) for part in ("limit", "offset", "order"))
+    if not is_array or hop.rest or picks or sel.args.get("joins"):
         raise UntranslatableSubquery(f"junction field {sel.sql()}")
     jbo = _extract_jbo_node_for_ret(sel)
     if jbo is None:
@@ -687,7 +698,8 @@ def _junction_field_value(
         if not isinstance(kv, exp.JSONKeyValue):
             raise UntranslatableSubquery(f"junction field value {kv.sql()}")
         key = _json_key(kv)
-        val = kv.expression
+        marked = marked_member(kv.expression)
+        val = kv.expression if marked is None else marked[0]
         if isinstance(val, exp.Column) and val.table in ("", own):
             text = hop.column(val.name, parent_var, rel, far, optional=False)
         elif isinstance(val, exp.Subquery):
