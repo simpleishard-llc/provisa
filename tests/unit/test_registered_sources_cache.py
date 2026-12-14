@@ -18,6 +18,7 @@ tests/unit/test_registered_tables_cache.py, REQ-1882's equivalent suite for `reg
 
 from __future__ import annotations
 
+import threading
 import time
 from types import SimpleNamespace
 
@@ -175,8 +176,9 @@ async def test_a_read_long_after_the_last_on_the_same_generation_lists_nothing(m
 
     monkeypatch.setattr("provisa.core.repositories.source.list_in_production", _list_all)
     first = await registry_view.registered_sources(state)
-    later = time.monotonic() + 3600
-    monkeypatch.setattr(time, "monotonic", lambda: later)
+    real, here = time.monotonic, threading.get_ident()
+    # An hour on, for this thread alone: a wait another thread began on that clock would last it.
+    monkeypatch.setattr(time, "monotonic", lambda: real() + 3600 * (threading.get_ident() == here))
 
     assert await registry_view.registered_sources(state) is first
     assert calls["n"] == 1

@@ -18,6 +18,7 @@ py-spy finding also had to avoid introducing cross-org/cross-test cache pollutio
 
 from __future__ import annotations
 
+import threading
 import time
 from types import SimpleNamespace
 
@@ -165,8 +166,9 @@ async def test_a_read_long_after_the_last_on_the_same_generation_fetches_nothing
 
     monkeypatch.setattr("provisa.api.admin.db_queries.fetch_tables", _fetch_tables)
     first = await registry_view.registered_tables(state)
-    later = time.monotonic() + 3600
-    monkeypatch.setattr(time, "monotonic", lambda: later)
+    real, here = time.monotonic, threading.get_ident()
+    # An hour on, for this thread alone: a wait another thread began on that clock would last it.
+    monkeypatch.setattr(time, "monotonic", lambda: real() + 3600 * (threading.get_ident() == here))
 
     assert await registry_view.registered_tables(state) is first
     assert calls["n"] == 1
