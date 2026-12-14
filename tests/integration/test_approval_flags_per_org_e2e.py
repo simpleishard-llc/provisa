@@ -79,7 +79,7 @@ class _Deployment:
         self.boot = boot
         self.policy = policy
         operator = tenancy.operator_token(boot)
-        tenancy.register(boot, operator, "founder", "founder@hq.test")
+        founder_id = tenancy.register(boot, operator, "founder", "founder@hq.test")
         tenancy.register(boot, operator, "carol", "carol@acme.test")
         self.founder = tenancy.sign_in(boot, "founder")
         tenancy.claim_platform_admin(boot, self.founder)
@@ -103,6 +103,16 @@ class _Deployment:
             assert time.monotonic() < deadline, record
             time.sleep(1)
         assert record["provisioning_state"] == "ready", record
+        # A configuration is applied by a platform administrator, in an org they belong to.
+        status, text = self.http(
+            "POST",
+            f"/admin/orgs/{_ORG}/admins/{founder_id}",
+            token=self.carol,
+            org=_ORG,
+            body={},
+            role=_ROLE,
+        )
+        assert status == 200, tenancy.said(boot, "grant org_admin", status, text)
 
     def http(
         self, method: str, path: str, *, token: str, org: str, body: Any, env=None, role=None
