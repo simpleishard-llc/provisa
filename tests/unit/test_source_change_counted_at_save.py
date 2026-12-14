@@ -464,6 +464,60 @@ async def test_a_worker_that_cannot_ask_answers_nothing_from_what_the_workers_sh
         auth.sources_read.refuse_moved(auth.sources)
 
 
+@PROD
+@pytest.mark.source_watch
+async def test_a_rebuild_moves_no_attach_before_every_other_worker_knows(
+    state,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """The worker that rebuilds is not the one that stored the change, which waits by itself."""
+    from provisa.api.app import _rebuild_schemas
+    from provisa.core.source_watch import SourceWatch
+
+    await _build(state, masked=False, then=_unchanged)
+    rt = state._active_runtime()
+    backend = state.federation_engine.engine.backend
+    walks: list[str] = []
+
+    def _walked(_self: Any, found: Any, _config: Any, **_k: Any) -> bool:
+        walks.append(found.runtime_sources["crm"]["database"])
+        return True
+
+    monkeypatch.setattr(type(backend), "_walk_registry", _walked)
+    monkeypatch.setattr(backend, "_runtime", object())
+
+    async def _statement() -> None:
+        backend._attach_registered(state)  # what each of the engine's statements does first
+
+    _on_a_thread(state, _statement)
+    assert walks == ["d"]
+
+    class _Reader:
+        runtime_sources = {"crm": {}}
+
+        def raise_source_versions(self, _versions: Any) -> None:
+            return None
+
+    reader = _Reader()
+    third = SourceWatch(state.model_db, "third")
+    third.add(reader)
+    third.check()
+    stored = await _another_workers_save(state)
+    rebuild = asyncio.create_task(_rebuild_schemas(converge=False))
+    ends = asyncio.get_running_loop().time() + 30
+    while rt.source_versions_now.get("crm", 0) < stored:
+        assert not rebuild.done() and asyncio.get_running_loop().time() < ends
+        await asyncio.sleep(0.02)
+    await asyncio.sleep(0.5)
+    _on_a_thread(state, _statement)
+    assert not rebuild.done() and set(walks) == {"d"}
+    walks.clear()
+    third.check()
+    await asyncio.wait_for(rebuild, 60)
+    _on_a_thread(state, _statement)
+    assert set(walks) == {"h2"}
+
+
 def test_a_stored_view_is_refused_for_a_change_of_what_its_rows_come_from() -> None:
     from provisa.api.org_runtime import OrgRuntime, SourcesRead
     from provisa.core.models import DERIVED_SOURCE_ID

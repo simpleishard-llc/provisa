@@ -3509,7 +3509,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     from provisa.core import config_stamp as _config_stamp
 
     assert state.model_db is not None
-    state._active_runtime().watch_sources(state.model_db)  # REQ-1914: before its sources are read
+    _watch = _rt.watch_sources(state.model_db)  # REQ-1914: before its sources are read
     _stamps = await _config_stamp.read(state.model_db)
 
     # --- Read env-specific source data from this env's model DB ---
@@ -3518,6 +3518,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     assert state.model_db is not None
     async with state.model_db.acquire() as conn:
         _source_rows = await registered_source_rows(conn)
+        _source_versions = await source_version.read_on(conn)
         # REQ-1942: a source bound to a synthetic store is served from the store -- it is not
         # unbound. Use UNBOUND only, mirroring _reconcile_sources (model_reload.py).  The old
         # call to _unbound_sources also included SYNTHETIC, so generated envs got a 409.
@@ -3653,6 +3654,9 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
         sid for sid, row in _source_rows.items() if row[BINDING_COLUMN] == UNBOUND
     )
     _rt.source_binding_env = env_source_binding_env
+    # REQ-1914: its engine attaches what is published here, which other workers may share: not
+    # while one may still answer from a source as it was before.
+    await _watch.until_known(max(_source_versions.values(), default=0))
     _rt.runtime_sources = env_runtime_sources
     # REQ-1914: what its first rebuild compares the rows with. Not recorded, that rebuild took the
     # rows it read for those the pools were made of, and a change was read from the old database.
@@ -3862,7 +3866,7 @@ async def _rebuild_schemas_impl(
     _build.phase(rebuild_trace.STAMP_READ)
     _stamped_runtime = state._active_runtime()
     # REQ-1914: before its sources are read, and so before its connections follow them.
-    _watch = _stamped_runtime.watch_sources(state.model_db)
+    _stamped_runtime.watch_sources(state.model_db)
     _stamps = await read_build_stamps(state.model_db)
     _build.stamps(
         loaded={
@@ -4138,10 +4142,10 @@ async def _rebuild_schemas_impl(
         # Publish the full DB source map so NativeEngineBackend._attach_registered can attach
         # dynamically registered sources that are not in state.config (YAML-loaded only). From here
         # to the swap, a source whose connection these rows change is refused to every request.
+        # What the workers share moves with the rows published, and below: not while another
+        # worker may still answer from it as it was (REQ-1914).
         _source_versions = await source_version.read_on(conn, _stamped_runtime.runtime_sources)
-        _stamped_runtime.take_source_rows(_connection_rows, _source_versions)
-        # What the workers share moves below: not while one may still answer from it as it was.
-        await _watch.until_known(max(_source_versions.values(), default=0))
+        await _stamped_runtime.take_source_rows(_connection_rows, _source_versions)
         # REQ-1914: this worker's per-source state follows the rows — a source another worker
         # registered, changed or deleted gets its pool, dialect and catalog name here.
         from provisa.api.model_reload import reconcile_sources

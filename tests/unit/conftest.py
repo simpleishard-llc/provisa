@@ -387,6 +387,9 @@ def _the_one_worker_of_its_control_plane(request):
         async def until_known(self, _version) -> None:
             return None
 
+        async def stored_versions(self, _known) -> dict:
+            return {}
+
     patcher = pytest.MonkeyPatch()
     patcher.setattr("provisa.core.source_watch.watch", _Alone().of)
     yield

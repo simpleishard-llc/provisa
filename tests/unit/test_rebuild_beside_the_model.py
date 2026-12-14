@@ -1374,7 +1374,7 @@ async def test_a_command_of_a_repointed_source_is_refused_until_the_swap(state, 
     rows["crm"]["database"] = "elsewhere"
     with rt.building():
         stamp = rt.sources_at
-        rt.take_source_rows(rows, {"crm": stamp + 1})
+        await rt.take_source_rows(rows, {"crm": stamp + 1})
         assert (_called("crm"), _called("erp")) == (True, False)
         rt.sources_at = stamp + 1
         rt.publish_model()

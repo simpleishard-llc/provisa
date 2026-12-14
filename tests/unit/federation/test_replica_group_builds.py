@@ -22,6 +22,7 @@ from tests.unit.federation.test_replica_builds import (  # noqa: F401  (wiring i
     _source,
     _state,
     _Target,
+    watched,
     wiring,
 )
 
@@ -404,3 +405,57 @@ async def test_a_google_workspace_mail_replica_is_kept_in_place(in_place, monkey
     assert state.federation_engine.engine.backend.targets == {}  # no build table, no swap
     assert in_place["unit_tables"] == NAMES
     assert {outcome.method for outcome in built.values()} == {"apply_units"}
+
+
+# --- REQ-1914: a source whose connection changes while its tables are built ---
+
+
+async def test_one_read_of_a_moved_source_dials_and_replaces_nothing(group, watched):
+    from provisa.api.errors import SourceBeingRebuilt
+
+    watched.watch.stored["s1"] = 6  # stored, and not heard of by this worker
+    backend = _Targets()
+    with pytest.raises(SourceBeingRebuilt):
+        await replica_builds.build_group(_group_state(backend), KEYS, _noop)
+    assert "asked" not in group  # no reader was made
+    assert backend.targets == {}
+    assert sorted(watched.distrusted) == sorted(KEYS)
+    assert [ok for _node, ok in group["stamps"]] == [False] * len(KEYS)
+
+
+async def test_a_source_moved_as_its_tables_are_swapped_in_fails_every_one(
+    group, watched, monkeypatch
+):
+    from provisa.api.errors import SourceBeingRebuilt
+
+    swaps = _Target.swap
+
+    async def _moved_by_the_last(self):
+        await swaps(self)
+        if sum("swap" in t.log for t in backend.targets.values()) == len(NAMES):
+            watched.watch.stored["s1"] = 6
+
+    monkeypatch.setattr(_Target, "swap", _moved_by_the_last)
+    backend = _Targets()
+    built = await replica_builds.build_group(_group_state(backend), KEYS, _noop)
+    assert all(isinstance(built[key], SourceBeingRebuilt) for key in KEYS)
+    assert sorted(watched.distrusted) == sorted(KEYS)
+    assert [ok for _node, ok in group["stamps"]] == [False] * len(KEYS)
+
+
+async def test_a_part_is_not_kept_in_place_once_its_source_moved(in_place, watched):
+    from provisa.api.errors import SourceBeingRebuilt
+
+    state = _in_place_state(in_place)
+    applies = state.federation_engine.apply_change_group
+
+    async def _then_moved(changes):
+        await applies(changes)
+        if len(in_place["applied"]) == 2:  # the tables, and the first part
+            watched.watch.stored["s1"] = 6
+
+    state.federation_engine.apply_change_group = _then_moved
+    with pytest.raises(SourceBeingRebuilt):
+        await replica_builds.build_group(state, KEYS, _noop)
+    assert len(in_place["applied"]) == 2
+    assert sorted(watched.distrusted) == sorted(KEYS)

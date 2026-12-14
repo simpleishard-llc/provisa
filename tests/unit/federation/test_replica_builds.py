@@ -531,27 +531,143 @@ async def test_a_table_deleted_while_its_build_runs_is_not_swapped_in(wiring):
     assert "swap" not in backend.log and backend.log[-1] == "abort"
 
 
-@pytest.mark.parametrize("known", [False, True])
-async def test_a_source_moved_while_its_build_runs_is_not_swapped_in(wiring, monkeypatch, known):
-    """REQ-1914: the replica is every worker's, and the rows are of where the source was, or is
-    now under the rules of the model before. Nor from a worker that cannot tell (REQ-2404)."""
+class _Watch:
+    """What the control plane holds of each source's version, and whether this worker's word
+    counts."""
+
+    def __init__(self):
+        self.stored: dict[str, int] = {}
+        self.counts = True
+
+    def in_force(self):
+        return self.counts
+
+    async def stored_versions(self, known):
+        return {sid: self.stored.get(sid, 0) for sid in known}
+
+
+@pytest.fixture
+def watched(monkeypatch):
+    """A build's worker, its model read at stamp 5: its runtime, what its control plane holds,
+    and the replicas a build left to be built whole."""
     from provisa.api import org_runtime
-    from provisa.api.errors import SourceBeingRebuilt, SourcesUnconfirmed
 
     rt = org_runtime.OrgRuntime(org_id="default")
-    rt.sources_watch = SimpleNamespace(in_force=lambda: True)
+    rt.sources_watch = _Watch()  # type: ignore[assignment]
     monkeypatch.setattr(
         org_runtime, "sources_of", lambda _state: org_runtime.SourcesRead(rt, 5, frozenset())
     )
+    distrusted: list = []
+
+    async def _distrust(_conn, key, *, now):
+        distrusted.append(key)
+
+    monkeypatch.setattr("provisa.federation.replica_state.distrust", _distrust)
+    return SimpleNamespace(rt=rt, watch=rt.sources_watch, distrusted=distrusted)
+
+
+async def test_a_move_this_worker_has_not_heard_of_attaches_and_swaps_nothing(wiring, watched):
+    """REQ-1914: stored after the build's model was read, before the worker's next poll."""
+    from provisa.api.errors import SourceBeingRebuilt
+
+    key = ("s1", "public", "events")
+    backend = _Backend()
+    parties: list = []
+    makes = backend.replica_engine
+
+    def _engine(*args, **named):
+        parties.append("engine")
+        return makes(*args, **named)
+
+    backend.replica_engine = _engine  # type: ignore[method-assign]
+    watched.watch.stored["s1"] = 6
+    with pytest.raises(SourceBeingRebuilt):
+        await replica_builds.build_replica(_state(backend), key, _noop)
+    assert (backend.log, parties, wiring["read_columns"]) == ([], [], None)
+    assert watched.distrusted == [key]
+    watched.watch.stored["s1"] = 5  # as its model was read with it
+    await replica_builds.build_replica(_state(backend), key, _noop)
+    assert "swap" in backend.log and watched.distrusted == [key]
+
+
+@pytest.mark.parametrize("step", ["write", "swap"])
+async def test_a_move_stored_as_the_build_writes_fails_it(wiring, watched, monkeypatch, step):
+    """REQ-1914: before the swap it swaps nothing; while the swap runs the build is failed."""
+    from provisa.api.errors import SourceBeingRebuilt
+
+    key = ("s1", "public", "events")
+    backend = _Backend()
+    does = getattr(_Target, step)
+
+    async def _then_moved(self, *args):
+        await does(self, *args)
+        watched.watch.stored["s1"] = 6
+
+    monkeypatch.setattr(_Target, step, _then_moved)
+    with pytest.raises(SourceBeingRebuilt):
+        await replica_builds.build_replica(_state(backend), key, _noop)
+    assert ("swap" in backend.log) == (step == "swap")
+    assert watched.distrusted == [key]
+
+
+async def test_the_engines_own_copy_attaches_nothing_of_a_moved_source(
+    wiring, watched, monkeypatch
+):
+    """REQ-1914: an engine's own copy points the server the workers share at the source."""
+    from provisa.api.errors import SourceBeingRebuilt
+    from provisa.federation.data_replicator import BuildOutcome, EngineRun
+
+    copied: list = []
+
+    class _CopyingEngine:
+        caps = EngineCaps(reaches_source=True, runs=frozenset({EngineRun.STATEMENT}))
+
+        async def copy(self, prior_hash):
+            copied.append(prior_hash)
+            return BuildOutcome(rows_copied=1, method="engine_statement")
+
+        async def after_swap(self):
+            return None
+
+    class _StatementTarget(_Target):
+        caps = TargetCaps(
+            frozenset({TargetWrite.COPY_STREAM, TargetWrite.STATEMENT_COPY}),
+            True,
+            TargetLoad.BULK_STREAM,
+        )
+
+    backend = _Backend()
+    backend.replica_engine = lambda state, source, table, *, address, args: _CopyingEngine()
+    backend.replica_target = lambda state, *, address, args, engine: _StatementTarget(
+        backend.log, address, args
+    )
+
+    async def _started_as_it_moved(_conn, _key, **_named):
+        watched.watch.stored["s1"] = 6
+
+    monkeypatch.setattr("provisa.federation.replica_state.record_started", _started_as_it_moved)
+    with pytest.raises(SourceBeingRebuilt):
+        await replica_builds.build_replica(_state(backend), ("s1", "public", "events"), _noop)
+    assert copied == []
+
+
+@pytest.mark.parametrize("known", [False, True])
+async def test_a_source_moved_while_its_build_runs_is_not_swapped_in(
+    wiring, watched, monkeypatch, known
+):
+    """REQ-1914: the replica is every worker's, and the rows are of where the source was, or is
+    now under the rules of the model before. Nor from a worker that cannot tell (REQ-2404)."""
+    from provisa.api.errors import SourceBeingRebuilt, SourcesUnconfirmed
+
     backend = _Backend()
     real_write = _Target.write
 
     async def write_then_move(self, batch, rows):
         await real_write(self, batch, rows)
         if known:
-            rt.raise_source_versions({"s1": 6})
+            watched.rt.raise_source_versions({"s1": 6})
         else:
-            rt.sources_watch = SimpleNamespace(in_force=lambda: False)
+            watched.watch.counts = False
 
     monkeypatch.setattr(_Target, "write", write_then_move)
     with pytest.raises(SourceBeingRebuilt if known else SourcesUnconfirmed):

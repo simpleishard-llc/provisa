@@ -13,10 +13,11 @@ worker that moves what the workers share waits for them (REQ-1914, REQ-2404).
 
 The workers of an environment share its engine's attaches, its replicas and its stored views. A
 change of a source's connection is stored first. Each worker reads the ``model`` stamp every
-:data:`POLL_S` on a thread of its own; when it moved, it takes up the version of every source
-(:mod:`provisa.core.source_version`), from when its requests refuse what changed, and only then
-records in ``source_watchers`` the stamp it knows. The worker that stored the change moves nothing
-shared until each other worker's row is at it (:meth:`SourceWatch.until_known`).
+:data:`POLL_S` on a thread of its own for each control plane; when it moved, it takes up the
+version of every source (:mod:`provisa.core.source_version`), from when its requests refuse what
+changed, and only then records in ``source_watchers`` the stamp it knows. The worker that stored
+the change moves nothing shared until each other worker's row is at it
+(:meth:`SourceWatch.until_known`).
 
 A worker that stops, or that the control plane does not hear from, holds a move up for
 :data:`LEASE_S` at most: what it knows counts for that long after it read the stamp and no longer
@@ -36,7 +37,7 @@ import threading
 import time
 import uuid
 import weakref
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -57,10 +58,14 @@ log = logging.getLogger(__name__)
 #: every worker answers.
 POLL_S = 1.0
 #: How long what a worker read of the control plane counts. A worker whose reads fail or stall
-#: for longer answers nothing from what the workers share, until one succeeds.
-LEASE_S = 10.0
+#: for longer answers nothing from what the workers share, until one succeeds. Longer than a
+#: control plane takes to fail over (about a minute), which then refuses no read. Its cost: the
+#: first move after a worker stopped without saying so waits this long for it, once.
+LEASE_S = 90.0
 #: How often the worker that changed a source asks whether the others know.
 _ASK_S = 0.1
+#: How long a stopping worker waits for polls under way.
+_STOP_S = 10.0
 
 #: This worker, for the life of the process.
 NODE_ID = uuid.uuid4().hex
@@ -209,6 +214,12 @@ class SourceWatch:
                 )
                 conn.commit()
 
+    async def stored_versions(self, known: Iterable[str]) -> dict[str, int]:
+        """The version of every source's connection as the control plane holds it now, whatever
+        this worker has read (``source_version.read_on``): for work beside the requests."""
+        async with self._db.acquire() as conn:
+            return await source_version.read_on(conn, known)
+
     async def until_known(self, version: int) -> None:
         """Return once no other worker can answer from a source as it was before ``version``, a
         stored one: each has refused it, or what it knew has stopped counting."""
@@ -241,51 +252,67 @@ class SourceWatch:
 
 _watches: dict[tuple[int, str], SourceWatch] = {}
 _lock = threading.Lock()
-_thread: threading.Thread | None = None
-_stop = threading.Event()
+#: The watching threads, by the control plane (its engine) each one reads: one that does not
+#: answer holds up no environment of another.
+_threads: dict[int, threading.Thread] = {}
+_stopping = threading.Event()
 
 
 def watch(reader: Reader, db: "Database") -> SourceWatch:
     """The watch of the environment ``db`` holds the model of, telling ``reader`` of every change
     from now: called before ``reader`` reads its sources. Raises when the control plane cannot be
     read."""
-    global _thread
-    key = (id(db.engine), db.search_path or db.name)
+    plane = id(db.engine)
+    key = (plane, db.search_path or db.name)
     with _lock:
         found = _watches.get(key)
         if found is None:
             found = _watches[key] = SourceWatch(db)
         new = found.add(reader)
-        if _thread is None or not _thread.is_alive():
-            _stop.clear()
-            _thread = threading.Thread(target=_run, name="source-watch", daemon=True)
-            _thread.start()
+        polling = _threads.get(plane)
+        if polling is None or not polling.is_alive():
+            _threads[plane] = threading.Thread(
+                target=_run, args=(plane, _stopping), name="source-watch", daemon=True
+            )
+            _threads[plane].start()
     if new:
         found.check()
     return found
 
 
-def _run() -> None:
-    while not _stop.wait(POLL_S):
+def _run(plane: int, stopping: threading.Event) -> None:
+    """Poll the environments of one control plane until none is watched."""
+    while not stopping.wait(POLL_S):
         for key, held in list(_watches.items()):
-            if held.poll():
+            if key[0] != plane or held.poll():
                 continue
             with _lock:
-                if not held.wanted:  # none came while it left
-                    _watches.pop(key, None)
+                # None came while it left, and it is this one still that is watched.
+                if not held.wanted and _watches.get(key) is held:
+                    _watches.pop(key)
+        with _lock:
+            if not any(key[0] == plane for key in _watches):
+                _threads.pop(plane, None)
+                return
 
 
 def stop() -> None:
-    """End this worker's watching as it stops: no other worker waits for it."""
-    global _thread
-    _stop.set()
-    if _thread is not None:
-        _thread.join(LEASE_S)
-        _thread = None
+    """End this worker's watching as it stops: no other worker waits for it. A control plane that
+    does not answer holds the stop up for :data:`_STOP_S` at most."""
+    global _stopping
     with _lock:
-        held = list(_watches.values())
+        _stopping.set()
+        _stopping = threading.Event()
+        held, threads = dict(_watches), dict(_threads)
         _watches.clear()
-    for each in held:
+        _threads.clear()
+    ends = time.monotonic() + _STOP_S
+    for thread in threads.values():
+        thread.join(max(0.0, ends - time.monotonic()))
+    for (plane, _), each in held.items():
+        if plane in threads and threads[plane].is_alive():
+            log.warning("this worker's record of the sources of %s stays", each.name)
+            continue
         try:
             each.leave()
         except Exception:  # allow-ble: a clean stop's boundary -- logged; a worker that changes a source waits LEASE_S for this one once, and removes its row

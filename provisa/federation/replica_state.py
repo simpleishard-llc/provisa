@@ -1173,6 +1173,28 @@ async def unbuild(conn: "Connection", key: ReplicaKey) -> bool:
     return (result.rowcount or 0) > 0
 
 
+async def distrust(conn: "Connection", key: ReplicaKey, *, now: datetime) -> None:
+    """The source of the replica ``key`` changed connection as the replica was built: the rows it
+    holds are of where the source was, whichever of its settings changed (REQ-1914). What it was
+    built from is forgotten, so the next build copies the table whole and swaps it in whatever it
+    reads: no delta from the cursor kept, no "unchanged" by the hash kept. That build is asked for
+    here, and the failure recorded after this (:func:`record_failed`) does not drop it: a runner
+    makes it once the wait has passed, and the convergence of the model read with the change,
+    finding no definition recorded, at once. Until then the replica stays readable, as that of a
+    source moved between two builds does."""
+    await conn.execute_core(
+        update(replica_state)
+        .where(_is(key))
+        .values(
+            definition_hash=None,
+            content_hash=None,
+            delta_cursor=None,
+            requested_at=now,
+            requested_reason=REASON_DEFINITION,
+        )
+    )
+
+
 async def retired_before(conn: "Connection", before: datetime) -> list[ReplicaKey]:
     """The replicas retired at or before ``before``: those whose wait is over."""
     result = await conn.execute_core(

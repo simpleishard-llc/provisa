@@ -37,6 +37,7 @@ from provisa.federation.data_replicator import (
 )
 from provisa.federation.replica_address import ReplicaAddress, replica_table_name
 from provisa.security.masking import MaskingRule, MaskType
+from tests.unit.federation.test_replica_builds import watched  # noqa: F401 -- fixture
 
 pytestmark = pytest.mark.unit
 
@@ -349,3 +350,49 @@ async def test_a_calling_regions_build_is_not_stamped_on_its_tables_node(
     node_in("eu")
     outcome = await replica_builds.run_build(_state(_Backend()), _US_KEY, _noop)
     assert outcome.rows_copied == 2
+
+
+@pytest.mark.parametrize("moved_as", ["the build begins", "the rows are read", "they are swapped"])
+async def test_a_calling_regions_replica_takes_no_rows_of_a_moved_source(
+    wiring,
+    node_in,
+    watched,  # noqa: F811
+    monkeypatch,
+    moved_as,
+):
+    """REQ-1914: the move is stored, and this worker has not heard of it."""
+    from provisa.api.errors import SourceBeingRebuilt
+
+    swapped: list[str] = []
+    connected: list[str] = []
+
+    async def _connect(_state, source_id):
+        connected.append(source_id)
+
+    monkeypatch.setattr("provisa.api.model_reload.connect_kept_source", _connect)
+    reads = _Reader.batches
+
+    def _move(when):
+        if moved_as == when:
+            watched.watch.stored["s1"] = 6
+
+    async def _batches(self, batch_rows):
+        async for batch in reads(self, batch_rows):
+            yield batch
+        _move("the rows are read")
+
+    async def _swap(self):
+        swapped.append("swap")
+        _move("they are swapped")
+
+    monkeypatch.setattr(_Reader, "batches", _batches)
+    monkeypatch.setattr(_Target, "swap", _swap)
+    _move("the build begins")
+    node_in("eu")
+    backend = _Backend()
+    with pytest.raises(SourceBeingRebuilt):
+        await replica_builds.build_replica(_state(backend), _US_KEY, _noop)
+    assert swapped == (["swap"] if moved_as == "they are swapped" else [])
+    assert connected == ([] if moved_as == "the build begins" else ["s1"])
+    assert backend.read == (moved_as != "the build begins")
+    assert watched.distrusted == [_US_KEY]

@@ -164,6 +164,8 @@ You can also change the model while the server runs, in the admin UI or through 
 
 Every worker of every instance has the change within the propagation interval, 2 seconds by default. A request already running when the change arrives may finish under the model it began with.
 
+A change of a source's connection waits for every worker. The new address is read once each worker has stopped answering from the old one, which takes about a second. A worker that crashed cannot say so: the first such change after a crash may take up to 90 seconds, once. A worker that cannot reach the control plane for 90 seconds refuses federated reads until it can, so a control plane failover of about a minute refuses nothing.
+
 To make a change certain for everything, restart. Always do so after taking access away.
 
 Set the interval on the Deployment settings page, under Concurrency, as **Settings reload interval**. The config file takes it as `server.config_reload_interval`:

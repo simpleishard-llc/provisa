@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import logging
+import threading
 import time
 from typing import Any
 
@@ -249,6 +250,56 @@ async def test_the_worker_is_told_by_its_own_thread_and_leaves_when_it_stops(
     assert await _recorded(db) == {}
     assert not watch.in_force()
     assert source_watch.watch(model, db).in_force()
+
+
+async def test_a_failover_of_a_minute_refuses_nothing_and_a_dead_worker_costs_one_wait() -> None:
+    assert source_watch.LEASE_S == 90.0
+    assert source_watch.POLL_S == 1.0
+
+
+async def test_a_control_plane_that_does_not_answer_holds_up_no_environment_of_another(
+    db, monkeypatch
+) -> None:
+    from sqlalchemy import create_engine
+
+    from provisa.core.database import Database
+
+    monkeypatch.setattr(source_watch, "POLL_S", 0.05)
+    monkeypatch.setattr(source_watch, "LEASE_S", 1.0)
+    monkeypatch.setattr(source_watch, "_STOP_S", 0.5)
+    stalled, healthy = _Model("crm", "erp"), _Model("crm", "erp")
+    # The same store through an engine of its own: another control plane, to this worker.
+    beside = Database(create_engine(db.engine.url), name="beside", search_path=db.search_path)
+    silent = source_watch.watch(stalled, beside)
+    answering = threading.Event()
+    takes_up = silent._take_up
+
+    def _stalls(conn: Any) -> bool:
+        answering.wait(30)
+        return takes_up(conn)
+
+    monkeypatch.setattr(silent, "_take_up", _stalls)
+    try:
+        await asyncio.sleep(0.2)
+        watch = source_watch.watch(healthy, db)
+        ends = time.monotonic() + 2.5
+        while time.monotonic() < ends:
+            assert watch.in_force()
+            await asyncio.sleep(0.05)
+        assert not silent.in_force()
+        # Nor does it hold up the worker's stop: the other environment's record goes.
+        started = time.monotonic()
+        await asyncio.to_thread(source_watch.stop)
+        assert time.monotonic() - started < 5
+        assert not watch.in_force()
+    finally:
+        answering.set()
+
+
+async def test_the_versions_as_stored_are_read_whatever_the_worker_knows(db) -> None:
+    watch, model = _worker(db, "b")
+    moved = await _move(db)
+    assert (await watch.stored_versions(["crm"]))["crm"] == moved > model.known["crm"]
 
 
 async def test_an_api_sources_address_is_a_place_of_its_source(db) -> None:

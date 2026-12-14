@@ -708,12 +708,18 @@ class OrgRuntime:
         }
         model_epochs.moved()
 
-    def take_source_rows(self, rows: dict[str, dict], versions: Mapping[str, int]) -> None:
+    async def take_source_rows(self, rows: dict[str, dict], versions: Mapping[str, int]) -> None:
         """The connections (``sources`` rows) the work building a model read, and their
-        ``versions``, read after them (:meth:`raise_source_versions`). A build that ends without
-        its model in force leaves a source it found changed refused until one does."""
+        ``versions``, read after them (:meth:`raise_source_versions`). Each source newer in them
+        is refused here from now. The rows are published once every other worker has refused it
+        too (``SourceWatch.until_known``): the next statement on this worker's engine walks what
+        is published and moves the attaches the workers share to it, whatever it reads. A build
+        that ends without its model in force leaves a source it found changed refused until one
+        does."""
         self._build_here("take_source_rows")
-        self.raise_source_versions(versions)
+        assert self.sources_watch is not None, "watched before its sources are read"
+        self.sources_watch.raise_versions(versions)
+        await self.sources_watch.until_known(max(versions.values(), default=0))
         self.runtime_sources = rows
 
     def watch_sources(self, db: "Database") -> "source_watch.SourceWatch":
@@ -869,7 +875,11 @@ class SourcesRead:
         changed and is not made yet, as this worker's pools and attaches follow it. A stored view
         is its inputs: another worker may have built it from where one of them is now."""
         unreached = self.runtime.unreached_sources
-        now = self.runtime.source_versions_now
+        self._refuse_newer(sources, self.runtime.source_versions_now, unreached)
+
+    def _refuse_newer(
+        self, sources: Iterable[str], now: Mapping[str, int], unreached: frozenset[str]
+    ) -> None:
         read = set(sources)
         if DERIVED_SOURCE_ID in read:
             read |= self.stored_inputs
@@ -885,6 +895,16 @@ class SourcesRead:
         if watch is not None and not watch.in_force():
             raise SourcesUnconfirmed()
         self.refuse_moved(sources)
+
+    async def refuse_stored(self, sources: Iterable[str]) -> None:
+        """Refuse the work when the control plane holds a newer connection of one of ``sources``
+        than its model was read with, though no worker may know of it yet. For background work
+        that dials a source by its row as stored now, or writes what the workers share: it reads
+        the control plane, which no request's read does."""
+        watch = self.runtime.sources_watch
+        assert watch is not None, "watched before the sources of its model were read"
+        read = set(sources)
+        self._refuse_newer(read, await watch.stored_versions(read), frozenset())
 
 
 def _read_by(runtime: OrgRuntime, model: GovernedModel) -> SourcesRead:

@@ -220,6 +220,7 @@ async def build_for_calling_region(state: Any, key: ReplicaKey, progress: Any) -
     read = sources_of(state)  # REQ-1914: as the model this build reads its source by has them
     source, table, sources = await replica_builds._model_row(state, key)
     require_homed_here(table, region)
+    await replica_builds.refuse_moved_source(read, source.id)  # before it is connected again
     await refetched(source, table)
     # REQ-2031: the source may be kept, its tables' own replicas all landed, and unconnected.
     await connect_kept_source(state, source.id)
@@ -252,6 +253,7 @@ async def build_for_calling_region(state: Any, key: ReplicaKey, progress: Any) -
     )
     async with org_vault(state, sources):
         await asyncio.to_thread(serve_for_build, source)
+        await replica_builds.refuse_moved_source(read, source.id)  # it may have waited long
         reader = GovernedRows(loader.replica_source(state, source, table, args.columns), rules)
         engine_party = backend.replica_engine(state, source, table, address=address, args=landed)
         target = backend.replica_target(state, address=address, args=landed, engine=engine_party)
@@ -261,8 +263,7 @@ async def build_for_calling_region(state: Any, key: ReplicaKey, progress: Any) -
             # source has moved since it began (REQ-1914).
             _source, now, _sources = await replica_builds._model_row(state, key)
             require_homed_here(now, region)
-            if read is not None:
-                read.refuse_shared([source.id])
+            await replica_builds.refuse_moved_source(read, source.id)
 
         job = data_replicator(
             reader,
@@ -280,6 +281,7 @@ async def build_for_calling_region(state: Any, key: ReplicaKey, progress: Any) -
             outcome = await job.run(progress)
         if outcome.changed:
             forget_ensured(address.schema, address.table)
+        await replica_builds.confirm_source_stayed(read, source.id)
     return replace(
         outcome,
         definition_hash=definition,
