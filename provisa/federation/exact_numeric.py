@@ -194,8 +194,11 @@ def exact_numeric_reads(
                 exp.Literal.string(_source_select(schema, name, held, names)),
             ],
         )
-        kept = [_kept(view, held, c) for c in names]
-        read_remote = exp.select(*kept).from_(exp.Table(this=query))
+        # The star binds the source's columns in the order it sends them. postgres_query reads them
+        # as if in that order even where a statement names all of them in another (postgres_scanner
+        # 2.0.0: a numeric's bytes were taken as the flag), so nothing names them directly.
+        sent = exp.select(exp.Star()).from_(exp.Table(this=query)).subquery("sent")
+        read_remote = exp.select(*(_kept(view, held, c) for c in names)).from_(sent)
         replacement = exp.Subquery(
             this=read_remote,
             alias=exp.TableAlias(this=exp.to_identifier(table.alias_or_name, quoted=True)),

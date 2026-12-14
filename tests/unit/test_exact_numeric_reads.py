@@ -45,10 +45,10 @@ def test_only_the_columns_read_are_read_and_the_wide_one_is_cast_at_its_source()
         "than 6 decimals, which its registered type numeric(38,6) would round: register the "
         "column as numeric(38,s), s the most decimals a value of it can have"
         '<end of postgresql-error>\') ELSE "amount" END AS "amount" '
-        "FROM POSTGRES_QUERY('src_raw', 'SELECT \"id\", "
+        "FROM (SELECT * FROM POSTGRES_QUERY('src_raw', 'SELECT \"id\", "
         'CAST("amount" AS DECIMAL(38, 6)) AS "amount", '
         '"amount" <> CAST("amount" AS DECIMAL(38, 6)) AS "provisa_rounds_1" '
-        'FROM "remote"."t"\')) AS "t" WHERE "t"."id" = 1'
+        'FROM "remote"."t"\')) AS sent) AS "t" WHERE "t"."id" = 1'
     )
 
 
@@ -62,7 +62,7 @@ def test_the_flag_of_a_changed_value_never_takes_a_registered_columns_name():
 
 def test_a_star_reads_every_registered_column():
     out = _read('SELECT * FROM "src"."public"."t"')
-    assert 'AS "amount", "name" FROM POSTGRES_QUERY(' in out
+    assert 'AS "amount", "name" FROM (SELECT * FROM POSTGRES_QUERY(' in out
     assert '\'SELECT "id", CAST("amount" AS DECIMAL(38, 6)) AS "amount", ' in out
     assert 'AS "provisa_rounds_1", "name" FROM "remote"."t"' in out
 
@@ -70,8 +70,8 @@ def test_a_star_reads_every_registered_column():
 def test_a_statement_that_reads_no_column_reads_one_for_its_rows():
     out = _read('SELECT 1 FROM "src"."public"."t" AS "t"')
     assert out == (
-        "SELECT 1 FROM (SELECT \"id\" FROM POSTGRES_QUERY('src_raw', "
-        '\'SELECT "id" FROM "remote"."t"\')) AS "t"'
+        "SELECT 1 FROM (SELECT \"id\" FROM (SELECT * FROM POSTGRES_QUERY('src_raw', "
+        '\'SELECT "id" FROM "remote"."t"\')) AS sent) AS "t"'
     )
 
 
