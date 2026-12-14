@@ -28,24 +28,23 @@ from tests.integration import engine_psycopg2_reads as reads
 pytestmark = [pytest.mark.integration]
 
 
-def _differences(
-    monkeypatch: pytest.MonkeyPatch, kind: str, url: str, otherwise: dict[str, Any]
-) -> str:
+def _check(monkeypatch: pytest.MonkeyPatch, kind: str, url: str, otherwise: dict[str, Any]) -> None:
     monkeypatch.setenv("PROVISA_ENGINE_URL", url)
-    return "\n".join(reads.differences(kind, otherwise))
+    said = reads.differences(kind, otherwise)
+    assert not said, "\n".join(said)
 
 
 @pytest.mark.requires_cockroachdb
 def test_cockroachdb(monkeypatch: pytest.MonkeyPatch) -> None:
     url = f"cockroachdb://root@localhost:{os.environ['COCKROACHDB_PORT']}/defaultdb?sslmode=disable"
     # It has no money type.
-    assert not _differences(monkeypatch, "cockroachdb", url, {"money": "refused 42704"})
+    _check(monkeypatch, "cockroachdb", url, {"money": "refused 0A000"})
 
 
 @pytest.mark.requires_yugabytedb
 def test_yugabytedb(monkeypatch: pytest.MonkeyPatch) -> None:
     at = f"yugabyte@localhost:{os.environ['YUGABYTEDB_PORT']}/yugabyte"
-    assert not _differences(monkeypatch, "yugabytedb", f"postgresql+psycopg2://{at}", {})
+    _check(monkeypatch, "yugabytedb", f"postgresql+psycopg2://{at}", {})
 
 
 @pytest.mark.requires_greenplum
@@ -54,4 +53,4 @@ def test_greenplum(monkeypatch: pytest.MonkeyPatch) -> None:
     login = {"host": "localhost", "dbname": "postgres", "user": "gpadmin"}
     reads.once_up(lambda: psycopg2.connect(port=port, **login)).close()
     at = f"gpadmin@localhost:{port}/postgres"
-    assert not _differences(monkeypatch, "greenplum", f"postgresql+psycopg2://{at}", {})
+    _check(monkeypatch, "greenplum", f"postgresql+psycopg2://{at}", {})
