@@ -225,8 +225,8 @@ async def test_a_value_with_more_decimals_than_were_measured_is_never_rounded(pg
         cur.execute("INSERT INTO ledger.ratios VALUES (4, 0.1449)")
     refusal = (
         "22003",
-        f'column "ratio" of "{catalog}"."{schema}"."{table}" holds a value with more than 2 '
-        "decimals, which its registered type numeric(38,2) would round: register the column as "
+        f"column 'ratio' of {catalog}.{schema}.{table} holds a value with more than 2 decimals, "
+        "which its registered type numeric(38,2) would round: register the column as "
         "numeric(38,s), s the most decimals a value of it can have",
     )
     answers = {name: await answer(*read) for name, read in reads.items()}
@@ -237,6 +237,7 @@ async def test_a_value_with_more_decimals_than_were_measured_is_never_rounded(pg
         (None,),
     ]
     assert await answer("count(*)") == [(4,)]
+    assert await answer("1") == [(1,)] * 4
     assert await answer('max("r"."id")') == [(4,)]
 
     # Trailing zeros are no more decimals: the value is one the registered type holds.
