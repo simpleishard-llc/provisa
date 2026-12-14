@@ -1131,7 +1131,7 @@ class AvailableColumnType:  # REQ-533
     # registering it applies; ColumnInput.suppliedTags keeps only some of them.
     supplied_tags: list[str] = strawberry.field(default_factory=list)
     # REQ-1982: where a document source's nested field is read from (dot notation); None for a
-    # top-level field.
+    # top-level field. REQ-2069: the field a Jira form's column reads; None for a fixed column.
     path: str | None = None
     # REQ-1965: the hidden attributes of a natively array/struct/map column, recorded with the
     # column at registration. Not part of the API: the registration form is not offered them.
