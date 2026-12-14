@@ -388,6 +388,33 @@ def test_a_read_is_narrowed_by_the_filter_the_policy_adds(server, policy, transp
     assert read(server, _ROLE) == _IDS
 
 
+_NAMED_BARE = "id IN (SELECT id FROM orders WHERE region = 'east')"
+_OWN_ORDERS = "AS (SELECT 2 AS id, 'east' AS region UNION ALL SELECT 4, 'east')"
+
+
+@pytest.mark.parametrize("transport", list(_TRANSPORTS))
+def test_a_table_the_filters_subquery_names_is_the_registered_one(server, policy, transport):
+    policy.narrow(_NAMED_BARE)
+    assert _TRANSPORTS[transport](server, _ROLE) == _EAST
+
+
+def test_a_callers_cte_is_not_the_table_the_filter_names(server, policy):
+    policy.narrow(_NAMED_BARE)
+    read = f"WITH orders {_OWN_ORDERS} SELECT id FROM sales.orders"
+    assert _sql(server, _ROLE, read) == _EAST
+    with _pgwire(server, _ROLE) as conn:
+        assert {r[0] for r in conn.execute(read).fetchall()} == _EAST
+
+
+def test_a_callers_temporary_table_is_not_the_table_the_filter_names(server, policy):
+    with _pgwire(server, _ROLE) as conn:
+        conn.execute("CREATE TEMP TABLE orders (id INTEGER, region TEXT)")
+        conn.execute("INSERT INTO orders (id, region) VALUES (2, 'east'), (4, 'east')")
+        assert {r[0] for r in conn.execute("SELECT id FROM orders").fetchall()} == {2, 4}
+        policy.narrow(_NAMED_BARE)
+        assert {r[0] for r in conn.execute("SELECT id FROM sales.orders").fetchall()} == _EAST
+
+
 _FILTERED = {
     "graphql": (
         "POST",

@@ -318,9 +318,13 @@ def with_values_ctes(
     from provisa.compiler.cte_utils import names_a_cte_in_scope
 
     rewritten = {tn: e for tn, e in entries.items() if e.column_names}
+    # The statement's own CTEs: one named as ours would be read for the table in its scope.
+    taken = {cte.alias.lower() for cte in tree.find_all(exp.CTE)}
 
     for table_name, entry in rewritten.items():
         cte_name = f"_hot_{table_name}"
+        while cte_name.lower() in taken:
+            cte_name = f"_{cte_name}"
         alias_name = (alias_names or {}).get(table_name)
 
         for tbl in tree.find_all(exp.Table):

@@ -2643,6 +2643,8 @@ async def _govern_anew(
     if _view_map:
         from provisa.mv.view_read import semantic_trees
 
+        if _name_views_as_registered(_parsed_input, _view_map, gov_ctx):
+            normalized_sql = _parsed_input.sql(dialect="postgres")
         # REQ-039: governance reads each view body as marked; every other use reads it unmarked.
         _trees = semantic_trees(_parsed_input, _view_map, state, gov_ctx)
         if _trees is not None:
@@ -7375,6 +7377,39 @@ def relationship_guard_bypassed(role: dict, state: Any, *, statement_opts_out: b
     )
 
 
+def _name_views_as_registered(tree: Any, view_map: Mapping[str, str], gov_ctx: Any) -> bool:
+    """Give each view ``tree`` reads under a name in other letter case the name its registered
+    table has, in place; whether any was. An unquoted name is read as a view's in any letter case,
+    and governance reads a table by its registered name alone: where the view is answered from
+    rows of its own, ``SALES.V`` was no table of the reader's, so the approval hook was told no
+    column of it and its read was refused."""  # REQ-203, REQ-1157
+    import sqlglot.expressions as exp
+
+    from provisa.compiler import temp_tables
+    from provisa.compiler.naming import table_id_of
+    from provisa.compiler.view_expand import view_of
+    from provisa.mv.view_read import view_names
+
+    unread = [t for t in tree.find_all(exp.Table) if table_id_of(t, gov_ctx.table_map) is None]
+    if held := temp_tables.names():  # REQ-615: the session's own, ahead of a view of its name
+        unread = [t for t in unread if t.db or held.isdisjoint((t.name, t.name.lower()))]
+    if not unread:
+        return False
+    names = view_names(view_map, gov_ctx.table_map)
+    # Each is read, in its scope, before any name changes.
+    views = [(t, view_of(t, view_map, names)) for t in unread]
+    named = [(t, view) for t, view in views if view is not None and view in gov_ctx.table_map]
+    for table, view in named:
+        schema, _, name = view.rpartition(".")
+        if not table.alias:
+            # What the statement's columns are qualified by.
+            table.set("alias", exp.TableAlias(this=table.this.copy()))
+        table.set("this", exp.to_identifier(name, quoted=True))
+        table.set("db", exp.to_identifier(schema, quoted=True))
+        table.set("catalog", None)
+    return bool(named)
+
+
 @dataclass
 class _GovernedCompiled:
     """A compiled statement the pipeline has governed but not yet routed — the compiled stage's
@@ -7545,6 +7580,8 @@ async def _govern_compiled(
     if _view_map:
         from provisa.mv.view_read import semantic_trees, view_names, views_read
 
+        if _name_views_as_registered(_compiled_tree, _view_map, gov_ctx):
+            sql = _compiled_tree.sql(dialect="postgres")
         _views = views_read(_compiled_tree, _view_map, view_names(_view_map, gov_ctx.table_map))
         # REQ-039: governance reads each view body as marked; every other use reads it unmarked.
         _trees = semantic_trees(_compiled_tree, _view_map, state, gov_ctx)
@@ -7756,36 +7793,9 @@ async def _route_compiled(
     _written_table_id = written_table_id(_compiled_tree, gov_ctx) if _is_write else None
     from provisa.codesource.writes import is_code_table
 
-    if _is_write and is_code_table(state, _written_table_id):
-        # REQ-2100: a GraphQL mutation on a code table, carried out by its bound command; its key
-        # read governed and routed as any compiled read is.
-        assert _written_table_id is not None
-        from provisa.compiler.directives import NO_CACHE_HINT
-
-        async def _read_compiled(read: Any) -> _Plan:
-            from provisa.compiler.params import entry_statement
-
-            return await _govern_and_route_compiled(
-                entry_statement(read, exec_params),
-                role_id,
-                state=state,
-                cache_hint=NO_CACHE_HINT,
-                sdl_joins=True,
-            )
-
-        return await _code_write_plan(
-            _CompiledWrite(governed_sql, governed_tree, role_id, table_ids, gov_ctx),
-            _written_table_id,
-            tree=_compiled_tree,
-            params=exec_params,
-            audit=audit,
-            state=state,
-            read=_read_compiled,
-        )
-
     if _is_write:
-        # REQ-039: a write led by WITH on a source that cannot run one, in two steps: its key read
-        # and each write by key routed here as the governed statements they are.
+        # A write in steps: its key read, and each write by key, routed here as the governed
+        # statements they are, so what the write was governed with holds on the rows it reads.
         assert _written_table_id is not None
         from provisa.compiler.directives import NO_CACHE_HINT
 
@@ -7822,8 +7832,22 @@ async def _route_compiled(
         async def _read_keys(read_tree: Any) -> _Plan:
             return await _routed(read_tree, exec_params)
 
+        _written = _CompiledWrite(governed_sql, governed_tree, role_id, table_ids, gov_ctx)
+        if is_code_table(state, _written_table_id):
+            # REQ-2100: a GraphQL mutation or a Cypher write on a code table, carried out by its
+            # bound command.
+            return await _code_write_plan(
+                _written,
+                _written_table_id,
+                tree=governed_tree.copy(),
+                params=exec_params,
+                audit=audit,
+                state=state,
+                read=_read_keys,
+            )
+        # REQ-039: a write led by WITH on a source that cannot run one, in two steps.
         _keyed = await _keyed_write_plan(
-            _CompiledWrite(governed_sql, governed_tree, role_id, table_ids, gov_ctx),
+            _written,
             _written_table_id,
             params=exec_params,
             audit=audit,

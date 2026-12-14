@@ -1238,6 +1238,7 @@ def catalog_folded_into_schema(tree: exp.Expr) -> exp.Expr:  # REQ-1730, REQ-913
 # specific physical file/database, so a schema qualifier is purely Provisa's own catalog
 # convention and has nothing to resolve against on the wire (REQ-1361).
 FLAT_NAMESPACE_SOURCES: frozenset[str] = frozenset({"sqlite"})
+_SQLITE_MAIN = "main"
 
 # REQ-1671: source types with no SQLGlot dialect of their own (their statements are written as
 # PostgreSQL) whose database folds an unquoted name to UPPER CASE. A statement's own unquoted
@@ -1252,10 +1253,16 @@ def strip_schema_tree(tree: exp.Expr) -> exp.Expr:  # REQ-1361, REQ-913
 
     Structural, mirroring strip_catalog_tree: used to lower a DIRECT-routed mutation/query onto a
     FLAT_NAMESPACE_SOURCES driver (sqlite via the generic SQLAlchemy fallback), whose connection
-    is already scoped to the one physical file -- the schema segment is unresolvable there."""
+    is already scoped to the one physical file -- the schema segment is unresolvable there.
+
+    A table whose bare name is also a CTE's of the statement is put in ``main``, SQLite's own name
+    for that file: bare, SQLite reads the CTE for it, so what the caller names a CTE would stand in
+    for the table a row rule reads. SQLite compares names without regard to case, quoted or not."""
+    ctes = {cte.alias.lower() for cte in tree.find_all(exp.CTE)}
     for tbl in tree.find_all(exp.Table):
         if tbl.args.get("db") is not None:
-            tbl.set("db", None)
+            taken = tbl.name.lower() in ctes
+            tbl.set("db", exp.to_identifier(_SQLITE_MAIN) if taken else None)
     return tree
 
 

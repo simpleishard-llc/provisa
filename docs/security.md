@@ -787,7 +787,7 @@ A covered table triggers the hook on every protocol, for reads and writes, and w
 
 While a hook is set, nothing Provisa keeps is answered without asking. A repeat of a prepared statement is asked for again, and so is a request whose answer is in the response cache. In an environment whose mutations are Reversible, an update or delete is asked for as a `mutation`, and the read of the rows it would change as a `query`.
 
-Building a materialized view over a covered table is asked for as a `build`. If your policy denies roles or operations it does not know, allow `build` in it, or those views stop being refreshed and are read through their definitions.
+Building a materialized view over a covered table is asked for as a `build`. Your policy must allow `build`. If it denies operations it does not know, those views stop being refreshed and are read through their definitions.
 
 ### Protocols
 
@@ -850,12 +850,15 @@ A denied query is refused with 403 and the code `data.approval_denied`. The reas
 
 The condition holds on every covered table the statement reads or writes, in every branch, subquery and view, and it limits which rows a write may touch. Each part joined by `AND` is applied separately. To put a part on one table only, qualify its columns with the table's registered name, with or without its domain: `orders.region = 'east'` or `sales.orders.region = 'east'`. An alias the statement gives a table is not a name the filter can use.
 
+A table in a subquery of the filter is always the registered table of that name. A CTE or a temporary table the caller gives the same name is never read in its place. Write the domain, as in `sales.payments`, when two domains have a table of one name.
+
 The request is refused when the filter cannot hold:
 
 - A covered table in the statement lacks a column the filter reads, and the filter does not name its table. With `scope: all` a view is a covered table too.
 - The filter names a table the statement does not read.
 - A covered table is read through a view answered from its own stored rows: a bitemporal view, a view of a column transform or a code command, or a copy another region keeps. This applies even if the statement also reads the table directly.
 - The filter is not one condition: a statement, several statements, a value, an aggregate, or a condition with a parameter such as `$1`.
+- A subquery in the filter reads a name that no registered table has, or that more than one has.
 - A subquery in the filter reads the row outside it. `id IN (SELECT order_id FROM sales.payments)` works; `EXISTS (SELECT 1 FROM sales.payments p WHERE p.order_id = orders.id)` does not.
 - The request is a `build`, whose rows are stored for every reader, or a `command`.
 
@@ -892,7 +895,9 @@ auth:
     scope: ""           # "" = use per-table/per-source flags; "all" = every registered table
 ```
 
-On timeout or transport error, the `fallback` policy applies. A circuit breaker keeps a slow hook endpoint from holding up every request. It opens after 5 consecutive failures, and the `fallback` policy answers while it is open. After 30 seconds one call is let through as a trial: if it succeeds the breaker closes, and if it fails the breaker opens for another 30 seconds.
+On timeout or transport error, the `fallback` policy applies. The default timeout is 500 ms, so a hook that takes longer to answer has not answered. With `fallback: allow`, such a request then runs as if the hook had approved it, with no added filter, even if the hook would have denied it. Set `timeout_ms` above the slowest answer you expect, or keep `fallback: deny`.
+
+A circuit breaker keeps a slow hook endpoint from holding up every request. It opens after 5 consecutive failures, and the `fallback` policy answers while it is open. After 30 seconds one call is let through as a trial: if it succeeds the breaker closes, and if it fails the breaker opens for another 30 seconds.
 
 ### Configuration Example
 

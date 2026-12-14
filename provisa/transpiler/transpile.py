@@ -3282,11 +3282,13 @@ def _exasol_stored_case(tree: exp.Expr) -> exp.Expr:  # REQ-1731
 
 
 def _strip_schema_qualifiers(tree: exp.Expr) -> exp.Expr:
-    """Drop db/catalog qualifiers from every table reference (sqlite target only), in place."""
+    """Drop db/catalog qualifiers from every table reference (sqlite target only), in place, as
+    the DIRECT route drops a flat source's (``sql_rewrite.strip_schema_tree``)."""
+    from provisa.compiler.sql_rewrite import strip_schema_tree
+
     for table in tree.find_all(exp.Table):
-        table.set("db", None)
         table.set("catalog", None)
-    return tree
+    return strip_schema_tree(tree)
 
 
 # ── CTE rewriter ──────────────────────────────────────────────────────────────
