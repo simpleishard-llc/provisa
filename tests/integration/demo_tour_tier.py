@@ -24,13 +24,16 @@ provisa-ui/e2e/demo-tour-walk.spec.ts.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 from tests.integration.regions_tier import serves_on_regions_tier
 from tests.integration.test_sandbox_visitor_walk import (
@@ -42,8 +45,24 @@ from tests.integration.test_sandbox_visitor_walk import (
 )
 
 
+@contextlib.contextmanager
+def _plain_tier_of_its_own(demo: str, bundle: Path, work: Path) -> Iterator[tuple[Any, Path]]:
+    """The plain sandbox tier on a control plane of its own, in a PostgreSQL started here: the
+    Playwright lane runs no session that exports one, as the integration lanes' does."""
+    from tests.embedded_pg import start_local_postgres
+    from tests.pg_control_plane import build_template, clone
+
+    postgres = start_local_postgres()
+    try:
+        plane = clone(postgres, build_template(postgres))
+        with _plain_tier(demo, bundle, work, control_plane=plane) as served:
+            yield served
+    finally:
+        postgres.stop()
+
+
 def serve(demo: str) -> None:
-    tier = _regions_tier if serves_on_regions_tier(_NAMED / demo) else _plain_tier
+    tier = _regions_tier if serves_on_regions_tier(_NAMED / demo) else _plain_tier_of_its_own
     # The demos site's tier names its public address (PROVISA_PUBLIC_URL, scripts/deploy-cloud.sh), as
     # every subject's IRI starts with it: unset, the vocabulary a table's panel reads is refused.
     os.environ["PROVISA_PUBLIC_URL"] = "https://demos.provisa.example"
