@@ -15,6 +15,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import BindStyle, BoundStatement
 
@@ -171,7 +172,7 @@ class DirectDriver(ABC):  # REQ-027, REQ-052
         user: str,
         password: str,
         min_pool: int = 1,
-        max_pool: int = 5,
+        max_pool: int = SOURCE_POOL_MAX,
     ) -> None:
         """Establish connection/pool."""
 

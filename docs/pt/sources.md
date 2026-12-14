@@ -1403,7 +1403,7 @@ Todas as fontes compartilham um conjunto comum de campos.
 | `path` | Não | `null` | Caminho de arquivo ou URI em nuvem para fontes baseadas em arquivo e objeto/lake |
 | `base_url` | Não | `null` | URL base para fontes OpenAPI |
 | `pool_min` | Não | `1` | Tamanho mínimo do pool de conexão |
-| `pool_max` | Não | `5` | Tamanho máximo do pool de conexão |
+| `pool_max` | Não | `10` | Tamanho máximo do pool de conexão |
 | `use_pgbouncer` | Não | `false` | Roteia conexões através do PgBouncer |
 | `pgbouncer_port` | Não | `6432` | Porta do PgBouncer |
 | `cache_enabled` | Não | `true` | Habilita cache de resposta de API |

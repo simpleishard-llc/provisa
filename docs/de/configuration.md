@@ -37,7 +37,7 @@ sources:
     username: provisa
     password: ${env:PG_PASSWORD}  # secret resolution
     pool_min: 1
-    pool_max: 5
+    pool_max: 10
     use_pgbouncer: false
     pgbouncer_port: 6432
 ```
@@ -55,7 +55,7 @@ Alle Quellen teilen sich einen gemeinsamen Feldsatz.
 | `password` | `""` | Unterstützt `${env:VAR}`- und `${secret:NAME}`-Zugangsdatenreferenzen; siehe [Secrets](secrets.md) |
 | `path` | `null` | Dateipfad oder URI für dateibasierte Quellen |
 | `base_url` | `null` | Basis-URL für API-Quellen |
-| `pool_min` / `pool_max` | `1` / `5` | Grenzen des Connection-Pools |
+| `pool_min` / `pool_max` | `1` / `10` | Grenzen des Connection-Pools |
 | `cache_enabled` | `true` | Caching für alle Tabellen dieser Quelle umschalten |
 | `cache_ttl` | `null` | Sekunden; `null` erbt den globalen Standard; `-1` läuft nie ab |
 | `federation_hints` | `{}` | Pro-Connector erweiterte Parameter (dict[str,str]); siehe Typreferenz unten. Enthält auch die Engine-Hinweise `join`, `reorder` und `broadcast_size`, die einzigen Schlüssel, die an die Sitzung der Engine gesendet werden. Jeder andere Schlüssel ist eine Einstellung für den Treiber oder Connector der Quelle, sodass eine rohe Sitzungseigenschaft der Engine hier keine Wirkung hat. |

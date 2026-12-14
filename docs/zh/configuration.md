@@ -37,7 +37,7 @@ sources:
     username: provisa
     password: ${env:PG_PASSWORD}  # secret resolution
     pool_min: 1
-    pool_max: 5
+    pool_max: 10
     use_pgbouncer: false
     pgbouncer_port: 6432
 ```
@@ -55,7 +55,7 @@ sources:
 | `password` | `""` | 支持 `${env:VAR}` 和 `${secret:NAME}` 凭据引用——参见[密钥](secrets.md) |
 | `path` | `null` | 基于文件的数据源的文件路径或 URI |
 | `base_url` | `null` | API 数据源的基础 URL |
-| `pool_min` / `pool_max` | `1` / `5` | 连接池边界 |
+| `pool_min` / `pool_max` | `1` / `10` | 连接池边界 |
 | `cache_enabled` | `true` | 切换此数据源下所有表的缓存 |
 | `cache_ttl` | `null` | 秒；`null` 表示继承全局默认值；`-1` 永不过期 |
 | `federation_hints` | `{}` | 每种连接器的扩展参数（dict[str,str]）；参见下方的类型参考。还保存引擎提示 `join`、`reorder` 和 `broadcast_size`，它们是发送到引擎会话的仅有的键。其他每个键都是数据源的驱动或连接器的设置，因此在这里放入原始的引擎会话属性不起作用。 |

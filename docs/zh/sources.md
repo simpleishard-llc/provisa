@@ -1399,7 +1399,7 @@ sources:
 | `path` | No | `null` | 基于文件及对象/湖类数据源的文件路径或云 URI |
 | `base_url` | No | `null` | OpenAPI 数据源的基础 URL |
 | `pool_min` | No | `1` | 最小连接池大小 |
-| `pool_max` | No | `5` | 最大连接池大小 |
+| `pool_max` | No | `10` | 最大连接池大小 |
 | `use_pgbouncer` | No | `false` | 通过 PgBouncer 路由连接 |
 | `pgbouncer_port` | No | `6432` | PgBouncer 端口 |
 | `cache_enabled` | No | `true` | 启用 API 响应缓存 |
