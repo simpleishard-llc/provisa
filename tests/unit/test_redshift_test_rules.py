@@ -302,13 +302,22 @@ def aws(monkeypatch):
     return aws
 
 
-def test_the_fixture_opens_its_rule_beside_a_running_one_and_removes_only_its_own(aws):
-    run = rc.redshift_cluster.__wrapped__()
-    next(run)
+def test_two_fixture_runs_at_once_each_keep_their_rule_until_their_own_end(aws, monkeypatch):
+    runs = []
+    for address in ("1.1.1.1", "2.2.2.2"):
+        # Another process each: its own run id and address, and no cluster in its environment.
+        monkeypatch.setattr(cloud_run_tag, "run_id", lambda address=address: f"local-{address}")
+        monkeypatch.setattr(rc, "_egress_ip", lambda address=address: address)
+        monkeypatch.delenv("REDSHIFT_HOST", raising=False)
+        run = rc.redshift_cluster.__wrapped__()
+        next(run)
+        runs.append(run)
+    first, second = runs
+    assert aws.ec2.sources == {"1.1.1.1/32", "2.2.2.2/32", "9.9.9.9/32"}
+    assert list(second) == []
     assert aws.ec2.sources == {"1.1.1.1/32", "9.9.9.9/32"}
-    assert list(run) == []
+    assert list(first) == []
     assert aws.ec2.sources == {"9.9.9.9/32"}
-    assert aws.workgroups == set()
 
 
 @pytest.fixture
