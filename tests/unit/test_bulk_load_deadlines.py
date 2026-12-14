@@ -127,9 +127,13 @@ def test_bigquery_cancels_the_insert_and_ends_the_session():
 def test_a_bigquery_statement_with_no_values_loads_no_client_library(monkeypatch):
     """A first import takes longer than a short budget: the job then never started, and the
     request's deadline had nothing to cancel."""
+    import google.cloud
+
     from provisa.executor.drivers.bigquery import query_job
 
-    monkeypatch.setitem(sys.modules, "google.cloud.bigquery", None)  # an import of it raises
+    # An import of it raises, also where an earlier test of this process has loaded it.
+    monkeypatch.delattr(google.cloud, "bigquery", raising=False)
+    monkeypatch.setitem(sys.modules, "google.cloud.bigquery", None)
     client = SimpleNamespace(query=lambda sql: f"job of {sql}")
     assert query_job(client, "SELECT 1", None) == "job of SELECT 1"
 
