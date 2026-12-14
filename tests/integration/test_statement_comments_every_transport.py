@@ -249,9 +249,11 @@ _READS = {
     "cte": "WITH w AS (SELECT * FROM sales.orders AS t) SELECT id, email FROM w",
 }
 
-# A Flight ticket names no language: one whose text opens with WITH is read as Cypher, with a
-# comment or without. Flight SQL reads the same statement as SQL.
-_READ_OVER = [(t, r) for t in _TRANSPORTS for r in _READS if (t, r) != ("flight", "cte")]
+# Flight, its SQL commands included, reads a statement that opens with WITH as Cypher and refuses
+# a SQL one, with a comment or without: no rows to compare there.
+_READ_OVER = [
+    (t, r) for t in _TRANSPORTS for r in _READS if not (r == "cte" and t.startswith("flight"))
+]
 
 
 @pytest.mark.parametrize("route", list(_ROUTES))
