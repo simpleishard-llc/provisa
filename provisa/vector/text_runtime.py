@@ -41,6 +41,7 @@ import functools
 import logging
 import threading
 import time
+from collections import Counter
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, replace
@@ -732,6 +733,66 @@ def caller_read(state: Any, role: str) -> Any:
     return read
 
 
+def caller_admit(state: Any, role: str) -> Any:
+    """Raises the refusal ``role`` would get for a statement, which is not run."""
+    from provisa.pgwire._pipeline import admit_read
+
+    async def admit(sql: str) -> None:
+        await admit_read(sql, role, state)
+
+    return admit
+
+
+async def source_kinds(conn: Any, ids: Sequence[str]) -> dict[str, tuple[str, dict]]:
+    """The type and the federation hints of each of the sources ``ids``, as registered."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import sources
+
+    rows = await conn.execute_core(
+        select(sources.c.id, sources.c.type, sources.c.federation_hints).where(
+            sources.c.id.in_(ids)
+        )
+    )
+    return {r.id: (r.type, r.federation_hints) for r in rows.fetchall()}
+
+
+#: How the sources every org is seeded with are named: Provisa's own tables and its views.
+_OWN_SOURCE = "Provisa"
+
+
+def display_names(kinds: dict[str, tuple[str, dict]]) -> dict[str, str]:
+    """What each of a search's sources is called: the label of its brand or type in the source
+    picker, numbered in the order given where two have the same one (REQ-2282, HOW A DATABASE IS
+    NAMED)."""
+    from provisa.api.admin.source_types import shown_label
+    from provisa.core.models import BUILT_IN_SOURCE_IDS
+
+    labels = {
+        source: _OWN_SOURCE if source in BUILT_IN_SOURCE_IDS else shown_label(kind, hints)
+        for source, (kind, hints) in kinds.items()
+    }
+    alike = Counter(labels.values())
+    given: Counter[str] = Counter()
+    names = {}
+    for source, label in labels.items():
+        given[label] += 1
+        names[source] = label if alike[label] == 1 else f"{label} {given[label]}"
+    return names
+
+
+async def _names_of(state: Any, columns: Sequence["SearchColumn"]) -> dict[str | None, str | None]:
+    """The name of each source of ``columns``, in their order; None for the reference library."""
+    found = list(dict.fromkeys(c.source for c in columns))
+    ids = [s for s in found if s is not None]
+    if not ids:
+        return dict.fromkeys(found)
+    async with state.model_db.acquire() as conn:
+        kinds = await source_kinds(conn, ids)
+    named = display_names({source: kinds[source] for source in ids})
+    return {source: None if source is None else named[source] for source in found}
+
+
 @dataclass(frozen=True)
 class _Search:
     """One question as ``role`` asks it: the columns it is searched in, those not searched with
@@ -970,8 +1031,9 @@ async def search_text_stream(  # REQ-2282
     the same admission, record and rows (:data:`ROW_COLUMNS`) as a SQL call of it, and the same
     hits. A message as it is known:
 
-    * ``start``: the ``sources`` searched (a source's id; None: the reference library) and the
-      ``rows`` of the columns not searched;
+    * ``start``: the ``sources`` searched, by display name (:func:`display_names`; None: the
+      reference library), without those whose every read the role is refused, and the ``rows`` of
+      the columns not searched;
     * ``source``, once for each, in the order they finish: the ``source``, its ``rows`` (its best
       hits, then its columns not searched) and the sources ``remaining``;
     * ``done``, the last.
@@ -981,7 +1043,7 @@ async def search_text_stream(  # REQ-2282
     the call would be."""
     from provisa.api.data.action_exec import admitted_call, answered_rows
     from provisa.core import request_deadline
-    from provisa.vector.text_search import ANSWER_SHARE, stream
+    from provisa.vector.text_search import ANSWER_SHARE, admitted, stream
 
     command, args = await admitted_call(SEARCH_TEXT, given, state, role_id)
 
@@ -996,7 +1058,10 @@ async def search_text_stream(  # REQ-2282
         tables=names_list(args["tables"]),
         k=int(args["k"]),
     )
-    remaining = list(dict.fromkeys(c.source for c in asked.columns))
+    columns = await admitted(asked.columns, asked.question, asked.k, caller_admit(state, role_id))
+    asked = replace(asked, columns=columns)
+    names = await _names_of(state, columns)
+    remaining = list(names.values())
     yield {
         "type": "start",
         "sources": list(remaining),
@@ -1012,10 +1077,13 @@ async def search_text_stream(  # REQ-2282
         inputs = await asked.inputs(seconds())
         async with aclosing(stream(**inputs, seconds=seconds())) as sources:
             async for found in sources:
-                remaining.remove(found.source)
+                name = names[found.source]
+                remaining.remove(name)
+                if found.refused:  # since the search began: it is named no more
+                    continue
                 yield {
                     "type": "source",
-                    "source": found.source,
+                    "source": name,
                     "rows": await rows(
                         {
                             "hits": found.hits,

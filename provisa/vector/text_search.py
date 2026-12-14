@@ -107,6 +107,8 @@ MIN_WORD = 3
 FAILED = "its database answered with an error"
 TOO_SLOW = "its database did not answer within the search's time limit"
 
+#: Raises the refusal a read would get under the caller's rights, and reads nothing.
+AdmitRead = Callable[[str], Awaitable[None]]
 #: Runs a statement as the caller through the governed pipeline, which reads it where a client's
 #: statement enters (REQ-913: the client statement); the statements built here are trees, written
 #: as PostgreSQL text only for that call (:func:`_as_caller`).
@@ -167,11 +169,13 @@ class NotSearched:
 @dataclass(frozen=True)
 class SourceFound:
     """What one source answered: its best hits in order, each with the exact ``_score`` it is
-    ranked by, and its columns not searched."""
+    ranked by, and its columns not searched. ``refused``: every read of it was refused under the
+    caller's rights, so it is not to be named."""
 
     source: str | None
     hits: list[dict]
     not_searched: list[NotSearched]
+    refused: bool = False
 
 
 class SearchFailed(RuntimeError):
@@ -236,7 +240,7 @@ def _cast_text(node: exp.Expr) -> exp.Cast:
     return cast(node.copy(), "TEXT")
 
 
-def _select(col: SearchColumn, where: exp.Expr) -> exp.Select:
+def _select(col: SearchColumn, where: exp.Expr | None) -> exp.Select:
     """``SELECT keys, column FROM table WHERE where``."""
     columns = [k.copy() for k in col.key_sql] + [col.column_sql.copy()]
     return select(columns, col.table_ref.copy(), where=where)
@@ -557,6 +561,47 @@ def _refused(failure: BaseException) -> bool:
     return isinstance(failure, PermissionError) and not isinstance(failure, ComplexityLimitExceeded)
 
 
+async def admitted(  # REQ-2282
+    columns: Sequence[SearchColumn], question: str, k: int, admit: AdmitRead
+) -> list[SearchColumn]:
+    """``columns`` without the sources whose every read the caller is refused, which a search
+    answered source by source never names. Each source's columns are asked for in turn until one is
+    admitted; those refused on the way are left out. The read asked for is the column's keyword
+    read, word for word, so what governing it costs is spent once."""
+    terms = words(question)
+
+    async def is_refused(col: SearchColumn) -> bool:
+        if terms:
+            statement = _keyword_read(col, terms, k * CANDIDATES_PER_HIT)
+        else:
+            statement = _select(col, None).limit(1)
+        try:
+            await admit(_as_caller(statement))
+        except (
+            Exception
+        ) as exc:  # allow-ble: any other error is the search's to report, which makes the same read
+            request_deadline.check()
+            if not _refused(exc):
+                return False
+            log.warning("text search: the caller's read of %s is refused: %s", col.table, exc)
+            return True
+        return False
+
+    async def refused_of(held: list[int]) -> list[int]:
+        out = []
+        for at in held:
+            if not await is_refused(columns[at]):
+                break
+            out.append(at)
+        return out
+
+    by_source: dict[str | None, list[int]] = {}
+    for at, col in enumerate(columns):
+        by_source.setdefault(col.source, []).append(at)
+    refused = {at for part in await _together(map(refused_of, by_source.values())) for at in part}
+    return [col for at, col in enumerate(columns) if at not in refused]
+
+
 def _found(answer: SourceAnswer, columns: Sequence[SearchColumn], k: int) -> SourceFound:
     """One source's answer: the best hits of its columns searched, and why each other was not."""
     hits = sorted((h for found in answer.answered.values() for h in found), key=_rank)[:k]
@@ -582,6 +627,7 @@ def _found(answer: SourceAnswer, columns: Sequence[SearchColumn], k: int) -> Sou
             NotSearched(columns[at].domain, columns[at].table, columns[at].column, reasons[at])
             for at in sorted(reasons)
         ],
+        refused=not answer.answered and not reasons,
     )
 
 

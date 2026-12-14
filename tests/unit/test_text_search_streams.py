@@ -52,6 +52,13 @@ class Databases:
         self.slow_began = threading.Event()
         self.tables = {"quick_notes": "quick", "broken_notes": "broken", "slow_notes": "slow"}
         self.failure: Exception = RuntimeError(SECRET)
+        self.kinds = {
+            "quick": ("postgresql", {}),
+            "broken": ("postgresql", {}),
+            "slow": ("mysql", {}),
+        }
+        # The tables whose read the role is refused before it runs (its rights, the approval hook).
+        self.refused: set[str] = set()
 
     def _wait_cancelled(self, source: str) -> None:
         ended = threading.Event()
@@ -77,6 +84,13 @@ class Databases:
         if source == "broken":
             raise self.failure
         return SimpleNamespace(rows=[(1, "a late payment"), (2, "the payment")])
+
+    async def admit_read(self, sql: str, role: str, state: Any) -> None:
+        if any(table in sql for table in self.refused):
+            raise PermissionError(SECRET)
+
+    async def source_kinds(self, _conn: Any, ids: Any) -> dict[str, tuple[str, dict]]:
+        return {source: self.kinds[source] for source in ids}
 
     def none_running(self) -> bool:
         ends = time.monotonic() + 5
@@ -136,6 +150,8 @@ def databases(monkeypatch) -> Databases:
     monkeypatch.setattr(catalog_commands, "_role_governance", lambda state, role: None)
     monkeypatch.setattr(tools, "enabled_embedding_model", no_model)
     monkeypatch.setattr(_pipeline, "execute_sql_batch", dbs.execute_sql_batch)
+    monkeypatch.setattr(_pipeline, "admit_read", dbs.admit_read)
+    monkeypatch.setattr(text_runtime, "source_kinds", dbs.source_kinds)
     return dbs
 
 
@@ -159,6 +175,7 @@ def state(databases) -> Any:
         schemas={"analyst": object(), "outsider": object()},
         tracked_functions={"provisa.search_text": fn},
         tracked_webhooks={},
+        org_registry={},  # no model is built: an error names no physical table
         roles={
             "analyst": {
                 "id": "analyst",
@@ -345,13 +362,17 @@ async def test_each_source_is_sent_as_it_finishes_and_a_cancel_stops_the_rest(da
     assert client.status == 200
     assert client.headers["content-type"].startswith("text/event-stream")
     start, *answered = client.messages
-    assert start == {"type": "start", "sources": ["quick", "broken", "slow"], "rows": []}
+    assert start == {
+        "type": "start",
+        "sources": ["PostgreSQL 1", "PostgreSQL 2", "MySQL"],
+        "rows": [],
+    }
     by_name = {m["source"]: m for m in answered}
-    assert set(by_name) == {"quick", "broken"}
-    assert [r["row_key"] for r in by_name["quick"]["rows"]] == ["1", "2"]
-    (broken,) = by_name["broken"]["rows"]
+    assert set(by_name) == {"PostgreSQL 1", "PostgreSQL 2"}
+    assert [r["row_key"] for r in by_name["PostgreSQL 1"]["rows"]] == ["1", "2"]
+    (broken,) = by_name["PostgreSQL 2"]["rows"]
     assert broken["table"] == "broken_notes" and broken["not_searched"] == text_search.FAILED
-    assert answered[-1]["remaining"] == ["slow"]
+    assert answered[-1]["remaining"] == ["MySQL"]
     assert SECRET.encode() not in client.raw
     # The slow database is still at it when the caller cancels.
     await asyncio.to_thread(databases.slow_began.wait, 5)
@@ -370,7 +391,7 @@ async def test_the_stream_ends_with_the_request_time_naming_the_unfinished(
     client, request = _ask(app, {"question": QUESTION})
     await asyncio.wait_for(request, 10)
     *_, slow, done = client.messages
-    assert slow["source"] == "slow" and slow["remaining"] == []
+    assert slow["source"] == "MySQL" and slow["remaining"] == []
     assert [r["not_searched"] for r in slow["rows"]] == [text_search.TOO_SLOW]
     assert done == {"type": "done"}
     assert await asyncio.to_thread(databases.none_running)
@@ -383,6 +404,63 @@ async def test_a_stream_no_database_answers_ends_in_an_error(databases, app):
     assert SECRET.encode() not in client.raw
 
 
+async def test_a_source_whose_every_read_is_refused_is_not_named(databases, app):
+    """Nothing sent tells of it, the numbering of those alike included."""
+    databases.refused = {"broken_notes"}
+    client, request = _ask(app, {"question": QUESTION, "tables": "quick_notes,broken_notes"})
+    await asyncio.wait_for(request, 10)
+    start, quick, done = client.messages
+    assert start == {"type": "start", "sources": ["PostgreSQL"], "rows": []}
+    assert (quick["source"], quick["remaining"]) == ("PostgreSQL", [])
+    assert done == {"type": "done"}
+    assert databases.began == ["quick"]
+    assert b"broken" not in client.raw
+
+
+async def test_a_source_with_one_read_refused_is_named_for_the_others(databases, app):
+    databases.tables = {"quick_notes": "quick", "broken_notes": "quick"}
+    databases.refused = {"quick_notes"}
+    client, request = _ask(app, {"question": QUESTION})
+    await asyncio.wait_for(request, 10)
+    start, quick, _done = client.messages
+    assert start["sources"] == ["PostgreSQL"]
+    assert {r["table"] for r in quick["rows"]} == {"broken_notes"}
+
+
+async def test_a_source_refused_once_the_search_began_is_named_no_more(databases, app):
+    databases.failure = PermissionError(SECRET)
+    client, request = _ask(app, {"question": QUESTION, "tables": "broken_notes"})
+    await asyncio.wait_for(request, 10)
+    assert [m["type"] for m in client.messages] == ["start", "done"]
+    assert SECRET.encode() not in client.raw
+
+
+async def test_an_error_after_the_start_is_redacted_as_any_other(databases, app, monkeypatch):
+    """REQ-2087: the embedding service fails once the stream has begun."""
+    import httpx
+
+    from provisa.api.mcp import tools
+    from provisa.vector import providers
+
+    class Service:
+        async def embed(self, texts: Any, model: Any) -> Any:
+            httpx.Response(
+                500, request=httpx.Request("POST", "http://embed.internal:8080/v1?key=abc")
+            ).raise_for_status()
+
+    async def model(_state: Any) -> Any:
+        return SimpleNamespace(provider="held", id="m")
+
+    monkeypatch.setattr(tools, "enabled_embedding_model", model)
+    monkeypatch.setattr(providers, "get_provider", lambda name: Service())
+    client, request = _ask(app, {"question": QUESTION})
+    await asyncio.wait_for(request, 10)
+    start, error = client.messages
+    assert (start["type"], error["type"]) == ("start", "error")
+    assert error["detail"].startswith("a source answered 500 Internal Server Error")
+    assert b"embed.internal" not in client.raw and b"key=abc" not in client.raw
+
+
 async def test_a_role_that_may_not_call_the_command_is_refused(databases, app):
     client, request = _ask(app, {"question": QUESTION}, role="outsider")
     await asyncio.wait_for(request, 10)
@@ -391,6 +469,23 @@ async def test_a_role_that_may_not_call_the_command_is_refused(databases, app):
 
 
 # -- the parts ------------------------------------------------------------------------------------
+
+
+def test_a_source_is_called_what_the_picker_calls_its_type():
+    kinds = {
+        "a-1": ("postgresql", {}),
+        "a-2": ("graphql_remote", {"brand": "github"}),
+        "a-3": ("postgresql", {}),
+        "a-4": ("files", {"kaggle_owner": "o", "kaggle_ref": "r"}),
+        "provisa-admin": ("postgresql", {}),
+    }
+    assert text_runtime.display_names(kinds) == {
+        "a-1": "PostgreSQL 1",
+        "a-2": "GitHub",
+        "a-3": "PostgreSQL 2",
+        "a-4": "Kaggle",
+        "provisa-admin": "Provisa",
+    }
 
 
 async def test_a_source_holds_only_its_own_places(monkeypatch):

@@ -226,7 +226,7 @@ _PLANNERS = {
     },
     "_route_compiled": {"_govern_and_route_compiled_planned", "_route_compiled"},
 }
-_ASKS = {"_route_bounded", "_govern_and_route_compiled_planned", "approved_load"}
+_ASKS = {"_approved", "_govern_and_route_compiled_planned", "approved_load"}
 
 
 def _callers(tree: ast.AST, name: str) -> dict[str, list[int]]:
@@ -249,10 +249,15 @@ def test_no_statement_is_planned_before_the_hook_is_asked():
     tree = ast.parse(_PIPELINE.read_text())
     asks = _callers(tree, "_approval_stage")
     assert set(asks) == _ASKS
+    # A statement governed from its text is asked for through ``_approved``: by the one step that
+    # routes it, and by the one that only says whether it is refused.
+    through = _callers(tree, "_approved")
+    assert set(through) == {"_route_bounded", "admit_read"}
+    asks |= through
     for planner, allowed in _PLANNERS.items():
         callers = _callers(tree, planner)
         assert set(callers) == allowed
-        for caller in _ASKS & callers.keys():
+        for caller in asks.keys() & callers.keys():
             assert max(asks[caller]) < min(callers[caller]), caller
     # A cached answer is read after the hook too.
     for reader in ("_cached_before_routing", "_cached_plan"):

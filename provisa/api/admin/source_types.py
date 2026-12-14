@@ -1249,6 +1249,17 @@ def source_type(name: str) -> SourceTypeDescriptor:
     raise KeyError(f"{name!r} is not a source type the product offers")
 
 
+def shown_label(source_type_name: str, hints: Mapping[str, Any]) -> str:
+    """What a source is shown as (the UI's sourceTypeLabel): the label of its brand, of Kaggle for
+    files staged from a Kaggle dataset, else of its own type."""
+    brand = hints.get("brand")
+    if isinstance(brand, str) and brand in brand_carriers():
+        return source_type(brand).label
+    if isinstance(hints.get("kaggle_owner"), str) and isinstance(hints.get("kaggle_ref"), str):
+        return source_type("kaggle").label
+    return source_type(source_type_name).label
+
+
 def missing_to_connect(d: SourceTypeDescriptor, given: Mapping[str, Any]) -> tuple[Field, ...]:
     """The fields a source of type ``d`` cannot connect without that ``given`` -- createSource
     arguments by name -- leaves out or empty. A field only one choice of the type needs, and one

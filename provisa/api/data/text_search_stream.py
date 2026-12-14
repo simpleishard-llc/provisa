@@ -56,17 +56,21 @@ def _message(content: dict) -> bytes:
 
 def _failed(exc: Exception) -> dict:
     """The last message of a search that failed after it began, in the words an HTTP answer of the
-    same error has."""
+    same error has, redacted as one is (REQ-2087): it is sent with a 200, past the error-response
+    middleware."""
     from provisa.api.data.endpoint_dev import _sql_error
+    from provisa.api.engine_error_names import client_value
 
     mapped = _sql_error(exc)
     code, params = (mapped.code, mapped.params) if isinstance(mapped, ApiError) else (None, {})
-    return {
-        "type": "error",
-        "detail": getattr(mapped, "detail", str(mapped)),
-        "code": code,
-        "params": params,
-    }
+    return client_value(
+        {
+            "type": "error",
+            "detail": getattr(mapped, "detail", str(mapped)),
+            "code": code,
+            "params": params,
+        }
+    )
 
 
 @router.post("/search_text")

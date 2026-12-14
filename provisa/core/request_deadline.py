@@ -641,16 +641,21 @@ class Deadline:
         """End this budget NOW for ``reason``: the statement in flight is cancelled through its
         driver and every later statement of the request is refused with ``reason``. A tighter
         budget inside this one (:func:`within`, a role's ``max_query_time_ms``) ends with it: the
-        statement in flight is registered there. False when the request already finished."""
+        statement in flight is registered there. A budget that has cancelled its statement, by its
+        clock or by an earlier call, does not cancel it again: a driver's cancel names the
+        connection, and a second one can reach what runs there next. False when the request
+        already finished."""
         with self._lock:
             if self._stopped:
                 return False
             self._ended = reason
             self.expires = time.monotonic()
+            first = not self._cancelled
             self._cancelled = True
             in_statement = bool(self._cancels)
             inner = list(self._inner)
-        self._fire()
+        if first:
+            self._fire()
         for tighter in inner:
             in_statement = in_statement or bool(tighter._cancels)
             tighter.expire(reason)
