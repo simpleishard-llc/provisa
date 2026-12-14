@@ -690,6 +690,11 @@ class EngineRuntime:  # REQ-825, REQ-840
         physical catalog to drop; ``None`` → bare name from ``source_id``."""
         self._backend.drop_source(self._state, source_id, catalog_name)
 
+    def release_source(self, source_id: str, catalog_name: str) -> None:
+        """REQ-1914: the source's connection has changed: the engine's attach of it made of the
+        one before goes, and the next statement that reads the source attaches it anew."""
+        self._backend.release_source(self._state, source_id, catalog_name)
+
     def analyze(self, source: Any, tables: list, catalog_name: str | None = None) -> None:
         """Refresh engine statistics for a source's tables (best-effort, behind the seam).
         ``catalog_name`` (REQ-1266): the org-prefixed physical catalog; ``None`` → bare."""
