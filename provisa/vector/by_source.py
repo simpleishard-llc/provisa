@@ -195,13 +195,17 @@ class _Running:
         ROOM.leave(self._place)
         self._ended(self, result, failure)
 
+    def withdraw(self) -> bool:
+        """Whether it was still waiting for its place; it is never started then."""
+        if not ROOM.withdraw(self._place, self._start):
+            return False
+        self._deadline.stop()
+        return True
+
     def stop(self, reason: str) -> None:
-        """End it: never started when it is still waiting, else its statement is cancelled
-        through its driver. On a thread of its own: a driver's cancel may be a call to its server,
-        and neither the others nor the loop that accepts requests wait for it."""
-        if ROOM.withdraw(self._place, self._start):
-            self._deadline.stop()
-            return
+        """End it, once started: its statement is cancelled through its driver. On a thread of
+        its own: a driver's cancel may be a call to its server, and neither the others nor the
+        loop that accepts requests wait for it."""
         threading.Thread(
             target=self._deadline.expire, args=(reason,), name="text-search-stop", daemon=True
         ).start()
@@ -249,7 +253,8 @@ class _Search:
                 left = list(self._left.values())
                 if not self._loop.is_closed():  # closed: nobody is left to wake
                     self._loop.call_soon_threadsafe(self.ended.put_nowait, None)
-            for running in left:
+            # Those waiting first: one that is stopped gives its place to the next waiting.
+            for running in [r for r in left if not r.withdraw()]:
                 running.stop(reason)
 
 
