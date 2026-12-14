@@ -8,12 +8,13 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A regions demo's sandbox for a browser to walk its tour in (REQ-2010, REQ-2068).
+"""A published demo's sandbox for a browser to walk its tour in (REQ-2010, REQ-2068).
 
     python -m tests.integration.demo_tour_tier retail
 
 The ``test`` instance, as the visitor walk starts it: the demo's bundle built from this checkout, a
-regions tier node of its own serving it, and one visitor's sandbox opened on it. Prints
+sandbox tier of its own serving it (a regions tier node for a demo that names regions, else the
+plain tier, as on the cloud), and one visitor's sandbox opened on it. Prints
 ``SANDBOX {"url": ..., "token": ..., "org_id": ...}`` once the sandbox is open, serves until it is
 told to stop (SIGTERM or SIGINT), then takes everything down. Used by
 provisa-ui/e2e/demo-tour-walk.spec.ts.
@@ -36,13 +37,13 @@ from tests.integration.test_sandbox_visitor_walk import (
     _NAMED,
     _bundle,
     _open_sandbox,
+    _plain_tier,
     _regions_tier,
 )
 
 
 def serve(demo: str) -> None:
-    if not serves_on_regions_tier(_NAMED / demo):
-        raise SystemExit(f"{demo} names no regions: it is not served by the regions tier")
+    tier = _regions_tier if serves_on_regions_tier(_NAMED / demo) else _plain_tier
     # The demos site's tier names its public address (PROVISA_PUBLIC_URL, scripts/deploy-cloud.sh), as
     # every subject's IRI starts with it: unset, the vocabulary a table's panel reads is refused.
     os.environ["PROVISA_PUBLIC_URL"] = "https://demos.provisa.example"
@@ -51,7 +52,7 @@ def serve(demo: str) -> None:
         bundle = _bundle(demo, work / "built")
         version = bundle.name.removeprefix(f"{demo}-").removesuffix(".tar.gz")
         try:
-            with _regions_tier(demo, bundle, work) as (server, bundles):
+            with tier(demo, bundle, work) as (server, bundles):
                 server.demo = demo
                 server.directory = bundles / demo / version
                 opened = _open_sandbox(server)
