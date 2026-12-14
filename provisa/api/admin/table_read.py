@@ -220,12 +220,14 @@ def _view_body(state: Any, table: dict) -> str | None:
     if not table.get("view_sql"):
         return None
     from provisa.api.app_rebuild import compile_view_sql_to_physical
+    from provisa.compiler.view_expand import view_key
+    from provisa.mv.view_read import build_of
 
     # Physical, as every published view's entry is (app_rebuild): the engine is handed the
     # tables' own addresses, not their model names.
     body = compile_view_sql_to_physical(table["view_sql"].rstrip().rstrip(";"), state.view_context)
     # A withdrawn view is materialized exactly when its build is registered (app_rebuild).
-    mv = state.mv_registry.get(f"view-{table['table_name']}")
+    mv = build_of(view_key(table["schema_name"], table["table_name"]), state)
     if mv is None:
         return body
     from provisa.core.connection_loop import spawn_background

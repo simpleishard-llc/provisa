@@ -18,9 +18,9 @@ import { render, screen, within } from "../../../test-utils/render";
 import type { MVInfo } from "../../../api/admin";
 
 const mv =(over: Partial<MVInfo>): MVInfo => ({
-  id: "view-daily_totals",
+  id: "view-views.daily_totals",
   sourceTables: ["payments"],
-  targetTable: "mv_daily_totals",
+  targetTable: "mv_views__daily_totals",
   refreshInterval: 300,
   enabled: true,
   status: "fresh",
@@ -86,8 +86,8 @@ describe("a table's version log in the materialized store", () => {
   it("leaves every other view as it was", () => {
     render(<MaterializedStoreTab />);
     const view = screen.getByText("daily_totals").closest("tr") as HTMLElement;
-    expect(within(view).getByTestId("mv-toggle-btn-view-daily_totals")).toBeInTheDocument();
-    expect(within(view).queryByTestId("mv-full-capture-btn-view-daily_totals")).toBeNull();
-    expect(within(view).queryByTestId("mv-log-settings-btn-view-daily_totals")).toBeNull();
+    expect(within(view).getByTestId("mv-toggle-btn-view-views.daily_totals")).toBeInTheDocument();
+    expect(within(view).queryByTestId("mv-full-capture-btn-view-views.daily_totals")).toBeNull();
+    expect(within(view).queryByTestId("mv-log-settings-btn-view-views.daily_totals")).toBeNull();
   });
 });

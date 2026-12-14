@@ -123,7 +123,7 @@ def test_the_steps_run_in_order_and_the_demo_is_marked_set_up(monkeypatch, demo)
         "sonnets__linkEchoes",
         "refreshMv(mvId:",
     ]
-    assert 'refreshMv(mvId: "view-view_theme_time")' in server.calls[2]
+    assert 'refreshMv(mvId: "view-views.view_theme_time")' in server.calls[2]
     assert server.stored == ["weblogs", "sonnets"]
 
 

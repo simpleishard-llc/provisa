@@ -22,6 +22,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
+from tests.helpers import build_of_table
 from tests.unit.table_version import VERSIONS_QUERY, version_in
 
 
@@ -62,6 +63,14 @@ async def client():
             os.environ.pop("PROVISA_MATERIALIZE_URL", None)
         else:
             os.environ["PROVISA_MATERIALIZE_URL"] = _session_store
+
+
+def _build(name: str):
+    """The registered build of the view of table name ``name``."""
+    from provisa.api.app import state
+
+    builds = {mv.id: mv for mv in state.mv_registry.all()}
+    return builds[build_of_table(builds, name)]
 
 
 async def _admin(client, query: str):
@@ -115,7 +124,7 @@ async def _refresh(client, mv) -> None:
     from provisa.mv.refresh import refresh_failure
 
     refreshed = await _admin(
-        client, 'mutation { refreshMv(mvId: "view-bt_view") { success message } }'
+        client, f'mutation {{ refreshMv(mvId: "{_build("bt_view").id}") {{ success message }} }}'
     )
     assert refreshed["data"]["refreshMv"]["success"], refreshed
     assert refresh_failure(mv) is None
@@ -155,9 +164,8 @@ async def test_bitemporal_view_http_end_to_end(client):
     # first version: releasing the view built it. The refresh here finds nothing changed.
     rb = await _admin(client, "mutation { rebuildSchemas { success } }")
     assert rb["data"]["rebuildSchemas"]["success"], rb
-    from provisa.api.app import state
 
-    mv = state.mv_registry.get("view-bt_view")
+    mv = _build("bt_view")
     assert mv is not None and mv.bitemporal is not None  # REQ-1162: spec survived the reload
     assert mv.bitemporal.mode == "delta"
     await _refresh(client, mv)
@@ -210,7 +218,7 @@ async def test_bitemporal_view_http_end_to_end(client):
         client, f"mutation {{ updateTable({changed_input}) {{ success message }} }}"
     )
     assert changed["data"]["updateTable"]["success"], changed
-    mv = state.mv_registry.get("view-bt_view")
+    mv = _build("bt_view")
     assert mv is not None and mv.bitemporal is not None
     await _refresh(client, mv)
 
@@ -278,15 +286,14 @@ async def test_a_correction_is_read_as_it_was_recorded(client):
     ]
     rb = await _admin(client, "mutation { rebuildSchemas { success } }")
     assert rb["data"]["rebuildSchemas"]["success"], rb
-    from provisa.api.app import state
     from provisa.mv.refresh import refresh_failure
 
-    mv = state.mv_registry.get("view-bt_corrected")
+    mv = _build("bt_corrected")
     assert mv is not None and mv.bitemporal is not None
 
     async def refresh() -> None:
         done = await _admin(
-            client, 'mutation { refreshMv(mvId: "view-bt_corrected") { success message } }'
+            client, f'mutation {{ refreshMv(mvId: "{mv.id}") {{ success message }} }}'
         )
         assert done["data"]["refreshMv"]["success"], done
         assert refresh_failure(mv) is None

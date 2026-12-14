@@ -28,13 +28,15 @@ from tests.sql_text import unnarrowed_view_bodies
 pytestmark = pytest.mark.unit
 
 A_SQL = "SELECT id, price FROM pet_store.pets"
-B_SQL = "SELECT id, price FROM e2e_mv_a"
-VIEWS = {"e2e_mv_a": A_SQL, "e2e_mv_b": B_SQL}
+B_SQL = "SELECT id, price FROM views.e2e_mv_a"
+VIEWS = {"views.e2e_mv_a": A_SQL, "views.e2e_mv_b": B_SQL}
 
 
 def _mv(name: str, sql: str, status: MVStatus) -> MVDefinition:
     return MVDefinition(
-        id=f"view-{name}",
+        id=f"view-views.{name}",
+        view_schema="views",
+        view_table=name,
         source_tables=[],
         target_catalog="mat_store",
         target_schema="org_x_mv_cache",
@@ -61,7 +63,8 @@ def _state(a_status: MVStatus) -> SimpleNamespace:
 def _admin() -> GovernanceContext:
     """The administrator's governance: nothing narrowed on any table."""
     gov = GovernanceContext()
-    gov.table_map = {"pet_store.pets": 1, "pets": 1, "e2e_mv_a": 2, "e2e_mv_b": 3}
+    gov.table_map = {"pet_store.pets": 1, "pets": 1, "views.e2e_mv_a": 2, "views.e2e_mv_b": 3}
+    gov.all_columns = {t: [("id", "integer"), ("price", "integer")] for t in (1, 2, 3)}
     return gov
 
 
@@ -86,7 +89,7 @@ def _build(state: SimpleNamespace) -> str:
 def test_a_view_on_a_fresh_materialized_view_is_built_from_its_stored_rows():
     state = _state(MVStatus.FRESH)
     governed, _ = semantic_statement(B_SQL, VIEWS, state, _admin())
-    assert _relations(governed) == {"e2e_mv_a"}  # kept through governance
+    assert _relations(governed) == {"views.e2e_mv_a"}  # kept through governance
     assert _relations(_build(state)) == {"mat_store.org_x_mv_cache.mv_e2e_mv_a"}
 
 
