@@ -10,16 +10,26 @@
 
 """The ``natural_language`` embeddings in a running org (REQ-427, REQ-2282).
 
-* :func:`tag_changed` -- the tag hook: tagging a column declares its companion table, removing
-  the tag drops it.
+* :func:`tag_changed` -- the tag hook: tagging a column declares its companion table and starts
+  embedding it in the background, removing the tag drops it.
+* :func:`table_registered` -- the registration hook: a table that comes with the tag starts too.
 * :func:`refresh_all` -- one refresh of every companion: reconciled against the tags (any route
-  that removed a tag or a table is caught here), then each refreshed by text hash. Run by the
-  scheduler every :data:`REFRESH_MINUTES` per org (:func:`register_org`).
-* :func:`embedding_progress` -- how much of each column is embedded, at any time.
+  that removed a tag or a table is caught here), then the rows new or changed since the last one
+  read and embedded (:mod:`provisa.vector.text_refresh`). Run by the scheduler every
+  :data:`REFRESH_MINUTES` per org (:func:`register_org`).
+* :func:`clean_up_all` -- the embeddings of rows deleted at their source removed, each column
+  every :data:`CLEANUP_HOURS`: a job of its own.
+* :func:`rows_changed` -- the rows a table's change events named, noted for the next refresh.
+* :func:`check_command` -- the built-in ``provisa.check_embeddings(table_id)``: a full check of one
+  table, every text read. A trigger that calls it is the table's own schedule of it.
+* :func:`embedding_progress` -- how much of each column is embedded and how its edits are
+  followed, at any time.
 
-The texts are read as the system, a page at a time in the order of their row keys: a table's
-declared key (its key columns in column order). A table with no key is not embedded;
-``search_text`` lists it as not searched. An empty text has nothing to embed and is not read.
+A refresh and a cleanup of one column never run at once, in this process or another: each holds
+the column (:func:`provisa.vector.text_runs.held`), and a refresh is recorded on its row.
+
+How a table's texts are read is :mod:`provisa.vector.text_rows`. A table with no key is not
+embedded; ``search_text`` lists it as not searched.
 """
 
 # Requirements: REQ-427, REQ-428, REQ-2282
@@ -28,31 +38,24 @@ from __future__ import annotations
 
 import functools
 import logging
-import uuid
-from collections.abc import AsyncIterator, Sequence
+import threading
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
 
+from provisa.core import request_deadline
+from provisa.vector import text_embedding as companions
 from provisa.vector import text_runs
 from provisa.vector.similarity import lower
-from provisa.vector.text_embedding import (
-    Companion,
-    KeyedText,
-    Progress,
-    declare,
-    drop,
-    progress,
-    reconcile,
-    row_key,
-)
-from provisa.vector.text_refresh import Asking, Texts, refresh
+from provisa.vector.text_embedding import Companion, Progress, declare, drop, progress, reconcile
+from provisa.vector.text_refresh import Asking, RefreshHalted, clean_up, new_batch, refresh
+from provisa.vector.text_rows import REASON, TableRead, column_texts, table_reads, value_of
 
 if TYPE_CHECKING:
     import pyarrow as pa
-    from sqlglot import exp
 
     from provisa.core.database import Connection
     from provisa.entities.text.scope import ScanTarget
@@ -63,10 +66,20 @@ log = logging.getLogger(__name__)
 JOB_ID = "text-embeddings"
 #: How often each org's companions are refreshed.
 REFRESH_MINUTES = 15
-#: The reason every store statement runs under.
-_REASON = "natural_language embeddings"
-#: The rows of one page of a column's texts.
-PAGE_ROWS = 5_000
+CLEANUP_JOB_ID = "text-embeddings-cleanup"
+#: How long after one cleanup of a column its next is due. The job looks for what is due every
+#: hour, so a restart does not start the wait again and a cleanup that failed is tried again.
+CLEANUP_HOURS = 24
+_CLEANUP_LOOKS_MINUTES = 60
+#: The refreshes asked for and not begun, by (org, env): the table (None: every one) and whether
+#: every text is read. Whichever job is doing them here goes on until none is left, so a column
+#: that takes hours to embed keeps no other worker waiting.
+_ASKED: dict[tuple[str, str], dict[int | None, bool]] = {}
+#: Held by the job doing what is asked, by (org, env). It orders this process's asks and guards no
+#: column: that is ``text_runs.held``'s, across processes.
+_DOING: dict[tuple[str, str], threading.Lock] = {}
+#: How long a full check waits before it asks again for a column another job holds.
+FULL_CHECK_AGAIN_S = 60.0
 
 
 class MaterializationStore:
@@ -113,7 +126,7 @@ def companion_store(state: Any) -> MaterializationStore:
     runtime = state.federation_engine
     # A store written through a broker is DuckDB's, whatever engine reads it.
     pgvector = runtime.mv_store_broker() is None and runtime.engine.backend.holds_vectors
-    return MaterializationStore(entity_store(state, _REASON), pgvector=pgvector)
+    return MaterializationStore(entity_store(state, REASON), pgvector=pgvector)
 
 
 def companion_of(target: "ScanTarget") -> Companion:
@@ -141,201 +154,6 @@ async def declared_keys(conn: "Connection", table_ids: list[int]) -> dict[int, l
     return out
 
 
-@dataclass(frozen=True)
-class KeyColumn:
-    name: str
-    data_type: str | None  # as registered
-
-
-@dataclass(frozen=True)
-class TableRead:
-    """How a table's texts are read: its key columns, in column order, and the column that says
-    which rows are newest, where it has one."""
-
-    keys: tuple[KeyColumn, ...]
-    newest: str | None = None
-
-
-async def table_reads(conn: "Connection", table_ids: list[int]) -> dict[int, TableRead]:
-    """How each table's texts are read; a table with no declared key is absent. Its newest rows
-    are told by its recorded time (REQ-2109), else by its watermark, the column that grows as
-    rows are added or changed (REQ-924)."""
-    from sqlalchemy import select
-
-    from provisa.core.schema_org import registered_tables, table_columns
-
-    if not table_ids:
-        return {}
-    columns = (
-        await conn.execute_core(
-            select(table_columns.c.table_id, table_columns.c.column_name, table_columns.c.data_type)
-            .where(table_columns.c.table_id.in_(table_ids) & table_columns.c.is_primary_key)
-            .order_by(table_columns.c.table_id, table_columns.c.id)
-        )
-    ).fetchall()
-    keys: dict[int, list[KeyColumn]] = {}
-    for c in columns:
-        keys.setdefault(int(c.table_id), []).append(KeyColumn(str(c.column_name), c.data_type))
-    tables = (
-        await conn.execute_core(
-            select(
-                registered_tables.c.id,
-                registered_tables.c.recorded_time,
-                registered_tables.c.watermark_column,
-            ).where(registered_tables.c.id.in_(list(keys)))
-        )
-    ).fetchall()
-    return {
-        int(t.id): TableRead(tuple(keys[int(t.id)]), t.recorded_time or t.watermark_column)
-        for t in tables
-    }
-
-
-def _literal(value: object, data_type: str | None) -> "exp.Expr":
-    """``value``, as the engine returned it, to compare its column with. A UUID is typed: an
-    engine may return one as text and refuse to compare text with a UUID (Trino)."""
-    from provisa.compiler.sql_literals import literal_expr
-
-    node = literal_expr(value)
-    if isinstance(value, uuid.UUID) or (data_type or "").lower() == "uuid":
-        return exp.Cast(this=node, to=exp.DataType(this=exp.DType.UUID))
-    return node
-
-
-def _after(columns: Sequence[tuple["exp.Expr", "exp.Expr", bool]]) -> "exp.Expr":
-    """The rows after the one whose ``columns`` hold the values given, in their order: each a
-    column, its value there, and whether it descends. ``a > 1 OR (a = 1 AND b > 2)``."""
-    (column, value, descends), *rest = columns
-    further = exp.LT if descends else exp.GT
-    past = further(this=column.copy(), expression=value.copy())
-    if not rest:
-        return past
-    level = exp.EQ(this=column.copy(), expression=value.copy())
-    return exp.or_(past, exp.and_(level, _after(rest)))
-
-
-class TableTexts:
-    """The texts of ``target``'s column, read as the system by its table's key."""
-
-    def __init__(self, state: Any, target: "ScanTarget", read: TableRead) -> None:
-        self._runtime = state.federation_engine
-        self._target = target
-        self._read = read
-
-    async def _rows(self, statement: "exp.Select") -> list[tuple]:
-        from provisa.federation.execution_auth import run_as_system
-
-        runtime = self._runtime
-        result = await run_as_system(runtime, runtime.engine_physical(statement), _REASON)
-        return result.rows
-
-    async def _from(self, columns: "Sequence[exp.Expr]") -> "exp.Select":
-        """``SELECT columns`` of the rows with a key and a text."""
-        from provisa.mv.models import TableIdentity
-
-        target = self._target
-        table = await self._runtime.read_table(
-            TableIdentity(target.source_id, target.schema_name, target.table_name)
-        )
-        text = exp.column(target.column_name, quoted=True)
-        present = [
-            exp.Not(this=exp.Is(this=exp.column(k.name, quoted=True), expression=exp.Null()))
-            for k in self._read.keys
-        ]
-        some = exp.GT(this=exp.Length(this=text), expression=exp.Literal.number(0))
-        return exp.select(*columns).from_(table).where(*present, some)
-
-    async def count(self) -> int:
-        counted = await self._from([exp.Count(this=exp.Star())])
-        return int((await self._rows(counted))[0][0])
-
-    def pages(self) -> AsyncIterator[list[KeyedText]]:
-        return self._pages(None)
-
-    def newest(self) -> AsyncIterator[list[KeyedText]]:
-        assert self._read.newest is not None, "the table has a recorded time"
-        return self._pages(self._read.newest)
-
-    async def _pages(self, newest: str | None) -> AsyncIterator[list[KeyedText]]:
-        """The rows in pages, in key order; those with a ``newest`` from the greatest of it."""
-        from provisa.entities.text.scanner import content_key
-
-        order = [(k.name, k.data_type, False) for k in self._read.keys]
-        if newest is not None:
-            order.insert(0, (newest, None, True))
-        by = [exp.column(name, quoted=True) for name, _, _ in order]
-        width = len(order)
-        last: tuple | None = None
-        while True:
-            statement = await self._from(
-                [*(c.copy() for c in by), exp.column(self._target.column_name, quoted=True)]
-            )
-            if newest is not None:
-                statement = statement.where(
-                    exp.Not(this=exp.Is(this=by[0].copy(), expression=exp.Null()))
-                )
-            if last is not None:
-                at = [
-                    (c, _literal(v, kind), descends)
-                    for c, v, (_, kind, descends) in zip(by, last, order)
-                ]
-                statement = statement.where(_after(at))
-            statement = statement.order_by(
-                *(exp.Ordered(this=c.copy(), desc=d) for c, (_, _, d) in zip(by, order))
-            ).limit(PAGE_ROWS)
-            rows = await self._rows(statement)
-            if rows and last is not None and tuple(rows[-1][:width]) == last:
-                raise RuntimeError(
-                    f"{self._target.source_ref}: the rows after key {row_key(list(last))} cannot "
-                    "be read: the engine returns the key less exactly than it holds it"
-                )
-            keyed = width - len(self._read.keys)
-            yield [
-                KeyedText(row_key(list(r[keyed:width])), str(r[width]), content_key(str(r[width])))
-                for r in rows
-                if last is None or tuple(r[:width]) != last
-            ]
-            if len(rows) < PAGE_ROWS:
-                return
-            last = tuple(rows[-1][:width])
-
-
-class SectionTexts:
-    """The texts of a domain's library sections table, read where its rows are written from, each
-    keyed by its id and hashed by its ``content_sha256``."""
-
-    def __init__(self, state: Any, target: "ScanTarget") -> None:
-        from provisa.api._entity_text import EngineTextSource
-
-        self._source = EngineTextSource(state)
-        self._target = target
-
-    async def count(self) -> int:
-        return await self._source.section_count(self._target)
-
-    async def pages(self) -> AsyncIterator[list[KeyedText]]:
-        last: str | None = None
-        while True:
-            rows = await self._source.section_page(self._target, after=last, limit=PAGE_ROWS)
-            yield [KeyedText(str(r.section_id), r.text, r.content_key) for r in rows]
-            if len(rows) < PAGE_ROWS:
-                return
-            last = rows[-1].section_id
-
-
-def column_texts(state: Any, target: "ScanTarget", read: TableRead) -> Texts:
-    """``target``'s texts with their row keys, read as the system (:class:`Texts`)."""
-    if target.sections:
-        sections = SectionTexts(state, target)
-        return Texts(count=sections.count, pages=sections.pages)
-    table = TableTexts(state, target, read)
-    return Texts(
-        count=table.count,
-        pages=table.pages,
-        newest=None if read.newest is None else table.newest,
-    )
-
-
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
@@ -344,8 +162,8 @@ async def tag_changed(  # REQ-2282
     state: Any, table_id: int, column_name: str, *, assigned: bool
 ) -> None:
     """The tag hook: a ``natural_language`` tag put on (``assigned``) or taken off column
-    ``column_name`` of table ``table_id``. Putting it on declares the column's companion; taking
-    it off drops it. Its rows are embedded by the next refresh."""
+    ``column_name`` of table ``table_id``. Putting it on declares the column's companion and
+    starts embedding its rows in the background; taking it off drops it."""
     from sqlalchemy import select
 
     from provisa.core.schema_org import registered_tables
@@ -363,28 +181,122 @@ async def tag_changed(  # REQ-2282
     store = companion_store(state)
     if assigned:
         await declare(store, companion)
+        start(state, table_id)
     else:
         await drop(store, companion)
         await text_runs.forget(state, [(table_id, column_name)])
 
 
+async def table_registered(state: Any, pool: Any, table_id: int) -> None:  # REQ-2282
+    """The registration hook: a table saved with a ``natural_language`` column has it embedded in
+    the background from then on."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import tag_assignments
+    from provisa.entities.text.scope import SCAN_TAG
+
+    async with pool.acquire() as conn:
+        tagged = (
+            await conn.execute_core(
+                select(tag_assignments.c.column_name)
+                .where(
+                    tag_assignments.c.base_tag_id == SCAN_TAG,
+                    tag_assignments.c.object_type == "column",
+                    tag_assignments.c.table_id == table_id,
+                )
+                .limit(1)
+            )
+        ).fetchone()
+    if tagged is not None:
+        start(state, table_id)
+
+
+def start(state: Any, table_id: int, *, full: bool = False) -> None:  # REQ-2282
+    """Start a refresh of table ``table_id``'s companions in the background, a ``full`` check of
+    every text when asked; the caller never waits for it."""
+    from provisa.core.connection_loop import spawn_background
+
+    _ask(table_id, full=full)
+    spawn_background(_do_asked(state), name=f"{JOB_ID}:table_{table_id}")
+
+
+def _bound() -> tuple[str, str]:
+    from provisa.core.request_context import active_env, require_current_org
+
+    return require_current_org(), active_env()
+
+
+def _ask(table_id: int | None, *, full: bool) -> None:
+    asked = _ASKED.setdefault(_bound(), {})
+    asked[table_id] = full or asked.get(table_id, False)
+
+
+async def _do_asked(state: Any) -> None:
+    """Do the refreshes asked for, unless a job is doing them now: it does these when it ends.
+    One that fails does not stop the rest; the first failure is raised after them."""
+    key = _bound()
+    asked, lock = _ASKED.setdefault(key, {}), _DOING.setdefault(key, threading.Lock())
+    failure: Exception | None = None
+    # Looked at again after each release: what was asked while the lock was held is seen here.
+    while asked:
+        with request_deadline.holding(lambda: lock.acquire(blocking=False), lock.release) as mine:
+            if not mine:
+                break
+            try:
+                table_id, full = asked.popitem()
+                await refresh_all(state, table_id=table_id, full=full)
+            except Exception as exc:
+                log.exception("natural_language embeddings: a refresh failed")
+                failure = failure or exc
+    if failure is not None:
+        raise failure
+
+
+async def _reads(
+    state: Any, conn: "Connection", targets: "Sequence[ScanTarget]"
+) -> dict[int, TableRead]:
+    """How each target's table is read; one with no declared key is absent. A table whose change
+    events Provisa lands by key is followed by them."""
+    from provisa.events.push_wiring import tables_landed_by_key
+
+    reads = await table_reads(conn, sorted({t.table_id for t in targets}))
+    by_events = await tables_landed_by_key(state, conn, set(reads))
+    return {
+        table_id: replace(read, edits=companions.BY_EVENTS) if table_id in by_events else read
+        for table_id, read in reads.items()
+    }
+
+
+async def _reconcile(state: Any, store: Any, tagged: "Sequence[ScanTarget]") -> int:
+    """Declare and drop companions as the tags say; how many were dropped, their rows with them."""
+    dropped = await reconcile(store, [companion_of(t) for t in tagged])
+    await text_runs.forget(state, [(c.table_id, c.column_name) for c in dropped])
+    return len(dropped)
+
+
 async def refresh_all(  # REQ-427, REQ-428, REQ-2282
-    state: Any, *, only: frozenset[text_runs.Column] | None = None
+    state: Any,
+    *,
+    table_id: int | None = None,
+    only: frozenset[text_runs.Column] | None = None,
+    full: bool = False,
 ) -> dict[str, int]:
-    """Reconcile the companions with the ``natural_language`` tags and refresh each (each of
-    ``only``, when given); counts of what was done. A paused column, and one another process is
-    refreshing, is left (:mod:`provisa.vector.text_runs`)."""
+    """Reconcile the companions with the ``natural_language`` tags and refresh each (those of
+    table ``table_id``, and each of ``only``, when given), every text read on a ``full`` check;
+    counts of what was done. A paused column, and one another job holds, is left
+    (:mod:`provisa.vector.text_runs`); a full check of one that is held is asked for again."""
+    from provisa.core.connection_loop import spawn_after
     from provisa.api.mcp.tools import resolve_embedding_model
     from provisa.entities.text.scope import load_targets
     from provisa.vector.providers import batch_limits, get_provider
 
     async with state.model_db.acquire() as conn:
-        targets = await load_targets(conn)
-        reads = await table_reads(conn, sorted({t.table_id for t in targets}))
+        tagged = await load_targets(conn)
+        targets = [t for t in tagged if table_id is None or t.table_id == table_id]
+        reads = await _reads(state, conn, targets)
     store = companion_store(state)
-    dropped = await reconcile(store, [companion_of(t) for t in targets])
-    await text_runs.forget(state, [(c.table_id, c.column_name) for c in dropped])
-    counts = {"columns": len(targets), "dropped": len(dropped), "embedded": 0, "refused": 0}
+    dropped = await _reconcile(state, store, tagged)
+    counts = {"columns": len(targets), "dropped": dropped, "embedded": 0, "refused": 0}
     counts["removed"] = 0
     counts["keyless"] = sum(1 for t in targets if t.table_id not in reads)
     due = await text_runs.due(state, [t for t in targets if t.table_id in reads], only)
@@ -407,7 +319,7 @@ async def refresh_all(  # REQ-427, REQ-428, REQ-2282
     for target in due:
         companion = companion_of(target)
         # A library section is the same text in each domain it relates to.
-        shared = [companion_of(t) for t in targets if t.sections and t != target]
+        shared = [companion_of(t) for t in tagged if t.sections and t != target]
         refreshing = functools.partial(
             refresh,
             store,
@@ -416,9 +328,18 @@ async def refresh_all(  # REQ-427, REQ-428, REQ-2282
             asking,
             now=_now,
             shared=shared if target.sections else (),
+            full=full,
         )
         outcome = await text_runs.recorded(state, target, refreshing)
-        if outcome is None:  # paused, or another process is at it
+        if outcome is None:  # paused, or another job is at it
+            column = text_runs.column_of(target)
+            if full and not await text_runs.is_paused(state, column):
+                # What holds the column does not read every text for it: no other refresh would.
+                spawn_after(
+                    FULL_CHECK_AGAIN_S,
+                    refresh_all(state, only=frozenset({column}), full=True),
+                    name=f"{JOB_ID}:check_{column[0]}.{column[1]}",
+                )
             continue
         if outcome.refused:
             log.warning(
@@ -433,22 +354,160 @@ async def refresh_all(  # REQ-427, REQ-428, REQ-2282
     return counts
 
 
+async def clean_up_all(state: Any) -> dict[str, int]:  # REQ-2282
+    """Remove the embeddings of rows their tables no longer have, for each column whose last
+    cleanup was :data:`CLEANUP_HOURS` ago; how many, by column. A table that cannot be read, or
+    answers no text at all, removes nothing: its column's status says so, and the others go on. A
+    column another job holds is left to the next look."""
+    from provisa.entities.text.scope import load_targets
+
+    removed: dict[str, int] = {}
+    async with state.model_db.acquire() as conn:
+        targets = await load_targets(conn)
+        reads = await _reads(state, conn, targets)
+    store = companion_store(state)
+    await _reconcile(state, store, targets)
+    followed = await companions.following(store)
+    for target in targets:
+        c = companion_of(target)
+        now = followed.get((c.domain_id, c.table_name, c.column_name))
+        if target.table_id not in reads or now is None or not _due(now.cleaned_at):
+            continue
+        texts = column_texts(state, target, reads[target.table_id])
+        try:
+            async with text_runs.held(state, text_runs.column_of(target)) as hold:
+                if hold is None:
+                    continue
+                removed[target.source_ref] = await clean_up(
+                    store, c, texts, now=_now, halted=functools.partial(_lost, hold)
+                )
+        except RefreshHalted:
+            log.info("%s: another job took the column; its cleanup is due still", target.source_ref)
+        except (
+            Exception
+        ):  # allow-ble: one table's failed cleanup, kept on its status, does not stop the others'
+            log.exception("%s: no embedding of a deleted row was removed", target.source_ref)
+    return removed
+
+
+async def _lost(hold: text_runs.Hold) -> bool:
+    return not await hold.kept()
+
+
+def _due(cleaned_at: datetime | str | None) -> bool:
+    if cleaned_at is None:
+        return True
+    at = datetime.fromisoformat(cleaned_at) if isinstance(cleaned_at, str) else cleaned_at
+    if at.tzinfo is None:  # stored in UTC (_now)
+        at = at.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - at >= timedelta(hours=CLEANUP_HOURS)
+
+
+async def rows_changed(  # REQ-2282
+    state: Any, key: tuple[str, str, str], rows: Sequence[dict[str, Any]]
+) -> None:
+    """Note that ``rows`` of the table ``key`` (source id, schema, name) were added, changed or
+    deleted: the next refresh reads those rows by their keys. ``rows`` hold at least the table's
+    key columns. A table with no ``natural_language`` column notes nothing."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import registered_tables, table_columns, tag_assignments
+    from provisa.entities.text.scope import SCAN_TAG
+
+    source_id, schema_name, table_name = key
+    async with state.model_db.acquire() as conn:
+        tagged = (
+            await conn.execute_core(
+                select(
+                    registered_tables.c.id,
+                    registered_tables.c.domain_id,
+                    tag_assignments.c.column_name,
+                )
+                .select_from(
+                    tag_assignments.join(
+                        registered_tables, registered_tables.c.id == tag_assignments.c.table_id
+                    )
+                )
+                .where(
+                    tag_assignments.c.base_tag_id == SCAN_TAG,
+                    tag_assignments.c.object_type == "column",
+                    registered_tables.c.source_id == source_id,
+                    registered_tables.c.schema_name == schema_name,
+                    registered_tables.c.table_name == table_name,
+                )
+            )
+        ).fetchall()
+        if not tagged:
+            return
+        key_columns = (
+            await conn.execute_core(
+                select(table_columns.c.column_name, table_columns.c.data_type)
+                .where(table_columns.c.table_id == tagged[0].id, table_columns.c.is_primary_key)
+                .order_by(table_columns.c.id)
+            )
+        ).fetchall()
+    if not key_columns:
+        return  # a table with no key is not embedded
+    keys = dict.fromkeys(
+        companions.row_key([value_of(str(row[c.column_name]), c.data_type) for c in key_columns])
+        for row in rows
+    )
+    store, noted = companion_store(state), new_batch()
+    for t in tagged:
+        companion = Companion(int(t.id), str(t.domain_id), table_name, str(t.column_name))
+        await companions.note_changed(store, companion, list(keys), noted=noted)
+
+
+async def check_command(args: dict, state: Any, role: str) -> list[dict]:  # REQ-2282
+    """The built-in ``provisa.check_embeddings(table_id)``: a full check of one table's
+    ``natural_language`` columns started as the caller, who needs the table editor's right. A
+    paused column is not started."""
+    from provisa.api.admin.capabilities import require_capability_request
+    from provisa.api.data_change_commands import caller_request
+    from provisa.entities.text.scope import load_targets
+
+    require_capability_request(await caller_request(state, role), "table_registration")
+    table_id = int(args["table_id"])
+    async with state.model_db.acquire() as conn:
+        targets = [t for t in await load_targets(conn) if t.table_id == table_id]
+    if not targets:
+        raise ValueError(f"table {table_id} has no column tagged natural_language to check")
+    due = await text_runs.due(state, targets, None)
+    if due:
+        start(state, table_id, full=True)
+    return [{"column": t.column_name, "started": t in due} for t in targets]
+
+
 async def embedding_progress(  # REQ-2282
     state: Any, *, only: "set[Companion] | None" = None
 ) -> list[Progress]:
     """How much of each ``natural_language`` column of the bound org (of ``only``, when given) is
-    embedded, as a refresh under way has it now; a column no refresh has reached is absent."""
+    embedded, as a refresh under way has it now, how its edits are followed and what its last
+    cleanup did; a column no refresh has reached is absent."""
     return await progress(companion_store(state), only=only)
 
 
-async def scheduled_refresh(org_id: str) -> dict[str, int]:
+async def scheduled_refresh(org_id: str) -> None:
     """``org_id``'s refresh, run by the scheduler."""
     from provisa.api.app import state
     from provisa.core.request_context import reset_current_org, set_current_org
 
     token = set_current_org(org_id)
     try:
-        return await refresh_all(state)
+        _ask(None, full=False)
+        await _do_asked(state)
+    finally:
+        reset_current_org(token)
+
+
+async def scheduled_cleanup(org_id: str) -> None:
+    """``org_id``'s cleanup, run by the scheduler."""
+    from provisa.api.app import state
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    token = set_current_org(org_id)
+    try:
+        await clean_up_all(state)
     finally:
         reset_current_org(token)
 
@@ -457,22 +516,31 @@ def job_id(org_id: str) -> str:
     return f"{JOB_ID}:org_{org_id}"
 
 
+def cleanup_job_id(org_id: str) -> str:
+    return f"{CLEANUP_JOB_ID}:org_{org_id}"
+
+
 def register_org(scheduler: Any, org_id: str) -> None:
-    """Refresh ``org_id``'s companions every REFRESH_MINUTES. A job already held is kept."""
+    """Refresh ``org_id``'s companions every REFRESH_MINUTES, and look every hour for those whose
+    cleanup is due. A job already held is kept."""
     from apscheduler.triggers.interval import IntervalTrigger
 
-    if scheduler.get_job(job_id(org_id)) is not None:
-        return
-    scheduler.add_job(
-        scheduled_refresh,
-        trigger=IntervalTrigger(minutes=REFRESH_MINUTES),
-        args=[org_id],
-        id=job_id(org_id),
-        name=JOB_ID,
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-    )
+    for run, minutes, name, held_id in (
+        (scheduled_refresh, REFRESH_MINUTES, JOB_ID, job_id(org_id)),
+        (scheduled_cleanup, _CLEANUP_LOOKS_MINUTES, CLEANUP_JOB_ID, cleanup_job_id(org_id)),
+    ):
+        if scheduler.get_job(held_id) is not None:
+            continue
+        scheduler.add_job(
+            run,
+            trigger=IntervalTrigger(minutes=minutes),
+            args=[org_id],
+            id=held_id,
+            name=name,
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
 
 
 # -- search_text: the built-in command (REQ-2282) ---------------------------------------------
