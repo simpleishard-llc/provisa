@@ -836,7 +836,7 @@ async def test_a_filter_the_approval_hook_adds_reaches_a_statement_already_kept(
 
     class _Hook:
         async def evaluate(self, request):
-            return ApprovalResponse(approved=True, additional_filter="o.region = 'us-east'")
+            return ApprovalResponse(approved=True, additional_filter="orders.region = 'us-east'")
 
     pipeline.state.approval_hook = _Hook()
     pipeline.state.approval_hook_config = ApprovalHookConfig(scope="all")

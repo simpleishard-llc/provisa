@@ -29,6 +29,7 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from provisa.audit.context import audit_identity_scope
 from tests import source_login
 from tests.helpers import ALL_DATA_CAPABILITIES, registry_write_ops, registry_write_returns_rows
 
@@ -235,7 +236,9 @@ class TestApprovalHookEndpoint:
         hook = _make_hook(ApprovalResponse(approved=True))
         reset = _install_hook(st, hook)
         try:
-            resp = await _query(client, field_name)
+            # The middleware that binds the signed-in user is not part of this app.
+            with audit_identity_scope("dana@x", "http"):
+                resp = await _query(client, field_name)
             assert resp.status_code == 200, resp.text
         finally:
             reset()
@@ -243,7 +246,7 @@ class TestApprovalHookEndpoint:
         assert len(hook.requests) == 1
         req = hook.requests[0]
         assert req.operation == "query"
-        assert req.user == "admin"
+        assert req.user == "dana@x"
         assert "admin" in req.roles
         # Payload reflects the compiled query, not the raw request.
         assert req.tables, "hook payload missing table ids"

@@ -367,7 +367,8 @@ def test_a_read_is_refused_once_the_policy_denies_it(server, policy, transport):
     # A view may be built in the background meanwhile: the server's own work, asked for as that.
     asked = [a for a in policy.asked if a["operation"] != "build"]
     assert asked and all(a["operation"] == "query" and a["roles"] == [_ROLE] for a in asked)
-    assert all(a["user"] for a in asked), "the policy was not told who asks"
+    unattributed = [a for a in asked if not a["user"]]
+    assert not unattributed, f"the policy was not told who asks: {unattributed}"
     # The decision is the call's own: nothing of a denial is kept either.
     policy.approve()
     assert read(server, _ROLE) == _IDS
