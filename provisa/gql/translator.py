@@ -688,6 +688,30 @@ def _with_uncut_column(query: "exp.Select | exp.Union") -> "exp.Select | exp.Uni
     return query.select(exp.alias_(exp.Literal.number(0), alias=CUT_COLUMN))
 
 
+def _placeholders(query: exp.Expression) -> list[tuple[exp.Expression, int]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Each ``$N`` of ``query`` with its N. REQ-913: every ``$N`` the translator builds is a
+    Parameter(this=Literal(N)) node."""
+    return [
+        (node, int(node.this.this))
+        for node in query.find_all(exp.Parameter)
+        if isinstance(node.this, exp.Literal) and not node.this.is_string
+    ]
+
+
+def _as_union_part(query: "exp.Select | exp.Union", alias: str) -> "exp.Select | exp.Union":
+    """``query`` as one part of a UNION: its own ORDER BY, SKIP and LIMIT stand in a subquery, as
+    SQL reads one written after UNION as the whole statement's."""
+    if all(query.args.get(modifier) is None for modifier in ("order", "limit", "offset")):
+        return query
+    return _in_subquery(query, alias)
+
+
+def _in_subquery(query: "exp.Select | exp.Union", alias: str) -> exp.Select:
+    return exp.select(exp.Star()).from_(
+        exp.alias_(exp.Subquery(this=query), alias=alias, table=True)
+    )
+
+
 def _cut_across_union(union: "exp.Select | exp.Union") -> exp.Select:
     """A UNION that removes duplicates, with the cut column made the same on every row: each part
     carries its own, and two rows that differ only in it are one row (REQ-2135)."""
@@ -1491,24 +1515,22 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 if p not in self._param_seen:
                     self._param_order.append(p)
                     self._param_seen.add(p)
+            # The part numbered its parameters from 1; the statement has one numbering.
+            for node, ordinal in _placeholders(sub_sql):
+                at = self._param_order.index(sub_params[ordinal - 1]) + 1
+                node.set("this", exp.Literal.number(at))
             head_cut = CUT_COLUMN in self._graph_vars
             if CUT_COLUMN in sub_graph_vars and not head_cut:
                 result = _with_uncut_column(result)
             elif head_cut and CUT_COLUMN not in sub_graph_vars:
                 sub_sql = _with_uncut_column(sub_sql)
             self._graph_vars.update(sub_graph_vars)
-            # If the sub-branch has a per-branch LIMIT/SKIP, wrap it in a subquery so
-            # the limit applies only to that branch, not the whole union. A branch with its own
-            # WITH (a walk's recursive CTE) is wrapped too: SQL writes a WITH only at the head of
-            # a statement or a subquery, never after UNION.
-            if (
-                sub_ast.limit is not None
-                or sub_ast.skip is not None
-                or sub_sql.args.get("with_") is not None
-            ):
-                sub_sql = exp.select(exp.Star()).from_(
-                    exp.alias_(exp.Subquery(this=sub_sql), alias=f"_ub{i}", table=True)
-                )
+            if sub_sql.args.get("with_") is not None:
+                # A part with its own WITH (a walk's recursive CTE) is wrapped too: SQL writes a
+                # WITH only at the head of a statement or a subquery, never after UNION.
+                sub_sql = _in_subquery(sub_sql, f"_ub{i}")
+            else:
+                sub_sql = _as_union_part(sub_sql, f"_ub{i}")
             result = exp.Union(this=result, expression=sub_sql, distinct=not is_all)
         if CUT_COLUMN in self._graph_vars and not all(a for _, a in self._ast.union_parts):
             result = _cut_across_union(result)
@@ -1552,8 +1574,16 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         order_exprs: list["exp.Expression"],  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     ) -> "exp.Select | exp.Union":
         """Apply ORDER BY / LIMIT / OFFSET, wrapping in outer SELECT if needed."""
+        if self._shortestpath_hops_col is not None:
+            order_exprs = [
+                exp.Ordered(this=self._shortestpath_hops_col, nulls_first=False),
+                *order_exprs,
+            ]
+            if not self._shortestpath_is_all and self._ast.limit is None:
+                self._ast.limit = 1
         has_ordering = order_exprs or self._ast.limit is not None or self._ast.skip is not None
-        needs_outer = bool(self._ast.union_parts) or bool(self._choice_sizes)
+        of_whole_union = bool(self._ast.union_parts) and self._ast.modifiers_of_whole
+        needs_outer = of_whole_union or bool(self._choice_sizes)
         if needs_outer and has_ordering:
             outer = exp.select(*self._answered_columns()).from_(
                 exp.alias_(exp.Subquery(this=result), alias="_union", table=True)
@@ -1730,49 +1760,15 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         result, order_exprs = self._every_reading()
         read = result
 
-        if self._ast.union_parts and self._answered is not None:
-            # The first part's ORDER BY reads columns of its own readings, which no other part
-            # has: its rows are ordered, and counted, before the parts are put together.
-            result = exp.select(exp.Star()).from_(
-                exp.alias_(
-                    exp.Subquery(this=self._apply_order_limit(result, order_exprs)),
-                    alias="_ub_first",
-                    table=True,
-                )
-            )
-            order_exprs = []
-            self._ast.limit = None
-            self._ast.skip = None
+        if self._ast.modifiers_of_whole:
+            result = self._apply_order_limit(self._fold_union_parts(result), order_exprs)
+        else:
+            # Each part of a UNION orders, skips and limits its own rows before they are put
+            # together (openCypher): its keys read its own variables, which the UNION has not.
+            result = self._apply_order_limit(result, order_exprs)
+            if self._ast.union_parts:
+                result = self._fold_union_parts(_as_union_part(result, "_ub_first"))
 
-        # If this is the first branch of a UNION ALL and has a per-branch LIMIT/SKIP,
-        # apply it to just this branch before folding the union. Without this the limit
-        # would be placed on the outer wrapper and constrain the whole union result.
-        if (
-            self._ast.union_parts
-            and not self._ast.modifiers_of_whole
-            and (self._ast.limit is not None or self._ast.skip is not None)
-        ):
-            if self._ast.limit is not None:
-                result = result.limit(self._row_count(self._ast.limit, "LIMIT"))
-            if self._ast.skip is not None:
-                result = result.offset(self._row_count(self._ast.skip, "SKIP"))
-            result = exp.select(exp.Star()).from_(
-                exp.alias_(exp.Subquery(this=result), alias="_ub_first", table=True)
-            )
-            self._ast.limit = None
-            self._ast.skip = None
-
-        result = self._fold_union_parts(result)
-
-        if self._shortestpath_hops_col is not None:
-            order_exprs = [
-                exp.Ordered(this=self._shortestpath_hops_col, nulls_first=False),
-                *order_exprs,
-            ]
-            if not self._shortestpath_is_all and self._ast.limit is None:
-                self._ast.limit = 1
-
-        result = self._apply_order_limit(result, order_exprs)
         result = self._reconcile_params_with_placeholders(result)
         self._mark_json_maps(read)
         return result, self._param_order, self._graph_vars
@@ -1995,21 +1991,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         pruning and renumbering must happen together, not just one or the other.
         """
 
-        # REQ-913: every $N the translator builds is a Parameter(this=Literal(N)) node.
-        def _ordinal_of(node: "exp.Expression") -> int | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-            if isinstance(node, exp.Parameter) and isinstance(node.this, exp.Literal):
-                try:
-                    return int(node.this.this)
-                except (TypeError, ValueError):
-                    return None
-            return None
-
-        placeholders: list[tuple["exp.Expression", int]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        for node in result.find_all(exp.Parameter):
-            ordinal = _ordinal_of(node)
-            if ordinal is not None:
-                placeholders.append((node, ordinal))
-
+        placeholders = _placeholders(result)
         used_ordinals = {ordinal for _, ordinal in placeholders}
         if not self._param_order or used_ordinals == set(range(1, len(self._param_order) + 1)):
             return result  # common case: every registered param is still referenced, in order
