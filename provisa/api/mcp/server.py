@@ -31,14 +31,12 @@ from __future__ import annotations
 
 import functools
 import logging
-import time
 import os
-import weakref
 from contextvars import ContextVar
 from typing import Any, Literal
 
 from provisa.api import catalog_commands, data_change_commands, search_commands
-from provisa.api.mcp import entity_tools, tool_commands, tools
+from provisa.api.mcp import entity_tools, sessions, tool_commands, tools
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.org_resolve import OrgResolutionError
 from provisa.auth import bearer
@@ -81,48 +79,6 @@ _request_org_id: ContextVar[str | None] = ContextVar("provisa_mcp_request_org_id
 # REQ-1105: the principal a local call (stdio, or the loopback with no bearer) acts for, the one
 # the operator named (``local_principal``), resolved by the tool wrapper for each call.
 _local_identity: ContextVar[Any | None] = ContextVar("provisa_mcp_local_identity", default=None)
-# REQ-2076: the MCP session (``Mcp-Session-Id``) a tool call belongs to, and the sessions ended
-# because a call in them named a role the caller does not hold, each with when it ended. A request
-# in an ended session is answered 404, which tells an MCP client its session is over.
-_request_session: ContextVar[str | None] = ContextVar("provisa_mcp_request_session", default=None)
-_ended_sessions: dict[str, float] = {}
-# How long a tombstone is kept, and how many: the session manager's idle timeout and its session
-# cap, set when the server is built (build_mcp_server). A request in an ended session is answered
-# here and never reaches the manager, which reaps the session after its idle timeout; past it the
-# tombstone guards nothing, and the manager never keeps more sessions than its cap. None, as the
-# manager reads it: no idle timeout (a session is never reaped) or no cap.
-_session_bounds: tuple[float | None, int | None] | None = None
-
-
-def _end_session(session: str) -> None:
-    """End ``session`` (a security event): its requests are answered 404 from now on."""
-    assert _session_bounds is not None, "an MCP session ended before the server was built"
-    _, most = _session_bounds
-    now = time.monotonic()
-    _drop_expired(now)
-    while most is not None and len(_ended_sessions) >= most:
-        _ended_sessions.pop(next(iter(_ended_sessions)))
-    _ended_sessions.pop(session, None)
-    _ended_sessions[session] = now
-
-
-def _session_ended(session: str) -> bool:
-    """Whether ``session`` was ended, within its tombstone's lifetime."""
-    if session not in _ended_sessions:
-        return False
-    _drop_expired(time.monotonic())
-    return session in _ended_sessions
-
-
-def _drop_expired(now: float) -> None:
-    # Oldest first: a tombstone is (re)inserted when its session ends.
-    assert _session_bounds is not None
-    lasts, _ = _session_bounds
-    while lasts is not None and _ended_sessions:
-        session, ended = next(iter(_ended_sessions.items()))
-        if now - ended < lasts:
-            return
-        _ended_sessions.pop(session)
 
 
 async def _validate_mcp_token(token: str, state: Any):
@@ -454,12 +410,10 @@ def build_mcp_server(state: Any):
     # MCP logging (the specification's server utilities): the server sends log notifications
     # (REQ-1137's license nag, REQ-1350's statement warnings), so it declares the logging
     # capability and answers logging/setLevel. A session sent no level gets every notification.
-    session_levels: weakref.WeakKeyDictionary[Any, str] = weakref.WeakKeyDictionary()
-
     async def _log_to_session(
         ctx: Context, level: Literal["debug", "info", "warning", "error"], message: str
     ) -> None:
-        floor = session_levels.get(ctx.session)
+        floor = sessions.current().log_level
         if floor is not None and _LOG_LEVELS.index(level) < _LOG_LEVELS.index(floor):
             return
         await ctx.log(level, message)
@@ -470,8 +424,9 @@ def build_mcp_server(state: Any):
         try:
             from provisa.licensing import emit as _lic_emit
 
-            key = f"mcp:{getattr(ctx, 'client_id', None) or id(getattr(ctx, 'session', ctx))}"
-            msg = _lic_emit.nag_for_connection(key)
+            if not _lic_emit.should_nag() or not await sessions.claim_license_notice(state):
+                return
+            msg = _lic_emit.nag_for_connection(f"mcp:{sessions.current().session_id}")
             if msg:
                 await _log_to_session(ctx, "info", msg.replace("\n", " "))
         except Exception:
@@ -486,13 +441,14 @@ def build_mcp_server(state: Any):
             "the caller's role. A tool's optional role argument names the role to act as "
             "(one you hold: see describe_role); omitted, your session's role."
         ),
+        # REQ-1900: the library answers each request on its own; what a session holds between
+        # requests is in the platform state store, which every worker reads (``sessions``).
+        stateless_http=True,
     )
-    global _session_bounds
-    _session_bounds = (mcp.settings.session_idle_timeout, mcp.settings.max_sessions)
 
     @mcp._mcp_server.set_logging_level()
     async def _set_level(level: str) -> None:
-        session_levels[mcp.get_context().session] = level
+        await sessions.set_log_level(state, level)
 
     from provisa.security.meta_role import RoleNotHeld
 
@@ -513,9 +469,7 @@ def build_mcp_server(state: Any):
         )
         # On the call's own request thread, where its stores are bound (REQ-1882).
         await run_on_request_thread(lambda: role_probe.record(probe))
-        session = _request_session.get()
-        if session:
-            _end_session(session)
+        await sessions.end_current(state)
         return PermissionError(role_probe.NOT_PERMITTED if identity is not None else str(refused))
 
     async def _as_principal(make_coro: Any) -> Any:
@@ -1627,7 +1581,7 @@ def build_mcp_server(state: Any):
 
     # REQ-2246: sip mode and the tools a session's principal is offered; before the titles go, so
     # the catalog tool loses its own.
-    _install_tool_groups(mcp, _offer, _rights, _call_command)
+    _install_tool_groups(mcp, state, _offer, _rights, _call_command)
     # A client is sent every tool's schemas on every model call. Pydantic titles each schema and
     # property after its own name ("Role", "list_tablesArguments"), which says nothing the names
     # do not. A title is an annotation: arguments are validated by each tool's argument model and
@@ -1652,7 +1606,7 @@ def _session_mode(ctx: Any) -> str:
     return getattr(request.state, tool_groups.STATE_KEY)
 
 
-def _install_tool_groups(mcp: Any, offer: Any, rights: Any, call_command: Any) -> None:
+def _install_tool_groups(mcp: Any, state: Any, offer: Any, rights: Any, call_command: Any) -> None:
     """REQ-2246: register ``tool_groups``, check every tool has one group and one rights entry,
     and answer each session's tools/list and tools/call.
 
@@ -1682,7 +1636,12 @@ def _install_tool_groups(mcp: Any, offer: Any, rights: Any, call_command: Any) -
     @_in_request_span(_tracer, f"mcp.{tool_groups.CATALOG_TOOL}", transport="mcp")
     async def _tool_groups(ctx: Context, add: str | None = None) -> dict:
         offered, _commands = await _offered_builtins()
-        answer = tool_groups.answer(_session_mode(ctx), ctx.session, add, offered)
+        session = sessions.current()
+        if add is not None:
+            tool_groups.check_group(add)
+            if add not in tool_groups.SIP_GROUPS:
+                session = await sessions.add_tool_group(state, add)
+        answer = tool_groups.answer(_session_mode(ctx), session.tool_groups, add, offered)
         if add is not None:
             # On this call's own response stream, so the client reads it with the answer.
             await ctx.session.send_notification(
@@ -1696,12 +1655,13 @@ def _install_tool_groups(mcp: Any, offer: Any, rights: Any, call_command: Any) -
     async def _listed() -> types.ListToolsResult:
         ctx = mcp.get_context()
         mode = _session_mode(ctx)
+        added = sessions.current().tool_groups
         every = await mcp.list_tools()
         held, commands = await offer()
         builtins = [
             t
             for t in every
-            if tool_groups.offered(t.name, held) and tool_groups.listed(mode, ctx.session, t.name)
+            if tool_groups.offered(t.name, held) and tool_groups.listed(mode, added, t.name)
         ]
         # REQ-2246 (amended 2026-11-16): command tools are listed in full mode only; a sip
         # session reaches commands through list_commands and run_sql, and a call of a command's
@@ -1801,19 +1761,6 @@ def _wrap_role_auth(app: Any, state: Any, *, require_token: bool) -> Any:
             await app(scope, receive, send)
             return
         headers = dict(scope.get("headers") or [])
-        session = (headers.get(b"mcp-session-id") or b"").decode("latin-1") or None
-        if session is not None and _session_ended(session):
-            # REQ-2076: the session ended on a security event; the client must start another.
-            body = _json.dumps({"error": "session ended"}).encode("utf-8")
-            await send(
-                {
-                    "type": "http.response.start",
-                    "status": 404,
-                    "headers": [(b"content-type", b"application/json")],
-                }
-            )
-            await send({"type": "http.response.body", "body": body})
-            return
         from provisa.api.mcp import tool_groups
 
         try:
@@ -1831,11 +1778,7 @@ def _wrap_role_auth(app: Any, state: Any, *, require_token: bool) -> Any:
             await send({"type": "http.response.body", "body": body})
             return
         scope = {**scope, "state": {**(scope.get("state") or {}), tool_groups.STATE_KEY: mode}}
-        session_reset = _request_session.set(session)
-        try:
-            await _authorized(scope, receive, send, headers)
-        finally:
-            _request_session.reset(session_reset)
+        await _authorized(scope, receive, send, headers)
 
     async def _authorized(scope: dict, receive: Any, send: Any, headers: dict) -> None:
         auth = headers.get(b"authorization")
@@ -1926,6 +1869,25 @@ def _wrap_role_auth(app: Any, state: Any, *, require_token: bool) -> Any:
     return _middleware
 
 
+def _request_user() -> str | None:
+    """The user the request's credential authenticated; None for a local client, which sends none."""
+    identity = _request_identity.get()
+    return None if identity is None else identity.user_id
+
+
+def mcp_http_app(mcp: Any, state: Any, *, require_token: bool) -> Any:
+    """The ASGI app of the MCP server ``mcp``: each request authenticated (:func:`_wrap_role_auth`),
+    then served in its session (``sessions.serving``) by the Streamable-HTTP transport."""
+    app = sessions.serving(
+        mcp.streamable_http_app(),
+        state,
+        path=mcp.settings.streamable_http_path,
+        principal=_request_user,
+        max_body=mcp.settings.max_request_body_size,
+    )
+    return _wrap_role_auth(app, state, require_token=require_token)
+
+
 def _uvicorn_config(app: Any, fd: int, ssl_kwargs: dict[str, Any]) -> Any:
     """The MCP server's uvicorn config, one that leaves the process's loggers alone.
 
@@ -2006,12 +1968,11 @@ def start_mcp_server(state: Any, log_: logging.Logger | None = None) -> Any | No
         mcp.settings.transport_security = TransportSecuritySettings(
             enable_dns_rebinding_protection=False
         )
-    app = mcp.streamable_http_app()
     # REQ-1105: map each remote request's bearer token to a role before it reaches a tool. A
     # non-loopback bind exposes MCP off-box, so a bearer is REQUIRED there (no anonymous off-loopback
     # access); a loopback bind keeps the pinned-role stdio posture but still honors a bearer if sent.
     require_token = host not in ("127.0.0.1", "localhost", "::1")
-    app = _wrap_role_auth(app, state, require_token=require_token)
+    app = mcp_http_app(mcp, state, require_token=require_token)
 
     # REQ-1900/1901: `uvicorn.run(host=, port=)` binds its own socket with no SO_REUSEPORT (unlike
     # the bolt/pgwire fix in this same requirement), so under `--workers N` every worker but the
