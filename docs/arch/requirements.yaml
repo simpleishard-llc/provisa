@@ -11175,7 +11175,7 @@
     where `{TypeName}GroupByRow` has `groupKey: JSON!` (object mapping group-by column names to their
     values) and `aggregates: {TypeName}AggregateFields!`. Reuses existing `{TypeName}AggregateFields`
     type unchanged. Maps to `SELECT <by_cols>, <agg_funcs> FROM <table> WHERE <where> GROUP BY <by_cols>
-    ORDER BY <order_by> LIMIT <limit> OFFSET <offset>`.'
+    ORDER BY <order_by> LIMIT <limit> OFFSET <offset>`. (Amended 2026-12-13, DISTINCT ON GROUPS:) a group-by''s distinct_on applies to the groups, as its order_by, limit and offset do. It keeps the first group of each distinct value in the order asked, and limit and offset count the groups kept. A column that is not a group key, or distinct_on columns that do not lead order_by, are refused by name.'
   use_case: Exposes grouped analytics (e.g. count per user, sum per category) as an ordinary query without requiring a database view.
   code:
   - provisa/compiler/schema_gen.py

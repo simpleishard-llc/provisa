@@ -3412,7 +3412,7 @@ Table-level `enable_aggregates` and `enable_group_by` flags in provisa.yaml (bot
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
-`{table}_group_by` root query field. Requires `by: [SelectColumn!]!`; accepts same args as the base table query (`where`, `order_by`, `limit`, `offset`, `distinct_on`). Returns `[{TypeName}GroupByRow!]!` where `{TypeName}GroupByRow` has `groupKey: JSON!` (object mapping group-by column names to their values) and `aggregates: {TypeName}AggregateFields!`. Reuses existing `{TypeName}AggregateFields` type unchanged. Maps to `SELECT <by_cols>, <agg_funcs> FROM <table> WHERE <where> GROUP BY <by_cols> ORDER BY <order_by> LIMIT <limit> OFFSET <offset>`.
+`{table}_group_by` root query field. Requires `by: [SelectColumn!]!`; accepts same args as the base table query (`where`, `order_by`, `limit`, `offset`, `distinct_on`). Returns `[{TypeName}GroupByRow!]!` where `{TypeName}GroupByRow` has `groupKey: JSON!` (object mapping group-by column names to their values) and `aggregates: {TypeName}AggregateFields!`. Reuses existing `{TypeName}AggregateFields` type unchanged. Maps to `SELECT <by_cols>, <agg_funcs> FROM <table> WHERE <where> GROUP BY <by_cols> ORDER BY <order_by> LIMIT <limit> OFFSET <offset>`. (Amended 2026-12-13, DISTINCT ON GROUPS:) a group-by's distinct_on applies to the groups, as its order_by, limit and offset do. It keeps the first group of each distinct value in the order asked, and limit and offset count the groups kept. A column that is not a group key, or distinct_on columns that do not lead order_by, are refused by name.
 
 **Use case:** Exposes grouped analytics (e.g. count per user, sum per category) as an ordinary query without requiring a database view.
 

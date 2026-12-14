@@ -149,7 +149,7 @@ def test_databricks_overwrites_the_results_directory_and_counts_what_it_wrote():
     statement = _bound("databricks", lambda t: result_sink.databricks_insert(t, TARGET), [7])
     assert statement.text == (
         "INSERT OVERWRITE DIRECTORY 's3://provisa-results/results/default/abc123/' USING PARQUET "
-        "SELECT id FROM t WHERE id > ${1} AND tag = '$1'"
+        "SELECT id FROM t WHERE id > ? AND tag = '$1'"
     )
     assert statement.parameters == [7]
     assert result_sink.databricks_count(TARGET) == (
@@ -308,7 +308,7 @@ def test_databricks_ctas_redirect_runs_its_insert_with_the_querys_values(redirec
     (insert, count) = runtime.ran
     assert insert == (
         "INSERT OVERWRITE DIRECTORY 's3://provisa-results/results/default/abc123/' USING PARQUET "
-        "SELECT id FROM t WHERE id > ${1} AND tag = '$1'",
+        "SELECT id FROM t WHERE id > ? AND tag = '$1'",
         [7],
     )
     assert count == (result_sink.databricks_count(TARGET), None)

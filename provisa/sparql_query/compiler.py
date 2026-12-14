@@ -137,6 +137,7 @@ from provisa.sparql_query.vocabulary import (
 
 _ORDER_PREFIX = "__ord"
 _ORDER_LANES = ("k", "n", "t")  # the kind, number and text an ORDER BY over a variable predicate
+_TEMPLATE_PREFIX = "__t"  # a CONSTRUCT's solutions: a variable its template names
 _GROUP_PREFIX = "__g"  # an aggregate over a variable predicate: a part's key
 _INPUT_PREFIX = "__a"  # ...and an aggregate's input
 
@@ -2733,7 +2734,7 @@ class _Lowering:
         # A pipeline holds UNWINDs too, as the Cypher parser's does (an untyped list there).
         pipeline: list = list(steps)
         ast = CypherAST(pipeline=pipeline, return_clause=None, order_by=[], skip=None, limit=None)
-        if form == "CONSTRUCT":
+        if form == "CONSTRUCT" and not _chooses_solutions(mods):
             ast.construct = [
                 TripleTemplate(
                     *(  # type: ignore[arg-type]
@@ -2747,7 +2748,14 @@ class _Lowering:
         if form == "ASK":
             ast.return_clause = ReturnClause([ReturnItem(Literal(1, "number"), "ask", name="ask")])
             return ast
-        items = [ReturnItem(self._term(v, bindings, labels), v, name=v) for v in mods["project"]]
+        answered = (
+            [(f"{_TEMPLATE_PREFIX}{i}", v) for i, v in enumerate(_template_variables(template))]
+            if form == "CONSTRUCT"
+            else [(v, v) for v in mods["project"]]
+        )
+        items = [
+            ReturnItem(self._term(v, bindings, labels), name, name=name) for name, v in answered
+        ]
         for i, cond in enumerate(mods.get("order", [])):
             if i in mods.get("lanes", ()):
                 lanes = self._order_lanes(cond.expr, bindings, labels)
@@ -2759,6 +2767,8 @@ class _Lowering:
                     self._order_value(cond.expr, bindings, labels), f"{_ORDER_PREFIX}{i}", name=""
                 )
             )
+        if not items:  # a CONSTRUCT whose template names no variable: one row per solution
+            items.append(ReturnItem(Literal(1, "number"), "one", name="one"))
         ast.return_clause = ReturnClause(
             items, distinct=bool(mods.get("distinct")), group_by=group_keys, having=having
         )
@@ -2896,6 +2906,31 @@ class _Lowering:
             parts=rows,
         )
 
+    def construct_over(self, solutions: CypherAST, template: list[tuple[Any, Any, Any]]):
+        """The CONSTRUCT whose solutions are the rows of ``solutions``, its ORDER BY, LIMIT and
+        OFFSET applied (:meth:`statement`): SPARQL 1.1 (16.2) instantiates the template with the
+        solutions its modifiers leave."""
+        columns = {
+            v: Variable(f"{_TEMPLATE_PREFIX}{i}")
+            for i, v in enumerate(_template_variables(template))
+        }
+        return CypherAST(
+            pipeline=[],
+            return_clause=None,
+            order_by=[],
+            skip=None,
+            limit=None,
+            construct=[
+                TripleTemplate(
+                    *(  # type: ignore[arg-type]
+                        self._template_term(x, lambda v: Term(columns[v])) for x in triple
+                    )
+                )
+                for triple in template
+            ],
+            parts=solutions,
+        )
+
     def _lower_optionals(
         self,
         group: _Group,
@@ -3010,6 +3045,16 @@ def compile_where(
     return _compile_algebra("SELECT", algebra, vocab, lm)
 
 
+def _template_variables(template: list[tuple[Any, Any, Any]]) -> list[str]:
+    """A CONSTRUCT template's variables, each once, in the order written."""
+    return list(dict.fromkeys(str(x) for triple in template for x in triple if _is_var(x)))
+
+
+def _chooses_solutions(mods: dict) -> bool:
+    """Whether the query orders its solutions or answers only some of them."""
+    return bool(mods.get("order")) or any(mods.get(m) is not None for m in ("limit", "offset"))
+
+
 def _compile_algebra(
     form: str, algebra: CompValue, vocab: Vocabulary, lm: Any, columns: list[str] | None = None
 ) -> CompiledSparql:
@@ -3106,4 +3151,7 @@ def _compile_algebra(
     head.skip = mods.get("offset")
     head.limit = 1 if form == "ASK" else mods.get("limit")
     head.modifiers_of_whole = True
+    if form == "CONSTRUCT" and _chooses_solutions(mods):
+        assert template is not None
+        head = lowering.construct_over(head, template)
     return CompiledSparql(form, head, variables)

@@ -890,6 +890,98 @@ def test_construct_where_takes_its_pattern_as_its_template(con):
     assert [r["o"] for r in rows] == ["Ann"] and rows[0]["s"] == ann()
 
 
+def _triples(con, query: str) -> list[tuple]:
+    return [(r["s"], r["p"], r["o"]) for r in _answer(con, query)]
+
+
+def _person(key: int) -> str:
+    return subject_iri(BASE, "hr", "persons", [key])
+
+
+_AGED, _NAMED = "http://example.org/aged", "http://example.org/named"
+
+
+@pytest.mark.parametrize(
+    ("modifiers", "chosen"),
+    [
+        ("ORDER BY ?a", [3, 2, 1]),
+        ("ORDER BY ?a LIMIT 2", [3, 2]),
+        ("ORDER BY DESC(?a) LIMIT 1 OFFSET 1", [2]),
+        ("ORDER BY DESC(?s) LIMIT 1", [3]),
+        ("ORDER BY ?a OFFSET 2", [1]),
+        ("LIMIT 0", []),
+    ],
+)
+def test_a_constructs_modifiers_choose_its_solutions(con, modifiers, chosen):
+    """Issue #419, SPARQL 1.1 16.2: the template is instantiated with the solutions ORDER BY,
+    LIMIT and OFFSET leave, so LIMIT counts solutions and not triples."""
+    where = f"WHERE {{ ?s p:age ?a ; p:name ?n }} {modifiers}"
+    people = {1: ("Ann", 41), 2: ("Bo", 35), 3: ("Cy", 29)}
+    aged = {(_person(k), _AGED, people[k][1]) for k in chosen}
+    named = {(_person(k), _NAMED, people[k][0]) for k in chosen}
+    assert set(_triples(con, f"CONSTRUCT {{ ?s <{_AGED}> ?a }} {where}")) == aged
+    both = _triples(con, f"CONSTRUCT {{ ?s <{_AGED}> ?a . ?s <{_NAMED}> ?n }} {where}")
+    assert len(both) == 2 * len(chosen) and set(both) == aged | named
+
+
+def test_a_constructs_limit_alone_answers_every_triple_of_each_solution(con):
+    got = _triples(
+        con,
+        f"CONSTRUCT {{ ?s <{_AGED}> ?a . ?s <{_NAMED}> ?n }} "
+        "WHERE { ?s p:age ?a ; p:name ?n } LIMIT 2",
+    )
+    assert len(got) == 4
+    by_predicate = [{s for s, p, _ in got if p == named} for named in (_AGED, _NAMED)]
+    assert by_predicate[0] == by_predicate[1] and len(by_predicate[0]) == 2
+
+
+def test_a_construct_reads_the_solutions_it_chooses_once():
+    """Read once per template triple, an engine could choose others for each where they tie."""
+    lm = _model()
+    compiled = compile_sparql(
+        PREFIXES + f"CONSTRUCT {{ ?s <{_AGED}> ?a . ?s <{_NAMED}> ?n }} "
+        "WHERE { ?s p:age ?a ; p:name ?n } LIMIT 2",
+        build_vocabulary(lm, BASE, _TYPES, _COLUMNS),
+        lm,
+    )
+    assert compiled.ast is not None
+    assert cypher_to_sql(compiled.ast, lm, {})[0].sql(dialect="postgres").count('"persons"') == 1
+
+
+def test_a_construct_orders_the_solutions_of_every_class_and_predicate(con):
+    over_union = _triples(
+        con,
+        f"CONSTRUCT {{ ?s <{_NAMED}> ?n }} "
+        "WHERE { { ?s p:name ?n } UNION { ?s c:name ?n } } ORDER BY DESC(?n) LIMIT 3",
+    )
+    assert sorted(o for _, _, o in over_union) == ["Corp", "Cy", "Di"]
+    # IRIs before literals, numbers among the literals first (_order_lanes).
+    over_predicates = _triples(
+        con,
+        f"CONSTRUCT {{ ?s ?p ?o }} WHERE {{ ?s a <{COMPANY}> ; ?p ?o }} ORDER BY DESC(?o) LIMIT 1",
+    )
+    assert [o for _, _, o in over_predicates] == ["Corp"]
+
+
+def test_a_construct_over_a_path_orders_and_limits_it(con):
+    def company(key: int) -> str:
+        return subject_iri(BASE, "hr", "companies", [key])
+
+    above = "http://example.org/above"
+    got = _triples(
+        con,
+        f"CONSTRUCT {{ ?y <{above}> ?x . ?x <{_NAMED}> ?n }} "
+        "WHERE { ?x rel:PARENT+ ?y . ?x c:name ?n } ORDER BY ?x DESC(?y) LIMIT 1",
+    )
+    assert set(got) == {(company(3), above, company(1)), (company(1), _NAMED, "Acme")}
+
+
+def test_a_construct_naming_no_variable_is_answered_with_a_limit(con):
+    template = "<http://example.org/a> <http://example.org/b> <http://example.org/c>"
+    got = _triples(con, f"CONSTRUCT {{ {template} }} WHERE {{ ?s p:name ?n }} LIMIT 1")
+    assert got == [tuple(f"http://example.org/{x}" for x in "abc")]
+
+
 # --- what the W3C suite's groups read (REQ-2167) ---------------------------------------------------
 
 
