@@ -299,12 +299,13 @@ def read_snapshots(tree: "exp.Expr", ctx: Any, travel: Any) -> "exp.Expr":  # RE
         return tree
     from sqlglot import exp  # noqa: PLC0415
 
+    from provisa.compiler.governed_relation import read_name  # noqa: PLC0415
     from provisa.mv.bitemporal import AsOf  # noqa: PLC0415
 
     for node in tree.find_all(exp.Table):
         if (node.catalog.lower(), node.db.lower(), node.name.lower()) not in lake:
             continue
-        at = travel.at(node.alias or node.name)
+        at = travel.at(read_name(node))
         if at is None:
             continue
         recorded = AsOf.from_key(at).recorded_node
@@ -329,6 +330,7 @@ async def read_history(tree: "exp.Expr", state: Any, ctx: Any, travel: Any) -> b
         return False
     from sqlglot import exp  # noqa: PLC0415
 
+    from provisa.compiler.governed_relation import read_name  # noqa: PLC0415
     from provisa.core.term_history import is_history_table  # noqa: PLC0415
 
     rows = {row["id"]: row for row in getattr(state, "tables", None) or [] if is_history_table(row)}
@@ -347,7 +349,7 @@ async def read_history(tree: "exp.Expr", state: Any, ctx: Any, travel: Any) -> b
         if (tid := physical.get((node.catalog.lower(), node.db.lower(), node.name.lower())))
         is not None
     ]
-    said = {at for node, _tid in found if (at := travel.at(node.alias or node.name)) is not None}
+    said = {at for node, _tid in found if (at := travel.at(read_name(node))) is not None}
     if not said:
         return False
     names = sorted({f"{rows[tid]['domain_id']}.{rows[tid]['table_name']}" for _n, tid in found})

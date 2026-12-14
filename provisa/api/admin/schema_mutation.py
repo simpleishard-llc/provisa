@@ -4461,6 +4461,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         database=input.database,
                         user=input.username,
                         password=resolve_secrets(password_ref, credential=True),
+                        min_size=model.pool_min,  # REQ-1882: the sizes set on the source
+                        max_size=model.pool_max,
                         # The connection extras the standard arguments cannot carry (an Exasol
                         # certificate pin, a warehouse's account/http_path), as create_source's
                         # pool and the boot pool pass them: without them an edited source dialled
@@ -5415,7 +5417,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         self, info: StrawberryInfo, input: TableInput
     ) -> MutationResult:  # REQ-013, REQ-016, REQ-252, REQ-366, REQ-413, REQ-432, REQ-433, REQ-434
         # REQ-1531: a registration naming no domain is refused by name, before its right is asked.
-        _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias)
+        _no_domain = table_domain_refusal(
+            input.domain_id, input.table_name, input.alias, input.columns
+        )
         if _no_domain is not None:
             return _no_domain
         require_capability(info, "table_registration", domain_id=input.domain_id)
@@ -5592,7 +5596,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         )
 
         # REQ-1531: a table stays in a domain; a save naming none is refused by name.
-        _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias)
+        _no_domain = table_domain_refusal(
+            input.domain_id, input.table_name, input.alias, input.columns
+        )
         if _no_domain is not None:
             return _no_domain
         _tagged = next((c.name for c in input.columns if c.supplied_tags is not None), None)

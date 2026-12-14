@@ -38,6 +38,7 @@ from provisa.core.source_registry import (
     _PG_WIRE_TYPES,
 )
 from provisa.core.source_type_descriptor import dialects
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.core.regions import (
     OrgRegion,
     PlatformConfig,
@@ -403,7 +404,7 @@ class Source(BaseModel):  # REQ-012, REQ-052, REQ-053, REQ-204, REQ-229, REQ-250
     # Each item: {"name", "file_glob", "source_file_column"}.
     file_glob_tables: list = Field(default_factory=list, exclude=True, repr=False)
     pool_min: int = Field(default=1, alias="pool_min")
-    pool_max: int = Field(default=5, alias="pool_max")
+    pool_max: int = Field(default=SOURCE_POOL_MAX, alias="pool_max")
     # REQ-053: PgBouncer is opt-in per PostgreSQL source. Default is direct asyncpg pooling
     # (a warm per-source pool, REQ-052); set use_pgbouncer=true to route through PgBouncer on
     # pgbouncer_port (statement_cache_size is then forced to 0). Not defaulted on because it
@@ -1787,6 +1788,13 @@ class Column(
     def _a_sources_column_name(cls, v: str) -> str:
         return source_object_name(v, "column")
 
+    @model_validator(mode="after")
+    def _not_one_of_provisas_own_names(self) -> "Column":  # REQ-266
+        from provisa.core.domain_policy import refuse_reserved_column
+
+        refuse_reserved_column(self.name, self.alias)
+        return self
+
     @model_validator(mode="before")
     @classmethod
     def _writes_are_granted_by_table(cls, data: Any) -> Any:  # REQ-2074
@@ -1941,6 +1949,33 @@ class Column(
         return self
 
 
+def own_names_refused(sql: str, what: str) -> str:  # REQ-266
+    """``sql``, a predicate or an expression an administrator writes (``what`` says which), refused
+    where it uses one of Provisa's own names: it is put into statements Provisa's own stand in."""
+    from provisa.core.domain_policy import refuse_reserved_names_in
+
+    refuse_reserved_names_in(sql, what)
+    return sql
+
+
+def row_predicate_refused(sql: str, what: str) -> str:  # REQ-039, REQ-266, REQ-1676
+    """:func:`own_names_refused` of a predicate over a row, refused too where it reads of a
+    relation of its own a column that relation does not have (``rls.read_rule``). One that does not
+    parse reads nothing yet: it is refused as such where it is read to be applied."""
+    from sqlglot.errors import ParseError
+
+    from provisa.compiler.rls import read_rule
+
+    own_names_refused(sql, what)
+    try:
+        read_rule(sql)
+    except ParseError:
+        # REQ-1676: a configuration's rule that does not parse fails closed when it is read
+        # (read_rule raises again there); this check judges only the names of one that does.
+        return sql
+    return sql
+
+
 class ColumnPreset(BaseModel):  # REQ-2074
     """A value a write grant sets on a column itself: the request's session variable ``name``
     (``source: session``), a literal ``value`` (``source: literal``), or the time of the write
@@ -1995,6 +2030,11 @@ class WriteGrant(BaseModel):  # REQ-2074
             raise ValueError(public_write_grant_message(self.operation))
         return self
 
+    @field_validator("rows", "check")
+    @classmethod
+    def _names_nothing_of_provisas(cls, value: str | None) -> str | None:  # REQ-266
+        return None if value is None else row_predicate_refused(value, "Write grant")
+
     @model_validator(mode="after")
     def _fits_its_operation(self) -> "WriteGrant":
         where = f"{self.operation} grant for {self.role!r}"
@@ -2034,6 +2074,11 @@ class ComputedColumn(BaseModel):  # REQ-2378
 
     name: str
     expression: str
+
+    @field_validator("expression")
+    @classmethod
+    def _names_nothing_of_provisas(cls, value: str) -> str:  # REQ-266
+        return own_names_refused(value, "Computed column")
 
 
 class LiveOutputConfig(BaseModel):  # REQ-565, REQ-286
@@ -2144,6 +2189,11 @@ class Metric(BaseModel):  # REQ-1317
     # REQ-2243: the glossary term the metric names, by its name, as a table names its class term.
     term: str | None = None
 
+    @field_validator("expression")
+    @classmethod
+    def _names_nothing_of_provisas(cls, value: str) -> str:  # REQ-266
+        return own_names_refused(value, "Metric expression")
+
     @field_validator("name")
     @classmethod
     def _valid_name(cls, v: str) -> str:
@@ -2159,6 +2209,11 @@ class ViewMetricsSpec(BaseModel):  # REQ-1318
     metrics: list[str]
     dimensions: list[str]
     filters: list[str] = Field(default_factory=list)
+
+    @field_validator("filters")
+    @classmethod
+    def _name_nothing_of_provisas(cls, value: list[str]) -> list[str]:  # REQ-266
+        return [own_names_refused(f, "View filter") for f in value]
 
     @field_validator("metrics")
     @classmethod
@@ -2604,6 +2659,10 @@ class Table(
                 f"table {self.table_name!r}: view_sql and view_metrics are mutually "
                 "exclusive — a view has exactly one definition form"
             )
+        if self.view_sql is not None:  # REQ-266
+            from provisa.core.domain_policy import refuse_reserved_names_in
+
+            refuse_reserved_names_in(self.view_sql, "View SQL")
         if self.golden_record is not None and not (self.view_sql and self.materialize):
             raise ValueError(
                 f"table {self.table_name!r}: golden_record states a materialized view made from an "
@@ -3068,6 +3127,11 @@ class RLSRule(BaseModel):  # REQ-041, REQ-402, REQ-1679
     # these rights, or a new one.
     id: int | None = None
 
+    @field_validator("filter")
+    @classmethod
+    def _names_nothing_of_provisas(cls, value: str) -> str:  # REQ-266
+        return row_predicate_refused(value, "Row rule")
+
     @field_validator("rights", mode="before")
     @classmethod
     def _rights(cls, value: Any) -> list[str]:  # REQ-2188
@@ -3130,6 +3194,13 @@ class DatasetColumn(BaseModel):  # REQ-1159
     # alias consumers query it by and its description.
     alias: str | None = None
     description: str | None = None
+
+    @model_validator(mode="after")
+    def _not_one_of_provisas_own_names(self) -> "DatasetColumn":  # REQ-266
+        from provisa.core.domain_policy import refuse_reserved_column
+
+        refuse_reserved_column(self.name, self.alias)
+        return self
 
 
 def queried_name(column: dict) -> str:

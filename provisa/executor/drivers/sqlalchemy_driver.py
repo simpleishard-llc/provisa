@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import NAMED, BindStyle, BoundStatement
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.result import QueryResult
@@ -81,7 +82,7 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         user: str,
         password: str,
         min_pool: int = 1,
-        max_pool: int = 5,
+        max_pool: int = SOURCE_POOL_MAX,
     ) -> None:
         from sqlalchemy import create_engine
         from sqlalchemy.engine import URL

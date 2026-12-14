@@ -1429,8 +1429,8 @@ All sources share a common set of fields.
 | `password` | No | `""` | Password; use `${env:VAR}` or `${secret:NAME}` rather than a literal (see below) |
 | `path` | No | `null` | File path or cloud URI for file-based and object/lake sources |
 | `base_url` | No | `null` | Base URL for OpenAPI sources |
-| `pool_min` | No | `1` | Minimum connection pool size |
-| `pool_max` | No | `5` | Maximum connection pool size |
+| `pool_min` | No | `1` | Fewest connections each worker process keeps open to this source |
+| `pool_max` | No | `10` | Most connections each worker process opens to this source; see [Connections to a source](how-to-scale.md#connections-to-a-source) |
 | `use_pgbouncer` | No | `false` | Route connections through PgBouncer |
 | `pgbouncer_port` | No | `6432` | PgBouncer port |
 | `cache_enabled` | No | `true` | Enable API response caching |

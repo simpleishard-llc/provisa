@@ -291,6 +291,8 @@ async def _call(terminal: str, statement, **kw):
     tree = sqlglot.parse_one(statement, read="duckdb")
     if terminal == "execute_engine":
         return await rt.execute_engine(tree, **kw)
+    if terminal == "execute_engine_read":
+        return rt.execute_engine_read(tree, kept=True, **kw)
     return getattr(rt, terminal)(tree, **kw)
 
 

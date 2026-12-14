@@ -20,7 +20,7 @@ import duckdb
 
 from provisa.transpiler.bind_style import DOLLAR, BoundStatement
 from provisa.core import engine_memory, request_deadline
-from provisa.core.sync_pool import BlockingPool
+from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.cursor_stream import FETCH_CHUNK_ROWS
 from provisa.executor.drivers.duckdb_arrow import LOSSLESS_ARROW, answered_batches, arrow_rows
@@ -130,7 +130,7 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
         self._root: duckdb.DuckDBPyConnection | None = None
         self._pool: BlockingPool[Any] | None = None
         self._min_pool = 1
-        self._max_pool = 5
+        self._max_pool = SOURCE_POOL_MAX
         # Reads hold it shared; a write's pause holds it alone while the file is let go.
         from provisa.federation.file_locks import ReadersWriterGate
 
@@ -174,7 +174,7 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
         user: str,  # pyright: ignore[reportUnusedParameter]
         password: str,  # pyright: ignore[reportUnusedParameter]
         min_pool: int = 1,
-        max_pool: int = 5,
+        max_pool: int = SOURCE_POOL_MAX,
     ) -> None:
         # DuckDB: database is a file path or :memory:. A path written with the org's tokens
         # ({files}/..., REQ-1997) is opened where it resolves; messages name it as written.

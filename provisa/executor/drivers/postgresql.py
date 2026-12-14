@@ -67,6 +67,7 @@ from psycopg.types.datetime import (
 from psycopg.types.string import TextLoader
 from psycopg_pool import ConnectionPool
 
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 from provisa.core import request_deadline
 from provisa.core.ir_types import (
@@ -1059,7 +1060,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         user: str,
         password: str,
         min_pool: int = 1,
-        max_pool: int = 5,
+        max_pool: int = SOURCE_POOL_MAX,
         *,
         libpq: dict[str, Any] | None = None,
     ) -> None:  # REQ-052, REQ-053

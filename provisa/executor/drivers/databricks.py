@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.drivers.arrow_result import source_arrow_result
 from provisa.executor.drivers.pooled import SingleStatementConnectionDriver
 from provisa.executor.result import QueryResult
@@ -52,7 +53,7 @@ class DatabricksDriver(SingleStatementConnectionDriver):  # REQ-987
         user: str,  # pyright: ignore[reportUnusedParameter]
         password: str,
         min_pool: int = 1,
-        max_pool: int = 5,
+        max_pool: int = SOURCE_POOL_MAX,
     ) -> None:
         if not self._http_path:
             raise ValueError(

@@ -889,7 +889,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--window-s", type=float, default=8.0)
     parser.add_argument("--warmup-s", type=float, default=5.0)
     parser.add_argument("--replay-s", type=float, default=4.0)
-    parser.add_argument("--pool-threads", type=int, default=5, help="a source pool's default size")
+    parser.add_argument("--pool-threads", type=int, default=10, help="a source pool's default size")
     parser.add_argument("--cache-dir", default="~/.cache/provisa-bench-tlc")
     parser.add_argument("--workers", type=int, help="default: one a product CPU, or 1 unpinned")
     parser.add_argument("--pinned", action="store_true")

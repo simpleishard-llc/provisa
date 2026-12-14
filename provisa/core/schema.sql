@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS sources (
     -- model, so everything a configuration can say about a source is held here.
     base_url        TEXT,  -- OpenAPI sources
     pool_min        INTEGER NOT NULL DEFAULT 1,
-    pool_max        INTEGER NOT NULL DEFAULT 5,
+    pool_max        INTEGER NOT NULL DEFAULT 10,
     use_pgbouncer   BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-053
     pgbouncer_port  INTEGER NOT NULL DEFAULT 6432,  -- REQ-053
     producer_command JSONB,  -- REQ-861
@@ -89,7 +89,7 @@ ALTER TABLE sources ADD COLUMN IF NOT EXISTS gql_naming_convention TEXT;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS brand_setup JSONB NOT NULL DEFAULT '{}';
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS base_url TEXT;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS pool_min INTEGER NOT NULL DEFAULT 1;
-ALTER TABLE sources ADD COLUMN IF NOT EXISTS pool_max INTEGER NOT NULL DEFAULT 5;
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS pool_max INTEGER NOT NULL DEFAULT 10;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS use_pgbouncer BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS pgbouncer_port INTEGER NOT NULL DEFAULT 6432;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS producer_command JSONB;
