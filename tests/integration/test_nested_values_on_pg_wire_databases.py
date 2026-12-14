@@ -117,7 +117,17 @@ _VALUES = {
 }
 
 
-def _seed(run) -> tuple[list[str], list[str]]:
+#: openGauss is read through psycopg2, which reads no BC date and no infinite timestamp.
+_PSYCOPG2_VALUES = {
+    **_VALUES,
+    **{
+        c: [v if "infinity" not in v and not v.endswith("BC") else "2001-02-03" for v in _VALUES[c]]
+        for c in ("d", "ts", "tz")
+    },
+}
+
+
+def _seed(run, values: dict[str, list[str]] = _VALUES) -> tuple[list[str], list[str]]:
     """``public.vals`` made through ``run``: the columns the database has a type for, and what it
     would not hold."""
     run("DROP TABLE IF EXISTS public.vals")
@@ -132,7 +142,7 @@ def _seed(run) -> tuple[list[str], list[str]]:
             refused.append(name)
             continue
         held.append(name)
-        for i, value in enumerate(_VALUES[name], 1):
+        for i, value in enumerate(values[name], 1):
             literal = "'" + value.replace("'", "''") + "'"
             try:
                 run(f"UPDATE public.vals SET {name} = {literal} WHERE id = {i}")
@@ -218,6 +228,13 @@ def test_on_yugabytedb():
     assert refused == []
 
 
+#: A read per parent row, as nested_reads states one on PostgreSQL: each parent has one child.
+_PER_PARENT = """SELECT t0.id, x.v FROM public.vals t0 LEFT JOIN LATERAL (
+    SELECT json_agg(r.id)::text AS v FROM (
+        SELECT t1.id FROM public.vals t1 WHERE t1.parent_id = t0.id ORDER BY t1.id) r
+) x ON true ORDER BY t0.id"""
+
+
 @pytest.mark.requires_greenplum
 def test_on_greenplum():
     refused, said = _on_source(
@@ -227,6 +244,14 @@ def test_on_greenplum():
         user="gpadmin",
         password="",
     )
+    # Why a read stays grouped there (nested_reads.GROUPED_ONLY).
+    with psycopg.connect(
+        host="localhost", port=int(os.environ["GREENPLUM_PORT"]), dbname="postgres", user="gpadmin"
+    ) as con:
+        lateral = con.execute(_PER_PARENT).fetchall()
+        plan = "\n".join(r[0] for r in con.execute("EXPLAIN " + _PER_PARENT).fetchall())
+    print(lateral, plan, sep="\n")
+    assert lateral != [(i, f"[{i}]") for i in range(1, 8)], "the lateral answers every row now"
     assert not said, "\n".join(said)
     assert refused == []
 
@@ -258,7 +283,7 @@ def test_on_opengauss():
         conn.autocommit = True
         with conn.cursor() as cur:
             cur.execute("SET TimeZone = 'UTC'")
-            held, refused = _seed(cur.execute)
+            held, refused = _seed(cur.execute, _PSYCOPG2_VALUES)
 
             def run(_root, sql):
                 # As the engine's backend lowers it (NativeEngineBackend.lower_physical).
