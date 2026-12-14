@@ -41,6 +41,10 @@ REQ-2282, REQ-1923 (amended 2026-12-12): a connector that reads an application s
 for entities and found by text search with no further step. What a source supplies is shown before
 the table is registered (:func:`offered`), and a registration may keep only some of it
 (:func:`keeping`).
+
+What the source supplied is recorded on the table (``registered_tables.source_tags``), so a
+configuration written from the store names each tag of it that is no longer held
+(``removed_source_tags``) and loading it into another store does not put that tag back.
 """
 
 # Requirements: REQ-2141, REQ-1387, REQ-1375, REQ-1923, REQ-2282
@@ -49,7 +53,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from provisa.compiler.sql_types import is_integer_type
 from provisa.core.class_identifiers import IDENTIFIER_TAG
@@ -193,6 +197,52 @@ class SuppliedTags:
     def technical_columns(self) -> frozenset[str]:
         """The columns supplied the technical tag."""
         return frozenset(c for c, tags in self.columns.items() if EXCLUDING_TAG in tags)
+
+    def without(self, removed: "SuppliedTags") -> "SuppliedTags":
+        """These tags less those of ``removed``."""
+        columns = {
+            column: tuple(t for t in tags if t not in removed.columns.get(column, ()))
+            for column, tags in self.columns.items()
+        }
+        return SuppliedTags(
+            table=tuple(t for t in self.table if t not in removed.table),
+            columns={column: tags for column, tags in columns.items() if tags},
+        )
+
+    def recorded_with(self, removed: "SuppliedTags") -> dict[str, Any] | None:
+        """``registered_tables.source_tags``: these tags and those of ``removed``, which a
+        configuration named as removed before the source's were applied; None when there are
+        none."""
+        added = removed.without(self)
+        columns = {
+            column: [*self.columns.get(column, ()), *added.columns.get(column, ())]
+            for column in (*self.columns, *(c for c in added.columns if c not in self.columns))
+        }
+        table = [*self.table, *added.table]
+        return {"table": table, "columns": columns} if table or columns else None
+
+
+def recorded(source_tags: Mapping[str, Any] | None) -> SuppliedTags:
+    """The tags a stored table's ``source_tags`` records; none where it records none."""
+    if source_tags is None:
+        return SuppliedTags()
+    return SuppliedTags(
+        table=tuple(source_tags["table"]),
+        columns={column: tuple(tags) for column, tags in source_tags["columns"].items()},
+    )
+
+
+def removed_by(table: object) -> SuppliedTags:
+    """The tags ``table`` (a Table a configuration declares) says were removed
+    (``removed_source_tags``, its own and each column's)."""
+    return SuppliedTags(
+        table=tuple(getattr(table, "removed_source_tags", ())),
+        columns={
+            c.name: tuple(c.removed_source_tags)
+            for c in getattr(table, "columns", [])
+            if getattr(c, "removed_source_tags", None)
+        },
+    )
 
 
 def on_table_and_columns(table: object, tag_id: str) -> SuppliedTags:

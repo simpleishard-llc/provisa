@@ -151,7 +151,12 @@ async def org(request, monkeypatch, control_plane, tmp_path):
         )
         await conn.execute_core(insert(domains).values(id="support"))
         await conn.execute_core(
-            insert(roles).values(id="agent", capabilities=[], domain_access=["support"])
+            insert(roles).values(
+                id="agent",
+                description="Reads the mail.",
+                capabilities=[],
+                domain_access=["support"],
+            )
         )
 
     async def _pool():
