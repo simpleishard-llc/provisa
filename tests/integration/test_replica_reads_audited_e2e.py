@@ -212,6 +212,7 @@ def _grpc(boot: WorkerBoot, table: str, cached: bool) -> set[int]:
         for m in svc.methods
         if m.name.startswith("Query")
         and table in m.name.lower()
+        and {"id", "region"} <= set(m.output_type.fields_by_name)
         and not m.name.endswith(("Aggregate", "GroupBy", "Batch"))
     )
     req_cls = GetMessageClass(method.input_type)
@@ -284,7 +285,7 @@ class _Plane:
         ("IS DISTINCT FROM"), once there is one: the writer inserts in batches. A GraphQL request's own row,
         beside those of its fields, names no route reason."""
         sql = (
-            f"SELECT surface, route, sources, data_age FROM {self._org}.query_audit_log "
+            f"SELECT source, route, sources, data_age FROM {self._org}.query_audit_log "
             f"WHERE id > :after AND role_id = :role AND route_reason IS NOT NULL "
             f"AND route {route} 'cache' ORDER BY id"
         )
