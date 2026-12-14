@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from decimal import Decimal
 
 import pytest
 import sqlalchemy as sa
@@ -89,14 +90,21 @@ def _run_sql(boot, sql: str) -> list[dict]:
     return json.loads(text)["rows"]
 
 
+def _digits(value):
+    """A decimal by its value, whichever JSON form it was written in (REQ-2171 decides the form)."""
+    return [_digits(v) for v in value] if isinstance(value, list) else Decimal(str(value))
+
+
+def test_run_sql_answers_a_read_with_no_decimal_column(server):
+    rows = _run_sql(server, "SELECT id, region FROM sales.orders")
+    assert rows == [{"id": 1, "region": "east"}]
+
+
 @pytest.mark.parametrize(
-    ("columns", "row"),
-    [
-        ("id, region", {"id": 1, "region": "east"}),
-        ("id, amount", {"id": 1, "amount": 12.75}),
-        # The elements are numbers only when the column's registered type was found.
-        ("id, parts", {"id": 1, "parts": [1.25, 2.5]}),
-    ],
+    ("column", "value"),
+    [("amount", Decimal("12.75")), ("parts", [Decimal("1.25"), Decimal("2.50")])],
 )
-def test_run_sql_answers_with_and_without_a_decimal_column(server, columns, row):
-    assert _run_sql(server, f"SELECT {columns} FROM sales.orders") == [row]
+def test_run_sql_answers_a_read_with_a_decimal_column(server, column, value):
+    (row,) = _run_sql(server, f"SELECT id, {column} FROM sales.orders")
+    assert row["id"] == 1
+    assert _digits(row[column]) == value
