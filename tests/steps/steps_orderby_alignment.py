@@ -18,6 +18,8 @@ references the related table's column — matching Hasura v2 default behavior.
 from __future__ import annotations
 
 import pytest
+import sqlglot
+import sqlglot.expressions as exp
 from graphql import parse, validate
 from pytest_bdd import given, when, then, scenario
 
@@ -150,7 +152,7 @@ def given_query_with_relationship_order_by(shared_data):
     schema, ctx = _build_schema_with_relationship()
     shared_data["schema"] = schema
     shared_data["ctx"] = ctx
-    doc = parse("{ orders(order_by: { customers: { name: asc } }) { id amount } }")
+    doc = parse("{ orders(order_by: { customer: { name: asc } }) { id amount } }")
     errors = validate(schema, doc)
     assert not errors, f"GraphQL validation failed: {errors}"
     shared_data["doc"] = doc
@@ -171,15 +173,15 @@ def when_compiler_processes(shared_data):
 @then("the SQL ORDER BY clause references the related table's column")
 def then_order_by_references_related_column(shared_data):
     sql = shared_data["sql"]
-    sql_upper = sql.upper()
-    assert "ORDER BY" in sql_upper, f"No ORDER BY in compiled SQL:\n{sql}"
+    statement = sqlglot.parse_one(sql, read="postgres")
+    order = statement.args.get("order")
+    assert order is not None, f"No ORDER BY in compiled SQL:\n{sql}"
+    (term,) = order.expressions
+    assert not term.args.get("desc"), f"ORDER BY is not ascending:\n{sql}"
 
-    order_idx = sql_upper.index("ORDER BY")
-    after_order = sql[order_idx:]
-
-    # The related table's ordering column is customers.name — the ORDER BY
-    # must reference the related column, not a parent (orders) column.
-    assert '"name"' in after_order or "name" in after_order.lower(), (
-        f"ORDER BY does not reference the related column 'name':\n{sql}"
-    )
-    assert "ASC" in after_order.upper(), f"ORDER BY missing ASC direction:\n{sql}"
+    # The ordering column is the joined read's of customers.name, not a parent (orders) column.
+    (read,) = [j.this for j in statement.args["joins"] if j.this.alias == term.this.table]
+    (customers,) = read.find_all(exp.Table)
+    assert customers.name == "customers"
+    (value,) = [a.this for a in read.find_all(exp.Alias) if a.alias == term.this.name]
+    assert (value.table, value.name) == (customers.alias, "name"), sql

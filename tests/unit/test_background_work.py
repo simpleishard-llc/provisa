@@ -14,15 +14,19 @@ Detached work runs on background worker threads with their own connection loops;
 waits on a timer thread, not a worker; long-lived loops get their own thread; APScheduler jobs run
 on workers too. The process loop keeps relaying request I/O while any of them blocks."""
 
-# Requirements: REQ-1882
+# Requirements: REQ-1882, REQ-2149
 
 from __future__ import annotations
 
 import asyncio
 import contextvars
+import gc
+import importlib
 import logging
 import threading
 import time
+import weakref
+from types import SimpleNamespace
 
 import pytest
 
@@ -395,3 +399,65 @@ async def test_a_task_still_running_past_the_shutdown_bound_does_not_keep_the_pr
     assert "shutdown returned" in done.stdout
     assert "shutdown: 1 background task(s) still running: ['stuck-build']" in done.stderr
     assert took < 30, f"the process took {took:.0f}s to exit after its shutdown returned"
+
+
+async def test_an_idle_worker_keeps_nothing_of_the_work_it_finished():
+    """REQ-2149: work is submitted in a copy of its caller's context, which can hold an org's whole
+    runtime; a worker waiting for more work kept the last one's until it was given another."""
+
+    class _Runtime: ...
+
+    bound: contextvars.ContextVar[_Runtime] = contextvars.ContextVar("bg_bound")
+    runtime = _Runtime()
+    gone = weakref.ref(runtime)
+
+    async def _work() -> None: ...
+
+    ctx = contextvars.copy_context()
+    ctx.run(bound.set, runtime)
+    await asyncio.wrap_future(ctx.run(lambda: spawn_background(_work(), name="done")))
+    del ctx, runtime
+    deadline = time.monotonic() + 2
+    while gone() is not None and time.monotonic() < deadline:
+        await asyncio.sleep(0.02)  # the worker ends its turn just after the future resolves
+        gc.collect()
+    assert gone() is None
+
+
+@pytest.mark.parametrize(
+    ("module", "each"),
+    [
+        ("provisa.api.admin.term_finding_router", "give_up_on_left_behind"),
+        ("provisa.api.graph_session", "sweep"),
+        ("provisa.pgwire.temp_keeper", "_reap_here"),
+    ],
+)
+async def test_a_keeper_waiting_for_its_next_pass_holds_no_runtime(monkeypatch, module, each):
+    """REQ-2149: a keeper's loop held the last runtime it looked at until its next pass."""
+
+    class _Runtime:
+        org_id = "sbx1"
+        env = "prod"
+
+    looked_at: list[str] = []
+
+    async def _look(*_args):
+        looked_at.append(each)
+        return []
+
+    keeper = importlib.import_module(module)
+    monkeypatch.setattr(keeper, each, _look)
+    served = [_Runtime()]
+    gone = weakref.ref(served[0])
+    state = SimpleNamespace(
+        org_registry=SimpleNamespace(runtimes=lambda: list(served)), model_db=None
+    )
+    task = asyncio.ensure_future(keeper.keep(state))
+    await asyncio.sleep(0.05)
+    assert looked_at == [each]
+    served.clear()
+    gc.collect()
+    assert gone() is None
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task

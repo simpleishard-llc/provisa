@@ -171,6 +171,7 @@
       "parameter_not_written": "La relación {{relationship}} se une por el parámetro {{parameter}}, que una instrucción vincula a un valor y nunca escribe. Una escritura no crea {{relationship}}.",
       "table_is_withdrawn": "{{table}} está retirada: fuera de producción hasta que se restablezca",
       "view_awaits_rule_rebuild": "La vista {{view}} se está volviendo a crear por un cambio en las reglas de fila de sus entradas. Este rol podrá leerla cuando esa compilación se haya publicado.",
+      "view_being_rebuilt": "La vista {{view}} se está volviendo a crear: ella, o una vista que lee, se redefinió después de crearse sus filas. Se podrá leer cuando esa compilación haya terminado.",
       "parameter_required": "La tabla '{{table}}' requiere el parámetro o los parámetros {{parameters}}: dé un valor a cada uno (una condición WHERE sobre su columna en SQL, un argumento en GraphQL).",
       "parameter_wrong_type": "El parámetro {{parameter}} toma un valor de tipo {{type}}; '{{value}}' no lo es.",
       "statement_failed": "La sentencia falló dentro del servidor ({{kind}}): {{error}}"

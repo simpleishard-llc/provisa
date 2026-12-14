@@ -26,8 +26,7 @@ import ipaddress
 import json
 import math
 import re
-from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from decimal import Decimal, localcontext
 from itertools import islice
@@ -38,7 +37,6 @@ import pyarrow as pa
 from dateutil.relativedelta import relativedelta
 
 from provisa.core.ir_types import (
-    CalendarText,
     calendar_text,
     infinite_date,
     infinite_timestamp,
@@ -457,7 +455,7 @@ def _column(values: list[Any], declared: str | None) -> pa.Array:
         if held is not None:
             return held
     array = _inferred(values)
-    if array is not None and _same_values(column_values(array), values):
+    if array is not None and _read_same(array, values):
         return array
     if all(isinstance(v, datetime) and v.tzinfo is not None for v in present):
         array = _instants(values)
@@ -635,91 +633,6 @@ def _text(value: Any, kind: str) -> Any:
     return str(value)
 
 
-#: How PostgreSQL's end of the day, 24:00:00, begins: a row holds it as its text.
-_END_OF_DAY = "24:"
-
-
-@dataclass(frozen=True)
-class HeldTemporal:  # REQ-1908
-    """What reads a date, time or timestamp column :func:`row_batch` held as PostgreSQL's text back
-    into the values it was given: its ``kind`` (date, time, timestamp or timestamptz) and, where
-    they all were in one region, that ``zone``."""
-
-    kind: str
-    zone: str | None = None
-
-    def value(self, held: Any) -> Any:
-        """The value ``held`` is the text of, a list's each."""
-        if held is None:
-            return None
-        if isinstance(held, list):
-            return [self.value(v) for v in held]
-        if self.kind == "time":
-            return held if held.startswith(_END_OF_DAY) else time.fromisoformat(held)
-        if held in ("infinity", "-infinity"):
-            sign = -1 if held[0] == "-" else 1
-            if self.kind == "date":
-                return infinite_date(sign)
-            return infinite_timestamp(sign, aware=self.kind == "timestamptz")
-        if held.endswith(" BC") or held.index("-") > 4:
-            return calendar_text(held)
-        if self.kind == "date":
-            return date.fromisoformat(held)
-        value = datetime.fromisoformat(held)
-        if self.zone is None:
-            return value
-        said = value.replace(tzinfo=ZoneInfo(self.zone))
-        # An hour a change of clocks repeats: the text's offset says which of the two it is.
-        return said if said.utcoffset() == value.utcoffset() else said.replace(fold=1)
-
-
-def held_temporal(column: pa.Array, values: Sequence[Any]) -> HeldTemporal | None:
-    """How ``column``, :func:`row_batch`'s of ``values``, reads back where it holds dates, times
-    or timestamps as text: a column of them with one Python's calendar cannot hold (BC, past year
-    9999), times at differing offsets, an array with an infinity. None for any other column."""
-    held = column.type
-    while pa.types.is_list(held):
-        held = held.value_type
-    if not pa.types.is_string(held):
-        return None
-    kinds: set[str] = set()
-    zones: set[str | None] = set()
-    for value in _leaves(values):
-        kind = _temporal_kind(value)
-        if kind is None:
-            return None
-        kinds.add(kind)
-        if isinstance(value, datetime) and not infinity_of(value):
-            zones.add(value.tzinfo.key if isinstance(value.tzinfo, ZoneInfo) else None)
-    if len(kinds) != 1:
-        return None
-    return HeldTemporal(kinds.pop(), zones.pop() if len(zones) == 1 else None)
-
-
-def _leaves(values: Iterable[Any]) -> Iterator[Any]:
-    for value in values:
-        if isinstance(value, list):
-            yield from _leaves(value)
-        elif value is not None:
-            yield value
-
-
-def _temporal_kind(value: Any) -> str | None:
-    if isinstance(value, CalendarText):
-        if " " not in value.removesuffix(" BC"):
-            return "date"
-        # The clock is followed by an offset only in a timestamptz.
-        clock = value.removesuffix(" BC").split(" ")[1]
-        return "timestamptz" if "+" in clock or "-" in clock else "timestamp"
-    if isinstance(value, datetime):
-        return "timestamp" if value.tzinfo is None else "timestamptz"
-    if isinstance(value, date):
-        return "date"
-    if isinstance(value, str):
-        return "time" if value.startswith(_END_OF_DAY) else None
-    return "time" if isinstance(value, time) else None
-
-
 def text_of(value: Any, declared: str | None) -> Any:  # REQ-2195
     """What PostgreSQL writes of a row result's cell that no encoder reads by its type (a range,
     a point, an address, a time with a zone), ``declared`` the engine's type name of its column:
@@ -778,6 +691,31 @@ def _intervals(values: list[Any]) -> pa.Array | None:
         pa.month_day_nano_interval(),
     )
     return array if _same_values(column_values(array), values) else None
+
+
+def _read_same(column: pa.Array, values: list[Any]) -> bool:
+    try:
+        return _same_values(column_values(column), values)
+    except UnicodeDecodeError:  # Arrow took bytes beside text for text of their own
+        return False
+
+
+def reads_back(column: pa.Array, values: list[Any]) -> bool:
+    """Whether ``column``, :func:`row_batch`'s of ``values``, is read back by
+    :func:`column_values` as the values themselves, a tuple as a tuple. One that is not holds
+    PostgreSQL's text of them, or their Arrow in another type's."""
+    t = column.type
+    if pa.types.is_null(t) or pa.types.is_boolean(t) or pa.types.is_integer(t):
+        return True  # only ever Arrow's own reading of them, compared as it was built
+    if pa.types.is_nested(t) and any(_holds_tuple(v) for v in values):
+        return False
+    return _read_same(column, values)
+
+
+def _holds_tuple(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(_holds_tuple(v) for v in value.values())
+    return isinstance(value, tuple) or (isinstance(value, list) and any(map(_holds_tuple, value)))
 
 
 def _same_values(back: list[Any], values: list[Any]) -> bool:

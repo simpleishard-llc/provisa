@@ -73,6 +73,14 @@ def test_a_loaded_config_is_what_the_next_request_sees(tmp_path, monkeypatch):
     assert app_mod._read_platform_config()["federation_engine"] == "trino"
 
 
+def test_a_test_reads_its_own_config_not_the_one_the_test_before_held():
+    """The tests above leave a copy of their own file held (``federation_engine: trino``) and the
+    process's PROVISA_CONFIG is put back with no generation step. Read by the next test, it built
+    its first engine as Trino and its second as DuckDB
+    (test_rebuild_beside_the_model, Unit Tests run 49280306340)."""
+    assert app_mod._read_platform_config() == _config_io.read_config()
+
+
 def test_loading_the_config_file_marks_it_changed():
     import inspect
 

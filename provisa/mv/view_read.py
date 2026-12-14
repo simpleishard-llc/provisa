@@ -586,24 +586,64 @@ def defined_through(
     built from one are not taken for the other's (``MVDefinition.through``).
 
     ``rows``: of what a build reading now would read. A nested view answered from its store alone
-    (:func:`lands_stored_read`, or a bitemporal one) whose rows are still of another definition is
-    told from one whose rows are its own."""
+    (:func:`lands_stored_read`, or a bitemporal one) whose rows are not known to be of its own
+    definition is told from one whose rows are."""
+    from provisa.mv.view_rebuild import in_doubt  # noqa: PLC0415
+
+    asked = {mv.view for mv in builds}
+    marked = {
+        view
+        for view in (*_bitemporal_reads(state), *_stored_reads(state))
+        if rows
+        and view not in asked
+        and (mv := build_of(view, state)) is not None
+        and in_doubt(mv, state)
+    }
+    definitions, below = _read_through(builds, state, marked)
+    through: dict[str, str] = {}
+    for view, own in _own_definitions(builds, state, definitions).items():
+        said = [own, *(f"{nested}\n{definitions[nested]}" for nested in sorted(below[view]))]
+        through[view] = hashlib.sha256("\0".join(said).encode()).hexdigest()
+    return through
+
+
+def _lowered_definition(mv: "MVDefinition", state: Any) -> str:
     from provisa.compiler.sql_rewrite import lowered_to_catalog_physical  # noqa: PLC0415
+    from provisa.compiler.view_expand import parsed_view  # noqa: PLC0415
+
+    assert mv.semantic_sql is not None  # a view's build carries its definition
+    tree = parsed_view(mv.semantic_sql.rstrip().rstrip(";"))
+    return lowered_to_catalog_physical(tree, state.view_context).sql(dialect="postgres")
+
+
+def _own_definitions(
+    builds: "Collection[MVDefinition]", state: Any, definitions: Mapping[str, str]
+) -> dict[str, str]:
+    """Each of ``builds``' own SQL by its view's key, lowered: its entry in ``definitions``."""
+    own: dict[str, str] = {}
+    for mv in builds:
+        assert mv.view is not None  # only a view's build is asked for
+        # A withdrawn view is in no map: its own SQL is its build's.
+        held = definitions.get(mv.view)
+        own[mv.view] = _lowered_definition(mv, state) if held is None else held
+    return own
+
+
+def _read_through(
+    builds: "Collection[MVDefinition]", state: Any, marked: Collection[str] = ()
+) -> tuple[dict[str, str], dict[str, frozenset[str]]]:
+    """Every view's and Class's definition, lowered as it is read, and for each of ``builds``, by
+    its view's key, every one of them it reads, directly or through another. The definition of a
+    view in ``marked`` says its rows are not its own."""
     from provisa.compiler.view_expand import parsed_view, read_views  # noqa: PLC0415
 
-    def lowered(mv: "MVDefinition") -> str:
-        assert mv.semantic_sql is not None  # a view's build carries its definition
-        tree = parsed_view(mv.semantic_sql.rstrip().rstrip(";"))
-        return lowered_to_catalog_physical(tree, state.view_context).sql(dialect="postgres")
-
     definitions = dict(state.view_sql_map)
-    asked = {mv.view for mv in builds}
     for view in (*_bitemporal_reads(state), *_stored_reads(state)):
         mv = build_of(view, state)
         if mv is None or mv.semantic_sql is None or view not in definitions:
             continue  # no build, or withdrawn: a statement that reads it is refused by name
-        definitions[view] = lowered(mv)
-        if rows and view not in asked and mv.built_for_another:
+        definitions[view] = _lowered_definition(mv, state)
+        if view in marked:
             definitions[view] += "\n-- rows of another definition"
     catalog = lowered_view_catalog(state)
     reads: dict[str, frozenset[str]] = {}
@@ -613,20 +653,21 @@ def defined_through(
             reads[sql] = read_views(parsed_view(sql), definitions, view_catalog=catalog)
         return reads[sql]
 
-    through: dict[str, str] = {}
-    for mv in builds:
-        assert mv.view is not None  # only a view's build is asked for
-        # A withdrawn view is in no map: its own SQL is its build's.
-        own = definitions[mv.view] if mv.view in definitions else lowered(mv)
-        below: frozenset[str] = frozenset()
+    below: dict[str, frozenset[str]] = {}
+    for view, own in _own_definitions(builds, state, definitions).items():
+        below[view] = frozenset()
         pending = [own]
         while pending:
-            found = read_by(pending.pop()) - below
-            below |= found
-            pending.extend(definitions[view] for view in sorted(found))
-        said = [own, *(f"{view}\n{definitions[view]}" for view in sorted(below))]
-        through[mv.view] = hashlib.sha256("\0".join(said).encode()).hexdigest()
-    return through
+            found = read_by(pending.pop()) - below[view]
+            below[view] |= found
+            pending.extend(definitions[nested] for nested in sorted(found))
+    return definitions, below
+
+
+def views_below(builds: "Collection[MVDefinition]", state: Any) -> dict[str, frozenset[str]]:
+    """Every view and Class each of ``builds`` reads, directly or through another, by its view's
+    key."""
+    return _read_through(builds, state)[1]
 
 
 def definition_read(mv: "MVDefinition", state: Any) -> "Definition":

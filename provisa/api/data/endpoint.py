@@ -44,6 +44,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from provisa.api.role_surface import RoleSurface, role_surface
 from provisa.core import request_deadline
+from provisa.core.connection_loop import spawn_background
 from provisa.core.read_refusal import ReadRefused
 from provisa.core.parameter_binding import ParameterBindingRefused
 from provisa.core.statement_warnings import collecting, raised, warn
@@ -987,6 +988,26 @@ class _StreamedField:
         self.started = _time.perf_counter()
         self.rows_written = 0
         self.libpq_columns: list[tuple[int, Any]] | None = None  # PlanRows.libpq_columns
+        self.scratch = plan.scratch  # the tables landed for the plan alone, until it is run
+
+    async def open(self) -> Any:  # noqa: ANN401 — a PlanRows
+        """The plan's rows, read by its terminal."""
+        from provisa.pgwire._pipeline import open_plan_rows
+
+        self.scratch = ()  # dropped by the plan's terminal, however the read ends
+        rows = await open_plan_rows(self.plan, self.state)
+        self.libpq_columns = rows.libpq_columns
+        return rows
+
+    def drop_unread(self) -> None:  # REQ-1986
+        """Drop the scratch tables landed for the plan when its terminal, which drops them, was
+        never given it: the response cache answers, or the request ended first. Dropped on a background
+        worker: no answer waits for it, and a request whose deadline passed runs no statement."""
+        from provisa.api.data.materialization import drop_scratch
+
+        scratch, self.scratch = self.scratch, ()
+        if scratch:
+            spawn_background(drop_scratch(scratch, self.state), name="scratch-drop")
 
     def recorded(self, rows: int, joined: dict | None, truncated: list[str]) -> None:
         """What the field's answer said, as ``_execute_one_field`` records it: its truncated
@@ -1032,12 +1053,10 @@ class _StreamedField:
             single_row_body,
             written_by,
         )
-        from provisa.pgwire._pipeline import open_plan_rows
 
         compiled = self.compiled
         try:
-            rows = await open_plan_rows(self.plan, self.state)
-            self.libpq_columns = rows.libpq_columns
+            rows = await self.open()
             batches = _encoders().RowBatches([b async for b in rows.batches if b], _row_kinds(rows))
         except (
             HTTPException,
@@ -1064,14 +1083,13 @@ class _StreamedField:
         self.recorded(answer.rows or 0, answer.joined, answer.truncated)
         return ValueRoot(compiled.root_field, single_row_body(answer))
 
-    async def rows(self) -> Any:  # noqa: ANN401 — AsyncIterator[bytes]
+    async def rows(self) -> AsyncGenerator[bytes, None]:
         """A list root's rows as part entries, written by the field writer batch by batch as the
         cursor gives them (REQ-2399). A failure before the first batch is written is the
         request's (:class:`~provisa.cache.parts.Unanswered`): its status and error are a buffered
         answer's."""
         from provisa.cache.parts import Unanswered
         from provisa.executor.json_encoders import _encoded, _encoders, plan_tuples, written_by
-        from provisa.pgwire._pipeline import open_plan_rows
 
         compiled = self.compiled
         writer = _encoders().graphql.open_field(
@@ -1083,8 +1101,7 @@ class _StreamedField:
             return _part_entry(_encoded(lambda: writer.push(row_batches([batch], kinds))))
 
         try:
-            rows = await open_plan_rows(self.plan, self.state)
-            self.libpq_columns = rows.libpq_columns
+            rows = await self.open()
             # PlanRows' batches are an async generator (the cursor's drain): closed below.
             batches = cast(AsyncGenerator[list[tuple], None], rows.batches)
             first = await anext(batches, None)
@@ -1134,7 +1151,26 @@ async def _streamed_answer(  # REQ-2399
     for is streamed from that entry's parts; otherwise each root list's rows are read from its
     cursor, written by the field writer as they arrive and landed as a part
     (``PartsStore.land``), and once every part is landed -- the status and errors known -- the
-    body is streamed from them and the answer kept (or its parts deleted) after it is sent."""
+    body is streamed from them and the answer kept (or its parts deleted) after it is sent. The
+    scratch tables of a field that is not read are dropped however the answer ends (REQ-1986)."""
+    fields: list[_StreamedField] = []
+    try:
+        return await _answer_of_parts(fields, prepared, ctx, state, role_id, field_args)
+    except BaseException:
+        for f in fields:
+            f.drop_unread()
+        raise
+
+
+async def _answer_of_parts(  # REQ-2399
+    fields: list[_StreamedField],
+    prepared: list,
+    ctx: Any,
+    state: Any,
+    role_id: str,
+    field_args: dict,  # noqa: ANN401
+) -> Response:
+    """:func:`_streamed_answer`'s answer, each root field added to ``fields`` once governed."""
     from provisa.cache.parts import ListRoot, Unanswered, answer_keep, answer_parts
     from provisa.pgwire._pipeline import (
         _response_cache_org_id,
@@ -1144,7 +1180,6 @@ async def _streamed_answer(  # REQ-2399
     )
 
     before = raised()
-    fields = []
     for compiled in prepared:
         plan = await govern_graphql_stream(
             compiled.pipeline_statement(),
@@ -1166,6 +1201,7 @@ async def _streamed_answer(  # REQ-2399
         kept = await parts.kept(keep.key)
         if kept is not None:
             for f in fields:
+                f.drop_unread()
                 note_request_route("cache")  # REQ-074: the field is answered by the cache
                 await finalize_audit(f.plan, 200, state, cache_hit=True, cache_entry=kept.cached)
             note_request_rows(kept.rows)  # REQ-074: the rows the kept answer holds
@@ -1192,7 +1228,11 @@ async def _streamed_answer(  # REQ-2399
         keep = None
 
     async def _after(sent: bool) -> None:  # noqa: ARG001 -- Landing.finish reads its own sent
-        await landing.finish(keep)
+        try:
+            await landing.finish(keep)
+        finally:
+            for f in fields:
+                f.drop_unread()  # a root the body had not reached, its client gone
 
     return StreamedDocument(landing.body(), after=_after, headers=build_cache_headers(None))
 

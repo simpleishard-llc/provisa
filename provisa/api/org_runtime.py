@@ -46,10 +46,11 @@ from provisa.api import json_forms
 from provisa.api.errors import SourceBeingRebuilt
 from provisa.api.governed_model import SAVED_AT_ONCE, GovernedModel, ModelPart, with_person
 from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart, set_part
+from provisa.codesource.languages import only_pinned
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.entitlements.lists import HeldEntitlements, HeldList, IdpLists
 from provisa.entitlements.mask import MaskCache
-from provisa.core import model_epochs, request_deadline
+from provisa.core import identity_caches, model_epochs, request_deadline
 from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.env_classes import BINDING_COLUMN, SYNTHETIC
 from provisa.core.environments import PROD
@@ -442,6 +443,13 @@ class OrgRuntime:
         # REQ-2404: every attribute but the caches below may decide a plan, one added later too.
         if self.served and name not in _DECIDES_NO_PLAN:
             model_epochs.moved()
+
+    def let_go(self) -> None:
+        """It is served no more: its kept plans go, which would hold it whole for the process's
+        life (``CompiledQueryCache.close``), and what other modules worked out from its model's
+        lists, with the lists (``identity_caches``). Work still running on it makes its own."""
+        self.compiled_query_cache.close()
+        identity_caches.forget(self.served_model.tables, self.served_model.tracked_functions)
 
     @property
     def model(self) -> GovernedModel:
@@ -851,10 +859,14 @@ _READS_FROM = (
 def _moved(was: Mapping[str, Any], now: Mapping[str, Any]) -> bool:
     """Whether a read of the source that followed row ``was`` reaches something else by ``now``.
     Bound to a synthetic store it holds no connection, and its reads have left it
-    (``take_off_source``): each table is read from its copy or refused by name."""
+    (``take_off_source``): each table is read from its copy or refused by name. A code
+    source whose code was pinned since, and nothing else, reaches what it did."""
     if now[BINDING_COLUMN] == SYNTHETIC:
         return False
-    return any(was[column] != now[column] for column in _READS_FROM)
+    changed = [column for column in _READS_FROM if was[column] != now[column]]
+    if changed == ["mapping"]:
+        return not only_pinned(now["type"], was["mapping"], now["mapping"])
+    return bool(changed)
 
 
 @dataclass(frozen=True)
@@ -1226,6 +1238,8 @@ def _retire(
     makes a new EngineRuntime, so one left open leaked its connection, its sources' pools and its
     file per rebuild, and a retired sandbox org kept its DuckDB file open after the org was gone.
 
+    REQ-2149: it lets go of what would keep it in memory (:meth:`OrgRuntime.let_go`).
+
     REQ-1316: the engine is in ``retired`` until it is closed. The process's shutdown cancels the
     background work that closes it here, or refuses it, and closes what is left there itself."""
     from provisa.core.connection_loop import BackgroundShuttingDown, spawn_background
@@ -1236,6 +1250,7 @@ def _retire(
         engine = _RetiredEngine(runtime, retired)
     for hook in retire_hooks:
         hook(runtime)
+    runtime.let_go()
     live, runtime.live_engine = runtime.live_engine, None
     try:
         if live is not None:

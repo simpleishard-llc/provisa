@@ -36,7 +36,7 @@ from provisa.gql.expr_ast import Literal as CypherLiteral
 from provisa.gql.expr_ast import walk as expr_nodes
 from provisa.gql.ir import MatchClause, NodePattern, PathFunction, RelPattern, WhereClause
 from provisa.gql.path_walk import UNLABELLED_ENDS, _json_list, concat
-from provisa.gql.translator_helpers import _make_junction_joins  # REQ-1586
+from provisa.gql.translator_helpers import _make_junction_joins, is_bound  # REQ-1586
 
 # Requirements: REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-2376
 
@@ -484,6 +484,8 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
     if TYPE_CHECKING:
 
         def _choose(self, candidates: list) -> Any: ...
+
+        def _chose_optional(self, matched: exp.Expression) -> None: ...
 
     # Injected by _Translator.__init__
     _lm: CypherLabelMap
@@ -990,6 +992,8 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         primary_from, primary_joins, step_nodes, step_edges = self._build_path_join_chain(
             self._choose(candidate_paths), src_var, tgt_var, src_nm, tgt_nm, clause.optional
         )
+        if clause.optional and len(candidate_paths) > 1:
+            self._chose_optional(is_bound(tgt_var or tgt_nm.table_name, tgt_nm.id_column))
         if clause.variable is not None:
             self._path_steps[clause.variable] = _in_pattern_order(  # type: ignore[attr-defined]
                 (step_nodes, step_edges), against_walk

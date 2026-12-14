@@ -4500,6 +4500,10 @@ async def _rebuild_schemas_impl(
     from provisa.security.meta_role import publish_with_meta_roles
 
     lower_view_sql(state)
+    # Before the model is in force: which views' stored rows are of the definitions it gives them.
+    from provisa.mv.view_rebuild import settle_recorded
+
+    await settle_recorded(state)
     # Read before the lock is taken: just after a settings change it is a read of the store.
     _longest_request_s = longest_request_timeout()
     _shield = request_deadline.shielded()
@@ -4757,6 +4761,11 @@ def _after_answer_steps(
             await type_check_after_build(runtime.org_id)
 
     async def view_rebuilds() -> None:
+        # A view read from its stored rows alone, now defined otherwise than they were built, is
+        # refused by name until it is built again: that build starts here (mv/view_rebuild.py).
+        from provisa.mv.view_rebuild import rebuild_redefined
+
+        await rebuild_redefined(state)
         # REQ-2131: a change to a row rule that changes which input columns a stored view's rows
         # keep builds the view again; until it publishes, a reader whose rule reads a column it
         # adds is refused by name (mv/transform_view_rules.py).
@@ -4774,14 +4783,16 @@ def _after_answer_steps(
     async def warm_up() -> None:
         from provisa.api.app_loaders import warm_role_surfaces
         from provisa.api.sandbox_tier import own_org
+        from provisa.core.org_ids import is_sandbox_tier_org
 
-        if own_org() is not None:
-            # REQ-2006 (amended 2026-11-30): a demo template's or visitor sandbox's own process
-            # builds a role's surface when a request first acts as it (LazySurface), as every
-            # process does before this pass reaches the role. Built for every role here, the
-            # surfaces of roles no request of its one org acts as -- every role in a template's
-            # process, which no visitor queries -- were ~100 MB of each of the sandbox VM's ~40
-            # processes; a sandbox's tour roles are built by its tour's warm-up (demo_warmup).
+        if own_org() is not None or is_sandbox_tier_org(runtime.org_id):
+            # REQ-2006 (amended 2026-11-30): a demo template's or visitor sandbox's role surfaces
+            # are built when a request first acts as the role (LazySurface), as every role's are
+            # before this pass reaches it. Built for every role here, the surfaces of roles no
+            # request of its org acts as -- every role of a template, which no visitor queries --
+            # were ~100 MB of each of the sandbox VM's ~40 processes, and of each org of a tier
+            # that serves them all in one process; a sandbox's tour roles are built by its tour's
+            # warm-up (demo_warmup).
             return
         await warm_role_surfaces(runtime, warm_inputs, build=build)
 
