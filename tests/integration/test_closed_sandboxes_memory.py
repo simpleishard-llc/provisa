@@ -134,5 +134,7 @@ def test_closed_sandboxes_leave_no_runtime_and_no_growth(tier):
     )
     print(said)
     kept = [*first["kept"], *after["kept"]]
-    assert not kept, (said, kept)
+    for runtime in kept:
+        print(f"kept {runtime['org']}, by:", *runtime["held_by"], sep="\n    ")
+    assert not kept, (said, [k["org"] for k in kept])
     assert after["objects"] < first["objects"] * 1.05, said
