@@ -74,6 +74,7 @@ _ANSWERED = [
     _over("(VALUES (1, 16)) AS trips(id, fare)"),
     _over("generate_series(1, 16) AS trips(fare)"),
     _over("((SELECT 1 AS id) x JOIN (SELECT 16 AS fare) y ON true) AS trips"),
+    _over("((s.zones z JOIN s.trips t ON true)) AS trips"),
     "EXISTS (WITH trips AS (SELECT * FROM s.trips) SELECT 1 FROM trips WHERE trips.fare > 15)",
     "EXISTS (WITH RECURSIVE trips AS (SELECT 1 AS fare UNION ALL SELECT trips.fare + 1 FROM trips"
     " WHERE trips.fare < 20) SELECT 1 FROM trips WHERE trips.fare > 15)",

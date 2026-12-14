@@ -258,7 +258,7 @@ def _is_a_group(body: exp.Expr) -> bool:
     """Whether the parentheses around ``body`` hold relations -- a table, a named derived table, a
     join -- and not a query."""
     if isinstance(body, exp.Subquery):
-        return bool(body.args.get("alias") or body.args.get("joins"))
+        return bool(body.args.get("alias") or body.args.get("joins")) or _is_a_group(body.this)
     return not isinstance(body, exp.Query)
 
 
