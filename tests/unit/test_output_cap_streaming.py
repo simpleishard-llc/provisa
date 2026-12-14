@@ -22,6 +22,7 @@ import pytest
 
 from provisa.executor.result import StreamingQueryResult
 from provisa.federation.live_concurrency import acquire_plan_permits
+from tests.helpers import stand_in_plan
 
 
 class _TierCapExceeded(Exception):
@@ -51,7 +52,7 @@ class _Plugin:
 def _plan(**over):
     base = dict(live_caps=(), live_caps_org=None, tier_caps=object(), tier_plan="trial")
     base.update(over)
-    return SimpleNamespace(**base)
+    return stand_in_plan(**base)
 
 
 def _stream(n_batches: int, size: int = 2) -> StreamingQueryResult:
@@ -99,7 +100,7 @@ def test_the_drains_record_says_402(ceiling_three, monkeypatch):
         "provisa.audit.pipeline.complete_audit_record",
         lambda record, started, status, rows: completed.append(status),
     )
-    plan = SimpleNamespace(audit_deferred=object(), audit=None, limit_outcome=None, embedded=None)
+    plan = stand_in_plan(audit_deferred=object(), audit=None, limit_outcome=None, embedded=None)
     stream = acquire_plan_permits(SimpleNamespace(), _plan()).wrap_stream(_stream(3))
     drain = _pipeline._AuditedDrain(plan, stream.batches(), len)
     with pytest.raises(_TierCapExceeded):

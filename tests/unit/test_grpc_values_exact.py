@@ -25,7 +25,6 @@ import math
 import re
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import grpc
@@ -39,6 +38,7 @@ from provisa.executor.result import ArrowResult, QueryResult
 from provisa.grpc.descriptor import OrgDescriptor
 from provisa.grpc.server import ProvisaServicer, _nodes_field
 from tests.unit.test_grpc_server import _make_state
+from tests.helpers import stand_in_plan
 
 _PROTO = """syntax = "proto3";
 package provisa.v1;
@@ -97,7 +97,7 @@ async def _answered(result, *, cached: bool = False, plan=None, context=None) ->
     context.abort.side_effect = abort
     request = MagicMock()
     request.limit = 0
-    plan = plan or SimpleNamespace(
+    plan = plan or stand_in_plan(
         route=Route.CACHE,
         source_id=None,
         cache_hit=("hit",) if cached else None,
@@ -381,7 +381,7 @@ async def test_a_call_naming_a_redirect_threshold_is_answered_by_the_pipelines_t
     from provisa.executor.result import QueryResult
     from provisa.transpiler.router import Route
 
-    plan = SimpleNamespace(
+    plan = stand_in_plan(
         route=getattr(Route, route_name),
         source_id="pg",
         cache_hit=None,
