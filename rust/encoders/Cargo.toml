@@ -6,7 +6,7 @@
 # so its profile and its Cargo.lock are the ones every wheel is built with.
 [workspace]
 # The operations share this lock, and `cargo test -p ops_<name>` runs here on the versions shipped.
-# The encoders keep the lock and the test script of their own.
+# The encoders keep the lock of their own; rust/test.sh runs every crate's tests.
 members = ["../ops/token", "../ops/plans", "../ops/bind", "../ops/pgexec", "../ops/audit", "../ops/redis", "../ops/http_graphql", "../ops/listener"]
 exclude = ["grpc", "json"]
 

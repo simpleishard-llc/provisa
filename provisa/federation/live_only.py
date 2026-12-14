@@ -235,10 +235,12 @@ def cut(tree: exp.Expr, table: dict) -> Part:
 async def read(state: Any, part: Part) -> Any:
     """``part`` read from its source through the source's direct driver, as the rows a search
     table lands (``mongodb.pipeline_table.PipelineRead``)."""
+    from provisa.api.org_runtime import refuse_moved
     from provisa.core.ir_types import to_ir
     from provisa.mongodb.pipeline_table import PipelineRead
 
     table = part.table
+    refuse_moved(state, [table["source_id"]])
     driver = state.source_pools.get(table["source_id"])
     reason = await driver.reason(part.tree, table)
     if reason is not None:

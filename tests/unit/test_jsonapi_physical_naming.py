@@ -20,7 +20,6 @@ rejected rather than quietly ignored.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import httpx
@@ -33,6 +32,7 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from tests.role_state import with_surfaces
+from tests.helpers import stand_in_plan
 
 _HEADERS = {"accept": "application/vnd.api+json", "X-Provisa-Role": "org_admin"}
 
@@ -192,13 +192,13 @@ def client(monkeypatch):
         # JSON:API compiles a generated GraphQL document: its joins are the SDL's.
         assert sdl_joins is True
         assert serve_cached is True  # REQ-544: an opted-in read is served from the cache
-        return SimpleNamespace(_is_count="COUNT(*)" in statement.text)
+        return stand_in_plan(sql=statement.text)
 
     async def _fake_execute(plan, state):
         result = MagicMock()
         result.redirect = None
         result.cache_entry = None  # not served from the response cache
-        result.rows = [[1]] if plan._is_count else [[]]
+        result.rows = [[1]] if "COUNT(*)" in plan.sql else [[]]
         return result
 
     monkeypatch.setattr("provisa.pgwire._pipeline._govern_and_route_compiled", _fake_govern)

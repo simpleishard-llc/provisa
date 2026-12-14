@@ -172,7 +172,8 @@
       "view_awaits_rule_rebuild": "A view {{view}} está sendo reconstruída por uma alteração nas regras de linha de suas entradas. Esta função poderá lê-la quando essa construção for publicada.",
       "parameter_required": "A tabela '{{table}}' requer o(s) parâmetro(s) {{parameters}}: dê um valor a cada um (uma condição WHERE sobre a sua coluna em SQL, um argumento em GraphQL).",
       "parameter_wrong_type": "O parâmetro {{parameter}} recebe um valor do tipo {{type}}; '{{value}}' não é um.",
-      "statement_failed": "A instrução falhou dentro do servidor ({{kind}}): {{error}}"
+      "statement_failed": "A instrução falhou dentro do servidor ({{kind}}): {{error}}",
+      "source_being_rebuilt": "A origem '{{source}}' mudou e o modelo está sendo reconstruído com ela: tente novamente em instantes"
     },
     "discovery": {
       "adapter_missing_discover_schema": "O adaptador para '{{source_type}}' não implementa discover_schema",

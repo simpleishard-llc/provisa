@@ -172,7 +172,8 @@
       "view_awaits_rule_rebuild": "由於其輸入的行規則有變更，檢視 {{view}} 正在重新建置。該建置發佈後，此角色即可讀取。",
       "parameter_required": "表 '{{table}}' 需要參數 {{parameters}}：為每個參數提供一個值（在 SQL 中是對其欄的 WHERE 條件，在 GraphQL 中是一個引數）。",
       "parameter_wrong_type": "參數 {{parameter}} 接受 {{type}} 類型的值；'{{value}}' 不是該類型。",
-      "statement_failed": "語句在伺服器內失敗（{{kind}}）：{{error}}"
+      "statement_failed": "語句在伺服器內失敗（{{kind}}）：{{error}}",
+      "source_being_rebuilt": "來源 '{{source}}' 已變更，正在據此重建模型：請稍後再試"
     },
     "discovery": {
       "adapter_missing_discover_schema": "「{{source_type}}」的配接器未實作 discover_schema",

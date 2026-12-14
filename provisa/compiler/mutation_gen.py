@@ -41,7 +41,12 @@ from provisa.compiler.params import ParamCollector
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.sql_nodes import col, ident, param, table_node
 from provisa.compiler.sql_rewrite import context_derived, translate_epoch_temporal_columns_tree
-from provisa.compiler.sql_where import _compile_where, _extract_value, exact_decimal_value
+from provisa.compiler.sql_where import (
+    _as_list,
+    _compile_where,
+    _extract_value,
+    exact_decimal_value,
+)
 from provisa.transpiler.native_json import NestedColumn
 
 
@@ -487,10 +492,8 @@ def _hasura_on_conflict(
     the row offered, or, naming none, the row left as it is."""
     columns = _constraint_columns(on_conflict["constraint"], table, ctx)
     # Hasura's default for update_columns is [] (the schema declares it, REQ-194).
-    updates = [
-        phys(c) for c in on_conflict.get(hasura_argument_name(convention, "update_columns"), [])
-    ]
-    return _on_conflict(columns, updates)
+    named = on_conflict.get(hasura_argument_name(convention, "update_columns"), [])
+    return _on_conflict(columns, [phys(c) for c in _as_list(named)])
 
 
 def compile_hasura(  # REQ-194
@@ -528,7 +531,7 @@ def compile_hasura(  # REQ-194
     returned = list(dict.fromkeys(c for _, c in row_fields if c != "__typename"))
 
     if op == "insert":
-        rows = [args["object"]] if form == "one" else args["objects"]
+        rows = [args["object"]] if form == "one" else _as_list(args["objects"])
         if not rows:
             raise ValueError(f"{field_node.name.value} inserts no object")
         types = _column_types(table, ctx)

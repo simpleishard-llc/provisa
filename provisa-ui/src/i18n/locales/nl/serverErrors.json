@@ -172,7 +172,8 @@
       "view_awaits_rule_rebuild": "De view {{view}} wordt opnieuw opgebouwd vanwege een wijziging in de rijregels op de invoer. Deze rol kan hem lezen zodra die build is gepubliceerd.",
       "parameter_required": "Tabel '{{table}}' vereist de parameter(s) {{parameters}}: geef elk een waarde (een WHERE-voorwaarde op de kolom in SQL, een argument in GraphQL).",
       "parameter_wrong_type": "De parameter {{parameter}} neemt een waarde van type {{type}}; '{{value}}' is dat niet.",
-      "statement_failed": "De instructie is mislukt binnen de server ({{kind}}): {{error}}"
+      "statement_failed": "De instructie is mislukt binnen de server ({{kind}}): {{error}}",
+      "source_being_rebuilt": "Bron '{{source}}' is gewijzigd en het model wordt ermee opnieuw opgebouwd: probeer het zo meteen opnieuw"
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter voor '{{source_type}}' implementeert discover_schema niet",

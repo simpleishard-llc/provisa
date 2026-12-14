@@ -172,7 +172,8 @@
       "view_awaits_rule_rebuild": "इसके इनपुट पर पंक्ति नियमों में बदलाव के कारण व्यू {{view}} फिर से बनाया जा रहा है। वह बिल्ड प्रकाशित होने के बाद यह भूमिका इसे पढ़ सकती है।",
       "parameter_required": "तालिका '{{table}}' को पैरामीटर {{parameters}} चाहिए: हर एक को मान दें (SQL में उसके कॉलम पर WHERE शर्त, GraphQL में एक आर्ग्युमेंट)।",
       "parameter_wrong_type": "पैरामीटर {{parameter}} प्रकार {{type}} का मान लेता है; '{{value}}' वैसा मान नहीं है।",
-      "statement_failed": "सर्वर के भीतर स्टेटमेंट विफल हुआ ({{kind}}): {{error}}"
+      "statement_failed": "सर्वर के भीतर स्टेटमेंट विफल हुआ ({{kind}}): {{error}}",
+      "source_being_rebuilt": "स्रोत '{{source}}' बदल गया है और मॉडल उसके साथ फिर से बनाया जा रहा है: थोड़ी देर में पुनः प्रयास करें"
     },
     "discovery": {
       "adapter_missing_discover_schema": "'{{source_type}}' का अडैप्टर discover_schema लागू नहीं करता",

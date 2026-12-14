@@ -172,7 +172,8 @@
       "view_awaits_rule_rebuild": "Die Ansicht {{view}} wird wegen einer Änderung der Zeilenregeln für ihre Eingaben neu erstellt. Diese Rolle kann sie lesen, sobald dieser Build veröffentlicht ist.",
       "parameter_required": "Die Tabelle '{{table}}' erfordert den Parameter bzw. die Parameter {{parameters}}: Geben Sie jedem einen Wert (in SQL eine WHERE-Bedingung auf seiner Spalte, in GraphQL ein Argument).",
       "parameter_wrong_type": "Der Parameter {{parameter}} nimmt einen Wert vom Typ {{type}}; '{{value}}' ist keiner.",
-      "statement_failed": "Die Anweisung ist im Server fehlgeschlagen ({{kind}}): {{error}}"
+      "statement_failed": "Die Anweisung ist im Server fehlgeschlagen ({{kind}}): {{error}}",
+      "source_being_rebuilt": "Die Quelle '{{source}}' wurde geändert und das Modell wird damit neu aufgebaut: Versuchen Sie es gleich noch einmal"
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter für '{{source_type}}' implementiert discover_schema nicht",

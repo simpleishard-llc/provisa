@@ -172,7 +172,8 @@
       "view_awaits_rule_rebuild": "La vista {{view}} è in fase di ricostruzione per una modifica alle regole di riga sui suoi input. Questo ruolo potrà leggerla quando quella build sarà pubblicata.",
       "parameter_required": "La tabella '{{table}}' richiede il parametro o i parametri {{parameters}}: dai un valore a ciascuno (una condizione WHERE sulla sua colonna in SQL, un argomento in GraphQL).",
       "parameter_wrong_type": "Il parametro {{parameter}} accetta un valore di tipo {{type}}; '{{value}}' non lo è.",
-      "statement_failed": "L'istruzione è fallita all'interno del server ({{kind}}): {{error}}"
+      "statement_failed": "L'istruzione è fallita all'interno del server ({{kind}}): {{error}}",
+      "source_being_rebuilt": "L'origine '{{source}}' è cambiata e il modello è in fase di ricostruzione con essa: riprova tra un momento"
     },
     "discovery": {
       "adapter_missing_discover_schema": "L'adattatore per '{{source_type}}' non implementa discover_schema",

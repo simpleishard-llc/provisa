@@ -172,7 +172,8 @@
       "view_awaits_rule_rebuild": "La vue {{view}} est en cours de reconstruction suite à une modification des règles de ligne sur ses entrées. Ce rôle pourra la lire une fois cette construction publiée.",
       "parameter_required": "La table '{{table}}' exige le ou les paramètres {{parameters}} : donnez une valeur à chacun (une condition WHERE sur sa colonne en SQL, un argument en GraphQL).",
       "parameter_wrong_type": "Le paramètre {{parameter}} prend une valeur de type {{type}} ; '{{value}}' n'en est pas une.",
-      "statement_failed": "L'instruction a échoué dans le serveur ({{kind}}) : {{error}}"
+      "statement_failed": "L'instruction a échoué dans le serveur ({{kind}}) : {{error}}",
+      "source_being_rebuilt": "La source '{{source}}' a changé et le modèle est en cours de reconstruction avec elle : réessayez dans un instant"
     },
     "discovery": {
       "adapter_missing_discover_schema": "L'adaptateur pour « {{source_type}} » n'implémente pas discover_schema",

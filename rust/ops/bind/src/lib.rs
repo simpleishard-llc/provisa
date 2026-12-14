@@ -29,6 +29,7 @@ pub enum Style {
     Format,
     Numeric,
     Dollar,
+    /// `?` by occurrence, as `Qmark`; bind_style.py writes a list or a map into the text.
     Databricks,
     Cypher,
     Bigquery,
@@ -69,7 +70,7 @@ impl Style {
     pub fn positional(self) -> bool {
         matches!(
             self,
-            Self::Qmark | Self::Format | Self::Numeric | Self::ExecuteImmediate
+            Self::Qmark | Self::Format | Self::Numeric | Self::Databricks | Self::ExecuteImmediate
         )
     }
 

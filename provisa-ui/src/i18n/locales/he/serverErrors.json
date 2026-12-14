@@ -172,7 +172,8 @@
       "view_awaits_rule_rebuild": "התצוגה {{view}} נבנית מחדש בעקבות שינוי בכללי השורות של הקלטים שלה. תפקיד זה יוכל לקרוא אותה לאחר שהבנייה תפורסם.",
       "parameter_required": "הטבלה '{{table}}' דורשת את הפרמטר או הפרמטרים {{parameters}}: תנו לכל אחד ערך (תנאי WHERE על העמודה שלו ב-SQL, ארגומנט ב-GraphQL).",
       "parameter_wrong_type": "הפרמטר {{parameter}} מקבל ערך מסוג {{type}}; '{{value}}' אינו כזה.",
-      "statement_failed": "ההצהרה נכשלה בתוך השרת ({{kind}}): {{error}}"
+      "statement_failed": "ההצהרה נכשלה בתוך השרת ({{kind}}): {{error}}",
+      "source_being_rebuilt": "המקור '{{source}}' השתנה והמודל נבנה מחדש איתו: יש לנסות שוב בעוד רגע"
     },
     "discovery": {
       "adapter_missing_discover_schema": "המתאם עבור '{{source_type}}' אינו מממש discover_schema",

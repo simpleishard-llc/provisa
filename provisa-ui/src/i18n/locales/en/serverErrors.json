@@ -172,7 +172,8 @@
       "view_awaits_rule_rebuild": "The view {{view}} is being built again for a change to the row rules on its inputs. This role can read it once that build has published.",
       "parameter_required": "Table '{{table}}' requires the parameter(s) {{parameters}}: give each a value (a WHERE condition on its column in SQL, an argument in GraphQL).",
       "parameter_wrong_type": "The parameter {{parameter}} takes a value of type {{type}}; '{{value}}' is not one.",
-      "statement_failed": "The statement failed inside the server ({{kind}}): {{error}}"
+      "statement_failed": "The statement failed inside the server ({{kind}}): {{error}}",
+      "source_being_rebuilt": "Source '{{source}}' has changed and the model is being rebuilt with it: try again in a moment"
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter for '{{source_type}}' does not implement discover_schema",

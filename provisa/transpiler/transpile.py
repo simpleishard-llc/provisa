@@ -31,6 +31,7 @@ from provisa.compiler.cte_utils import (
 )
 from provisa.core.pg_error import MARK, raising
 from provisa.transpiler import (
+    bigquery_lists,
     clickhouse_case_fold,
     dialects,
     distinct_rows,
@@ -63,7 +64,7 @@ from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
 from provisa.transpiler.native_arrays import resolve_native_arrays
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
-from provisa.transpiler.nested_reads import per_parent_row
+from provisa.transpiler.nested_reads import BUILDS_WITH_CALLS, GROUPED_ONLY, per_parent_row
 from provisa.transpiler.duckdb_json_once import json_written_once
 from provisa.transpiler.kept_on_tree import kept_on
 from provisa.transpiler.pg_forms_json import json_member
@@ -2843,7 +2844,7 @@ def _lowered(
         tree = _strip_schema_qualifiers(tree)
     # REQ-1965: each read of a natively array/struct/map column becomes this backend's own
     # to-JSON expression here, the one place every route's dialect is known.
-    tree = resolve_native_json(tree, target_dialect)
+    tree = resolve_native_json(tree, target_dialect, engine_kind)
     # REQ-2171: each subtyped column read as a value, in PostgreSQL's canonical text.
     tree = resolve_reads(tree, target_dialect)
     from provisa.vector.similarity import lower as _lower_similarity
@@ -2857,6 +2858,8 @@ def _lowered(
     if target_dialect == "postgres":
         tree = pg_syntax.overlaps_restored(tree)
     tree = ported.restored(tree)
+    if target_dialect == "bigquery":
+        tree = bigquery_lists.memberships(tree)  # REQ-913: after every step that writes one
     if target_dialect == "clickhouse":
         # REQ-2236: last, so a lower() or upper() any step wrote folds every letter as PostgreSQL's
         # does, in the form the ClickHouse product (engine_kind) runs.
@@ -2864,9 +2867,14 @@ def _lowered(
     if json_build_object:
         if target_dialect != "postgres":
             raise ValueError(f"json_build_object is PostgreSQL's; the target is {target_dialect}")
-        if generated and "_read" in said:  # REQ-913: walk-test, decides only the walk
+        # REQ-913: walk-test, decides only the walk
+        if generated and "_read" in said and engine_kind not in GROUPED_ONLY:
             # REQ-2404: each relationship field read per row of its parent.
             tree = per_parent_row(tree, rows_as_objects=engine_kind is not None)
+        tree = json_objects_built(tree)
+    elif (
+        target_dialect == "postgres" and generated and engine_kind in BUILDS_WITH_CALLS
+    ):  # REQ-2404
         tree = json_objects_built(tree)
     return tree, identify
 

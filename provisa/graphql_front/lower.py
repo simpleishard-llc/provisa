@@ -164,10 +164,12 @@ def _map_projection(entries: list[_Entry], var: str | None) -> MapProjection:
 
 def _conjuncts(obj: dict) -> list[dict]:
     """``obj`` as the conditions it ANDs, one key each."""
+    from provisa.compiler.sql_where import _as_list
+
     out: list[dict] = []
     for key, value in obj.items():
         if key == "_and":
-            for item in value:
+            for item in _as_list(value):
                 out += _conjuncts(item)
         else:
             out.append({key: value})
@@ -286,6 +288,7 @@ class _Lowering:
             obj,
             lambda key: Property(Variable(var), self.prop(table, nm, key)),
             lambda key, value: self.related_condition(table, var, key, value),
+            lambda key: self.array_type(table, key),
         )
 
     def conditions(
@@ -293,13 +296,24 @@ class _Lowering:
         obj: dict,
         column: Callable[[str], CypherExpr],
         relation: Callable[[str, Any], CypherExpr | None],
+        array_type: Callable[[str], str | None],
     ) -> CypherExpr | None:
         """``obj``'s conditions joined: ``relation`` answers a relationship's (None: ``key`` is
-        none), ``column`` names the expression a column's conditions are on."""
+        none), ``column`` names the expression a column's conditions are on, ``array_type`` its
+        type where it is a typed array. A single value given for a list is the list of it, as the
+        SQL compiler reads it."""
+        from provisa.compiler.sql_where import _as_list, _list_depth
+
         parts: list[CypherExpr] = []
         for key, value in obj.items():
             if key in ("_and", "_or"):
-                subs = [s for s in (self.conditions(x, column, relation) for x in value) if s]
+                subs = [
+                    s
+                    for s in (
+                        self.conditions(x, column, relation, array_type) for x in _as_list(value)
+                    )
+                    if s
+                ]
                 if not subs:
                     parts.append(Literal(key == "_and", "boolean"))
                     continue
@@ -309,7 +323,7 @@ class _Lowering:
                 parts.append(joined)
                 continue
             if key == "_not":
-                inner = self.conditions(value, column, relation)
+                inner = self.conditions(value, column, relation, array_type)
                 parts.append(Unary("NOT", inner if inner is not None else Literal(True, "boolean")))
                 continue
             related = relation(key, value)
@@ -318,13 +332,19 @@ class _Lowering:
                 continue
             target = column(key)
             for op, v in value.items():
-                parts.append(self.condition(target, op, v))
+                listed = _as_list(v, _list_depth(op, array_type(key)))
+                parts.append(self.condition(target, op, listed))
         if not parts:
             return None
         out = parts[0]
         for p in parts[1:]:
             out = Binary("AND", out, p)
         return out
+
+    def array_type(self, table: Any, key: str) -> str | None:
+        """The IR array type of ``table``'s column ``key``, or None where it is no typed array."""
+        column = self.ctx.exposed_to_physical.get((table.table_id, key), key)
+        return self.ctx.array_columns.get(table.table_id, {}).get(column)
 
     def condition(self, column: CypherExpr, op: str, v: Any) -> CypherExpr:
         if op in _COMPARISONS:
@@ -585,6 +605,8 @@ class _Lowering:
         """The junction's relationships under ``where``, as a pattern and its condition: a type
         it keeps by its type column alone ([r:A|B]); no type, every row (an untyped relationship),
         where nothing else joins its two nodes."""
+        from provisa.compiler.sql_where import _as_list
+
         nm = self.node_of(table)
         via = j.rels[0].via
         declared = {r.via.type_value: r.rel_type for r in j.rels}
@@ -593,7 +615,8 @@ class _Lowering:
         for conjunct in _conjuncts(where):
             ((key, cond),) = conjunct.items()
             column = self.ctx.exposed_to_physical.get((j.table.table_id, key), key)
-            values = cond.get("in") if isinstance(cond, dict) and set(cond) == {"in"} else None
+            only_in = isinstance(cond, dict) and set(cond) == {"in"}
+            values = _as_list(cond["in"]) if only_in else None
             if (
                 not types
                 and column == via.type_column
@@ -628,6 +651,7 @@ class _Lowering:
             {"_and": rest} if rest else {},
             lambda key: self.edge_column(j, var, nm, key),
             lambda key, value: self.edge_relation(table, nm, var, j, key, value),
+            lambda key: self.array_type(j.table, key),
         )
         return pattern, cond
 

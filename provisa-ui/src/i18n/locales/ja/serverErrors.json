@@ -172,7 +172,8 @@
       "view_awaits_rule_rebuild": "入力の行ルールが変更されたため、ビュー {{view}} を再構築しています。このロールは、そのビルドが公開された後に読み取れます。",
       "parameter_required": "テーブル '{{table}}' にはパラメーター {{parameters}} が必要です。それぞれに値を指定してください（SQL ではその列に対する WHERE 条件、GraphQL では引数）。",
       "parameter_wrong_type": "パラメーター {{parameter}} は型 {{type}} の値を取ります。'{{value}}' はその型の値ではありません。",
-      "statement_failed": "サーバー内でステートメントが失敗しました（{{kind}}）：{{error}}"
+      "statement_failed": "サーバー内でステートメントが失敗しました（{{kind}}）：{{error}}",
+      "source_being_rebuilt": "ソース '{{source}}' が変更され、モデルを再構築しています: しばらくしてからもう一度お試しください"
     },
     "discovery": {
       "adapter_missing_discover_schema": "「{{source_type}}」のアダプターは discover_schema を実装していません",
