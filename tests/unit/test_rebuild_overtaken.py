@@ -78,6 +78,7 @@ async def _nothing() -> None:
 @pytest.fixture
 def state(control_plane, monkeypatch):
     from provisa.api import app as app_module
+    from provisa.api import startup_seed
     from provisa.api.org_runtime import OrgRuntime
 
     monkeypatch.setenv("TENANT_DATABASE_URL", control_plane.url)
@@ -87,7 +88,9 @@ def state(control_plane, monkeypatch):
     runtime.model_db = control_plane.org()
     runtime.tenant_db = control_plane.org()
     made.org_registry.set("default", runtime)
+    # startup_seed keeps the state it was imported with: imported first, then given this one too.
     monkeypatch.setattr(app_module, "state", made)
+    monkeypatch.setattr(startup_seed, "state", made)
     monkeypatch.setattr(
         app_module,
         "_after_answer_steps",
@@ -571,10 +574,13 @@ async def test_a_build_the_hook_is_set_under_asks_it_for_its_own_tables(state, m
         lower(st)
         st.config = parse_config_dict(_config(False, hook=True))
 
+    await _build(state, changed=False, hook=True)  # the org's own row flags the table
+    state.config = parse_config_dict(_config(False))
+    state.org_registry.deploy_approval_hook(None, None)
     monkeypatch.setattr(app_module, "lower_view_sql", _meanwhile)
-    await _build(state, changed=False)
+    await app_module._rebuild_schemas(_config(False), converge=False)
     assert state.approval_hook is not None
-    (table,) = (t["id"] for t in state.tables if t["table_name"] == "orders")
+    (table,) = (str(t["id"]) for t in state.tables if t["table_name"] == "orders")
     assert state.table_approval_hooks == {table: True}
 
 

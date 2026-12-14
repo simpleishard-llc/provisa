@@ -141,6 +141,7 @@
       "unknown_command": "Onbekende opdracht '{{name}}'",
       "write_not_admitted": "De rol '{{role}}' mag deze schrijfbewerking niet uitvoeren: een schrijfbewerking vereist het schrijfrecht, schrijftoegang tot elke kolom die wordt geschreven en rijen die het rijfilter van de rol toelaat.",
       "write_not_supported": "'{{table}}' accepteert geen {{operation}}: de bron kan het niet uitvoeren",
+      "source_being_rebuilt": "Bron '{{source}}' is gewijzigd en het model wordt ermee opnieuw opgebouwd: probeer het zo meteen opnieuw",
       "source_unbound": "Bron '{{source}}' heeft geen verbinding in omgeving '{{env}}': bind deze of kopieer deze opnieuw vanuit de bovenliggende omgeving",
       "system_catalog_unavailable": "De catalogus '{{catalog}}' van de engine wordt geregistreerd. Probeer het zo opnieuw.",
       "domain_not_accessible": "Rol '{{role_id}}' heeft geen toegang tot domein '{{domain}}'",
@@ -595,7 +596,8 @@
       "numeric_size_invalid": "Kolom {{table}}.{{column}} is gedeclareerd als '{{declared}}', een grootte die een numerieke kolom niet kan hebben: de precisie is 1 tot en met 76 en de schaal 0 tot en met de precisie.",
       "role_request_approved": "Rol {{role}} goedgekeurd voor {{user}}",
       "column_request_approved": "Leestoegang verleend aan {{roles}} in {{domain}}",
-      "relationship_same_entity_unpaired": "Relatie '{{relationship}}' kan niet als dezelfde entiteit worden gemarkeerd: de kolommen worden op volgorde gekoppeld, en {{source_columns}} van {{source}} en {{target_columns}} van {{target}} zijn niet evenveel kolommen"
+      "relationship_same_entity_unpaired": "Relatie '{{relationship}}' kan niet als dezelfde entiteit worden gemarkeerd: de kolommen worden op volgorde gekoppeld, en {{source_columns}} van {{source}} en {{target_columns}} van {{target}} zijn niet evenveel kolommen",
+      "declared_size_missing": "Kolom '{{column}}': om de grootte te declareren is een numeriek type met precisie en schaal nodig"
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",

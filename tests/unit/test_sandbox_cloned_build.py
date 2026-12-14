@@ -306,7 +306,14 @@ class _ConnClone:
         # Both queries in _install_cloned_env_schema read from the sources table.
         # Distinguish by the column each one's WHERE clause names.
         if "sources.retired" in str(stmt.whereclause):
-            in_service = [r for r in self._rows if not r._mapping.get("retired")]
+            from provisa.core.schema_org import sources
+
+            # Whole rows, as the table gives them: a column a test does not name is NULL.
+            in_service = [
+                _Row(**{**dict.fromkeys(sources.c.keys()), **r._mapping})
+                for r in self._rows
+                if not r._mapping.get("retired")
+            ]
             return SimpleNamespace(fetchall=lambda: in_service)
         if stmt.whereclause is not None:
             # synthetic_sources() does ``for sid, where in bound.fetchall()``:

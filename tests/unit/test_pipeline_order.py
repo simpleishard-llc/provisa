@@ -85,9 +85,7 @@ def test_pre_optimization_two_sources_route_engine():
 
 def test_source_removed_by_optimization_is_not_routed():
     """When the optimization stage inlines the lookup table, its source drops from routing → DIRECT."""
-    sources = reduce_sources_for_routing(
-        _tree(_JOIN_SQL), _gov(), _ctx(), inlined_table_names={"countries"}
-    )
+    sources = reduce_sources_for_routing(_tree(_JOIN_SQL), _gov(), _ctx(), inlined_table_ids={2})
     assert sources == {"sales-pg"}  # lookup-pg gone: countries was inlined as a VALUES CTE
     decision = decide_route(
         sources=sources,
@@ -104,10 +102,21 @@ def test_source_removed_by_optimization_is_not_routed():
 
 def test_source_with_a_remaining_live_table_stays():
     """Inlining a table that is NOT referenced must not drop a live source."""
-    sources = reduce_sources_for_routing(
-        _tree(_JOIN_SQL), _gov(), _ctx(), inlined_table_names={"unrelated"}
-    )
+    sources = reduce_sources_for_routing(_tree(_JOIN_SQL), _gov(), _ctx(), inlined_table_ids={99})
     assert sources == {"sales-pg", "lookup-pg"}
+
+
+def test_inlining_a_table_keeps_the_source_of_another_of_its_name():
+    """Two sources' tables of one name: only the inlined one's source drops."""
+    ctx = CompilationContext()
+    ctx.tables = {
+        "sales__orders": _meta(1, "orders", "sales-pg"),
+        "crm__orders": _meta(2, "orders", "crm-pg"),
+    }
+    ctx.joins = {}
+    gov = GovernanceContext(table_map={"sales.orders": 1, "crm.orders": 2})
+    sql = "SELECT a.id FROM sales.orders a JOIN crm.orders b ON a.id = b.id"
+    assert reduce_sources_for_routing(_tree(sql), gov, ctx, inlined_table_ids={1}) == {"crm-pg"}
 
 
 def test_source_added_by_rls_subquery_is_routed():
@@ -145,7 +154,4 @@ def test_an_inlined_table_known_by_its_physical_name_under_a_display_alias_drops
     ctx.joins = {}
     gov = GovernanceContext(table_map={"pet_store.inventory": 7, "inventory": 7})
     sql = 'SELECT "inventory"."count" FROM "pet_store"."inventory" AS "inventory"'
-    assert (
-        reduce_sources_for_routing(_tree(sql), gov, ctx, inlined_table_names={"get_inventory"})
-        == set()
-    )
+    assert reduce_sources_for_routing(_tree(sql), gov, ctx, inlined_table_ids={7}) == set()

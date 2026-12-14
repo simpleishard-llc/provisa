@@ -21,6 +21,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 from tests.sql_text import entry_parts
+from tests.helpers import stand_in_plan
 
 
 def _node(label: str) -> SimpleNamespace:
@@ -100,7 +101,7 @@ async def test_graph_counts_says_a_label_any_refusal_refuses_and_counts_the_othe
         sql, _ = entry_parts(statement)
         if "floored" in sql:
             raise OperatorFloorError(floor)
-        return SimpleNamespace(sql=sql)
+        return stand_in_plan(sql=sql)
 
     async def _run(plan, st):
         return QueryResult(rows=[(4,)], column_names=["cnt"])

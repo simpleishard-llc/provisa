@@ -24,6 +24,7 @@ from provisa.executor.result import QueryResult
 from provisa.grpc.server import ProvisaServicer, _nodes_field, _rpc_role
 from tests.bound_statements import authored
 from tests.role_state import RoleState
+from tests.helpers import stand_in_plan
 
 #: The DIRECT plan's statement as the terminal writes it for the source's driver (REQ-913).
 _ORDERS = authored("SELECT id, amount FROM orders")
@@ -140,7 +141,7 @@ class TestHandleQuery:
         # Pipeline seams: _handle_query lowers the request to GraphQL text and compiles it, then
         # governs/routes/executes via provisa.pgwire._pipeline. Mock at those boundaries.
         # cache_hit=None: routed to the API cache, not answered from the response cache.
-        fake_plan = SimpleNamespace(
+        fake_plan = stand_in_plan(
             route=Route.CACHE, source_id=None, cache_hit=None, warnings=[], materialize=None
         )
         fake_result = _result(["id", "amount"], [[1, 100.0], [2, 200.0]])
@@ -187,7 +188,7 @@ class TestHandleQuery:
 
         from provisa.transpiler.router import Route
 
-        fake_plan = SimpleNamespace(
+        fake_plan = stand_in_plan(
             route=Route.CACHE, source_id=None, cache_hit=None, warnings=[], materialize=None
         )
         with (
@@ -237,7 +238,7 @@ class TestHandleQuery:
         from provisa.transpiler.router import Route
 
         # cache_hit=None: routed to the API cache, not answered from the response cache.
-        fake_plan = SimpleNamespace(
+        fake_plan = stand_in_plan(
             route=Route.CACHE, source_id=None, cache_hit=None, warnings=[], materialize=None
         )
         # One more row than _GRPC_BATCH_ROWS so two batch messages are emitted: a full one, then
@@ -293,7 +294,7 @@ class TestHandleQuery:
         from provisa.transpiler.router import Route
 
         # cache_hit=None: routed to the API cache, not answered from the response cache.
-        fake_plan = SimpleNamespace(
+        fake_plan = stand_in_plan(
             route=Route.CACHE, source_id=None, cache_hit=None, warnings=[], materialize=None
         )
         fake_rows = [[i, float(i)] for i in range(7)]
@@ -348,7 +349,7 @@ class TestHandleQuery:
 
         from provisa.transpiler.router import Route
 
-        fake_plan = SimpleNamespace(
+        fake_plan = stand_in_plan(
             warnings=[],
             no_rows_yet=False,  # as _Plan: not read as empty (REQ-2224)
             answer_parts=False,  # as _Plan: not kept as parts (REQ-2399)
@@ -457,7 +458,7 @@ class TestHandleQuery:
 
         from provisa.transpiler.router import Route
 
-        fake_plan = SimpleNamespace(
+        fake_plan = stand_in_plan(
             warnings=[],
             no_rows_yet=False,  # as _Plan: not read as empty (REQ-2224)
             answer_parts=False,  # as _Plan: not kept as parts (REQ-2399)

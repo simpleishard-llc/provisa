@@ -62,39 +62,19 @@ class TestConfigLoading:
         from provisa.api.app import AppState
         from provisa.api.app_loaders import _setup_approval_hook
 
-        meta = SimpleNamespace(
-            domain_id="sales",
-            schema_name="public",
-            table_name="orders",
-            original_table_name="",
-            table_id=7,
-        )
-        config = SimpleNamespace(
+        st = AppState()
+        st.config = SimpleNamespace(
             auth=SimpleNamespace(
                 approval_hook={"type": "webhook", "url": "http://h/e", "scope": ""}
-            ),
-            sources=[
-                SimpleNamespace(id="pg1", approval_hook=True),
-                SimpleNamespace(id="pg2", approval_hook=False),
-            ],
-            tables=[
-                SimpleNamespace(
-                    domain_id="sales", schema_name="public", table_name="orders", approval_hook=True
-                )
-            ],
+            )
         )
-        st = AppState()
-        st.config = config
-        st.view_context = SimpleNamespace(tables={"orders": meta})
-        st.approval_hook = None
-        st.table_approval_hooks = {}
-        st.source_approval_hooks = {}
-
-        _setup_approval_hook(st)
+        _setup_approval_hook(
+            st, {"7": True}, {"pg1": {"approval_hook": True}, "pg2": {"approval_hook": False}}
+        )
 
         assert st.approval_hook is not None
         assert st.source_approval_hooks == {"pg1": True}
-        assert st.table_approval_hooks == {7: True}
+        assert st.table_approval_hooks == {"7": True}
 
     def test_setup_noop_without_block(self):
         from provisa.api.app import AppState
@@ -104,7 +84,7 @@ class TestConfigLoading:
         st.config = SimpleNamespace(auth=SimpleNamespace(approval_hook=None), sources=[], tables=[])
         st.contexts = {}
         st.approval_hook = None
-        _setup_approval_hook(st)
+        _setup_approval_hook(st, {}, {})
         assert st.approval_hook is None
 
 

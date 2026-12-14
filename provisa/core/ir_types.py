@@ -891,7 +891,8 @@ def size_measured(data_type: str, native_type: str | None) -> bool:
     """Whether a registered column's numeric size was measured from its values and not declared
     (REQ-826, A MEASURED SIZE IS NOT A DECLARED ONE): its type has a size and the native type
     registration recorded, the source's own, has none. A person who gives the column another size
-    declares it: the native type is dropped with the type it described."""
+    declares it: the native type is dropped with the type it described. One who declares the
+    measured size as it stands records a native type with that size."""
     from provisa.core.numeric_type import numeric_size
 
     return (
@@ -899,6 +900,14 @@ def size_measured(data_type: str, native_type: str | None) -> bool:
         and numeric_size(data_type) is not None
         and unsized_numeric(native_type)
     )
+
+
+def measured_type(data_type: str | None, native_type: str | None) -> str | None:
+    """The type of a column whose size is :func:`size_measured`, which a person may declare as it
+    stands; None for any other column."""
+    if data_type is None or not size_measured(data_type, native_type):
+        return None
+    return data_type
 
 
 def unsized_numeric_column(data_type: str, subtype: str | None, array_depth: int) -> bool:

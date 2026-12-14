@@ -64,6 +64,7 @@ if TYPE_CHECKING:
 from provisa.compiler.sql_types import key_list
 from provisa.core.paging import stored_paging
 from provisa.security.sensitive import SENSITIVE_DATA
+from provisa.core.view_builds import view_build_id
 from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
 from provisa.core.repositories import source as source_repo, table as table_repo
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
@@ -3412,7 +3413,7 @@ async def _set_table_withdrawn(
         # Put back: a materialized view is built now, as a newly saved one is.
         from provisa.api.admin.schema_common import activate_view_mv
 
-        await activate_view_mv(row.table_name)
+        await activate_view_mv(row.schema_name, row.table_name)
     return MutationResult(
         success=True,
         message=f"table {row.table_name!r} {'withdrawn' if withdrawn else 'put back'}",
@@ -6133,6 +6134,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     input.view_sql,
                     input.mv_refresh_interval,
                     input.change_signal,
+                    schema_name=model.schema_name,
                     debounce_quiet=input.mv_debounce_quiet,  # REQ-963
                     debounce_max_delay=input.mv_debounce_max_delay,  # REQ-963
                     consistency=input.mv_consistency,  # REQ-879
@@ -6160,13 +6162,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             except ValueError as _det_err:  # REQ-964: reject non-deterministic MV SQL
                 return MutationResult(success=False, message=str(_det_err))
         elif not input.materialize:
-            _remove_view_mv(input.table_name)
+            _remove_view_mv(model.schema_name, input.table_name)
         await _rebuild_schemas()
         # Materialize + wire a (re)materialized view immediately — FRESH now, not STALE-until-restart.
         if input.view_sql and input.materialize and not _stored_withdrawn:
             from provisa.api.admin.schema_common import activate_view_mv
 
-            await activate_view_mv(input.table_name)
+            await activate_view_mv(model.schema_name, input.table_name)
         from provisa.dq.scan import reschedule_org_checkers
 
         await reschedule_org_checkers()  # REQ-1443: a checker table's job follows its edit
@@ -7945,7 +7947,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             schema_name, table_name, source_id = row[0], row[1], row[2]
             from provisa.events.nodes import source_node, view_node
 
-            view = state.mv_registry.get(f"view-{table_name}")
+            view = state.mv_registry.get(view_build_id(schema_name, table_name))
             node = (
                 view_node(view)
                 if view is not None

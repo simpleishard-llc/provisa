@@ -533,6 +533,11 @@ def scalar_cases():
         ("convert",),
     )
     yield (
+        "map<str,time>",
+        pa.array([[("a", 3_600_500_000), ("b", None)]], pa.map_(pa.string(), pa.time64("us"))),
+        ("convert",),
+    )
+    yield (
         "dense_union",
         pa.UnionArray.from_dense(
             pa.array([0, 1, 0, 1], pa.int8()),

@@ -141,6 +141,7 @@
       "unknown_command": "Unbekannter Befehl '{{name}}'",
       "write_not_admitted": "Die Rolle '{{role}}' darf diesen Schreibvorgang nicht ausführen: Ein Schreibvorgang erfordert das Schreibrecht, Schreibzugriff auf jede geschriebene Spalte und Zeilen, die der Zeilenfilter der Rolle zulässt.",
       "write_not_supported": "'{{table}}' nimmt kein {{operation}} an: seine Quelle kann es nicht ausführen",
+      "source_being_rebuilt": "Die Quelle '{{source}}' wurde geändert und das Modell wird damit neu aufgebaut: Versuchen Sie es gleich noch einmal",
       "source_unbound": "Die Quelle '{{source}}' hat in der Umgebung '{{env}}' keine Verbindung: Binden Sie sie oder kopieren Sie sie erneut aus der übergeordneten Umgebung",
       "system_catalog_unavailable": "Der Katalog '{{catalog}}' der Engine wird gerade registriert. Versuchen Sie es in Kürze erneut.",
       "domain_not_accessible": "Rolle '{{role_id}}' hat keinen Zugriff auf die Domäne '{{domain}}'",
@@ -595,7 +596,8 @@
       "numeric_size_invalid": "Die Spalte {{table}}.{{column}} ist als '{{declared}}' deklariert. Diese Größe kann eine numerische Spalte nicht haben: Die Genauigkeit liegt zwischen 1 und 76, die Skalierung zwischen 0 und der Genauigkeit.",
       "role_request_approved": "Rolle {{role}} für {{user}} genehmigt",
       "column_request_approved": "Lesezugriff für {{roles}} in {{domain}} gewährt",
-      "relationship_same_entity_unpaired": "Die Beziehung '{{relationship}}' kann nicht als dieselbe Entität markiert werden: Die Spalten werden der Reihe nach gepaart, und {{source_columns}} von {{source}} und {{target_columns}} von {{target}} sind nicht gleich viele Spalten"
+      "relationship_same_entity_unpaired": "Die Beziehung '{{relationship}}' kann nicht als dieselbe Entität markiert werden: Die Spalten werden der Reihe nach gepaart, und {{source_columns}} von {{source}} und {{target_columns}} von {{target}} sind nicht gleich viele Spalten",
+      "declared_size_missing": "Spalte '{{column}}': Um ihre Größe zu deklarieren, braucht sie einen numerischen Typ mit Genauigkeit und Nachkommastellen"
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",

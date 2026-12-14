@@ -60,6 +60,7 @@ async def view_build_sql(mv: "MVDefinition", engine: Any) -> exp.Expr:
     if plan.route != Route.DIRECT:
         # Its inputs are made readable as the administrator's read's are, before it runs.
         await prepare_engine_residency(state, plan)
+        plan.refuse_moved()  # REQ-1914
         assert plan.physical_tree is not None  # an ENGINE plan always carries it
     if plan.columns is not None:
         # REQ-2131: a column transform's outputs are computed by its function, not the engine:
@@ -121,8 +122,8 @@ async def _transformed_rows_sql(
     # Named by its columns: the landing creates a table only where none is, and the last build's
     # stays until its drop. A build of another shape (a definition changed, or a rule that keeps
     # another input, REQ-2131) lands beside it, never into it.
-    shape = hashlib.sha256(json.dumps(columns).encode()).hexdigest()[:12]
-    table = f"mv_columns_{mv.id}_{shape}"
+    shape = hashlib.sha256(json.dumps([mv.id, columns]).encode()).hexdigest()[:32]
+    table = f"mv_columns_{shape}"
     with engine.isolated_sync() as conn:
         ensure_cache_schema(conn, loc)
     await engine.land_source_table(schema=loc.schema, table=table, columns=columns, rows=rows)
@@ -139,7 +140,9 @@ async def _transformed_rows_sql(
 def staged_table(mv: "MVDefinition") -> str:
     """The table a DIRECT build's rows are staged in, beside the view's own table (REQ-2108)."""
     assert mv.target_table is not None  # set by MVDefinition.__post_init__
-    return f"{mv.target_table}__direct"
+    from provisa.federation.replica_address import STAGED_SUFFIX
+
+    return f"{mv.target_table}{STAGED_SUFFIX}"
 
 
 def lineage_sql(mv: "MVDefinition", select: exp.Expr) -> str | exp.Expr:
@@ -224,6 +227,7 @@ async def view_shape_sql(mv: "MVDefinition", engine: Any) -> exp.Expr:
     if plan.columns is not None:
         return await _transformed_shape_sql(mv, plan, engine)
     await prepare_engine_residency(state, plan)
+    plan.refuse_moved()  # REQ-1914
     assert plan.physical_tree is not None  # an ENGINE plan always carries it
     return plan.physical_tree
 

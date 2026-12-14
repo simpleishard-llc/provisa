@@ -238,7 +238,9 @@ def _entities_read(
         d.name.value: d for d in document.definitions if isinstance(d, FragmentDefinitionNode)
     }
     (argument,) = [a for a in root.arguments if a.name.value == "representations"]
-    representations = value_from_ast_untyped(argument.value, variables)
+    from provisa.compiler.sql_where import _as_list
+
+    representations = _as_list(value_from_ast_untyped(argument.value, variables))
     # What the router asks of each type: its inline fragments' (or named fragments') selections.
     asked: dict[str, list[SelectionNode]] = {}
     assert root.selection_set is not None

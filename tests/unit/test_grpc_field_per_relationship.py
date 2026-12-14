@@ -30,6 +30,7 @@ import pytest
 import provisa.api.data.endpoint_grpc_proxy  # noqa: F401
 from provisa.executor.result import QueryResult
 from tests.grpc_model import serving_state
+from tests.helpers import stand_in_plan
 
 
 def _schema_input():
@@ -241,7 +242,7 @@ async def test_servicer_fills_each_relationship_with_its_own_row():
         DESCRIPTOR=SimpleNamespace(fields_by_name={}),
     )
     result = QueryResult(rows=_ROWS, column_names=_compiled_columns(model, _PATHS))
-    plan = SimpleNamespace(
+    plan = stand_in_plan(
         route=Route.CACHE, source_id=None, cache_hit=None, warnings=[], materialize=None
     )
     with (
@@ -286,7 +287,7 @@ async def test_proxy_nests_each_relationship_under_its_own_name():
         patch.object(
             proxy,
             "_govern_and_route_compiled",
-            AsyncMock(return_value=SimpleNamespace(warnings=[])),
+            AsyncMock(return_value=stand_in_plan(warnings=[])),
         ),
         patch.object(proxy, "_execute_plan", AsyncMock(return_value=result)),
     ):

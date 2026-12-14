@@ -34,6 +34,7 @@ import sqlglot
 from provisa.codesource.columns_fold import ColumnsCall, apply, fold_tree, reshape
 from provisa.codesource.manifest import NODE_RULES, read_manifest
 from provisa.executor.result import QueryResult, StreamingQueryResult
+from tests.helpers import stand_in_plan
 
 pytestmark = pytest.mark.unit
 
@@ -441,7 +442,7 @@ async def test_a_probe_of_a_views_shape_runs_no_column_transform(dialect):
 
     tree = await _transformed_shape_sql(
         SimpleNamespace(id="view-clean"),
-        SimpleNamespace(result_shape=shape),
+        stand_in_plan(result_shape=shape),
         SimpleNamespace(dialect=dialect),
     )
     sql = tree.sql(dialect=dialect)
@@ -471,7 +472,7 @@ def test_a_view_applying_a_column_transform_is_landed_declared_or_not(monkeypatc
 def test_a_column_transform_plan_streams_only_where_its_terminal_applies_the_transform():
     from provisa.pgwire._pipeline import streams_from_terminal
 
-    plan = SimpleNamespace(
+    plan = stand_in_plan(
         two_step=None,
         code_write=None,
         keyed_write=None,
