@@ -706,6 +706,15 @@ async def test_a_visitor_sandbox_process_loads_the_models_of_the_demo_it_was_ope
     assert loaded == ["weblogs-mpnet"]
 
 
+async def test_a_sandbox_started_ahead_of_its_open_has_its_demo_from_its_supervisor(
+    monkeypatch, demos
+):
+    """REQ-2006: started beside its template's process, it has no record yet."""
+    _supervised(monkeypatch, SANDBOX_A)
+    monkeypatch.setenv("PROVISA_SANDBOX_DEMO", "files")
+    assert (await demo_templates.sandbox_demo(_RegistryPool(None), SANDBOX_A)).name == "files"
+
+
 async def test_a_sandbox_without_a_record_is_refused_by_name(monkeypatch, demos):
     _supervised(monkeypatch, SANDBOX_A)
     with pytest.raises(RuntimeError, match=SANDBOX_A):

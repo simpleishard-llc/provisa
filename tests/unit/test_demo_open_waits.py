@@ -291,6 +291,20 @@ def test_an_open_past_its_wait_is_refused_as_not_ready(monkeypatch, node):
     assert refused.value.code == "sandbox.demo_not_ready"
 
 
+def test_an_open_past_its_wait_in_line_is_refused_with_its_place(monkeypatch, node, builds):
+    """REQ-2006: refused while its template still waits for its turn, a visitor is told where they
+    are in line, not only that the demo is being prepared."""
+    node.up.update({"a", "b"})
+    builds.add(_demo("b"), build=True)
+    builds.add(_demo("a"), build=True)
+    monkeypatch.setattr(demo_sandbox, "OPEN_WAIT_S", 0)
+    _opening(monkeypatch, follow=_not_ready)
+    with pytest.raises(ApiError) as refused:
+        asyncio.run(demo_sandbox._ready_demo("a", "sbxtest"))
+    assert refused.value.code == "sandbox.demo_not_ready"
+    assert refused.value.params == {"demo": "a", "position": 2, "estimated_seconds": None}
+
+
 def test_stores_that_fail_during_the_wait_are_named_at_once(monkeypatch, node):
     node.failed["a"] = "no such image"
     _opening(monkeypatch, follow=_not_ready)
@@ -380,7 +394,31 @@ def test_an_open_logs_how_long_it_waited_for_the_stores_and_the_template(monkeyp
         asyncio.run(demo_sandbox._ready_demo("a", "sbxtest"))
     said = caplog.text
     assert "demo sandbox sbxtest of a: its newest version took" in said
-    assert re.search(r"sbxtest of a: waited \d+s for its stores, \d+s for its template", said)
+    assert re.search(
+        r"sbxtest of a: waited \d+s for its stores, \d+s for its template, \d+s for its turn", said
+    )
+
+
+def test_an_open_refused_says_in_one_line_what_it_waited_on(monkeypatch, node, builds, caplog):
+    import logging
+
+    node.up.update({"a", "b"})
+    builds.add(_demo("a"), build=True)
+    monkeypatch.setattr(demo_sandbox, "OPEN_WAIT_S", 0.05)
+    monkeypatch.setattr(demo_sandbox, "_OPEN_POLL_S", 0.01)
+    monkeypatch.setattr(demo_sandbox, "new_sandbox_org_id", lambda: "sbxtest")
+    monkeypatch.setattr("provisa.api.admin.orgs_router._admin_pool", lambda: object())
+    _opening(monkeypatch, follow=_not_ready)
+    with caplog.at_level(logging.WARNING, logger="provisa.api.demo_sandbox"):
+        with pytest.raises(ApiError):
+            asyncio.run(demo_sandbox.open_sandbox("a", kind=demo_sandbox.VISITOR))
+    (line,) = [m for m in caplog.messages if " not opened " in m]
+    assert re.fullmatch(
+        r"demo sandbox sbxtest of a not opened \(sandbox\.demo_not_ready\) in [\d.]+s: "
+        r"its demo's readiness [\d.]+s "
+        r"\(its stores [\d.]+s, its template [\d.]+s, its turn [\d.]+s\)",
+        line,
+    ), line
 
 
 def _startup(monkeypatch, *, sandbox_tier: bool) -> list[str]:

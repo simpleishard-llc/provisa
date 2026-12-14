@@ -203,6 +203,11 @@ async def test_a_configuration_applied_embeds(monkeypatch):
     monkeypatch.setattr(config_loader, "apply_config", nothing)
     monkeypatch.setattr(config_loader, "register_sources", lambda *a, **k: None)
     monkeypatch.setattr(secrets_store, "bound_to_request_org", _Bound)
+
+    async def no_prose(_state: Any) -> bool:  # the stood-in store holds no tagged column
+        return False
+
+    monkeypatch.setattr("provisa.vector.text_runtime.configuration_applied", no_prose)
     monkeypatch.setattr(app_loaders, "_populate_source_catalog_names", lambda config: None)
     monkeypatch.setattr(app_loaders, "_build_source_pools_and_enums", nothing)
     token = current_org.set(ORG)
