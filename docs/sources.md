@@ -899,7 +899,21 @@ Google refuses a search under `gmail.metadata`, so `mail_content: headers` with 
 | `tasks` | `tasks` | `Tasks.ReadWrite` |
 | every source | `userinfo.email` | `offline_access`, `User.Read` |
 
-For the organisation shape, Microsoft needs the application permissions `Mail.Read` and `User.Read.All`, plus `Calendars.ReadWrite` and `Tasks.ReadWrite.All` for calendars and tasks. Google's service account is authorised for the scopes in `DELEGATED_SCOPES`, which also include directory user and group-member read.
+For the organisation shape, Microsoft needs the application permissions `Mail.Read` and `User.Read.All`, plus `Calendars.ReadWrite` and `Tasks.ReadWrite.All` for calendars and tasks.
+
+For Google, a super administrator authorises the service account's client ID in the Admin console, under Security → Access and data control → API controls → Manage Domain Wide Delegation. Enter the scopes that the organisation's sources use, separated by commas:
+
+| Used for | Scope to authorise |
+| --- | --- |
+| Mail, `mail_content: full` | `https://www.googleapis.com/auth/gmail.readonly` |
+| Mail, `mail_content: headers` | `https://www.googleapis.com/auth/gmail.metadata` |
+| Calendar | `https://www.googleapis.com/auth/calendar.calendarlist.readonly` and `https://www.googleapis.com/auth/calendar.events` |
+| Tasks | `https://www.googleapis.com/auth/tasks` |
+| `mailboxes: everyone` | `https://www.googleapis.com/auth/admin.directory.user.readonly` |
+| `mailboxes: group` | `https://www.googleapis.com/auth/admin.directory.group.member.readonly` |
+| A file source that reads a user's Google Drive (`gdrive_subject`) with the same service account | `https://www.googleapis.com/auth/drive.readonly` |
+
+Google matches each scope exactly. A broader scope does not cover a narrower one: with only `https://www.googleapis.com/auth/drive` authorised, a source that asks for `drive.readonly` is refused. A new authorisation can take up to 24 hours to apply.
 
 **Refresh and freshness.** The probe types these sources take are `hash` and `none`, and their loader supplies the change token:
 
