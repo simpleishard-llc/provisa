@@ -1578,9 +1578,9 @@ Relationship ordering is supported via nested objects:
 
 ```graphql
 {
-  orders(order_by: [{customers: {name: asc}}]) {
+  orders(order_by: [{customer: {name: asc}}]) {
     id
-    customers { name }
+    customer { name }
   }
 }
 ```

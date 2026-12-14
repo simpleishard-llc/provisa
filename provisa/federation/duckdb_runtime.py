@@ -60,7 +60,7 @@ from provisa.federation.duckdb_quoting import (
     table_node,
 )
 from provisa.federation.file_locks import ReadersWriterGate, ReadHold
-from provisa.executor.drivers.duckdb_arrow import LOSSLESS_ARROW, answered_batches, arrow_rows
+from provisa.executor.drivers.duckdb_arrow import LOSSLESS_ARROW, answered_batches, engine_rows
 from provisa.executor.result import ArrowResult, ArrowStreamResult, QueryResult, ResultStream
 from provisa.federation import store_writer
 from provisa.federation.engine import build_duckdb_engine
@@ -1961,11 +1961,11 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                             return QueryResult(rows=[], column_names=[], column_types=[])
                         types = [str(d[1]) for d in rel.description]
                         # REQ-2194: the engine's Arrow, never its DB-API rows
-                        # (duckdb_arrow.arrow_rows builds the rows from it).
+                        # (duckdb_arrow.engine_rows builds the rows from it).
                         table = rel.to_arrow_table()
                     # Rows are built here, on the executor thread: the awaiting consumer must do
                     # no per-row work on the event loop.
-                    return ArrowResult(table, types, to_rows=arrow_rows).with_rows()
+                    return ArrowResult(table, types, to_rows=engine_rows).with_rows()
                 finally:
                     self._close_cursor(cur)
 
@@ -2041,14 +2041,14 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 # "DECIMAL(18,2)"), even for a zero-row result — the pgwire Describe relies on it.
                 types = [str(d[1]) for d in rel.description]
                 # REQ-2194: the engine's Arrow batches, never its DB-API rows. A consumer that reads
-                # rows has each batch turned into them as it pulls it (duckdb_arrow.arrow_rows); an
+                # rows has each batch turned into them as it pulls it (duckdb_arrow.engine_rows); an
                 # engine error met in a later batch is PostgreSQL's own
                 # (duckdb_arrow.answered_batches).
                 return ArrowStreamResult(
                     reader.schema,
                     answered_batches(stream.ends_with(stream.batches())),
                     types,
-                    to_rows=arrow_rows,
+                    to_rows=engine_rows,
                     on_close=_close,
                 )
 

@@ -24,7 +24,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from provisa.transpiler.bind_style import BIGQUERY, BoundStatement
-from provisa.executor.drivers.arrow_result import source_arrow_result
+from provisa.executor.drivers.arrow_result import arrow_table_rows, source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
 
@@ -174,7 +174,6 @@ class BigQueryDriver(DirectDriver):
         """The result a batch at a time, as the record batches the job's row iterator yields
         (``to_arrow_iterable``), one page at a time; ``job.cancel()`` stops a job still running."""
         params = _named_values(statement)
-        from provisa.core.ir_arrow import column_values
         from provisa.executor.drivers.cursor_stream import ArrowCursorStream
 
         client = self._client
@@ -184,7 +183,7 @@ class BigQueryDriver(DirectDriver):
             open_cursor=lambda: _JobCursor(client),
             execute=lambda cur: cur.execute(statement.text, params),
             cancel=lambda cur: cur.cancel(),
-            to_rows=lambda batch: list(zip(*(column_values(c) for c in batch.columns))),
+            to_rows=arrow_table_rows,
         )
 
     async def close(self) -> None:

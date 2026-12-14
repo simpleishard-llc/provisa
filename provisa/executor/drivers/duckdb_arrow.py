@@ -27,6 +27,10 @@ infinite date or timestamp is the IR infinity, not the last date Python holds
 ``TIMETZ`` at ``24:00:00``, which PostgreSQL holds and Python's ``time`` does not, is the text
 DuckDB's rows hold for it.
 
+An Arrow client of the DuckDB engine (Flight SQL) is streamed DuckDB's default export.
+``default_export`` gives that form of a lossless read, so an answer the response cache kept of a
+lossless read is streamed to it as its own read is.
+
 An error the engine meets while its reader produces a later batch is raised then, past the point
 where the statement was run, as an ``OSError``; ``answered_batches`` raises it there as PostgreSQL's
 own error, or as the exception DuckDB raises for the same error met as the statement is run.
@@ -157,6 +161,11 @@ def _time(unit: str) -> _Fix:
     return fix
 
 
+def _duckdb_name(t: pa.DataType) -> str | None:
+    """DuckDB's name of a type its lossless export carries as its own bytes; None for any other."""
+    return t.type_name if isinstance(t, pa.OpaqueType) and t.vendor_name == "DuckDB" else None
+
+
 _OPAQUE: dict[str, _Fix] = {
     "hugeint": _hugeint,
     "uhugeint": _uhugeint,
@@ -167,23 +176,29 @@ _OPAQUE: dict[str, _Fix] = {
 }
 
 
-def _read_type(t: pa.DataType) -> pa.DataType:
-    """``t`` with every nanosecond timestamp read at microseconds, as DuckDB's rows read one."""
+def _retyped(t: pa.DataType, leaf: Callable[[pa.DataType], pa.DataType]) -> pa.DataType:
+    """``t`` with ``leaf`` of each type it nests, at every depth, or of itself."""
+
+    def field(f: pa.Field) -> pa.Field:
+        return f.with_type(_retyped(f.type, leaf))
+
+    if pa.types.is_list(t):
+        return pa.list_(field(t.value_field))
+    if pa.types.is_large_list(t):
+        return pa.large_list(field(t.value_field))
+    if pa.types.is_fixed_size_list(t):
+        return pa.list_(field(t.value_field), t.list_size)
+    if pa.types.is_struct(t):
+        return pa.struct([field(f) for f in t])
+    if pa.types.is_map(t):
+        return pa.map_(field(t.key_field), field(t.item_field))
+    return leaf(t)
+
+
+def _read_leaf(t: pa.DataType) -> pa.DataType:
+    """A nanosecond timestamp read at microseconds, as DuckDB's rows read one."""
     if pa.types.is_timestamp(t) and t.unit == "ns":
         return pa.timestamp("us", t.tz)
-    if pa.types.is_list(t):
-        return pa.list_(t.value_field.with_type(_read_type(t.value_type)))
-    if pa.types.is_large_list(t):
-        return pa.large_list(t.value_field.with_type(_read_type(t.value_type)))
-    if pa.types.is_fixed_size_list(t):
-        return pa.list_(t.value_field.with_type(_read_type(t.value_type)), t.list_size)
-    if pa.types.is_struct(t):
-        return pa.struct([f.with_type(_read_type(f.type)) for f in t])
-    if pa.types.is_map(t):
-        return pa.map_(
-            t.key_field.with_type(_read_type(t.key_type)),
-            t.item_field.with_type(_read_type(t.item_type)),
-        )
     return t
 
 
@@ -216,34 +231,22 @@ def _nested_temporal(t: pa.DataType) -> _Fix:
     return fix
 
 
-def _storage(t: pa.DataType) -> pa.DataType:
-    """The type a column is read as before its values are fixed: nested dates and timestamps, and
+def _storage_leaf(t: pa.DataType) -> pa.DataType:
+    """What a column is read as before its values are fixed: nested dates and timestamps, and
     times at any depth, as their stored integers (see :func:`_nested_temporal`, :func:`_time`)."""
     if pa.types.is_date32(t) or pa.types.is_time32(t):
         return pa.int32()
     if pa.types.is_timestamp(t) or pa.types.is_time64(t):
         return pa.int64()
-    if pa.types.is_list(t):
-        return pa.list_(t.value_field.with_type(_storage(t.value_type)))
-    if pa.types.is_large_list(t):
-        return pa.large_list(t.value_field.with_type(_storage(t.value_type)))
-    if pa.types.is_fixed_size_list(t):
-        return pa.list_(t.value_field.with_type(_storage(t.value_type)), t.list_size)
-    if pa.types.is_struct(t):
-        return pa.struct([f.with_type(_storage(f.type)) for f in t])
-    if pa.types.is_map(t):
-        return pa.map_(
-            t.key_field.with_type(_storage(t.key_type)),
-            t.item_field.with_type(_storage(t.item_type)),
-        )
     return t
 
 
 def _fix(t: pa.DataType) -> _Fix | None:
-    """How a value of ``t``, as ``to_pylist`` gives it (after :func:`_storage`), becomes the
+    """How a value of ``t``, as ``to_pylist`` gives it (after :func:`_storage_leaf`), becomes the
     value DuckDB's rows hold; None where it already is."""
-    if isinstance(t, pa.OpaqueType) and t.vendor_name == "DuckDB" and t.type_name in _OPAQUE:
-        return _OPAQUE[t.type_name]
+    named = _duckdb_name(t)
+    if named in _OPAQUE:
+        return _OPAQUE[named]
     if pa.types.is_interval(t):
         return lambda v: interval_value(v.months, v.days, v.nanoseconds // 1000)
     if pa.types.is_date32(t) or pa.types.is_timestamp(t):
@@ -325,7 +328,7 @@ def _plain(column: pa.Array | pa.ChunkedArray) -> list[Any]:
 
 
 def _column(column: pa.Array | pa.ChunkedArray) -> list[Any]:
-    read = _read_type(column.type)
+    read = _retyped(column.type, _read_leaf)
     if read != column.type:
         column = column.cast(read, safe=False)
     t = column.type
@@ -334,7 +337,7 @@ def _column(column: pa.Array | pa.ChunkedArray) -> list[Any]:
     fix = _fix(t)
     if fix is None:
         return _plain(column)
-    storage = _storage(t)
+    storage = _retyped(t, _storage_leaf)
     values = (column if storage == t else column.cast(storage)).to_pylist()
     return [None if v is None else fix(v) for v in values]
 
@@ -343,3 +346,109 @@ def arrow_rows(data: pa.RecordBatch | pa.Table) -> list[tuple]:
     """The rows of a DuckDB Arrow batch or table, each value as DuckDB's own rows hold it (see the
     module docstring for the two it gets wrong and this does not)."""
     return list(zip(*(_column(c) for c in data.columns)))
+
+
+def engine_rows(data: pa.RecordBatch | pa.Table) -> list[tuple]:
+    """:func:`arrow_rows` of a read of the DuckDB engine, whose Arrow clients are streamed its
+    default export: the response cache keeps this reader's name beside the engine's batches, and
+    gives such a client their :func:`default_export`. (A DuckDB source read directly streams its
+    Arrow clients the lossless batches themselves.)"""
+    return arrow_rows(data)
+
+
+# -- DuckDB's default export of a lossless read --------------------------------------------------
+
+
+def _default_leaf(t: pa.DataType) -> pa.DataType:
+    """The type DuckDB's default export gives a value its lossless export carries as ``t``."""
+    named = _duckdb_name(t)
+    if named == "time_tz":
+        return pa.time64("us")
+    if named in ("hugeint", "uhugeint"):
+        return pa.decimal128(38, 0)
+    if named == "bit":
+        return pa.binary()
+    if isinstance(t, pa.UuidType):
+        return pa.string()
+    if isinstance(t, pa.JsonType):
+        return t.storage_type
+    if isinstance(t, pa.Bool8Type):
+        return pa.bool_()
+    if pa.types.is_union(t):
+        return pa.sparse_union(
+            [f.with_type(_retyped(f.type, _default_leaf)) for f in t], type_codes=t.type_codes
+        )
+    return t
+
+
+def _default_array(column: pa.Array) -> pa.Array:
+    """``column`` as DuckDB's default export gives it, its buffers kept where they are the same."""
+    t = column.type
+    want = _retyped(t, _default_leaf)
+    if want == t:
+        return column
+    if isinstance(t, pa.BaseExtensionType):
+        return _default_values(column.storage, t, want)
+    if pa.types.is_union(t):  # DuckDB's is sparse: each member is as long as the column
+        return pa.UnionArray.from_sparse(
+            column.type_codes,
+            [_default_array(column.field(i)) for i in range(t.num_fields)],
+            field_names=[f.name for f in t],
+            type_codes=t.type_codes,
+        )
+    valid = column.buffers()[0]
+    if pa.types.is_struct(t):
+        return pa.StructArray.from_arrays(
+            [_default_array(column.field(i)) for i in range(t.num_fields)],
+            fields=list(want),
+            mask=column.is_null(),
+        )
+    if pa.types.is_map(t):
+        entries = pa.StructArray.from_arrays(
+            [_default_array(column.keys), _default_array(column.items)],
+            fields=[want.key_field, want.item_field],
+        )
+        kept, children = [valid, column.buffers()[1]], [entries]
+    elif pa.types.is_fixed_size_list(t):
+        kept, children = [valid], [_default_array(column.values)]
+    else:
+        kept, children = [valid, column.buffers()[1]], [_default_array(column.values)]
+    return pa.Array.from_buffers(
+        want, len(column), kept, column.null_count, column.offset, children=children
+    )
+
+
+def _default_values(stored: pa.Array, t: pa.DataType, want: pa.DataType) -> pa.Array:
+    """The values of a column of the extension type ``t``, from the bytes it stores them in."""
+    if isinstance(t, pa.UuidType):
+        from provisa.executor.drivers.clickhouse_arrow import uuid_text
+
+        return uuid_text(stored)
+    if stored.type == want:  # a BIT's own bytes, a JSON value's text
+        return stored
+    if pa.types.is_boolean(want):
+        return stored.cast(want)
+    valid, data = stored.buffers()
+    if pa.types.is_time(want):
+        # The time of day without its offset: the default export has no place for it.
+        packed = np.frombuffer(data, "<u8")
+        data = pa.py_buffer((packed >> np.uint64(24)).astype("<i8"))
+    # A huge integer's bytes are a decimal128's, little-endian two's complement.
+    return pa.Array.from_buffers(want, len(stored), [valid, data], stored.null_count, stored.offset)
+
+
+def default_export(
+    schema: pa.Schema, batches: Iterator[pa.RecordBatch]
+) -> tuple[pa.Schema, Iterator[pa.RecordBatch]]:
+    """A lossless read as DuckDB's default export gives the same read: a ``TIMETZ`` is its time of
+    day, ``HUGEINT`` and ``UHUGEINT`` a ``decimal128(38, 0)``, a ``BIT`` its bytes, a UUID and a
+    JSON value their text, a ``BOOLEAN`` a bit rather than a byte, at every depth. A read holding none of them is handed back untouched."""
+    exported = pa.schema(
+        [f.with_type(_retyped(f.type, _default_leaf)) for f in schema], metadata=schema.metadata
+    )
+    if exported == schema:
+        return schema, batches
+    return exported, (
+        pa.RecordBatch.from_arrays([_default_array(c) for c in batch.columns], schema=exported)
+        for batch in batches
+    )

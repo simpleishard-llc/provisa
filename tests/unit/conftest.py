@@ -293,6 +293,17 @@ def _deployment_org_bound(request: pytest.FixtureRequest, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_test_reads_the_config_another_test_held():
+    """The API layer holds the platform config it last read until the file is loaded or written
+    (provisa.api.app ``_read_platform_config``): a process has one PROVISA_CONFIG. A test points
+    it at a file of its own, and putting the variable back is neither, so the next test built its
+    engine from that file. Each test starts with nothing held, and reads the config it runs on."""
+    app = sys.modules.get("provisa.api.app")
+    if app is not None:
+        app._platform_config_held = None
+
+
+@pytest.fixture(autouse=True)
 def _a_deployment_of_one_organization_unless_said():
     """The API layer says at import whether the deployment holds many organizations
     (provisa.api.app), and what a held organization's member may save asks it (REQ-1557:

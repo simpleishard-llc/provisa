@@ -359,33 +359,27 @@ def test_the_first_part_of_a_union_is_ordered_before_the_next_is_added(con):
     assert sorted(got) == [(1,), (2,), (3,), (12,)]
 
 
-@pytest.mark.parametrize(
-    "rest",
-    [
-        "RETURN count(*)",
-        "RETURN v.id, count(p) AS n",
-        "RETURN v.id ORDER BY count(p)",
-        "WITH v, count(p) AS n RETURN v.id, n",
-        "WITH DISTINCT p RETURN p.id",
-        "WITH p LIMIT 1 RETURN p.id",
-    ],
-)
-def test_rows_combined_over_several_relationships_are_refused_by_name(rest):
-    """Each relationship's rows are read apart, so they would be combined apart: a wrong count."""
-    with pytest.raises(CypherTranslateError, match="several relationships serve"):
-        _sql(("a", "b"), f"MATCH (p:Papers)-[:MOVES]->(v:Venues) {rest}")
+@pytest.mark.parametrize("columns", PAIRS)
+def test_rows_combined_over_several_relationships_are_combined_together(con, columns):
+    """Each relationship's rows are read apart and put together before a clause combines them
+    (test_cypher_aggregates_over_hops)."""
+    edges = _edges(columns)
+    hop = "MATCH (p:Papers)-[:MOVES]->(v:Venues)"
+    per_venue = Counter(Counter(v for _, v, _ in edges).items())
+    papers = Counter((p,) for p in {p for p, _, _ in edges})
+    for rest, expected in {
+        "RETURN count(*)": Counter([(len(edges),)]),
+        "RETURN v.id, count(p) AS n": per_venue,
+        "WITH v, count(p) AS n RETURN v.id, n": per_venue,
+        "WITH DISTINCT p RETURN p.id": papers,
+    }.items():
+        assert Counter(_answer(con, columns, f"{hop} {rest}")) == expected
+    (one,) = _answer(con, columns, f"{hop} WITH p LIMIT 1 RETURN p.id")
+    assert one in papers
 
 
-def test_a_statement_reads_each_combination_once():
-    """One SELECT per combination, and one for a type of one relationship, however many hops."""
-    two_hops = (
-        "MATCH (p:Papers)-[:MOVES]->(v:Venues) MATCH (p)-[:MOVES]->(w:Venues) "
-        "RETURN p.id, v.id, w.id"
-    )
-    assert [
-        _sql(c, two_hops)[0].count("SELECT") for c in [("a",), ("a", "b"), ("f", "a", "b")]
-    ] == [
-        1,
-        4,
-        9,
-    ]
+def test_an_aggregate_in_order_by_alone_is_refused_by_name():
+    """The rows are not grouped, so there is none to order by (openCypher refuses it)."""
+    for columns in (("a",), ("a", "b")):
+        with pytest.raises(CypherTranslateError, match="An aggregate in ORDER BY"):
+            _sql(columns, "MATCH (p:Papers)-[:MOVES]->(v:Venues) RETURN v.id ORDER BY count(p)")

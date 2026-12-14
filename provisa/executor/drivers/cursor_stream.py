@@ -177,7 +177,7 @@ class PooledArrowCursorStream(DirectArrowStream, PooledCursorStream):  # REQ-219
         import pyarrow as pa
 
         DirectArrowStream.__init__(self)
-        self._to_rows = to_rows
+        self.to_rows = to_rows
         self.schema = pa.schema([])
         PooledCursorStream.__init__(
             self,
@@ -190,9 +190,6 @@ class PooledArrowCursorStream(DirectArrowStream, PooledCursorStream):  # REQ-219
         )
         if self._cursor is not None:
             self.schema = self._cursor.schema
-
-    def to_rows(self, batch: Any) -> list[tuple]:
-        return self._to_rows(batch)
 
     # Async only for the DirectResultStream awaitable contract; fetches synchronously in-thread.
     async def fetch_arrow(self) -> Any:
@@ -297,14 +294,11 @@ class ArrowCursorStream(DirectArrowStream, CursorStream):  # REQ-2194
         import pyarrow as pa
 
         DirectArrowStream.__init__(self)
-        self._to_rows = to_rows
+        self.to_rows = to_rows
         self.schema = pa.schema([])
         CursorStream.__init__(self, open_cursor=open_cursor, execute=execute, cancel=cancel)
         if self._cursor is not None:
             self.schema = self._cursor.schema
-
-    def to_rows(self, batch: Any) -> list[tuple]:
-        return self._to_rows(batch)
 
     # Async only for the DirectResultStream awaitable contract; fetches synchronously in-thread.
     async def fetch_arrow(self) -> Any:

@@ -1528,9 +1528,9 @@ Ordenação por relacionamento é suportada via objetos aninhados:
 
 ```graphql
 {
-  orders(order_by: [{customers: {name: asc}}]) {
+  orders(order_by: [{customer: {name: asc}}]) {
     id
-    customers { name }
+    customer { name }
   }
 }
 ```

@@ -81,6 +81,7 @@ from provisa.compiler.sql_where import (
     _joins_row_level_to_one,
     RelationshipConditions,
     junction_hop,
+    order_names_relationship,
     where_names_relationship,
 )
 from provisa.transpiler.json_member import DIGITS, array_kind, member_kind, member_marker
@@ -103,6 +104,11 @@ def relation(
     if arguments:
         node.set("this", exp.Anonymous(this=node.this, expressions=arguments))
     return node
+
+
+def star_of(alias: str) -> exp.Column:
+    """``"alias".*``."""
+    return exp.Column(this=exp.Star(), table=ident(alias))
 
 
 # --- Row identity (REQ-2405) ---------------------------------------------------------------
@@ -197,23 +203,147 @@ def without_row_ids(tree: exp.Expr) -> exp.Expr:
 # --- Builders ------------------------------------------------------------------------------
 
 
+#: A value a read of a related row gives to order by, and one carried beside the rows it orders.
+READ_ORDER = "_order"
+CARRIED_ORDER = "__provisa_order"
+
+
+class RowOrder:  # REQ-202
+    """The order of a list's rows, ``table``'s read under ``alias``: an order_by's terms, and the
+    joins reading what they order by of the rows' related objects.
+
+    Each to-one relationship the order_by names is one read of its target, joined for the ordering
+    only: one row per join key -- the key and the values ordered by -- so the LEFT JOIN repeats
+    none of the list's rows, and one with no related row orders by null. It reads the target as a
+    selected field does (``grouped_read``), so governance applies the target's row rules and masks
+    to it: a row is never placed by a value its reader is not shown. A relationship of the related
+    object is a read nested in that object's."""
+
+    def __init__(
+        self,
+        ctx: CompilationContext,
+        table: TableMeta,
+        alias: str,
+        use_catalog: bool,
+        sources: StatementSources,
+    ) -> None:
+        self.ctx = ctx
+        self.table = table
+        self.alias = alias
+        self.use_catalog = use_catalog
+        self.sources = sources
+        self._related: dict[str, tuple[JoinMeta, RowOrder]] = {}
+        #: The values the rows are read for, each once (a related object's order alone).
+        self._values: list[exp.Expr] = []
+
+    @property
+    def _read_alias(self) -> str:
+        return f"{self.alias}{READ_ORDER}"
+
+    def terms(self, order_by: object) -> list[exp.Ordered]:  # object-ok: an order_by's value
+        """``order_by``'s terms, over the rows with :meth:`joins` joined to them."""
+        items = [order_by] if isinstance(order_by, dict) else order_by
+        return _order_items(
+            items,  # pyright: ignore[reportArgumentType]
+            self.alias,
+            self.table.table_id,
+            self.ctx.exposed_to_physical,
+            related=self._related_terms,
+        )
+
+    def _related_terms(self, field: str, order_by: dict) -> list[exp.Ordered]:
+        if field not in self._related:
+            join_meta = self.ctx.joins.get((self.table.type_name, field))
+            if join_meta is None or join_meta.cardinality not in ("many-to-one", "one-to-one"):
+                raise ValueError(f"order_by {field!r} is no to-one relationship of these rows")
+            self.sources.add_table(join_meta.target)
+            alias = f"{self.alias}_o{len(self._related) + 1}"
+            rows = RowOrder(self.ctx, join_meta.target, alias, self.use_catalog, self.sources)
+            self._related[field] = (join_meta, rows)
+        _, rows = self._related[field]
+        terms = rows.terms(order_by)
+        for term in terms:
+            if term.this not in rows._values:
+                rows._values.append(term.this.copy())
+            place = rows._values.index(term.this)
+            term.set("this", col(f"{READ_ORDER}{place}", rows._read_alias))
+        return terms
+
+    def joins(self) -> list[exp.Join]:
+        """The LEFT JOIN of each related object's read."""
+        return [self._join(join_meta, rows) for join_meta, rows in self._related.values()]
+
+    def _join(self, join_meta: JoinMeta, rows: RowOrder) -> exp.Join:
+        target = table_node(join_meta.target, self.use_catalog, rows.alias)
+        hop = junction_hop(join_meta, self.alias, rows.alias, self.use_catalog, self.sources)
+        if hop is not None:
+            beside = hop.from_joins()
+            keys = [(inner.copy(), outer.copy()) for inner, outer in hop.source_keys]
+        else:
+            beside = []
+            outer, inner = join_sides(
+                join_meta, self.alias, rows.alias, self.ctx, self.table.table_id
+            )
+            keys = [(inner, outer)]
+        key_names = [f"{READ_KEY}{i}" for i in range(len(keys))]
+        value_names = [f"{READ_ORDER}{i}" for i in range(len(rows._values))]
+        first = exp.Window(
+            this=exp.RowNumber(), partition_by=[inner.copy() for inner, _ in keys], over="OVER"
+        )
+        numbered = select(
+            [
+                *(as_(inner, name) for (inner, _), name in zip(keys, key_names)),
+                *(as_(value.copy(), name) for value, name in zip(rows._values, value_names)),
+                as_(first, READ_ROW),
+            ],
+            target,
+            joins=[*beside, *rows.joins()],
+        )
+        read = select(
+            [col(name) for name in (*key_names, *value_names)],
+            subquery(numbered, READ_ROWS),
+            where=exp.EQ(this=col(READ_ROW), expression=exp.Literal.number(1)),
+        )
+        on = [
+            exp.EQ(this=col(name, rows._read_alias), expression=outer)
+            for (_, outer), name in zip(keys, key_names)
+        ]
+        return left_join(subquery(read, rows._read_alias), all_of(on))
+
+    def carried(self, terms: list[exp.Ordered]) -> tuple[list[exp.Expr], list[exp.Ordered]]:
+        """The values of ``terms`` read of related objects, as columns the rows carry out of the
+        select :meth:`joins` are joined in, and ``terms`` over the rows carrying them."""
+        reads = {rows._read_alias for _, rows in self._related.values()}
+        columns: list[exp.Expr] = []
+        over: list[exp.Ordered] = []
+        for term in terms:
+            term = term.copy()
+            if isinstance(term.this, exp.Column) and term.this.table in reads:
+                name = f"{CARRIED_ORDER}{len(columns)}"
+                columns.append(as_(term.this.copy(), name))
+                term.set("this", col(name, self.alias))
+            over.append(term)
+        return columns, over
+
+
 def joined_order(
     field_node: FieldNode,
     join_meta: JoinMeta,
     join_alias: str,
     variables: dict | None,
     ctx: CompilationContext,
+    use_catalog: bool,
+    sources: StatementSources,
 ) -> tuple[exp.Ordered, ...]:
     """The terms of a relationship field's order_by over its joined rows. They arrive in no order a
     join promises, so the statement's ORDER BY ends with each ordered field's terms, a field's
-    before those of the fields nested in it (#406)."""
+    before those of the fields nested in it (#406). What they order by of a related object the
+    joined rows carry (``_lateral_join``)."""
     given = field_arg(field_node, "order_by", variables)
     if given is None:
         return ()
-    items = [given] if isinstance(given, dict) else given
-    return tuple(
-        _order_items(items, join_alias, join_meta.target.table_id, ctx.exposed_to_physical)
-    )
+    rows = RowOrder(ctx, join_meta.target, join_alias, use_catalog, sources)
+    return tuple(rows.carried(rows.terms(given))[1])
 
 
 def _lateral_join(
@@ -249,11 +379,21 @@ def _lateral_join(
     args = _field_args(field_node, variables)
     _tid = join_meta.target.table_id
     _e2p = exposed_to_physical or {}
+    # REQ-202: the target's rows are read beside those of the related objects they are ordered by.
+    related_order = None
+    if order_names_relationship(args.get("order_by")):
+        if relationships is None:
+            raise ValueError("an order_by a related object's fields needs the compilation context")
+        related_order = RowOrder(
+            relationships.ctx, join_meta.target, join_alias, use_catalog, relationships.sources
+        )
+    # Beside another table, a bare column could be that table's: the target's are qualified.
+    qualifier = join_alias if hop is not None or related_order is not None else None
     if join_meta.target_expr is not None:
         _lat_tgt_expr = aliased(join_meta.target_expr, join_alias)
     else:
         _lat_tgt_expr = join_column(
-            None,
+            qualifier,
             join_meta.target_column,
             join_meta.target_column_type,
             join_meta.source_column_type,
@@ -264,8 +404,6 @@ def _lateral_join(
         and "where" in args
         and where_names_relationship(args["where"], relationships.ctx, relationships.type_name)
     )
-    # Beside a junction, a bare column could be the junction's: the target's are qualified.
-    qualifier = join_alias if hop is not None else None
     # REQ-1163: a target read at its own time keeps it under the join's alias. The rows are always
     # read under it: the star is expanded by its table's alias, and a table with no alias of its
     # own expands under a physical name the statement's FROM no longer holds once it is renamed.
@@ -276,12 +414,11 @@ def _lateral_join(
         if isinstance(distinct_cols, str):
             distinct_cols = [distinct_cols]
         distinct = [col(_e2p.get((_tid, c), c), qualifier) for c in distinct_cols]
+    star = exp.Star() if qualifier is None else star_of(join_alias)
     if hop is not None:
-        star: exp.Expr = exp.Column(this=exp.Star(), table=ident(join_alias))
         joins = hop.from_joins()
         condition = hop.to_source.copy()
     else:
-        star = exp.Star()
         joins = []
         condition = exp.EQ(this=_lat_tgt_expr, expression=src_expr)
     if "where" in args:
@@ -304,7 +441,12 @@ def _lateral_join(
         order_by_val = args["order_by"]
         if isinstance(order_by_val, dict):
             order_by_val = [order_by_val]
-        order = _order_items(order_by_val, qualifier, _tid, exposed_to_physical)
+        if related_order is not None:
+            order = related_order.terms(order_by_val)
+            joins += related_order.joins()
+        else:
+            order = _order_items(order_by_val, qualifier, _tid, exposed_to_physical)
+    carried = related_order.carried(order)[0] if related_order is not None else []
     if distinct:
         # The key ends the order; only a caller that gives no compilation context names none.
         key = table_key(relationships.ctx, _tid, qualifier) if relationships is not None else []
@@ -317,7 +459,7 @@ def _lateral_join(
     if "offset" in args:
         offset = param(collector, _extract_non_negative_int(args["offset"], "offset"))
     rows = select(
-        [star],
+        [star, *carried],
         target,
         joins=joins,
         where=condition,
@@ -744,7 +886,11 @@ def grouped_read(
             **parts,  # pyright: ignore[reportArgumentType]
         )
 
-    order = list(joined_order(sel, join_meta, target_alias, variables, ctx))
+    order: list[exp.Ordered] = []
+    if "order_by" in args:
+        ordering = RowOrder(ctx, join_meta.target, target_alias, use_catalog, sources)
+        order = ordering.terms(args["order_by"])
+        inner_joins += ordering.joins()
     distinct = _distinct_columns(args, join_meta, target_alias, ctx)
 
     def numbered() -> exp.Select:
@@ -990,7 +1136,15 @@ def _collect_nested_columns(
                         nested_alias,
                         nested_join_meta.cardinality,
                         lateral,
-                        joined_order(nested_sel, nested_join_meta, nested_alias, variables, ctx),
+                        joined_order(
+                            nested_sel,
+                            nested_join_meta,
+                            nested_alias,
+                            variables,
+                            ctx,
+                            use_catalog,
+                            sources,
+                        ),
                     )
                 )
                 alias_counter, _child_lateral = _collect_nested_columns(
