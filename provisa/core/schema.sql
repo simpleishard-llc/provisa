@@ -3261,6 +3261,7 @@ CREATE TABLE IF NOT EXISTS replica_state (
     last_error_params JSONB,        -- and its params
     build_notes      JSONB,         -- what the last completed build had to say of its copy: [{code, params}]
     verified_at      TIMESTAMPTZ,   -- REQ-855: when its probe last found the source unchanged since the build
+    source_token     TEXT,          -- REQ-855: the probe's token just before the build read the source
     failed_at        TIMESTAMPTZ,
     failed_attempts  INTEGER NOT NULL DEFAULT 0,  -- builds failed in a row since the last completed
     waiting_on       TEXT,          -- why a requested build did not start on the last pass (a code)
@@ -3299,6 +3300,7 @@ ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS last_error_code TEXT;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS last_error_params JSONB;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS build_notes JSONB;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS source_token TEXT;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS failed_at TIMESTAMPTZ;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS failed_attempts INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS waiting_on TEXT;
