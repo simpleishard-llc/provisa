@@ -75,6 +75,7 @@ _CH = ClickHouseRelation(
         ("event_type", "String"),
         ("payload", "String"),
     ),
+    settings=(),
 )
 
 

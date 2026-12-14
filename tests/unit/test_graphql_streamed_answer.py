@@ -119,6 +119,7 @@ class _Reads:
 
     def __init__(self, monkeypatch: Any, rows: dict[str, Any], keep: Keep | None = None) -> None:
         self.opened: list[str] = []
+        self.routed: list[str] = []
         self.audits: list[tuple[int, bool]] = []
         # What each root read from a replica, and what each hit's audit row was given of it.
         self.replicas: dict[str, dict[tuple[str, str, str], datetime]] = {}
@@ -126,9 +127,21 @@ class _Reads:
         plans: dict[int, str] = {}
 
         async def _govern(statement: Any, role_id: str, **kw: Any) -> Any:
-            plan = _plan()
-            plans[id(plan)] = kw["compiled"].root_field
-            return plan
+            root = kw["compiled"].root_field
+
+            async def _route() -> Any:
+                self.routed.append(root)
+                plan = _plan()
+                plans[id(plan)] = root
+                return plan
+
+            if keep is None:
+                return await _route()
+            # One that opted into the cache is held for its answer (REQ-1897).
+            return stand_in_plan(route=Route.CACHE, route_when_missed=_route)
+
+        async def _routed(plan: Any, state: Any) -> Any:
+            return plan if plan.route_when_missed is None else await plan.route_when_missed()
 
         async def _open(plan: Any, state: Any) -> Any:
             root = plans[id(plan)]
@@ -143,6 +156,7 @@ class _Reads:
                 self.ages.append(data_age(plan, kw["cache_entry"], kw["cache_statement"]))
 
         monkeypatch.setattr(P, "govern_graphql_stream", _govern)
+        monkeypatch.setattr(P, "route_held", _routed)
         monkeypatch.setattr(P, "open_plan_rows", _open)
         monkeypatch.setattr(P, "finalize_audit", _audit)
         monkeypatch.setattr(P, "graphql_part_keep", lambda plan, state: keep)
@@ -468,7 +482,9 @@ async def test_a_kept_answer_streams_back_as_the_identical_document(monkeypatch)
     assert first.headers["X-Provisa-Cache"] == "MISS"
     assert len(_keys(store)) == 2  # kept: the answer's two parts
     opened = list(reads.opened)
+    assert reads.routed == ["orders", "pets"]
     hit, body = await _answer(prepared, store)
+    assert reads.routed == ["orders", "pets"]  # REQ-1897: nothing was routed for the hit
     assert body == missed == _buffered(prepared, rows)
     assert hit.headers["X-Provisa-Cache"] == "HIT"
     assert reads.opened == opened  # no cursor was opened for the hit
@@ -585,6 +601,9 @@ class _Scratch:
     def __init__(self, monkeypatch: Any, refused: str | None = None) -> None:
         self.drops: list[tuple[str, Any]] = []
         self.spawned: list[Any] = []
+        self.landed: list[str] = []
+        route = P.route_held
+        roots: dict[int, str] = {}
         govern = P.govern_graphql_stream
 
         async def _govern(statement: Any, role_id: str, **kw: Any) -> Any:
@@ -592,13 +611,26 @@ class _Scratch:
             if root == refused:
                 raise PermissionError(f"{root} is not yours to read")
             plan = await govern(statement, role_id, **kw)
+            if plan.route_when_missed is None:
+                return _landed(plan, root)
+            roots[id(plan)] = root
+            return plan
+
+        def _landed(plan: Any, root: str) -> Any:
+            self.landed.append(root)
             plan.scratch = (("loc", root),)
             return plan
+
+        async def _route(plan: Any, state: Any) -> Any:
+            if plan.route_when_missed is None:
+                return plan
+            return _landed(await route(plan, state), roots[id(plan)])
 
         async def _drop(scratch: Any, state: Any) -> None:
             self.drops += [(table, request_deadline.current()) for _loc, table in scratch]
 
         monkeypatch.setattr(P, "govern_graphql_stream", _govern)
+        monkeypatch.setattr(P, "route_held", _route)
 
         def _spawn(coro: Any, *, name: str) -> Any:
             self.spawned.append(spawn_background(coro, name=name))
@@ -623,7 +655,7 @@ def _two_roots(monkeypatch: Any, keep: Keep | None = None) -> tuple[list, _Reads
     return [_compiled("a", _FLAT), _compiled("b", _FLAT)], reads
 
 
-async def test_an_answer_from_the_cache_drops_what_was_landed_for_its_fields(monkeypatch):
+async def test_an_answer_from_the_cache_lands_nothing_for_its_fields(monkeypatch):
     keep = Keep(f"k-{uuid.uuid4().hex}", 60, frozenset())
     prepared, reads = _two_roots(monkeypatch, keep)
     scratch = _Scratch(monkeypatch)
@@ -631,8 +663,31 @@ async def test_an_answer_from_the_cache_drops_what_was_landed_for_its_fields(mon
     await _answer(prepared, store)
     assert reads.opened == ["a", "b"]
     assert scratch.dropped() == []  # both were run: their terminal's to drop
+    assert scratch.landed == ["a", "b"]
     hit, _body = await _answer(prepared, store)
     assert hit.headers["X-Provisa-Cache"] == "HIT"
+    assert scratch.landed == ["a", "b"]
+
+
+async def test_a_field_not_held_for_the_cache_is_answered_by_it_once_routed(monkeypatch):
+    """One that reads a row-level table by no key is routed first, which may refuse it (REQ-1915);
+    what was landed for the request is dropped when the cache then answers."""
+    keep = Keep(f"k-{uuid.uuid4().hex}", 60, frozenset())
+    prepared, reads = _two_roots(monkeypatch, keep)
+    govern = P.govern_graphql_stream
+
+    async def _govern(statement: Any, role_id: str, **kw: Any) -> Any:
+        plan = await govern(statement, role_id, **kw)
+        return await plan.route_when_missed() if kw["compiled"].root_field == "a" else plan
+
+    monkeypatch.setattr(P, "govern_graphql_stream", _govern)
+    scratch = _Scratch(monkeypatch)
+    store = _store()
+    _missed, whole = await _answer(prepared, store)
+    hit, body = await _answer(prepared, store)
+    assert hit.headers["X-Provisa-Cache"] == "HIT"
+    assert body == whole
+    assert reads.opened == ["a", "b"]
     assert scratch.dropped() == ["a", "b"]
 
 
