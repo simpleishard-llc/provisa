@@ -261,6 +261,7 @@ describe("saving a source sends its Cache TTL with the source", () => {
         replicate: 0,
         gqlNamingConvention: "graphql-default",
         allowedDomains: ["sales", "finance"],
+        approvalHook: true,
         mappingJson: null,
       } as Partial<Source>),
     ];
@@ -272,6 +273,7 @@ describe("saving a source sends its Cache TTL with the source", () => {
       replicate: 0,
       gqlNamingConvention: "graphql-default",
       allowedDomains: ["sales", "finance"],
+      approvalHook: true,
       loadProtected: false,
     });
     expect(updateSource).toHaveBeenCalledTimes(1);
@@ -284,5 +286,46 @@ describe("saving a source sends its Cache TTL with the source", () => {
     ]) {
       expect(followUp).not.toHaveBeenCalled();
     }
+  });
+
+  it("sets the approval flag on the Governance section, sent with the source (REQ-204)", async () => {
+    SOURCES = [
+      source({
+        id: "sales-pg",
+        type: "postgresql",
+        host: "db",
+        port: 5432,
+        database: "sales",
+        username: "u",
+        approvalHook: false,
+        mappingJson: null,
+      } as Partial<Source>),
+    ];
+    await openForEdit("sales-pg");
+    await userEvent.click(await screen.findByTestId("source-section-governance"));
+    const flag = await screen.findByRole("checkbox", { name: "Requires approval" });
+    expect(flag).not.toBeChecked();
+    await userEvent.click(flag);
+    expect(await save()).toMatchObject({ approvalHook: true });
+  });
+
+  it("saves the approval flag of a source with a register route of its own after it (REQ-204)", async () => {
+    SOURCES = [
+      source({
+        id: "spacex",
+        type: "graphql_remote",
+        path: "https://api.example.test/graphql",
+        allowedDomains: ["sales"],
+        approvalHook: false,
+        mappingJson: null,
+      } as Partial<Source>),
+    ];
+    await openForEdit("spacex");
+    await userEvent.click(await screen.findByTestId("source-section-governance"));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Requires approval" }));
+    await userEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(updateSourceAllowedDomains).toHaveBeenCalledWith("spacex", ["sales"], true),
+    );
   });
 });
