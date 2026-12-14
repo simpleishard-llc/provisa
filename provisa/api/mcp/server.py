@@ -644,7 +644,6 @@ def build_mcp_server(state: Any):
         )
 
     @mcp.tool()
-    @_in_request_span(_tracer, "mcp.run_sql", transport="mcp")  # REQ-1910
     async def run_sql(
         sql: str,
         ctx: Context,
@@ -659,31 +658,27 @@ def build_mcp_server(state: Any):
         results-store handle (presigned URL, row count, expiry) instead, as redirect_format parquet
         or orc; a large result may be redirected unasked."""
         # A result over the operator's threshold is redirected when the operator has enabled it.
-        # REQ-1882: governance and execution run on this call's request thread; the license nag
-        # below writes to the MCP session, whose streams belong to the MCP loop, so it stays here.
+        # REQ-1882: governance and execution run on this call's request thread, as every tool's
+        # do (_governed); the log notifications and the license nag below write to the MCP
+        # session, whose streams belong to the MCP loop, so they stay here.
         from provisa.core.statement_warnings import collecting
 
-        # REQ-1350: one collector for the call (the request thread runs in a copy of this
-        # context); what the answer says about itself goes in the result, under "warnings",
-        # and as a warning log notification.
+        # REQ-1350: one collector for the call (_governed's, opened inside it, is the same list);
+        # what the answer says about itself goes in the result, under "warnings", and as a
+        # warning log notification.
         with collecting() as found:
-            result = await run_on_request_thread(
-                lambda: _within_request(
-                    lambda: _as_principal(
-                        lambda: tools.run_sql(
-                            state,
-                            _role(role),
-                            sql,
-                            limit=limit,
-                            offset=offset,
-                            redirect=redirect,
-                            redirect_format=redirect_format,
-                        )
-                    ),
-                    "MCP run_sql",
-                )
+            result = await _governed(
+                "run_sql",
+                lambda: tools.run_sql(
+                    state,
+                    _role(role),
+                    sql,
+                    limit=limit,
+                    offset=offset,
+                    redirect=redirect,
+                    redirect_format=redirect_format,
+                ),
             )
-        result = _with_warnings(result, found)
         for warning in found:
             await _log_to_session(ctx, "warning", warning.message)
         await _emit_mcp_nag(ctx)  # REQ-1137: out-of-band license nag, once per session
