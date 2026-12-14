@@ -132,6 +132,9 @@ class BoltSession:
         self._identity: Any = None
         # All role_ids the authenticated user holds; each surfaces as a "provisa_<role>" database.
         self.roles: list[str] = []
+        # REQ-1235, REQ-802: signed in to a multi-tenant deployment, whose roles are held org by
+        # org: they are read once the session's org is known (_read_org_roles), by its first RUN.
+        self._roles_unread: bool = False
         # What the home database acts as (REQ-2155): the comma-separated set of every held role,
         # acting as their union; a personal access token's first live scope (REQ-1263).
         self.default_role: str | None = None
@@ -364,6 +367,11 @@ class BoltSession:
         identity = await self._authenticate(app_state, scheme, principal, credentials)
         if identity is None:
             return None
+        if getattr(app_state, "multitenancy", False):
+            self._credential_org = identity.active_org_id
+            self._identity = identity
+            self._roles_unread = True
+            return identity.user_id, []
         roles = await self._selectable_roles(app_state, identity)
         if not roles:
             return None
@@ -411,15 +419,41 @@ class BoltSession:
         except (ValueError, jwt.PyJWTError):
             return None
 
+    def _signed_in(self, resolved: tuple[str, list[str]]) -> None:
+        self.user_id, self.roles = resolved
+        self.role_id = None if self._roles_unread else self.roles[0]
+        self.state = State.READY
+
+    async def _read_org_roles(self, app_state: Any) -> None:
+        """The roles the session's principal holds in the org it resolved, read there (REQ-1235,
+        REQ-802): what it holds in another org, the deployment's own included, is not held here.
+        One that holds none is refused by name (:class:`NoRoleHeld`)."""
+        from provisa.auth.held_assignments import default_request
+        from provisa.core.request_context import reset_current_org, set_current_org
+
+        org_id = self._bound_org()
+        token = set_current_org(org_id)
+        try:
+            roles = await self._selectable_roles(app_state, self._identity, org_id)
+            if not roles:
+                raise NoRoleHeld(self._identity.user_id)
+            self.default_role = default_request(app_state, self._identity, roles[0], roles)
+        finally:
+            reset_current_org(token)
+        self.roles = roles
+        self.role_id = roles[0]
+        self._roles_unread = False
+
     @staticmethod
-    async def _selectable_roles(app_state, identity) -> list[str]:
+    async def _selectable_roles(app_state, identity, org_id: str | None = None) -> list[str]:
         """The roles this identity may select, mapped role first (REQ-273, REQ-551).
 
         The server derives them from the validated identity — the claim-mapped role plus its
         assignments, or a personal access token's scopes its owner still holds, as every transport
         reads them (provisa.auth.held_assignments.sign_in_roles) — and keeps only those that exist
         as compiled contexts. A role the identity does not hold is not
-        selectable, whatever database the client names.
+        selectable, whatever database the client names. ``org_id`` is the org they are read in on
+        a multi-tenant deployment; unnamed, the credential's own.
         """
         from provisa.auth.held_assignments import sign_in_roles
 
@@ -427,7 +461,9 @@ class BoltSession:
             # No admin default: an identity matching no mapping rule is refused, not escalated.
             raise RuntimeError("bolt auth requires auth.default_role to be configured")
         try:
-            _acts_as, ordered = await sign_in_roles(app_state, identity, identity.active_org_id)
+            _acts_as, ordered = await sign_in_roles(
+                app_state, identity, identity.active_org_id if org_id is None else org_id
+            )
         except NoRoleHeld:
             # REQ-120, REQ-802: refused by name, as every wire sign-in refuses it (handle_hello).
             raise
@@ -595,9 +631,7 @@ class BoltSession:
                     f"Invalid credentials for principal {principal!r}",
                 )
                 return
-            self.user_id, self.roles = resolved
-            self.role_id = self.roles[0]
-            self.state = State.READY
+            self._signed_in(resolved)
         else:
             # Bolt 5.x: wait for LOGON
             self.state = State.AUTHENTICATION
@@ -636,15 +670,17 @@ class BoltSession:
                 f"Invalid credentials for principal {principal!r}",
             )
             return
-        self.user_id, self.roles = resolved
-        self.role_id = self.roles[0]
-        self.state = State.READY
+        self._signed_in(resolved)
         self.send_success({})
 
     def handle_logoff(self) -> None:
         self.user_id = None
         self._credential_org = None
         self._identity = None
+        # The org was resolved for the principal that left; the next one's is resolved for it.
+        self.org_id = None
+        self._org_resolved = False
+        self._roles_unread = False
         self.roles = []
         self.default_role = None
         self.role_id = None
@@ -694,7 +730,7 @@ class BoltSession:
         self._result_redirect = None
         self._pull_offset = 0
         if self.state != State.DEFUNCT:
-            self.state = State.READY if self.role_id else State.AUTHENTICATION
+            self.state = State.READY if self.role_id or self._roles_unread else State.AUTHENTICATION
         self.send_success({})
 
     def handle_begin(self, fields: list[Any]) -> None:
@@ -828,7 +864,7 @@ class BoltSession:
         from provisa.security.meta_role import RoleNotHeld
 
         derived_held: Callable[[str], bool] | None = None
-        if self.roles and self.state != State.FAILED:
+        if (self.roles or self._roles_unread) and self.state != State.FAILED:
             # A derived role the session holds is known only in its org (REQ-2057, REQ-1952): the
             # org is resolved before the database's roles are checked.
             try:
@@ -836,6 +872,12 @@ class BoltSession:
             except OrgResolutionError as exc:
                 self.send_failure("Neo.ClientError.Security.Forbidden", str(exc))
                 return
+            if self._roles_unread:
+                try:
+                    await self._read_org_roles(_app_state)
+                except NoRoleHeld as refused:
+                    self.send_failure("Neo.ClientError.Security.Unauthorized", str(refused))
+                    return
             derived_held = self._derived_held(_app_state)
         try:
             resolved = self._resolve_db(db, derived_held) if self.roles else None

@@ -21,6 +21,7 @@ credentials": the credential was valid."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from types import SimpleNamespace
 from typing import Any
 
@@ -213,3 +214,122 @@ def test_where_roles_are_claims_the_claims_are_what_is_held(monkeypatch, holding
     state = _state("claims", multitenancy=True)
     _bind_org(monkeypatch, state, ["analyst"], ["platform_admin"])
     assert judged == [True]
+
+
+# --- the org the first RUN names ------------------------------------------------------------------
+
+
+@pytest.fixture
+def ran(monkeypatch) -> list[tuple[str, str]]:
+    """Each RUN that reached execution: the org it was bound to and the role it acts as."""
+    from provisa.bolt import session as bolt_session
+    from provisa.core.request_context import current_org
+
+    reached: list[tuple[str, str]] = []
+    held = {
+        ("grace", "default"): ["org_admin"],
+        ("grace", "acme"): ["analyst"],
+        ("heidi", "acme"): ["steward"],
+    }
+
+    async def _assigned(db_pool, identity, default_assignments):  # noqa: ARG001  # the reader's
+        named = held.get((identity.user_id, current_org.get()), [])
+        return [RoleAssignment(r, "*") for r in named]
+
+    async def _org_roles(org_id, roles_now=None):  # noqa: ARG001  # the reader's
+        return {r: {"capabilities": []} for r in ("analyst", "org_admin", "steward")}
+
+    async def _resolve(state, *, requested_org=None, **kw):  # noqa: ARG001  # the resolver's
+        assert requested_org is not None
+        return requested_org
+
+    async def _nothing(*_a, **_k):
+        return None
+
+    async def _executed(cypher, parameters, role_id, **kw):  # noqa: ARG001  # the executor's
+        reached.append((current_org.get() or "", role_id))
+        return ["id"], [[1]], None
+
+    @contextlib.asynccontextmanager
+    async def _graph_session(self, app_state, *, writes):  # noqa: ARG001  # the session's
+        yield None
+
+    class _ByName(_Provider):
+        async def validate_token(self, token: str) -> AuthIdentity:
+            return AuthIdentity(user_id=token, email=None, display_name=None, roles=[])
+
+    async def _orgs(self):  # noqa: ARG001  # the session's
+        return ["acme", "default"]
+
+    monkeypatch.setattr(held_assignments, "read_assignments", _assigned)
+    monkeypatch.setattr(held_assignments, "org_roles", _org_roles)
+    monkeypatch.setattr(
+        "provisa.auth.wiring.build_auth_provider",
+        lambda auth_config, admin_pool=None: _ByName([]),  # noqa: ARG005  # the builder's
+    )
+    monkeypatch.setattr("provisa.api.org_resolve.resolve_session_org", _resolve)
+    monkeypatch.setattr("provisa.api.app.ensure_serving_runtime", _nothing)
+    monkeypatch.setattr("provisa.security.role_probe.suspended", _nothing)
+    monkeypatch.setattr("provisa.security.role_probe.record", _nothing)
+    monkeypatch.setattr("provisa.executor.redirect.delivery_from_request", lambda **_k: None)
+    monkeypatch.setattr(bolt_session, "_execute_cypher", _executed)
+    monkeypatch.setattr(BoltSession, "_graph_session", _graph_session)
+    monkeypatch.setattr(BoltSession, "_member_orgs", _orgs)
+    monkeypatch.setattr(
+        BoltSession, "_principal_scope", lambda self, state, role: contextlib.nullcontext()
+    )
+    state = _state("provisa", multitenancy=True)
+    state.config = None
+    _serve(monkeypatch, state)
+    return reached
+
+
+async def _sign_in(session: _Recorded, user: str) -> None:
+    await session.handle_logon([dict(_BEARER, credentials=user)])
+
+
+async def _run(session: _Recorded, database: str) -> None:
+    await session.handle_run(["MATCH (n:Orders) RETURN n.id AS id", {}, {"db": database}])
+    session.handle_reset()  # the request ends: its records are not pulled
+
+
+async def test_a_member_of_one_organization_signs_in_and_reads_there(ran):
+    """What heidi holds she holds in acme, and the deployment's own org gives her no role."""
+    session = _Recorded((5, 4))
+    await _sign_in(session, "heidi")
+    await _run(session, "acme.provisa_steward")
+    assert session.failures == []
+    assert ran == [("acme", "steward")]
+
+
+async def test_a_role_is_held_in_the_organization_it_was_given_in(ran):
+    session = _Recorded((5, 4))
+    await _sign_in(session, "grace")
+    await _run(session, "acme.provisa_org_admin")
+    assert ran == []
+    assert [code for code, _ in session.failures] == ["Neo.ClientError.Security.Forbidden"]
+
+    session = _Recorded((5, 4))
+    await _sign_in(session, "grace")
+    await _run(session, "acme.provisa_analyst")
+    assert (session.failures, session.roles) == ([], ["analyst"])
+    assert ran == [("acme", "analyst")]
+
+
+async def test_one_holding_no_role_in_the_organization_named_is_refused_by_name(ran):
+    session = _Recorded((5, 4))
+    await _sign_in(session, "heidi")
+    await _run(session, "default.provisa_steward")
+    assert ran == []
+    assert session.failures == [(_UNAUTHORIZED, "'heidi' holds no role in this organization")]
+
+
+async def test_a_session_signed_in_again_resolves_its_own_organization(ran):
+    session = _Recorded((5, 4))
+    await _sign_in(session, "heidi")
+    await _run(session, "acme.provisa_steward")
+    session.handle_logoff()
+    await _sign_in(session, "grace")
+    await _run(session, "default.provisa_org_admin")
+    assert session.failures == []
+    assert ran == [("acme", "steward"), ("default", "org_admin")]
