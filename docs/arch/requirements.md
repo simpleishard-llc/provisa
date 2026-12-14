@@ -172,7 +172,7 @@ Pluggable operation approval hook for enterprises with complex ABAC that can't b
 
 **Status:** ✅ complete · **Priority:** MAY · **Type:** behavioral
 
-Approval hook scoping: per-table (`approval_hook: true`), per-source (`approval_hook: true` on source config), or global (`auth.approval_hook`). Compiler checks at query time: if no table in the query has approval_hook enabled (directly, via source, or global), skip the call entirely. Zero overhead for unscoped tables.
+Approval hook scoping: per-table (`approval_hook: true`), per-source (`approval_hook: true` on source config), or global (`auth.approval_hook`). Compiler checks at query time: if no table in the query has approval_hook enabled (directly, via source, or global), skip the call entirely. Zero overhead for unscoped tables. (Amended 2026-12-13, FLAGS PER ORG AND ENVIRONMENT:) each organization and environment is judged by the flags its own tables and sources carry, on every protocol; a flag set in one never applies to, or is missing from, another. A flag that cannot be read stops that build and names the cause. Flags are kept while no hook is configured, so one configured later finds them. The table and source forms show and set the flag.
 
 **Use case:** Scoped hook evaluation skips the approval call entirely for unscoped tables, keeping overhead at zero.
 
