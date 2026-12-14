@@ -37,6 +37,7 @@ from provisa.transpiler import (
     distinct_rows,
     function_macros,
     json_standard,
+    null_order,
     opengauss_bytea_like,
     opengauss_regexp,
     pg_forms_enum,
@@ -2864,6 +2865,8 @@ def _lowered(
         # REQ-2236: last, so a lower() or upper() any step wrote folds every letter as PostgreSQL's
         # does, in the form the ClickHouse product (engine_kind) runs.
         tree = clickhouse_case_fold.folded(tree, engine_kind)
+    # REQ-2404: after every step that writes an ORDER BY or a relation it reads.
+    tree = null_order.plain_keys(tree, target_dialect)
     if json_build_object:
         if target_dialect != "postgres":
             raise ValueError(f"json_build_object is PostgreSQL's; the target is {target_dialect}")
