@@ -40,6 +40,7 @@ import httpx
 
 from provisa.api.metadata_export.purview import API_VERSION
 from tests.integration.cloud_run_tag import run_tags, run_token
+from tests.workflow_log import masked
 
 ARM = "https://management.azure.com"
 ARM_SCOPE = f"{ARM}/.default"
@@ -76,7 +77,7 @@ def token(creds: dict[str, str], scope: str) -> str:
         timeout=60,
     )
     response.raise_for_status()
-    return response.json()["access_token"]
+    return masked(response.json()["access_token"])
 
 
 def _client(creds: dict[str, str], scope: str) -> httpx.Client:

@@ -582,13 +582,19 @@ def prefetch_connector_bundles() -> None:
 
 
 async def sandbox_demo(pool: Any, org_id: str) -> PublishedDemo:
-    """The published demo sandbox ``org_id`` was opened from, read from its record in the
-    control plane (``demo_sandboxes``, written before the sandbox's process is started). A sandbox
-    with no record, or whose demo is no longer published, is refused by name."""
+    """The published demo sandbox ``org_id`` is opened from: as its supervisor names it to the
+    process it starts for an open (``SANDBOX_DEMO_ENV``), else -- a supervisor started since --
+    read from its record in the control plane (``demo_sandboxes``). A sandbox with neither, or
+    whose demo is no longer published, is refused by name."""
+    import os
+
     from sqlalchemy import select
 
+    from provisa.api.sandbox_tier import SANDBOX_DEMO_ENV
     from provisa.core.schema_admin import demo_sandboxes
 
+    if (named := os.environ.get(SANDBOX_DEMO_ENV)) is not None:
+        return published_demo(named)
     async with pool.acquire() as conn:
         row = (
             await conn.execute_core(
@@ -1255,6 +1261,16 @@ class TemplateBuilds:
         it failed."""
         with self._lock:
             return any(demo.name == name for demo, _build in self._waiting)
+
+    def place(self, name: str) -> dict[str, int | None] | None:
+        """Where demo ``name``'s template waits to be taken (``position``, 1 is next), with no
+        estimate of how long: this queue keeps no history of its builds; None when it does not
+        wait."""
+        with self._lock:
+            names = [demo.name for demo, _build in self._waiting]
+            if name not in names:
+                return None
+            return {"position": 1 + names.index(name), "estimated_seconds": None}
 
     def prefer(self, name: str) -> bool:
         """A visitor asks for demo ``name``: it goes ahead of every demo not asked for, behind

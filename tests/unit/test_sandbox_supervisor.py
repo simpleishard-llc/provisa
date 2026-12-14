@@ -458,28 +458,73 @@ async def test_the_ui_server_reaches_each_sandbox_and_each_demos_opening_at_its_
         },
     )
     route = ui_server.resolve_api_base
-    assert await route("data/sql", {"host": f"{SANDBOX_A}.provisa.dev"}) == "https://10.0.0.7:8201"
     assert (
-        await route("data/sql", {"host": "cloud.provisa.dev", "x-org-provisa": SANDBOX_B})
+        await route("GET", "data/sql", {"host": f"{SANDBOX_A}.provisa.dev"})
+        == "https://10.0.0.7:8201"
+    )
+    assert (
+        await route("GET", "data/sql", {"host": "cloud.provisa.dev", "x-org-provisa": SANDBOX_B})
         == "https://10.0.0.7:8202"
     )
-    assert await route("public/demos/weblogs", {"host": "cloud.provisa.dev"}) == (
+    assert await route("GET", "public/demos/weblogs", {"host": "cloud.provisa.dev"}) == (
         "https://10.0.0.7:8200"
     )
-    assert await route("sandboxes/weblogs", {"host": "cloud.provisa.dev"}) == (
+    assert await route("GET", "sandboxes/weblogs", {"host": "cloud.provisa.dev"}) == (
         "https://10.0.0.7:8200"
     )
     # A sandbox's own close goes to its process; with no sandbox named it is the deployment's.
-    assert await route("sandboxes/closing", {"host": f"{SANDBOX_A}.provisa.dev"}) == (
+    assert await route("GET", "sandboxes/closing", {"host": f"{SANDBOX_A}.provisa.dev"}) == (
         "https://10.0.0.7:8201"
     )
-    assert await route("sandboxes/closing", {"host": "cloud.provisa.dev"}) == "http://provisa:8000"
-    assert await route("data/sql", {"host": "acme.provisa.dev"}) == "http://provisa:8000"
+    assert (
+        await route("GET", "sandboxes/closing", {"host": "cloud.provisa.dev"})
+        == "http://provisa:8000"
+    )
+    assert await route("GET", "data/sql", {"host": "acme.provisa.dev"}) == "http://provisa:8000"
     # Each org's answer is held briefly: the supervisor was asked once per org.
     assert sorted(asked) == sorted([SANDBOX_A, SANDBOX_B, TEMPLATE])
     ui_server.forget_child("https://10.0.0.7:8201")
-    await route("data/sql", {"host": f"{SANDBOX_A}.provisa.dev"})
+    await route("GET", "data/sql", {"host": f"{SANDBOX_A}.provisa.dev"})
     assert asked.count(SANDBOX_A) == 2
+
+
+async def test_the_ui_server_says_which_ask_opens_a_demo(monkeypatch):
+    """The supervisor starts the sandbox's own process beside its template's for an open only: not
+    for a status ask, nor for a visitor's write to their own sandbox."""
+    import provisa.ui_server as ui_server
+
+    _routed(
+        monkeypatch,
+        {
+            SANDBOX_A: httpx.Response(200, json={"org": SANDBOX_A, "port": 8201, "pid": 11}),
+            TEMPLATE: httpx.Response(200, json={"org": TEMPLATE, "port": 8200, "pid": 10}),
+        },
+    )
+    sent: list[str] = []
+    mocked = ui_server.httpx.AsyncClient
+
+    def client(**kwargs):
+        async def note(request: httpx.Request) -> None:
+            sent.append(f"{request.url.path}?{request.url.query.decode()}")
+
+        return mocked(event_hooks={"request": [note]}, **kwargs)
+
+    monkeypatch.setattr(ui_server.httpx, "AsyncClient", client)
+    cloud = {"host": "cloud.provisa.dev"}
+    for method, path, headers in (
+        ("GET", "public/demos/weblogs/status", cloud),
+        ("POST", "public/demos/weblogs", cloud),
+        ("POST", "sandboxes/weblogs", cloud),
+        ("POST", "data/sql", {"host": f"{SANDBOX_A}.provisa.dev"}),
+    ):
+        ui_server._child_routes.clear()
+        await ui_server.resolve_api_base(method, path, headers)
+    assert sent == [
+        f"/children/{TEMPLATE}?",
+        f"/children/{TEMPLATE}?opening=1",
+        f"/children/{TEMPLATE}?opening=1",
+        f"/children/{SANDBOX_A}?",
+    ]
 
 
 async def test_the_ui_server_passes_on_the_supervisors_refusal(monkeypatch):
@@ -488,7 +533,7 @@ async def test_the_ui_server_passes_on_the_supervisors_refusal(monkeypatch):
     body = {"detail": "Every sandbox process is in use (8)", "code": "sandbox.at_capacity"}
     _routed(monkeypatch, {SANDBOX_A: httpx.Response(503, json=body)})
     with pytest.raises(ui_server.SandboxProcessRefused) as refused:
-        await ui_server.resolve_api_base("data/sql", {"host": f"{SANDBOX_A}.provisa.dev"})
+        await ui_server.resolve_api_base("GET", "data/sql", {"host": f"{SANDBOX_A}.provisa.dev"})
     assert (refused.value.status, refused.value.body) == (503, body)
     assert ui_server._is_sandbox_base("https://10.0.0.7:8203")
     assert not ui_server._is_sandbox_base("http://provisa:8000")
