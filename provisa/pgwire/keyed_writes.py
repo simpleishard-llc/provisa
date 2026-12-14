@@ -86,8 +86,8 @@ def _reads(node: exp.Expr, name: str) -> bool:
 def split(tree: exp.Expr) -> TwoStepWrite:
     """``tree`` -- a governed write in the WITH-led form (:func:`leads_with_a_write`) -- as its two
     steps. ``tree`` is not changed."""
-    from provisa.compiler.stage2 import KEY_MARK
     from provisa.compiler.write_admission import WriteFormNotSupported, _target, the_write
+    from provisa.core.domain_policy import KEY_MARK
 
     found = the_write(tree)  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
     assert found is not None
