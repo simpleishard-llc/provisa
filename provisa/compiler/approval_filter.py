@@ -29,7 +29,9 @@ from typing import TYPE_CHECKING
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
-from provisa.compiler.rls import Grant, Rule, all_of, every_row, read_rule
+from provisa.compiler.governed_relation import SOURCE_NAME
+from provisa.compiler.rls import Grant, Rule, RuleNameUnanswered, all_of, every_row, read_rule
+from provisa.core.domain_policy import ReservedPrefixName
 
 if TYPE_CHECKING:
     from provisa.compiler.stage2 import GovernanceContext
@@ -65,6 +67,8 @@ def _condition(text: str) -> Rule:
         condition = read_rule(text)
     except SqlglotError as unreadable:
         raise FilterNotApplicable(_NOT_ONE_CONDITION) from unreadable
+    except (ReservedPrefixName, RuleNameUnanswered) as refused:  # REQ-266, REQ-039
+        raise FilterNotApplicable(f"its filter is no row rule: {refused}") from refused
     if (
         not isinstance(condition.unnest(), _CONDITIONS)
         or condition.find(*_NEVER_HELD) is not None
@@ -107,6 +111,8 @@ def _rule_name(gov: "GovernanceContext", table_id: int, name: str) -> str | None
 def _as_rule_of(conjunct: Rule, gov: "GovernanceContext", table_id: int) -> Rule:
     """``conjunct`` as a row rule of ``table_id``: its columns by the table's own names, bare as a
     row rule's are."""
+    from provisa.compiler.stage2 import _own_rule
+
     rule = conjunct.copy()
     for column in _own_columns(rule):
         name = _rule_name(gov, table_id, column.name)
@@ -117,6 +123,12 @@ def _as_rule_of(conjunct: Rule, gov: "GovernanceContext", table_id: int) -> Rule
         column.set("this", exp.to_identifier(name, quoted=True))
         for part in ("table", "db", "catalog"):
             column.set(part, None)
+    try:
+        # Governance puts it on the row under its own name (REQ-039) and refuses a rule with a
+        # name left open there: refused here, as the hook's answer.
+        _own_rule(gov, table_id, rule, SOURCE_NAME)
+    except RuleNameUnanswered as refused:
+        raise FilterNotApplicable(f"its filter is no row rule: {refused}") from refused
     return rule
 
 

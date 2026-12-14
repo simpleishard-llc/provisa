@@ -1084,7 +1084,7 @@ async def _upsert_single_table(
     await table_repo.upsert(
         conn,
         tbl,
-        declared=canonical_keys(kind, tbl.table_name),  # REQ-1923, REQ-2282
+        declared=canonical_keys(kind, tbl),  # REQ-1923, REQ-2282
         withdrawn=tbl.withdrawn,
         config_foreign_keys=foreign_keys,
     )

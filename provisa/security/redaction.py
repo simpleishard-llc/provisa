@@ -262,6 +262,9 @@ class Redactor:
         the client's form) by the bare marker, a marker already in the text losing its name too."""
         if not text:
             return text
+        from provisa.core.domain_policy import without_key_marks
+
+        text = without_key_marks(text)  # REQ-039: an internal name is in no record and no answer
         if self._literal is not None:
             text = self._literal.sub(lambda m: _marker(self._names[m.group(0)], named), text)
         for name, replace in self._patterns:

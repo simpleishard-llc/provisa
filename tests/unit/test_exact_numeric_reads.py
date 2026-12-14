@@ -52,6 +52,21 @@ def test_only_the_columns_read_are_read_and_the_wide_one_is_cast_at_its_source()
     )
 
 
+def test_the_columns_of_another_governed_relation_are_not_read_of_the_wide_one():
+    """Every governed relation reads its table by one name (REQ-039)."""
+    out = _read(
+        'SELECT "x"."amount", "y"."name" FROM (SELECT "_provisa_source"."amount" AS "amount" '
+        'FROM "src"."public"."t" AS "_provisa_source") AS "x" CROSS JOIN '
+        '(SELECT "_provisa_source"."name" AS "name", "_provisa_source"."id" AS "id" '
+        'FROM "src"."public"."u" AS "_provisa_source") AS "y"'
+    )
+    # The column and the flag of a value its cast changed: nothing of the other relation's.
+    assert (
+        '\'SELECT CAST("amount" AS DECIMAL(38, 6)) AS "amount", '
+        '"amount" <> CAST("amount" AS DECIMAL(38, 6)) AS "provisa_rounds_1" FROM "remote"."t"\''
+    ) in out
+
+
 def test_the_flag_of_a_changed_value_never_takes_a_registered_columns_name():
     held = WideTable(("provisa_rounds_1", "amount"), {"amount": "numeric(38,6)"})
     tree = sqlglot.parse_one('SELECT * FROM "src"."public"."t"', read="duckdb")

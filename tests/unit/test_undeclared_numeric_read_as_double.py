@@ -168,7 +168,9 @@ def test_a_regex_mask_has_made_the_column_text_and_is_not_cast(pg):
 def test_a_truncate_mask_has_made_the_column_something_else_and_is_not_cast():
     gov = _gov(ratio=MaskingRule(mask_type=MaskType.truncate, precision="month"))
     governed = apply_governance("SELECT ratio FROM sales.orders", gov)
-    assert "CAST(" not in governed and 'DATE_TRUNC(\'MONTH\', "orders"."ratio")' in governed
+    assert (
+        "CAST(" not in governed and 'DATE_TRUNC(\'MONTH\', "_provisa_source"."ratio")' in governed
+    )
 
 
 def test_a_fake_is_read_through_its_projection_and_cast():
