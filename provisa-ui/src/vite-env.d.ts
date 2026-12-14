@@ -55,6 +55,7 @@ declare module "*.graphql" {
   export const RefreshKaggleSource: DocumentNode;
   export const AvailableColumns: DocumentNode;
   export const AvailableColumnsMetadata: DocumentNode;
+  export const TextProposal: DocumentNode;
   export const AvailableFunctions: DocumentNode;
   export const ColumnDependents: DocumentNode;
   export const GenerateColumnDescription: DocumentNode;

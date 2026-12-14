@@ -698,6 +698,9 @@ export function RegisterTableForm({
   useEffect(() => {
     if (globTables !== null) setTicked(globTables ? globTables.split("\n") : []);
   }, [globTables, setTicked]);
+  const combinedOf = combine.combining
+    ? { reference: combine.preview?.referenceTable ?? null }
+    : undefined;
   const registerCombined = () => {
     if (!required.validate()) return;
     const outcome = combine.combined(t);
@@ -967,7 +970,7 @@ export function RegisterTableForm({
             </FormField>
           )}
         </FormIdentifiers>
-        {listsTables && <ProseColumnsField {...manyTables.prose} />}
+        {listsTables && <ProseColumnsField {...manyTables.proseOf(combinedOf)} />}
         {combine.combining && (
           <CombineFilesSection {...combine} nameField={required.field("combinedName")} />
         )}
