@@ -272,13 +272,14 @@ RUNTIMES: dict[str, RuntimePin] = {
             for key, wheel in python_runtime_wheels.WHEELS.items()
         },
     ),
-    # REQ-2200: the Go toolchain a Go source is read and compiled with (go.dev/dl; each sum the
-    # one go.dev publishes). One version per release of Provisa, run with GOTOOLCHAIN=local, so
-    # a go.mod's toolchain line never fetches another; a go line newer than this is refused.
+    # REQ-2200: the Go toolchain a Go source is read and compiled with, each sum the one go.dev
+    # publishes, from dl.google.com, which holds the files: go.dev/dl only redirects there. One
+    # version per release of Provisa, run with GOTOOLCHAIN=local, so a go.mod's toolchain line never
+    # fetches another; a go line newer than this is refused.
     "go": RuntimePin(
         "go",
         "1.27.3",
-        "https://go.dev/dl/{filename}",
+        "https://dl.google.com/go/{filename}",
         {
             DARWIN_ARM64: Asset(
                 "go1.27.3.darwin-arm64.tar.gz",
