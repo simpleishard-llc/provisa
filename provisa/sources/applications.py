@@ -36,6 +36,7 @@ APPLICATION_TYPES: frozenset[str] = frozenset(
         "gravatar",
         "grpc_remote",
         "hubspot",
+        "infura",
         "jira",
         "microsoft_365",
         "notion",

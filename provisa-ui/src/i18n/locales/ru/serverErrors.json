@@ -365,6 +365,8 @@
       "rights_not_held": "Роль {{role}} включает {{rights}}, которых у вас нет"
     },
     "schema": {
+      "registration_tag": "Столбец {{column}}: при регистрации на столбец ставятся только natural_language и nl_timestamp. Зарегистрируйте таблицу, затем поставьте тег '{{tag}}'.",
+      "tags_at_registration": "Столбец {{column}}: теги ставятся при регистрации таблицы. Для зарегистрированной таблицы поставьте или снимите сам тег.",
       "allowed_domains_updated": "Разрешенные домены обновлены для источника '{{source}}'",
       "analyze_completed": "ANALYZE завершен для {{count}} табл. на источнике '{{source}}'",
       "analyze_errors": "ANALYZE завершен с ошибками. OK={{ok}} ошибок={{errors}}",

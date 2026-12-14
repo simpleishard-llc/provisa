@@ -365,6 +365,8 @@
       "rights_not_held": "Rol {{role}} bevat {{rights}}, die u niet hebt"
     },
     "schema": {
+      "registration_tag": "Kolom {{column}}: een registratie zet alleen natural_language en nl_timestamp op een kolom. Registreer de tabel en zet daarna '{{tag}}' erop.",
+      "tags_at_registration": "Kolom {{column}}: tags worden gezet wanneer een tabel wordt geregistreerd. Zet of verwijder bij een geregistreerde tabel de tag zelf.",
       "allowed_domains_updated": "Toegestane domeinen bijgewerkt voor bron '{{source}}'",
       "analyze_completed": "ANALYZE voltooid voor {{count}} tabel(len) op bron '{{source}}'",
       "analyze_errors": "ANALYZE voltooid met fouten. OK={{ok}} fouten={{errors}}",

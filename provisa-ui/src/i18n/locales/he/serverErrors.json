@@ -365,6 +365,8 @@
       "rights_not_held": "התפקיד {{role}} כולל את {{rights}}, שאינם בידיך"
     },
     "schema": {
+      "registration_tag": "עמודה {{column}}: רישום מצמיד לעמודה רק את natural_language ואת nl_timestamp. רשמו את הטבלה ואז הצמידו לה את '{{tag}}'.",
+      "tags_at_registration": "עמודה {{column}}: תגים מוצמדים בעת רישום טבלה. בטבלה רשומה, הצמידו או הסירו את התג עצמו.",
       "allowed_domains_updated": "הדומיינים המותרים עודכנו עבור המקור '{{source}}'",
       "analyze_completed": "ANALYZE הושלם עבור {{count}} טבלאות במקור '{{source}}'",
       "analyze_errors": "ANALYZE הושלם עם שגיאות. OK={{ok}} errors={{errors}}",

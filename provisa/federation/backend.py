@@ -1000,10 +1000,15 @@ class EngineBackend:
         table's columns. ``None``: this engine has no such seam, or reads the source only by
         landing it. An unreadable source raises."""
         from provisa.federation.connector import Mechanism
+        from provisa.federation.engine import UnreachableSource
 
-        if self.engine.native_store != "duckdb" or self.engine.connector_for_source(
-            source
-        ).mechanism in (Mechanism.DIRECT, Mechanism.FETCH):
+        if self.engine.native_store != "duckdb":
+            return None
+        try:
+            mechanism = self.engine.connector_for_source(source).mechanism
+        except UnreachableSource:
+            return None  # only its own reader reads it
+        if mechanism in (Mechanism.DIRECT, Mechanism.FETCH):
             return None
         from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 

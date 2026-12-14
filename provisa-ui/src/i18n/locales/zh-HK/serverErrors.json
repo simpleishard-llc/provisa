@@ -365,6 +365,8 @@
       "rights_not_held": "角色 {{role}} 包含 {{rights}}，而您不持有這些權限"
     },
     "schema": {
+      "registration_tag": "欄位 {{column}}：註冊時只能為欄位加上 natural_language 和 nl_timestamp。請先註冊該資料表，再為它加上「{{tag}}」。",
+      "tags_at_registration": "欄位 {{column}}：標籤在註冊資料表時加上。對於已註冊的資料表，請直接加上或移除該標籤。",
       "allowed_domains_updated": "已更新數據來源「{{source}}」的允許領域",
       "analyze_completed": "已對數據來源「{{source}}」的 {{count}} 個資料表完成 ANALYZE",
       "analyze_errors": "ANALYZE 已完成但有錯誤。成功={{ok}} 錯誤={{errors}}",

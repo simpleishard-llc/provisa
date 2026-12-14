@@ -357,6 +357,15 @@ async def test_a_topic_is_sampled_off_its_cursor_and_its_landed_offsets_stand(mo
     assert asked == [{}, {"closed": True}]
 
 
+async def test_a_source_no_reader_samples_is_answered_as_not_read():
+    from provisa.executor.pool import SourcePool
+
+    state = types.SimpleNamespace(source_pools=SourcePool(), source_types={}, config=None)
+    state.federation_engine = _runtime(state)
+    for kind in ("qdrant", "websocket"):  # one the engine cannot reach, one it only lands
+        assert await read_sample(state, _source(kind), "default", "t", [COLUMNS[1]]) is None, kind
+
+
 def test_an_application_and_a_source_that_supplies_its_tags_are_never_sampled():
     from provisa.core.source_type_descriptor import descriptors
 
@@ -554,3 +563,32 @@ async def test_an_application_is_not_read(org, monkeypatch):
     monkeypatch.setattr(appmod.state, "source_types", {"src": "microsoft_365"})
     got = await text_proposal("src", "default", "messages")
     assert (got.status, got.columns) == ("source_declares", [])
+
+
+async def test_the_mcp_registration_is_answered_the_proposal(org, monkeypatch):
+    from provisa.api.mcp import tools
+
+    async def register(_self, info, input):
+        return await schema_mutation_ops.register_table(_info(), input)
+
+    monkeypatch.setattr(schema_mutation.Mutation, "register_table", register)
+    table = _input()
+    sent = {
+        "source_id": "src",
+        "domain_id": "support",
+        "schema_name": "main",
+        "table_name": "tickets",
+        "columns": [
+            {"name": c.name, "data_type": c.data_type, "visible_to": ["agent"]}
+            for c in table.columns
+        ],
+    }
+    state = types.SimpleNamespace(
+        contexts={"agent": None}, roles={"agent": {"capabilities": ["table_registration"]}}
+    )
+    got = await tools.register_table_now(state, "agent", sent, "asked for", request=None)
+    assert got["success"], got
+    said = got["text_proposal"]
+    assert said["status"] == "sampled" and said["key"] == ["id"]
+    assert [c["name"] for c in said["columns"] if c["ticked"]] == ["notes"]
+    assert await _tags(org.db) == set()
