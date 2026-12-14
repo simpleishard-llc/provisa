@@ -384,6 +384,26 @@ def test_a_clickhouse_hit_is_its_miss(values, read):
     asyncio.run(_assert_hit_is_miss(miss))
 
 
+@pytest.mark.asyncio
+async def test_a_clickhouse_stream_of_text_and_bytes_is_served_and_not_kept():
+    """Text that is not UTF-8 is bytes in the batches it is in: no one schema holds the stream."""
+    sql = "SELECT if(number < 3, 'a', unhex('ff')) AS v FROM numbers(6)"
+    stream = await _driver(_ChdbStreamClient({"max_block_size": "2"})).open_stream(
+        authored(sql, "clickhouse")
+    )
+    batches = []
+    while (batch := await stream.fetch_arrow()) is not None:
+        batches.append(batch)
+    state = _state(FakeCacheStore())
+    tee = response_cache_tee(_plan(), state, run=None)
+    assert tee is not None
+    answer = ArrowStreamResult(stream.schema, iter(batches), to_rows=stream.to_rows)
+    served_rows = [r for b in tee.rows(answer).batches() for r in b]
+    assert served_rows == [("a",), ("a",), (b"a",), (b"\xff",), (b"\xff",), (b"\xff",)]
+    await tee.commit()
+    assert await check_response_cache(_plan(), state) is None
+
+
 # -- Trino ---------------------------------------------------------------------------------------
 
 
@@ -591,13 +611,13 @@ def test_every_drivers_and_engines_reader_has_a_name():
     from clickhouse_connect.datatypes.registry import get_from_name
 
     from provisa.cache.raw_sql import _READERS, _reader, _reader_named
-    from provisa.executor.drivers.clickhouse_arrow import row_builder
+    from provisa.executor.drivers.clickhouse import rows_reader
     from provisa.executor.drivers.oracle_arrow import oracle_rows
 
     plain = [arrow_table_rows, arrow_rows, engine_rows, trino_flight.trino_rows, oracle_rows]
     for reader in plain:
         assert _reader(_reader_named(reader)) is reader
-    bound = row_builder([get_from_name("Nullable(UUID)"), get_from_name("Tuple(a IPv4)")])
+    bound = rows_reader([get_from_name("Nullable(UUID)"), get_from_name("Tuple(a IPv4)")])
     name, arguments = _reader_named(bound)
     back: Any = _reader((name, json.loads(json.dumps(arguments))))
     assert isinstance(bound, functools.partial)

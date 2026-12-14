@@ -53,8 +53,8 @@ _DELTA = ("years", "months", "days", "hours", "minutes", "seconds", "microsecond
 
 
 class NotHeld(ValueError):
-    """A value of a type that has no form here, so an answer with it in is not kept: a hit could
-    not answer as the miss did."""
+    """An answer an entry cannot hold as it was given, such as one with a value of a type that has
+    no form here: it is served and not kept, since a hit could not answer as the miss did."""
 
 
 def _said_datetime(value: datetime) -> list[Any]:
@@ -138,11 +138,11 @@ def _read(said: Any) -> Any:  # noqa: ANN401 — any value a row holds
     return _READ[said[0]](*said[1:]) if isinstance(said, list) else said
 
 
-def held(values: Sequence[Any]) -> list[str | None]:
+def held_texts(values: Sequence[Any]) -> list[str | None]:
     """A column's ``values`` as the texts an entry holds; :class:`NotHeld` where one has none."""
     return [None if v is None else json.dumps(_said(v)) for v in values]
 
 
 def values_of(texts: Sequence[str | None]) -> list[Any]:
-    """The values :func:`held` was given."""
+    """The values :func:`held_texts` was given."""
     return [None if t is None else _read(json.loads(t)) for t in texts]

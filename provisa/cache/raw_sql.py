@@ -61,6 +61,7 @@ from typing import Any
 
 import pyarrow as pa
 
+from provisa.cache.held_values import NotHeld, held_texts, values_of
 from provisa.executor.result import (
     ArrowResult,
     ArrowStreamResult,
@@ -108,7 +109,7 @@ _READERS: dict[str, tuple[str, str]] = {
     "duckdb-engine": ("provisa.executor.drivers.duckdb_arrow", "engine_rows"),
     "trino": ("provisa.executor.trino_flight", "trino_rows"),
     "oracle": ("provisa.executor.drivers.oracle_arrow", "oracle_rows"),
-    "clickhouse": ("provisa.executor.drivers.clickhouse_arrow", "typed_rows"),
+    "clickhouse": ("provisa.executor.drivers.clickhouse", "typed_rows"),
 }
 _READER_OF = {function: name for name, function in _READERS.items()}
 # The engines whose rows are read from another Arrow form than their Arrow clients are streamed:
@@ -184,7 +185,12 @@ def _encode(schema: pa.Schema, batches: Iterable[pa.RecordBatch], meta: dict[byt
     with pa.ipc.new_stream(sink, tagged, options=options) as writer:
         for batch in batches:
             # The batch's schema metadata is the stream's: only its columns are written.
-            writer.write_batch(pa.RecordBatch.from_arrays(batch.columns, schema=tagged))
+            try:
+                kept = pa.RecordBatch.from_arrays(batch.columns, schema=tagged)
+            except pa.ArrowInvalid as unlike:
+                # ClickHouse's text that is not UTF-8 is bytes in the batches it is in (REQ-2194).
+                raise NotHeld(f"a batch is not of its stream's types: {unlike}") from unlike
+            writer.write_batch(kept)
     return sink.getvalue().to_pybytes()
 
 
@@ -219,7 +225,6 @@ def encode_rows_entry(
 ) -> bytes:
     """An ``arrow`` entry of a miss that drained Python rows: the rows as ``ir_arrow.row_batch``
     holds them, and a column it does not read back as it was given as ``held_values`` holds it."""
-    from provisa.cache import held_values
     from provisa.core.ir_arrow import reads_back, row_batch
 
     batch = row_batch(rows, column_names, column_types)
@@ -233,7 +238,7 @@ def encode_rows_entry(
             decimals.append(i)
         elif not reads_back(column, values):
             held.append(i)
-            columns[i] = pa.array(held_values.held(values), pa.string())
+            columns[i] = pa.array(held_texts(values), pa.string())
     batch = pa.RecordBatch.from_arrays(columns, names=list(column_names))
     return encode_arrow_entry(
         batch.schema,
@@ -362,7 +367,6 @@ def entry_as_arrow(entry: CacheEntry, shape: list[tuple[str, str]] | None) -> pa
     rows->Arrow typing (``arrow_array_for_rows``/``typed_arrow_array``), column-wise."""
     if entry.kind != KIND_ARROW:
         raise _decoded_only(entry.kind)
-    from provisa.cache.held_values import values_of
     from provisa.federation.runtime_support import (
         arrow_array_for_rows,
         declared_arrow_stream,
@@ -449,7 +453,6 @@ def _table_rows(
     did. ``decimal_text`` names the columns of a rows entry whose Decimals ``row_batch`` kept as
     numeric_out's text (mixed scales, NaN, the infinities): each is the Decimal it was;
     ``held`` those kept as ``held_values`` holds them, each value the one it was."""
-    from provisa.cache.held_values import values_of
     from provisa.core.ir_arrow import column_values
 
     cols = [column_values(col) for col in table.columns]
@@ -520,8 +523,6 @@ class ResponseCacheTee:
         if self.whole is not None and not self.whole(self._seen_rows):
             self._buffer = None
         if self._buffer is not None:
-            from provisa.cache.held_values import NotHeld
-
             try:
                 self._entry = encode(self._buffer)
             except NotHeld as why:

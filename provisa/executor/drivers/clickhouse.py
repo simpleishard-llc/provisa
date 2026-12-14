@@ -36,6 +36,7 @@ session (no temporary table, no SET).
 
 from __future__ import annotations
 
+import functools
 import uuid
 from collections.abc import Callable, Iterator, Sequence
 from typing import Any
@@ -112,6 +113,26 @@ def described_types(client: Any, sql: str, parameters: dict[str, Any] | None) ->
 
     described = client.query(f"DESCRIBE ({sql})", parameters=parameters)
     return [get_from_name(row[1]) for row in described.result_rows]
+
+
+def rows_reader(types: Sequence[CHType]) -> Callable[[Any], list[tuple]]:
+    """``to_rows`` of a converted table (``row_builder``): :func:`typed_rows` of its ClickHouse
+    types by their names, so the response cache can keep which reader an answer's rows are built
+    by."""
+    return functools.partial(typed_rows, types=[t.name for t in types])
+
+
+def typed_rows(data: Any, *, types: Sequence[str]) -> list[tuple]:  # noqa: ANN401 — a pyarrow Table or RecordBatch
+    """The rows of a converted table whose columns are of the ClickHouse ``types``."""
+    return _builder(tuple(types))(data)
+
+
+@functools.lru_cache(maxsize=256)
+def _builder(types: tuple[str, ...]) -> Callable[[Any], list[tuple]]:
+    """Worked out once for the batches of a stream."""
+    from clickhouse_connect.datatypes.registry import get_from_name
+
+    return row_builder([get_from_name(name) for name in types])
 
 
 def _read_arrow(
@@ -260,7 +281,7 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
         converted = _converted(table, types, zone_of)
         if types is None:
             return source_arrow_result(converted)
-        return ArrowResult(converted, to_rows=row_builder(types))
+        return ArrowResult(converted, to_rows=rows_reader(types))
 
     # Async only for the awaitable call-site contract; executes synchronously in-thread.
     @property
@@ -411,7 +432,7 @@ class _ArrowStreamCursor:
     def to_rows(self) -> Callable[[Any], list[tuple]]:
         """What builds a fetched batch's rows, each value as ``execute``'s rows hold it; known
         once the statement has run."""
-        return arrow_table_rows if self._types is None else row_builder(self._types)
+        return arrow_table_rows if self._types is None else rows_reader(self._types)
 
     def close(self) -> None:
         context, self._context = self._context, None
