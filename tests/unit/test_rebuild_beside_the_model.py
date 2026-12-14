@@ -1094,6 +1094,9 @@ async def test_a_build_puts_nothing_else_in_force_by_itself(state, monkeypatch) 
     from provisa.api.governed_model import GovernedModel
     from provisa.api.org_runtime import OrgRuntime
 
+    # Read after each build, on their own (REQ-2404): the tables' indexes decide how
+    # a nested read is stated and none of its rows, and are no part of what a build assigns.
+    monkeypatch.setattr("provisa.core.source_indexes.start", lambda _state: None)
     await _build(state, masked=False, then=_unchanged)
     parts = {f.name for f in fields(GovernedModel)}
     assigned: set[str] = set()
@@ -1107,9 +1110,6 @@ async def test_a_build_puts_nothing_else_in_force_by_itself(state, monkeypatch) 
             assigned.add(name)
         sets(self, name, value)
 
-    # The tables' indexes are read after a build, on their own (REQ-2404): they decide how a nested
-    # read is stated and none of its rows, and are no part of what a build assigns.
-    monkeypatch.setattr("provisa.core.source_indexes.start", lambda _state: None)
     monkeypatch.setattr(OrgRuntime, "__setattr__", _set)
     await _build(state, masked=True, then=_unchanged)
     assert in_force

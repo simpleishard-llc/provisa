@@ -122,7 +122,8 @@ def test_the_parents_rule_filter_and_limit_are_the_carried_keys():
     )
     sent = sqlglot.parse_one(city_rows.unindexed(tree), read="postgres")
     (cte,) = sent.find_all(exp.CTE)
-    assert cte.args["materialized"] is True
+    # Read more than once, PostgreSQL computes it once.
+    assert sum(t.name == cte.alias for t in sent.find_all(exp.Table)) == 2
     read = cte.this
     assert all(read.args.get(part) for part in ("where", "order", "limit", "offset"))
     assert "fare >= 1" in read.sql("postgres").replace('"', "").replace("t0.", "")

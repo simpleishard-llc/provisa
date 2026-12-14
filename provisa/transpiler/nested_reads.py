@@ -27,7 +27,7 @@ Without an index each parent would cost a scan of the target, so such a read sta
 its parents are filtered or limited they are read once, first, and the read groups their keys'
 rows alone::
 
-    WITH _provisa_rows_t0 AS MATERIALIZED (SELECT "t0".* FROM zones AS "t0" WHERE ... LIMIT 10)
+    WITH _provisa_rows_t0 AS (SELECT "t0".* FROM zones AS "t0" WHERE ... LIMIT 10)
     SELECT ... FROM _provisa_rows_t0 AS "t0" LEFT JOIN (SELECT "t1"."zone" AS "_key0", ...
         WHERE "t1"."zone" IN (SELECT "t0"."id" FROM _provisa_rows_t0 AS "t0") GROUP BY ...) ...
 
@@ -431,7 +431,8 @@ def _parents_first(select: exp.Select, reads: set[str], *, keyed: bool) -> str |
         select.set("from_", exp.From(this=subquery(base, alias)))
         return None
     name = f"{_PARENTS}{alias}"
-    parents = exp.CTE(this=base, alias=exp.TableAlias(this=ident(name)), materialized=True)
+    # Read twice, so PostgreSQL computes it once: its rows are the answer's and the keys' alike.
+    parents = exp.CTE(this=base, alias=exp.TableAlias(this=ident(name)))
     held = select.args.get("with_")
     select.set("with_", exp.With(expressions=[*(held.expressions if held else []), parents]))
     select.set("from_", exp.From(this=exp.Table(this=ident(name), alias=table_alias(alias))))
