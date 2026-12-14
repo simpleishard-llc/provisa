@@ -194,11 +194,73 @@ def test_a_live_table_names_the_numeric_with_no_size_and_says_a_size_lets_it_be_
     assert r.text == (
         "Live — read directly from the source. It is not copied when busy: ratio is a numeric "
         "with no declared size, which the engine cannot hold exactly, so a filter or a total "
-        "could answer differently from a copy. Giving it a precision and scale lets the table be "
-        "copied."
+        "could answer differently from a copy. Giving it a precision and scale that fit every "
+        "value it can hold lets the table be copied."
     )
     chosen = _describe(s, _tbl("pg", replicate=500), build_trino_engine(), **standing)
     assert chosen.warning is not None and "ratio is a numeric" in chosen.warning
+
+
+def test_a_live_table_says_a_registered_size_was_measured_and_not_declared():
+    s = _src("pg", SourceType.postgresql, cache_ttl=300)
+    r = _describe(
+        s,
+        _tbl("pg"),
+        build_trino_engine(),
+        skipped="inexact",
+        inexact=("ratio", "share"),
+        unsized=("ratio", "share"),
+        measured=("ratio",),
+    )
+    assert "ratio and share are numerics with no declared size" in r.text
+    assert r.text.endswith(
+        "The registered size of ratio was measured from the values in the table, not declared. "
+        "Giving each a precision and scale that fit every value it can hold lets the table be "
+        "copied."
+    )
+
+
+def test_a_replica_that_holds_a_measured_size_says_it_rounds_a_finer_value():
+    s = _src("pg", SourceType.postgresql, replicate=0, cache_ttl=300)
+    r = _describe(
+        s,
+        _tbl("pg"),
+        build_trino_engine(),
+        inexact=("ratio", "share"),
+        unsized=("ratio", "share"),
+        measured=("ratio",),
+    )
+    assert r.serving is Serving.CACHE
+    assert "Filters and totals over share are approximate: it is a numeric with no" in r.text
+    assert r.text.endswith(
+        "Filters and totals over ratio are approximate: its size was measured from its values, "
+        "not declared, and the replica rounds a later value with more decimals."
+    )
+
+
+@pytest.mark.parametrize("replicate", [None, 500, -1])
+def test_an_api_table_given_to_the_engine_as_rows_says_its_totals_are_approximate(replicate):
+    """Its rows are inlined, so no size promises it a read that computes at the source."""
+    s = _src("pg", SourceType.postgresql, cache_ttl=300)
+    r = _describe(
+        s,
+        _tbl("pg", replicate=replicate),
+        build_trino_engine(),
+        skipped=None if replicate == -1 else "inexact",
+        inexact=("total",),
+        unsized=("total",),
+        inlined=True,
+    )
+    assert r.serving is Serving.LIVE
+    assert r.text.endswith(
+        "Filters and totals over total are approximate: it is a numeric with no declared size, "
+        "which the engine is given as a double."
+    )
+    assert "lets the table be copied" not in r.text
+    assert "could answer differently from a copy" not in r.text
+    if replicate != -1:
+        assert "It is not copied when busy: the engine cannot hold total exactly." in r.text
+    assert (r.warning is not None) == (replicate == 500)
 
 
 def test_a_size_is_not_promised_to_be_enough_where_another_column_is_not_held_exactly():

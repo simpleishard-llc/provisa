@@ -102,7 +102,9 @@ def resolve_landing_args(
             # casting it to the engine's array): never as JSON, which REQ-1965 is for the rest
             columns.append((c.name, "text"))
         else:
-            columns.append((c.name, landing_type(c.data_type, platform)))
+            columns.append(
+                (c.name, landing_type(c.data_type, platform, getattr(c, "native_type", None)))
+            )
     # REQ-982: resolve the effective probe_type (validated against the source's capability class;
     # ttl forces none; unset under a probing cadence defaults per class).
     from provisa.events.probes import resolve_probe_type
