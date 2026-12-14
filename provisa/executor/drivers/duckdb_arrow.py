@@ -27,9 +27,11 @@ infinite date or timestamp is the IR infinity, not the last date Python holds
 ``TIMETZ`` at ``24:00:00``, which PostgreSQL holds and Python's ``time`` does not, is the text
 DuckDB's rows hold for it.
 
-An Arrow client of the DuckDB engine (Flight SQL) is streamed DuckDB's default export.
-``default_export`` gives that form of a lossless read, so an answer the response cache kept of a
-lossless read is streamed to it as its own read is.
+An Arrow client of the DuckDB engine (Flight SQL) is streamed the read in Arrow's own types
+(``client_export``): what DuckDB's default export gives, but for the two values that one gets wrong.
+A ``TIMETZ`` is its text, as Arrow has no time with an offset, and a ``UHUGEINT`` a decimal wide
+enough for every value it holds. The engine reads losslessly for it too, so the response cache keeps
+the read every other protocol answers from.
 
 An error the engine meets while its reader produces a later batch is raised then, past the point
 where the statement was run, as an ``OSError``; ``answered_batches`` raises it there as PostgreSQL's
@@ -39,9 +41,9 @@ own error, or as the exception DuckDB raises for the same error met as the state
 from __future__ import annotations
 
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import time, timedelta, timezone
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 import pyarrow as pa
@@ -53,8 +55,8 @@ from provisa.core.ir_types import infinite_date, infinite_timestamp, interval_va
 
 # Requirements: REQ-2194
 
-#: Run on the reading cursor (session-scoped: the shared connection and its other cursors, the
-#: Flight transport's among them, keep DuckDB's default export).
+#: Run on the reading cursor (session-scoped: the shared connection and its other cursors keep
+#: DuckDB's default export).
 LOSSLESS_ARROW = "SET SESSION arrow_lossless_conversion = true"
 
 _Fix = Callable[[Any], Any]
@@ -137,11 +139,24 @@ def _offset_text(offset: int) -> str:
     return text
 
 
-def _timetz(raw: bytes) -> time | str:
+def _timetz_parts(raw: bytes) -> tuple[int, int, int]:
+    """A TIMETZ's seconds of the day, its microseconds and its offset in seconds."""
     packed = int.from_bytes(raw, "little", signed=False)
-    micros = packed >> 24
-    offset = _TIMETZ_MAX_OFFSET - (packed & 0xFFFFFF)
-    seconds, micro = divmod(micros, 1_000_000)
+    seconds, micro = divmod(packed >> 24, 1_000_000)
+    return seconds, micro, _TIMETZ_MAX_OFFSET - (packed & 0xFFFFFF)
+
+
+def _timetz_text(raw: bytes) -> str:
+    """The text PostgreSQL writes of it (timetz_out), to the end of the day."""
+    seconds, micro, offset = _timetz_parts(raw)
+    if seconds >= _DAY_SECONDS:
+        return _END_OF_DAY + _offset_text(offset)
+    clock = _clock(seconds, micro).isoformat()
+    return (clock.rstrip("0") if micro else clock) + _offset_text(offset)
+
+
+def _timetz(raw: bytes) -> time | str:
+    seconds, micro, offset = _timetz_parts(raw)
     if seconds >= _DAY_SECONDS:
         return _END_OF_DAY + _offset_text(offset)
     return _clock(seconds, micro, timezone(timedelta(seconds=offset)))
@@ -327,7 +342,63 @@ def _plain(column: pa.Array | pa.ChunkedArray) -> list[Any]:
     return column.to_pylist()
 
 
+def _any_union(t: pa.DataType) -> bool:
+    """Whether ``t`` is a UNION, or nests one at any depth."""
+    if pa.types.is_union(t):
+        return True
+    if pa.types.is_struct(t):
+        return any(_any_union(f.type) for f in t)
+    if pa.types.is_map(t):
+        return _any_union(t.key_type) or _any_union(t.item_type)
+    if pa.types.is_list(t) or pa.types.is_large_list(t) or pa.types.is_fixed_size_list(t):
+        return _any_union(t.value_type)
+    return False
+
+
+def _union_codes(column: pa.Array) -> pa.Array:
+    """The type code of each value of a union column. Read from its buffer: pyarrow's own
+    ``type_codes`` ignores a slice's offset."""
+    return pa.Array.from_buffers(
+        pa.int8(), len(column), [None, column.buffers()[1]], offset=column.offset
+    )
+
+
+def _union_values(column: pa.Array) -> list[Any]:
+    """A column that is a UNION or nests one. A value of one is of the type of the member it
+    holds, which only its type code tells, so each member is read as a column of its own type and
+    each value taken from its member's; what nests a union is built from its parts read so."""
+    t = column.type
+    if pa.types.is_union(t):  # DuckDB's is sparse: each member is as long as the column
+        members = {code: _column(column.field(i)) for i, code in enumerate(t.type_codes)}
+        return [members[code][i] for i, code in enumerate(_union_codes(column).to_pylist())]
+    valid = column.is_valid().to_pylist()
+    if pa.types.is_struct(t):
+        fields = [_column(column.field(i)) for i in range(t.num_fields)]
+        names = [f.name for f in t]
+        rows = zip(*fields, strict=True)
+        return [
+            dict(zip(names, row, strict=True)) if ok else None
+            for ok, row in zip(valid, rows, strict=True)
+        ]
+    if pa.types.is_fixed_size_list(t):
+        values, size = _column(column.values), t.list_size
+        starts = range(column.offset * size, (column.offset + len(column)) * size, size)
+        return [
+            tuple(values[at : at + size]) if ok else None
+            for ok, at in zip(valid, starts, strict=True)
+        ]
+    ends = column.offsets.to_pylist()
+    spans = list(zip(valid, ends, ends[1:], strict=False))
+    if pa.types.is_map(t):
+        keys, items = _column(column.keys), _column(column.items)
+        return [dict(zip(keys[a:b], items[a:b], strict=True)) if ok else None for ok, a, b in spans]
+    values = _column(column.values)
+    return [values[a:b] if ok else None for ok, a, b in spans]
+
+
 def _column(column: pa.Array | pa.ChunkedArray) -> list[Any]:
+    if _any_union(column.type):
+        return [v for chunk in _chunks(column) for v in _union_values(chunk)]
     read = _retyped(column.type, _read_leaf)
     if read != column.type:
         column = column.cast(read, safe=False)
@@ -350,22 +421,24 @@ def arrow_rows(data: pa.RecordBatch | pa.Table) -> list[tuple]:
 
 def engine_rows(data: pa.RecordBatch | pa.Table) -> list[tuple]:
     """:func:`arrow_rows` of a read of the DuckDB engine, whose Arrow clients are streamed its
-    default export: the response cache keeps this reader's name beside the engine's batches, and
-    gives such a client their :func:`default_export`. (A DuckDB source read directly streams its
-    Arrow clients the lossless batches themselves.)"""
+    :func:`client_export`: the response cache keeps this reader's name beside the engine's batches,
+    and gives such a client that form of them. (A DuckDB source read directly streams its Arrow
+    clients the lossless batches themselves.)"""
     return arrow_rows(data)
 
 
-# -- DuckDB's default export of a lossless read --------------------------------------------------
+# -- a lossless read as an Arrow client is streamed it ------------------------------------------
 
 
-def _default_leaf(t: pa.DataType) -> pa.DataType:
-    """The type DuckDB's default export gives a value its lossless export carries as ``t``."""
+def _client_leaf(t: pa.DataType) -> pa.DataType:
+    """The type an Arrow client is given a value the lossless export carries as ``t`` in."""
     named = _duckdb_name(t)
     if named == "time_tz":
-        return pa.time64("us")
-    if named in ("hugeint", "uhugeint"):
+        return pa.string()  # Arrow's time has no offset
+    if named == "hugeint":
         return pa.decimal128(38, 0)
+    if named == "uhugeint":
+        return pa.decimal256(39, 0)  # past 2**127 its values do not fit a decimal128
     if named == "bit":
         return pa.binary()
     if isinstance(t, pa.UuidType):
@@ -376,49 +449,52 @@ def _default_leaf(t: pa.DataType) -> pa.DataType:
         return pa.bool_()
     if pa.types.is_union(t):
         return pa.sparse_union(
-            [f.with_type(_retyped(f.type, _default_leaf)) for f in t], type_codes=t.type_codes
+            [f.with_type(_retyped(f.type, _client_leaf)) for f in t], type_codes=t.type_codes
         )
     return t
 
 
-def _default_array(column: pa.Array) -> pa.Array:
-    """``column`` as DuckDB's default export gives it, its buffers kept where they are the same."""
+def _client_array(column: pa.Array) -> pa.Array:
+    """``column`` as an Arrow client is given it, its buffers kept where they are the same."""
     t = column.type
-    want = _retyped(t, _default_leaf)
+    want = _retyped(t, _client_leaf)
     if want == t:
         return column
     if isinstance(t, pa.BaseExtensionType):
-        return _default_values(column.storage, t, want)
+        return _client_values(column.storage, t, want)
     if pa.types.is_union(t):  # DuckDB's is sparse: each member is as long as the column
+        # Codes starting at their own first value: from_sparse takes a slice's offset for the
+        # union's, and looks past the end of its members.
+        codes = pa.array(_union_codes(column).to_numpy(), pa.int8())
         return pa.UnionArray.from_sparse(
-            column.type_codes,
-            [_default_array(column.field(i)) for i in range(t.num_fields)],
+            codes,
+            [_client_array(column.field(i)) for i in range(t.num_fields)],
             field_names=[f.name for f in t],
             type_codes=t.type_codes,
         )
     valid = column.buffers()[0]
     if pa.types.is_struct(t):
         return pa.StructArray.from_arrays(
-            [_default_array(column.field(i)) for i in range(t.num_fields)],
+            [_client_array(column.field(i)) for i in range(t.num_fields)],
             fields=list(want),
             mask=column.is_null(),
         )
     if pa.types.is_map(t):
         entries = pa.StructArray.from_arrays(
-            [_default_array(column.keys), _default_array(column.items)],
+            [_client_array(column.keys), _client_array(column.items)],
             fields=[want.key_field, want.item_field],
         )
         kept, children = [valid, column.buffers()[1]], [entries]
     elif pa.types.is_fixed_size_list(t):
-        kept, children = [valid], [_default_array(column.values)]
+        kept, children = [valid], [_client_array(column.values)]
     else:
-        kept, children = [valid, column.buffers()[1]], [_default_array(column.values)]
+        kept, children = [valid, column.buffers()[1]], [_client_array(column.values)]
     return pa.Array.from_buffers(
         want, len(column), kept, column.null_count, column.offset, children=children
     )
 
 
-def _default_values(stored: pa.Array, t: pa.DataType, want: pa.DataType) -> pa.Array:
+def _client_values(stored: pa.Array, t: pa.DataType, want: pa.DataType) -> pa.Array:
     """The values of a column of the extension type ``t``, from the bytes it stores them in."""
     if isinstance(t, pa.UuidType):
         from provisa.executor.drivers.clickhouse_arrow import uuid_text
@@ -428,27 +504,34 @@ def _default_values(stored: pa.Array, t: pa.DataType, want: pa.DataType) -> pa.A
         return stored
     if pa.types.is_boolean(want):
         return stored.cast(want)
+    if pa.types.is_string(want):
+        return pa.array([None if v is None else _timetz_text(v) for v in stored.to_pylist()], want)
     valid, data = stored.buffers()
-    if pa.types.is_time(want):
-        # The time of day without its offset: the default export has no place for it.
-        packed = np.frombuffer(data, "<u8")
-        data = pa.py_buffer((packed >> np.uint64(24)).astype("<i8"))
-    # A huge integer's bytes are a decimal128's, little-endian two's complement.
+    if pa.types.is_decimal256(want):
+        # A UHUGEINT's bytes are the low half of a decimal256's, little-endian, the high half zero.
+        low = np.frombuffer(data, "<u8", 2 * (stored.offset + len(stored))).reshape(-1, 2)
+        data = pa.py_buffer(np.hstack([low, np.zeros_like(low)]).tobytes())
+    # A HUGEINT's bytes are a decimal128's, little-endian two's complement.
     return pa.Array.from_buffers(want, len(stored), [valid, data], stored.null_count, stored.offset)
 
 
-def default_export(
-    schema: pa.Schema, batches: Iterator[pa.RecordBatch]
-) -> tuple[pa.Schema, Iterator[pa.RecordBatch]]:
-    """A lossless read as DuckDB's default export gives the same read: a ``TIMETZ`` is its time of
-    day, ``HUGEINT`` and ``UHUGEINT`` a ``decimal128(38, 0)``, a ``BIT`` its bytes, a UUID and a
-    JSON value their text, a ``BOOLEAN`` a bit rather than a byte, at every depth. A read holding none of them is handed back untouched."""
+def client_export(
+    schema: pa.Schema,
+) -> tuple[pa.Schema, Callable[[pa.RecordBatch], pa.RecordBatch] | None]:
+    """The schema an Arrow client is given a lossless read in, and what gives each batch in it;
+    None where the read holds nothing that differs. A ``TIMETZ`` is its text with its offset, a
+    ``HUGEINT`` a ``decimal128(38, 0)``, a ``UHUGEINT`` a ``decimal256(39, 0)``, a ``BIT`` its
+    bytes, a UUID and a JSON value their text, a ``BOOLEAN`` a bit rather than a byte, at every
+    depth. Every other type is the lossless read's own."""
     exported = pa.schema(
-        [f.with_type(_retyped(f.type, _default_leaf)) for f in schema], metadata=schema.metadata
+        [f.with_type(_retyped(f.type, _client_leaf)) for f in schema], metadata=schema.metadata
     )
     if exported == schema:
-        return schema, batches
-    return exported, (
-        pa.RecordBatch.from_arrays([_default_array(c) for c in batch.columns], schema=exported)
-        for batch in batches
-    )
+        return schema, None
+
+    def convert(batch: pa.RecordBatch) -> pa.RecordBatch:
+        return pa.RecordBatch.from_arrays(
+            [_client_array(c) for c in batch.columns], schema=exported
+        )
+
+    return exported, convert

@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Iterator
+from datetime import time
 from decimal import Decimal
 from itertools import islice
 from typing import Any, Callable
@@ -26,7 +27,7 @@ from typing import Any, Callable
 from provisa.core.read_refusal import ReadRefused
 from provisa.core import request_deadline
 from provisa.core.session_time_zone import carrying_zone
-from provisa.core.ir_arrow import column_values
+from provisa.core.ir_arrow import column_values, text_of
 from provisa.executor.result import (
     QueryResult,
     ResultStream,
@@ -173,6 +174,40 @@ def _as_double(decimals: Any) -> Any:
     return decimals.cast(pa.string()).cast(pa.float64())
 
 
+def _holds_time(t: Any) -> bool:
+    """Whether an Arrow type is a time of day or nests one at any depth."""
+    import pyarrow as pa
+
+    return pa.types.is_time(t) or any(_holds_time(t.field(i).type) for i in range(t.num_fields))
+
+
+def _zoned_time_text(value: Any) -> Any:
+    """``value`` with each time that has an offset, at any depth, as its text."""
+    if isinstance(value, time) and value.tzinfo is not None:
+        return text_of(value, None)
+    if isinstance(value, (list, tuple)):
+        return [_zoned_time_text(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _zoned_time_text(v) for k, v in value.items()}
+    return value
+
+
+def _array_of(values: list, t: Any = None) -> Any:
+    """``values`` as an Arrow array, of type ``t`` or of the type Arrow infers. Arrow's time has no
+    offset, and pyarrow drops a Python time's without saying so: a time with one is its text
+    (REQ-2171), and refused where ``t`` is a time."""
+    import pyarrow as pa
+
+    try:
+        array = pa.array(values, type=t)
+        if not _holds_time(array.type):
+            return array
+    except (pa.ArrowInvalid, pa.ArrowTypeError):
+        array = None
+    texts = [_zoned_time_text(v) for v in values]
+    return array if array is not None and texts == values else pa.array(texts, type=t)
+
+
 def _array_as(values: list, locked: Any) -> Any:
     """A later batch's column as the type its first batch locked: a decimal column that is
     floating point is converted as the first batch was; anything else is built as ``locked``,
@@ -181,7 +216,7 @@ def _array_as(values: list, locked: Any) -> Any:
 
     if pa.types.is_floating(locked) and any(isinstance(v, Decimal) for v in values):
         return _as_double(_exact_decimals(values)).cast(locked)
-    return pa.array(values, type=locked)
+    return _array_of(values, locked)
 
 
 def arrow_array_for_rows(values: list, declared: str | None) -> Any:  # REQ-1219, REQ-1897
@@ -195,7 +230,8 @@ def arrow_array_for_rows(values: list, declared: str | None) -> Any:  # REQ-1219
     ``float64``. Its type therefore never depends on how many digits the rows at hand happen to
     have — typing it by the first batch's widest scale failed the read on a later, wider value.
     A statement that wants such a column exact states its size: ``CAST(... AS numeric(p,s))``.
-    Anything else is pyarrow's inference (an aware datetime keeps its zone)."""
+    Anything else is pyarrow's inference (an aware datetime keeps its zone, and a time with an
+    offset is its text: ``_array_of``)."""
     import pyarrow as pa
 
     m = _DECLARED_DECIMAL.match(declared) if declared else None
@@ -205,7 +241,7 @@ def arrow_array_for_rows(values: list, declared: str | None) -> Any:  # REQ-1219
         return _as_double(_exact_decimals(values))
     if declared and _UNSIZED_DECIMAL.match(declared):
         return pa.array(values, type=pa.float64())
-    return pa.array(values)
+    return _array_of(values)
 
 
 class ColumnTypeMismatch(ReadRefused):
@@ -241,10 +277,10 @@ def typed_arrow_array(values: list, target: Any, column: str) -> Any:  # REQ-196
     import pyarrow as pa
 
     try:
-        return pa.array(values, type=target)
+        return _array_of(values, target)
     except (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError):
         decimals = any(isinstance(v, Decimal) for v in values)
-        found = _exact_decimals(values) if decimals else pa.array(values)
+        found = _exact_decimals(values) if decimals else _array_of(values)
     try:
         if decimals and pa.types.is_floating(target):
             return _as_double(found).cast(target)

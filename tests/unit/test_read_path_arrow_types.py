@@ -469,7 +469,9 @@ def test_the_engine_streams_of_flight_and_airport_are_read_as_declared():
     from provisa.api.flight import server
 
     flat = " ".join(inspect.getsource(server).split())  # whatever the call's line breaks
-    assert "declared_arrow_stream( arrow_schema, batch_gen, self._result_shape_of(plan)" in flat
+    assert flat.count("self._as_declared_arrow(plan, ") == 2  # the direct stream and the engine's
+    assert "shape = self._result_shape_of(plan)" in flat
+    assert "return declared_arrow_stream(schema, batches, shape)" in flat
     assert inspect.getsource(query).count("= _declared_engine_stream(state, plan)") == 2
 
 
@@ -598,9 +600,10 @@ def test_flights_direct_stream_is_typed_by_the_plans_result_shape():
 
     source = " ".join(inspect.getsource(server).split())  # whatever the calls' line breaks
     assert "return None if kept is None else kept.now()" in source  # no loop crossing
-    assert "stream, shape=self._result_shape_of(plan)" in source  # the direct stream
-    # and both buffered reads, and the engine stream's column transform answer (REQ-2131)
-    assert source.count("shape=self._result_shape_of(plan)") == 4
+    # the direct stream and the engine's, a column transform's answer among them (REQ-2131)
+    assert "shape = self._result_shape_of(plan)" in source
+    assert "arrow_batches_from_rows(stream, shape=shape, " in source
+    assert source.count("shape=self._result_shape_of(plan)") == 2  # both buffered reads
 
 
 # --- the catalog lists what a read returns -----------------------------------------------------------

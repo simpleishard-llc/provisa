@@ -4,6 +4,7 @@
 // 17's answers, byte for byte (floats within one part in 10^14).
 
 mod coerce;
+pub mod duckdb;
 mod fmt_num;
 mod json;
 mod pgtypes;
