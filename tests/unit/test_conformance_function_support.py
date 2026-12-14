@@ -1429,7 +1429,10 @@ def test_the_merge_names_every_engine_the_plan_runs():
     assert '--engines "${{ needs.plan.outputs.engines }}"' in merge["run"]
     assert "--legs scripts/conformance/function_legs.yaml" in merge["run"]
     assert jobs["merge"]["needs"] == ["plan", "probe"]
-    assert jobs["merge"]["if"] == "${{ !cancelled() && needs.plan.result == 'success' }}"
+    # A dispatch that only runs statements with values measures no function: it has nothing to merge.
+    assert jobs["merge"]["if"] == (
+        "${{ !cancelled() && needs.plan.result == 'success' && !inputs.statement_values_only }}"
+    )
 
 
 def test_a_dispatch_runs_the_free_lane_unless_it_names_another():
