@@ -61,6 +61,9 @@ class _FakeCursor:
     def execute(self, sql, params=None):
         self.executed.append((sql, params))
 
+    def executescript(self, operation):
+        self.wiped = operation
+
     def fetch_arrow_table(self):
         return self._table
 
@@ -99,7 +102,7 @@ def adbc(monkeypatch):
         return con
 
     module = types.ModuleType("adbc_driver_postgresql")
-    module.dbapi = types.SimpleNamespace(connect=_connect)  # pyright: ignore[reportAttributeAccessIssue]
+    module.dbapi = types.SimpleNamespace(connect=_connect, Error=RuntimeError)  # pyright: ignore[reportAttributeAccessIssue]
     monkeypatch.setitem(sys.modules, "adbc_driver_postgresql", module)
     monkeypatch.setitem(sys.modules, "adbc_driver_postgresql.dbapi", module.dbapi)
     return state
