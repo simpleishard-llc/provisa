@@ -1065,15 +1065,23 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         Built on the lazy ``query_arrow_stream`` terminal (``run_arrow_stream``) so the pgwire ENGINE
         route stays memory-bounded — no full ``QueryResult`` materialization (REQ-1217, Defect 3)."""
         schema, batches = self.run_arrow_stream(statement)
-        return stream_rows_from_arrow(schema, (bytes_where_not_text(b) for b in batches))
+        return stream_rows_from_arrow(
+            *bytes_stream(schema, batches),
+            on_release=getattr(batches, "close", None),
+            declared=schema,
+        )
 
-    def _stream_text(self, sql: str, params: dict | None) -> ResultStream:
+    def _whole(self, sql: str, params: dict | None) -> ResultStream:
+        """The answer of ``sql`` read whole, so a String column is text or bytes in all of it."""
+        import pyarrow as pa
+
         schema, batches = self._backend.query_arrow_stream(sql, params)
-        return stream_rows_from_arrow(schema, (bytes_where_not_text(b) for b in batches))
+        table = table_bytes_where_not_text(pa.Table.from_batches(batches, schema=schema))
+        return stream_rows_from_arrow(table.schema, iter(table.to_batches()), declared=schema)
 
     async def run(self, statement: BoundStatement) -> QueryResult:
         sql, params = self._driven(statement)
-        return await run_async_materialized(self._stream_text, sql, params)
+        return await run_async_materialized(self._whole, sql, params)
 
     def run_arrow(self, statement: BoundStatement) -> pa.Table:
         """Execute a ClickHouse-dialect statement and return a native Arrow table — the ENGINE
@@ -1113,7 +1121,7 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         self._backend.close()
 
 
-def _utf8(column: pa.Array) -> bool:
+def _utf8(column: pa.Array | pa.ChunkedArray) -> bool:
     """Whether a utf8 column's bytes are UTF-8: Arrow's own full validation of it."""
     import pyarrow as pa
 
@@ -1124,25 +1132,77 @@ def _utf8(column: pa.Array) -> bool:
     return True
 
 
+def _retyped(schema: pa.Schema, columns: Iterable[int], to: pa.DataType) -> pa.Schema:
+    for i in columns:
+        schema = schema.set(i, schema.field(i).with_type(to))
+    return schema
+
+
+def _not_text(data: pa.RecordBatch | pa.Table) -> list[int]:
+    """The String columns of ``data`` whose bytes are not UTF-8."""
+    import pyarrow as pa
+
+    return [
+        i
+        for i, column in enumerate(data.columns)
+        if pa.types.is_string(column.type) and not _utf8(column)
+    ]
+
+
+def _as_bytes(batch: pa.RecordBatch, held: Iterable[int]) -> pa.RecordBatch:
+    import pyarrow as pa
+
+    columns = list(batch.columns)
+    for i in held:
+        columns[i] = columns[i].view(pa.binary())
+    return pa.RecordBatch.from_arrays(columns, schema=_retyped(batch.schema, held, pa.binary()))
+
+
 def bytes_where_not_text(batch: pa.RecordBatch) -> pa.RecordBatch:
     """``batch`` with each String column whose bytes are not UTF-8 read as the bytes it is
     (REQ-2167). A ClickHouse String is bytes, which chdb and the server write to Arrow as utf8
     (output_format_arrow_string_as_string), whatever they are: a send function's answer
     (int4send(255) is 00 00 00 ff) holds no text. The setting stays on, as a String written as
     binary is a bare NULL's type (Nothing) too. Every other column is as it came."""
+    held = _not_text(batch)
+    return _as_bytes(batch, held) if held else batch
+
+
+def table_bytes_where_not_text(table: pa.Table) -> pa.Table:
+    """:func:`bytes_where_not_text` of a whole answer: a column is bytes in all of it, or text."""
     import pyarrow as pa
 
-    columns = list(batch.columns)
-    held = [
-        i
-        for i, column in enumerate(columns)
-        if pa.types.is_string(column.type) and not _utf8(column)
-    ]
+    held = _not_text(table)
     if not held:
-        return batch
-    for i in held:
-        columns[i] = columns[i].view(pa.binary())
-    return pa.RecordBatch.from_arrays(columns, names=batch.schema.names)
+        return table
+    return pa.Table.from_batches(
+        [_as_bytes(batch, held) for batch in table.to_batches()],
+        schema=_retyped(table.schema, held, pa.binary()),
+    )
+
+
+def bytes_stream(
+    schema: pa.Schema, batches: Iterator[pa.RecordBatch]
+) -> tuple[pa.Schema, Iterator[pa.RecordBatch]]:
+    """A stream's batches, each :func:`bytes_where_not_text`, under the schema they have. The first
+    batch is read here, as its schema is said before any is sent: a column that is bytes in it is
+    bytes in every later one. One that is text in it and bytes in a later one is bytes there, in a
+    batch that is not of the schema, as no more of the stream than a batch is held."""
+    import pyarrow as pa
+
+    first = next(batches, None)
+    if first is None:
+        return schema, iter(())
+    first = bytes_where_not_text(first)
+    held = [i for i, field in enumerate(first.schema) if pa.types.is_binary(field.type)]
+
+    def rest() -> Iterator[pa.RecordBatch]:
+        yield first
+        for batch in batches:
+            text = [i for i in held if pa.types.is_string(batch.schema.field(i).type)]
+            yield bytes_where_not_text(_as_bytes(batch, text) if text else batch)
+
+    return first.schema, rest()
 
 
 def driver_errors() -> tuple[tuple[type[BaseException], ...], tuple[type[BaseException], ...]]:

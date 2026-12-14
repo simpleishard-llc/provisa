@@ -202,7 +202,9 @@ def test_arrow_transport_fails_closed_when_proxy_unconfigured():
 def test_an_engine_terminal_refuses_a_str_by_name(terminal):
     rt = EngineRuntime(build_duckdb_engine(), _state())
     with pytest.raises(TypeError, match="an engine terminal was handed a str"):
-        getattr(rt, terminal)("SELECT 1")
+        getattr(rt, terminal)(
+            "SELECT 1", **({"kept": True} if terminal == "execute_engine_read" else {})
+        )
 
 
 @pytest.mark.asyncio

@@ -2094,11 +2094,6 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                     on_close=_close,
                 )
 
-    def run_read(self, statement: BoundStatement) -> ResultStream:
-        """The statement's answer for a terminal that streams Arrow and keeps the answer (Flight
-        SQL's): the lossless batches, with what reads rows from them."""
-        return self.run_sync(statement)
-
     def describe_sync(self, statement: BoundStatement) -> ResultStream:
         """The statement's result shape without running it: DuckDB's ``DESCRIBE <query>`` binds and
         plans it and returns each column's name and declared type — the same names and type strings

@@ -290,6 +290,13 @@ impl Reader {
                 Err(m) => Reader::Refused(m),
             };
         }
+        if f.metadata().get("ARROW:extension:name").is_some_and(|n| n == "arrow.uuid") {
+            let D::FixedSizeBinary(16) = a.data_type() else {
+                return Reader::Refused(format!("a UUID held as {}", a.data_type()));
+            };
+            let held = a.as_fixed_size_binary();
+            return Reader::Py((0..a.len()).map(|i| if a.is_null(i) { Pv::Null } else { Pv::Str(uuid_text(held.value(i))) }).collect());
+        }
         match a.data_type() {
             D::Null => Reader::Null,
             D::Boolean => Reader::Bool(a.as_boolean().clone()),
@@ -561,6 +568,18 @@ impl Reader {
 /// The member of a union that holds its value at `i`.
 fn member<'a>(codes: &[i8], members: &'a [(i8, Reader)], i: usize) -> &'a Reader {
     &members.iter().find(|m| m.0 == codes[i]).expect("a declared type code").1
+}
+
+/// A UUID's sixteen bytes as PostgreSQL writes it, as a row's cell of one is read.
+fn uuid_text(raw: &[u8]) -> String {
+    let mut text = String::with_capacity(36);
+    for (i, b) in raw.iter().enumerate() {
+        if matches!(i, 4 | 6 | 8 | 10) {
+            text.push('-');
+        }
+        text.push_str(&format!("{b:02x}"));
+    }
+    text
 }
 
 /// One of DuckDB's values as a row's cell holds it (duckdb_arrow.arrow_rows).
