@@ -78,7 +78,7 @@ async def test_a_refresh_that_built_the_view_is_reported_as_refreshed(view, monk
     mv.last_error = "an earlier failure"
 
     async def _builds(_engine, target, reg, store=None, ledger=None, full=False, window=None):
-        reg.mark_refreshed(target.id, row_count=4)
+        reg.mark_refreshed(target.id, row_count=4, built=target.definition)
 
     monkeypatch.setattr("provisa.mv.refresh.refresh_mv", _builds)
     result = await Mutation().refresh_mv(_info(monkeypatch), mv_id="view-sales")
@@ -96,7 +96,7 @@ async def test_a_full_refresh_is_asked_of_the_refresh(view, monkeypatch):
 
     async def _builds(_engine, target, reg, store=None, ledger=None, full=False, window=None):
         asked.append(full)
-        reg.mark_refreshed(target.id, row_count=4)
+        reg.mark_refreshed(target.id, row_count=4, built=target.definition)
 
     monkeypatch.setattr("provisa.mv.refresh.refresh_mv", _builds)
     await Mutation().refresh_mv(_info(monkeypatch), mv_id="view-sales")

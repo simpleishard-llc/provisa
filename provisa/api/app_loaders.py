@@ -2509,49 +2509,56 @@ def _build_and_register_schemas(  # REQ-016, REQ-021, REQ-038, REQ-041, REQ-221,
     return checker_contract_targets(state, tables)
 
 
-def _setup_approval_hook(st: AppState) -> None:
-    """REQ-247: build the ABAC approval hook + scope dicts from the loaded config.
+def hooked_tables(tables: list[dict]) -> dict[str, bool]:  # REQ-204, REQ-247
+    """The tables the approval hook is asked for, by id as the hook is told it: of ``tables``
+    (``fetch_tables`` rows, one org's environment's own), those flagged and those of a flagged
+    source. A flag that cannot be read fails the build, naming it: taken as unset, the table would
+    be read without the hook being asked."""
+    hooked: dict[str, bool] = {}
+    for t in tables:
+        name = f"{t['domain_id']}.{t['table_name']}"
+        flags = {
+            f"approval_hook of table {name!r}": t["approval_hook"],
+            f"approval_hook of source {t['source_id']!r} of table {name!r}": t[
+                "source_approval_hook"
+            ],
+        }
+        unread = [flag for flag, held in flags.items() if held is None]
+        if unread:
+            raise RuntimeError(f"cannot build the model: {' and '.join(unread)} is not recorded")
+        if any(flags.values()):
+            hooked[str(t["id"])] = True
+    return hooked
 
-    Called by every schema build (boot, reload, org build), after the compilation contexts exist:
-    the per-table flags resolve through them. They are parts of the model being built, in force
-    with the rest of it: the caller holds the registry's ``approval_hook_lock`` from here until
-    :func:`_deploy_approval_hook` returns. An unconfigured hook leaves the hook disabled and the
-    scopes empty; a hook whose config is unchanged, whichever org's build made it, is kept, with
-    its channel and breaker."""
+
+def _setup_approval_hook(st: AppState, hooked: dict[str, bool], sources: dict[str, dict]) -> None:
+    """REQ-247: build the ABAC approval hook from the loaded config, and record what it is asked
+    for in the model being built: ``hooked``, its tables (:func:`hooked_tables`), and the flagged
+    of ``sources``, its source rows by id. The hook is the deployment's; the flags are the org's
+    environment's own, and are never read from the config, which holds one org's model.
+
+    Called by every schema build (boot, reload, org build). They are parts of the model being
+    built, in force with the rest of it: the caller holds the registry's ``approval_hook_lock``
+    from here until :func:`_deploy_approval_hook` returns. An unconfigured hook leaves the hook
+    disabled; the flags are recorded all the same, because the build of another org puts a hook
+    configured later in force on this one. A hook whose config is unchanged, whichever org's build
+    made it, is kept, with its channel and breaker."""
     from provisa.auth.approval_hook import create_hook, load_approval_hook_config
 
     config = st.config
     if config is None:
         raise RuntimeError("approval hook setup needs the loaded config (issue #344)")
+    st.table_approval_hooks = hooked
+    st.source_approval_hooks = {sid: True for sid, row in sources.items() if row["approval_hook"]}
     hook_cfg = load_approval_hook_config(config.auth.approval_hook)
     if hook_cfg is None:
         st.approval_hook_config = None
         st.approval_hook = None
-        st.source_approval_hooks = {}
-        st.table_approval_hooks = {}
         return
 
     made = [rt.approval_hook for rt in _hooked_runtimes(st) if rt.approval_hook_config == hook_cfg]
     st.approval_hook = made[0] if made else create_hook(hook_cfg)
     st.approval_hook_config = hook_cfg
-    st.source_approval_hooks = {
-        s.id: True for s in config.sources if getattr(s, "approval_hook", False)
-    }
-
-    # Resolve per-table flags to table_ids via the compilation contexts.
-    name_to_id: dict[tuple[str, str, str], int] = {}
-    # The model-wide context: every table, with no role's surface built to read it.
-    model = st.view_context
-    for meta in model.tables.values() if model is not None else []:
-        name_to_id[(meta.domain_id, meta.schema_name, meta.table_name)] = meta.table_id
-    table_hooks: dict[int, bool] = {}
-    for t in config.tables:
-        if not getattr(t, "approval_hook", False):
-            continue
-        key = (t.domain_id, t.schema_name, t.table_name)
-        if key in name_to_id:
-            table_hooks[name_to_id[key]] = True
-    st.table_approval_hooks = table_hooks
 
 
 def _hooked_runtimes(st: AppState) -> list[OrgRuntime]:

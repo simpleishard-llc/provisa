@@ -63,6 +63,21 @@ def _sparql_rows(con, sparql: str) -> list[tuple]:
         ("MATCH (p:Person) RETURN p.name, p.age ORDER BY p.age", True),
         ("MATCH (p:Person) RETURN p.name, p.age ORDER BY p.age DESC", True),
         ("MATCH (p:Person) RETURN p.name ORDER BY p.name SKIP 1 LIMIT 2", True),
+        ("MATCH (p:Person) RETURN p.name ORDER BY p.age LIMIT 3", True),
+        ("MATCH (p:Person) RETURN p.name ORDER BY p.age DESC LIMIT 1", True),
+        ("MATCH (p:Person) RETURN DISTINCT p.age ORDER BY p.age DESC", True),
+        ("MATCH (p:Person) RETURN p.age, count(*) AS n ORDER BY p.age DESC", True),
+        ("MATCH (p:Person) RETURN p.age, count(*) AS n ORDER BY n, p.age", True),
+        (
+            "MATCH (c:Company) OPTIONAL MATCH (p:Person)-[:WORKS_AT]->(c) "
+            "RETURN c.name, min(p.age) AS lo ORDER BY lo",
+            True,
+        ),
+        (
+            "MATCH (c:Company) OPTIONAL MATCH (p:Person)-[:WORKS_AT]->(c) "
+            "RETURN c.name, min(p.age) AS lo ORDER BY lo DESC",
+            True,
+        ),
         ("MATCH (p:Person) RETURN DISTINCT p.age", False),
         ("MATCH (p:Person)-[:WORKS_AT]->(c:Company) RETURN p.name, c.name", False),
         ("MATCH (c:Company)<-[:WORKS_AT]-(p:Person) RETURN c.name, p.name", False),
@@ -91,6 +106,15 @@ def test_the_export_answers_what_the_statement_does(con, cypher, ordered):
     if not ordered:
         expected, got = sorted(expected, key=repr), sorted(got, key=repr)
     assert expected and got == expected, sparql
+
+
+def test_the_export_writes_where_cypher_puts_null():
+    """SPARQL sorts an unbound value lowest and Cypher null highest (REQ-2136): the export sorts
+    by whether the value is bound first. A count always is."""
+    by = "MATCH (p:Person) RETURN p.age, count(*) AS n ORDER BY "
+    assert _export(by + "p.age").endswith("ORDER BY DESC(BOUND(?age)) ASC(?age)")
+    assert _export(by + "p.age DESC").endswith("ORDER BY ASC(BOUND(?age)) DESC(?age)")
+    assert _export(by + "n DESC").endswith("ORDER BY DESC(?n)")
 
 
 def test_a_property_is_bound_where_its_node_is_and_returned_by_its_name():

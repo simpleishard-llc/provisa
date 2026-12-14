@@ -136,7 +136,8 @@ from provisa.sparql_query.vocabulary import (
 )
 
 _ORDER_PREFIX = "__ord"
-_ORDER_LANES = ("k", "n", "t")  # the kind, number and text an ORDER BY over a variable predicate
+_ORDER_LANES = ("k", "n", "t")  # the kind, number and text an ORDER BY over several kinds sorts by
+_KEY_ORDER_PREFIX = "__k"  # ...and a part's, where it sorts an aggregate's groups by their key
 _TEMPLATE_PREFIX = "__t"  # a CONSTRUCT's solutions: a variable its template names
 _GROUP_PREFIX = "__g"  # an aggregate over a variable predicate: a part's key
 _INPUT_PREFIX = "__a"  # ...and an aggregate's input
@@ -636,6 +637,16 @@ def _opened_vars(group: "_Group") -> set[str]:
     return out
 
 
+@dataclass
+class _PartOrder:
+    """What one ORDER BY condition sorts in one UNION ALL part: what it is there, its value, and
+    the kind, number and text it sorts by where the parts' values are of several kinds."""
+
+    side: tuple[str, Any] | None
+    value: CypherExpr
+    lanes: list[CypherExpr]
+
+
 class _NoSolution(Exception):
     """This part of the query has no solution: it is left out of the union."""
 
@@ -694,6 +705,18 @@ class _Aggregation:
     aggregates: dict[str, Any]
     rebinds: list[tuple[str, Any]]
     having: list[Any]
+
+    def key_names(self) -> dict[str, str]:
+        """Every name of a key, with the key it is: its own, the SAMPLE of it the algebra reads it
+        by beside an aggregate, and a projection's ``(?key AS ?name)``."""
+        names = {key: key for key in self.keys}
+        for res, a in self.aggregates.items():
+            if a.name == "Aggregate_Sample" and str(a.vars) in self.keys:
+                names[res] = str(a.vars)
+        for var, expr in self.rebinds:
+            if isinstance(expr, RdfVariable) and str(expr) in names:
+                names[var] = names[str(expr)]
+        return names
 
 
 def _aggregation(p: CompValue) -> tuple[CompValue, _Aggregation | None]:
@@ -2676,31 +2699,57 @@ class _Lowering:
             return Term(Literal(None, "null"))
         return Term(bound[0], datatype=bound[1])
 
-    def _order_lanes(self, e: Any, bindings, labels) -> list[CypherExpr]:
-        """An ORDER BY over a variable predicate's variables as what every part can sort by, each
-        part of another kind: its kind (unbound, then IRIs, then numbers and other literals, as
-        SPARQL 1.1 15.1 has it), its number and its text."""
-        no_number = FunctionCall("toFloat", [Literal(None, "null")])
-        no_text = FunctionCall("toString", [Literal(None, "null")])
+    def _order_side(self, e: Any, bindings, labels) -> tuple[str, Any] | None:
+        """What ORDER BY ``e`` sorts in this part: a node (by its variable here, which a BIND of it
+        names too), an IRI, or a value of a kind (None where the query does not say). None where
+        ``e`` is a variable this part leaves unbound."""
         if isinstance(e, RdfVariable):
             var = str(e)
+            value, datatype = bindings.get(var, (None, None))
+            if isinstance(value, Variable) and value.name in labels:
+                var = value.name
             if var in labels:
-                key = FunctionCall("toString", [self._key_of(var, labels)])
-                return [Literal(1, "number"), no_number, key]
-            bound = bindings.get(var)
-            if bound is None:
-                return [Literal(0, "number"), no_number, no_text]
-            if isinstance(bound[0], IriConst):
-                return [Literal(1, "number"), no_number, Literal(bound[0].iri, "string")]
+                return _NODE, var
+            if value is None:
+                return None
+            if isinstance(value, IriConst):
+                return _IRI, value.iri
+            return _VALUE, _kind_of(datatype)
+        return _VALUE, _NUMBER if self._is_numeric(e, bindings) else None
+
+    def _order_lanes(self, e: Any, bindings, labels) -> list[CypherExpr]:
+        """An ORDER BY over values of several kinds as what every part can sort by, each part of
+        another kind: its kind (unbound, then IRIs, then numbers and other literals, as SPARQL 1.1
+        15.1 has it), its number and its text. A value of any kind may be unbound in a row: an
+        OPTIONAL that matched nothing, an expression in error."""
+
+        def kind(value: CypherExpr, bound_kind: int) -> CypherExpr:
+            unbound = IsNull(copy.deepcopy(value), negated=False, implied=True)
+            return Case(
+                None, [(unbound, Literal(0, "number"))], default=Literal(bound_kind, "number")
+            )
+
+        no_number = FunctionCall("toFloat", [Literal(None, "null")])
+        no_text = FunctionCall("toString", [Literal(None, "null")])
+        side = self._order_side(e, bindings, labels)
+        if side is None:
+            return [Literal(0, "number"), no_number, no_text]
+        if side[0] == _NODE:
+            key = FunctionCall("toString", [self._key_of(side[1], labels)])
+            return [kind(key, 1), no_number, key]
+        if side[0] == _IRI:
+            return [Literal(1, "number"), no_number, Literal(side[1], "string")]
         value = self.expr(e, bindings, labels)
-        if self._is_numeric(e, bindings):
-            return [Literal(2, "number"), FunctionCall("toFloat", [value]), no_text]
-        return [Literal(3, "number"), no_number, FunctionCall("toString", [value])]
+        if side[1] == _NUMBER:
+            return [kind(value, 2), FunctionCall("toFloat", [value]), no_text]
+        return [kind(value, 3), no_number, FunctionCall("toString", [value])]
 
     def _order_value(self, e: Any, bindings, labels) -> CypherExpr:
-        """What ORDER BY sorts on: a subject by its key, which is what its IRI differs by."""
-        if isinstance(e, RdfVariable) and str(e) in labels and str(e) not in bindings:
-            return FunctionCall("toString", [self._key_of(str(e), labels)])
+        """What ORDER BY sorts on where every part's value is of one kind: a subject by its key,
+        which is what its IRI differs by."""
+        side = self._order_side(e, bindings, labels)
+        if side is not None and side[0] == _NODE:
+            return FunctionCall("toString", [self._key_of(side[1], labels)])
         return self.expr(e, bindings, labels)
 
     def statement(
@@ -2713,9 +2762,10 @@ class _Lowering:
         aggregation: "_Aggregation | None" = None,
         reads: dict[int, Predicate] | None = None,
         through_rows: bool = False,
-    ):
+    ) -> tuple[CypherAST, list[_PartOrder]]:
         """One UNION ALL part: ``group`` under one interpretation, its variable predicates standing
-        for ``reads``, answered as ``form``."""
+        for ``reads``, answered as ``form``; and what each ORDER BY condition sorts in it, which
+        :func:`_put_order` gives it once every part's is known."""
         steps, bindings, labels = self._solution(group, labels, reads or {}, through_rows)
 
         group_keys: list[CypherExpr] | None = None
@@ -2725,6 +2775,8 @@ class _Lowering:
             for res, a in aggregation.aggregates.items():
                 # A SAMPLE of a key is the key itself: the projection's way of naming it.
                 if a.name == "Aggregate_Sample" and str(a.vars) in aggregation.keys:
+                    key = str(a.vars)
+                    bindings[res] = bindings[key] if key in bindings else (Variable(key), None)
                     continue
                 bindings[res] = self._aggregate(a, bindings, labels)
             having = self._rebound(aggregation, bindings, labels)
@@ -2744,10 +2796,10 @@ class _Lowering:
                 )
                 for triple in template
             ]
-            return ast
+            return ast, []
         if form == "ASK":
             ast.return_clause = ReturnClause([ReturnItem(Literal(1, "number"), "ask", name="ask")])
-            return ast
+            return ast, []
         answered = (
             [(f"{_TEMPLATE_PREFIX}{i}", v) for i, v in enumerate(_template_variables(template))]
             if form == "CONSTRUCT"
@@ -2756,33 +2808,34 @@ class _Lowering:
         items = [
             ReturnItem(self._term(v, bindings, labels), name, name=name) for name, v in answered
         ]
-        for i, cond in enumerate(mods.get("order", [])):
-            if i in mods.get("lanes", ()):
-                lanes = self._order_lanes(cond.expr, bindings, labels)
-                for suffix, lane in zip(_ORDER_LANES, lanes, strict=True):
-                    items.append(ReturnItem(lane, f"{_ORDER_PREFIX}{i}{suffix}", name=""))
-                continue
-            items.append(
-                ReturnItem(
-                    self._order_value(cond.expr, bindings, labels), f"{_ORDER_PREFIX}{i}", name=""
-                )
+        ordered = [
+            _PartOrder(
+                self._order_side(c.expr, bindings, labels),
+                self._order_value(c.expr, bindings, labels),
+                self._order_lanes(c.expr, bindings, labels),
             )
-        if not items:  # a CONSTRUCT whose template names no variable: one row per solution
+            for c in mods.get("order", [])
+        ]
+        if not items and not ordered:
+            # A CONSTRUCT whose template names no variable: one row per solution.
             items.append(ReturnItem(Literal(1, "number"), "one", name="one"))
         ast.return_clause = ReturnClause(
             items, distinct=bool(mods.get("distinct")), group_by=group_keys, having=having
         )
-        return ast
+        return ast, ordered
 
     def aggregate_rows(
         self,
         spec: tuple[_Group, dict[str, str], dict[int, Predicate], bool],
         aggregation: "_Aggregation",
         inputs: dict[str, tuple[set[str | None], set[str | None]]],
+        key_orders: dict[int, Any],
     ) -> CypherAST:
         """One part's rows of an aggregate over a variable predicate: each key as its term's text,
         which compares across parts as no JSON does on every engine, and each aggregate's input.
-        ``inputs`` gains the kinds and datatypes each aggregate reads across the parts."""
+        ``inputs`` gains the kinds and datatypes each aggregate reads across the parts.
+        ``key_orders`` are the ORDER BY conditions read of the keys, sorted by what each part's
+        key is and not by that text."""
         group, part_labels, reads, through_rows = spec
         steps, bindings, labels = self._solution(group, part_labels, reads, through_rows)
         items = [
@@ -2820,6 +2873,12 @@ class _Lowering:
                     if side[0] == _IRI:
                         value = Literal(side[1], "string")
             items.append(ReturnItem(value, f"{_INPUT_PREFIX}{j}", name=f"{_INPUT_PREFIX}{j}"))
+        for i, expr in key_orders.items():
+            for lane, value in zip(
+                _ORDER_LANES, self._order_lanes(expr, bindings, labels), strict=True
+            ):
+                name = f"{_KEY_ORDER_PREFIX}{i}{lane}"
+                items.append(ReturnItem(value, name, name=name))
         if not items:
             items.append(ReturnItem(Literal(1, "number"), "one", name="one"))
         pipeline: list = list(steps)  # UNWINDs too, as in statement()
@@ -2837,18 +2896,20 @@ class _Lowering:
         aggregation: "_Aggregation",
         inputs: dict[str, tuple[set[str | None], set[str | None]]],
         mods: dict,
+        key_orders: dict[int, Any],
     ) -> CypherAST:
         """The statement grouping the parts' rows ``rows`` (:meth:`aggregate_rows`). A key is its
-        term's text, so only the answer and an ORDER BY of it read one."""
+        term's text, so only the answer reads one; ``key_orders`` sort by what the rows give."""
         keys = {key: Variable(f"{_GROUP_PREFIX}{i}") for i, key in enumerate(aggregation.keys)}
-        samples = {
-            res
-            for res, a in aggregation.aggregates.items()
-            if a.name == "Aggregate_Sample" and str(a.vars) in keys
-        }
-        reading = [*aggregation.having, *(e for _, e in aggregation.rebinds)]
+        names = aggregation.key_names()
+        orders = [c.expr for c in mods.get("order", [])]
+        reading = [
+            *aggregation.having,
+            *(e for _, e in aggregation.rebinds),
+            *(e for i, e in enumerate(orders) if i not in key_orders),
+        ]
         read = {v for e in reading if not isinstance(e, RdfVariable) for v in _expr_vars(e)}
-        if read & ({*keys, *samples}):
+        if read & names.keys():
             raise SparqlRefused(
                 "A key grouped across the predicates of a variable predicate is of no one kind: "
                 "an expression can't read it; project it, or name the predicate"
@@ -2878,20 +2939,27 @@ class _Lowering:
         having = self._rebound(aggregation, bindings, {})
         items = [
             ReturnItem(
-                Term(keys[v]) if v in keys else self._term(v, bindings, {}),
+                Term(keys[names[v]]) if v in names else self._term(v, bindings, {}),
                 v,
                 name=v,
             )
             for v in mods["project"]
         ]
-        for i, cond in enumerate(mods.get("order", [])):
-            expr = cond.expr
-            ordered = (
-                keys[str(expr)]
-                if isinstance(expr, RdfVariable) and str(expr) in keys
-                else self.expr(expr, bindings, {})
+        for i, expr in enumerate(orders):
+            if i not in key_orders:
+                items.append(
+                    ReturnItem(self.expr(expr, bindings, {}), f"{_ORDER_PREFIX}{i}", name="")
+                )
+                continue
+            # One value per group: the key settles it.
+            items.extend(
+                ReturnItem(
+                    FunctionCall("min", [Variable(f"{_KEY_ORDER_PREFIX}{i}{lane}")]),
+                    f"{_ORDER_PREFIX}{i}{lane}",
+                    name="",
+                )
+                for lane in _ORDER_LANES
             )
-            items.append(ReturnItem(ordered, f"{_ORDER_PREFIX}{i}", name=""))
         return CypherAST(
             pipeline=[],
             return_clause=ReturnClause(
@@ -3055,6 +3123,31 @@ def _chooses_solutions(mods: dict) -> bool:
     return bool(mods.get("order")) or any(mods.get(m) is not None for m in ("limit", "offset"))
 
 
+def _put_order(parts: list[tuple[CypherAST, list[_PartOrder]]], several: set[int]) -> set[int]:
+    """Give each part what the ORDER BY sorts it by, and return the conditions sorted by kind,
+    number and text (:meth:`_Lowering._order_lanes`): ``several`` (those over a variable predicate)
+    and each one whose values are IRIs or of several kinds across the parts (SPARQL 1.1, 15.1)."""
+    lanes = set(several)
+    for i in range(len(parts[0][1])):
+        sides = [ordered[i].side for _, ordered in parts]
+        kinds = {side[1] if side[0] == _VALUE else side[0] for side in sides if side is not None}
+        if len(kinds) > 1 or _IRI in kinds:
+            lanes.add(i)
+    for ast, ordered in parts:
+        for i, part in enumerate(ordered):
+            assert ast.return_clause is not None  # only a part with an ORDER BY's columns has one
+            name = f"{_ORDER_PREFIX}{i}"
+            ast.return_clause.items.extend(
+                [
+                    ReturnItem(value, f"{name}{lane}", name="")
+                    for lane, value in zip(_ORDER_LANES, part.lanes, strict=True)
+                ]
+                if i in lanes
+                else [ReturnItem(part.value, name, name="")]
+            )
+    return lanes
+
+
 def _compile_algebra(
     form: str, algebra: CompValue, vocab: Vocabulary, lm: Any, columns: list[str] | None = None
 ) -> CompiledSparql:
@@ -3068,6 +3161,8 @@ def _compile_algebra(
         mods["project"] = [str(v) for v in algebra.PV]
     if columns:
         mods["project"] = list(dict.fromkeys([*mods["project"], *columns]))
+    if form == "ASK":
+        mods.pop("order", None)  # whether there is a solution is the same in any order
     template = None
     if form == "CONSTRUCT":
         # CONSTRUCT WHERE has no template of its own: its pattern is its template.
@@ -3089,20 +3184,30 @@ def _compile_algebra(
                 combinations += 1
                 specs.extend(lowering.predicate_reads(expanded, labels, mods, aggregation))
     opened = {v for group in alternatives for v in _opened_vars(group)}
-    mods["lanes"] = {i for i, c in enumerate(mods.get("order", [])) if _expr_vars(c.expr) & opened}
+    orders = mods.get("order", [])
+    lanes = {i for i, c in enumerate(orders) if _expr_vars(c.expr) & opened}
     over_parts = aggregation is not None and bool(opened)
     if aggregation is not None and not over_parts and len(specs) > 1:
         raise SparqlRefused(
             "An aggregate over subjects of several classes (or a UNION) is not supported yet; "
             "give the subjects one class"
         )
-    parts: list[CypherAST] = []
+    key_orders: dict[int, Any] = {}
+    if over_parts:
+        assert aggregation is not None
+        names, keys = aggregation.key_names(), set(aggregation.keys)
+        for i, c in enumerate(orders):
+            if isinstance(c.expr, RdfVariable) and str(c.expr) in names:
+                key_orders[i] = RdfVariable(names[str(c.expr)])
+            elif set() < _expr_vars(c.expr) <= keys:
+                key_orders[i] = c.expr
+    parts: list[tuple[CypherAST, list[_PartOrder]]] = []
     inputs: dict[str, tuple[set[str | None], set[str | None]]] = {}
     for spec in specs:
         try:
             if over_parts:
                 assert aggregation is not None
-                parts.append(lowering.aggregate_rows(spec, aggregation, inputs))
+                parts.append((lowering.aggregate_rows(spec, aggregation, inputs, key_orders), []))
             else:
                 flat, part_labels, reads, through_rows = spec
                 parts.append(
@@ -3133,18 +3238,23 @@ def _compile_algebra(
                 elif a is not None and a.name == "Aggregate_GroupConcat":
                     empty_row[var] = {"literal": "", "datatype": f"{XSD}string"}
         return CompiledSparql(form, None, variables, empty=True, empty_row=empty_row)
-    head = parts[0]
-    head.union_parts = [(p, True) for p in parts[1:]]
+    lanes = set(key_orders) if over_parts else _put_order(parts, lanes)
+    head = parts[0][0]
+    head.union_parts = [(p, True) for p, _ in parts[1:]]
     if over_parts:
         assert aggregation is not None
-        head = lowering.aggregate_over(head, aggregation, inputs, mods)
-        mods["lanes"] = set()
+        head = lowering.aggregate_over(head, aggregation, inputs, mods, key_orders)
+    # SPARQL 1.1, 15.1: an unbound value sorts before every bound one, so last descending.
     head.order_by = [
-        OrderItem(Variable(name), "DESC" if c.order == "DESC" else "ASC")
-        for i, c in enumerate(mods.get("order", []))
+        OrderItem(
+            Variable(name),
+            "DESC" if c.order == "DESC" else "ASC",
+            nulls_first=c.order != "DESC",
+        )
+        for i, c in enumerate(orders)
         for name in (
             [f"{_ORDER_PREFIX}{i}{lane}" for lane in _ORDER_LANES]
-            if i in mods["lanes"]
+            if i in lanes
             else [f"{_ORDER_PREFIX}{i}"]
         )
     ]

@@ -34,6 +34,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 
 from provisa.api.otel_setup import OrgSpanProcessor
 from provisa.compiler.rls import ORG_SCOPED_SIGNALS_RULE, RLSContext, org_scoped_signals
+from provisa.core import engine_memory
 from provisa.core.request_context import current_org, session_vars_for
 from provisa.mv import refresh
 from provisa.mv.models import MVDefinition
@@ -73,8 +74,9 @@ def _provider(exporter) -> TracerProvider:
 
 
 def _engine(root: str) -> duckdb.DuckDBPyConnection:
-    """The views a DuckDB engine defines over the landed traces, as its attach walk does."""
-    con = duckdb.connect()
+    """The views a DuckDB engine defines over the landed traces, as its attach walk does, on a
+    database opened as Provisa opens every one."""
+    con = engine_memory.connect()
     con.execute("ATTACH ':memory:' AS otel")
     con.execute("CREATE SCHEMA otel.signals")
     for name, select in nt.signal_views(
@@ -141,12 +143,16 @@ def test_a_refresh_is_read_back_through_the_lineage_view(tmp_path):
     exporter = nt.ParquetSpanExporter(root)
     provider = _provider(exporter)
     with _serving("acme"):
-        _refresh_lineage(provider, "view-view_exposure")
+        _refresh_lineage(provider, "view-views.view_exposure")
     [(mv_id, target, definition, kind, trace_id, derivations, tenant)] = con.execute(
         "SELECT mv_id, target_table, definition_version, input_version_kind, trace_id, "
         f"column_derivations, tenant_id FROM otel.signals.{MV_REFRESH_LINEAGE_VIEW}"
     ).fetchall()
-    assert (mv_id, target, tenant) == ("view-view_exposure", "view-view_exposure_t", "acme")
+    assert (mv_id, target, tenant) == (
+        "view-views.view_exposure",
+        "view-views.view_exposure_t",
+        "acme",
+    )
     assert definition and kind and len(trace_id) == 32
     assert {d["output"] for d in json.loads(derivations)} == {"id", "doubled"}
 
@@ -156,7 +162,7 @@ def test_a_refresh_inside_a_request_is_still_a_record_of_its_own(tmp_path):
     provider = _provider(exporter)
     with provider.get_tracer("t").start_as_current_span("POST /admin/mv/refresh") as req:
         req.set_attribute(REQUEST_SPAN_ATTR, "http")
-        _refresh_lineage(provider, "view-view_exposure")
+        _refresh_lineage(provider, "view-views.view_exposure")
     rows = nt.landed_rows(exporter.get_finished_spans())
     assert {r["span_name"] for r in rows} == {"POST /admin/mv/refresh", "mv.refresh.column_lineage"}
     lineage = next(r for r in rows if r["span_name"] == "mv.refresh.column_lineage")

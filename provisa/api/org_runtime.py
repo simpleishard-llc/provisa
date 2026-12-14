@@ -42,6 +42,7 @@ from dataclasses import dataclass, field, replace
 from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, ClassVar
 
+from provisa.api import json_forms
 from provisa.api.errors import SourceBeingRebuilt
 from provisa.api.governed_model import GovernedModel, ModelPart, with_person
 from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart, set_part
@@ -93,7 +94,9 @@ def runtime_key(org_id: str, env: str | None = None) -> str:
 
 
 #: What a request or a listing fills in from the model, which changes no plan.
-_DECIDES_NO_PLAN = frozenset({"grpc_descriptor", "mcp_catalog_index", "source_rows"})
+_DECIDES_NO_PLAN = frozenset(
+    {"grpc_descriptor", "json_form_change", "mcp_catalog_index", "source_rows"}
+)
 
 
 @dataclass
@@ -393,7 +396,7 @@ class OrgRuntime:
     class_bodies = ModelPart[dict]()
     approval_hook = ModelPart[Any]()
     approval_hook_config = ModelPart[Any]()
-    table_approval_hooks = ModelPart[dict[int, bool]]()
+    table_approval_hooks = ModelPart[dict[str, bool]]()
     source_approval_hooks = ModelPart[dict[str, bool]]()
     replica_stamp = ModelPart[int | None]()
     read_at = ModelPart[int | None]()
@@ -407,6 +410,9 @@ class OrgRuntime:
     data_product_refs = ModelPart[tuple[tuple[str, str], ...]]()
     glossary_term_refs = ModelPart[tuple[tuple[str, tuple[str, ...]], ...]]()
     judgment_basis_ids = ModelPart[tuple[str, ...]]()
+
+    # REQ-2171: the last change of a JSON form setting its surfaces follow (json_forms).
+    json_form_change: int = field(default_factory=json_forms.change_in_force)
 
     #: Whether the registry serves this runtime: what is set on one still being built is no change
     #: to anything a request reads.
@@ -901,11 +907,15 @@ class OrgRegistry:
 
     def _register(self, org_id: str, runtime: OrgRuntime) -> None:
         """Serve ``runtime`` as ``org_id``'s, with the approval hook in force now: its own model
-        may have been published before that hook was."""
+        may have been published before that hook was. Its surfaces are of the JSON forms in force:
+        a change made while it was built did not find it here (REQ-2171)."""
+        json_forms.renew_if_changed(runtime)
         with self.approval_hook_lock:
             if self._approval_hook is not None:
                 runtime.take_approval_hook(*self._approval_hook)
             self._runtimes[org_id] = runtime
+        # One put in force since, by work that listed the runtimes before this one was held.
+        json_forms.renew_if_changed(runtime)
 
     def deploy_approval_hook(self, hook: Any, config: Any) -> None:
         """Put the deployment's approval hook in force: on every runtime served, one whose

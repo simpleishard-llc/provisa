@@ -157,7 +157,7 @@ def refreshed(server):
         server,
         "org_admin",
         "/admin/graphql",
-        {"query": 'mutation { refreshMv(mvId: "view-orders_mat") { success message } }'},
+        {"query": 'mutation { refreshMv(mvId: "view-views.orders_mat") { success message } }'},
     )
     assert status == 200 and body["data"]["refreshMv"]["success"], body
     return server

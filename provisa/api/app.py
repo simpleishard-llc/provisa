@@ -76,6 +76,7 @@ from provisa.api.app_loaders import (
     _process_kafka_sources,
     _deploy_approval_hook,
     _setup_approval_hook,
+    hooked_tables,
 )
 from provisa.api.app_rebuild import (
     _finalize_rebuild_state,
@@ -755,12 +756,12 @@ class AppState:
         self._active_runtime().approval_hook_config = value
 
     @property
-    def table_approval_hooks(self) -> dict[int, bool]:
+    def table_approval_hooks(self) -> dict[str, bool]:
         """REQ-247: table id → its approval-hook flag."""
         return self._active_runtime().table_approval_hooks
 
     @table_approval_hooks.setter
-    def table_approval_hooks(self, value: dict[int, bool]) -> None:
+    def table_approval_hooks(self, value: dict[str, bool]) -> None:
         self._active_runtime().table_approval_hooks = value
 
     @property
@@ -2463,10 +2464,7 @@ async def build_on_its_lane(  # REQ-1266, REQ-1922
         org_id,
         env=env or PROD,
         ephemeral=_ephemeral,
-        # A demo's model is rebuilt from its configuration in prod alone: an environment's is
-        # copied from prod when it is made, and then is its own -- a Test (synthetic) one's
-        # generated dataset and bindings with it (REQ-1942).
-        include_demo=lane.seeded_demo and (env or PROD) == PROD,
+        include_demo=lane.seeded_demo,
         isolated_engine=lane.isolated_engine,
         external_engine=external_engine,
         engine_kind=engine_kind,
@@ -2766,7 +2764,10 @@ async def build_org_runtime(
     each view is registered fresh by the build itself (MVRegistry.carry).
 
     Whether the schema's script runs is the schema's own answer: its layout stamp
-    (_set_up_org_schema)."""
+    (_set_up_org_schema).
+
+    ``include_demo``: the org was created with the deployment's demo, whichever of its environments
+    is built. Only prod's build reloads the demo's model."""
     async with model_change.scope(f"build org {org_id}/{env}"):
         return await _build_org_runtime(
             org_id,
@@ -2918,10 +2919,16 @@ async def _build_org_runtime(
         # operator's and reach what they name; the org's own are held as any (REQ-2006).
         from provisa.security.sandbox_egress import forget, set_seeded_demo
 
+        # What the org may reach is the org's, not one environment's: each build records the same.
         if include_demo:
             set_seeded_demo(org_id, state.seed_config.sources)
         else:
             forget(org_id)
+
+    # A demo's model is rebuilt from its configuration in prod alone: an environment's is copied
+    # from prod when it is made, and then is its own -- a Test (synthetic) one's generated dataset
+    # and bindings with it (REQ-1942).
+    reload_demo = include_demo and env == PROD
 
     from provisa.core.org_tier import read_org_tier
 
@@ -3193,7 +3200,7 @@ async def _build_org_runtime(
 
                     seed = template_seed(org_id)
                     seed_directory = demo_of_template(org_id).directory
-                if include_demo:
+                if reload_demo:
                     # REQ-2095: the secrets the configuration names, in the org's vault before it loads.
                     from provisa.core.demo_secrets import seed as seed_secrets
 
@@ -3203,7 +3210,7 @@ async def _build_org_runtime(
                     await seed_secrets(state.admin_db, org_id, seed_directory)
                     await _bind_region_stores_before_reset(org_id, env)
                 async with state.model_db.acquire() as conn:
-                    if include_demo:
+                    if reload_demo:
                         # The org's catalog names the registrations resolve under (REQ-1266).
                         _populate_source_catalog_names(seed)
                         async with bound_to_request_org():
@@ -3284,7 +3291,7 @@ async def _build_org_runtime(
                     )
                 )
                 await _resolve_pk_from_sources()
-                if include_demo:
+                if reload_demo:
                     # REQ-2400: the relationships the demo's foreign keys give, once its pools exist.
                     await _track_config_foreign_keys(org_config)
             clock.mark("its sources")
@@ -3929,6 +3936,9 @@ async def _rebuild_schemas_impl(
         # steward's preview (admin/table_read.py).
         withdrawn_tables = await _fetch_tables(_pg, withdrawn=True)
         withdrawn_relationships = await _fetch_relationships(_pg, withdrawn=True)
+        # REQ-204, REQ-247: read from this build's own rows, before the tables it generates join
+        # them. A withdrawn table's too: its steward's preview reads it (REQ-1921).
+        _hooked_tables = hooked_tables([*tables, *withdrawn_tables])
         _assert_domain_table_unique(tables)
         relationships = await _fetch_relationships(_pg)
 
@@ -4469,7 +4479,7 @@ async def _rebuild_schemas_impl(
     # path can expand `metrics.<name>` queries into governed aggregates (loaded above,
     # same registry the admin surfaces read — runtime-registered metrics included).
     state.metrics = {m.name: m for m in _metric_models}
-    # REQ-247: the ABAC approval hook and its scopes, from this build's config and contexts. Built
+    # REQ-247: the ABAC approval hook and its scopes, from the loaded config and this build's rows. Built
     # here, not at app creation, where the config is not loaded yet (issue #344), and with the
     # model they approve the reads of. The hook is every org's: from reading the config to the hook
     # being in force on all of them no other build puts one in force, so none is of an older config.
@@ -4482,7 +4492,7 @@ async def _rebuild_schemas_impl(
     _longest_request_s = longest_request_timeout()
     _shield = request_deadline.shielded()
     with state.org_registry.approval_hook_lock:
-        _setup_approval_hook(state)
+        _setup_approval_hook(state, _hooked_tables, sources)
         # REQ-1905: a request may be what builds (a configuration upload). Its deadline does not
         # land between its model being in force and that model's hook being on every org.
         with _shield.lock:
