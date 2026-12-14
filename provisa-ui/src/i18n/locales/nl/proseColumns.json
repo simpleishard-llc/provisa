@@ -2,6 +2,24 @@
   "proseColumns": {
     "label": "Kolommen in natuurlijke taal",
     "hint": "Worden op betekenis doorzocht en op entiteiten gescand. Verwijder een kolom om deze over te slaan.",
-    "none": "Geen kolom"
+    "none": "Geen kolom",
+    "reading": "Een steekproef van de gekozen tabellen wordt gelezen om hun kolommen in natuurlijke taal te vinden…",
+    "notRead": "{{tables}}: deze bron geeft geen steekproef, dus er wordt niets voorgesteld. Kies de kolommen zelf.",
+    "failed": "{{table}}: de steekproef kon niet worden gelezen, dus er wordt niets voorgesteld. Kies de kolommen zelf. De reden: {{error}}",
+    "tableLabel": "Kolommen in natuurlijke taal van {{table}}",
+    "help": "Van de tekst van de aangevinkte kolommen worden embeddings gemaakt; de tekst wordt op betekenis doorzocht en op entiteiten gescand. Een steekproef van de rijen stelt voor welke worden aangevinkt; vink een kolom uit om deze over te slaan.",
+    "noKey": "De tabel heeft geen primaire sleutel. Zonder sleutel kunnen er geen embeddings van de tekst worden gemaakt, dus er is niets aangevinkt.",
+    "noKeySuggested": "De steekproef stelt er geen voor.",
+    "useKey": "{{column}} als primaire sleutel gebruiken: alle waarden in de steekproef verschillen",
+    "updates": "Het is niet gegarandeerd dat wijzigingen worden gevonden: een bewerkte tekst houdt zijn oude embedding tot een volledige controle.",
+    "useTimestamp": "{{column}} gebruiken als tijdstip waarop een rij het laatst is gewijzigd, om wijzigingen te vinden",
+    "reason": {
+      "prose": "gemiddeld {{words}} woorden, {{different}} van de waarden verschilt",
+      "prose_by_name": "gemiddeld {{words}} woorden, {{different}} van de waarden verschilt, en de naam wijst op proza",
+      "few_words": "gemiddeld slechts {{words}} woorden",
+      "repeats": "slechts {{different}} van de waarden verschilt",
+      "too_few": "te weinig waarden om te beoordelen ({{values}})",
+      "sensitive": "geclassificeerd als gevoelig ({{found}}): wordt nooit naar de embeddingservice gestuurd"
+    }
   }
 }

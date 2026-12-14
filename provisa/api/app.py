@@ -2195,6 +2195,13 @@ async def _load_and_build(
 
     _mark("rebuild_schemas")
 
+    if _seeded_now:
+        # REQ-1619: the store is written through the engine, so a deferred boot declares them once
+        # it serves; no search runs before that.
+        if not defer_to_engine("text embedding tables", _declare_text_embeddings):
+            await _declare_text_embeddings()
+        _mark("text embedding tables")
+
     # Initialize hot tables (Phase AD6)
     from provisa.cache.hot_tables import init_hot_tables
 
@@ -2221,6 +2228,17 @@ async def _load_and_build(
         await _ensure_environment_baselines()
 
     _mark("prod-baseline")
+
+
+async def _declare_text_embeddings() -> None:  # REQ-2282
+    """Declare the embedding tables of the ``natural_language`` columns the configuration loaded
+    into the bound org, so a search before their first refresh finds them. The texts are embedded
+    by that refresh, so a start is not slowed by it."""
+    from provisa.api.startup_resilience import tolerate_startup_failure
+    from provisa.vector.text_runtime import configuration_applied
+
+    with tolerate_startup_failure("the embedding tables of natural_language columns"):
+        await configuration_applied(state)
 
 
 @model_change.commits_itself  # REQ-1524: commits the model it writes itself
@@ -3334,6 +3352,9 @@ async def _build_org_runtime(
             clock.mark("its schemas")
             rt.mv_registry.require_carried_registered()  # REQ-2006
         await _converge_after_seed(org_id, env)
+        configuration_loaded = reload_demo and state.raw_config is not None
+        if configuration_loaded and not engine_deferred:
+            await _declare_text_embeddings()
 
         # REQ-1882 (amended 2026-09-29): the wiring below starts process-lifetime scheduler jobs and
         # listener tasks. Inline on the process loop; from a connection-thread loop (this org built
@@ -3412,7 +3433,9 @@ async def _build_org_runtime(
     if engine_deferred:
         from provisa.federation.engine_wake import finish_deferred_build
 
-        finish_deferred_build(state, org_id, env)
+        finish_deferred_build(
+            state, org_id, env, then=_declare_text_embeddings if configuration_loaded else None
+        )
     return rt
 
 

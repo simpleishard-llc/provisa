@@ -15,7 +15,7 @@
     "serverStarting": "The demo server is starting…",
     "connecting": "Reaching the server…",
     "elapsed": "{{time}} so far",
-    "coldStart": "A demo that has been idle takes about a minute to start.",
+    "coldStart": "A demo that has been idle usually starts in under a minute, or in up to three minutes when the demo server is busy.",
     "gaveUp": "The demo did not open in {{minutes}} minutes. Try again later.",
     "queuedHeadline": "Our demos are popular right now.",
     "queuedPlaceEta_one": "You're #{{position}} in line — your demo starts by itself in about {{count}} minute.",

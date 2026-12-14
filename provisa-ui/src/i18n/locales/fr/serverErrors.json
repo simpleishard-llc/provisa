@@ -365,6 +365,8 @@
       "rights_not_held": "Le rôle {{role}} comporte {{rights}}, que vous ne détenez pas"
     },
     "schema": {
+      "registration_tag": "Colonne {{column}} : un enregistrement ne pose que natural_language et nl_timestamp sur une colonne. Enregistrez la table, puis posez '{{tag}}'.",
+      "tags_at_registration": "Colonne {{column}} : les étiquettes sont posées à l'enregistrement d'une table. Sur une table enregistrée, posez ou retirez plutôt l'étiquette.",
       "allowed_domains_updated": "Domaines autorisés mis à jour pour la source « {{source}} »",
       "analyze_completed": "ANALYZE terminé pour {{count}} table(s) sur la source « {{source}} »",
       "analyze_errors": "ANALYZE terminé avec des erreurs. OK={{ok}} erreurs={{errors}}",

@@ -234,7 +234,9 @@ describe("the live demo link", () => {
       await advance(5000);
       expect(screen.getByText(new RegExp(said))).toBeInTheDocument();
       expect(screen.queryByTestId("demo-open-refused")).toBeNull();
-      expect(screen.getByTestId("demo-open-cold-start")).toHaveTextContent("about a minute");
+      expect(screen.getByTestId("demo-open-cold-start")).toHaveTextContent(
+        "usually starts in under a minute, or in up to three minutes when the demo server is busy",
+      );
       expect(screen.getByTestId("demo-open-progress")).toBeInTheDocument();
       await advance(5000);
       await waitFor(() => expect(assign).toHaveBeenCalled());
@@ -429,6 +431,21 @@ describe("the live demo link", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("says the place when a demo not ready waits for its turn to be prepared", async () => {
+    vi.mocked(openDemoSandbox).mockRejectedValueOnce(
+      new SandboxRefused("Still being prepared.", "sandbox.demo_not_ready", 503, {
+        demo: "weblogs",
+        position: 2,
+        estimated_seconds: 60,
+      }),
+    );
+    openAt("weblogs");
+    expect(await screen.findByTestId("demo-open-queued-place")).toHaveTextContent(
+      "You're #2 in line — your demo starts by itself in about 1 minute.",
+    );
+    expect(screen.queryByTestId("demo-open-cold-start")).toBeNull();
   });
 
   it("says the place when the demo's own server waits in line, and opens once it is ready", async () => {

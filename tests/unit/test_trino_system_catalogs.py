@@ -415,6 +415,14 @@ def test_store_catalog_maps_postgres_arrays_so_embeddings_are_created_and_read()
     assert spec.properties["postgresql.array-mapping"] == "AS_ARRAY"
 
 
+def test_the_control_planes_catalog_maps_arrays_as_any_stores_does():
+    """REQ-427, REQ-2282: ``provisa_admin`` is the store of a deployment that names no other, so
+    registering a column tagged natural_language creates its ``REAL[]`` companion through it
+    ("Unsupported column type: array(real)", run 49338564754)."""
+    spec = tsc.control_plane_spec(_URL)
+    assert spec.properties["postgresql.array-mapping"] == "AS_ARRAY"
+
+
 def test_store_catalog_ddl_carries_the_array_mapping():
     conn = _Conn()
     tsc.register_catalog(conn, tsc.store_catalog_spec("org_acme__store", "postgresql://u@store/db"))

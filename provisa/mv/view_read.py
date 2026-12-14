@@ -474,6 +474,29 @@ def expanded_views(marked: "exp.Expr", table_map: Mapping[str, int]) -> tuple[in
     return tuple(ids)
 
 
+def tables_behind(
+    tree: "exp.Expr", view_sql_map: dict[str, str], state: Any, gov: "GovernanceContext"
+) -> set[int]:  # REQ-203
+    """Every registered table the rows of the views ``tree`` reads come from, and those views' own
+    tables, whether a view is answered from its stored rows, another region's copy or its inputs:
+    what a policy that covers a table covers through a view of it. A table a view's code command
+    is given is one of them, as it is for the reader's rules (``transform_view_rules.tables_read``,
+    REQ-2249). An owned view is a table of its domain, whose inputs are the system's (REQ-2282)."""
+    from provisa.compiler.view_expand import read_views  # noqa: PLC0415
+    from provisa.mv.transform_view_rules import tables_read  # noqa: PLC0415
+    from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
+
+    definitions = _definitions(view_sql_map, state)
+    names = view_names(view_sql_map, gov.table_map)
+    owned, commands = _owned_reads(state), view_commands(state)
+    behind: set[int] = set()
+    for view in read_views(tree, definitions, names=names) - owned:
+        if (own := gov.table_map.get(view)) is not None:
+            behind.add(own)
+        behind |= tables_read(definitions[view], gov.table_map, definitions, commands, owned)
+    return behind
+
+
 def statement_as_read(
     tree: "exp.Expr", view_sql_map: dict[str, str], state: Any, gov: "GovernanceContext"
 ) -> "exp.Expr":  # REQ-913

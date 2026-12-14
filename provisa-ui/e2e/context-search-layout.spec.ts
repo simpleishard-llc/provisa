@@ -8,8 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2282 (A SEARCH PAGE), REQ-2277: Context > Search at 1280 and 1900 wide: the question, the two
-// filters and the button on one line, the results under them with no column past the window, the
+// REQ-2282 (A SEARCH PAGE), REQ-2277: Context > Search at 1280 and 1900 wide: the question, the
+// Tables field and the button on one line, the domains in the navbar's picker, the results under them with no column past the window, the
 // columns not searched below the results, and a result's row open beside the list. The results are
 // the route's answer, in the shape provisa.search_text answers.
 
@@ -121,6 +121,10 @@ for (const width of [1280, 1900]) {
     await page.goto("/context/search?q=late%20delivery");
     await expect(page.getByTestId("search-hit")).toHaveCount(9, { timeout: 90_000 });
     await expect(page.getByTestId("search-skipped-row")).toHaveCount(2);
+    // REQ-2282 (amended 2026-12-14): the domains are the navbar's to narrow, the form has no field.
+    await expect(page.getByTestId("navbar-domain-trigger")).toBeVisible();
+    await expect(page.getByTestId("search-form").getByLabel("Tables")).toBeVisible();
+    await expect(page.getByTestId("search-form").getByLabel("Domains")).toHaveCount(0);
     await shot("search-results");
     expect(await overflow(), "page wider than the window").toBeLessThanOrEqual(0);
 
@@ -158,5 +162,16 @@ for (const width of [1280, 1900]) {
       .toBeLessThanOrEqual(1);
     await shot("search-row");
     expect(await overflow(), "page wider than the window, a row open").toBeLessThanOrEqual(0);
+
+    // A domain unticked in the navbar narrows the search: the statement names the rest. None of
+    // them is a domain the scope above says has searchable text, and the page says so.
+    await page.getByTestId("navbar-domain-trigger").click();
+    await page.locator('input[data-testid^="navbar-domain-item-"]').first().uncheck();
+    await expect(page.getByTestId("search-nothing-in-domains")).toContainText("Domains picker");
+    const statement = page.getByTestId("search-sql");
+    await expect(statement).not.toContainText("20, '', ''");
+    await expect(statement, "a domain the picker does not offer").not.toContainText("meta");
+    await shot("search-nothing-in-domains");
+    expect(await overflow(), "page wider than the window, narrowed").toBeLessThanOrEqual(0);
   });
 }
