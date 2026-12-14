@@ -297,6 +297,7 @@ def test_a_declared_golden_record_view_waits_for_its_entitys_first_build():
     from provisa.mv.readable_inputs import config_table_views
 
     raw = {
+        "schema": "views",
         "table": "golden_party",
         "view_sql": "SELECT h.hub_key FROM entities.party AS h",
         "materialize": True,

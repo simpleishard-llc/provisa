@@ -34,7 +34,7 @@ VIEWS = {"views.e2e_mv_a": A_SQL, "views.e2e_mv_b": B_SQL}
 
 def _mv(name: str, sql: str, status: MVStatus) -> MVDefinition:
     return MVDefinition(
-        id=f"view-{name}",
+        id=f"view-views.{name}",
         view_schema="views",
         view_table=name,
         source_tables=[],

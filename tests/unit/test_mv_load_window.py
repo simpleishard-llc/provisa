@@ -25,6 +25,7 @@ from provisa.mv import load_window as lw
 
 _VIEW = {
     "id": 7,
+    "schema_name": "sales",
     "table_name": "view_daily_sales",
     "view_sql": "SELECT 1",
     "off_peak_window": "02:00-04:00",

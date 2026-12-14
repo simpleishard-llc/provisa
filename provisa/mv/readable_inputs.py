@@ -235,6 +235,8 @@ def config_table_views(state: Any, raw_config: dict) -> list[MVDefinition]:
     """The materialized views a config declares as TABLE entries (``view_sql`` with
     ``materialize: true``), as the schema build registered them. A config declares a view in
     this spelling or under ``views:``; the load checks both the same way."""
+    from provisa.core.models import Table
+
     views: list[MVDefinition] = []
     for table in raw_config.get("tables") or []:
         if not (table.get("view_sql") and table.get("materialize")):
@@ -247,7 +249,10 @@ def config_table_views(state: Any, raw_config: dict) -> list[MVDefinition]:
             continue
         name = table.get("table") or table["table_name"]
         # As the schema build keyed it: by the schema and name the load registered it under.
-        mv = state.mv_registry.get(view_build_id(table.get("schema") or table["schema_name"], name))
+        # An entry naming no schema is registered under the model's own default (models.Table).
+        unnamed = Table.model_fields["schema_name"].default
+        schema = table.get("schema") or table.get("schema_name") or unnamed
+        mv = state.mv_registry.get(view_build_id(schema, name))
         if mv is None:
             failure = state.view_registration_failure
             if failure is not None:

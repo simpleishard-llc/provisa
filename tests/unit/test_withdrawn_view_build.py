@@ -161,13 +161,13 @@ async def test_a_deleted_view_leaves_no_build_registered(rebuilt, model):
 
     await rebuilt("e2e_mv_a", withdrawn=False)
     state = await rebuilt("e2e_mv_b", withdrawn=False, view_sql="SELECT id FROM views.e2e_mv_a")
-    assert {m.id for m in state.mv_registry.all()} == {"view-e2e_mv_a", "view-e2e_mv_b"}
+    assert {m.id for m in state.mv_registry.all()} == {"view-views.e2e_mv_a", "view-views.e2e_mv_b"}
     async with model.acquire() as conn:
         await conn.execute_core(
             delete(registered_tables).where(registered_tables.c.table_name == "e2e_mv_b")
         )
     state = await rebuilt("e2e_mv_a", withdrawn=False)
-    assert {m.id for m in state.mv_registry.all()} == {"view-e2e_mv_a"}
+    assert {m.id for m in state.mv_registry.all()} == {"view-views.e2e_mv_a"}
     async with model.acquire() as conn:
         await conn.execute_core(
             delete(registered_tables).where(registered_tables.c.table_name == "e2e_mv_a")

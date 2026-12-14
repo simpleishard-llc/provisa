@@ -261,6 +261,17 @@ def test_refreshing_a_view_over_readable_inputs_reaches_the_engine(state, monkey
     assert view.last_error is None
 
 
+def test_a_config_view_naming_no_schema_is_found_under_the_schema_it_is_registered_under(state):
+    state.mv_registry.register(_view("view-default.orders_t", "SELECT region FROM sales.orders"))
+    entry = {
+        "table": "orders_t",
+        "view_sql": "SELECT region FROM sales.orders",
+        "materialize": True,
+    }
+    views = readable_inputs.config_table_views(state, {"tables": [entry]})
+    assert [v.id for v in views] == ["view-default.orders_t"]
+
+
 def test_a_config_view_declared_as_a_table_entry_is_checked_like_any_config_view(state):
     """``view_sql`` with ``materialize: true`` on a table entry is a config view too: the load
     takes the view the schema build registered for it and checks it the same way."""

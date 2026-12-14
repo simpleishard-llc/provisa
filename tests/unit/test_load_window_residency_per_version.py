@@ -153,7 +153,7 @@ def test_a_users_read_judges_the_load_window_once_per_model_version(at):
     view = _view(1)
     small, big = _model(1, view), _model(_BIG, view)
     sql = 'SELECT * FROM "sales"."t0"'
-    mvs = [SimpleNamespace(id="view-views.view_daily_1"), SimpleNamespace(id="view-other")]
+    mvs = [SimpleNamespace(id="view-sales.view_daily_1"), SimpleNamespace(id="view-other")]
 
     def check(state):
         def run():
@@ -181,7 +181,7 @@ def test_a_window_change_is_refused_at_once(at):
         state.tables = [*state.tables[:-1], _view(1)]
         with pytest.raises(lw.ViewOutsideLoadWindow):
             lw.refuse_named_outside_window(state, sql)
-        assert lw.readable_now([SimpleNamespace(id="view-views.view_daily_1")], state) == []
+        assert lw.readable_now([SimpleNamespace(id="view-sales.view_daily_1")], state) == []
         # And back: the window removed, the next read is answered.
         state.tables = [*state.tables[:-1], _view(1, window=None)]
         lw.refuse_named_outside_window(state, sql)
@@ -194,10 +194,10 @@ def test_a_view_stored_after_the_model_loaded_is_refused_at_once(at):
     state = _model(50, _view(1), stored=set())
     with audit_identity_scope("ada", "http"):
         lw.refuse_named_outside_window(state, sql)  # not stored: read through its SQL
-        state.registry["view-views.view_daily_1"] = object()
+        state.registry["view-sales.view_daily_1"] = object()
         with pytest.raises(lw.ViewOutsideLoadWindow):
             lw.refuse_named_outside_window(state, sql)
-        del state.registry["view-views.view_daily_1"]
+        del state.registry["view-sales.view_daily_1"]
         lw.refuse_named_outside_window(state, sql)
 
 
