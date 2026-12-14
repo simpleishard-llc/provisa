@@ -270,12 +270,12 @@ def _lateral_join(
     # read under it: the star is expanded by its table's alias, and a table with no alias of its
     # own expands under a physical name the statement's FROM no longer holds once it is renamed.
     target = relation(join_meta.target, use_catalog, field_node, variables, join_alias)
-    distinct = None
+    distinct: list[exp.Expr] = []
     if "distinct_on" in args:
         distinct_cols = args["distinct_on"]
         if isinstance(distinct_cols, str):
             distinct_cols = [distinct_cols]
-        distinct = distinct_on([col(_e2p.get((_tid, c), c), qualifier) for c in distinct_cols])
+        distinct = [col(_e2p.get((_tid, c), c), qualifier) for c in distinct_cols]
     if hop is not None:
         star: exp.Expr = exp.Column(this=exp.Star(), table=ident(join_alias))
         joins = hop.from_joins()
@@ -299,12 +299,16 @@ def _lateral_join(
             where_values,
         )
         condition = exp.And(this=condition, expression=exp.Paren(this=where))
-    order = None
+    order: list[exp.Ordered] = []
     if "order_by" in args:
         order_by_val = args["order_by"]
         if isinstance(order_by_val, dict):
             order_by_val = [order_by_val]
         order = _order_items(order_by_val, qualifier, _tid, exposed_to_physical)
+    if distinct:
+        # The key ends the order; only a caller that gives no compilation context names none.
+        key = table_key(relationships.ctx, _tid, qualifier) if relationships is not None else []
+        order = distinct_order(distinct, order, key)
     limit = None
     limit_value = args.get("limit", join_meta.default_limit)
     if limit_value is not None:
@@ -317,10 +321,10 @@ def _lateral_join(
         target,
         joins=joins,
         where=condition,
-        order=order if limit is not None or offset is not None or distinct is not None else None,
+        order=order if limit is not None or offset is not None or distinct else None,
         limit=limit,
         offset=offset,
-        distinct=distinct,
+        distinct=distinct_on(distinct) if distinct else None,
     )
     # As the reader reads ``LATERAL (...) "alias"``: the alias is the lateral's, not its subquery's.
     lateral = exp.Lateral(
@@ -529,26 +533,41 @@ def _distinct_columns(
     return [col(ctx.exposed_to_physical.get((table_id, n), n), alias) for n in names]
 
 
+def table_key(ctx: CompilationContext, table_id: int, alias: str | None) -> list[exp.Expr]:
+    """The table's primary key columns, read under ``alias``; none for a table with no key."""
+    return [
+        col(ctx.physical_to_sql.get((table_id, pk), pk), alias) for pk in ctx.pk_columns[table_id]
+    ]
+
+
+def distinct_order(
+    distinct: list[exp.Expr], order: list[exp.Ordered], key: list[exp.Expr]
+) -> list[exp.Ordered]:
+    """The whole order a distinct_on picks its rows in (REQ-213), whatever form reads it: the
+    ``order`` asked for, the ``distinct`` columns it leaves out, then the rows' ``key``, so that
+    rows the order ties are told apart and each form keeps the same one. The first terms of
+    ``order`` must be the distinct columns, as PostgreSQL requires of a DISTINCT ON."""
+    named = {c.sql() for c in distinct}
+    terms: dict[str, exp.Ordered] = {}
+    for term in order:
+        terms.setdefault(term.this.sql(), term)  # a column sorts by its first term alone
+    if not set(list(terms)[: len(named)]) <= named:
+        raise ValueError("distinct_on columns must be the first columns of order_by")
+    for column in [*distinct, *key]:
+        terms.setdefault(
+            column.sql(), exp.Ordered(this=column.copy(), desc=False, nulls_first=False)
+        )
+    return list(terms.values())
+
+
 def _distinct_numbers(
     partition: list[exp.Expr], distinct: list[exp.Expr], order: list[exp.Ordered]
 ) -> list[exp.Expr]:
     """The numbers of a read that keeps one row per value of ``distinct`` (PostgreSQL's DISTINCT
     ON): each row's place among its key's rows of one value, in ``order`` (``_first``), and the
     value's place among its key's values (``_row``), which the leading terms of ``order`` sort.
-    Those must be the distinct columns, as PostgreSQL requires of a DISTINCT ON."""
-    named = {c.sql() for c in distinct}
-    leading = order[: len(named)]
-    sorted_by = {o.this.sql() for o in leading}
-    if not sorted_by <= named or (len(order) > len(leading) and sorted_by != named):
-        raise ValueError("distinct_on columns must be the first columns of order_by")
-    leading = [
-        *leading,
-        *(
-            exp.Ordered(this=c.copy(), desc=False, nulls_first=False)
-            for c in distinct
-            if c.sql() not in sorted_by
-        ),
-    ]
+    ``order`` is a ``distinct_order``: the distinct columns lead it."""
+    leading = order[: len({c.sql() for c in distinct})]
 
     def ranked(function: exp.Expr, by: list[exp.Expr], terms: list[exp.Ordered]) -> exp.Window:
         held = exp.Order(expressions=[t.copy() for t in terms])
@@ -558,8 +577,33 @@ def _distinct_numbers(
 
     return [
         as_(ranked(exp.DenseRank(), partition, leading), READ_ROW),
-        as_(ranked(exp.RowNumber(), [*partition, *distinct], order or leading), READ_FIRST),
+        as_(ranked(exp.RowNumber(), [*partition, *distinct], order), READ_FIRST),
     ]
+
+
+def numbered_distinct(
+    read: exp.Select, distinct: list[exp.Expr], order: list[exp.Ordered]
+) -> exp.Select:
+    """``read``'s rows (unordered, unlimited), one per value of ``distinct``: the first of each in
+    ``order`` (a ``distinct_order``), and those in ``order`` too. The rows are numbered where they
+    are read, so a column the read does not answer orders them, in a form every engine reads."""
+    values = read.expressions
+    numbers = _distinct_numbers([], distinct, order)
+    kept: list[exp.Expr]
+    if read.is_star:
+        read.set("expressions", [*values, *numbers])
+        kept = [exp.Star()]
+    else:
+        names = [f"_v{i}" for i in range(len(values))]
+        named = list(zip(values, names, strict=True))
+        read.set("expressions", [*(as_(v.unalias(), name) for v, name in named), *numbers])
+        kept = [as_(col(name), v.output_name or name) for v, name in named]
+    return select(
+        kept,
+        subquery(read, READ_ROWS),
+        where=exp.EQ(this=col(READ_FIRST), expression=exp.Literal.number(1)),
+        order=[exp.Ordered(this=col(READ_ROW), desc=False, nulls_first=False)],
+    )
 
 
 def _kept_rows(
@@ -705,7 +749,8 @@ def grouped_read(
 
     def numbered() -> exp.Select:
         if distinct:
-            numbers = _distinct_numbers(partition(), distinct, order)
+            key = table_key(ctx, join_meta.target.table_id, target_alias)
+            numbers = _distinct_numbers(partition(), distinct, distinct_order(distinct, order, key))
         else:
             held = exp.Order(expressions=[o.copy() for o in order]) if order else None
             numbers = [

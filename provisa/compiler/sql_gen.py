@@ -100,6 +100,9 @@ from provisa.compiler.sql_selection import (
     subquery,
     table_node,
     distinct_on,
+    distinct_order,
+    numbered_distinct,
+    table_key,
 )
 
 _tracer = _get_tracer(__name__)
@@ -132,21 +135,17 @@ def _rows_repeat_a_root(columns: list[ColumnRef]) -> bool:  # REQ-2399
 
 
 def _distinct_rows(
-    read: exp.Select, columns: list[exp.Expr], table: TableMeta, alias: str
+    read: exp.Select, distinct: list[exp.Expr], order: list[exp.Ordered], table: TableMeta
 ) -> exp.Select:
-    """``read``'s rows, one per value of ``columns``. A source that answers DISTINCT ON does (its
+    """``read``'s rows, one per value of ``distinct``: the first of each in ``order`` (a
+    ``distinct_order``), and those in ``order`` too. A source that answers DISTINCT ON does (its
     type's ``distinct_on``, REQ-2251); for any other (the engine, Iceberg, etc.) the rows are
-    numbered by ROW_NUMBER() within those values and each first one kept, read as ``alias``."""
+    numbered (``numbered_distinct``)."""
     if not table.source_type or table.source_type in types_with("distinct_on"):
-        read.set("distinct", distinct_on(columns))
+        read.set("distinct", distinct_on(distinct))
+        read.set("order", exp.Order(expressions=[o.copy() for o in order]))
         return read
-    number = exp.Window(this=exp.RowNumber(), partition_by=columns, over="OVER")
-    inner = select([exp.Star(), exp.alias_(number, "__rn")], subquery(read, "__distinct_inner"))
-    return select(
-        [exp.Star()],
-        subquery(inner, alias),
-        where=exp.EQ(this=exp.column("__rn"), expression=exp.Literal.number(1)),
-    )
+    return numbered_distinct(read, distinct, order)
 
 
 def _then_by_root_key(order: list[exp.Ordered], root_key: list[exp.Expr]) -> list[exp.Ordered]:
@@ -183,6 +182,13 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             _extract_value(arg.value, variables, value_as_given), ctx, table.type_name
         )
         for arg in field_node.arguments or ()
+    )
+    # REQ-213: PostgreSQL reads a bare name of a DISTINCT ON or its ORDER BY as a column of the
+    # answer before one of the table, so beside a renamed field the table's are read under an alias.
+    use_aliases = use_aliases or (
+        field_node.selection_set is not None
+        and any(arg.name.value == "distinct_on" for arg in field_node.arguments or ())
+        and any(isinstance(s, FieldNode) and s.alias for s in field_node.selection_set.selections)
     )
     root_alias: str | None = "t0" if use_aliases else None
     alias_counter = 1
@@ -510,6 +516,8 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             for c in distinct_cols
         ]
 
+        order = distinct_order(distinct, order, table_key(ctx, table.table_id, root_alias))
+
     # REQ-2405: the joined rows of an answer built of nested objects are grouped back to the rows
     # they came from by those rows' numbers, never by their values.
     numbered = row_ids and not flat and bool(joined_fields)
@@ -528,10 +536,8 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             base_limit = _get_default_row_limit()
         base = select([exp.Star()], from_node, where=where)
         if distinct:
-            base = _distinct_rows(
-                base, [d.copy() for d in distinct], table, root_alias or "__distinct_dedup"
-            )
-        if order:
+            base = _distinct_rows(base, distinct, order, table)
+        elif order:
             base.set("order", exp.Order(expressions=[o.copy() for o in order]))
         if base_limit is not None:
             base.set("limit", exp.Limit(expression=exp.Literal.number(base_limit)))
@@ -574,9 +580,6 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
 
     statement = select(select_parts, from_node, joins=join_clauses)
 
-    if distinct and not reads_base:
-        statement = _distinct_rows(statement, distinct, table, "__distinct_dedup")
-
     # The root rows' order holds over the expanded rows too.
     if where is not None:
         held = statement.args.get("where")
@@ -588,16 +591,12 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
         if not root_key:
             # REQ-2399: a root selecting no scalar column beside its join is keyed by its
             # primary key, selected or not, so every such read has a root key.
-            root_key = [
-                col(ctx.physical_to_sql.get((table.table_id, pk), pk), root_alias)
-                for pk in ctx.pk_columns[table.table_id]
-            ]
+            root_key = table_key(ctx, table.table_id, root_alias)
         order = _then_by_root_key(order, root_key)
-    elif distinct and reads_base:
-        # The rows are the answer, each root one of the distinct values.
-        order = _then_by_root_key(order, distinct)
     order += nested_order
-    if order:
+    if distinct and not reads_base:
+        statement = _distinct_rows(statement, distinct, order, table)
+    elif order:
         statement.set("order", exp.Order(expressions=order))
 
     # LIMIT / OFFSET: over joined rows they chose the root rows in the subquery above.
