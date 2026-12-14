@@ -84,8 +84,9 @@ def physical_tables(tree: exp.Expr) -> list[exp.Table]:
 
 
 def relations_of(statement: exp.Expr) -> list[exp.Expr]:
-    """The relations ``statement`` itself reads or writes: its FROM and JOIN items, and a write's
-    target. None of those a query nested in it reads."""
+    """The relations ``statement`` itself reads or writes: its FROM and JOIN items, those inside a
+    parenthesised group among them (:func:`_members`), and a write's target. None of those a query
+    nested in it reads."""
     items: list[exp.Expr] = []
     if isinstance(statement, (exp.Insert, exp.Update, exp.Delete, exp.Merge)):
         target = statement.this
@@ -94,26 +95,63 @@ def relations_of(statement: exp.Expr) -> list[exp.Expr]:
         return items
     from_ = statement.args.get("from_")
     if from_ is not None:
-        items.append(from_.this)
+        items += _members(from_.this)
     using = statement.args.get("using")
-    items += using if isinstance(using, list) else [using] if using is not None else []
-    items += [join.this for join in statement.args.get("joins") or []]
-    return items
+    for item in using if isinstance(using, list) else [using] if using is not None else []:
+        items += _members(item)
+    return items + _joined(statement.args.get("joins"))
+
+
+def _joined(joins: list[exp.Join] | None) -> list[exp.Expr]:
+    return [member for join in joins or [] for member in _members(join.this)]
+
+
+def _members(item: exp.Expr) -> list[exp.Expr]:
+    """The relations the FROM item ``item`` gives its statement: its own, and those of the JOINs
+    written on it (``a JOIN b JOIN c ON .. ON ..`` joins ``c`` to ``b``)."""
+    return _own(item) + _joined(item.args.get("joins"))
+
+
+def _own(item: exp.Expr) -> list[exp.Expr]:
+    """The relations ``item`` gives without the JOINs written on it: itself, or, where it is a
+    parenthesised group, those in the group. A group's alias hides the names inside it, so a
+    group with one is the relation itself."""
+    if isinstance(item, exp.Subquery) and not item.args.get("alias"):
+        if isinstance(item.this, exp.Subquery) or not isinstance(item.this, exp.Query):
+            return _members(item.this)
+    return [item]
+
+
+def _in_scope(node: exp.Expr, below: exp.Expr, within: exp.Expr) -> list[exp.Expr]:
+    """The relations ``node`` shows what stands in ``within``, a child of its child ``below``. What
+    stands inside FROM reads the items before it, and a JOIN's condition its own item too; what
+    stands elsewhere in a statement reads every one."""
+    if isinstance(node, (exp.Insert, exp.Update, exp.Delete, exp.Merge)):
+        return relations_of(node)
+    joins = node.args.get("joins") or []
+    if isinstance(below, exp.Join) and below.parent is node:
+        at = next(i for i, join in enumerate(joins) if join is below)
+        from_ = node.args.get("from_") if isinstance(node, exp.Select) else None
+        before = _own(node) if from_ is None else _members(from_.this)
+        return before + _joined(joins[: at if within is below.this else at + 1])
+    return [] if isinstance(below, exp.From) else relations_of(node)
 
 
 def relation_named(column: exp.Column) -> exp.Expr | None:
-    """The relation ``column`` names: the one its qualifier names in the nearest statement around
-    it that reads one by that name, each name read as PostgreSQL folds it (``"O"`` is not ``o``).
-    None for an unqualified column, or a name nothing answers to."""
+    """The relation ``column`` names: the one its qualifier names in the nearest scope around it
+    that shows it one by that name (:func:`_in_scope`), each name read as PostgreSQL folds it
+    (``"O"`` is not ``o``). None for an unqualified column, or a name nothing answers to."""
     qualifier = column.args.get("table")
     if qualifier is None:
         return None
+    within: exp.Expr = column
+    below: exp.Expr = column
     node = column.parent
     while node is not None:
-        for item in relations_of(node):
+        for item in _in_scope(node, below, within):
             if relation_name(item) == _folded(qualifier):
                 return item
-        node = node.parent
+        within, below, node = below, node, node.parent
     return None
 
 

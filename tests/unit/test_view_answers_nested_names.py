@@ -215,3 +215,19 @@ def test_a_view_is_left_where_a_nested_query_reads_its_own_relation_by_the_views
     hit = reinject(governed, [_join_view()], _ctx())
     assert hit is not None
     assert _rows(con, hit.sql) == _rows(con, governed) == _rows(con, sql)
+
+
+def test_a_join_written_on_a_joined_table_is_kept(con):  # noqa: F811
+    """``a JOIN b JOIN c ON .. ON ..`` joins ``c`` to ``b``: the view, which holds ``a`` and ``b``
+    alone, does not answer it."""
+    sql = (
+        f'SELECT "o"."id" FROM {_ORDERS} AS "o" LEFT JOIN {_CUSTOMERS} AS "c" '
+        f'JOIN {_ORDERS} AS "x" ON "x"."customer_id" = "c"."id" '
+        'ON "o"."customer_id" = "c"."id"'
+    )
+    rows = _rows(con, sql)
+    assert len(rows) > 7  # each order beside every order of its customer
+    governed = _governed(sql)
+    assert _rows(con, governed) == rows
+    hit = reinject(governed, [_join_view()], _ctx())
+    assert hit is None or _rows(con, hit.sql) == rows

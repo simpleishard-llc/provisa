@@ -292,7 +292,8 @@ def _fold(select: exp.Select) -> exp.Select | None:  # REQ-039
     where a view's columns can carry it (the module docstring). ``select`` itself when it reads
     no governed relation; None when it cannot be read so: a column it reads is not one the
     relation exposes, unqualified beside a join, or masked on the outer side of a LEFT JOIN, where
-    a mask would give a value to the row the join extends with NULLs."""
+    a mask would give a value to the row the join extends with NULLs; or a JOIN is written on an
+    item it reads."""
     from provisa.compiler.governed_relation import SOURCE_NAME, read_through
 
     tree = select.copy()
@@ -301,6 +302,8 @@ def _fold(select: exp.Select) -> exp.Select | None:  # REQ-039
         [(source.this, None)] if source is not None else []
     )
     items += [(j.this, j) for j in tree.args.get("joins") or []]
+    if any(item.args.get("joins") for item, _join in items):
+        return None  # a JOIN written on an item (``a JOIN b JOIN c ON .. ON ..``) is no item here
     # Each table stands under a name of governance's own, as in its relation (SOURCE_NAME).
     found = [
         (rt, join)
