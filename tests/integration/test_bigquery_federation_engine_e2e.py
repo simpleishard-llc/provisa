@@ -204,6 +204,39 @@ async def test_bigquery_engine_binds_a_statements_values(runtime, terminal):
 
 
 @pytest.mark.asyncio
+async def test_bigquery_types_a_null_and_an_empty_list_by_the_statement(runtime):
+    """REQ-913: a null or an empty list says no type of its own, and is sent with the type its
+    column gives it in the statement, beside values that do say theirs. One the statement gives
+    no type is refused, its parameter named."""
+    from google.api_core.exceptions import BadRequest
+
+    await runtime.land_table(
+        schema=_DS,
+        table="typed",
+        columns=[("id", "bigint"), ("region", "text"), ("placed", "date")],
+        rows=[
+            {"id": 1, "region": "west", "placed": "2026-01-01"},
+            {"id": 2, "region": None, "placed": "2026-01-02"},
+            {"id": 3, "region": "east", "placed": None},
+        ],
+    )
+
+    def ids(where: str, params: dict) -> list[int]:
+        sql = f"SELECT id FROM `{_PROJ}`.`{_DS}`.`typed` WHERE {where} ORDER BY id"
+        return runtime.run_arrow(sql, params).column("id").to_pylist()
+
+    assert ids("region IS NOT DISTINCT FROM @p1", {"p1": None}) == [2]
+    assert ids("placed IS NOT DISTINCT FROM @p1 AND id > @p2", {"p1": None, "p2": 1}) == [3]
+    assert ids("region = @p1", {"p1": None}) == []
+    assert ids("region IN UNNEST(@p1)", {"p1": []}) == []
+    assert ids("id NOT IN UNNEST(@p1) AND id < @p2", {"p1": [], "p2": 3}) == [1, 2]
+    with pytest.raises(BadRequest, match="parameter p1"):
+        runtime.run_arrow("SELECT x FROM UNNEST(@p1) AS x", {"p1": []})
+    with pytest.raises(BadRequest, match="parameter p1"):
+        ids("region IN UNNEST(@p1)", {"p1": None})
+
+
+@pytest.mark.asyncio
 async def test_bigquery_gcs_external_link_is_zero_copy(runtime):
     import io
 
