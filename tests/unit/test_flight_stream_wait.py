@@ -126,6 +126,8 @@ def _stream(server, cached=None):
     # REQ-1909: as _Plan — no capped live source bound at mint. REQ-1961: and built from no
     # governed statement, so it carries no result shape.
     plan = SimpleNamespace(
+        # as _Plan: its sources are where its model has them (REQ-1914)
+        refuse_moved=lambda: None,
         physical_sql="SELECT 1",
         physical_tree=sqlglot.parse_one("SELECT 1"),  # an ENGINE plan carries its tree (REQ-913)
         engine_explain=None,
@@ -341,6 +343,8 @@ def test_a_column_transform_plan_streams_its_answer_from_the_engine(monkeypatch)
         command="label", inputs=("__provisa_columns_0_0",), outputs=(("label", "text"),)
     )
     plan = SimpleNamespace(
+        # as _Plan: its sources are where its model has them (REQ-1914)
+        refuse_moved=lambda: None,
         physical_sql="SELECT id, v FROM t",
         physical_tree=sqlglot.parse_one("SELECT id, v FROM t"),
         engine_explain=None,
