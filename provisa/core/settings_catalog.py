@@ -274,6 +274,21 @@ DECLARED: list[Setting] = [
         unit="seconds",
     ),
     Setting(
+        key="search.text_time_limit",
+        card="limits",
+        type="float",
+        effect="live",  # read when a search begins
+        # REQ-2282 (amended 2026-12-14, SEARCH STREAMS BY DATABASE): over SQL and MCP a text search
+        # gives one final ranked answer within this time, naming what had not answered by then. A
+        # search never outlives its request, whose own timeout ends it sooner when that is shorter.
+        req="REQ-2282",
+        env="PROVISA_TEXT_SEARCH_TIME_LIMIT",
+        config_path=("server", "limits", "text_search_time_limit"),
+        default=30.0,
+        min=1,
+        unit="seconds",
+    ),
+    Setting(
         key="sampling.default_sample_size",
         card="limits",
         type="int",

@@ -3022,25 +3022,8 @@ async def _route_bounded(governed: "_Governed", *, approved: bool = False, **how
     with statement_scratch() as scratch, governed_on(state, governed.surface, governed.role_id):
         # REQ-203: the approval hook is asked here, once per execution of the statement: before
         # its cached answer is looked up, its route is chosen or any of its steps is planned.
-        rules = (
-            None
-            if approved
-            else await _approval_stage(
-                state,
-                governed.role_id,
-                governed.gov_ctx,
-                sql=governed.sql,
-                tree=governed.parsed,
-                governed_tree=governed.tree,
-                table_ids=governed.table_ids,
-                views_read=governed.views_read,
-                memo=governed.memo,
-                session_vars=governed.session_vars,
-                building=how.get("building"),
-            )
-        )
-        if rules:
-            governed = await _narrowed_by_approval(governed, rules, state)
+        if not approved:
+            governed = await _approved(governed, state, how.get("building"))
         plan = await route_governed(governed, **how)
         plan.refuse_moved()  # a kept route is decided without reading the sources again
     plan.scratch = tuple(scratch)
@@ -3050,6 +3033,36 @@ async def _route_bounded(governed: "_Governed", *, approved: bool = False, **how
     plan.embedded = governed.memo.get("embed")  # REQ-2002
     plan.columns = governed.memo.get("columns")  # REQ-2131
     return plan
+
+
+async def _approved(governed: "_Governed", state: Any, building: str | None) -> "_Governed":
+    """``governed`` as the approval hook lets it run, its filter applied (REQ-203); raises
+    :class:`ApprovalDenied` where it does not."""
+    rules = await _approval_stage(
+        state,
+        governed.role_id,
+        governed.gov_ctx,
+        sql=governed.sql,
+        tree=governed.parsed,
+        governed_tree=governed.tree,
+        table_ids=governed.table_ids,
+        views_read=governed.views_read,
+        memo=governed.memo,
+        session_vars=governed.session_vars,
+        building=building,
+    )
+    return await _narrowed_by_approval(governed, rules, state) if rules else governed
+
+
+async def admit_read(sql: str, role_id: str, state: Any) -> None:  # REQ-2282, REQ-203
+    """Raise the refusal ``role_id`` would get for the read ``sql`` under its rights or by the
+    approval hook, and run nothing: the statement is neither routed nor sent to a source. What is
+    kept of governing it serves the read itself (REQ-1877); the hook is asked again for that one."""
+    from provisa.api.governed_model import governed_on
+
+    governed = await govern_statement(sql, role_id)
+    with governed_on(state, governed.surface, role_id):
+        await _approved(governed, state, None)
 
 
 async def _narrowed_by_approval(

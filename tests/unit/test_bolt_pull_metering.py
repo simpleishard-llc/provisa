@@ -35,11 +35,11 @@ class _Writer:
 
 def _session_with_rows(rows: list[list[object]]) -> BoltSession:
     session = BoltSession(_Writer(), (5, 4))
-    session.org_id = "org-1"
+    session._sign_in.org_id = "org-1"
     session.state = State.STREAMING
-    session._result_columns = ["a"]
-    session._result_rows = rows
-    session._pull_offset = 0
+    session._sign_in.columns = ["a"]
+    session._sign_in.rows = rows
+    session._sign_in.offset = 0
     return session
 
 
