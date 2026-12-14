@@ -366,8 +366,17 @@ def _the_one_worker_of_its_control_plane(request):
         return
 
     class _Alone:
-        def __init__(self, reader) -> None:
-            self.raise_versions = reader.raise_source_versions
+        def __init__(self) -> None:
+            self.readers: list = []
+
+        def of(self, reader, _db) -> "_Alone":
+            if not any(r is reader for r in self.readers):
+                self.readers.append(reader)
+            return self
+
+        def raise_versions(self, versions) -> None:
+            for reader in self.readers:
+                reader.raise_source_versions(versions)
 
         def in_force(self) -> bool:
             return True
@@ -379,7 +388,7 @@ def _the_one_worker_of_its_control_plane(request):
             return None
 
     patcher = pytest.MonkeyPatch()
-    patcher.setattr("provisa.core.source_watch.watch", lambda reader, _db: _Alone(reader))
+    patcher.setattr("provisa.core.source_watch.watch", _Alone().of)
     yield
     patcher.undo()
 
