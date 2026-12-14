@@ -303,13 +303,40 @@ def _like_glob(name: str, pattern: str) -> str:
     return "".join(glob)
 
 
+def _as_list(
+    given: Any,  # noqa: ANN401 -- a where value as the request gave it
+    depth: int = 1,
+) -> Any:  # noqa: ANN401 -- the value, or the list it stands for
+    """``given`` as GraphQL's input coercion reads it for a list nested to ``depth``: a single
+    value is the list of it, at each depth; a null is null. ``depth`` 0 is no list's."""
+    if depth == 0 or given is None:
+        return given
+    items = given if isinstance(given, list) else [given]
+    return [_as_list(item, depth - 1) for item in items]
+
+
+#: The operators whose value is a list whatever their column's type.
+_TAKES_A_LIST = frozenset({"in", "nin", "has_keys_any", "has_keys_all"})
+#: The operators whose value is an array column's own: a list nested to its depth (REQ-2398).
+_TAKES_AN_ARRAY = frozenset({"eq", "neq", "contains", "contained_in"})
+
+
+def _list_depth(op: str, array_type: str | None) -> int:
+    """How deep a list operator ``op`` takes of a column (``array_type``: a typed array column's
+    IR array type, ``integer[][]``), as the schema declares it (type_map); 0 for no list."""
+    if op in _TAKES_A_LIST:
+        return 1
+    if array_type is not None and op in _TAKES_AN_ARRAY:
+        return array_type.count("[]")
+    return 0
+
+
 def _listed(
     vv: str,
     given: Any,  # noqa: ANN401 -- a where value as the request gave it
 ) -> bool | None:
-    """``vv IN given``: unknown where it is none of its values and one is null. A single value
-    given for a list is the list of it (GraphQL's input coercion)."""
-    values = given if isinstance(given, list) else [given]
+    """``vv IN given``: unknown where it is none of its values and one is null."""
+    values = _as_list(given)
     if vv in [str(v) for v in values if v is not None]:
         return True
     return None if None in values else False
@@ -563,6 +590,7 @@ def _compile_column_filter(
     for name, val in filter_obj.items():
         op = compiled_operator(name)  # REQ-194: Hasura's _eq is eq
         _refuse_null(name, val)
+        val = _as_list(val, _list_depth(op, array_type))
         if op in ("eq", "neq") and array_type is not None:  # REQ-2398: an array's = and <>
             parts.append(_array_equality(column, op, val, collector, array_type))
         elif op in ("eq", "neq") and is_json_type(data_type):
@@ -891,6 +919,8 @@ def _where_parts(
     for key, value in where_obj.items():
         if combines_by_name:
             key = compiled_logical(key)  # REQ-2398: PostGraphile's and is _and
+        if key in ("_and", "_or"):
+            value = _as_list(value)
         if key == "_and":
             conjuncts = [part for sub in value for part in nested(sub)]
             # None to hold: every row (REQ-2136, a where built from a view's state can be empty).
