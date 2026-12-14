@@ -147,7 +147,7 @@ CLICKHOUSE_CONNECT = BindStyle(
 )
 #: SQLAlchemy ``text()``: ``:pN`` by name, a colon inside quotes written ``\\:``.
 NAMED = BindStyle("named", positional=False, placeholder=_colon_named, colons_escaped=True)
-#: The Trino client, pyodbc (SQL Server): ``?`` by occurrence.
+#: The Trino client, pyodbc (SQL Server), the Databricks SQL connector: ``?`` by occurrence.
 QMARK = BindStyle("qmark", positional=True, placeholder=_qmark)
 #: MySQL drivers: ``%s`` by occurrence, a literal ``%`` doubled.
 FORMAT = BindStyle("format", positional=True, placeholder=_format, percent_escaped=True)
@@ -155,9 +155,6 @@ FORMAT = BindStyle("format", positional=True, placeholder=_format, percent_escap
 NUMERIC = BindStyle("numeric", positional=True, placeholder=_numeric)
 #: DuckDB: ``$N`` by number, the values a list (``$1`` the first).
 DOLLAR = BindStyle("dollar", positional=False, placeholder=_dollar, as_list=True)
-#: The Databricks SQL connector's native parameters: ``:pN`` by name, read by the server, so a
-#: colon inside a string is the string's.
-DATABRICKS = BindStyle("databricks", positional=False, placeholder=_colon_named)
 #: Neo4j's HTTP API: Cypher's own ``$N`` by number, each value named by its number.
 CYPHER = BindStyle("cypher", positional=False, placeholder=_dollar, key=str)
 

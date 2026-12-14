@@ -24,15 +24,17 @@ from typing import Any
 from provisa.executor.drivers.arrow_result import source_arrow_result
 from provisa.executor.drivers.pooled import SingleStatementConnectionDriver
 from provisa.executor.result import QueryResult
-from provisa.transpiler.bind_style import DATABRICKS, BoundStatement
+from provisa.transpiler.bind_style import QMARK, BoundStatement
 
 
 class DatabricksDriver(SingleStatementConnectionDriver):  # REQ-987
     """databricks-sql-connector is DB-API ``threadsafety = 1``: a connection per statement, from
     the pool (see ``pooled``)."""
 
-    #: REQ-913: the connector's native parameters, ``:pN`` by name.
-    bind_style = DATABRICKS
+    #: REQ-913: the connector's native parameters, ``?`` by position, read by the server. Given
+    #: values by name, the connector rewrites each ``%(word)s`` of the statement to ``:word``,
+    #: inside a string too.
+    bind_style = QMARK
 
     def __init__(self) -> None:
         self._http_path: str | None = None
