@@ -992,6 +992,27 @@ class EngineBackend:
             table_name="",
         )
 
+    def sample_attached(
+        self, state: Any, source: Any, schema_name: str, table_name: str, read: Any
+    ) -> list[tuple] | None:
+        """REQ-2282: the rows ``read`` (the relation to its SELECT) takes of a table not registered
+        yet: the DuckDB runtime attaches the source, or views its file, as it does to list the
+        table's columns. ``None``: this engine has no such seam, or reads the source only by
+        landing it. An unreadable source raises."""
+        from provisa.federation.connector import Mechanism
+
+        if self.engine.native_store != "duckdb" or self.engine.connector_for_source(
+            source
+        ).mechanism in (Mechanism.DIRECT, Mechanism.FETCH):
+            return None
+        from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+
+        runtime = DuckDBFederationRuntime()
+        try:
+            return runtime.sample(self._merged_source(source, schema_name, table_name), read)
+        finally:
+            runtime.close()
+
     def _duckdb_introspect(
         self, source: Any, what: str, read: Any, *, schema_name: str, table_name: str
     ) -> list[str]:
