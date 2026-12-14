@@ -41,6 +41,7 @@ from provisa.pgwire._pipeline import _optimize_and_route, _optimize_and_route_ca
 from provisa.transpiler.router import Route
 from provisa.mv.registry import MVRegistry
 from tests.helpers import unscoped_role
+from tests.bound_statements import handed
 
 PG_SOURCE_ID = "pgsrc"
 API_SOURCE_ID = "petstore-api"
@@ -100,8 +101,8 @@ def _state(hot_manager=None) -> SimpleNamespace:
         source_types={PG_SOURCE_ID: "postgresql"},
         source_dialects={PG_SOURCE_ID: "postgres"},
         source_dsns={},
-        source_pools=SimpleNamespace(
-            source_ids={PG_SOURCE_ID}, has=lambda sid: sid == PG_SOURCE_ID
+        source_pools=handed(
+            SimpleNamespace(source_ids={PG_SOURCE_ID}, has=lambda sid: sid == PG_SOURCE_ID)
         ),
         tables=[],
         schema_boot_id="boot-1",

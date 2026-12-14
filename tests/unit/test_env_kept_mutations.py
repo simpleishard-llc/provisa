@@ -22,6 +22,7 @@ import sqlglot
 from provisa.core.env_changes import overlay
 from provisa.pgwire.kept_mutations import _reads
 from tests.helpers import stand_in_plan
+from tests.bound_statements import handed
 
 
 def overlay_sql(
@@ -285,7 +286,7 @@ def test_a_read_of_a_table_with_kept_mutations_is_the_engines():
     ctx.kept = {7: (("provisa_admin", "org_env_kept", "__changes__7"), ["id"])}
     state = SimpleNamespace(
         source_types={"sales-pg": "postgresql"},
-        source_pools=SimpleNamespace(has=lambda sid: True),
+        source_pools=handed(SimpleNamespace(has=lambda sid: True)),
     )
     forced = _forced_engine({"sales-pg"}, None, {}, ctx, state, (7,))
     assert forced == ("reads kept mutations (the environment's change log)",)

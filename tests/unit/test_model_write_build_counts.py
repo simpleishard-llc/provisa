@@ -42,7 +42,7 @@ from tests.unit.gate_identity import serve_every_column
 REGISTER_TABLE = "provisa.api.admin.schema_mutation_ops:register_table"
 SAVE_RELATIONSHIP = "provisa.api.admin.schema_mutation:save_relationship"
 RELATIONSHIPS_BUILT_ONCE = "provisa.api.admin.schema_mutation:relationships_built_once"
-GRPC_REGISTER = "provisa.api.admin.grpc_remote_router:_load_and_register"
+GRPC_REGISTER = "provisa.api.admin.grpc_remote_router:_load_and_register.<locals>._save"
 
 
 async def _nothing(*_a, **_k):

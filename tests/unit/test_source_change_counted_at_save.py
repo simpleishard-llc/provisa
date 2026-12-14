@@ -85,9 +85,9 @@ async def on_every_move(state, sent, monkeypatch) -> dict[str, list[Any]]:  # no
         await adds(*args, **named)
         await _ask("pool")
 
-    async def _remove(source_id: str) -> None:
+    async def _remove(*source_ids: str) -> None:
         await _ask("pool")
-        await removes(source_id)
+        await removes(*source_ids)
 
     monkeypatch.setattr(pools, "add", _add)
     monkeypatch.setattr(pools, "remove", _remove)

@@ -84,7 +84,9 @@ async def sqlite_pool(tmp_path):
 
 async def test_a_sqlite_sources_keys_are_read_from_its_own_catalog(sqlite_pool):
     """pets declares id INTEGER PRIMARY KEY, and no relationship points at pets."""
-    assert _keys(await declared_keys(sqlite_pool, "sqlite", "pets", "main", "pets")) == _keys(_PETS)
+    assert _keys(
+        await declared_keys(sqlite_pool.now("a test"), "sqlite", "pets", "main", "pets")
+    ) == _keys(_PETS)
 
 
 @pytest.fixture
@@ -153,7 +155,7 @@ async def test_sqlite_says_what_it_declares_not_null(tmp_path):
     pool = SourcePool()
     await pool.add("strict", "sqlite", "", 0, str(path), "", "", made_at=0)
     try:
-        declared = await declared_keys(pool, "sqlite", "strict", "main", "t")
+        declared = await declared_keys(pool.now("a test"), "sqlite", "strict", "main", "t")
     finally:
         await pool.close_all()
     assert declared is not None and declared.not_null == {"a"}
@@ -161,7 +163,7 @@ async def test_sqlite_says_what_it_declares_not_null(tmp_path):
 
 async def test_registration_records_the_keys_the_source_declares(org_plane, sqlite_pool):
     """The registration's input marks nothing; the source's declaration is recorded."""
-    declared = await declared_keys(sqlite_pool, "sqlite", "pets", "main", "pets")
+    declared = await declared_keys(sqlite_pool.now("a test"), "sqlite", "pets", "main", "pets")
     async with org_plane.acquire() as conn:
         await table_repo.upsert(conn, _pets_table(), declared=declared)
     assert await _marks(org_plane) == {
@@ -223,7 +225,11 @@ async def test_a_declared_foreign_key_is_offered_as_a_relationship_candidate(
             ).fetchall()
         }
         candidates = await collect_fk_for_tables(
-            sqlite_pool, {"pets": "sqlite"}, conn, set(ids.values()), code_relationships=_no_code
+            sqlite_pool.now("a test"),
+            {"pets": "sqlite"},
+            conn,
+            set(ids.values()),
+            code_relationships=_no_code,
         )
     assert [
         (c.source_table_id, c.source_column, c.target_table_id, c.target_column, c.cardinality)
@@ -254,10 +260,10 @@ async def test_a_declared_foreign_key_registration_related_is_still_found(org_pl
             )
         ids = {r.id for r in (await conn.execute_core(select(registered_tables.c.id))).fetchall()}
         related = await auto_register_fk_relationships(
-            sqlite_pool, "sqlite", "pets", "main", "pets", conn
+            sqlite_pool.now("a test"), "sqlite", "pets", "main", "pets", conn
         )
         candidates = await collect_fk_for_tables(
-            sqlite_pool, {"pets": "sqlite"}, conn, ids, code_relationships=_no_code
+            sqlite_pool.now("a test"), {"pets": "sqlite"}, conn, ids, code_relationships=_no_code
         )
     assert related == 2
     assert [(c.source_column, c.target_column) for c in candidates] == [("owner_id", "id")]
@@ -273,15 +279,18 @@ async def test_a_source_that_declares_no_keys_records_none(tmp_path):
     pool = SourcePool()
     await pool.add("plain", "sqlite", "", 0, str(path), "", "", made_at=0)
     try:
-        assert await declared_keys(pool, "sqlite", "plain", "main", "notes") == DeclaredKeys()
+        assert (
+            await declared_keys(pool.now("a test"), "sqlite", "plain", "main", "notes")
+            == DeclaredKeys()
+        )
     finally:
         await pool.close_all()
 
 
 async def test_a_source_not_held_or_of_a_kind_with_no_reader_is_not_read():
     pool = SourcePool()
-    assert await declared_keys(pool, "sqlite", "absent", "main", "t") is None
-    assert await declared_keys(pool, "openapi", "absent", "main", "t") is None
+    assert await declared_keys(pool.now("a test"), "sqlite", "absent", "main", "t") is None
+    assert await declared_keys(pool.now("a test"), "openapi", "absent", "main", "t") is None
 
 
 async def test_duckdb_declares_its_keys_in_duckdb_constraints(tmp_path):
@@ -292,7 +301,9 @@ async def test_duckdb_declares_its_keys_in_duckdb_constraints(tmp_path):
     pool = SourcePool()
     await pool.add("pets", "duckdb", "", 0, str(path), "", "", made_at=0)
     try:
-        assert _keys(await declared_keys(pool, "duckdb", "pets", "main", "pets")) == _keys(_PETS)
+        assert _keys(
+            await declared_keys(pool.now("a test"), "duckdb", "pets", "main", "pets")
+        ) == _keys(_PETS)
     finally:
         await pool.close_all()
 
@@ -320,7 +331,7 @@ async def test_postgresql_declares_its_keys_in_its_catalog(control_plane):
         made_at=0,
     )
     try:
-        keys = await declared_keys(pool, "postgresql", "pg", "zoo", "pets")
+        keys = await declared_keys(pool.now("a test"), "postgresql", "pg", "zoo", "pets")
         # REQ-2190: PostgreSQL's catalog marks a primary key's columns NOT NULL.
         assert keys == dataclasses.replace(_PETS, not_null=frozenset({"id"}))
     finally:
@@ -410,7 +421,7 @@ async def test_a_composite_primary_key_is_read_in_key_order_and_a_unique_index_i
     pool = SourcePool()
     await pool.add("vet", "sqlite", "", 0, str(path), "", "", made_at=0)
     try:
-        keys = await declared_keys(pool, "sqlite", "vet", "main", "visits")
+        keys = await declared_keys(pool.now("a test"), "sqlite", "vet", "main", "visits")
     finally:
         await pool.close_all()
     assert keys == DeclaredKeys(primary_key=("pet_id", "vet_id"))
@@ -442,8 +453,8 @@ async def test_a_composite_foreign_key_keeps_its_pairing_column_by_column(contro
         made_at=0,
     )
     try:
-        child = await declared_keys(pool, "postgresql", "pg", "s", "child")
-        parent = await declared_keys(pool, "postgresql", "pg", "s", "parent")
+        child = await declared_keys(pool.now("a test"), "postgresql", "pg", "s", "child")
+        parent = await declared_keys(pool.now("a test"), "postgresql", "pg", "s", "parent")
     finally:
         await pool.close_all()
     assert child is not None and child.primary_key == ("id",)

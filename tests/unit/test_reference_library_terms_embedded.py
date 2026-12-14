@@ -180,7 +180,10 @@ async def test_a_configuration_applied_embeds(monkeypatch):
             return self
 
         async def __aenter__(self):
-            return None
+            return self
+
+        async def fetch(self, _sql: str) -> list[dict]:
+            return [{"kind": "model", "stamp": 1}]  # config_stamp.read_on
 
         async def __aexit__(self, *exc):
             return None

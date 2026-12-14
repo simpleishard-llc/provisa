@@ -34,6 +34,7 @@ from provisa.pgwire import _pipeline
 from provisa.transpiler.bind_style import DOLLAR
 from provisa.transpiler.router import Route
 from provisa.transpiler.transpile import lowered_statement
+from tests.bound_statements import handed
 
 pytestmark = pytest.mark.asyncio
 
@@ -61,7 +62,7 @@ def _state(engine, roles=None):
     return SimpleNamespace(
         federation_engine=engine,
         response_cache_store=NoopCacheStore(),
-        source_pools=SimpleNamespace(bind_style=lambda _sid: DOLLAR, has=lambda sid: True),
+        source_pools=handed(SimpleNamespace(bind_style=lambda _sid: DOLLAR, has=lambda sid: True)),
         source_types={"pg": "postgresql"},
         roles=roles or {"analyst": {"id": "analyst"}},
     )

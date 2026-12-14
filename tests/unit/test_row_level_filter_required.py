@@ -52,6 +52,7 @@ from provisa.transpiler.bind_style import DOLLAR
 from tests.helpers import RendersTrees
 from tests.unit.test_buffered_auto_threshold import _decision
 from tests.unit.test_governed_sql_engine_internals import _state as gov_state
+from tests.bound_statements import handed
 
 pytestmark = pytest.mark.asyncio
 
@@ -104,8 +105,10 @@ def planning(monkeypatch):
     state.source_federation_hints = {}
     state.source_dialects = {"pg": "postgres"}
     state.source_catalogs = {"pg": "pg", "neo": "neo"}
-    state.source_pools = SimpleNamespace(
-        source_ids=["pg"], bind_style=lambda _sid: DOLLAR, has=lambda sid: sid == "pg"
+    state.source_pools = handed(
+        SimpleNamespace(
+            source_ids=["pg"], bind_style=lambda _sid: DOLLAR, has=lambda sid: sid == "pg"
+        )
     )
     state.response_cache_store = NoopCacheStore()
     state.settings_overrides = {}

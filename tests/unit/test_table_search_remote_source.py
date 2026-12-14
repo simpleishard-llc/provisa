@@ -22,6 +22,7 @@ import provisa.api.app as app_module
 from provisa.api.admin import table_search_router
 from provisa.discovery import table_search
 from provisa.graphql_remote.brands import BRANDS
+from tests.bound_statements import handed
 
 SHOPIFY = BRANDS["shopify"]
 
@@ -59,7 +60,7 @@ def shop_state(monkeypatch):
     state = SimpleNamespace(
         source_types={"shop": "graphql_remote"},
         graphql_remote_sources={"shop": _shopify_reg()},
-        source_pools=None,
+        source_pools=handed(SimpleNamespace(has=lambda _source_id: False)),
         tenant_db=None,
         model_db=object(),
         config=SimpleNamespace(graphql_remote=SimpleNamespace(max_rows=10_000)),

@@ -29,6 +29,7 @@ from provisa.transpiler.metadata_settings import CatalogViewRefused
 from provisa.transpiler.metadata_views import catalog_view_name
 from provisa.transpiler.router import Route
 from provisa.pgwire.client_statement import ClientStatement
+from tests.bound_statements import handed
 
 _REQUEST = CatalogRequest(
     role_id="reader",
@@ -331,10 +332,12 @@ def _two_stores():
         source_types={"provisa-admin": "postgresql", "sales": "postgresql"},
         source_dialects={"provisa-admin": "postgres", "sales": "postgres"},
         source_dsns={},
-        source_pools=SimpleNamespace(
-            source_ids={"provisa-admin", "sales"},
-            bind_style=lambda _sid: DOLLAR,
-            has=lambda _: True,
+        source_pools=handed(
+            SimpleNamespace(
+                source_ids={"provisa-admin", "sales"},
+                bind_style=lambda _sid: DOLLAR,
+                has=lambda _: True,
+            )
         ),
         replica_routes=ReplicaRoutes(),
         federation_engine=SimpleNamespace(engine=None),

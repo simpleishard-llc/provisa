@@ -28,7 +28,7 @@ invocation is fixed for each command the manifest offers.
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.api.errors import ApiError
 from provisa.otel_compat import MintedSession
@@ -44,6 +44,9 @@ from provisa.codesource.manifest import (
     Shape,
     TableOf,
 )
+
+if TYPE_CHECKING:
+    from provisa.executor.pool import SourceVersions
 
 #: The implementation kind a registered ``@command`` or ``@query`` carries (REQ-885).
 CODE_COMMAND = "code_command"
@@ -123,16 +126,13 @@ async def _prepared(
     state: Any,  # the app state
     source_id: str,
     function: str,
-    *,
-    to_call: bool = False,
+    versions: SourceVersions | None,
 ) -> Any:
-    """The source as its row holds it now, for an admin asking what it offers. ``to_call``:
-    refused when the model the call is governed by is of its connection before (REQ-1914)."""
-    from provisa.api.org_runtime import sources_of
+    """The source as its row holds it now, of the version the call is compiled under (REQ-1914);
+    None for an admin asking what it offers."""
     from provisa.codesource.source import context_for, prepare
     from provisa.federation.registry_view import registered_source
 
-    versions = sources_of(state) if to_call else None
     source = await registered_source(state, source_id, versions)
     if source is None:
         raise CodeCommandRefused(function, f"source {source_id!r} is not registered")
@@ -141,7 +141,7 @@ async def _prepared(
 
 async def offered(state: Any, source_id: str) -> list[tuple[str, str]]:
     """The source's ``@command`` and ``@query`` functions, each ``(name, what it is)``."""
-    prepared = await _prepared(state, source_id, source_id)
+    prepared = await _prepared(state, source_id, source_id, None)
     return [
         (e.name, " — ".join(p for p in (command_kind(e), e.description) if p))
         for e in prepared.manifest.exports
@@ -154,7 +154,7 @@ async def registration(
 ) -> tuple[str, list[dict], list[dict]] | None:
     """The kind, arguments and output columns a command registering ``function`` carries; None
     when the source has no ``@command`` or ``@query`` of that name."""
-    prepared = await _prepared(state, source_id, function)
+    prepared = await _prepared(state, source_id, function, None)
     export = _export(prepared.manifest, function)
     if export is None:
         return None
@@ -165,7 +165,7 @@ async def registration(
 async def change_of(state: Any, source_id: str, table: str) -> tuple[Export, Manifest] | None:
     """REQ-2249: the source's ``@change`` function keeping ``table`` fresh, found by that name,
     with the manifest it was read in; None when the source declares none for it."""
-    prepared = await _prepared(state, source_id, table)
+    prepared = await _prepared(state, source_id, table, None)
     export = next(
         (
             e
@@ -190,12 +190,13 @@ def _rows(value: Any, export: Export, manifest: Manifest) -> list[dict]:
 async def run(state: Any, command: dict, payload: dict, session: MintedSession) -> list[dict]:
     """Call the registered function with ``payload``, its arguments by name; one it leaves out
     takes the function's own default. A table argument is readable for the call (REQ-2226)."""
+    from provisa.api.org_runtime import sources_of
     from provisa.codesource.arrow_rows import row_schema, schema_text
     from provisa.codesource.table_reads import readable
     from provisa.codesource.worker import ABSENT
 
     function = command["function_name"]
-    prepared = await _prepared(state, command["source_id"], function, to_call=True)
+    prepared = await _prepared(state, command["source_id"], function, sources_of(state))
     # REQ-2249: a @change function is called as a command is, by the view it keeps fresh.
     export = _export(prepared.manifest, function) or next(
         (e for e in prepared.manifest.exports if e.name == function and e.kind == CHANGE), None
@@ -247,6 +248,7 @@ async def call_command(
     """Call ``source_id``'s ``@command`` ``command`` with ``fixed`` and the caller's ``given``
     (REQ-2228)."""
     from provisa.codesource.arrow_rows import row_schema, schema_text
+    from provisa.api.org_runtime import sources_of
     from provisa.codesource.worker import ABSENT
 
     overridden = sorted(set(fixed) & set(given))
@@ -258,7 +260,7 @@ async def call_command(
             command=command,
             arguments=", ".join(overridden),
         )
-    prepared = await _prepared(state, source_id, command, to_call=True)
+    prepared = await _prepared(state, source_id, command, sources_of(state))
     export = next(
         (e for e in prepared.manifest.exports if e.name == command and e.kind == COMMAND), None
     )

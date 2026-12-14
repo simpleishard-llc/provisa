@@ -57,6 +57,7 @@ from tests.integration.conftest import no_replica_routes  # noqa: E402
 from tests.pg_control_plane import fresh_control_plane  # noqa: E402
 from tests.unit.pgwire.catalog_plane import Plane, plane_engine  # noqa: E402
 from tests.role_state import with_surfaces  # noqa: E402
+from tests.bound_statements import handed  # noqa: E402
 
 
 # --- the governed table DuckDB will discover and scan --------------------------
@@ -135,7 +136,7 @@ def _build_state():
     state.masking_rules = {}
     state.source_types = {"sales-pg": "postgresql"}
     state.source_dialects = {"sales-pg": "postgres"}
-    state.source_pools = MagicMock()
+    state.source_pools = handed(MagicMock())
     state.source_pools.has.return_value = False
     state.source_pools.source_ids = ["sales-pg"]
     state.server_limits = {}

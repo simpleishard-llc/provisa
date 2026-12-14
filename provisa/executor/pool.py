@@ -127,10 +127,10 @@ class SourcePool:  # REQ-052, REQ-053
             else:
                 dialect = dialects().get(source_type, source_type)
                 self._vector[source_id] = await detect_vector_capability(dialect, driver)
-            self._drivers[source_id] = driver
-            self._made_at[source_id] = made_at
-            model_epochs.moved()  # REQ-2404
+            self._made_at[source_id] = made_at  # before the driver: SourceHandles.get
             self._dialects[source_id] = dialect
+            self._drivers[source_id] = driver
+            model_epochs.moved()  # REQ-2404
 
     async def add_driver(
         self, source_id: str, driver: DirectDriver, dialect: str, *, made_at: int
@@ -143,10 +143,10 @@ class SourcePool:  # REQ-052, REQ-053
             if source_id in self._drivers:
                 await driver.close()
                 return
-            self._drivers[source_id] = driver
-            self._made_at[source_id] = made_at
-            model_epochs.moved()  # REQ-2404
+            self._made_at[source_id] = made_at  # before the driver: SourceHandles.get
             self._dialects[source_id] = dialect
+            self._drivers[source_id] = driver
+            model_epochs.moved()  # REQ-2404
 
     def vector_capability(self, source_id: str) -> str | None:  # REQ-422
         """The source's native vector capability (``"pgvector"``, ``"snowflake"``), or None."""
@@ -260,9 +260,12 @@ class SourceHandles:  # REQ-1914
     def get(self, source_id: str) -> DirectDriver:  # REQ-550
         """The source's driver, for one statement. KeyError when the pool holds none."""
         pool = self._pool
-        driver = pool._drivers[source_id]  # noqa: SLF001 - the pool's own other half
+        # Its stamp first: were another thread to put one there meanwhile, the new driver would be
+        # judged by the older stamp, never an old driver by the new one.
+        made_at = pool._made_at[source_id]  # noqa: SLF001 - the pool's own other half
+        driver = pool._drivers[source_id]  # noqa: SLF001
         if self._versions is not None:
-            self._versions.refuse_source(source_id, pool._made_at[source_id])  # noqa: SLF001
+            self._versions.refuse_source(source_id, made_at)
         if isinstance(driver, RegistryDriver):
             return driver.reading_as(self._versions)
         return driver

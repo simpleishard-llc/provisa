@@ -38,6 +38,7 @@ from provisa.federation.engine import build_duckdb_engine, build_pg_engine
 from provisa.federation.replica_indexes import IndexSpec
 from provisa.federation.replica_target import PostgresIndexer
 from provisa.federation.runtime import EngineRuntime
+from tests.bound_statements import handed
 
 pytestmark = pytest.mark.unit
 
@@ -210,7 +211,9 @@ def worker():
 
     state = _State(
         _active_runtime=lambda: runtime,
-        source_pools=SimpleNamespace(has=lambda sid: sid in drivers, get=lambda s: drivers[s]),
+        source_pools=handed(
+            SimpleNamespace(has=lambda sid: sid in drivers, get=lambda s: drivers[s])
+        ),
     )
 
     def register(source_id: str, indexes: dict | Exception, kind: str = "postgresql") -> None:
@@ -376,7 +379,7 @@ async def test_a_nested_list_over_a_view_before_and_after_its_index_is_built(
     runtime = OrgRuntime(org_id="acme")
     runtime.tenant_db = ledger
     state = SimpleNamespace(_active_runtime=lambda: runtime, replica_routes=None)
-    state.source_pools = SimpleNamespace(has=lambda _sid: False)
+    state.source_pools = handed(SimpleNamespace(has=lambda _sid: False))
     engine = EngineRuntime(build_pg_engine(), state)
     state.federation_engine = engine
     spec = IndexSpec(f"ix_{schema}", ("customer_id",))

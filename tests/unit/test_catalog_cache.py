@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import types
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -24,7 +25,7 @@ from provisa.discovery.catalog_cache import (
     write_cache,
 )
 from provisa.transpiler.bind_style import BoundStatement
-from tests.bound_statements import Binds
+from tests.bound_statements import Binds, handed
 from tests.helpers import RendersTrees
 
 
@@ -873,7 +874,7 @@ async def test_a_search_before_the_index_lists_an_attached_source_through_the_se
     monkeypatch.setattr(catalog_cache, "_seam_bound", _no_binding, raising=False)
     state = SimpleNamespace(
         source_types={"test": "govdata"},
-        source_pools=None,
+        source_pools=handed(SimpleNamespace(has=lambda _source_id: False)),
         federation_engine=_AttachingEngine(lambda schema_name: ["financial_facts", "filings"]),
     )
 
@@ -1034,7 +1035,7 @@ async def test_selecting_a_table_fetches_its_columns_live_with_the_cache_empty(s
     state = SimpleNamespace(
         tenant_db=tenant_db,
         source_types={"test": "govdata"},
-        source_pools=None,
+        source_pools=handed(SimpleNamespace(has=lambda _source_id: False)),
         federation_engine=SimpleNamespace(
             engine=SimpleNamespace(native_store="duckdb", dialect="duckdb"),
             introspect_columns=_describe,
@@ -1590,7 +1591,7 @@ async def test_a_search_before_the_index_reads_an_openapi_sources_fields_from_it
     monkeypatch.setattr(schema, "_get_pool", _get_pool)
     state = _openapi_state()
     state.source_types = {"petstore": "openapi"}
-    state.source_pools = None
+    state.source_pools = handed(types.SimpleNamespace(has=lambda _source_id: False))
     found = await table_search_router._candidates_live("petstore", "openapi", state)
     assert {c.name: c.columns for c in found} == {
         "listPets": ["id", "name", "breed", "_nf_status"],

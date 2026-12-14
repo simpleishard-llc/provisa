@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: d39d19cb-b60f-47a7-99f9-f7a9ff529f96
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -215,6 +216,19 @@ def test_each_source_read_as_it_stands_says_why() -> None:
 def test_each_registry_entry_is_taken_for_a_version() -> None:
     taken = {(m, w, ast.unparse(call.args[2])) for m, w, call in _entries("registered_source")}
     assert taken == _ENTRY_FOR
+
+
+def test_a_code_function_is_prepared_under_no_model_for_an_admin_alone() -> None:
+    under_none = {
+        (m, w) for m, w, call in _entries("_prepared") if ast.unparse(call.args[-1]) == "None"
+    }
+    assert under_none == {
+        ("codesource/columns.py", "offered"),
+        ("codesource/columns.py", "registration"),
+        ("codesource/commands.py", "offered"),
+        ("codesource/commands.py", "registration"),
+        ("codesource/commands.py", "change_of"),
+    }
 
 
 def test_each_read_of_the_whole_registry_is_known() -> None:

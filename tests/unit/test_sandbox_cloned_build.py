@@ -415,7 +415,11 @@ def _run_install_cloned(
     # the assert / async with calls need model_db on it directly (the property getter follows
     # the patched _active_runtime, not the deployment runtime the monkeypatch setter wrote to).
     _rt = SimpleNamespace(
-        env="synthetic", model_db=_DbClone(source_rows), full_builds=[], data_mode=None
+        env="synthetic",
+        model_db=_DbClone(source_rows),
+        full_builds=[],
+        data_mode=None,
+        source_pools=SimpleNamespace(behind=lambda _versions: set()),
     )
     _rt.watch_sources = _watched_alone(_rt)
     _rt.publish_source_rows = _publishes(_rt)
@@ -841,7 +845,13 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
     prod_rt.model = prod_rt  # the stand-in holds its model's parts itself
 
     db = _DbClone([_Row(id="zoo-db", binding="own")])
-    _rt = SimpleNamespace(env="dev", model_db=db, schema_version=0, data_mode=None)
+    _rt = SimpleNamespace(
+        env="dev",
+        model_db=db,
+        schema_version=0,
+        data_mode=None,
+        source_pools=SimpleNamespace(behind=lambda _versions: set()),
+    )
     _rt.watch_sources = _watched_alone(_rt)
     _rt.publish_source_rows = _publishes(_rt)
 

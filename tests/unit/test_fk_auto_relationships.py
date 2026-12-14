@@ -31,6 +31,7 @@ from provisa.core.database import Database, create_engine_from_url
 from provisa.discovery import fk_introspect
 from provisa.discovery.declared_keys import DeclaredKeys, ForeignKey
 from tests.unit.test_relationship_name_disambiguation import _TABLES
+from tests.bound_statements import Handed
 
 _ORDERS, _USERS = 1, 2
 
@@ -69,7 +70,7 @@ async def _store(
     return db
 
 
-class _Pools:
+class _Pools(Handed):
     def has(self, source_id: str) -> bool:
         return source_id == "src"
 

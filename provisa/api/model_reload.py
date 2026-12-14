@@ -204,7 +204,8 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
         # Before its pool goes: with none a read goes to the engine's attach of the source.
         connected = {sid for sid in seen if rows[sid][BINDING_COLUMN] not in (UNBOUND, SYNTHETIC)}
         _put_unreached(rt, frozenset((rt.unreached_sources | moved) & connected))
-    await state.source_pools.remove(*changed, *removed)
+    if changed or removed:
+        await state.source_pools.remove(*changed, *removed)
     # REQ-1914: the engine's attach is of the connection before. Its reads are refused already
     # (take_source_rows), and the model being built comes into force with it gone.
     for sid in sorted(moved):

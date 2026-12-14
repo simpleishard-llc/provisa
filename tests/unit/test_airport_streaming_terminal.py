@@ -42,7 +42,7 @@ from provisa.core.connection_loop import connection_loop
 from provisa.pgwire._pipeline import _mint_stamp
 import sqlglot
 
-from tests.bound_statements import authored, physical_bound
+from tests.bound_statements import authored, handed, physical_bound
 from tests.helpers import stand_in_plan
 
 
@@ -145,7 +145,7 @@ def airport(monkeypatch, main_loop):
         bound=lambda tree, values, wrap=None: physical_bound(tree, values, "trino"),
         execute_native_stream=lambda pools, source_id, statement, run=None: direct_stream,
     )
-    pools = types.SimpleNamespace(has=lambda s: True, supports_stream=lambda s: True)
+    pools = handed(types.SimpleNamespace(has=lambda s: True, supports_stream=lambda s: True))
     state = types.SimpleNamespace(federation_engine=engine, source_pools=pools)
 
     holder = types.SimpleNamespace(

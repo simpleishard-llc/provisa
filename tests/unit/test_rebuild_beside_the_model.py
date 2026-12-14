@@ -367,9 +367,9 @@ async def test_a_source_that_loses_its_connection_is_refused_before_its_pool_goe
     found: list[Any] = []
     removes = rt.source_pools.remove
 
-    async def _remove(source_id: str) -> None:
-        found.append((source_id, _request(state, _reached)))
-        await removes(source_id)
+    async def _remove(*source_ids: str) -> None:
+        found.append((*source_ids, _request(state, _reached)))
+        await removes(*source_ids)
 
     monkeypatch.setattr(rt.source_pools, "remove", _remove)
     await _build(state, masked=True, then=_bind("unbound"))
@@ -906,10 +906,10 @@ async def test_a_source_bound_to_a_synthetic_store_is_left_before_its_pool_goes(
     as_it_went: list[str] = []
     removes = rt.source_pools.remove
 
-    async def _remove(source_id: str) -> None:
-        assert source_id == "crm"
+    async def _remove(*source_ids: str) -> None:
+        assert source_ids == ("crm",)
         as_it_went.append(await asyncio.to_thread(_read, state, "ssn, id"))
-        await removes(source_id)
+        await removes(*source_ids)
 
     monkeypatch.setattr(rt.source_pools, "remove", _remove)
     if build == "never ends well":
@@ -1227,13 +1227,23 @@ def sent(monkeypatch) -> list[Sent]:
     return found
 
 
-async def _connected(state: Any) -> None:
-    """The pools this worker's boot made of the rows it was built from."""
+async def _connected(state: Any, built_at: int | None = None) -> None:
+    """The pools this worker's boot made of the rows it was built from, as the model in force
+    read them unless ``built_at`` is given."""
     from provisa.cache.store import NoopCacheStore
 
     state.response_cache_store = NoopCacheStore()  # AppState always holds a store
     for source_id in ("crm", "erp"):
-        await state.source_pools.add(source_id, "postgresql", "h", 5432, "d", "u", "")
+        await state.source_pools.add(
+            source_id,
+            "postgresql",
+            "h",
+            5432,
+            "d",
+            "u",
+            "",
+            made_at=state._active_runtime().sources_at if built_at is None else built_at,
+        )
 
 
 def _on_a_thread(state: Any, work: Callable[[], Any]) -> Any:
@@ -1380,6 +1390,8 @@ async def test_a_command_of_a_repointed_source_is_refused_until_the_swap(state, 
         await rt.take_source_rows(rows, {"crm": stamp + 1})
         assert (_called("crm"), _called("erp")) == (True, False)
         rt.sources_at = stamp + 1
+        await state.source_pools.remove("crm")
+        await _connected(state)
         rt.publish_model()
     assert (_called("crm"), _called("erp")) == (False, False)
     assert sent
@@ -1678,7 +1690,7 @@ async def test_a_source_whose_old_pool_does_not_close_is_refused_until_a_try_end
     await _own_at_h1(state)
     with monkeypatch.context() as broken:
 
-        async def _refuses_to_close(_source_id: str) -> None:
+        async def _refuses_to_close(*_source_ids: str) -> None:
             raise OSError("not closed")
 
         broken.setattr(state.source_pools, "remove", _refuses_to_close)
@@ -1701,7 +1713,7 @@ async def test_the_first_change_of_a_cloned_environments_source_is_followed(stat
     state.org_registry.set(runtime_key("default", ENV), clone)
     token = set_current_env(ENV)
     try:
-        await _connected(state)  # the pools its build made of the rows
+        await _connected(state, prod.sources_at)  # the pools its build made of the rows
         await app_module._install_cloned_env_schema(prod)
         assert _asked(state, ORDERS, sent) == ("d", False)
         await _write(state, _pointed_at("h2"), None)

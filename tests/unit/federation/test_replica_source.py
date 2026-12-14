@@ -33,7 +33,7 @@ from provisa.federation.replica_source import (
 )
 from provisa.federation.replica_target import PostgresStoreTarget, build_table_name
 from provisa.transpiler.bind_style import DOLLAR
-from tests.bound_statements import physical_bound
+from tests.bound_statements import handed, physical_bound
 
 COLUMNS = [("id", "bigint"), ("name", "text")]
 
@@ -135,11 +135,13 @@ async def test_a_document_is_held_whole_and_written_in_bounded_batches():
 
 def _state(*, streams=False):
     return SimpleNamespace(
-        source_pools=SimpleNamespace(
-            bind_style=lambda _sid: DOLLAR,
-            dialect_for=lambda _sid: "postgres",
-            has=lambda _id: True,
-            supports_stream=lambda _id: streams,
+        source_pools=handed(
+            SimpleNamespace(
+                bind_style=lambda _sid: DOLLAR,
+                dialect_for=lambda _sid: "postgres",
+                has=lambda _id: True,
+                supports_stream=lambda _id: streams,
+            )
         ),
         source_dialects={"src": "postgres"},
     )

@@ -111,16 +111,18 @@ async def test_a_duckdb_write_while_another_process_has_the_file_is_refused_nami
         holder = f"import duckdb\nc = duckdb.connect({duck!r}, read_only=True)"
         with _held_elsewhere(holder):
             # Reads share the file with the other process.
-            assert (await pool.execute("shop", authored("SELECT count(*) FROM orders"))).rows == [
-                (1,)
-            ]
+            assert (
+                await pool.now("a test").execute("shop", authored("SELECT count(*) FROM orders"))
+            ).rows == [(1,)]
             with pytest.raises(file_locks.FileLocked) as refused:
-                await pool.execute("shop", authored("INSERT INTO orders VALUES (2)"))
+                await pool.now("a test").execute("shop", authored("INSERT INTO orders VALUES (2)"))
         assert refused.value.source_id == "shop"
         assert "source 'shop'" in str(refused.value) and "is locked" in str(refused.value)
         # The refused write left the driver reading, and the file unchanged.
-        assert (await pool.execute("shop", authored("SELECT count(*) FROM orders"))).rows == [(1,)]
-        await pool.execute(
+        assert (
+            await pool.now("a test").execute("shop", authored("SELECT count(*) FROM orders"))
+        ).rows == [(1,)]
+        await pool.now("a test").execute(
             "shop", authored("INSERT INTO orders VALUES (2)")
         )  # the holder gone, it goes
     finally:
@@ -145,10 +147,14 @@ async def test_a_sqlite_write_while_another_process_writes_is_refused_naming_the
         )
         with _held_elsewhere(holder):
             with pytest.raises(file_locks.FileLocked) as refused:
-                await pool.execute("survey", authored("INSERT INTO answers VALUES (2)"))
+                await pool.now("a test").execute(
+                    "survey", authored("INSERT INTO answers VALUES (2)")
+                )
         assert refused.value.source_id == "survey"
-        await pool.execute("survey", authored("INSERT INTO answers VALUES (2)"))
-        assert (await pool.execute("survey", authored("SELECT a FROM answers"))).rows == [(2,)]
+        await pool.now("a test").execute("survey", authored("INSERT INTO answers VALUES (2)"))
+        assert (
+            await pool.now("a test").execute("survey", authored("SELECT a FROM answers"))
+        ).rows == [(2,)]
     finally:
         await driver.close()
 
@@ -174,12 +180,14 @@ async def test_on_an_encrypted_shared_org_folder_a_write_is_refused_outright(tmp
     pool = _pool_with("shop", driver)
     try:
         # Not encrypted: the shared mount's own lock protects the write.
-        await pool.execute("shop", authored("INSERT INTO orders VALUES (1)"))
+        await pool.now("a test").execute("shop", authored("INSERT INTO orders VALUES (1)"))
         monkeypatch.setattr(org_folder_crypt, "is_encrypted", lambda f: f == folder)
         with pytest.raises(file_locks.UnprotectedWrite) as refused:
-            await pool.execute("shop", authored("INSERT INTO orders VALUES (2)"))
+            await pool.now("a test").execute("shop", authored("INSERT INTO orders VALUES (2)"))
         assert "source 'shop'" in str(refused.value) and "encrypted" in str(refused.value)
         # Reads go on.
-        assert (await pool.execute("shop", authored("SELECT count(*) FROM orders"))).rows == [(1,)]
+        assert (
+            await pool.now("a test").execute("shop", authored("SELECT count(*) FROM orders"))
+        ).rows == [(1,)]
     finally:
         await driver.close()

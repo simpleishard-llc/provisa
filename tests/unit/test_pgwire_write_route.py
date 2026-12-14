@@ -38,7 +38,7 @@ from provisa.federation.engine import (
 )
 from provisa.transpiler.bind_style import DOLLAR, PYFORMAT
 from provisa.transpiler.router import Route, decide_route
-from tests.bound_statements import Binds, authored
+from tests.bound_statements import Binds, authored, handed
 from tests.write_governance import grants_over
 from tests.helpers import stand_in_plan
 
@@ -360,7 +360,9 @@ async def test_the_direct_terminal_opens_the_pool_for_a_write(monkeypatch):
     state = SimpleNamespace(
         federation_engine=_Engine(),
         source_types={"sf-sales": "salesforce"},
-        source_pools=SimpleNamespace(bind_style=lambda _sid: DOLLAR, has=lambda source_id: True),
+        source_pools=handed(
+            SimpleNamespace(bind_style=lambda _sid: DOLLAR, has=lambda source_id: True)
+        ),
     )
 
     def _plan(writes: bool):

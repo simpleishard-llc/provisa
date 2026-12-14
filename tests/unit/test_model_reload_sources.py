@@ -521,7 +521,11 @@ def kept(worker, monkeypatch):
     async def _acquire():
         yield object()
 
+    async def _stamps(_conn):
+        return {"model": 1}
+
     monkeypatch.setattr(model_reload, "registered_source_rows", _rows)
+    monkeypatch.setattr("provisa.core.config_stamp.read_on", _stamps)
     worker.state.model_db = SimpleNamespace(acquire=_acquire)
     worker.state.source_pools.has = lambda sid: any(
         s.id == sid for batch in worker.built for s in batch

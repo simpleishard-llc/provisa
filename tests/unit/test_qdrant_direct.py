@@ -26,7 +26,7 @@ from provisa.federation.mail_write import WriteRefused
 from provisa.qdrant.direct import NotExpressible, QdrantDriver, _columns, analyse, condition
 from provisa.qdrant.fetch import QdrantConnection
 from provisa.transpiler.bind_style import TREE
-from tests.bound_statements import authored, bound
+from tests.bound_statements import authored, bound, handed
 
 
 def _qdrant(sql: str, values: list):
@@ -522,7 +522,7 @@ def test_the_padded_side_of_a_governed_outer_join_reads_its_join_conditions():
 def _state(driver):
     from types import SimpleNamespace
 
-    return SimpleNamespace(source_pools=SimpleNamespace(get=lambda source_id: driver))
+    return SimpleNamespace(source_pools=handed(SimpleNamespace(get=lambda source_id: driver)))
 
 
 async def test_a_part_is_read_live_as_rows_for_the_engine(qdrant):

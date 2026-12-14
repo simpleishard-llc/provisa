@@ -28,6 +28,7 @@ import sqlglot
 from provisa.pgwire import _pipeline as P
 from provisa.transpiler.router import Route
 from tests.helpers import RendersTrees
+from tests.bound_statements import Handed
 
 
 class _EngineStream:
@@ -80,7 +81,7 @@ class _Cursor:
         self.closed = True
 
 
-class _Pools:
+class _Pools(Handed):
     def __init__(self, cursor: _Cursor) -> None:
         self.cursor = cursor
 

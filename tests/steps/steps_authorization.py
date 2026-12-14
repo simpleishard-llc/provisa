@@ -17,6 +17,7 @@ from provisa.pgwire.catalog_populate import _build_catalog_db
 from provisa.security.association_suggester import TableCandidate, suggest_graphql
 from provisa.security.mutation_authz import reclassify_kind
 from provisa.security.rights import Capability, InsufficientRightsError
+from tests.bound_statements import handed
 
 scenarios("../features/REQ-871.feature")
 
@@ -307,7 +308,7 @@ def given_create_order_offered(shared_data: dict, monkeypatch) -> None:
 
     upsert = AsyncMock()
     monkeypatch.setattr(function_repo, "upsert_function", upsert)
-    state = SimpleNamespace(source_types={"s1": "postgresql"}, source_pools=MagicMock())
+    state = SimpleNamespace(source_types={"s1": "postgresql"}, source_pools=handed(MagicMock()))
     monkeypatch.setattr("provisa.api.app.state", state)
     info, _ = grant(monkeypatch, "table_registration", state=state)
     routine = DiscoveredRoutine(

@@ -29,7 +29,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from provisa.executor.pool import SourceVersions
 
 #: The implementation kind a registered ``@columns`` function's command carries (REQ-885).
 COLUMN_TRANSFORM = "code_columns"
@@ -76,16 +79,13 @@ def _columns_export(manifest: Any, function: str) -> Any:
 async def _prepared(
     state: Any,  # the app state
     source_id: str,
-    *,
-    to_call: bool = False,
+    versions: SourceVersions | None,
 ) -> Any:
-    """The source as its row holds it now, for an admin asking what it offers. ``to_call``:
-    refused when the model the call is governed by is of its connection before (REQ-1914)."""
-    from provisa.api.org_runtime import sources_of
+    """The source as its row holds it now, of the version the work is compiled under (REQ-1914);
+    None for an admin asking what it offers."""
     from provisa.codesource.source import context_for, prepare
     from provisa.federation.registry_view import registered_source
 
-    versions = sources_of(state) if to_call else None
     source = await registered_source(state, source_id, versions)
     if source is None:
         raise ColumnTransformRefused(source_id, f"source {source_id!r} is not registered")
@@ -94,7 +94,7 @@ async def _prepared(
 
 async def offered(state: Any, source_id: str) -> list[tuple[str, str]]:
     """The source's ``@columns`` functions, each ``(name, what it takes and gives)``."""
-    prepared = await _prepared(state, source_id)
+    prepared = await _prepared(state, source_id, None)
     out = []
     for export in prepared.manifest.exports:
         if export.kind != "columns":
@@ -111,7 +111,7 @@ async def registration(state: Any, source_id: str, function: str) -> tuple[list[
     """The arguments and output columns a command registering ``function`` carries: what the
     function declares, not what a form sent. A function that is not one of the source's
     ``@columns`` functions is refused naming it."""
-    prepared = await _prepared(state, source_id)
+    prepared = await _prepared(state, source_id, None)
     export = _columns_export(prepared.manifest, function)
     if export is None:
         raise ColumnTransformRefused(
@@ -151,10 +151,11 @@ class Runner:
 async def runner(state: Any, command: dict) -> Runner:
     """The registered column transform ``command`` (a ``state.column_transforms`` entry), prepared
     on its source to run batches."""
+    from provisa.api.org_runtime import sources_of
     from provisa.codesource.arrow_rows import row_schema, schema_text
 
     function = command["function_name"]
-    prepared = await _prepared(state, command["source_id"], to_call=True)
+    prepared = await _prepared(state, command["source_id"], sources_of(state))
     export = _columns_export(prepared.manifest, function)
     if export is None:
         raise ColumnTransformRefused(

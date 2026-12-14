@@ -53,30 +53,31 @@ def _count_governance():
 def _spy_source(state):
     """Record every statement handed to the Postgres source, whichever path carries it."""
     sent: list[tuple[str, list | None]] = []
-    pool = state.source_pools
+    from provisa.executor.pool import SourceHandles
+
     engine = state.federation_engine
-    real_stream, real_execute = pool.open_stream, pool.execute
+    real_stream, real_execute = SourceHandles.open_stream, SourceHandles.execute
     real_passthrough = engine.execute_pg_passthrough
 
     def _passthrough(source_pools, source_id, sql, params, *a, **kw):
         sent.append((sql, params))
         return real_passthrough(source_pools, source_id, sql, params, *a, **kw)
 
-    async def _open_stream(source_id, sql, params=None):
-        sent.append((sql, params))
-        return await real_stream(source_id, sql, params)
+    async def _open_stream(handles, source_id, statement):
+        sent.append((statement.text, list(statement.values)))
+        return await real_stream(handles, source_id, statement)
 
-    async def _execute(source_id, sql, params=None):
-        sent.append((sql, params))
-        return await real_execute(source_id, sql, params)
+    async def _execute(handles, source_id, statement):
+        sent.append((statement.text, list(statement.values)))
+        return await real_execute(handles, source_id, statement)
 
     engine.execute_pg_passthrough = _passthrough
-    pool.open_stream, pool.execute = _open_stream, _execute
+    SourceHandles.open_stream, SourceHandles.execute = _open_stream, _execute  # type: ignore[method-assign]
     try:
         yield sent
     finally:
         engine.execute_pg_passthrough = real_passthrough
-        pool.open_stream, pool.execute = real_stream, real_execute
+        SourceHandles.open_stream, SourceHandles.execute = real_stream, real_execute  # type: ignore[method-assign]
 
 
 @contextmanager

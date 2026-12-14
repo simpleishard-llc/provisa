@@ -198,10 +198,13 @@ def _registered(monkeypatch, tag: str, answer) -> tuple[_Worker, dict]:
         command=SimpleNamespace(table_reads="pgwire"),
     )
 
-    async def _prepare(_state, _source_id, _function, *, to_call):
-        assert to_call
+    versions = object()
+
+    async def _prepare(_state, _source_id, _function, of):
+        assert of is versions  # REQ-1914: the calling model's
         return prepared
 
+    monkeypatch.setattr("provisa.api.org_runtime.sources_of", lambda _state: versions)
     monkeypatch.setattr(commands, "_prepared", _prepare)
     arguments, outputs = commands.contract(manifest, manifest.export("score"))
     return worker, {

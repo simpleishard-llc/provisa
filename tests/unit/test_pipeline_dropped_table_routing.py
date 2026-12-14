@@ -45,6 +45,7 @@ from provisa.pgwire._pipeline import _optimize_and_route
 from provisa.transpiler.bind_style import DOLLAR
 from provisa.transpiler.router import Route
 from tests.helpers import unscoped_role
+from tests.bound_statements import handed
 
 SOURCE_ID = "ghsrc"
 TABLE_ID = 7
@@ -92,8 +93,10 @@ def _state() -> SimpleNamespace:
         source_types={SOURCE_ID: "graphql_api"},
         source_dialects={SOURCE_ID: None},
         source_dsns={},
-        source_pools=SimpleNamespace(
-            source_ids={SOURCE_ID}, bind_style=lambda _sid: DOLLAR, has=lambda _: False
+        source_pools=handed(
+            SimpleNamespace(
+                source_ids={SOURCE_ID}, bind_style=lambda _sid: DOLLAR, has=lambda _: False
+            )
         ),
         # as the schema build publishes it: no table is served from a replica (REQ-826)
         replica_routes=ReplicaRoutes(),
@@ -228,8 +231,8 @@ def _openapi_state() -> SimpleNamespace:
         source_types={API_SOURCE_ID: "openapi", "pgsrc": "postgresql"},
         source_dialects={API_SOURCE_ID: None, "pgsrc": "postgres"},
         source_dsns={},
-        source_pools=SimpleNamespace(
-            source_ids={API_SOURCE_ID, "pgsrc"}, has=lambda sid: sid == "pgsrc"
+        source_pools=handed(
+            SimpleNamespace(source_ids={API_SOURCE_ID, "pgsrc"}, has=lambda sid: sid == "pgsrc")
         ),
         # none of the stand-in's tables carries an operator floor (REQ-030, REQ-826)
         replica_routes=ReplicaRoutes(),
@@ -310,8 +313,10 @@ def _pg_state(*, pooled: bool) -> SimpleNamespace:
         source_types={SOURCE_ID: "postgresql"},
         source_dialects={SOURCE_ID: "postgres"},
         source_dsns={},
-        source_pools=SimpleNamespace(
-            source_ids={SOURCE_ID}, bind_style=lambda _sid: DOLLAR, has=lambda _: pooled
+        source_pools=handed(
+            SimpleNamespace(
+                source_ids={SOURCE_ID}, bind_style=lambda _sid: DOLLAR, has=lambda _: pooled
+            )
         ),
         replica_routes=ReplicaRoutes(),
     )
