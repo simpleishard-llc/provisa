@@ -193,6 +193,67 @@ def test_snowflake_engine_statement_without_values_is_run_as_its_text() -> None:
     assert runtime_args(statement) == ("""SELECT "a" FROM "t" WHERE "d" LIKE 'x%'""", None)
 
 
+def test_bigquery_engine_binds_by_the_names_its_client_takes() -> None:
+    """BigQuery's named query parameters are ``@pN``, the values by name. A ``$2``, a ``%`` or an
+    ``@p1`` inside a string is the string's, and a ``%`` is written as it is."""
+    from provisa.federation.engine import build_bigquery_engine
+
+    backend = build_bigquery_engine().backend
+    statement = backend.bound_physical(
+        _tree("SELECT a FROM t WHERE a = $2 AND b > $1 AND c <> '$2 @p1' AND d LIKE 'x%'"),
+        [7, "x"],
+    )
+    assert runtime_args(statement) == (
+        "SELECT `a` FROM `t` WHERE `a` = @p2 AND `b` > @p1 AND `c` <> '$2 @p1' AND `d` LIKE 'x%'",
+        {"p1": 7, "p2": "x"},
+    )
+
+
+class _BigQueryJob:
+    """A finished query job whose result is one Arrow table."""
+
+    schema: list[Any] = []
+
+    def cancel(self) -> None: ...
+
+    def to_arrow(self) -> Any:  # noqa: ANN401 -- a pyarrow.Table
+        import pyarrow as pa
+
+        return pa.table({"a": [1]})
+
+    def result(self) -> _BigQueryJob:
+        return self
+
+    def to_arrow_iterable(self) -> Any:  # noqa: ANN401 -- an iterator of record batches
+        return iter(self.to_arrow().to_batches())
+
+
+@pytest.mark.parametrize("terminal", ["run_arrow", "run_arrow_stream", "run_sync"])
+def test_bigquery_runtime_sends_a_statements_values_typed(terminal: str) -> None:
+    """Every terminal sends the values beside the text as typed query parameters, and a
+    statement with none as its text alone."""
+    pytest.importorskip("google.cloud.bigquery")
+    from provisa.federation.bigquery_runtime import BigQueryFederationRuntime
+
+    sent: list[tuple[str, list[tuple[str, str, object]]]] = []
+
+    class _Client:
+        def query(self, sql: str, job_config: Any = None) -> _BigQueryJob:  # noqa: ANN401
+            named = job_config.query_parameters if job_config is not None else []
+            sent.append((sql, [(p.name, p.type_, p.value) for p in named]))
+            return _BigQueryJob()
+
+    runtime = BigQueryFederationRuntime.__new__(BigQueryFederationRuntime)
+    runtime._client = _Client()
+    run = getattr(runtime, terminal)
+    run("SELECT @p1, @p2", {"p1": 7, "p2": "x"})
+    run("SELECT '100%'", None)
+    assert sent == [
+        ("SELECT @p1, @p2", [("p1", "INT64", 7), ("p2", "STRING", "x")]),
+        ("SELECT '100%'", []),
+    ]
+
+
 def _copies_made(monkeypatch: pytest.MonkeyPatch) -> list[exp.Expr]:
     """Each tree a whole copy was taken of from here on (the outermost ``__deepcopy__``, which
     ``copy()``, the generator's ``generate(copy=True)`` and the builders all reach)."""
