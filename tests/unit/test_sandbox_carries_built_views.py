@@ -33,7 +33,7 @@ from provisa.api import demo_region_seed, demo_replicas
 from provisa.core.config_loader import parse_config_dict, views_as_tables
 from provisa.core.environments import org_schema
 from provisa.core.schema_org import mv_build_state
-from provisa.federation.replica_address import MVS_SUFFIX
+from provisa.federation.replica_address import MVS_SUFFIX, view_table_name
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
 from provisa.mv.view_read import _stored_rows
@@ -322,7 +322,7 @@ async def test_the_library_tables_the_template_built_are_carried_too(states):
     await _record_build(states[_TEMPLATE], "view-views.library_sections__a_1", "stale", None)
     await _record_build(states[_TEMPLATE], "view-views.view_mart", "fresh", 2)
     assert await demo_replicas.built_library_tables(_TEMPLATE) == {
-        "view-views.library_documents__a_1": "mv_views__library_documents__a_1"
+        "view-views.library_documents__a_1": view_table_name("views", "library_documents__a_1")
     }
 
 
