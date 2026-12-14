@@ -81,7 +81,16 @@ _PAGED: Statements = {
     ),
 }
 _OF_KIND: dict[str, Statements] = {
-    "saphana": {**_NULL_SAFE, **_PAGED},
+    "saphana": {
+        **_NULL_SAFE,
+        **_PAGED,
+        # Db2 raises for it, as the polyfill grid states.
+        "paged-by-a-null": (
+            f'SELECT "id" {_FROM} ORDER BY "id" LIMIT $1',
+            [None],
+            [1, 2, 3, 4, 5],
+        ),
+    },
     "db2": {**_NULL_SAFE, **_PAGED},
 }
 #: The longest texts a SAP HANA store's column holds: a character outside the Basic Multilingual

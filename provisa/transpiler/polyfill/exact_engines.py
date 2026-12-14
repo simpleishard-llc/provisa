@@ -345,11 +345,17 @@ _LIMITED: tuple[Feature, ...] = (
             ),
             HANA: (
                 "text and an unbounded varchar are NVARCHAR(5000), HANA's longest, in a cast and in "
-                "a replica's column: HANA compares no longer text (NCLOB). A longer value is never "
-                "cut: a cast of one raises, and landing one is refused by its column's name. A "
-                "character outside the Basic Multilingual Plane counts as two.",
+                "a replica's column: HANA compares no longer text (NCLOB). Landing a longer value is "
+                "refused by its column's name, never cut; a cast of one, as of two long texts "
+                "joined, cuts it at 5000. A character outside the Basic Multilingual Plane counts "
+                "as two.",
             ),
         },
+    ),
+    _limited(
+        "a NULL in LIMIT or OFFSET",
+        "LIMIT NULL, or LIMIT $1 given a NULL.",
+        {DB2: ("It raises (SQLSTATE 2201W, 2201X); PostgreSQL reads it as no limit.",)},
     ),
     _limited(
         "string comparison",

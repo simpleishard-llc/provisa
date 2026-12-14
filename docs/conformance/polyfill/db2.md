@@ -12,7 +12,7 @@ Rules on this page: 424, of which 150 are only the name of a rewrite function. A
 
 The rows below are made on the Conformance (functions) legs of Db2: `db2` on icr.io/db2_community/db2@sha256:77095d4e04cf4448c0257086afcb2c166193d718dc33441da3b949f97e21efd5. They were last verified by run 47663096076 at 097545ee1e, on db2. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-249 of the grid's 650 features are native on Db2 and left out.
+249 of the grid's 651 features are native on Db2 and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: db2. Verified on: db2, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -1112,6 +1112,7 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>an escape of more than one character</strong><br>a LIKE b ESCAPE e where e is not one character.<br><em>Made on: db2. Verified on: db2, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>Its ESCAPE takes one character. <code>0A000</code> an escape that is not one character has no form on Db2 that gives PostgreSQL&#x27;s answer</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>a named parameter</strong><br>A parameter by name.<br><em>Made on: db2. Verified on: db2, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>Its driver&#x27;s parameters are positional markers (?) only. <code>0A000</code> a named parameter has no form on Db2 that gives PostgreSQL&#x27;s answer</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>text&#x27;s bound</strong><br>text and an unbounded varchar.<br><em>Made on: db2. Verified on: db2, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>A cast to text, and an unbounded varchar, is VARCHAR(8168 CODEUNITS32), Db2&#x27;s longest: a longer value raises.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>a NULL in LIMIT or OFFSET</strong><br>LIMIT NULL, or LIMIT $1 given a NULL.<br><em>Made on: db2. Verified on: db2, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>It raises (SQLSTATE 2201W, 2201X); PostgreSQL reads it as no limit.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>string comparison</strong><br>a = b, a &lt; b of strings.<br><em>Made on: db2. Verified on: db2, last by run 47663096076 at 097545ee1e.</em></td><td></td><td><ul><li>String equality ignores trailing blanks: &#x27;a&#x27; = &#x27;a &#x27; is true.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: db2. Verified on: db2, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>person_name($g, $m, $f, $s)
 =&gt;
