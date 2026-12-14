@@ -38,6 +38,7 @@ from provisa.core.source_registry import (
     _PG_WIRE_TYPES,
 )
 from provisa.core.source_type_descriptor import dialects
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.core.regions import (
     OrgRegion,
     PlatformConfig,
@@ -403,7 +404,7 @@ class Source(BaseModel):  # REQ-012, REQ-052, REQ-053, REQ-204, REQ-229, REQ-250
     # Each item: {"name", "file_glob", "source_file_column"}.
     file_glob_tables: list = Field(default_factory=list, exclude=True, repr=False)
     pool_min: int = Field(default=1, alias="pool_min")
-    pool_max: int = Field(default=5, alias="pool_max")
+    pool_max: int = Field(default=SOURCE_POOL_MAX, alias="pool_max")
     # REQ-053: PgBouncer is opt-in per PostgreSQL source. Default is direct asyncpg pooling
     # (a warm per-source pool, REQ-052); set use_pgbouncer=true to route through PgBouncer on
     # pgbouncer_port (statement_cache_size is then forced to 0). Not defaulted on because it

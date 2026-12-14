@@ -37,7 +37,7 @@ sources:
     username: provisa
     password: ${env:PG_PASSWORD}  # secret resolution
     pool_min: 1
-    pool_max: 5
+    pool_max: 10
     use_pgbouncer: false
     pgbouncer_port: 6432
 ```
@@ -55,7 +55,7 @@ Todos los orígenes comparten un conjunto común de campos.
 | `password` | `""` | Admite referencias de credenciales `${env:VAR}` y `${secret:NAME}`; consulte [Secretos](secrets.md) |
 | `path` | `null` | Ruta de archivo o URI para orígenes basados en archivo |
 | `base_url` | `null` | URL base para orígenes de API |
-| `pool_min` / `pool_max` | `1` / `5` | Límites del pool de conexiones |
+| `pool_min` / `pool_max` | `1` / `10` | Límites del pool de conexiones |
 | `cache_enabled` | `true` | Activa/desactiva la caché para todas las tablas de este origen |
 | `cache_ttl` | `null` | Segundos; `null` hereda el valor global por defecto; `-1` nunca caduca |
 | `federation_hints` | `{}` | Parámetros extendidos por conector (dict[str,str]); ver referencia de tipos abajo. También contiene las sugerencias de motor `join`, `reorder` y `broadcast_size`, las únicas claves que se envían a la sesión del motor. Cualquier otra clave es un ajuste para el driver o el conector del origen, así que una propiedad de sesión del motor en bruto aquí no tiene efecto. |

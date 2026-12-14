@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 from provisa.executor.drivers.arrow_result import source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
@@ -65,7 +66,7 @@ class SnowflakeDriver(DirectDriver):  # REQ-988
         user: str,
         password: str,
         min_pool: int = 1,  # pyright: ignore[reportUnusedParameter]
-        max_pool: int = 5,  # pyright: ignore[reportUnusedParameter]
+        max_pool: int = SOURCE_POOL_MAX,  # pyright: ignore[reportUnusedParameter]
     ) -> None:
         account = self._extra.get("account") or host
         if not account:

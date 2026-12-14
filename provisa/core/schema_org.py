@@ -62,6 +62,7 @@ from sqlalchemy import (
 )
 
 from provisa.core.pgvector import Vector
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 
 metadata = MetaData()
 
@@ -192,7 +193,7 @@ sources = Table(
     # REQ-1919: the rest of a source's settings, held here so the store alone owns the model.
     Column("base_url", Text),
     Column("pool_min", Integer, nullable=False, server_default="1"),
-    Column("pool_max", Integer, nullable=False, server_default="5"),
+    Column("pool_max", Integer, nullable=False, server_default=str(SOURCE_POOL_MAX)),
     Column("use_pgbouncer", Boolean, nullable=False, server_default=false()),
     Column("pgbouncer_port", Integer, nullable=False, server_default="6432"),
     Column("producer_command", JSON(none_as_null=True)),

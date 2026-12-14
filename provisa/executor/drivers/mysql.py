@@ -32,7 +32,7 @@ from pymysql.constants import FIELD_TYPE
 from provisa.transpiler.bind_style import FORMAT, BoundStatement
 
 from provisa.core import request_deadline
-from provisa.core.sync_pool import BlockingPool
+from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.cursor_stream import PooledCursorStream, fetch_chunked
 from provisa.executor.result import QueryResult
@@ -92,7 +92,7 @@ class MySQLDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
         user: str,
         password: str,
         min_pool: int = 1,
-        max_pool: int = 5,
+        max_pool: int = SOURCE_POOL_MAX,
     ) -> None:  # REQ-052
         require_ssl = self._require_ssl
 
