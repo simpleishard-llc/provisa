@@ -458,8 +458,8 @@ jobs:
             echo "a project the index lacks was found elsewhere"; exit 1
           fi
 
-  # The real key: a miss builds every pinned wheel with the release's own builder and saves it, a
-  # hit builds nothing. Either way pip then finds the pinned wheel through PIP_FIND_LINKS alone
+  # The real key: a miss builds every pinned wheel with the release's own builder, a hit
+  # builds nothing. Either way pip then finds the pinned wheel through PIP_FIND_LINKS alone
   # (no index at all), by its pinned hash: what a code source's image build asks for in a lane.
   python-runtime-wheels:
     name: action / python-runtime-wheels (every pinned wheel, found by pip with no index)

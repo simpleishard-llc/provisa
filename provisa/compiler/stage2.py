@@ -51,8 +51,9 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     # statement's settings tell its catalog views. None where no row filter applies.
     meta_scope: str | None = None
     # REQ-1959: tables outside the role's domains that it is served anyway, because they publish
-    # a column to it. A direct read of one is not a domain violation (V001); the columns it may
-    # read there are the published ones (visible_columns).
+    # a column to it, or are a Class one of whose tables it is served (REQ-2163). A direct read of
+    # one is not a domain violation (V001); the columns it may read there are the ones served to it
+    # (visible_columns).
     public_tables: frozenset[int] = frozenset()
     # "schema.table" or "table" → table_id
     table_map: dict[str, int] = field(default_factory=dict)
@@ -592,15 +593,20 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             gov.table_ceilings[table_id] = int(tbl_max)
 
     # REQ-2163: a Class table's column is served where one of the columns it is bound to is, so its
-    # visibility is read off its tables' (provisa.compiler.ontology_classes).
+    # visibility is read off its tables' (provisa.compiler.ontology_classes). Those rights are all a
+    # read of it asks: to a role not holding the ontology domain, a Class it is served is read as a
+    # table published to it is, on every surface.
     from provisa.compiler.ontology_classes import served_class_columns
 
+    _reads_ontology = reaches_domain(role["domain_access"], ONTOLOGY_DOMAIN_ID)
     for tbl in tables:
         if "class_bindings" in tbl:
             served = served_class_columns(tbl, gov.visible_columns.__getitem__)
             gov.visible_columns[tbl["id"]] = (
                 None if len(served) == len(tbl["columns"]) else frozenset(served)
             )
+            if served and not _reads_ontology:
+                _public.add(tbl["id"])
     gov.public_tables = frozenset(_public)
 
     # table_map from compilation context — semantic refs only
