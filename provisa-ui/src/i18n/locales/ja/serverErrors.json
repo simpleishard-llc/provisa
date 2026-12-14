@@ -597,7 +597,8 @@
       "column_request_approved": "{{domain}} で {{roles}} に読み取りを付与しました",
       "relationship_same_entity_unpaired": "リレーションシップ '{{relationship}}' は同一エンティティとして指定できません: 列は順番に対応付けられますが、{{source}} の {{source_columns}} と {{target}} の {{target_columns}} は列数が異なります",
       "key_column_unsized": "テーブル「{{table}}」のキーに、精度と位取りのない数値列が含まれています: {{columns}}。列にサイズを指定してください。",
-      "numeric_size_invalid": "列 {{table}}.{{column}} は「{{declared}}」と宣言されていますが、これは数値列に指定できるサイズではありません。精度は 1～76、位取りは 0 から精度までです。"
+      "numeric_size_invalid": "列 {{table}}.{{column}} は「{{declared}}」と宣言されていますが、これは数値列に指定できるサイズではありません。精度は 1～76、位取りは 0 から精度までです。",
+      "declared_size_missing": "列 '{{column}}': サイズを宣言するには、精度とスケールを持つ数値型が必要です"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",

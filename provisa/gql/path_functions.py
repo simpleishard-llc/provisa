@@ -11,14 +11,14 @@
 """PathFunctionsMixin — shortestPath / allShortestPaths translation.
 
 Separated from translator.py to keep that file under 1000 lines.
-Mixed into _Translator; relies on _lm, _var_table, _extra_path_branches,
+Mixed into _Translator; relies on _lm, _var_table, _choose,
 _recursive_ctes, _shortestpath_hops_col, _shortestpath_is_all.
 """
 
 from __future__ import annotations
 
 import dataclasses
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import sqlglot.expressions as exp
 
@@ -481,10 +481,13 @@ def _apply_hop(
 class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
     """Mixin for _Translator: translates shortestPath and allShortestPaths."""
 
+    if TYPE_CHECKING:
+
+        def _choose(self, candidates: list) -> Any: ...
+
     # Injected by _Translator.__init__
     _lm: CypherLabelMap
     _var_table: dict
-    _extra_path_branches: list
     _recursive_ctes: list  # list[(cte_name, exp.Expression)]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     _shortestpath_hops_col: exp.Expression | None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     _shortestpath_is_all: bool
@@ -983,9 +986,9 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         *,
         against_walk: bool = False,
     ) -> tuple[exp.Expression, list[dict]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        """Build primary join chain and register extra path branches."""
+        """The join chain of the candidate path this reading of the statement takes (_choose)."""
         primary_from, primary_joins, step_nodes, step_edges = self._build_path_join_chain(
-            candidate_paths[0], src_var, tgt_var, src_nm, tgt_nm, clause.optional
+            self._choose(candidate_paths), src_var, tgt_var, src_nm, tgt_nm, clause.optional
         )
         if clause.variable is not None:
             self._path_steps[clause.variable] = _in_pattern_order(  # type: ignore[attr-defined]
@@ -993,10 +996,6 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             )
             if clause.optional:
                 self._optional_paths.add(clause.variable)  # type: ignore[attr-defined]
-        for extra_path in candidate_paths[1:]:
-            self._register_extra_path_branch(
-                clause, extra_path, src_var, tgt_var, src_nm, tgt_nm, against_walk=against_walk
-            )
         return primary_from, primary_joins
 
     def _zero_hop_path(
@@ -1069,28 +1068,6 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             alias=src_alias,
         )
         return cast(exp.Expression, src_from), [tgt_join]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-
-    def _register_extra_path_branch(
-        self,
-        clause: MatchClause,
-        extra_path: list[RelationshipMapping],
-        src_var: str | None,
-        tgt_var: str | None,
-        src_nm: NodeMapping,
-        tgt_nm: NodeMapping,
-        *,
-        against_walk: bool = False,
-    ) -> None:
-        """Build and append one extra UNION branch for an alternate schema path."""
-        extra_from, extra_joins, extra_step_nodes, extra_step_edges = self._build_path_join_chain(
-            extra_path, src_var, tgt_var, src_nm, tgt_nm, clause.optional
-        )
-        extra_path_steps_map: dict[str, tuple[list, list]] = {}
-        if clause.variable is not None:
-            extra_path_steps_map[clause.variable] = _in_pattern_order(
-                (extra_step_nodes, extra_step_edges), against_walk
-            )
-        self._extra_path_branches.append((extra_from, extra_joins, extra_path_steps_map, {}))
 
     def _resolve_path_node_types(
         self,
