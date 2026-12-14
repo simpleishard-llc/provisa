@@ -650,9 +650,9 @@ def pg_cursor(embedded_postgres):
 class TestPostgresJsonIsText:
     @pytest.mark.parametrize("pg_type", ["json", "jsonb"])
     def test_the_pg_engine_reads_json_as_postgresqls_text(self, pg_cursor, pg_type):
-        from provisa.federation.pg_runtime import _read_as_postgresql_writes
+        from provisa.federation.psycopg2_reads import read_as_postgresql_writes
 
-        _read_as_postgresql_writes(pg_cursor)
+        read_as_postgresql_writes(pg_cursor)
         literals = ", ".join(f"%s::{pg_type}" for _ in _PG_JSON_TEXTS)
         pg_cursor.execute(f"SELECT {literals}", _PG_JSON_TEXTS)
         got = pg_cursor.fetchone()
@@ -660,16 +660,16 @@ class TestPostgresJsonIsText:
         assert got == pg_cursor.fetchone()  # what PostgreSQL itself writes for each value
 
     def test_the_pg_engine_reads_a_json_array_as_postgresqls_texts(self, pg_cursor):
-        from provisa.federation.pg_runtime import _read_as_postgresql_writes
+        from provisa.federation.psycopg2_reads import read_as_postgresql_writes
 
-        _read_as_postgresql_writes(pg_cursor)
+        read_as_postgresql_writes(pg_cursor)
         pg_cursor.execute("""SELECT ARRAY['"5"'::jsonb, '{"a": 1}'::jsonb]""")
         assert pg_cursor.fetchone() == (['"5"', '{"a": 1}'],)
 
     def test_a_root_jsonb_string_read_by_the_pg_engine_answers_as_its_string(self, pg_cursor):
-        from provisa.federation.pg_runtime import _read_as_postgresql_writes
+        from provisa.federation.psycopg2_reads import read_as_postgresql_writes
 
-        _read_as_postgresql_writes(pg_cursor)
+        read_as_postgresql_writes(pg_cursor)
         pg_cursor.execute("""SELECT '"5"'::jsonb, '"[1]"'::jsonb, '"hello"'::jsonb""")
         cols = [_col(c, json_=True) for c in ("a", "b", "c")]
         assert _body([pg_cursor.fetchone()], cols) == [{"a": "5", "b": "[1]", "c": "hello"}]
@@ -698,10 +698,10 @@ class TestPostgresJsonIsText:
     def test_pgwire_writes_the_text_postgresql_sent(self, pg_cursor):
         from buenavista.core import BVType
 
-        from provisa.federation.pg_runtime import _read_as_postgresql_writes
+        from provisa.federation.psycopg2_reads import read_as_postgresql_writes
         from tests.unit.pgwire import wire_cells as wire
 
-        _read_as_postgresql_writes(pg_cursor)
+        read_as_postgresql_writes(pg_cursor)
         pg_cursor.execute("""SELECT '"5"'::jsonb, '{"a": 1.10}'::json""")
         jsonb, json_ = pg_cursor.fetchone()
         assert wire.text(BVType.JSONB, jsonb, "jsonb") == '"5"'
@@ -709,9 +709,9 @@ class TestPostgresJsonIsText:
 
     def test_flight_sends_the_text_postgresql_sent(self, pg_cursor):
         from provisa.executor.formats.arrow import rows_to_arrow_table
-        from provisa.federation.pg_runtime import _read_as_postgresql_writes
+        from provisa.federation.psycopg2_reads import read_as_postgresql_writes
 
-        _read_as_postgresql_writes(pg_cursor)
+        read_as_postgresql_writes(pg_cursor)
         pg_cursor.execute("""SELECT '"5"'::jsonb UNION ALL SELECT '{"a": 1.10}'::jsonb""")
         table = rows_to_arrow_table(pg_cursor.fetchall(), [_col("doc")], result_types=["jsonb"])
         assert table.column(0).to_pylist() == ['"5"', '{"a": 1.10}']

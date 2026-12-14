@@ -366,9 +366,12 @@ _COCKROACH_DIGITS = (
     "CASE WHEN CAST(__v AS DECIMAL) < 0 THEN '-0' ELSE '0' END "
     "|| substr(CAST(abs(CAST(__v AS DECIMAL)) + 1 AS TEXT), 2) ELSE CAST(__v AS TEXT) END"
 )
-#: Its text of a timestamp is PostgreSQL's, with the era its own JSON leaves out; the T and, of one
-#: with a zone, the offset's minutes are the JSON form's.
-_COCKROACH_STAMP = "regexp_replace(CAST(__v AS TEXT), ' ', 'T')"
+#: A timestamp's text where it is PostgreSQL's and the database's own JSON of it is not: the T and,
+#: of one with a zone, the offset's minutes are the JSON form's. CockroachDB's JSON leaves out the
+#: era, openGauss's is the text itself.
+_TEXT_STAMP = "regexp_replace(CAST(__v AS TEXT), ' ', 'T')"
+# REQ-913: template a form authored at import from this module's constants
+_TEXT_INSTANT = f"regexp_replace({_TEXT_STAMP}, '([+-][0-9][0-9])( BC)?$', '\\1:00\\2')"
 
 #: The forms of a product whose JSON is not that of the dialect it shares (the ``engine_kind`` a
 #: statement is written for), beside its dialect's others.
@@ -378,12 +381,10 @@ PRODUCT_FORMS: dict[str, dict[str, str]] = {
         # REQ-2171: its JSON number has that exponent too, so it hands the digits over.
         DIGITS: _COCKROACH_DIGITS,
         "date": "CAST(__v AS TEXT)",
-        "timestamp": _COCKROACH_STAMP,
-        # REQ-913: template a form authored at import from this module's constants
-        "timestamptz": (
-            f"regexp_replace({_COCKROACH_STAMP}, '([+-][0-9][0-9])( BC)?$', '\\1:00\\2')"
-        ),
+        "timestamp": _TEXT_STAMP,
+        "timestamptz": _TEXT_INSTANT,
     },
+    "opengauss": {"timestamp": _TEXT_STAMP, "timestamptz": _TEXT_INSTANT},
 }
 
 #: The forms a statement's JSON is written with, by the dialect it is of or, where its product has

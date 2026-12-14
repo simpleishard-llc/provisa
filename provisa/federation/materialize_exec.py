@@ -33,7 +33,7 @@ import hashlib
 import json
 from typing import Any, Protocol
 
-from sqlalchemy import JSON, Column, DateTime, MetaData, Numeric, Table, tuple_
+from sqlalchemy import JSON, Column, Date, DateTime, MetaData, Numeric, Table, tuple_
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.elements import quoted_name
 from sqlalchemy.schema import CreateTable
@@ -80,9 +80,23 @@ def _store_decimal(type_: StoreDecimal, compiler: Any, **kw: Any) -> str:
     return compiler.process(Numeric(*size), **kw)
 
 
+class StoreDate(Date):
+    """A date. openGauss reads the bare name ``DATE`` as ``timestamp(0)`` in a database of its A
+    compatibility, the default, so a date read back as a midnight; its own date type is named in
+    pg_catalog (REQ-2171)."""
+
+
+@compiles(StoreDate, "opengauss")
+def _opengauss_date(_type: StoreDate, _compiler: Any, **_kw: Any) -> str:
+    return "pg_catalog.date"
+
+
 def _column_type(sql_type: str, *, indexed: bool) -> Any:
-    """The SQLAlchemy type of a store column, a sized decimal as :class:`StoreDecimal`."""
+    """The SQLAlchemy type of a store column: a sized decimal as :class:`StoreDecimal`, a date as
+    :class:`StoreDate`."""
     generic = _sa_type(sql_type, indexed=indexed)
+    if generic is Date:
+        return StoreDate()
     if isinstance(generic, Numeric) and generic.precision is not None:
         return StoreDecimal(generic.precision, generic.scale)
     return generic

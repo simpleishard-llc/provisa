@@ -166,6 +166,32 @@ def exasol_decimals(description: Sequence[Sequence[Any]]) -> Callable[[Sequence[
     return row
 
 
+def _opengauss_session(con: Any) -> None:
+    """The settings an openGauss session answers as PostgreSQL's under (REQ-1867, REQ-2171), over
+    what the server has set. ``display_leading_zero``: a database of its A compatibility, the
+    default, writes 0.01 as ``.01``, which is no JSON number either. UTC: a timestamptz's text
+    inside a statement's JSON is in the session's zone."""
+    with con.cursor() as cur:
+        cur.execute(
+            "SELECT set_config('TimeZone', 'UTC', false), set_config('behavior_compat_options', "
+            "concat_ws(',', nullif(current_setting('behavior_compat_options'), ''), "
+            "'display_leading_zero'), false)"
+        )
+    con.commit()  # rolled back, the settings would go with the transaction
+
+
+def _psycopg2_connected(product: str) -> Callable[[Any, Any], None]:
+    """What each new psycopg2 connection to ``product`` (its SQLAlchemy dialect) is given."""
+    from provisa.federation.psycopg2_reads import read_as_held
+
+    def connected(con: Any, _record: Any) -> None:
+        read_as_held(con)
+        if product == "opengauss":
+            _opengauss_session(con)
+
+    return connected
+
+
 @contextlib.contextmanager
 def _deadline_bounded(cancel: Callable[[], None] | None) -> Iterator[None]:
     if cancel is None:
@@ -180,12 +206,14 @@ def _deadline_bounded(cancel: Callable[[], None] | None) -> Iterator[None]:
 
 class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
     def __init__(self, *, url: str, catalog_qualified: bool = True) -> None:
-        from sqlalchemy import create_engine, make_url
+        from sqlalchemy import create_engine, event, make_url
 
         # REQ-990: a SingleStore store's bulk write streams through LOAD DATA LOCAL INFILE, which
         # the client only honours when local_infile is enabled on the connection.
         local_infile = make_url(url).get_backend_name() == "singlestoredb"
         self._sa = create_engine(url, connect_args={"local_infile": True} if local_infile else {})
+        if self._sa.dialect.driver == "psycopg2":
+            event.listen(self._sa, "connect", _psycopg2_connected(self._sa.dialect.name))
         self._con = self._sa.raw_connection()  # a DBAPI connection (cursor) — cache terminal + run
         # run() executes on the default executor's threads, and a DBAPI connection is not shared
         # between threads (PyMySQL, psycopg2 and pyodbc declare threadsafety 1 or 2): two statements

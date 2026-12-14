@@ -35,8 +35,6 @@ import psycopg2.pool
 
 from provisa.core import request_deadline
 from provisa.core.schema_create import create_schema_on_cursor
-from provisa.core.ir_types import interval_value
-from provisa.core.pg_range import RANGE_TYPES
 from provisa.core.session_time_zone import carrying_zone, told_as
 from provisa.federation.land_guard import LandGuard
 import sqlglot.expressions as exp
@@ -61,10 +59,10 @@ from provisa.federation.sql_nodes import (
 )
 from provisa.executor.result import QueryResult, ResultStream, StreamingQueryResult
 from provisa.federation.engine import build_pg_engine
+from provisa.federation.psycopg2_reads import read_as_postgresql_writes
 from provisa.federation.replica_decimals import resized, sizes_checked
 from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 from provisa.transpiler.metadata_server_forms import RAISE_FUNCTIONS_SQL, SERVER_FORM_RAISE
-from provisa.transpiler.pg_type_literals import interval_fields
 from provisa.transpiler.bind_style import PYFORMAT, Statement
 from provisa.transpiler.transpile import Lowered, written
 
@@ -236,55 +234,6 @@ def _pg_type_names(con: Any, oids: list[int]) -> list[str]:
     return [_PG_TYPE_NAMES[o] for o in oids]
 
 
-#: REQ-2171: the types psycopg2 reads into an object whose str() is not PostgreSQL's text form: a
-#: range (its Range's bounds in Python's repr), and xml[], which it leaves as the array's text.
-_RANGE_OIDS = tuple(oid for r in RANGE_TYPES.values() for oid in (r.oid, r.multirange_oid))
-_RANGES_AS_TEXT = psycopg2.extensions.new_type(_RANGE_OIDS, "PG_RANGE_TEXT", lambda text, _: text)
-_XML_ARRAY = psycopg2.extensions.new_array_type((143,), "XML_ARRAY", psycopg2.STRING)
-#: REQ-1867: json (114) and jsonb (3802) as the text PostgreSQL wrote, as the DuckDB and ADBC
-#: reads and the DIRECT driver give them. psycopg2 parses them, and a value parsed here is
-#: misread downstream: a jsonb string "5" reads back as the number 5, a number loses its digits
-#: past a float, and pgwire and Flight write the parse instead of PostgreSQL's text.
-_JSON_AS_TEXT = psycopg2.extensions.new_type((114, 3802), "PG_JSON_TEXT", lambda text, _: text)
-_JSON_ARRAY = psycopg2.extensions.new_array_type((199, 3807), "PG_JSON_ARRAY", _JSON_AS_TEXT)
-
-
-def _interval(text: str | bytes | None, _cur: Any) -> Any:  # noqa: ANN401 -- timedelta | relativedelta
-    """An interval as the IR interval it is (ir_types.interval_value), REQ-2167: psycopg2 reads
-    one as a timedelta, a month thirty days, so ``3 mons`` answered ``90 days``. Text in the
-    ``postgres`` IntervalStyle, which the engine's connections write; any other is refused."""
-    if text is None:
-        return None
-    written = text.decode() if isinstance(text, bytes) else text
-    fields = interval_fields(written)
-    if fields is None:
-        raise psycopg2.DataError(f"can't read interval {written!r}")
-    return interval_value(*fields)
-
-
-_INTERVAL = psycopg2.extensions.new_type((1186,), "PG_INTERVAL", _interval)
-_INTERVAL_ARRAY = psycopg2.extensions.new_array_type((1187,), "PG_INTERVAL_ARRAY", _INTERVAL)
-
-
-def _bounded(caster: Any) -> Any:
-    """``caster``, an array type's reader, leaving an array whose lower bounds are not 1 as the text
-    PostgreSQL writes of it ("[1:1][2:3]={...}"), which it refuses ("array does not start with
-    '{'") and which no list says."""
-
-    def read(text: str | bytes | None, cur: Any) -> Any:
-        return text if isinstance(text, str) and text.startswith("[") else caster(text, cur)
-
-    return psycopg2.extensions.new_type(caster.values, f"{caster.name}_BOUNDED", read)
-
-
-_BOUNDED_ARRAYS = tuple(
-    _bounded(caster)
-    for caster in {
-        id(c): c for c in psycopg2.extensions.string_types.values() if c.name.endswith("ARRAY")
-    }.values()
-)
-
-
 def _tell_zone(con: Any, sql: str) -> None:
     """Put ``con``'s open transaction on the session's zone (REQ-2171). ``set_config(..., true)`` is
     SET LOCAL: it ends with the transaction, so a pooled connection goes back on its own zone."""
@@ -292,20 +241,6 @@ def _tell_zone(con: Any, sql: str) -> None:
     if zone is not None:
         with con.cursor() as cur:
             cur.execute("SELECT set_config('TimeZone', %s, true)", (zone,))
-
-
-def _read_as_postgresql_writes(cur: Any) -> None:
-    """``cur`` reading a value as PostgreSQL's own text of it, where psycopg2 would not."""
-    for bounded in _BOUNDED_ARRAYS:
-        psycopg2.extensions.register_type(bounded, cur)
-    psycopg2.extensions.register_type(_RANGES_AS_TEXT, cur)
-    psycopg2.extensions.register_type(_XML_ARRAY, cur)
-    psycopg2.extensions.register_type(_JSON_AS_TEXT, cur)
-    psycopg2.extensions.register_type(_JSON_ARRAY, cur)
-    psycopg2.extensions.register_type(_INTERVAL, cur)
-    # After the bounded arrays, so it takes 1187 from theirs: an interval[] with its own bounds
-    # is not read as one on this engine; its elements are each read as an interval.
-    psycopg2.extensions.register_type(_INTERVAL_ARRAY, cur)
 
 
 class _AdbcConnectionPool:
@@ -1467,7 +1402,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             _tell_zone(read_con, sql)
             cur = read_con.cursor(name="provisa_stream")  # named ⇒ server-side portal
             cur.itersize = _STREAM_BATCH_ROWS
-            _read_as_postgresql_writes(cur)
+            read_as_postgresql_writes(cur)
             with request_deadline.cancel_on_deadline(read_con.cancel):
                 cur.execute(*args)
                 # psycopg2 populates a NAMED cursor's ``.description`` only after the first FETCH,
@@ -1645,7 +1580,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             try:
                 _tell_zone(con, sql)
                 cur = con.cursor()
-                _read_as_postgresql_writes(cur)
+                read_as_postgresql_writes(cur)
                 with request_deadline.cancel_on_deadline(con.cancel):
                     cur.execute(*args)
                     cols = [d[0] for d in cur.description] if cur.description else []
