@@ -31,6 +31,7 @@
     "registrationFailed": "ההרשמה נכשלה",
     "firebaseSignInFailed": "הכניסה עם Firebase נכשלה",
     "inviteNoLongerValid": "קישור ההזמנה הזה כבר אינו בתוקף, ולכן לא נעשה בו שימוש. יש להתחבר שוב כדי להמשיך בלעדיו.",
+    "inviteAskForNew": "יש לבקש הזמנה חדשה ממי ששלח לך את ההזמנה. עדיין אפשר להתחבר בלעדיה.",
     "operatorSignIn": "כניסת מפעיל",
     "operatorSignInTitle": "כניסת מפעיל",
     "backToSignIn": "חזרה לכניסה",
