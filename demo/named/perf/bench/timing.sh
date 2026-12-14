@@ -15,7 +15,7 @@
 # statements' fits the four hours; all of them do not): without the cases of an earlier run.
 # "nested-scaling" is its table of 1 to 8 CPUs alone. "nested-index" is the comparison in rounds on
 # one VM, with an index on the relationships' child keys and without (nested_index.py): three rounds
-# with it and two without, the many parents, every statement's plan, the pool sizes and three rounds
+# with it and one or two without, the many parents, every statement's plan, the pool sizes and three rounds
 # of the table by CPUs. nested_rounds.py makes its tables.
 #
 #   demo/named/perf/bench/timing.sh --ref SHA [--machine n2-standard-16] [--mem-limit 16g]

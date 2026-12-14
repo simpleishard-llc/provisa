@@ -456,11 +456,13 @@ class Player:
 
     def warm_sent(self, sent: Sequence[loadgen.Sent], seconds: float) -> None:
         """Until a round of ``seconds`` compiles nothing, ``WARM_ROUNDS`` at most: what is still
-        compiled after that is in the timed window's own count, with its reason."""
+        compiled after that is in the timed window's own count, with its reason. Without the
+        child keys' indexes a form that did not answer every connection once in a round has one
+        round: to compile it is next to nothing beside its scans."""
         failed = None
         for _ in range(WARM_ROUNDS):
             before = self.probe.read() if self.probe else None
-            failed = self._warm_round(sent, seconds)
+            answered, failed = self._warm_round(sent, seconds)
             if self.limited:
                 self.stack.quiet()
             if failed:
@@ -469,15 +471,19 @@ class Player:
                 continue
             if self.probe is None or before is None:
                 return
+            if not self.stack.child_index and answered < self.warm_connections:
+                return
             window = serving.between(before, self.probe.read())
             if not window["compiled"] and not window["keep_compiles"]:
                 return
         if failed:
             raise RuntimeError(f"{self.product}: the warm-up does not come clean: {failed}")
 
-    def _warm_round(self, sent: Sequence[loadgen.Sent], seconds: float) -> dict[str, Any] | None:
-        """Other draws of the same forms, over enough connections that every worker has some. What
-        failed of it is kept for the report: a server's first burst is a client's request too."""
+    def _warm_round(
+        self, sent: Sequence[loadgen.Sent], seconds: float
+    ) -> tuple[int, dict[str, Any] | None]:
+        """Other draws of the same forms, over enough connections that every worker has some: how
+        many were answered. What failed of it is kept for the report: a server's first burst is a client's request too."""
         row, _ = loadgen.play(
             self.binary,
             self.stack.url(self.product),
@@ -490,10 +496,11 @@ class Player:
             grace_s=self.grace_s,
         )
         if not row["errors"]:
-            return None
+            return row["requests"], None
         first = sent[0].request.partition(b"\r\n\r\n")[2][:200].decode()
         counts = {k: row[k] for k in ("requests", "errors", "error_samples")}
-        return {"product": self.product, "setup": self.how.name, "first": first} | counts
+        said = {"product": self.product, "setup": self.how.name, "first": first} | counts
+        return row["requests"], said
 
     def step(
         self,

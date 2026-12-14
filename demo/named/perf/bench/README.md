@@ -94,7 +94,7 @@ A breakdown (`nested_paths.py`) shares out a request's time to the steps from th
 demo/named/perf/bench/timing.sh --ref SHA --stages nested-index --machine n2-standard-32
 ```
 
-This plays the comparison in rounds on one VM: three with an index on the columns each relationship reads its children by, and two without (three if the VM has time left). `nested_index.py` drops those indexes after the load and before either product starts, and tells neither. The same VM also times one, twenty, one in a hundred and all of 200,000 parents with their 600,000 children, reads every statement's plan, tries three pool sizes, and makes the table by CPUs three times.
+This plays the comparison in rounds on one VM: three with an index on the columns each relationship reads its children by, and one without (two if the VM has time left). `nested_index.py` drops those indexes after the load and before either product starts, and tells neither. The same VM also times one, twenty, one in a hundred and all of 200,000 parents with their 600,000 children, reads every statement's plan, tries three pool sizes, and makes the table by CPUs three times.
 
 A request has 30 seconds. One that takes longer is a timeout, counted in its step. A percentile that falls among the timeouts is printed as over the limit. PostgreSQL is told to stop what was given up before the next step starts.
 

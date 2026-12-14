@@ -144,12 +144,11 @@ for stage in $STAGES; do
     no_index no-index-wide --parts wide plans
     indexed indexed-2 --parts lean --gate-draws 1
     scaled scaling-1
-    no_index no-index-2 --parts lean --gate-draws 1
     indexed indexed-3 --parts lean --gate-draws 1
     scaled scaling-2
     scaled scaling-3
-    # The VM ends at 230 minutes; a third round without the indexes takes about 35.
-    if up_for 185; then no_index no-index-3 --parts lean --gate-draws 1; fi;;
+    # The VM ends at 230 minutes; a round without the indexes takes about 45.
+    if up_for 180; then no_index no-index-2 --parts lean --gate-draws 1; fi;;
   nested-scaling)
     smoke_scaling
     # shellcheck disable=SC2086
