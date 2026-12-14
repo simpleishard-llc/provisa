@@ -95,11 +95,51 @@ async def ingest_event(  # REQ-331, REQ-333, REQ-335
                 f"item {position} of the request is not a JSON object; no event was saved",
                 position=str(position),
             )
+    rows = [_extract_row(event, columns) for event in events]
+    if rows and state.approval_hook is not None:
+        await _require_approval(state, request.state.role, source_id, table, rows)
     # Surface insert failures — never report "accepted" for rows that did not persist.
-    await _insert_rows(
-        cast("Engine", engine), table, [_extract_row(event, columns) for event in events]
+    await _insert_rows(cast("Engine", engine), table, rows)
+    return {"status": "accepted", "inserted": str(len(rows))}
+
+
+async def _require_approval(
+    state: Any, role_id: str, source_id: str, table: str, rows: list[dict[str, Any]]
+) -> None:  # REQ-203
+    """The approval hook asked for the write of ``rows``, as for any write of the table, before the
+    first is written: denied, or a row outside the filter it adds, none is. Each refusal is a
+    ``PermissionError``, the app's 403 naming it."""
+    from provisa.api.role_surface import role_surface
+    from provisa.compiler.write_admission import hold_rows
+    from provisa.core.request_context import session_vars_for
+    from provisa.pgwire._pipeline import ApprovalDenied, approved_load
+    from provisa.pgwire.governed_plan import role_governance
+
+    registered = next(
+        (t for t in state.tables if (t["source_id"], t["table_name"]) == (source_id, table)), None
     )
-    return {"status": "accepted", "inserted": str(len(events))}
+    if registered is None:
+        # Out of service: the model in force does not say whether the hook covers it.
+        raise ApprovalDenied(f"table {table!r} is not in service")
+    surface = role_surface(state, role_id)
+    gov = None if surface is None else role_governance(state, surface, role_id)
+    columns = list(rows[0])
+    rule = await approved_load(
+        f"INGEST {source_id}.{table}", role_id, state, gov, registered["id"], columns
+    )
+    if rule is not None:
+        assert gov is not None  # a role served no data has any filter refused
+        hold_rows(
+            gov,
+            registered["id"],
+            table,
+            rule,
+            columns,
+            [list(row.values()) for row in rows],
+            session_vars_for(state.roles.get(role_id)),
+            kind="ingest into",
+            label="approval filter",
+        )
 
 
 def _extract_row(

@@ -158,7 +158,8 @@ async def test_flight_hit_streams_the_miss_ipc_byte_for_byte():
     batches = _engine_batches()
     tee = response_cache_tee(_plan(), state, run=None)
     assert tee is not None
-    served = list(tee.arrow(_SCHEMA, iter(batches)))
+    answer = ArrowStreamResult(_SCHEMA, iter(batches), to_rows=arrow_table_rows)
+    served = list(tee.rows(answer).arrow_batches())
     await tee.commit()
     miss_bytes = _ipc(_SCHEMA, served)
 

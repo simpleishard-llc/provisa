@@ -4,8 +4,10 @@
 // from these. str() and repr() are Python's, for the converters that write str(value).
 
 use arrow::array::*;
+use arrow::buffer::NullBuffer;
 use arrow::datatypes::*;
 
+use crate::duckdb;
 use crate::fmt_num::{decimal_str, float_repr};
 use crate::temporal::{self, civil, TzSpec, DAY_US};
 use crate::unicode_tables::NOT_PRINTABLE;
@@ -207,129 +209,39 @@ pub fn type_error(what: &str, v: &PyVal) -> EncErr {
 // --- from Arrow ---
 
 /// What a field's extension type says its storage holds: a UUID (arrow.uuid), or one of DuckDB's
-/// types Arrow has no match for, carried in DuckDB's own bytes by its lossless export
-/// (arrow.opaque; provisa/executor/drivers/duckdb_arrow.py reads the same bytes).
+/// types Arrow has no match for, carried in DuckDB's own bytes by its lossless export.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ext {
     Plain,
     Uuid,
-    HugeInt,
-    UHugeInt,
-    VarInt,
-    Bit,
-    TimeTz,
+    DuckDb(duckdb::Kind),
 }
 
 impl Ext {
     pub fn of(f: &Field) -> Ext {
-        let md = f.metadata();
-        match md.get("ARROW:extension:name").map(String::as_str) {
+        if let Some(kind) = duckdb::Kind::of(f) {
+            return Ext::DuckDb(kind);
+        }
+        match f.metadata().get("ARROW:extension:name").map(String::as_str) {
             Some("arrow.uuid") => Ext::Uuid,
-            Some("arrow.opaque") => {
-                let said = md.get("ARROW:extension:metadata").map(String::as_str).unwrap_or("");
-                if !said.contains("\"DuckDB\"") {
-                    return Ext::Plain;
-                }
-                let named = |n: &str| said.contains(&format!("\"type_name\":\"{n}\""));
-                if named("hugeint") {
-                    Ext::HugeInt
-                } else if named("uhugeint") {
-                    Ext::UHugeInt
-                } else if named("varint") || named("bignum") {
-                    Ext::VarInt
-                } else if named("bit") {
-                    Ext::Bit
-                } else if named("time_tz") {
-                    Ext::TimeTz
-                } else {
-                    Ext::Plain
-                }
-            }
             _ => Ext::Plain,
         }
     }
 }
 
-/// The value of one of DuckDB's opaque types from its bytes, as duckdb_arrow.arrow_rows reads it.
-fn duckdb_value(ext: Ext, raw: &[u8]) -> R<PyVal> {
-    Ok(match ext {
-        Ext::HugeInt | Ext::UHugeInt => {
-            let mut buf = [0u8; 16];
-            buf[..raw.len().min(16)].copy_from_slice(&raw[..raw.len().min(16)]);
-            if ext == Ext::HugeInt {
-                PyVal::Int(i128::from_le_bytes(buf))
-            } else {
-                let v = u128::from_le_bytes(buf);
-                match i128::try_from(v) {
-                    Ok(v) => PyVal::Int(v),
-                    Err(_) => PyVal::BigInt(v.to_string()),
-                }
-            }
-        }
-        Ext::VarInt => {
-            // A three-byte header (sign in its top bit, set for a non-negative value), then the
-            // magnitude big-endian; a negative value has every byte inverted. Read as its text.
-            if raw.len() < 3 {
-                return Err(EncErr::Value("a varint shorter than its header".into()));
-            }
-            let negative = raw[0] & 0x80 == 0;
-            let digits: Vec<u8> = raw[3..].iter().map(|b| if negative { !b } else { *b }).collect();
-            let mut text = big_be_decimal(&digits);
-            if negative && text != "0" {
-                text.insert(0, '-');
-            }
-            PyVal::Str(text)
-        }
-        Ext::Bit => {
-            // The first byte counts the padding bits that open the bit string; read as its text.
-            let pad = *raw.first().unwrap_or(&0) as usize;
-            let mut bits = String::with_capacity(raw.len().saturating_sub(1) * 8);
-            for b in raw.iter().skip(1) {
-                for k in (0..8).rev() {
-                    bits.push(if b >> k & 1 == 1 { '1' } else { '0' });
-                }
-            }
-            PyVal::Str(bits.get(pad..).unwrap_or("").to_string())
-        }
-        Ext::TimeTz => {
-            // micros << 24 | (16h - 1s - offset): a time of day and its offset east of UTC
-            let mut buf = [0u8; 8];
-            buf[..raw.len().min(8)].copy_from_slice(&raw[..raw.len().min(8)]);
-            let packed = u64::from_le_bytes(buf);
-            let micros = (packed >> 24) as i128;
-            let offset = (16 * 3600 - 1) - (packed & 0xFF_FFFF) as i32;
-            PyVal::DateTime(DateTime {
-                local: micros,
-                offset: Some(offset),
-                tz: TzRepr::Clock,
-                inf: 0,
-                ns: None,
-            })
-        }
-        Ext::Plain | Ext::Uuid => unreachable!("not an opaque type"),
-    })
-}
-
-/// The decimal digits of a big-endian unsigned magnitude.
-fn big_be_decimal(be: &[u8]) -> String {
-    let mut limbs: Vec<u32> = vec![0]; // base 10^9, least significant first
-    for &byte in be {
-        let mut carry = byte as u64;
-        for limb in limbs.iter_mut() {
-            let v = (*limb as u64) * 256 + carry;
-            *limb = (v % 1_000_000_000) as u32;
-            carry = v / 1_000_000_000;
-        }
-        while carry > 0 {
-            limbs.push((carry % 1_000_000_000) as u32);
-            carry /= 1_000_000_000;
-        }
+fn duckdb_value(held: duckdb::Value) -> PyVal {
+    match held {
+        duckdb::Value::Int(v) => PyVal::Int(v),
+        duckdb::Value::BigInt(digits) => PyVal::BigInt(digits),
+        duckdb::Value::Text(text) => PyVal::Str(text),
+        duckdb::Value::TimeTz(us, offset) => PyVal::DateTime(DateTime {
+            local: us as i128,
+            offset: Some(offset),
+            tz: TzRepr::Clock,
+            inf: 0,
+            ns: None,
+        }),
     }
-    let mut out = limbs.last().copied().unwrap_or(0).to_string();
-    for limb in limbs.iter().rev().skip(1) {
-        out.push_str(&format!("{limb:09}"));
-    }
-    out
 }
 
 /// Reads one Arrow column's values as column_values hands them on.
@@ -337,6 +249,8 @@ pub struct Reader {
     arr: ArrayRef,
     ext: Ext,
     tz: Option<(TzSpec, TzRepr)>,
+    /// A union's nulls, which are its members': the union itself has none.
+    nulls: Option<NullBuffer>,
 }
 
 fn tz_repr(name: &str, spec: &TzSpec) -> TzRepr {
@@ -364,11 +278,15 @@ impl Reader {
             }
             _ => None,
         };
-        Ok(Reader { arr, ext, tz })
+        let nulls = match arr.data_type() {
+            DataType::Union(..) => arr.logical_nulls(),
+            _ => arr.nulls().cloned(),
+        };
+        Ok(Reader { arr, ext, tz, nulls })
     }
 
     pub fn is_null(&self, i: usize) -> bool {
-        self.arr.is_null(i)
+        self.nulls.as_ref().is_some_and(|n| n.is_null(i))
     }
 
     pub fn get(&self, i: usize) -> R<PyVal> {
@@ -456,14 +374,8 @@ fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>, t
     if arr.is_null(i) {
         return Ok(PyVal::None);
     }
-    if !matches!(ext, Ext::Plain | Ext::Uuid) {
-        let raw: Vec<u8> = match arr.data_type() {
-            DataType::FixedSizeBinary(_) => typed::<FixedSizeBinaryArray>(arr).value(i).to_vec(),
-            DataType::Binary => typed::<BinaryArray>(arr).value(i).to_vec(),
-            DataType::LargeBinary => typed::<LargeBinaryArray>(arr).value(i).to_vec(),
-            other => return Err(EncErr::Type(format!("DuckDB's opaque type held as {other}"))),
-        };
-        return duckdb_value(ext, &raw);
+    if let Ext::DuckDb(kind) = ext {
+        return kind.at(arr, i).map(duckdb_value).map_err(EncErr::Value);
     }
     macro_rules! int {
         ($t:ty) => {
@@ -592,8 +504,31 @@ fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>, t
             let decoded = arrow::compute::cast(arr, value_type).map_err(|e| EncErr::Value(e.to_string()))?;
             return value_at(&decoded, i, ext, tz, top);
         }
+        DataType::Union(fields, mode) => {
+            // The value is the member's whose type code it carries, read as a column of that type
+            // (duckdb_arrow._union_values), its infinities with it at any depth.
+            let a = typed::<UnionArray>(arr);
+            let code = a.type_id(i);
+            let (_, f) = fields.iter().find(|(id, _)| *id == code).expect("a declared type code");
+            let at = match mode {
+                UnionMode::Dense => a.value_offset(i),
+                UnionMode::Sparse => i,
+            };
+            let member = a.child(code);
+            value_at(member, at, Ext::of(f), nested_tz(member)?.as_ref(), true).map(infinity_as_text)?
+        }
         other => return Err(EncErr::Type(format!("no row value for Arrow type {other}"))),
     })
+}
+
+/// A union is a column of text, where an infinite date or timestamp is PostgreSQL's text of it.
+fn infinity_as_text(v: PyVal) -> PyVal {
+    match v {
+        PyVal::Date { inf, .. } | PyVal::DateTime(DateTime { inf, .. }) if inf != 0 => {
+            PyVal::Str(if inf > 0 { "infinity" } else { "-infinity" }.into())
+        }
+        _ => v,
+    }
 }
 
 fn nested_tz(arr: &ArrayRef) -> R<Option<(TzSpec, TzRepr)>> {
@@ -734,6 +669,11 @@ fn push_iso_offset(out: &mut String, seconds: i32) {
 
 /// datetime.isoformat(sep): pandas' for a nanosecond value.
 pub fn datetime_iso(d: &DateTime, sep: char, out: &mut String) {
+    if let (TzRepr::Clock, Some(offset)) = (&d.tz, d.offset) {
+        // a time of day with its offset, which has no date: as JSON writes it, else as text
+        out.push_str(&duckdb::timetz_text(d.local as i64, offset, sep == 'T'));
+        return;
+    }
     push_date(out, d.local.div_euclid(DAY_US) as i64);
     out.push(sep);
     push_clock(out, d.local.rem_euclid(DAY_US) as i64, d.ns);
@@ -1075,6 +1015,29 @@ fn tz_repr_text(tz: &TzRepr) -> String {
     }
 }
 
+/// repr of a time of day with its own offset; of 24:00:00, which Python's time cannot hold, of
+/// the text a row holds (duckdb_arrow._timetz).
+fn clock_repr(us: i64, offset: i32, out: &mut String) {
+    if us as i128 >= DAY_US {
+        return str_repr(&duckdb::timetz_text(us, offset, false), out);
+    }
+    let (secs, frac) = (us / 1_000_000, us % 1_000_000);
+    out.push_str(&format!("datetime.time({}, {}", secs / 3600, secs / 60 % 60));
+    if secs % 60 != 0 || frac != 0 {
+        out.push_str(&format!(", {}", secs % 60));
+    }
+    if frac != 0 {
+        out.push_str(&format!(", {frac}"));
+    }
+    out.push_str(", tzinfo=datetime.timezone");
+    match (offset.div_euclid(86_400), offset.rem_euclid(86_400)) {
+        (0, 0) => out.push_str(".utc"),
+        (0, s) => out.push_str(&format!("(datetime.timedelta(seconds={s}))")),
+        (d, s) => out.push_str(&format!("(datetime.timedelta(days={d}, seconds={s}))")),
+    }
+    out.push(')');
+}
+
 /// repr(value), Python's.
 pub fn py_repr(v: &PyVal, out: &mut String) {
     match v {
@@ -1120,6 +1083,12 @@ pub fn py_repr(v: &PyVal, out: &mut String) {
                 out.push_str("')");
             }
         }
+        PyVal::DateTime(DateTime {
+            local,
+            offset: Some(offset),
+            tz: TzRepr::Clock,
+            ..
+        }) => clock_repr(*local as i64, *offset, out),
         PyVal::DateTime(d) => {
             out.push_str(if d.inf != 0 {
                 "_InfiniteDatetime("

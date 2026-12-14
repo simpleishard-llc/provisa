@@ -600,7 +600,9 @@
       "column_request_approved": "Lecture accordée à {{roles}} dans {{domain}}",
       "relationship_same_entity_unpaired": "La relation '{{relationship}}' ne peut pas être marquée comme même entité : ses colonnes sont appariées dans l'ordre, et {{source_columns}} de {{source}} et {{target_columns}} de {{target}} ne comptent pas le même nombre de colonnes",
       "declared_size_missing": "Colonne '{{column}}' : déclarer sa taille exige un type numérique avec une précision et une échelle",
-      "source_setting_null": "{{setting}} ne peut pas être null : omettez-le pour conserver la valeur de la source"
+      "source_setting_null": "{{setting}} ne peut pas être null : omettez-le pour conserver la valeur de la source",
+      "registration_tag": "Colonne {{column}} : un enregistrement ne pose que natural_language et nl_timestamp sur une colonne. Enregistrez la table, puis posez '{{tag}}'.",
+      "tags_at_registration": "Colonne {{column}} : les étiquettes sont posées à l'enregistrement d'une table. Sur une table enregistrée, posez ou retirez plutôt l'étiquette."
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",

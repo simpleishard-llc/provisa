@@ -2676,7 +2676,17 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
     def _as_principal(self, fn: Callable[[], Any]) -> Any:
         """Run ``fn`` with the session principal's session variables bound (REQ-1682, REQ-1382),
         as on every transport. A trust-mode session has no validated principal: none are. A
-        minted session binds what its caller had bound (REQ-2226)."""
+        minted session binds what its caller had bound (REQ-2226). Every read the statement makes,
+        when it is planned and when it runs, is this principal's (REQ-203)."""
+        from provisa.audit.context import AuditIdentity, reader_scope
+
+        if self.user_id is None:
+            return self._as_caller(fn)
+        with reader_scope(AuditIdentity(self.user_id, "pgwire")):
+            return self._as_caller(fn)
+
+    def _as_caller(self, fn: Callable[[], Any]) -> Any:
+        """``fn`` with the session variables and entitlements of the principal bound."""
         if self.call_scope is not None:
             with self.call_scope.bound():
                 return fn()

@@ -21,6 +21,7 @@ here — this module only shapes catalog metadata and paginates results.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import types
@@ -1765,7 +1766,16 @@ async def register_table_now(
     info = types.SimpleNamespace(context={"request": request})
     # pyright mistypes strawberry.mutation-decorated methods' call signature — see create_source_now.
     result = await Mutation().register_table(info, table_input)  # pyright: ignore[reportCallIssue]
-    return {"success": result.success, "message": client_value(result.message), "code": result.code}
+    answer = {
+        "success": result.success,
+        "message": client_value(result.message),
+        "code": result.code,
+    }
+    if result.registered is not None:  # REQ-2282: what its text proposes; it is tagged by no tool
+        from provisa.api.admin._text_proposal import registered_proposal
+
+        answer["text_proposal"] = dataclasses.asdict(await registered_proposal(result.registered))
+    return answer
 
 
 async def search_govdata_subjects(state: Any, role: str, query: str) -> list[dict]:  # REQ-1798

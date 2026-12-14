@@ -1087,6 +1087,47 @@ class KaggleStageResultType(ClientText):  # REQ-1780/1781/1782
 
 
 @strawberry.type
+class TextColumnProposalType:  # REQ-2282
+    """What a sample of a table being registered says of one of its text columns."""
+
+    name: str
+    # Whether its values read as prose, and whether registration ticks it natural_language: a
+    # table with no key has nothing ticked.
+    prose: bool
+    ticked: bool
+    # prose | prose_by_name | sensitive | short_type | too_few | few_words | repeats | not_language
+    reason: str
+    # The values judged, their median count of words and the share of them that differ; the last
+    # two null where the column was not judged on its values.
+    values: int
+    words: float | None
+    different: float | None
+    # What the values are instead: a classification kind's label, or json, markup, address or code.
+    found: str | None
+
+
+@strawberry.type
+class TextProposalType(ClientText):  # REQ-2282
+    """What registering a table proposes for its text. Nothing is tagged by it: ColumnInput.tags
+    states what is."""
+
+    # sampled | source_declares (an application, whose connector supplies its tags) | not_read (no
+    # reader takes a sample of the source) | failed (a registration's answer only: the table is
+    # registered, its sample could not be read, and error says why)
+    status: str
+    error: str | None = None
+    columns: list[TextColumnProposalType] = strawberry.field(default_factory=list)
+    # The table's key. Empty: nothing of the table can be embedded until one is declared, and
+    # suggested_key is the column the sample suggests.
+    key: list[str] = strawberry.field(default_factory=list)
+    suggested_key: str | None = None
+    # Whether the source feeds its own changes. False: an edited text is followed only past a
+    # column tagged nl_timestamp, and suggested_timestamp is the one the sample suggests.
+    updates_followed: bool = False
+    suggested_timestamp: str | None = None
+
+
+@strawberry.type
 class AvailableColumnType:  # REQ-533
     name: str
     data_type: str
@@ -1102,7 +1143,7 @@ class AvailableColumnType:  # REQ-533
     # registering it applies; ColumnInput.suppliedTags keeps only some of them.
     supplied_tags: list[str] = strawberry.field(default_factory=list)
     # REQ-1982: where a document source's nested field is read from (dot notation); None for a
-    # top-level field.
+    # top-level field. REQ-2069: the field a Jira form's column reads; None for a fixed column.
     path: str | None = None
     # REQ-1965: the hidden attributes of a natively array/struct/map column, recorded with the
     # column at registration. Not part of the API: the registration form is not offered them.
@@ -1599,6 +1640,9 @@ class ColumnInput:  # REQ-040, REQ-041, REQ-393, REQ-399
     # its source supplies for the column (AvailableColumnType.supplied_tags): [] applies none.
     # Null applies them all. An update changes no tag: assignTag and unassignTag do.
     supplied_tags: list[str] | None = None
+    # REQ-2282 (amended 2026-12-12): the text tags the registration puts on the column,
+    # natural_language or nl_timestamp, as textProposal suggests them. An update changes no tag.
+    tags: list[str] | None = None
 
 
 @strawberry.input
@@ -2596,6 +2640,19 @@ class MutationResult(ClientText):  # REQ-533
     # a localized message; English `message` remains the fallback.
     code: str | None = None
     params: JsonScalar | None = None
+    # REQ-2282: the table a registration registered; None for any other mutation.
+    registered: strawberry.Private[Any] = None  # a TableInput
+
+    @strawberry.field
+    async def text_proposal(self) -> TextProposalType | None:  # REQ-2282
+        """What the sample of the table this registered proposes for its text, read when it is
+        asked for; null for a mutation that registered none. The table is tagged only as its
+        registration stated."""
+        if self.registered is None:
+            return None
+        from provisa.api.admin._text_proposal import registered_proposal
+
+        return await registered_proposal(self.registered)
 
 
 @strawberry.type

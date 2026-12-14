@@ -600,7 +600,9 @@
       "column_request_approved": "קריאה הוענקה ל-{{roles}} ב-{{domain}}",
       "relationship_same_entity_unpaired": "לא ניתן לסמן את הקשר '{{relationship}}' כאותה ישות: העמודות מותאמות לפי הסדר, ומספר העמודות {{source_columns}} של {{source}} שונה ממספר העמודות {{target_columns}} של {{target}}",
       "declared_size_missing": "עמודה '{{column}}': כדי להצהיר על הגודל שלה נדרש טיפוס מספרי עם דיוק ומספר ספרות אחרי הנקודה",
-      "source_setting_null": "{{setting}} לא יכול להיות null: השמיטו אותו כדי לשמור על הערך של המקור"
+      "source_setting_null": "{{setting}} לא יכול להיות null: השמיטו אותו כדי לשמור על הערך של המקור",
+      "registration_tag": "עמודה {{column}}: רישום מצמיד לעמודה רק את natural_language ואת nl_timestamp. רשמו את הטבלה ואז הצמידו לה את '{{tag}}'.",
+      "tags_at_registration": "עמודה {{column}}: תגים מוצמדים בעת רישום טבלה. בטבלה רשומה, הצמידו או הסירו את התג עצמו."
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",
