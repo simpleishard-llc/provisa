@@ -1123,8 +1123,11 @@ async def register_table(
     # same posture as the reconcile above.
     try:
         from provisa.api.app import state as _mapping_state
+        from provisa.api.org_runtime import saved_to_its_end
 
-        await reprovision_source_after_registration(pool, _mapping_state, input.source_id)
+        await saved_to_its_end(
+            reprovision_source_after_registration(pool, _mapping_state, input.source_id)
+        )
     except Exception:
         logging.getLogger(__name__).exception(
             "mapping-DSL catalog refresh after registration failed for source %r",

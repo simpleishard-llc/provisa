@@ -35,11 +35,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar, Token
 
 from dataclasses import dataclass, field, replace
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Coroutine, Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, ClassVar
 
 from provisa.api import json_forms
@@ -66,10 +66,11 @@ if TYPE_CHECKING:
 
     from provisa.core.model_change import ModelPlane
     from provisa.core.models import Source
+    from provisa.federation.attach_connection import Attaching
     from provisa.kafka.window import KafkaTableConfig
     from provisa.compiler.names_table import NamesTable
     from provisa.compiler.sql_gen import CompilationContext
-    from provisa.core.database import Database
+    from provisa.core.database import Connection, Database
 
 log = logging.getLogger(__name__)
 
@@ -290,6 +291,9 @@ class OrgRuntime:
     # attach dynamically registered sources that are not in state.config (YAML-only). Keyed by
     # source_id; values are raw dicts from the DB sources table.
     runtime_sources: dict[str, dict] = field(default_factory=dict)
+    # REQ-1914: the ``model`` stamp taken before those rows were read. A source whose version is
+    # past it is not attached from them (:func:`attaching_of`).
+    runtime_sources_at: int = 0
     # REQ-1914: source id → the version of its connection (``core.source_version``) this worker's
     # pool and attach of it may be at. Raised before either moves, so before the model read with
     # the change is in force: a read is refused a source newer here than its own model
@@ -708,6 +712,12 @@ class OrgRuntime:
         }
         model_epochs.moved()
 
+    def publish_source_rows(self, rows: dict[str, dict], read_at: int) -> None:
+        """``rows``, read after the ``model`` stamp ``read_at`` was. In this order: work that takes
+        the stamp first and the rows after it holds none older than its stamp."""
+        self.runtime_sources = rows
+        self.runtime_sources_at = read_at
+
     async def take_source_rows(self, rows: dict[str, dict], versions: Mapping[str, int]) -> None:
         """The connections (``sources`` rows) the work building a model read, and their
         ``versions``, read after them (:meth:`raise_source_versions`). Each source newer in them
@@ -720,7 +730,7 @@ class OrgRuntime:
         assert self.sources_watch is not None, "watched before its sources are read"
         self.sources_watch.raise_versions(versions)
         await self.sources_watch.until_known(max(versions.values(), default=0))
-        self.runtime_sources = rows
+        self.publish_source_rows(rows, self.sources_at)
 
     def watch_sources(self, db: "Database") -> "source_watch.SourceWatch":
         """Have this worker told, from now, of every change of a source stored in ``db``, the
@@ -937,6 +947,51 @@ def refuse_moved(state: Any, sources: Iterable[str]) -> None:
     read = sources_of(state)
     if read is not None:
         read.refuse_moved(sources)
+
+
+async def saved_to_its_end[T](work: Coroutine[Any, Any, T]) -> T:
+    """Run ``work``, which stores a change of a source and has this worker's pools, the engine's
+    catalogs and the known versions follow it, until it is done (``request_deadline.to_its_end``):
+    stopped in between, they are of the connection before. Its wait for the other workers
+    (:func:`count_source_moves`) has a limit of its own and is not charged to the request."""
+    return await request_deadline.to_its_end(work, uncharged=source_watch.LEASE_S)
+
+
+def attaching_of(state: Any) -> "Attaching | None":
+    """What a walk of ``state``'s registry answers to (``attach_connection.Attaching``), taken
+    before it takes the rows it attaches from. None for a state that routes nothing
+    (:func:`sources_of`)."""
+    from provisa.federation.attach_connection import Attaching, MovedOn
+
+    if not hasattr(type(state), "_active_runtime"):
+        return None
+    runtime = state._active_runtime()
+    read_at, watch = runtime.runtime_sources_at, runtime.sources_watch
+
+    def _refuse(source_id: str) -> None:
+        unsure = watch is not None and not watch.in_force()
+        if unsure or runtime.source_versions_now.get(source_id, 0) > read_at:
+            raise MovedOn(source_id)
+
+    # None watched: no source has been read, and none of another worker's is moved.
+    alone = (lambda _name: nullcontext()) if watch is None else watch.one_at_a_time
+    return Attaching(_refuse, alone)
+
+
+async def raise_stored_versions(state: Any, conn: "Connection") -> None:
+    """Refuse, from now, each source to every model on this worker read before its connection
+    became what ``conn`` reads: called by work that has just read the sources' rows there, so what
+    it dials is no newer than what its model is refused by. Nothing for a state that routes
+    nothing (:func:`sources_of`)."""
+    if not hasattr(type(state), "_active_runtime"):
+        return
+    runtime = state._active_runtime()
+    versions = await source_version.read_on(conn, runtime.runtime_sources)
+    watch = runtime.sources_watch
+    if watch is None:  # its first build has read no source yet: no other model to tell
+        runtime.raise_source_versions(versions)
+    else:
+        watch.raise_versions(versions)
 
 
 async def count_source_moves(state: Any, db: "Database", *known: str) -> None:

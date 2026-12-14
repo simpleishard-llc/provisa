@@ -47,6 +47,7 @@ from tests.stand_in_state import pytest_runtest_teardown  # noqa: F401
 
 
 import sys  # noqa: E402
+from contextlib import nullcontext  # noqa: E402
 
 import pytest  # noqa: E402
 
@@ -389,6 +390,9 @@ def _the_one_worker_of_its_control_plane(request):
 
         async def stored_versions(self, _known) -> dict:
             return {}
+
+        def one_at_a_time(self, _name):
+            return nullcontext()
 
     patcher = pytest.MonkeyPatch()
     patcher.setattr("provisa.core.source_watch.watch", _Alone().of)

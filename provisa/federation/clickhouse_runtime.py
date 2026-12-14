@@ -54,7 +54,13 @@ from provisa.core.session_time_zone import clickhouse_spelling, told_as
 import sqlglot.expressions as exp
 from sqlglot.dialects.clickhouse import ClickHouse
 
-from provisa.federation.attach_connection import AttachedElsewhere, connection_mark, is_prods
+from provisa.federation.attach_connection import (
+    AttachedElsewhere,
+    connection_mark,
+    is_prods,
+    one_at_a_time,
+    refuse_moved_on,
+)
 from provisa.federation.clickhouse_quoting import bind_table, ch_ident, ch_lit
 from provisa.federation.clickhouse_store import drop_table_ddl, system_rows
 from provisa.federation.sql_nodes import insert_select, select_all
@@ -677,7 +683,16 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         route's SQL names it by on this catalog-incapable engine (``catalog_folded_into_schema``,
         REQ-1730), and a name carrying the source's org and environment (its catalog name,
         REQ-1266/1529), as every database the engine keeps for the source does.
+
+        REQ-1914: ClickHouse has no lock to offer, and what it made is found and replaced in
+        several statements: the workers take turns by a lock of their control plane, and whether
+        this one's connection is the source's still is asked inside it.
         """
+        with one_at_a_time(source.catalog):
+            refuse_moved_on(source.id)
+            self._attach(source, columns)
+
+    def _attach(self, source: Any, columns: list[tuple[str, str]] | None) -> None:
         from provisa.compiler.naming import live_view_schema
         from provisa.federation.replica_guard import refuse_live_in_write_surface
 
@@ -793,13 +808,14 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         connection has changed -- unless another process has made it again since, of the new
         connection."""
         key = (source_id, catalog)
-        with self._made_lock:
-            made, mark = set(self._made.get(key, ())), self._marks.get(key)
-        mounted = [self._mark_held(kind, parts) for kind, parts in made if kind != "view"]
-        if any(held is not None and held != mark for held in mounted):
-            self._forget_made(key)
-            return
-        self._drop_made(key)
+        with one_at_a_time(catalog):
+            with self._made_lock:
+                made, mark = set(self._made.get(key, ())), self._marks.get(key)
+            mounted = [self._mark_held(kind, parts) for kind, parts in made if kind != "view"]
+            if any(held is not None and held != mark for held in mounted):
+                self._forget_made(key)
+                return
+            self._drop_made(key)
 
     def _drop_made(self, key: tuple[str, str]) -> None:
         """Its views first, then its staged tables, then the databases its relational engine
@@ -1077,8 +1093,12 @@ def driver_errors() -> tuple[tuple[type[BaseException], ...], tuple[type[BaseExc
 
 def attach_errors() -> tuple[type[BaseException], ...]:
     """What an attach this engine could not make raises (``NativeEngineBackend._attach_errors``):
-    the error of each of the three ways it is reached."""
+    the error of each of the three ways it is reached, and of the control plane whose lock the
+    workers take turns by (``attach_connection.one_at_a_time``)."""
     from clickhouse_connect.driver.exceptions import ClickHouseError
     from clickhouse_driver.errors import Error
+    from sqlalchemy.exc import DBAPIError
 
-    return ClickHouseError, Error, ChdbRefused
+    from provisa.core.database import AdvisoryLockTimeout, PoolBusy
+
+    return ClickHouseError, Error, ChdbRefused, DBAPIError, AdvisoryLockTimeout, PoolBusy

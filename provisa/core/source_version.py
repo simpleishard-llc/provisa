@@ -60,28 +60,34 @@ _API_READS_FROM = ("type", "base_url")
 
 _of_api = object_versions.alias("api_versions")
 
-_ROWS = select(
-    sources.c.id,
-    sources.c[BINDING_COLUMN],
-    object_versions.c.fields,
-    sources.c.withdrawn,
-    _of_api.c.fields.label("api_fields"),
-).select_from(
-    sources.outerjoin(
-        object_versions,
-        and_(
-            object_versions.c.kind == SOURCE,
-            object_versions.c.object_key == sources.c.id,
-            object_versions.c.part == "",
-        ),
-    ).outerjoin(
-        _of_api,
-        and_(
-            _of_api.c.kind == API_SOURCE,
-            _of_api.c.object_key == sources.c.id,
-            _of_api.c.part == "",
-        ),
+#: The sources in service. A retired one is not served (REQ-2248), and its row is kept under a key
+#: that is no source id; a withdrawn one is not either (REQ-1921). The id each had is at the stamp
+#: as it is now for whoever knew it (``known``).
+_ROWS = (
+    select(
+        sources.c.id,
+        sources.c[BINDING_COLUMN],
+        object_versions.c.fields,
+        _of_api.c.fields.label("api_fields"),
     )
+    .select_from(
+        sources.outerjoin(
+            object_versions,
+            and_(
+                object_versions.c.kind == SOURCE,
+                object_versions.c.object_key == sources.c.id,
+                object_versions.c.part == "",
+            ),
+        ).outerjoin(
+            _of_api,
+            and_(
+                _of_api.c.kind == API_SOURCE,
+                _of_api.c.object_key == sources.c.id,
+                _of_api.c.part == "",
+            ),
+        )
+    )
+    .where(sources.c.retired.is_(False), sources.c.withdrawn.is_(False))
 )
 _STAMP = select(stamps.c.stamp).where(stamps.c.kind == config_stamp.MODEL)
 
@@ -94,9 +100,7 @@ def _newest(fields: Mapping[str, Any] | None, of: Iterable[str]) -> int:
 
 def _versions(rows: Iterable[Any], stamp: int, known: Iterable[str]) -> dict[str, int]:
     versions: dict[str, int] = dict.fromkeys(known, int(stamp))
-    for sid, binding, fields, withdrawn, api_fields in rows:
-        if withdrawn:
-            continue
+    for sid, binding, fields, api_fields in rows:
         # A source bound to a synthetic store holds no connection, and its reads have left it
         # (``OrgRuntime.take_off_source``): each table is read from its copy or refused by name.
         versions[sid] = (
@@ -108,8 +112,8 @@ def _versions(rows: Iterable[Any], stamp: int, known: Iterable[str]) -> dict[str
 
 
 async def read_on(conn: "Connection", known: Iterable[str] = ()) -> dict[str, int]:
-    """The version of every stored source's connection, by source id. One of ``known`` that is not
-    in service (removed, withdrawn, or not there yet) is at the stamp as it is now: past every
+    """The version of every served source's connection, by source id. One of ``known`` that is not
+    in service (removed, retired, withdrawn, or not there yet) is at the stamp as it is now: past every
     model that was read with it."""
     rows = (await conn.execute_core(_ROWS)).fetchall()
     return _versions(rows, (await conn.execute_core(_STAMP)).scalar_one(), known)

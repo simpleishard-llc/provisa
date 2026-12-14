@@ -176,6 +176,55 @@ def test_a_source_given_another_database_is_read_from_it(engine, files):
     assert engine.cities(moved, "crm", "shop") == ("oslo", "riga")
 
 
+class _Told(SimpleNamespace):
+    """A state whose rows a worker read at the ``model`` stamp 1, and which has been told since
+    that ``shop`` changed at 2."""
+
+    def _active_runtime(self):
+        return self.runtime
+
+
+def _told(watch: object = None, *, changed: bool = True, **paths: str) -> _Told:
+    from provisa.api.org_runtime import OrgRuntime
+
+    state = _Told(**vars(_state(_PROD, **paths)), runtime=OrgRuntime(org_id="default"))
+    state.runtime.publish_source_rows(state.runtime_sources, 1)
+    state.runtime.sources_watch = watch
+    state.runtime.raise_source_versions({"shop": 2 if changed else 1, "crm": 1})
+    return state
+
+
+def test_rows_older_than_a_source_do_not_point_its_attach_back(engine, files):
+    """The attach is every worker's: one still holding the rows from before walks them for a
+    statement that reads another source."""
+    moved = _state(_PROD, shop=files["riga"], crm=files["oslo"])
+    assert engine.cities(moved, "shop", "crm") == ("riga", "oslo")
+    assert engine.cities(_told(shop=files["lyon"], crm=files["oslo"]), "crm") == ("oslo",)
+    there = engine.backend._runtime.run_sync(engine.join("shop", "crm"))
+    assert there.rows[0] == ("riga", "oslo")
+
+
+def test_a_source_is_not_attached_from_rows_older_than_it(engine, files):
+    old = _told(shop=files["lyon"], crm=files["oslo"])
+    assert engine.cities(old, "crm") == ("oslo",)
+    with pytest.raises(SourceNotAttached, match="'shop' has changed"):
+        engine.cities(old, "shop", "crm")
+    read_again = _told(changed=False, shop=files["riga"], crm=files["oslo"])
+    assert engine.cities(read_again, "shop", "crm") == ("riga", "oslo")
+
+
+def test_nothing_is_attached_by_a_worker_that_may_have_missed_a_change(engine, files):
+    from contextlib import nullcontext
+
+    lapsed = SimpleNamespace(in_force=lambda: False, one_at_a_time=lambda _name: nullcontext())
+    state = _told(lapsed, changed=False, shop=files["lyon"], crm=files["oslo"])
+    with pytest.raises(SourceNotAttached):
+        engine.cities(state, "shop", "crm")
+    lapsed.in_force = lambda: True
+    again = _told(lapsed, changed=False, shop=files["lyon"], crm=files["oslo"])
+    assert engine.cities(again, "shop", "crm") == ("lyon", "oslo")
+
+
 def test_a_source_moved_where_nothing_answers_is_refused_by_name(engine, files, tmp_path):
     state = _state(_PROD, shop=files["lyon"], crm=files["oslo"])
     assert engine.cities(state, "shop", "crm") == ("lyon", "oslo")

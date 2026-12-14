@@ -2555,12 +2555,14 @@ object_versions = Table(
 )
 
 # REQ-1914: the workers reading this model, each with the ``model`` stamp up to which it knows every
-# change of a source's connection (provisa/core/source_watch.py).
+# change of a source's connection, and when it last read that by this database's clock
+# (provisa/core/source_watch.py).
 source_watchers = Table(
     "source_watchers",
     metadata,
     Column("node_id", Text, primary_key=True),
     Column("confirmed", BigInteger, nullable=False),
+    Column("checked_at", DateTime(timezone=True), nullable=False),
 )
 
 # REQ-1395: per-org secrets (e.g. Anthropic API key), encrypted at rest via

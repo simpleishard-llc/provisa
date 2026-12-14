@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from provisa.core import source_version, source_watch
 from provisa.core.repositories import source as source_repo
@@ -32,6 +32,8 @@ from provisa.core.schema_org import source_watchers, sources
 from provisa.core.source_watch import SourceWatch
 
 pytestmark = pytest.mark.source_watch
+
+_ROWS = select(source_watchers.c.node_id, source_watchers.c.confirmed)
 
 
 class _Model:
@@ -68,7 +70,7 @@ async def _move(db: Any, host: str = "elsewhere") -> int:
 
 async def _recorded(db: Any) -> dict[str, int]:
     async with db.acquire() as conn:
-        return dict((await conn.execute_core(select(source_watchers))).fetchall())
+        return dict((await conn.execute_core(_ROWS)).fetchall())
 
 
 def _worker(db: Any, name: str) -> tuple[SourceWatch, _Model]:
@@ -134,6 +136,82 @@ async def test_a_worker_that_does_not_answer_is_waited_for_until_what_it_knows_e
     assert (await _recorded(db))["b"] >= moved
 
 
+async def test_the_wait_for_a_worker_ends_a_lease_after_it_last_read_however_late_it_is_begun(
+    db, monkeypatch
+) -> None:
+    monkeypatch.setattr(source_watch, "LEASE_S", 1.5)
+    mover, _ = _worker(db, "a")
+    read = time.monotonic()
+    other, _ = _worker(db, "b")
+    moved = await _move(db)
+    # Given up by its caller, and begun again: what was waited for already counts.
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(mover.until_known(moved), 0.9)
+    await mover.until_known(moved)
+    assert time.monotonic() - read < 1.5 + 0.7
+    assert not other.in_force()
+    # One that was gone already is waited for no more.
+    other.check()
+    again = await _move(db, "further")
+    await asyncio.sleep(1.6)
+    started = time.monotonic()
+    await mover.until_known(again)
+    assert time.monotonic() - started < 0.5
+
+
+async def test_a_worker_counts_on_what_it_read_only_for_as_long_as_its_row_says(
+    db, monkeypatch
+) -> None:
+    """Its row is written a few times in a lease, not at every read."""
+    monkeypatch.setattr(source_watch, "LEASE_S", 9.0)
+    watch, _ = _worker(db, "b")
+
+    async def _says() -> Any:
+        async with db.acquire() as conn:
+            return (await conn.execute_core(select(source_watchers.c.checked_at))).scalar_one()
+
+    first, until = await _says(), watch._until
+    watch.check()
+    assert (await _says(), watch._until) == (first, until)
+    await asyncio.sleep(1.1)
+    watch.check()
+    later, after = await _says(), watch._until
+    assert later > first and after[0] > until[0]
+    # Never longer than the row says, by the control plane's clock.
+    async with db.acquire() as conn:
+        now = (await conn.execute_core(select(func.clock_timestamp()))).scalar_one()
+    left = after[0] - time.monotonic()
+    assert left <= 9.0 - (now - later).total_seconds()
+
+
+async def test_one_worker_at_a_time_is_in_a_block_of_one_name(db) -> None:
+    mover, other = SourceWatch(db, "a"), SourceWatch(db, "b")
+    entered, leave, order = threading.Event(), threading.Event(), []
+
+    def _first() -> None:
+        with mover.one_at_a_time("shop"):
+            entered.set()
+            leave.wait(10)
+            order.append("first")
+
+    def _second() -> None:
+        with other.one_at_a_time("shop"):
+            order.append("second")
+
+    threads = [threading.Thread(target=_first), threading.Thread(target=_second)]
+    threads[0].start()
+    assert entered.wait(10)
+    threads[1].start()
+    with other.one_at_a_time("crm"):  # another's is free
+        order.append("crm")
+    await asyncio.sleep(0.3)
+    assert order == ["crm"]
+    leave.set()
+    for thread in threads:
+        thread.join(10)
+    assert order == ["crm", "first", "second"]
+
+
 async def test_a_worker_removed_as_it_records_what_it_knows_does_not_count_on_it(
     db, monkeypatch
 ) -> None:
@@ -164,7 +242,7 @@ async def test_a_worker_that_starts_as_a_source_moves_is_waited_for_or_reads_the
 
     def _read(conn: Any, known: Any) -> dict[str, int]:
         with source_watch._on(db) as beside:
-            rows.append(dict(beside.execute(select(source_watchers)).fetchall()))
+            rows.append(dict(beside.execute(_ROWS).fetchall()))
         return reads(conn, known)
 
     monkeypatch.setattr(source_version, "read_sync", _read)
@@ -178,7 +256,7 @@ async def test_a_worker_whose_control_plane_fails_stops_counting_and_comes_back(
     monkeypatch.setattr(source_watch, "LEASE_S", 0.3)
     watch, model = _worker(db, "b")
 
-    def _down(_conn: Any) -> bool:
+    def _down(_conn: Any, _due: bool) -> bool:
         raise ConnectionError("gone")
 
     with caplog.at_level(logging.INFO, source_watch.__name__):
@@ -274,9 +352,9 @@ async def test_a_control_plane_that_does_not_answer_holds_up_no_environment_of_a
     answering = threading.Event()
     takes_up = silent._take_up
 
-    def _stalls(conn: Any) -> bool:
+    def _stalls(conn: Any, due: bool) -> bool:
         answering.wait(30)
-        return takes_up(conn)
+        return takes_up(conn, due)
 
     monkeypatch.setattr(silent, "_take_up", _stalls)
     try:

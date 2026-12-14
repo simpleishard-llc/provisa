@@ -3657,7 +3657,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     # REQ-1914: its engine attaches what is published here, which other workers may share: not
     # while one may still answer from a source as it was before.
     await _watch.until_known(max(_source_versions.values(), default=0))
-    _rt.runtime_sources = env_runtime_sources
+    _rt.publish_source_rows(env_runtime_sources, _stamps[_config_stamp.MODEL])
     # REQ-1914: what its first rebuild compares the rows with. Not recorded, that rebuild took the
     # rows it read for those the pools were made of, and a change was read from the old database.
     _rt.source_rows = connections_of(_source_rows)

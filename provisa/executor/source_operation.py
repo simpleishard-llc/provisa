@@ -43,6 +43,7 @@ from typing import Any
 import httpx
 
 from provisa.api.errors import ApiError
+from provisa.api.org_runtime import refuse_moved
 from provisa.core.ir_types import bytea_hex
 
 # The schema name a source's operations are registered under, per source type.
@@ -569,6 +570,7 @@ async def _call_graphql(state, source_id: str, operation: str, args: dict) -> li
     reg = state.graphql_remote_sources[source_id]
     schema = await _graphql_schema(state, source_id)
     assert schema is not None  # the operation was found in it
+    refuse_moved(state, [source_id])  # REQ-1914: it may have moved while its schema was read
     document = mutation_document(schema, operation, list(args))
     headers = {"Content-Type": "application/json", **_build_headers(reg.get("auth"))}
     async with httpx.AsyncClient(timeout=30.0) as client:
@@ -612,6 +614,7 @@ async def _call_spark(
     runnable = await runnable_named(state.source_pools, source_id, schema_name, operation)
     if runnable is None:
         raise _not_offered(source_id, operation)
+    refuse_moved(state, [source_id])  # REQ-1914: it may have moved while its catalog was read
     return await run(state, source_id, schema_name, runnable, args)
 
 
@@ -623,6 +626,7 @@ async def call_operation(
     if source_type == "spark" and state.source_pools.has(source_id):  # REQ-2275
         return await _call_spark(state, source_id, operation, args, schema_name)
     await offered_operation(state, source_id, operation, schema_name)
+    refuse_moved(state, [source_id])  # REQ-1914: it may have moved while its offer was read
     if source_type == "snowflake":  # REQ-2230: on the source's own connection, its credential
         from provisa.executor.snowflake_objects import run
 

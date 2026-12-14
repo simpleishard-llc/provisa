@@ -119,7 +119,15 @@ def _export(manifest: Manifest, function: str) -> Export | None:
     return next((e for e in manifest.exports if e.name == function and e.kind in COMMANDS), None)
 
 
-async def _prepared(state: Any, source_id: str, function: str) -> Any:  # the app state
+async def _prepared(
+    state: Any,  # the app state
+    source_id: str,
+    function: str,
+    *,
+    to_call: bool = False,
+) -> Any:
+    """The source as its row holds it now. ``to_call``: refused when the model the call is
+    governed by is of its connection before (REQ-1914), asked once the row is read."""
     from provisa.codesource.source import context_for, prepare
     from provisa.federation.registry_view import registered_sources
 
@@ -127,6 +135,10 @@ async def _prepared(state: Any, source_id: str, function: str) -> Any:  # the ap
     if not found:
         raise CodeCommandRefused(function, f"source {source_id!r} is not registered")
     source = found[0]
+    if to_call:
+        from provisa.api.org_runtime import refuse_moved
+
+        refuse_moved(state, [source_id])
     return await prepare(source.id, source.type.value, source.mapping, await context_for(state))
 
 
@@ -186,7 +198,7 @@ async def run(state: Any, command: dict, payload: dict, session: MintedSession) 
     from provisa.codesource.worker import ABSENT
 
     function = command["function_name"]
-    prepared = await _prepared(state, command["source_id"], function)
+    prepared = await _prepared(state, command["source_id"], function, to_call=True)
     # REQ-2249: a @change function is called as a command is, by the view it keeps fresh.
     export = _export(prepared.manifest, function) or next(
         (e for e in prepared.manifest.exports if e.name == function and e.kind == CHANGE), None
@@ -249,7 +261,7 @@ async def call_command(
             command=command,
             arguments=", ".join(overridden),
         )
-    prepared = await _prepared(state, source_id, command)
+    prepared = await _prepared(state, source_id, command, to_call=True)
     export = next(
         (e for e in prepared.manifest.exports if e.name == command and e.kind == COMMAND), None
     )

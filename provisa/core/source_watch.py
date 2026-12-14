@@ -19,10 +19,13 @@ changed, and only then records in ``source_watchers`` the stamp it knows. The wo
 the change moves nothing shared until each other worker's row is at it
 (:meth:`SourceWatch.until_known`).
 
-A worker that stops, or that the control plane does not hear from, holds a move up for
-:data:`LEASE_S` at most: what it knows counts for that long after it read the stamp and no longer
-(:meth:`SourceWatch.in_force`), so past it that worker answers nothing from what is shared. Its row
-is then removed, and it records itself again when it next reads.
+What a worker read counts for :data:`LEASE_S` and no longer (:meth:`SourceWatch.in_force`): past
+it, that worker answers nothing from what is shared. Its row says when it read, by the control
+plane's clock, and is written every :data:`LEASE_S` / 9 at least; what is read counts from a read
+its row holds. So a worker that stopped without saying so, or that the control plane does not hear
+from, holds a move up until :data:`LEASE_S` after the time in its row, whenever the move begins and
+however often it is begun again. The row is then removed, and the worker records itself again when
+it next reads.
 
 A request reads the control plane for none of this: it asks :meth:`SourceWatch.in_force` and the
 versions its worker holds in memory."""
@@ -32,6 +35,7 @@ versions its worker holds in memory."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import threading
 import time
@@ -39,9 +43,10 @@ import uuid
 import weakref
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, func, insert, select, update
 
 from provisa.core import config_stamp, source_version
 from provisa.core.schema_org import config_stamp as stamps
@@ -59,9 +64,11 @@ log = logging.getLogger(__name__)
 POLL_S = 1.0
 #: How long what a worker read of the control plane counts. A worker whose reads fail or stall
 #: for longer answers nothing from what the workers share, until one succeeds. Longer than a
-#: control plane takes to fail over (about a minute), which then refuses no read. Its cost: the
-#: first move after a worker stopped without saying so waits this long for it, once.
+#: control plane takes to fail over (about a minute), which then refuses no read. Its cost: a move
+#: begun this soon after a worker stopped without saying so waits for what is left of it.
 LEASE_S = 90.0
+#: How many times in LEASE_S a worker's row is written when no source has changed.
+_WRITES = 9
 #: How often the worker that changed a source asks whether the others know.
 _ASK_S = 0.1
 #: How long a stopping worker waits for polls under way.
@@ -109,6 +116,8 @@ class SourceWatch:
         # Until when what was last read counts, by the clock that never goes back and by the one
         # that goes on while the machine sleeps.
         self._until = (0.0, 0.0)
+        # When, by the first, the read its row holds was begun.
+        self._stored = float("-inf")
         self._failing = False
 
     def in_force(self) -> bool:
@@ -150,10 +159,13 @@ class SourceWatch:
         with self._checking:
             steady, wall = time.monotonic(), time.time()
             with _on(self._db) as conn:
-                if self._take_up(conn):
+                if self._take_up(conn, steady >= self._stored + LEASE_S / _WRITES):
+                    self._stored = steady
                     self._until = (steady + LEASE_S, wall + LEASE_S)
 
-    def _take_up(self, conn: "sa.Connection") -> bool:
+    def _take_up(self, conn: "sa.Connection", due: bool) -> bool:
+        """Whether this worker's row says, from now, that it has read what has changed. It is
+        written when something has, or when it is ``due``."""
         mine = source_watchers.c.node_id == self._node_id
         stamp, recorded = conn.execute(
             select(
@@ -165,7 +177,11 @@ class SourceWatch:
         if recorded is None:
             # Never here, or removed by a worker that waited for this one. Recorded before the
             # versions are read: a change is either read now or waits for this row.
-            conn.execute(insert(source_watchers).values(node_id=self._node_id, confirmed=-1))
+            conn.execute(
+                insert(source_watchers).values(
+                    node_id=self._node_id, confirmed=-1, checked_at=func.clock_timestamp()
+                )
+            )
             conn.commit()
             stamp, recorded = conn.execute(_MODEL_STAMP).scalar_one(), -1
             conn.commit()
@@ -175,9 +191,13 @@ class SourceWatch:
             conn.commit()
         # To every reader: one may have come since they were read.
         self.raise_versions(self._versions)
-        if recorded == stamp:
-            return True
-        marked = conn.execute(update(source_watchers).where(mine).values(confirmed=stamp))
+        if recorded == stamp and not due:
+            return False
+        marked = conn.execute(
+            update(source_watchers)
+            .where(mine)
+            .values(confirmed=stamp, checked_at=func.clock_timestamp())
+        )
         conn.commit()
         return marked.rowcount == 1  # removed meanwhile: recorded again by the next check
 
@@ -207,7 +227,7 @@ class SourceWatch:
     def leave(self) -> None:
         """Count on nothing known from now, and hold up no one."""
         with self._checking:
-            self._until = (0.0, 0.0)
+            self._until, self._stored = (0.0, 0.0), float("-inf")
             with _on(self._db) as conn:
                 conn.execute(
                     delete(source_watchers).where(source_watchers.c.node_id == self._node_id)
@@ -227,27 +247,43 @@ class SourceWatch:
             source_watchers.c.node_id != self._node_id,
             source_watchers.c.confirmed < version,
         )
-        ends = time.monotonic() + LEASE_S
+        ended = source_watchers.c.checked_at + timedelta(seconds=LEASE_S) <= func.clock_timestamp()
         while True:
             async with self._db.acquire() as conn:
+                # One that reads meanwhile has written its row again, which then stays.
+                gone = await conn.execute_core(delete(source_watchers).where(*unaware, ended))
                 waiting = (
-                    (await conn.execute_core(select(source_watchers.c.node_id).where(*unaware)))
-                    .scalars()
-                    .all()
+                    await conn.execute_core(select(source_watchers.c.node_id).where(*unaware))
+                ).first()
+            if gone.rowcount:
+                log.warning(
+                    "%d worker(s) of %s did not take up a changed source within %ss: each "
+                    "refuses its sources until it has",
+                    gone.rowcount,
+                    self.name,
+                    LEASE_S,
                 )
-                if not waiting:
-                    return
-                if time.monotonic() >= ends:
-                    await conn.execute_core(delete(source_watchers).where(*unaware))
-                    log.warning(
-                        "%d worker(s) of %s did not take up a changed source within %ss: each "
-                        "refuses its sources until it has",
-                        len(waiting),
-                        self.name,
-                        LEASE_S,
-                    )
-                    return
+            if waiting is None:
+                return
             await asyncio.sleep(_ASK_S)
+
+    @contextmanager
+    def one_at_a_time(self, name: str) -> Iterator[None]:
+        """No other worker of this control plane is in the block of the same ``name`` meanwhile:
+        for what the workers change on an engine that has no lock to offer them. A transaction's
+        advisory lock: it goes with this worker's session if the worker does."""
+        from provisa.core.database import (
+            CONTROL_PLANE_LOCK_HOLD_S,
+            CONTROL_PLANE_LOCK_WAIT_S,
+            take_pg_transaction_lock,
+        )
+
+        key = int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], signed=True)
+        with _on(self._db) as conn:
+            take_pg_transaction_lock(
+                conn, key, CONTROL_PLANE_LOCK_WAIT_S, CONTROL_PLANE_LOCK_HOLD_S
+            )
+            yield
 
 
 _watches: dict[tuple[int, str], SourceWatch] = {}
@@ -315,5 +351,5 @@ def stop() -> None:
             continue
         try:
             each.leave()
-        except Exception:  # allow-ble: a clean stop's boundary -- logged; a worker that changes a source waits LEASE_S for this one once, and removes its row
+        except Exception:  # allow-ble: a clean stop's boundary -- logged; a worker that changes a source waits until LEASE_S after this one last read, and removes its row
             log.exception("this worker's record of the sources of %s stays", each.name)

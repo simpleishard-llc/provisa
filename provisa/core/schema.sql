@@ -2893,10 +2893,12 @@ CREATE TABLE IF NOT EXISTS object_versions (
 );
 
 -- REQ-1914: the workers reading this model, each with the 'model' stamp up to which it knows every
--- change of a source's connection (provisa/core/source_watch.py).
+-- change of a source's connection, and when it last read that by this database's clock
+-- (provisa/core/source_watch.py).
 CREATE TABLE IF NOT EXISTS source_watchers (
     node_id    TEXT PRIMARY KEY,
-    confirmed  BIGINT NOT NULL
+    confirmed  BIGINT NOT NULL,
+    checked_at TIMESTAMPTZ NOT NULL
 );
 
 -- REQ-1395: per-org secrets (e.g. the org's Anthropic API key), encrypted at rest via

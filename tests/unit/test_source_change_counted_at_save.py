@@ -145,6 +145,75 @@ async def test_an_edited_source_is_refused_before_this_workers_connections_follo
 
 
 @PROD
+@pytest.mark.parametrize("how", ["left", "cancelled"])
+async def test_what_follows_a_save_is_done_whatever_becomes_of_its_request(
+    state,  # noqa: F811
+    sent,  # noqa: F811
+    on_every_move,
+    monkeypatch,
+    how,
+) -> None:
+    """The request ends once the source is stored and before this worker's pools are of it."""
+    from provisa.api.admin import schema_mutation
+    from provisa.api.admin.schema_mutation import Mutation
+    from provisa.api.admin.types import SourceInput
+    from provisa.api.org_runtime import count_source_moves
+    from provisa.core import request_deadline
+
+    monkeypatch.setattr("provisa.api.admin.capabilities.require_capability", lambda *_a, **_k: None)
+    request: list[Any] = []
+
+    async def _counted(*args: Any) -> None:
+        deadline, task = request
+        if how == "left":
+            deadline.expire("the client left")
+        else:
+            task.cancel()
+        await asyncio.sleep(1.0)  # the raise and the cancel have had their time
+        await count_source_moves(*args)
+
+    async def _rebuilt() -> bool:
+        await _build(state, masked=True, then=_unchanged, database="elsewhere")
+        return True
+
+    monkeypatch.setattr("provisa.api.org_runtime.count_source_moves", _counted)
+    monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuilt)
+    mutation: Any = Mutation()
+    edited = SourceInput(
+        id="crm",
+        type="postgresql",
+        host="h",
+        port=5432,
+        database="elsewhere",
+        username="",
+        password="",
+    )
+
+    async def _request() -> None:
+        with request_deadline.within(60) as deadline:
+            request[:] = [deadline, asyncio.current_task()]
+            await mutation.update_source(MagicMock(), edited)
+            request_deadline.check()
+
+    with pytest.raises(TimeoutError):
+        await asyncio.to_thread(_on_a_thread_raising, state, _request)
+    assert set(on_every_move) == {"pool", "attach"}
+    assert _asked(state, ORDERS, sent) == ("elsewhere", True)
+
+
+def _on_a_thread_raising(state: Any, work: Any) -> None:  # noqa: F811
+    """``_on_a_thread``, a cancelled request's end raised here as a timeout."""
+
+    async def _run() -> None:
+        try:
+            await work()
+        except asyncio.CancelledError as cancelled:
+            raise TimeoutError from cancelled
+
+    _on_a_thread(state, _run)
+
+
+@PROD
 async def test_an_applied_configurations_sources_are_refused_before_their_connections_follow(
     state,  # noqa: F811
     sent,  # noqa: F811
@@ -212,6 +281,136 @@ async def test_a_source_to_be_connected_before_it_is_stored_is_refused_to_models
         await source_repo.discard(conn, "crm")
     await count_source_moves(state, state.model_db, "crm")
     assert _refuses(lambda: SourcesRead(rt, rt.sources_at).refuse_moved(["crm"]))
+
+
+# -- work that reads where a source is by itself ---------------------------------------------------
+
+
+async def _read_anew(state: Any) -> None:  # noqa: F811
+    """What a rebuild of this worker does first: the rows it kept are read again from here on."""
+    from provisa.api.app import read_build_stamps
+
+    await read_build_stamps(state.model_db)
+
+
+@PROD
+async def test_a_source_read_where_it_is_now_is_refused_to_the_model_from_before(
+    state,  # noqa: F811
+) -> None:
+    from provisa.federation.registry_view import registered_sources
+
+    await _build(state, masked=False, then=_unchanged)
+    orders, stock = _planned(state, ORDERS), _planned(state, STOCK)
+    await _another_workers_save(state)
+    await _read_anew(state)
+    assert not _refuses(orders.refuse_moved)
+    assert {s.id: s.host for s in await registered_sources(state)}["crm"] == "h2"
+    assert _refuses(orders.refuse_moved)
+    assert not _refuses(stock.refuse_moved)
+
+
+@PROD
+async def test_a_source_read_in_a_transaction_not_committed_refuses_nothing(
+    state,  # noqa: F811
+) -> None:
+    from provisa.federation.registry_view import registered_sources
+
+    await _build(state, masked=False, then=_unchanged)
+    orders = _planned(state, ORDERS)
+
+    class _GivenUp(Exception):
+        pass
+
+    with pytest.raises(_GivenUp):
+        async with state.model_db.acquire() as conn, conn.transaction():
+            await _pointed_at("h2")(conn)
+            await registered_sources(state, conn)
+            raise _GivenUp
+    assert not _refuses(orders.refuse_moved)
+
+
+_PIPELINE = {"inputCollection": "orders", "pipeline": [{"$match": {}}]}
+
+
+@PROD
+@pytest.mark.parametrize("kind", ["source_query", "code_command", "bound_command"])
+async def test_a_command_runs_nothing_where_its_source_is_now_under_the_model_from_before(
+    state,  # noqa: F811
+    monkeypatch,
+    kind,
+) -> None:
+    from provisa.executor.function_dispatch import dispatch_function
+
+    ran: list[str] = []
+
+    async def _prepare(*_a: Any, **_k: Any) -> Any:
+        ran.append("prepared")
+        raise AssertionError("a command was prepared where its source is now")
+
+    def _batches(*_a: Any, **_k: Any) -> Any:
+        ran.append("sent")
+        return iter(())
+
+    monkeypatch.setattr("provisa.codesource.source.prepare", _prepare)
+    monkeypatch.setattr("provisa.mongodb.fetch.aggregate_row_batches", _batches)
+    await _build(state, masked=False, then=_unchanged)
+    fn: dict[str, Any] = {
+        "name": "recent",
+        "function_name": "recent",
+        "schema_name": "shop",
+        "source_id": "crm",
+        "impl_kind": "source_query" if kind == "source_query" else "code_command",
+        "binding": {
+            "source_query": _PIPELINE,
+            "code_command": {},
+            "bound_command": {"source_id": "crm", "command": "recent"},
+        }[kind],
+        "arguments": [],
+    }
+    async with state.model_db.acquire() as conn:
+        await conn.execute_core(
+            update(sources).where(sources.c.id == "crm").values(host="h2", type="mongodb")
+        )
+    await _read_anew(state)
+
+    async def _call() -> None:
+        await dispatch_function(fn, {}, state, "analyst")
+
+    assert await asyncio.to_thread(_refuses, lambda: _on_a_thread(state, _call))
+    assert ran == []
+
+
+@PROD
+@pytest.mark.parametrize("source_type", ["openapi", "graphql_remote", "grpc_remote", "snowflake"])
+async def test_an_operation_is_not_called_when_its_source_moved_as_its_offer_was_read(
+    state,  # noqa: F811
+    monkeypatch,
+    source_type,
+) -> None:
+    from provisa.executor import source_operation
+
+    await _build(state, masked=False, then=_unchanged)
+    rt = state._active_runtime()
+    called: list[str] = []
+
+    async def _offered(*_a: Any) -> None:
+        rt.raise_source_versions({"crm": rt.sources_at + 1})
+
+    async def _called(*_a: Any) -> list[dict]:
+        called.append("called")
+        return []
+
+    monkeypatch.setattr(source_operation, "offered_operation", _offered)
+    monkeypatch.setattr(source_operation, "_source_type", lambda *_a: source_type)
+    for name in ("_call_openapi", "_call_graphql", "_call_grpc"):
+        monkeypatch.setattr(source_operation, name, _called)
+    monkeypatch.setattr("provisa.executor.snowflake_objects.run", _called)
+
+    async def _call() -> None:
+        await source_operation.call_operation(state, "crm", "place", {}, "shop")
+
+    assert await asyncio.to_thread(_refuses, lambda: _on_a_thread(state, _call))
+    assert called == []
 
 
 # -- another worker, on an engine whose attaches the workers share ---------------------------------
@@ -603,3 +802,16 @@ async def test_a_source_made_again_retired_or_restored_at_an_id_has_a_newer_vers
     async with db.acquire() as conn:
         held = (await conn.execute_core(select(sources.c.id))).scalars().all()
     assert held == ["crm"]
+
+
+async def test_a_retired_source_has_no_version_and_its_id_is_newer_than_every_model(
+    control_plane,
+) -> None:
+    """REQ-2248: its row is kept under a key that is no source id."""
+    db = await _stored(control_plane)
+    last = (await _versions(db))["crm"]
+    async with db.acquire() as conn:
+        assert await source_repo.delete(conn, "crm", reason="not used")
+        read = await source_version.read_on(conn, ["crm"])
+    assert set(read) == {"crm", "erp"}
+    assert read["crm"] > last

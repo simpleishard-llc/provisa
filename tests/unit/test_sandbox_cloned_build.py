@@ -285,6 +285,36 @@ class _Row:
 _ENV_STAMPS = {"model": 41, "build": 42, "settings": 7}
 
 
+def _watched_alone(rt: SimpleNamespace):
+    """``OrgRuntime.watch_sources`` of a worker with no other beside it (conftest)."""
+    from provisa.core import source_watch
+
+    return lambda db: source_watch.watch(rt, db)
+
+
+def _version_read(stmt, in_service: list[_Row]) -> SimpleNamespace | None:
+    """What ``source_version.read_on`` is answered: each of ``in_service`` at no version, at the
+    environment's own ``model`` stamp. None for any other statement."""
+    sql = str(stmt)
+    if "FROM config_stamp" in sql:
+        return SimpleNamespace(scalar_one=lambda: _ENV_STAMPS["model"])
+    if "object_versions" not in sql:
+        return None
+    where = str(stmt.whereclause)
+    assert "sources.retired" in where, f"a read of every sources row, retired ones included: {sql}"
+    rows = [(r._mapping["id"], r._mapping.get("binding"), None, None) for r in in_service]
+    return SimpleNamespace(fetchall=lambda: rows)
+
+
+def _publishes(rt: SimpleNamespace):
+    """``OrgRuntime.publish_source_rows`` on a stand-in."""
+
+    def _publish(rows: dict, read_at: int) -> None:
+        rt.runtime_sources, rt.runtime_sources_at = rows, read_at
+
+    return _publish
+
+
 async def _stamp_rows(sql: str) -> list[dict]:
     """The rows config_stamp.read gets from an environment's schema: its own stamps."""
     assert sql == "SELECT kind, stamp FROM config_stamp", sql
@@ -293,8 +323,8 @@ async def _stamp_rows(sql: str) -> list[dict]:
 
 class _ConnClone:
     """DB double for _install_cloned_env_schema: answers the read of the sources in service
-    (SELECT sources WHERE NOT retired, REQ-2248), SELECT … WHERE binding=SYNTHETIC, and the read
-    of the env's own stamps (config_stamp.read)."""
+    (SELECT sources WHERE NOT retired, REQ-2248), that of their versions (REQ-1914), SELECT …
+    WHERE binding=SYNTHETIC, and the read of the env's own stamps (config_stamp.read)."""
 
     def __init__(self, source_rows: list[_Row]) -> None:
         self._rows = source_rows
@@ -303,8 +333,12 @@ class _ConnClone:
         return await _stamp_rows(sql)
 
     async def execute_core(self, stmt):
-        # Both queries in _install_cloned_env_schema read from the sources table.
-        # Distinguish by the column each one's WHERE clause names.
+        # Every query in _install_cloned_env_schema but the stamp's reads the sources table.
+        # The versions' names the table that holds them; the others differ in the column each
+        # one's WHERE clause names.
+        versions = _version_read(stmt, [r for r in self._rows if not r._mapping.get("retired")])
+        if versions is not None:
+            return versions
         if "sources.retired" in str(stmt.whereclause):
             from provisa.core.schema_org import sources
 
@@ -383,7 +417,8 @@ def _run_install_cloned(
     _rt = SimpleNamespace(
         env="synthetic", model_db=_DbClone(source_rows), full_builds=[], data_mode=None
     )
-    _rt.watch_sources = lambda _db: None  # no other worker
+    _rt.watch_sources = _watched_alone(_rt)
+    _rt.publish_source_rows = _publishes(_rt)
     # prod_rt supplies the PROD-compiled state; keep it simple.
     prod_rt = SimpleNamespace(
         surfaces={},
@@ -807,7 +842,8 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
 
     db = _DbClone([_Row(id="zoo-db", binding="own")])
     _rt = SimpleNamespace(env="dev", model_db=db, schema_version=0, data_mode=None)
-    _rt.watch_sources = lambda _db: None  # no other worker
+    _rt.watch_sources = _watched_alone(_rt)
+    _rt.publish_source_rows = _publishes(_rt)
 
     class _Guard:
         def __enter__(self) -> "_Guard":
@@ -922,8 +958,7 @@ def test_cloned_env_schema_copies_source_catalogs_from_prod(monkeypatch):
 
     class _MockConn:
         async def execute_core(self, stmt):
-            del stmt
-            return SimpleNamespace(fetchall=lambda: [])
+            return _version_read(stmt, []) or SimpleNamespace(fetchall=lambda: [])
 
         async def fetch(self, sql: str) -> list[dict]:
             return await _stamp_rows(sql)
@@ -1067,8 +1102,7 @@ def test_cloned_env_test_fake_reloads_masking_rules(monkeypatch):
 
     class _MockConn:
         async def execute_core(self, stmt):
-            del stmt
-            return SimpleNamespace(fetchall=lambda: [])
+            return _version_read(stmt, []) or SimpleNamespace(fetchall=lambda: [])
 
         async def fetch(self, sql: str) -> list[dict]:
             return await _stamp_rows(sql)
@@ -1164,8 +1198,7 @@ def test_cloned_env_non_test_fake_does_not_reload_masking_rules(monkeypatch):
 
     class _MockConn:
         async def execute_core(self, stmt):
-            del stmt
-            return SimpleNamespace(fetchall=lambda: [])
+            return _version_read(stmt, []) or SimpleNamespace(fetchall=lambda: [])
 
         async def fetch(self, sql: str) -> list[dict]:
             return await _stamp_rows(sql)

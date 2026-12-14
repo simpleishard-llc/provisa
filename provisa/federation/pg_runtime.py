@@ -39,7 +39,12 @@ from provisa.core.schema_create import create_schema_on_cursor
 from provisa.core.ir_types import interval_value
 from provisa.core.pg_range import RANGE_TYPES
 from provisa.core.session_time_zone import carrying_zone, told_as
-from provisa.federation.attach_connection import AttachedElsewhere, connection_mark, is_prods
+from provisa.federation.attach_connection import (
+    AttachedElsewhere,
+    connection_mark,
+    is_prods,
+    refuse_moved_on,
+)
 from provisa.federation.land_guard import LandGuard
 import sqlglot.expressions as exp
 
@@ -731,7 +736,9 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         server outlives the process that made it, and the DDL makes only what is not there: one
         made of another connection is dropped first, with what was imported through it. Each
         carries its connection's mark; one with none was made before they did, of an unknown
-        connection. One step across processes, under an advisory lock on the server.
+        connection. One step across processes, under an advisory lock on the server: whether this
+        worker's connection is the source's still is asked inside it, as another worker may have
+        pointed the server on while this one waited.
 
         A source served by a server of this process's own (``details["endpoint"]``) is marked with
         where it listens too: one left by a process that has gone listens nowhere now, or there is
@@ -741,6 +748,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         at = f"@{details['endpoint']}" if "endpoint" in details else ""
         made = self._servers.setdefault((source.id, source.catalog), {})
         with _advisory_lock(cur, f"provisa.foreign_server/{server}"):
+            refuse_moved_on(source.id)
             there, held = self._server_mark(cur, server)
             ours = held is not None and _connection_marked(held) == mark
             if there and not ours:

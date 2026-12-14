@@ -74,7 +74,14 @@ async def registered_sources(state: Any, conn: Any | None = None) -> list[Source
     REQ-1892: kept per generation (:func:`registry_generation`) on the pool-acquire path
     (``conn`` unset): a governed call reads it 2-3 times (`ensure_rows_resident`,
     `ensure_resident`, the replica build). A caller supplying its own ``conn`` (already inside an
-    explicit transaction) reads the store."""
+    explicit transaction) reads the store.
+
+    REQ-1914: a row may be newer than the model the work asking is governed by, and the work dials
+    what it says. What is read here is refused to every older model on this worker before it is
+    returned or kept, so the work's own refusal, asked again before it answers or runs
+    (``org_runtime.refuse_moved``), finds it. Not of a read in the caller's transaction, which may
+    hold changes that are then rolled back."""
+    from provisa.api.org_runtime import raise_stored_versions
     from provisa.core.repositories import source as source_repo
     from provisa.federation.registered_sources_cache import get_cache_for
 
@@ -96,6 +103,7 @@ async def registered_sources(state: Any, conn: Any | None = None) -> list[Source
         rows = await source_repo.list_in_production(_conn)
         out = _source_rows(rows)
         await _attach_file_glob_tables(out, _conn)
+        await raise_stored_versions(state, _conn)
     rs_cache.put(generation, out)
     return out
 
