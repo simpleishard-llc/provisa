@@ -513,14 +513,14 @@ async def _sized(
     engine = state.federation_engine
     address = await engine.read_key(TableIdentity(*key))
     counted = exp.select(
-        exp.Count(this=exp.Star()), *(exp.Count(this=_special(name)) for name in floats)
+        exp.Count(this=exp.Star()), *(exp.Count(this=special_value(name)) for name in floats)
     ).from_(table_node(*address))
     result = await run_as_system(engine, counted, "replica row count")
     rows, *specials = result.rows[0]
     return int(rows), any(int(n) for n in specials)
 
 
-def _special(column: str) -> Any:  # noqa: ANN401 -- a sqlglot expression
+def special_value(column: str) -> Any:  # noqa: ANN401 -- a sqlglot expression
     """1 where the float ``column`` is NaN or an infinity, else NULL. Either less itself is NaN,
     which no engine finds equal to 0; every finite float less itself is 0. Said with arithmetic
     because engines name their NaN and infinity tests differently, and some have none."""

@@ -40142,7 +40142,7 @@
     (Amended 2026-12-12 by the lead, A THRESHOLD THE CALLER NAMES IS THE CALLER ASKING: a request that names its own redirect
     threshold is redirected above that many rows on every surface that takes one, a streaming transport included; the
     operator''s own threshold still never redirects a streaming transport. A threshold above the operator''s is refused by
-    name.)'
+    name.) (Amended 2026-12-14 by the lead, A SAVED FILE NAMES ITS COLUMNS AS THE ANSWER DOES:) A result saved to a file holds the columns and rows the same request would answer inline, under the same names: a REST or GraphQL answer that spells a column shelfCode inline writes shelfCode in the file too, not the stored name. A saved page holds exactly the rows of its page and no row read to find the next one.'
   use_case: Buffered transports cannot stream incrementally to the wire and require materialization. An
     automatic threshold at the terminal (not per-caller) prevents memory OOM on unexpectedly large results
     by using engine-native CTAS for large sets while keeping small results inline for latency.

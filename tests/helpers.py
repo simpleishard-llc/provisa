@@ -293,6 +293,11 @@ def stand_in_plan(**fields: Any) -> _Plan:
     return plan
 
 
+def engine_state(dialect: str = "duckdb", **fields: Any) -> SimpleNamespace:
+    """The app state a source reader types its rows by: the bound engine's dialect (REQ-826)."""
+    return SimpleNamespace(federation_engine=SimpleNamespace(dialect=dialect), **fields)
+
+
 def engine_plan(sql: str, **fields: Any) -> _Plan:
     """A stand-in ENGINE plan of the physical statement ``sql``: its text and its tree
     (``_Plan.physical_tree``, REQ-913), no bound values and no column transform (REQ-2131)."""

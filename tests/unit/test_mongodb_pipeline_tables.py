@@ -352,7 +352,7 @@ def _state_table(required_by_steward: bool = True) -> dict:
 
 
 def _state(table: dict) -> SimpleNamespace:
-    engine = MagicMock()
+    engine = MagicMock(dialect="duckdb")
     engine.land_source_table = AsyncMock()
     return SimpleNamespace(
         hot_manager=None,

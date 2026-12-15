@@ -124,6 +124,7 @@ def test_register_table_offers_each_column_as_an_optional_column_value_parameter
 
 
 def _state(table: dict, **kw) -> SimpleNamespace:
+    kw.setdefault("federation_engine", SimpleNamespace(dialect="duckdb"))
     return SimpleNamespace(
         hot_manager=None,
         api_endpoints={},
@@ -184,7 +185,7 @@ async def test_a_supplied_column_reads_one_select_and_its_rows_land_for_the_stat
 
     driver.open_stream = recording  # type: ignore[method-assign]
     try:
-        engine = MagicMock()
+        engine = MagicMock(dialect="duckdb")
         engine.land_source_table = AsyncMock()
         state = _state(_table(("id", True)), source_pools=pool, federation_engine=engine)
         rewrites, inline, _ = await _materialize_api_to_engine_cache(

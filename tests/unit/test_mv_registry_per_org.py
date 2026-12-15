@@ -19,6 +19,7 @@ registry for its fresh views, and a view another org registered is not among the
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -86,6 +87,13 @@ def state(monkeypatch):
     for org in ("acme", "globex"):
         state.org_registry.set(org, OrgRuntime(org_id=org))
     monkeypatch.setattr("provisa.api.app.state", state)
+
+    def _registered() -> None:
+        state.federation_engine = SimpleNamespace(dialect="duckdb")
+        state.tables = _tables()
+
+    for org in ("acme", "globex"):
+        _in(org, _registered)
     return state
 
 
@@ -95,6 +103,21 @@ def _in(org: str, fn):
         return fn()
     finally:
         reset_current_org(token)
+
+
+def _tables() -> list[dict]:
+    """The org's registered columns: none its engine holds other than exactly (REQ-826)."""
+    names = {0: {"id": "integer", "customer_id": "integer"}, 1: {"id": "integer", "name": "text"}}
+    return [
+        {
+            "id": table_id,
+            "columns": [
+                {"column_name": n, "data_type": t, "native_filter_type": None, "path": None}
+                for n, t in columns.items()
+            ],
+        }
+        for table_id, columns in names.items()
+    ]
 
 
 def _answering(state):
