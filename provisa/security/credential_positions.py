@@ -145,7 +145,13 @@ def is_value(text: str) -> bool:
     )
 
 
-def names_a_credential(name: object) -> bool:
+def is_stand_in(text: str) -> bool:
+    """Whether ``text`` says of itself that it is no value: a reference to one, or one hidden
+    already."""
+    return _STAND_IN.match(text) is not None
+
+
+def names_a_credential(name: object) -> bool:  # object-ok: a mapping's key may be of any type
     """Whether a mapping's entry ``name`` holds a credential."""
     return isinstance(name, str) and _NAMED.search(name) is not None
 

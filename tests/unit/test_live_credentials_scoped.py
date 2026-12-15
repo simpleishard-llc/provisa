@@ -217,6 +217,34 @@ def _code(sql: str) -> list[str] | None:
     return [sql[t.start : t.end + 1] for t in tokens if t.token_type not in strings]
 
 
+_JOINED = ("=", "==", ":=", "=>", "!=", "<>")
+
+
+def _credential_names_hidden(code: list[str]) -> list[str]:
+    """``code`` with each double-quoted value that stands where a credential does as an audit row
+    keeps it: after a credential's field and a join, or after PASSWORD with nothing between, a
+    value is hidden whatever its quoting (REQ-2087, amended 2026-12-15, whatever the value,
+    everywhere). A name a ``.`` follows is the first part of a qualified name, and stays."""
+    from provisa.security.credential_positions import names_a_credential
+
+    kept = list(code)
+    for i, token in enumerate(code):
+        if not token.startswith('"') or (i + 1 < len(code) and code[i + 1] == "."):
+            continue
+        field = i - 1
+        while field >= 0 and code[field] and set(code[field]) <= set("=:<>!"):
+            field -= 1
+        if field < 0:
+            continue
+        joined = "".join(code[field + 1 : i])
+        name = code[field].lower()
+        if (joined in _JOINED and names_a_credential(name)) or (
+            not joined and name in ("password", "sslpassword")
+        ):
+            kept[i] = '"[REDACTED:credential_field]"'
+    return kept
+
+
 def _read_until_open(sql: str) -> tuple[list[str], str]:
     """For a statement the tokenizer does not read: what it says outside its literals up to the
     quote or comment it never closes (the last place before a quote, a comment or a dollar sign
@@ -244,9 +272,14 @@ def test_no_written_comment_or_quote_hides_a_table():
         out = redaction.redact_statement(sql, "acme", "sql")
         code = _code(sql)
         if code is None:
-            assert _read_until_open(out) == _read_until_open(sql), (sql, out)
+            read, rest = _read_until_open(sql)
+            # A name the never-closed quote's "" continues is part of that quote, not a name read.
+            continued = bool(read) and rest.startswith('"') and read[-1].startswith('"')
+            hidden = _credential_names_hidden(read[:-1] if continued else read)
+            expected = (hidden + read[-1:] if continued else hidden), rest
+            assert _read_until_open(out) == expected, (sql, out)
         else:
-            assert _code(out) == code, (sql, out)
+            assert _code(out) == _credential_names_hidden(code), (sql, out)
 
 
 @pytest.mark.parametrize(

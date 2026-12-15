@@ -526,9 +526,24 @@ def _redacted(text: str, org_id: str | None, named: bool) -> str:
             return marker
     if text != given:
         read = held_values.readings(text)
-    standing = credential_positions.standing_in(read)
+    standing = credential_positions.standing_in(read) + _sql_in_line(text)
     text = _marked(text, [(*span, CREDENTIAL_FIELD.name) for span in standing], named)
     return text if named else _NAMED_MARKER.sub(CLIENT_MARKER, text)
+
+
+def _sql_in_line(text: str) -> list[tuple[int, int]]:
+    """Where a credential stands in the SQL a log line, an error message or a span attribute
+    carries, read by the reader a kept statement is read by (REQ-2087, amended 2026-12-15, log
+    lines read SQL too): dollar quotes, U&, continued literals, bare role values and comments
+    included. What a rule has already replaced there is left as it stands."""
+    lowered = text.lower()
+    if not any(mark in lowered for mark in _TRIGGER_MARKS):
+        return []
+    return [
+        (start, end)
+        for start, end in _sql_credential_positions(text, _sql_parts(text))
+        if start < end and not credential_positions.is_stand_in(text[start:end])
+    ]
 
 
 #: The built-ins whose matches are digits, spaces and dashes alone, matched anywhere in a
@@ -577,9 +592,10 @@ class _Literal(NamedTuple):
 #: A literal, a quoted name or a comment of SQL, as the dialect Provisa parses SQL with (Postgres)
 #: reads it: ``E'...'`` alone reads backslash escapes. A block comment nests and a dollar quote ends
 #: at its own tag, so of each of those only the opening is matched here; an opening quote never
-#: closed is matched alone.
+#: closed is matched alone. A line comment ends at a carriage return as at a line feed (scan.l:
+#: non_newline [^\n\r]), so what follows either is code.
 _SQL_PART = re.compile(
-    r"(?P<line>--[^\n]*+)"
+    r"(?P<line>--[^\n\r]*+)"
     r"|(?P<escaped>(?<![\w$])[Ee]'(?:[^'\\]|\\.|'')*+')"
     r"|(?P<quote>(?:(?<![\w$])(?:[XxBbNn]|[Uu]&))?'(?:[^']|'')*+')"
     r'|(?P<name>"(?:[^"]|"")*+")'
@@ -720,6 +736,11 @@ _BARE_VALUE = re.compile(r"[^\s;,()'\"]++")
 #: MySQL's password options (PASSWORD EXPIRE, HISTORY, REUSE INTERVAL, REQUIRE CURRENT).
 _NO_PASSWORD = frozenset({"null", "expire", "history", "reuse", "require"})
 _SEMICOLON = re.compile(";")
+#: The words that begin a statement wherever they stand as code.
+_STATEMENT_START = re.compile(r"(?i)(?<![\w$.\"])(?:alter|create)(?![\w$\"])")
+#: What stands unquoted after a credential's field and a join that is no name: it begins with a
+#: digit (``12345678``, SQL Server's hashed ``0x0100...``).
+_NUMBER_VALUE = re.compile(r"\d[^\s;,()'\"]*+")
 #: A plain literal as MySQL reads one: a backslash escapes the character after it.
 _MYSQL_LITERAL = re.compile(r"'(?:[^'\\]|\\.|'')*+'", re.DOTALL)
 #: How deep a dollar-quoted body inside another is read as SQL. A deeper one that holds a mark of a
@@ -744,11 +765,21 @@ class _Statements:
         self.literal_at = {literal.start: literal for literal in parts.literals}
         self.name_at = dict(parts.names)
         self.stop = len(text) if parts.open_from is None else parts.open_from
-        self.heads = [0] + [
-            m.end()
-            for m in _SEMICOLON.finditer(text, 0, self.stop)
-            if self.region_at(m.start()) is None
-        ]
+        # A statement begins after a semicolon, and at ALTER or CREATE, which begin one wherever
+        # they are code: a log line's SQL follows the line's own words (``executing: ALTER ...``).
+        self.heads = sorted(
+            [0]
+            + [
+                m.end()
+                for m in _SEMICOLON.finditer(text, 0, self.stop)
+                if self.region_at(m.start()) is None
+            ]
+            + [
+                m.start()
+                for m in _STATEMENT_START.finditer(text, 0, self.stop)
+                if m.start() > 0 and self.region_at(m.start()) is None
+            ]
+        )
         self.kinds: dict[int, tuple[str, frozenset[int]]] = {}
         self.set_values: dict[int, int] = {}
 
@@ -867,6 +898,8 @@ def _statement_kind(words: list[str]) -> tuple[str, tuple[int, ...]]:
                     break
     if words[:2] == ["set", "password"]:
         return "set_password", ()
+    if words[:1] == ["set"]:
+        return "set", ()
     return "other", ()
 
 
@@ -881,7 +914,13 @@ def _sql_credential_positions(text: str, parts: _Parts, depth: int = 0) -> list[
     - after PASSWORD, sslpassword or a quoted name of either, and after a credential's field name
       and ``=`` (or another join), the value of the literal that follows in any form Postgres reads
       (plain, ``E``, ``U&``, dollar-quoted), with each literal continued from it after a line break,
-      whatever the value (amended 2026-12-15: a three-character password is still one);
+      whatever the value (amended 2026-12-15: a three-character password is still one), or the
+      quoted name there in every statement kind (not the first part of a qualified name), or,
+      after a join, an unquoted value that begins with a digit (SQL Server's ``0x... HASHED``);
+    - in an OPTIONS list, the literal after any key that names a credential (``api_key``,
+      ``token``, ``client_secret``, quoted or not);
+    - in Postgres's SET, the value after ``=`` or TO of a setting that names a credential,
+      quoted or bare;
     - in a role statement (CREATE [OR REPLACE] or ALTER ROLE, USER or GROUP), the password
       whatever its value looks like: the literal or quoted name after PASSWORD, or the bare word
       there (NULL and MySQL's password options aside); where that word is broken by a parenthesis,
@@ -890,10 +929,13 @@ def _sql_credential_positions(text: str, parts: _Parts, depth: int = 0) -> list[
       no keyword, though it be password;
     - in DuckDB's CREATE SECRET, the value after any key that names a credential, in any case:
       a literal, a quoted name or a bare word, each read as its text;
-    - Oracle's and MySQL's IDENTIFIED BY (and IDENTIFIED WITH plugin BY or AS) value, a literal,
-      a quoted name or a bare word, MySQL's SET PASSWORD [FOR user] = value, a literal read with
-      MySQL's backslash escapes, and the current password a REPLACE after either names;
-    - all of these inside a dollar-quoted body (a DO block, a function's body).
+    - Oracle's and MySQL's IDENTIFIED BY [VALUES] (and IDENTIFIED WITH plugin BY or AS) value,
+      a literal, a quoted name or a bare word, MySQL's SET PASSWORD [FOR user] = value, a
+      literal read with MySQL's backslash escapes, and the current password a REPLACE after
+      either names;
+    - all of these inside a dollar-quoted body (a DO block, a function's body), and in the SQL a
+      log line carries after its own words: ALTER and CREATE begin a statement wherever they
+      are code.
 
     White space and comments of any length may stand between. A word inside a literal, a comment or
     a quoted name is none, nor one past where the statement stops being SQL the dialect reads. Each
@@ -923,7 +965,10 @@ def _sql_credential_positions(text: str, parts: _Parts, depth: int = 0) -> list[
             continue
         is_password = name in _PASSWORD_KEYS
         at = sql.past_space(end)
-        join = _JOIN.match(text, at)
+        join: re.Match[str] | None = _JOIN.match(text, at)
+        if join is None and kind == "set":
+            to = _BARE_NAME.match(text, at)  # Postgres's SET name TO value
+            join = to if to is not None and to.group().lower() == "to" else None
         if kind == "set_password" and is_password:
             at = sql.set_value(start)
             if at < 0:
@@ -932,19 +977,25 @@ def _sql_credential_positions(text: str, parts: _Parts, depth: int = 0) -> list[
             at = sql.past_space(join.end())
             if kind == "set_password":
                 at = _unwrapped(sql, at)
-        elif not (is_password or kind == "secret"):
+        elif not (is_password or kind == "secret") and (kind == "set" or at not in sql.literal_at):
+            # Any other key that names a credential takes a literal with nothing between only in
+            # an OPTIONS list (a wrapper's api_key, token or client_secret).
             continue
-        # A double-quoted value is a string where the statement takes only a value there: MySQL
-        # reads "..." as one, and DuckDB's CREATE SECRET an option written as a name.
-        taken_whole = kind != "other"
+        # A double-quoted value is a string where a credential stands, in every statement kind:
+        # MySQL reads "..." as one, DuckDB's CREATE SECRET an option written as a name, and a
+        # name there would be read as the credential (REQ-2087, amended 2026-12-15).
         value = _value(
             sql,
             at,
-            names=taken_whole,
-            bare=kind == "secret" or (kind == "set_password" and is_password),
+            names=True,
+            bare=kind in ("secret", "set") or (kind == "set_password" and is_password),
             mysql=kind == "set_password",
             unclosed=kind == "role" or (is_password and kind == "set_password"),
+            qualified=kind in ("other", "set"),
         )
+        if value is None and join is not None:
+            number = _NUMBER_VALUE.match(text, at)
+            value = None if number is None else ([number.span()], number.end())
         if value is None and kind == "role" and is_password and bare and join is None:
             broken = _bare_password(sql, at)
             value = None if broken is None else ([broken], broken[1])
@@ -973,12 +1024,21 @@ _Read = tuple[list[tuple[int, int]], int]
 
 
 def _value(
-    sql: _Statements, at: int, *, names: bool, bare: bool, mysql: bool, unclosed: bool = True
+    sql: _Statements,
+    at: int,
+    *,
+    names: bool,
+    bare: bool,
+    mysql: bool,
+    unclosed: bool = True,
+    qualified: bool = False,
 ) -> _Read | None:
     """The value that begins at ``at`` where a credential stands, whatever it holds, and where
     reading it ended: a literal in any form with each literal continued from it, a quoted name
-    where ``names`` (a string there), a quote never closed where ``unclosed`` (everything to the
-    text's end: the grammar takes only a password there), or a bare word where ``bare``. Where ``mysql`` the statement is MySQL's, which reads a backslash
+    where ``names`` (a string there; where ``qualified``, not one a ``.`` follows, which is the
+    first part of a qualified name: ``"sales"."token"``), a quote never closed where
+    ``unclosed`` (everything to the text's end: the grammar takes only a password there), or a
+    bare word where ``bare``. Where ``mysql`` the statement is MySQL's, which reads a backslash
     inside a plain literal as an escape: the literal runs to MySQL's closing quote."""
     text = sql.text
     literal = sql.literal_at.get(at)
@@ -990,8 +1050,10 @@ def _value(
             return [(literal.opened, read.end() - 1)], read.end()
         pieces = sql.chain(literal)
         return _values(pieces), pieces[-1].end
+    if text[at : at + 2] in ("U&", "u&") and at + 2 in sql.name_at:
+        at += 2  # U&"..." is a quoted name too, its escapes read as a U& literal's
     name_end = sql.name_at.get(at)
-    if names and name_end is not None:
+    if names and name_end is not None and not (qualified and text.startswith(".", name_end)):
         return [(at + 1, name_end - 1)], name_end
     if unclosed and sql.unclosed(at):
         return [(at, len(text))], len(text)
@@ -1079,6 +1141,8 @@ def _identified(sql: _Statements, at: int, found: list[tuple[int, int]]) -> int:
     bare = _BARE_VALUE.match(text, at)
     if bare is not None and bare.group().lower() == "password":
         return at  # MySQL's IDENTIFIED BY PASSWORD 'hash': PASSWORD's value is read after it
+    if bare is not None and bare.group().lower() == "values":
+        at = sql.past_space(bare.end())  # Oracle's IDENTIFIED BY VALUES 'hash'
     value = _value(sql, at, names=True, bare=True, mysql=True)
     return at if value is None else _with_replaced(sql, value, found)
 
