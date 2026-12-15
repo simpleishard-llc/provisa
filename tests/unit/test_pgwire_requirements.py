@@ -278,6 +278,8 @@ class TestReq890OidcAuth:
             "default_role": "viewer",
         }
         fake_state.auth_middleware_active = True
+        # No control plane bound: no environment pin to read (REQ-1596).
+        fake_state.admin_db = None
         # Single-org deployment: without this the MagicMock attribute is truthy, so the handler
         # takes the multitenant org-resolution branch and fails the connection on a missing loop.
         fake_state.multitenancy = False
@@ -375,8 +377,10 @@ class TestPgwireBasicAndPat:
         fake_state.auth_config = auth_config
         fake_state.auth_middleware_active = True
         fake_state.multitenancy = False
-        # The simple provider keeps its users' ids on the platform plane.
+        # The simple provider keeps its users' ids on the platform plane, and the member's
+        # environment pin in the deployment's one org is read there too (REQ-1596).
         fake_state.admin_db = platform_db(control_plane)
+        fake_state.org_id = "default"
         return fake_state
 
     def _simple_config(self):

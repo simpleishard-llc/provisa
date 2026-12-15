@@ -17,7 +17,7 @@ caller; only a statement reading the call's tables runs, and only while the call
 governed pipeline itself is stubbed to report what it was asked to run as; that the rows come
 through it under a row rule is tests/integration/test_spark_reads_e2e.py."""
 
-# Requirements: REQ-2226, REQ-2270
+# Requirements: REQ-2226, REQ-2270, REQ-1523
 
 from __future__ import annotations
 
@@ -33,7 +33,8 @@ import pytest
 
 from provisa.api.flight.server import ProvisaFlightServer
 from provisa.core.database import Database, create_engine_from_url
-from provisa.core.schema_admin import minted_call_tokens
+from provisa.core.env_classes import INHERIT
+from provisa.core.schema_admin import environments, minted_call_tokens
 from provisa.pgwire.minted import MintedCall, MintedTokenStore, read_statement
 
 pytestmark = pytest.mark.unit
@@ -100,6 +101,15 @@ def served(tmp_path, monkeypatch):
 
     engine = create_engine_from_url(f"sqlite:///{tmp_path / 'cp.db'}", pool_size=5, max_overflow=0)
     minted_call_tokens.create(engine)
+    # The org's registry of environments: a call is served only while its environment is.
+    environments.create(engine)
+    with engine.begin() as conn:
+        conn.execute(environments.insert().values(org_id="org1", name="prod"))
+        conn.execute(
+            environments.insert().values(
+                org_id="org1", name="dev", parent="prod", data_mode=INHERIT
+            )
+        )
     db = Database(engine, name="cp")
     asked: list[dict] = []
 
@@ -170,6 +180,23 @@ def test_a_table_argument_is_read_in_the_environment_its_caller_is_served(served
     assert [(a["org"], a["env"]) for a in served.asked] == [("org1", "dev")]
     # Built for each RPC of the read (its FlightInfo and its stream), in the caller's environment.
     assert set(built) == {("org1", "dev")}
+
+
+def test_a_call_whose_environment_is_gone_is_refused(served, monkeypatch):
+    """REQ-1523: a minted call is served its caller's environment only while that environment
+    serves, as HTTP serves a request: once it is deleted -- or has expired -- the call's reads are
+    refused, and nothing is built for it."""
+    built: list[tuple[str, str]] = []
+
+    async def _build(org_id, env):
+        built.append((org_id, env))
+
+    monkeypatch.setattr("provisa.api.app.ensure_serving_runtime", _build)
+    token = asyncio.run(served.store.mint(_call(env="gone")))
+    with pytest.raises(flight.FlightUnauthorizedError, match="no environment named 'gone'"):
+        _ref(served.uri, token).read()
+    assert served.asked == []
+    assert built == []
 
 
 def test_a_wrong_token_is_refused_before_the_pipeline(served):

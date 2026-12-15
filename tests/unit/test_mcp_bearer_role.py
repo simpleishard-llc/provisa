@@ -83,7 +83,10 @@ async def test_valid_bearer_sets_request_role(monkeypatch):
     app = mcp_server._wrap_role_auth(
         downstream,
         SimpleNamespace(
-            org_id="default", user_attributes={}, settings_overrides={"derived_roles": []}
+            org_id="default",
+            user_attributes={},
+            settings_overrides={"derived_roles": []},
+            admin_db=None,  # no control plane bound: no environment pin to read (REQ-1596)
         ),
         require_token=True,
     )

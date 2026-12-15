@@ -262,6 +262,9 @@ async def _session_env(state, org_id: str, identity) -> str:
     """The environment HTTP's rule for a request naming none serves ``identity`` in ``org_id``, on
     every deployment: a single-tenant one reads the member's pin as HTTP does there (REQ-1596), and
     reads nothing for a principal that could hold none (:func:`resolve_selected_env`)."""
+    if identity is None:
+        # Unsecured: no credential names an environment and no membership pins one.
+        return PROD
     return await resolve_selected_env(state.admin_db, org_id, identity, None, None)
 
 

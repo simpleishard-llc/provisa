@@ -250,19 +250,40 @@ class TestAnUnnamedOrgIsRefused:
             await session._ensure_org()
 
 
+class _PinOnlyConn:
+    """The platform plane of a single-tenant deployment: the one read it answers is the member's
+    environment pin in the deployment's org (REQ-1596), and the member holds none. Any other read
+    -- an org looked up, a membership listed -- is a defect, and raises."""
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        return False
+
+    async def execute_core(self, stmt):
+        compiled = stmt.compile()
+        columns = [column.name for column in stmt.selected_columns]
+        if columns != ["env_name"] or compiled.params != {"user_id_1": "u1", "org_id_1": "root"}:
+            raise AssertionError(f"a single-tenant deployment looked up org memberships: {stmt}")
+        return _Result([])
+
+
+class _PinOnlyDb:
+    def acquire(self):
+        return _PinOnlyConn()
+
+
 class _SingleTenantState:
-    """A single-tenant deployment. Its one org is the only org there is, so nothing names it:
-    reading memberships here is a defect, so the platform plane raises if any surface touches it.
-    Every surface binds that one org (REQ-1266) -- a session bound to no org is served nothing."""
+    """A single-tenant deployment. Its one org is the only org there is, so nothing names it, and
+    every surface binds that one org (REQ-1266) -- a session bound to no org is served nothing. The
+    member's environment pin is read there as on any deployment (REQ-1596), and nothing else."""
 
     multitenancy = False
     org_id = "root"
     roles: dict = {}
     platform_roles: dict = {}
-
-    @property
-    def admin_db(self):
-        raise AssertionError("a single-tenant deployment looked up org memberships")
+    admin_db = _PinOnlyDb()
 
 
 class TestSingleTenantNeverReferencesAnOrg:

@@ -198,6 +198,7 @@ def test_an_authenticated_single_tenant_pgwire_session_binds_the_deployment_org(
             )
 
     state = MagicMock(org_id="root", multitenancy=False, auth_middleware_active=True)
+    state.admin_db = None  # no control plane bound: no environment pin to read (REQ-1596)
     state.auth_config = {"provider": "oidc", "role_mapping": [], "default_role": "viewer"}
     ctx = _pg_ctx("alice")
     with (
