@@ -62,7 +62,8 @@ def test_execute_of_a_comment_is_the_empty_query_response() -> None:
     ctx = SimpleNamespace(
         portals={"": ("s", (), ())},
         stmts={"s": ("-- ping", ())},
-        session=SimpleNamespace(standing=None),
+        # A ProvisaSession always holds the portals of the cycle in flight and those ended (REQ-2404).
+        session=SimpleNamespace(standing=None, cycle_portals=set(), ended_portals=set()),
         has_error=False,
         result_cache={},
     )
