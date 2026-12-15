@@ -14,7 +14,7 @@ Workspace domain.
 What it proves that a stand-in Google cannot: the service account is issued a token to read and
 write a user's events and tasks (the domain has delegated the scopes); a write made through the
 source's write route -- an event with a reminder, a series, one occurrence of it moved and
-another cancelled, an attendee added and removed telling nobody, a task due on a day, done, then
+another cancelled, the same of an all-day series named by its days, an attendee added and removed telling nobody, a task due on a day, done, then
 removed -- is what the source's tables read back, row for row; and the change token of the
 source's calendars and task lists moves when they are written.
 
@@ -314,6 +314,57 @@ def test_one_occurrence_of_a_series_is_moved_and_another_cancelled(account):
     assert exceptions[second]["kind"] == "exception"
     assert exceptions[third]["is_cancelled"] is True
     # The series deleted takes both with it: neither is on the calendar any more.
+    assert _run("DELETE FROM events WHERE id = $1", account, [series["id"]]) == 1
+    left = [r for r in _rows(account, "events") if series["id"] in (r["id"], r["series_id"])]
+    assert left == []
+
+
+def test_one_occurrence_of_an_all_day_series_is_named_by_its_day(account):
+    """An occurrence of an all-day series has no original start time, only its day
+    (``originalStartTime.date``): a write names it by series_id and original_start_date."""
+    first = (dt.datetime.now(dt.UTC) + dt.timedelta(days=3)).date()
+    _run(
+        "INSERT INTO events (calendar_id, title, is_all_day, start_date, end_date, recurrence) "
+        "VALUES ('primary', $1, true, $2, $3, 'RRULE:FREQ=DAILY;COUNT=3')",
+        account,
+        [f"{_RUN} all-day series", first.isoformat(), (first + dt.timedelta(days=1)).isoformat()],
+    )
+    (series,) = [
+        r for r in _ours(_rows(account, "events")) if r["title"].endswith("all-day series")
+    ]
+    assert (series["kind"], series["is_all_day"], series["start_date"]) == (
+        "series_master",
+        True,
+        first,
+    )
+    second, third = first + dt.timedelta(days=1), first + dt.timedelta(days=2)
+    assert (
+        _run(
+            "UPDATE events SET title = $1 WHERE series_id = $2 AND original_start_date = $3",
+            account,
+            [f"{_RUN} all-day series moved", series["id"], second.isoformat()],
+        )
+        == 1
+    )
+    assert (
+        _run(
+            "DELETE FROM events WHERE series_id = $1 AND original_start_date = $2",
+            account,
+            [series["id"], third.isoformat()],
+        )
+        == 1
+    )
+    exceptions = {
+        r["original_start_date"]: r
+        for r in _rows(account, "events")
+        if r["series_id"] == series["id"]
+    }
+    assert exceptions[second]["title"] == f"{_RUN} all-day series moved"
+    assert (exceptions[second]["kind"], exceptions[second]["original_start_at"]) == (
+        "exception",
+        None,
+    )
+    assert exceptions[third]["is_cancelled"] is True
     assert _run("DELETE FROM events WHERE id = $1", account, [series["id"]]) == 1
     left = [r for r in _rows(account, "events") if series["id"] in (r["id"], r["series_id"])]
     assert left == []
