@@ -24,9 +24,11 @@ stage applied — once, where it was decided:
 
 ``data_age`` is taken at the terminal, from how the rows were answered: a response-cache hit
 gives the entry's age, a read as of a time gives that time, a read of replicas gives each replica
-read and when the build it was read from completed (``replicas``), a live read gives nothing
-(current at ``logged_at``). A cached answer gives the replicas it was built from, as its entry kept
-them: the replicas may have been built again since."""
+read and when the build it was read from completed (``replicas``), a read of a view's stored rows
+the same of the view (``views``), a live read gives nothing (current at ``logged_at``). A cached
+answer gives what it was read from as its entry kept it, for the replicas and views may have been
+built again since, and the region whose data that was (``cached_region``): the row's own region is
+the one that answered, from its cache."""
 
 from __future__ import annotations
 
@@ -175,36 +177,85 @@ def enforced_for_request(
     return _summary
 
 
-def replicas_read(plan: Any) -> list[dict[str, str]]:
-    """Each replica ``plan``'s rows were read from, with when the build it was read from completed
-    (UTC, ISO 8601): what its audit row and its response-cache entry both record."""
-    return [
-        {"source": key[0], "schema": key[1], "table": key[2], "built_at": built_at.isoformat()}
-        for key, built_at in sorted(plan.replicas_read.items())
-    ]
+def _region_of(plan: Any) -> str:
+    """The region whose data ``plan``'s rows are, read from where it keeps them (REQ-1922)."""
+    from provisa.core import process_region
+
+    return process_region.region() if plan.answered_in is None else plan.answered_in
 
 
-def cached_age(age_seconds: int, replicas: Sequence[dict[str, str]]) -> dict[str, Any]:
-    """The data age of a statement the response cache answered: its entry's age, and the replicas
-    the entry says the answer was built from."""
-    age: dict[str, Any] = {"cache_age_seconds": age_seconds}
-    if replicas:
-        age["replicas"] = list(replicas)
+def read_from(plan: Any) -> dict[str, Any]:
+    """What ``plan``'s rows were read from: the region whose data they are, and each replica and
+    each stored view with when the build it was read from completed (UTC, ISO 8601). Its audit row
+    and its response-cache entry both record it."""
+    return {
+        "region": _region_of(plan),
+        "replicas": [
+            {"source": key[0], "schema": key[1], "table": key[2], "built_at": built_at.isoformat()}
+            for key, built_at in sorted(plan.replicas_read.items())
+        ],
+        "views": [
+            {"view": view, "built_at": built_at.isoformat()}
+            for view, built_at in sorted(plan.views_read.items())
+        ],
+    }
+
+
+#: The parts of a data age that list what was read, each with when its build completed.
+_BUILDS = ("replicas", "views")
+
+
+def _builds(read: dict[str, Any]) -> dict[str, Any]:
+    return {kind: list(read[kind]) for kind in _BUILDS if read[kind]}
+
+
+def cached_age(age_seconds: int, reads: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """The data age of a record the response cache answered: its entry's age, and what the entry
+    says the answer was read from. ``reads``: that of each statement the record is of
+    (:func:`read_from`) -- one, or every field of a GraphQL request."""
+    age = merged_age(
+        [
+            {"cache_age_seconds": age_seconds, "cached_region": read["region"], **_builds(read)}
+            for read in reads
+        ]
+    )
+    assert age is not None  # a record is of at least one statement
     return age
+
+
+def merged_age(ages: Iterable[dict[str, Any] | None]) -> dict[str, Any] | None:
+    """The data age of a record of several statements (a GraphQL request, of its fields): every
+    replica and view any of them read, the age of the oldest cached answer among them, and each
+    region and as-of time, several separated by commas as their routes are. None: all were live."""
+    held = [age for age in ages if age]
+    merged: dict[str, Any] = {}
+    cached = [age["cache_age_seconds"] for age in held if "cache_age_seconds" in age]
+    if cached:
+        merged["cache_age_seconds"] = max(cached)
+    for name in ("cached_region", "as_of"):
+        said = sorted({age[name] for age in held if name in age})
+        if said:
+            merged[name] = ",".join(said)
+    for kind in _BUILDS:
+        builds: list[dict[str, str]] = []
+        for age in held:
+            builds += [build for build in age.get(kind, []) if build not in builds]
+        if builds:
+            merged[kind] = sorted(builds, key=lambda build: tuple(build.values()))
+    return merged or None
 
 
 def data_age(plan: Any, cache_entry: Any, statement: int = 0) -> dict[str, Any] | None:
     """How old the rows a plan was answered with are, as far as the terminal can see: the age of
-    the response-cache entry it was served from (``cache_entry``, None when it was not) and the
-    replicas that entry was built from, the replicas it read itself, a read as of a stated time;
-    None for a live read. ``statement``: which of the entry's statements the plan's is."""
-    age: dict[str, Any] = {}
+    the response-cache entry it was served from (``cache_entry``, None when it was not) and what
+    that entry was read from, the replicas and stored views it read itself, a read as of a stated
+    time; None for a live read. ``statement``: which of the entry's statements the plan's is."""
     if cache_entry is not None:
         # Never the plan's own: residency may have run before the entry was found, and says what
         # the replicas are now.
-        age = cached_age(cache_entry.age_seconds, cache_entry.replicas[statement])
-    elif replicas := replicas_read(plan):
-        age["replicas"] = replicas
+        age = cached_age(cache_entry.age_seconds, [cache_entry.reads[statement]])
+    else:
+        age = _builds(read_from(plan))
     as_of = getattr(plan, "cache_as_of", None)
     if as_of is not None:
         age["as_of"] = as_of

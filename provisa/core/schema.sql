@@ -1761,11 +1761,13 @@ CREATE TABLE IF NOT EXISTS mv_build_state (
     -- REQ-2249: a view kept by its code resolver's @change function: the cursor stored after its
     -- last successful apply (JSON; NULL = none yet) and when it was last rebuilt whole.
     change_cursor     TEXT,
-    change_rebuilt_at TIMESTAMPTZ
+    change_rebuilt_at TIMESTAMPTZ,
+    built_at          TIMESTAMPTZ  -- REQ-1920: when the build its stored rows are from completed
 );
 ALTER TABLE mv_build_state ADD COLUMN IF NOT EXISTS index_state JSONB;
 ALTER TABLE mv_build_state ADD COLUMN IF NOT EXISTS change_cursor TEXT;
 ALTER TABLE mv_build_state ADD COLUMN IF NOT EXISTS change_rebuilt_at TIMESTAMPTZ;
+ALTER TABLE mv_build_state ADD COLUMN IF NOT EXISTS built_at TIMESTAMPTZ;
 
 -- REQ-1317: governed metric definitions — named aggregates with query-time grain.
 -- from_fact marks a metric auto-registered from a fact spec's measure (REQ-1320).

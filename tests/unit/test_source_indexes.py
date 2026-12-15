@@ -71,6 +71,15 @@ def _read(con) -> dict:
     return found
 
 
+def _indexed(con) -> dict:
+    """The columns of each index, by its table, of the tables that have one that counts."""
+    return {
+        table: tuple(tuple(c.name for c in index) for index in told.indexes)
+        for table, told in _read(con).items()
+        if told.indexes
+    }
+
+
 @pytest.mark.parametrize(
     "ddl, columns",
     [
@@ -89,16 +98,16 @@ def _read(con) -> dict:
 def test_an_index_counts_that_covers_every_row_and_is_looked_up_by_its_columns(
     source, ddl, columns
 ):
-    assert _read(source) == {}
+    assert _indexed(source) == {}
     source.execute(ddl)
-    assert _read(source).get(("public", "trips"), ()) == ((columns,) if columns else ())
+    assert _indexed(source).get(("public", "trips"), ()) == ((columns,) if columns else ())
 
 
 def test_an_index_that_is_not_valid_does_not_count(source):
     """As a CREATE INDEX CONCURRENTLY that failed leaves one."""
     source.execute("CREATE INDEX i ON trips (zone)")
     source.execute("UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'i'::regclass")
-    assert _read(source) == {}
+    assert _indexed(source) == {}
 
 
 def test_every_table_and_schema_is_told_apart(source):
@@ -106,10 +115,102 @@ def test_every_table_and_schema_is_told_apart(source):
     source.execute("CREATE TABLE other.trips (id int PRIMARY KEY, zone int)")
     source.execute("CREATE INDEX ON trips (zone)")
     source.execute("CREATE INDEX ON trips (day)")
-    assert _read(source) == {
+    assert _indexed(source) == {
         ("other", "trips"): (("id",),),
         ("public", "trips"): (("zone",), ("day",)),
     }
+
+
+#: A type of each family of operators PostgreSQL compares keys by, and two texts of other orders.
+_TYPES = [
+    "smallint", "integer", "bigint", "numeric(20,2)", "real", "double precision", "oid", "money",
+    "text", "varchar(40)", "char(40)", "name", 'text COLLATE "C"', 'varchar(40) COLLATE "POSIX"',
+    "date", "timestamp", "timestamptz", "time", "timetz", "interval",
+    "uuid", "boolean", "bytea", "inet", "cidr", "bit(8)", "bit varying(8)", "jsonb", "integer[]",
+    "mood", "counted", "noted",
+]  # fmt: skip
+
+
+def _is_looked_up(con, table: str, value: str) -> bool | None:
+    """Whether PostgreSQL finds the rows of ``table`` whose ``k`` equals the parent's ``value`` by
+    the index of ``k``; None where it compares no such two."""
+    try:
+        plan = con.execute(
+            f"EXPLAIN SELECT (SELECT count(*) FROM {table} c WHERE c.k = p.{value}) FROM p"
+        ).fetchall()
+    except (
+        psycopg.errors.UndefinedFunction,
+        psycopg.errors.IndeterminateCollation,
+        psycopg.errors.AmbiguousFunction,
+    ):
+        return None
+    return any("Index Cond" in line["QUERY PLAN"] for line in plan)
+
+
+@pytest.mark.parametrize("method", ["btree", "hash"])
+def test_an_index_finds_the_values_postgresql_looks_up_in_it(source, method):
+    """Every type against every other: the index is told to find exactly what the planner finds."""
+    source.execute("CREATE TYPE mood AS ENUM ('ok')")
+    source.execute("CREATE DOMAIN counted AS integer")
+    source.execute("CREATE DOMAIN noted AS text")
+    source.execute(f"CREATE TABLE p ({', '.join(f'v{i} {t}' for i, t in enumerate(_TYPES))})")
+    source.execute("SET enable_seqscan = off")
+    held = []
+    for i, typed in enumerate(_TYPES):
+        if method == "hash" and typed.startswith(("money", "bit")):
+            continue  # PostgreSQL has no hash index of one
+        source.execute(f"CREATE TABLE c{i} (k {typed})")
+        source.execute(f"CREATE INDEX ON c{i} USING {method} (k)")
+        held.append(i)
+    told = _read(source)
+    values = told["public", "p"].types
+    wrong = []
+    for i in held:
+        for j, typed in enumerate(_TYPES):
+            looked_up = _is_looked_up(source, f"c{i}", f"v{j}")
+            found = told["public", f"c{i}"].finds([("k", values[f"v{j}"])])
+            if looked_up is not None and looked_up != found:
+                wrong.append((_TYPES[i], typed, looked_up))
+    assert not wrong
+    both = {t: told["public", f"c{_TYPES.index(t)}"] for t in ("bigint", "text")}
+    of = {t: values[f"v{_TYPES.index(t)}"] for t in ("integer", "numeric(20,2)")}
+    assert both["bigint"].finds([("k", of["integer"])])
+    assert not both["bigint"].finds([("k", of["numeric(20,2)"])])
+    assert not both["text"].finds([("k", of["integer"])])
+
+
+@pytest.mark.parametrize(
+    "index, values, found",
+    [
+        ("(note)", ("note",), True),
+        # Ordered by another collation than the two columns are compared under.
+        ('(note COLLATE "C")', ("note",), False),
+        ("(note text_pattern_ops)", ("note",), True),
+        ("(zone, id)", ("id", "zone"), True),
+        ("(zone, note)", ("zone", "note"), True),
+        ('(zone, note COLLATE "C")', ("zone", "note"), False),
+        # A hash index is of one column, so it finds no key of two.
+        ("USING hash (zone)", ("zone",), True),
+        ("USING hash (zone)", ("zone", "id"), False),
+    ],
+)
+def test_every_column_of_a_key_is_looked_up_in_the_index(source, index, values, found):
+    source.execute(f"CREATE INDEX ON trips {index}")
+    told = _read(source)["public", "trips"]
+    assert told.finds([(name, told.types[name]) for name in values]) is found
+    source.execute("SET enable_seqscan = off")
+    equal = " AND ".join(f"c.{name} = p.{name}" for name in values)
+    plan = source.execute(
+        f"EXPLAIN SELECT (SELECT count(*) FROM trips c WHERE {equal}) FROM trips p"
+    ).fetchall()
+    conditions = [line["QUERY PLAN"] for line in plan if "Index Cond" in line["QUERY PLAN"]]
+    assert any(all(f"c.{name}" in c or f"({name} =" in c for name in values) for c in conditions) is found  # fmt: skip
+
+
+def test_a_column_the_table_does_not_have_is_found_by_no_index(source):
+    source.execute("CREATE INDEX ON trips (zone)")
+    told = _read(source)["public", "trips"]
+    assert not told.finds([("gone", told.types["zone"])])
 
 
 # --- What states a nested list as rows -----------------------------------------------------------

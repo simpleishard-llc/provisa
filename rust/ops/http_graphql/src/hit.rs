@@ -74,7 +74,7 @@ impl Adapter {
             return Err(Short::Python);
         };
         let (outer, kept) = (json::outer(entry).ok_or(Short::Python)?, json::kept(meta).ok_or(Short::Python)?);
-        if outer.roots != cached.names.len() || kept.replicas.len() != outer.roots {
+        if outer.roots != cached.names.len() || kept.reads.len() != outer.roots {
             return Err(Short::Python);
         }
         let lists: Vec<(&str, u64)> = outer
@@ -98,12 +98,16 @@ impl Adapter {
         let age = (now - kept.at) as u64; // whole seconds; 0 for one kept by a clock ahead of this one
         sending.cache_age = Some(age);
 
-        let fields = cached.recorders.iter().zip(&kept.replicas).map(|(recorder, replicas)| {
-            let cache_replicas = Some((*replicas).into());
-            (recorder, Pending { cache_age: Some(age), cache_replicas, ..pending(&caller, started, 200, None) })
-        });
+        // Each field's record says what its own rows were read from; the request's, what they all were.
+        let owing = |reads: Box<str>, rows| Pending {
+            cache_age: Some(age),
+            cache_reads: Some(reads),
+            ..pending(&caller, started, 200, rows)
+        };
+        let fields = cached.recorders.iter().zip(&kept.reads);
+        let fields = fields.map(|(recorder, read)| (recorder, owing(format!("[{read}]").into(), None)));
         let reads = vec![started.elapsed(); cached.names.len()];
-        let request = (&served.recorder, pending(&caller, started, 200, Some(outer.rows)));
+        let request = (&served.recorder, owing(kept.all.into(), Some(outer.rows)));
         let mut owed = Owed(
             fields.chain([request]).filter_map(|(recorder, pending)| Some((recorder.as_deref()?, pending))).collect(),
         );

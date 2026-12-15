@@ -596,7 +596,7 @@ class RegistryMarking:
             built = self._started[mv.id]  # the processor tells each start (MVTableProcessor)
             if change is None:
                 registry.mark_unchanged(mv.id, built)
-                await record(definition_version=built.version)
+                await record(definition_version=built.version, unchanged=True)
                 return
             event_type, payload = change
             if event_type == "replace" and "rows" in payload:

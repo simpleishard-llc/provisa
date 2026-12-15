@@ -502,7 +502,7 @@ pub(crate) fn pending(caller: &Caller, begun: Instant, status: u16, rows: Option
         status,
         rows,
         cache_age: None,
-        cache_replicas: None,
+        cache_reads: None,
     }
 }
 
