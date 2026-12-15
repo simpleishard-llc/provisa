@@ -382,6 +382,16 @@ def table(result: Mapping[str, Any], role: str) -> list[str]:
 # --------------------------------------------------------------------------------------------
 
 
+def postgresql_settings() -> tuple[str, ...]:
+    """The bench PostgreSQL's settings over competitor_limits.PG_SETTINGS: every statement
+    loggable (statements.SETTINGS), and connections enough for pgbench's clients beside the ones
+    Provisa's workers hold open (133 on four workers), as nested_bench.py has them."""
+    import scaling_table as sc
+    import statements as st
+
+    return (*st.SETTINGS, f"max_connections={sc.MAX_CONNECTIONS}")
+
+
 def capture(stack: Any, body: Mapping[str, Any], headers: Mapping[str, str]) -> list[Any]:
     """The statements Provisa sends PostgreSQL for one request, read from PostgreSQL's log while
     ``CAPTURE_PER_WORKER`` requests a worker are sent, each on a new connection. Every request
@@ -472,9 +482,15 @@ def raw_step(
             "postgresql": stack.postgresql_cpu_seconds,
         }
         time.sleep(CONNECT_S + warmup_s)
-        begin, before = time.time(), {k: f() for k, f in read.items()}
-        time.sleep(window_s)
-        end, after = time.time(), {k: f() for k, f in read.items()}
+        try:
+            begin, before = time.time(), {k: f() for k, f in read.items()}
+            time.sleep(window_s)
+            end, after = time.time(), {k: f() for k, f in read.items()}
+        except FileNotFoundError as gone:  # the container's cgroup goes with it
+            said = subprocess.run(["docker", "logs", name], capture_output=True, text=True)
+            raise RuntimeError(
+                f"pgbench ended before its window did: {(said.stdout + said.stderr)[-2000:]}"
+            ) from gone
         code = int(
             subprocess.run(
                 ["docker", "wait", name], capture_output=True, text=True, check=True
@@ -560,14 +576,13 @@ def run_all(args: argparse.Namespace) -> int:
     import httpx
     import loadgen
     import mixed_workload as mw
-    import statements as st
     import warm_workers as ww
 
     class RawStack(cs.Stack):
-        """The stack with PostgreSQL's statements loggable (statements.SETTINGS)."""
+        """The stack with PostgreSQL's statements loggable and room for both sides' connections."""
 
         def __init__(self, a: argparse.Namespace) -> None:
-            super().__init__(a, st.SETTINGS)
+            super().__init__(a, postgresql_settings())
 
     out_file = Path(args.out) / "raw.json"
     with RawStack(args) as stack:

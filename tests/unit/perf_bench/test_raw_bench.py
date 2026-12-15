@@ -220,3 +220,12 @@ def test_the_raw_comparison_is_a_stage_of_the_timed_run(tmp_path: Path) -> None:
     assert [s.split()[0] for s in steps] == ["setup", "smoke-raw", "raw"]
     assert steps[1].startswith("smoke-raw bench raw_bench.py smoke-raw ")
     assert steps[2] == "raw bench raw_bench.py raw"
+
+
+def test_postgresql_has_room_for_pgbench_beside_provisa_s_open_connections() -> None:
+    """Provisa's four workers held 133 connections; 64 pgbench clients more passed the bench's
+    200 and pgbench ended before its window."""
+    settings = rb.postgresql_settings()
+    assert set(st.SETTINGS) <= set(settings)
+    (limit,) = [s for s in settings if s.startswith("max_connections=")]
+    assert int(limit.split("=")[1]) >= 133 + 64 + 20
