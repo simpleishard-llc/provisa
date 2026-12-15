@@ -57,9 +57,6 @@ vi.mock("../../hooks/useTagQueries", () => ({
   }),
 }));
 
-vi.mock("../../context/subnavExtraSlot", () => ({
-  useSubnavExtraSlot: () => ({ setNode: () => {} }),
-}));
 // What the bar embeds is not under test: only its domain selector is.
 vi.mock("../RoleSelector", () => ({ RoleSelector: () => null }));
 vi.mock("../OrgSwitcher", () => ({ OrgSwitcher: () => null }));

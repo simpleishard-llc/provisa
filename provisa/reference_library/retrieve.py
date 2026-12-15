@@ -39,6 +39,7 @@ passages it cites, labelled with its path and given its definition as context.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Collection
 from dataclasses import asdict, dataclass, replace
@@ -49,7 +50,7 @@ from sqlglot import exp
 from provisa.reference_library import graph, store, terms
 from provisa.reference_library.library import Embedder
 from provisa.vector.text_embedding import vectors
-from provisa.vector.text_search import cosine, search
+from provisa.vector.text_search import NOT_READY, NotReady, cosine, of_companion, search
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Iterable, Mapping, Sequence
@@ -59,6 +60,7 @@ if TYPE_CHECKING:
     from provisa.vector.text_embedding import Store
     from provisa.vector.text_search import ReadAsCaller, SearchColumn
 
+log = logging.getLogger(__name__)
 
 #: ``reached`` of a passage found by its nearness to the question.
 NEAREST_QUESTION = "nearest the question"
@@ -188,7 +190,9 @@ class Section:
 class Library:
     """The sections tables a caller searches, the companion embeddings of their bodies made by
     ``model_id``, and the caller's governed read. A section several domains hold is one passage:
-    its rows carry the same id and the same text, and so the same embedding."""
+    its rows carry the same id and the same text, and so the same embedding. A table whose
+    companion does not stand yet (it is declared in the background once the domain has sections)
+    is answered without, as a text search is (REQ-2282)."""
 
     def __init__(
         self, tables: Sequence[SectionTable], store: Store, model_id: str, read: ReadAsCaller
@@ -204,7 +208,12 @@ class Library:
         if self._vectors is None:
             held: dict[str, list[float]] = {}
             for table in self.tables:
-                held.update(await vectors(self._store, table.column.companion, self._model_id))
+                companion = table.column.companion
+                reading = vectors(self._store, companion, self._model_id)
+                try:
+                    held.update(await of_companion(self._store, companion, reading))
+                except NotReady as exc:
+                    log.info("reference library: answered without a domain's sections: %s", exc)
             self._vectors = held
         return self._vectors
 
@@ -226,12 +235,11 @@ class Library:
             question_vector=query,
             read=self._read,
         )
-        if found["not_searched"]:
+        failed = [n["reason"] for n in found["not_searched"] if n["reason"] != NOT_READY]
+        if failed:
             # The library is one source: an answer missing a domain's sections would read as if
             # the library held none on the question.
-            raise RuntimeError(
-                f"the reference library was not searched: {found['not_searched'][0]['reason']}"
-            )
+            raise RuntimeError(f"the reference library was not searched: {failed[0]}")
         best: dict[str, float] = {}
         for hit in found["hits"]:
             key, score = str(hit["row_key"]), float(hit["score"])

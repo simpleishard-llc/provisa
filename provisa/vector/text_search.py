@@ -32,8 +32,9 @@ The columns are searched at once, by source (:mod:`provisa.vector.by_source`): e
 are ready as soon as it has finished (:func:`stream`), and :func:`search` is their one ranked answer
 within the operator's time limit. A column whose database fails or has not answered in time is listed
 as not searched with the reason in fixed words, its error in the server's log; the search fails only
-when no column was searched. A column whose read is refused under the caller's rights is left out of
-the answer and never named.
+when no column was searched. A column whose embeddings table does not stand yet is listed the same
+way, as not ready, and fails no search (:class:`NotReady`). A column whose read is refused under
+the caller's rights is left out of the answer and never named.
 
 A column the caller reads masked is not ranked by meaning (its vectors are of the real text); a
 faked one is searched by keyword over the fake values it reads; one read masked takes no condition,
@@ -106,6 +107,8 @@ MIN_WORD = 3
 #: message may name what the caller does not read, and goes to the server's log.
 FAILED = "its database answered with an error"
 TOO_SLOW = "its database did not answer within the search's time limit"
+#: Why a column whose embeddings table does not stand yet is listed as not searched.
+NOT_READY = "its text is not ready to search yet: its embeddings have not been set up"
 
 #: Raises the refusal a read would get under the caller's rights, and reads nothing.
 AdmitRead = Callable[[str], Awaitable[None]]
@@ -176,6 +179,11 @@ class SourceFound:
     hits: list[dict]
     not_searched: list[NotSearched]
     refused: bool = False
+
+
+class NotReady(RuntimeError):
+    """The embeddings table of a column does not stand yet: it is declared in the background once
+    the column is tagged."""
 
 
 class SearchFailed(RuntimeError):
@@ -314,6 +322,18 @@ def _ranking(
     )
 
 
+async def of_companion[T](store: Store, companion: Companion, rows: Awaitable[T]) -> T:
+    """``rows``, a read of ``companion``. Raises :class:`NotReady` where the companion does not
+    stand: asked only of a read that failed, so a search pays nothing for it."""
+    try:
+        return await rows
+    except Exception as exc:
+        request_deadline.check()
+        if await store.exists(companion.schema_name, companion.name):
+            raise
+        raise NotReady(f"{companion.schema_name}.{companion.name} does not stand yet") from exc
+
+
 async def _ranked(  # REQ-2282
     store: Store,
     companion: Companion,
@@ -325,7 +345,8 @@ async def _ranked(  # REQ-2282
 ) -> dict[str, float]:
     """The similarity to the question of the ``limit`` rows of ``companion`` nearest it, nearest
     first, by row key: computed and ranked by the store."""
-    rows = await store.read(_ranking(store, companion, question, limit, exact=exact, keys=keys))
+    ranking = _ranking(store, companion, question, limit, exact=exact, keys=keys)
+    rows = await of_companion(store, companion, store.read(ranking))
     return {str(key): _similarity(distance) for key, distance in rows}
 
 
@@ -453,12 +474,19 @@ async def _column_hits(
             return {}
         return _keyed(col, await read(_as_caller(_keyword_read(col, terms, question.limit))))
 
-    async def nearest() -> dict[str, float]:
+    async def nearest() -> dict[str, float] | NotReady:
         if not by_meaning:
             return {}
-        return await _ranked(store, col.companion, question, question.limit, exact=False)
+        try:
+            return await _ranked(store, col.companion, question, question.limit, exact=False)
+        except NotReady as exc:
+            return exc  # raised once the caller's own read has answered: one refused is never named
 
     texts, near = await _together([keyword(), nearest()])
+    if isinstance(near, NotReady):
+        if not terms:
+            await read(_as_caller(_select(col, None).limit(1)))
+        raise near
     if by_meaning:
         by_keyword = list(texts)
         await _by_meaning(col, question, store, read, near, texts)
@@ -611,6 +639,10 @@ def _found(answer: SourceAnswer, columns: Sequence[SearchColumn], k: int) -> Sou
         if _refused(failure):
             log.warning("text search: the caller's read of %s is refused: %s", col.table, failure)
             continue
+        if isinstance(failure, NotReady):
+            reasons[at] = NOT_READY
+            log.info("text search: %s.%s was not searched: %s", col.table, col.column, failure)
+            continue
         reasons[at] = TOO_SLOW if isinstance(failure, TimeoutError) else FAILED
         log.warning(
             "text search: %s.%s.%s of source %s was not searched",
@@ -646,7 +678,8 @@ async def stream(  # REQ-2282
     has finished; after ``seconds`` the sources not finished, with what they had found and their
     other columns not searched. ``read`` runs a statement as the caller through the governed
     pipeline, on any thread. Closing the generator stops the statements still running. Raises
-    :class:`SearchFailed` after the last source when no column was searched."""
+    :class:`SearchFailed` after the last source when no column was searched, unless all there is
+    to say is that columns are not ready yet."""
     asked = _Question(words(question), question_vector, model_id, k, k * CANDIDATES_PER_HIT)
     pieces = [
         Piece(col.source, functools.partial(_column_best, col, asked, store, read))
@@ -659,8 +692,9 @@ async def stream(  # REQ-2282
         async for answer in answers:
             found = _found(answer, columns, k)
             searched = searched or bool(answer.answered)
-            reasons.update(n.reason for n in found.not_searched)
-            failure = failure or next(iter(answer.failed.values()), None)
+            reasons.update(n.reason for n in found.not_searched if n.reason != NOT_READY)
+            failed = (f for f in answer.failed.values() if not isinstance(f, NotReady))
+            failure = failure or next(failed, None)
             yield found
     if reasons and not searched:
         raise SearchFailed(

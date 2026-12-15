@@ -429,6 +429,9 @@ def test_a_signed_in_callers_cached_answer_ends_with_their_grant(postgres, store
         _ask(boot, query, **who)
         assert {row["user_id"] for row in records.take(2)} == {"cached-reader"}
         _write(boot, "DELETE FROM user_role_assignments WHERE user_id = 'cached-reader'")
+        saved = time.monotonic()
+        while (began := time.monotonic()) and _ask(boot, query, **who).status == 200:
+            assert began - saved < 5  # REQ-2404
         assert _ask(boot, query, **who).status in (401, 403)
 
 
@@ -454,6 +457,9 @@ def test_a_cached_answers_span_and_metrics_are_pythons(postgres, store):  # noqa
         differ = {k for k in facts.keys() | pythons.keys() if facts.get(k) != pythons.get(k)}
         differ.discard("net.peer.port")
         assert all(k.startswith("stage.") or k == "graphql.field" for k in differ), differ
+        for attrs in (facts, pythons):
+            assert attrs["db.row_count"] > 0, attrs
+            assert attrs["stage.cache.ms"] >= 0 and attrs["stage.encode.ms"] >= 0, attrs
 
 
 def _certified(where: Path) -> ssl.SSLContext:

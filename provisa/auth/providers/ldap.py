@@ -44,6 +44,7 @@ from ldap3.utils.conv import escape_filter_chars
 
 from provisa.auth.models import AuthIdentity, AuthProvider
 from provisa.auth.session_token import SessionTokens
+from provisa.auth.token_check import proven_until
 
 # Requirements: REQ-1265
 
@@ -285,6 +286,8 @@ class LdapAuthProvider(AuthProvider):  # REQ-1265
         if identity.user_id != claims["sub"]:
             # The login name now resolves to a different account than the one that signed in.
             raise ValueError("Invalid credentials")
+        # Its end alone: the directory is asked on each request, so nothing is proven until then.
+        identity.credential_ends = proven_until(claims)
         return identity
 
     async def reread(self, identity: AuthIdentity) -> AuthIdentity:  # REQ-812

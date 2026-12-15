@@ -280,7 +280,11 @@ class _Serving:
             principals = kept_principals.opened()
             if principals is None:
                 return None
-            secured = (principals.store, principals.lender, state.auth_reconfig_generation)
+            secured = (
+                principals.store,
+                principals.stamps,
+                state.auth_reconfig_generation,
+            )
         orgs = []
         for org_id, org in self._orgs.items():
             runtime = state.org_registry.get(org_id)
@@ -444,7 +448,7 @@ async def _begin(state: Any) -> None:
     if state.admin_db is not None and state.admin_db.engine.dialect.name == "postgresql":
         from provisa.auth import kept_principals
 
-        await kept_principals.open_store(state)
+        kept_principals.open_store(state)
     _serving.start(state)
 
 
@@ -457,7 +461,7 @@ async def stop() -> None:
     await _serving.stop()
     from provisa.auth import kept_principals
 
-    await kept_principals.close_store()
+    kept_principals.close_store()
 
 
 def served() -> int:

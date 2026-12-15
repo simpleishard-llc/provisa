@@ -30,7 +30,7 @@ mod here {
     use ops_plans::python::PyEpochs;
     use ops_plans::{Destination, Kept, Room};
     use ops_redis::python::PyStore;
-    use ops_token::python::PyPrincipals;
+    use ops_token::python::{PyPrincipals, PyWatch};
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
     use pyo3::types::PyBytes;
@@ -444,7 +444,7 @@ mod here {
     pub struct PyFront {
         orgs: Vec<(Py<PyOrg>, u64)>,
         home: Arc<str>,
-        secured: Option<(Py<PyPrincipals>, Py<PyLender>, u64)>,
+        secured: Option<(Py<PyPrincipals>, Py<PyWatch>, u64)>,
         anonymous: Arc<str>,
         timeout: Duration,
         batch_rows: u64,
@@ -463,7 +463,7 @@ mod here {
         fn new(
             orgs: Vec<(Py<PyOrg>, u64)>,
             home: &str,
-            secured: Option<(Py<PyPrincipals>, Py<PyLender>, u64)>,
+            secured: Option<(Py<PyPrincipals>, Py<PyWatch>, u64)>,
             anonymous: &str,
             timeout_s: f64,
             batch_rows: u64,
@@ -492,8 +492,20 @@ mod here {
     }
 
     /// A template, the client's and the server's addresses, the Host and User-Agent sent, when it
-    /// began in nanoseconds since 1970, how many it took, and how many each root field's read did.
-    type TraceParts = (Py<PyAny>, (String, u16), (String, u16), Option<String>, Option<String>, u64, u64, Vec<u64>);
+    /// began in nanoseconds since 1970, how many it took, how many each root field's read did, the
+    /// rows answered, and for an answer of the response cache how many finding and writing it did.
+    type TraceParts = (
+        Py<PyAny>,
+        (String, u16),
+        (String, u16),
+        Option<String>,
+        Option<String>,
+        u64,
+        u64,
+        Vec<u64>,
+        u64,
+        Option<(u64, u64)>,
+    );
 
     type FailureParts<'py> = (usize, &'static str, String, String, Vec<(u8, Bound<'py, PyBytes>)>);
 
@@ -509,11 +521,11 @@ mod here {
         }
 
         #[pyo3(signature = (front))]
-        fn publish(&self, py: Python<'_>, front: Option<&PyFront>) {
+        fn publish(&self, front: Option<&PyFront>) {
             self.0.publish(front.map(|front| Front {
-                secured: front.secured.as_ref().map(|(principals, lender, rules)| Secured {
+                secured: front.secured.as_ref().map(|(principals, watch, rules)| Secured {
                     principals: principals.get().0.clone(),
-                    connections: Arc::new(Lends { lender: lender.clone_ref(py), returned: self.1.clone() }),
+                    watch: watch.get().0.clone(),
                     rules: *rules,
                 }),
                 home: front.home.clone(),
@@ -592,6 +604,8 @@ mod here {
                         began,
                         seen.took.as_nanos() as u64,
                         seen.reads.iter().map(|d| d.as_nanos() as u64).collect(),
+                        seen.rows,
+                        seen.cached.map(|times| (times.read.as_nanos() as u64, times.written.as_nanos() as u64)),
                     )
                 })
                 .collect()

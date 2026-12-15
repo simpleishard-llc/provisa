@@ -15,9 +15,9 @@ import type { DocsTarget } from "./docsTarget";
 // links. pageHelpGuard.test.ts fails a route of the app's route table without an entry here, an
 // entry for no route, a key with no English string, and a docs link to no page or section.
 
-/** Where a page draws its (?): in its PageTitle, at the end of the subnav above a work surface
- *  that has no PageTitle, or in a header of its own (RoutePageHelp placed by the page). */
-export type PageHelpPlacement = "title" | "subnav" | "own";
+/** Where a page draws its (?): in its PageTitle, at the foot of the section's list beside a work
+ *  surface that has no PageTitle, or in a header of its own (RoutePageHelp placed by the page). */
+export type PageHelpPlacement = "title" | "list" | "own";
 
 export interface PageHelpEntry {
   /** i18n key of the page's purpose: one plain sentence. */
@@ -89,26 +89,26 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
   },
 
   // Explore: the query editors are work surfaces without a PageTitle.
-  "/schema": { purpose: p("schema"), docs: "modeling/", placement: "subnav" },
-  "/nl": { purpose: p("nl"), docs: "api-reference/#post-querynl", placement: "subnav" },
-  "/query": { purpose: p("graphql"), docs: "api-reference/#post-datagraphql", placement: "subnav" },
-  "/graph": { purpose: p("cypher"), docs: "cypher/", placement: "subnav" },
-  "/sparql": { purpose: p("sparql"), docs: "conformance/sparql/", placement: "subnav" },
-  "/sql": { purpose: p("sql"), docs: "api-reference/#post-datasql", placement: "subnav" },
+  "/schema": { purpose: p("schema"), docs: "modeling/", placement: "list" },
+  "/nl": { purpose: p("nl"), docs: "api-reference/#post-querynl", placement: "list" },
+  "/query": { purpose: p("graphql"), docs: "api-reference/#post-datagraphql", placement: "list" },
+  "/graph": { purpose: p("cypher"), docs: "cypher/", placement: "list" },
+  "/sparql": { purpose: p("sparql"), docs: "conformance/sparql/", placement: "list" },
+  "/sql": { purpose: p("sql"), docs: "api-reference/#post-datasql", placement: "list" },
   "/grpc": {
     purpose: p("grpc"),
     docs: "integrations/#protobuf-grpc-port-50051",
-    placement: "subnav",
+    placement: "list",
   },
-  "/jsonapi": { purpose: p("jsonapi"), docs: "conformance/jsonapi/", placement: "subnav" },
+  "/jsonapi": { purpose: p("jsonapi"), docs: "conformance/jsonapi/", placement: "list" },
   "/odata": { purpose: p("odata"), docs: "odata/", placement: "title" },
-  "/openapi": { purpose: p("openapi"), docs: "conformance/rest/", placement: "subnav" },
+  "/openapi": { purpose: p("openapi"), docs: "conformance/rest/", placement: "list" },
   "/explore": { purpose: p("explore"), docs: "conformance/mcp/", placement: "title" },
-  "/python": { purpose: p("python"), docs: "python-client/", placement: "subnav" },
+  "/python": { purpose: p("python"), docs: "python-client/", placement: "list" },
   "/notebook": {
     purpose: p("notebook"),
     docs: "python-client/#using-provisa-in-jupyter",
-    placement: "subnav",
+    placement: "list",
   },
 
   // Context.

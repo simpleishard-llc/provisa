@@ -164,6 +164,7 @@ def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
     from provisa.transpiler.router import Route, decide_route
     from provisa.core import source_indexes
     from provisa.transpiler.nested_reads import mark_indexes, mark_values
+    from provisa.transpiler.null_order import mark_required
     from provisa.transpiler.transpile import transpile
     from provisa.federation.typed_transpile import direct_engine_kind
 
@@ -191,10 +192,14 @@ def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
     )
     direct_sql = (
         transpile(
-            # REQ-2404: each nested read is stated by the indexes its table has at the source.
-            mark_values(
-                mark_indexes(tree, source_indexes.of_source(state, decision.source_id)),
-                source_indexes.values_of(state, decision.source_id),
+            # REQ-2404: each nested read is stated by the indexes its table has at the source, and
+            # a key its source never holds a null in is ordered by alone.
+            mark_required(
+                mark_values(
+                    mark_indexes(tree, source_indexes.of_source(state, decision.source_id)),
+                    source_indexes.values_of(state, decision.source_id),
+                ),
+                source_indexes.required_of(state, decision.source_id),
             ),
             decision.dialect,
             generated=True,

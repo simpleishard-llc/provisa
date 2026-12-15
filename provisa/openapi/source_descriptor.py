@@ -29,6 +29,18 @@ def _serves_as_table(state: Any, source_id: str, table_name: str) -> bool:
     return builtin_serves_as_table(state, source_id, table_name)
 
 
+def _brand_tags(table: Any, source: Any) -> Any:  # a SuppliedTags
+    """The prose columns of a branded source's table are natural language (REQ-2282); a source of
+    no brand declares none, its tables being its operator's own."""
+    from provisa.core.registration_tags import SuppliedTags, declared_prose
+    from provisa.openapi.brands import brand_of
+
+    brand = brand_of(source.path, source.federation_hints)
+    if brand is None:
+        return SuppliedTags()
+    return declared_prose(table, brand.prose, brand.row_type(table.table_name))
+
+
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
     SourceDescriptor(
         "openapi",
@@ -45,5 +57,6 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         row_fetch_by_keys_per_table=True,
         takes_arguments=True,
         serves_as_table=_serves_as_table,
+        brand_tags=_brand_tags,
     ),
 )

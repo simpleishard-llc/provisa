@@ -447,6 +447,94 @@ def test_a_stream_does_not_hold_a_request_slot_for_its_lifetime(front):
     assert pool.counts() == {"request_threads": 1, "streams": 0}  # the bound holds afterwards
 
 
+def _until(reached, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not reached():
+        assert time.monotonic() < deadline, "not reached in time"
+        time.sleep(0.01)
+
+
+def test_a_request_that_starts_streaming_starts_no_thread_for_the_one_waiting(front, monkeypatch):
+    """REQ-1882: the stream's slot serves the waiting request, whose thread its own accepting
+    loop starts: the streaming request hands nothing to another thread."""
+    started_by: list[int] = []
+    real_start = threading.Thread.start
+
+    def start(self):
+        if self.name == "provisa-request":
+            started_by.append(threading.get_ident())
+        real_start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+    running, stream_now, release = threading.Event(), threading.Event(), threading.Event()
+
+    async def stream(scope, receive, send):
+        await receive()
+        running.set()
+        stream_now.wait(10)
+        await send(dict(_START))
+        await send({"type": "http.response.body", "body": b"first", "more_body": True})
+        release.wait(10)
+        await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+    pool = RequestThreadPool(max_threads=1, max_streams=8, wait_s=5.0)
+    streaming, waiting = front(body=[b""]), front(body=[b"x"])
+    holder = threading.Thread(
+        target=streaming.call, args=(RequestThreadMiddleware(stream, pool=pool),)
+    )
+    second = threading.Thread(
+        target=waiting.call, args=(RequestThreadMiddleware(_echo, pool=pool),)
+    )
+    holder.start()
+    try:
+        assert running.wait(5)
+        second.start()
+        _until(lambda: pool.occupancy().endswith("; 1 waiting"))
+        stream_now.set()
+        second.join(10)
+        assert waiting.sent[1]["body"] == b"x"  # served while the stream is still open
+    finally:
+        stream_now.set()
+        release.set()
+        holder.join(10)
+    assert started_by == [streaming.ident, waiting.ident]
+
+
+def test_room_offered_to_a_request_that_gave_up_goes_to_the_next_one(front):
+    """Room freed for a waiter whose budget has run out is neither lost nor counted twice."""
+    release, started = threading.Event(), threading.Event()
+
+    async def hold(scope, receive, send):
+        started.set()
+        release.wait(10)
+        await _echo(scope, receive, send)
+
+    budgets = iter([0.1, 10.0])
+    pool = RequestThreadPool(max_threads=1, wait_s=lambda: next(budgets))
+    holder = threading.Thread(
+        target=front(body=[b"h"]).call, args=(RequestThreadMiddleware(hold, pool=pool),)
+    )
+    holder.start()
+    try:
+        assert started.wait(5)
+        gone = front(body=[b"g"])
+        gone.call(RequestThreadMiddleware(_echo, pool=pool))
+        assert gone.sent[0]["status"] == 503
+        patient = front(body=[b"p"])
+        second = threading.Thread(
+            target=patient.call, args=(RequestThreadMiddleware(_echo, pool=pool),)
+        )
+        second.start()
+        _until(lambda: pool.occupancy().endswith("; 1 waiting"))
+        pool.resize(max_threads=2)
+        second.join(10)
+        assert patient.sent[1]["body"] == b"p"
+        assert pool.counts() == {"request_threads": 2, "streams": 0}
+    finally:
+        release.set()
+        holder.join(10)
+
+
 def test_streams_have_their_own_bound_and_the_one_past_it_is_refused(front):
     release, started = threading.Event(), threading.Event()
     pool = RequestThreadPool(max_threads=4, max_streams=1, wait_s=2.0)

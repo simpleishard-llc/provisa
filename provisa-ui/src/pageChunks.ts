@@ -114,7 +114,7 @@ async function warm(idle: () => Promise<void>, stopped: () => boolean): Promise<
  * Eagerly load and await every page chunk. Used before the guided tour starts:
  * the tour navigates between surfaces in quick succession, faster than a
  * step's own destination can pay its first-visit chunk fetch/parse, so a step
- * can end up highlighting an element in a persistent shell (navbar/subnav)
+ * can end up highlighting an element in a persistent shell (navbar/section list)
  * while the destination page is still compiling. Awaiting all chunks up
  * front removes that source of the "tour outruns the page" hang. Rejections
  * are swallowed per-chunk (not surfaced) since a single failed prefetch must

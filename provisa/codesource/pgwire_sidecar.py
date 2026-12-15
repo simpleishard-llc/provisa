@@ -69,7 +69,7 @@ import traceback
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from provisa.codehost import front
 from provisa.codehost.sidecar import LISTENING
@@ -157,32 +157,39 @@ class _Bridge:
             if body is None:
                 self._cancel_all()
                 return
-            message = json.loads(body[1:])
-            op = message["op"]
-            if op == "call":
-                call = _Call(int(message["window"]))
-                with self._lock:
-                    self._calls[message["id"]] = call
-                threading.Thread(
-                    target=self._serve,
-                    args=(message, call),
-                    name="pgwire-sidecar-call",
-                    daemon=True,
-                ).start()
-            elif op == "credit":
-                with self._lock:
-                    call = self._calls.get(message["id"])
-                if call is not None:
-                    for _ in range(int(message["n"])):
-                        call.credits.release()
-            elif op == "cancel":
-                self._cancel(message["id"])
-            elif op == "bounds":
-                self._give_bounds(message["id"])
-            elif op == "ping":
-                self._send(front.frame({"op": "pong", "id": message["id"]}))
-            else:
-                raise ValueError(f"the pgwire sidecar sent an unknown message {op!r}")
+            try:
+                self._answer(json.loads(body[1:]))
+            except OSError:
+                self._cancel_all()  # a reply it cannot be sent: the sidecar has gone
+                return
+
+    def _answer(self, message: dict) -> None:
+        """Act on one message the sidecar sent."""
+        op = message["op"]
+        if op == "call":
+            call = _Call(int(message["window"]))
+            with self._lock:
+                self._calls[message["id"]] = call
+            threading.Thread(
+                target=self._serve,
+                args=(message, call),
+                name="pgwire-sidecar-call",
+                daemon=True,
+            ).start()
+        elif op == "credit":
+            with self._lock:
+                call = self._calls.get(message["id"])
+            if call is not None:
+                for _ in range(int(message["n"])):
+                    call.credits.release()
+        elif op == "cancel":
+            self._cancel(message["id"])
+        elif op == "bounds":
+            self._give_bounds(message["id"])
+        elif op == "ping":
+            self._send(front.frame({"op": "pong", "id": message["id"]}))
+        else:
+            raise ValueError(f"the pgwire sidecar sent an unknown message {op!r}")
 
     def _give_bounds(self, call_id: int) -> None:
         """The operator's bounds on the sidecar's DuckDB as they are now, which it asks for
@@ -377,7 +384,34 @@ class Sidecar:
             target=self._drain_stderr, name=f"pgwire-sidecar-stderr-{self.source_id}", daemon=True
         )
         self._stderr_thread.start()
-        assert self._process.stdin is not None
+        self._bridges = []
+        try:
+            self._introduce([mine for mine, _ in pairs])
+        except BrokenPipeError:
+            # Run 49377761996: the sidecar ended before it was told its names or said hello to;
+            # a write to it fails only because it has gone, so that is its exit, named by what it
+            # said.
+            for mine, _ in pairs[len(self._bridges) :]:
+                mine.close()  # no bridge holds it: stop() closes the bridges' own
+            self._exited_at_start()
+        until = time.monotonic() + timeout
+        # Listening is its own word that it bound its port: a connection to the port alone could
+        # be answered by whatever else holds it.
+        while not (self._listening.is_set() and self.health()):
+            if self._process.poll() is not None:
+                self._exited_at_start()
+            if time.monotonic() >= until:
+                self.stop()
+                raise ServerLifecycleError(
+                    f"the pgwire sidecar of {self.source_id!r} did not listen on port "
+                    f"{self._ports.pgwire_port} within {timeout:g}s"
+                )
+            time.sleep(_READY_POLL_S)
+
+    def _introduce(self, conns: list[socket.socket]) -> None:
+        """Tell the started sidecar its names on its stdin, and say hello on each of its
+        connections, each then read by its bridge."""
+        assert self._process is not None and self._process.stdin is not None
         self._process.stdin.write(json.dumps(self._names))
         self._process.stdin.close()
         hello = {
@@ -386,33 +420,34 @@ class Sidecar:
             "code_hash": self.content_hash,
             "exports": sorted(self._names),
         }
-        self._bridges = [
-            _Bridge(
-                mine,
-                self._worker,
-                hello,
-                f"pgwire-sidecar-{self.source_id}-{i}",
-                lambda: _bounds(),  # the operator's, read at each call
-                self._fetches,
-            )
-            for i, (mine, _) in enumerate(pairs)
-        ]
-        until = time.monotonic() + timeout
-        # Listening is its own word that it bound its port: a connection to the port alone could
-        # be answered by whatever else holds it.
-        while not (self._listening.is_set() and self.health()):
-            if self._process.poll() is not None:
-                code = self._process.returncode
-                said = self._said()
-                self.stop()
-                raise ServerExited(self.source_id, code, said)
-            if time.monotonic() >= until:
-                self.stop()
-                raise ServerLifecycleError(
-                    f"the pgwire sidecar of {self.source_id!r} did not listen on port "
-                    f"{self._ports.pgwire_port} within {timeout:g}s"
+        for i, mine in enumerate(conns):
+            self._bridges.append(
+                _Bridge(
+                    mine,
+                    self._worker,
+                    hello,
+                    f"pgwire-sidecar-{self.source_id}-{i}",
+                    lambda: _bounds(),  # the operator's, read at each call
+                    self._fetches,
                 )
-            time.sleep(_READY_POLL_S)
+            )
+
+    def _exited_at_start(self) -> NoReturn:
+        """Raise :class:`ServerExited` for a sidecar whose connections closed during its start,
+        once its process has exited; :class:`ServerLifecycleError` when it has not, as it then
+        closed them without ending."""
+        assert self._process is not None
+        try:
+            code = self._process.wait(timeout=SERVER_STOP_SECONDS)
+        except subprocess.TimeoutExpired:
+            self.stop()
+            raise ServerLifecycleError(
+                f"the pgwire sidecar of {self.source_id!r} closed its connections during its "
+                f"start and was still running {SERVER_STOP_SECONDS}s later"
+            ) from None
+        said = self._said()
+        self.stop()
+        raise ServerExited(self.source_id, code, said)
 
     def alive(self) -> bool:
         process = self._process  # read once: another thread may be stopping it

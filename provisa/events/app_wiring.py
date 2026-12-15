@@ -1028,17 +1028,10 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
             seed=seed,
             org_id=require_current_org(),
         )
-        # REQ-2281: the entity hubs and links are refreshed like a view, on the views' default
-        # cadence (and at once on a tagged table's change, scheduler.table_triggers).
-        from provisa.api._entity_tables import refresh_all
         from provisa.core import settings_registry
-        from provisa.entities.schedule import register_refresh_job
 
-        register_refresh_job(
-            scheduler,
-            wiring=wired_for(),
-            seconds=settings_registry.value("materialized_views.default_ttl"),
-            refresh=refresh_all,
+        _register_entity_refresh(
+            scheduler, seconds=settings_registry.value("materialized_views.default_ttl"), seed=seed
         )
         # REQ-2282: the text scanner's cycle, on the same cadence.
         from provisa.api._entity_text import register_scan_job
@@ -1066,6 +1059,28 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
     except Exception:
         log.exception("event loop wiring failed — the app runs without it")
         return 0
+
+
+def _register_entity_refresh(scheduler: Any, *, seconds: int, seed: bool) -> None:
+    """REQ-2281: the entity hubs and links of the org wired are refreshed like a view, on the
+    views' default cadence (and at once on a tagged table's change, scheduler.table_triggers).
+    ``seed``: this is its runtime's first wiring.
+
+    A demo's are built as it starts too, not an interval later: its tour reads them minutes in. A
+    demo template's are built by its preparation alone (demo_templates.build_entities): nobody
+    reads the template, and a refresh of it would rewrite the tables its sandboxes are copied
+    from."""
+    from provisa.api._entity_tables import refresh_all
+    from provisa.core.demo import is_demo
+    from provisa.core.org_ids import is_template_org
+    from provisa.entities.schedule import register_first_build, register_refresh_job
+
+    wiring = wired_for()
+    if is_template_org(wiring[0]):
+        return
+    register_refresh_job(scheduler, wiring=wiring, seconds=seconds, refresh=refresh_all)
+    if seed and is_demo():
+        register_first_build(scheduler, wiring=wiring, seconds=seconds, refresh=refresh_all)
 
 
 def node_event_triggers(state: Any) -> Any:

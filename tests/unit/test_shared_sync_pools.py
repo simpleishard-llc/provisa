@@ -229,6 +229,9 @@ def test_oracle_execute_registers_deadline_cancel() -> None:
         def parse(self, _sql: str) -> None:  # a statement is described before it runs
             self.description = [_Desc()]
 
+        def prepare(self, _sql: str, tag: Any = None, cache_statement: bool = True) -> None:
+            assert not cache_statement  # what was described is not left for the fetch to find
+
     class _OraConn(_FakeConn):
         def cursor(self) -> _FakeCursor:
             return _OraCursor(self)

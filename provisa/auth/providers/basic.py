@@ -144,7 +144,7 @@ class BasicAuthProvider(AuthProvider):  # REQ-124
         decoded = session_claims(token, self._session_secret)
         identity = self._identity(await self._lookup(decoded["username"]))
         # REQ-2404: the account's row is the rest of it, and a write of it moves the access stamp.
-        identity.proven_until = proven_until(decoded)
+        identity.proven_until = identity.credential_ends = proven_until(decoded)
         return identity
 
     async def identity_for(self, username: str) -> AuthIdentity:  # REQ-1394

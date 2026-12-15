@@ -63,6 +63,87 @@ def test_the_refresh_job_runs_on_the_views_scheduler_bound_to_its_org_environmen
     assert len(scheduler.jobs) == 1
 
 
+def _wired(monkeypatch, org_id: str, *, demo: bool, seed: bool) -> list[str]:
+    """The jobs an org's event loop registers for its entities, as its runtime is wired."""
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.events.app_wiring import _register_entity_refresh
+
+    monkeypatch.setenv("PROVISA_DEMO", "true" if demo else "false")
+    jobs: list[str] = []
+
+    class _Jobs:
+        def add_job(self, func, *, id, **_how):  # noqa: A002 - APScheduler's name
+            jobs.append(id)
+
+    token = set_current_org(org_id)
+    try:
+        _register_entity_refresh(_Jobs(), seconds=300, seed=seed)
+    finally:
+        reset_current_org(token)
+    return jobs
+
+
+def test_a_demos_entities_are_built_as_it_starts(monkeypatch):
+    """A demo's tour reads its entities minutes after the start, before the interval first fires."""
+    cadence, first = "entities:refresh:org_acme:env_prod", "entities:first:org_acme:env_prod"
+    assert _wired(monkeypatch, "acme", demo=True, seed=True) == [cadence, first]
+    # Wired again on a running runtime (a new view's poll job): nothing starts.
+    assert _wired(monkeypatch, "acme", demo=True, seed=False) == [cadence]
+    assert _wired(monkeypatch, "acme", demo=False, seed=True) == [cadence]
+
+
+def test_a_demo_templates_entities_are_built_by_its_preparation_alone(monkeypatch):
+    """A refresh beside an open would rewrite the tables the sandbox is being copied from."""
+    assert _wired(monkeypatch, "sbxtplshop", demo=False, seed=True) == []
+
+
+async def test_a_first_build_that_fails_is_tried_again_before_the_interval(monkeypatch):
+    """A source still landing as the demo starts fails the first build; the next one builds."""
+    from provisa.entities import schedule
+
+    monkeypatch.setattr(schedule, "FIRST_BUILD_RETRY_S", 0.0)
+    built: list[tuple[str, str]] = []
+    tries = 0
+
+    async def refresh() -> None:
+        nonlocal tries
+        tries += 1
+        if tries == 1:
+            raise RuntimeError("the source is still landing")
+        built.append((require_current_org(), active_env()))
+
+    jobs: list = []
+
+    class _Jobs:
+        def add_job(self, func, *, id, replace_existing, misfire_grace_time):  # noqa: A002
+            assert replace_existing is True and misfire_grace_time is None
+            jobs.append(func)
+
+    schedule.register_first_build(_Jobs(), wiring=("acme", "dev"), seconds=300, refresh=refresh)
+    await jobs[0]()
+    assert (tries, built) == (2, [("acme", "dev")])
+
+
+async def test_a_first_build_that_never_succeeds_ends_with_the_interval(monkeypatch):
+    from provisa.entities import schedule
+
+    tries: list[int] = []
+
+    async def refresh() -> None:
+        tries.append(1)
+        raise RuntimeError("no such table")
+
+    jobs: list = []
+
+    class _Jobs:
+        def add_job(self, func, **_how):
+            jobs.append(func)
+
+    schedule.register_first_build(_Jobs(), wiring=("acme", "dev"), seconds=0, refresh=refresh)
+    await jobs[0]()
+    assert len(tries) == 1
+
+
 async def test_a_change_to_a_tagged_table_refreshes_the_entities_it_feeds(monkeypatch):
     refreshed: list[tuple[set[str] | None, bool | None]] = []
 
