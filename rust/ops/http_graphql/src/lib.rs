@@ -23,6 +23,8 @@ mod json;
 mod run;
 #[cfg(unix)]
 mod sending;
+#[cfg(unix)]
+mod written;
 
 #[cfg(unix)]
 pub use answer::{Answer, Outcome};

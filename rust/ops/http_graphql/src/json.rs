@@ -3,8 +3,11 @@
 // request is Python's.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use ops_bind::Value;
+
+use crate::written::written;
 
 /// Deeper than any variable this serves.
 const MAX_DEPTH: usize = 64;
@@ -15,12 +18,24 @@ pub struct Body<'a> {
     pub operation: Option<Cow<'a, str>>,
     /// By name, each with its value's text as it was sent.
     pub variables: Vec<(Cow<'a, str>, &'a str)>,
+    /// Where each value written in the query stands (written.rs): each is read as a variable
+    /// named by its number, a name no variable of the request has.
+    pub written: Vec<Range<usize>>,
 }
 
 impl Body<'_> {
     pub fn variable(&self, name: &str) -> Option<&str> {
+        if name.starts_with(|c: char| c.is_ascii_digit()) {
+            let at = self.written.get(name.parse::<usize>().ok()?)?;
+            return Some(&self.query[at.clone()]);
+        }
         let at = self.variables.binary_search_by(|(held, _)| (**held).cmp(name)).ok()?;
         Some(self.variables[at].1)
+    }
+
+    /// Each value written in the query, by the name it is read as, and its text.
+    pub fn values_written(&self) -> impl Iterator<Item = (Cow<'_, str>, &str)> {
+        self.written.iter().enumerate().map(|(n, at)| (Cow::Owned(n.to_string()), &self.query[at.clone()]))
     }
 }
 
@@ -41,7 +56,13 @@ pub fn body(text: &[u8]) -> Option<Body<'_>> {
     }
     at.end()?;
     let query = query.filter(|q| !q.is_empty())?;
-    Some(Body { query, operation, variables: variables.unwrap_or_default() })
+    let variables: Vec<_> = variables.unwrap_or_default();
+    // A value written in the query is read by its number: no variable may be named as one is.
+    if variables.iter().any(|(name, _)| name.starts_with(|c: char| c.is_ascii_digit())) {
+        return None;
+    }
+    let written = written(&query);
+    Some(Body { query, operation, variables, written })
 }
 
 /// The value of a variable that is bound, not compiled into the statement: a GraphQL Int, or a
@@ -60,7 +81,7 @@ pub fn bindable(text: &str) -> Option<Value> {
 
 /// Whether the compiler may write the text as a TIMESTAMP literal (sql_where._ISO_DATE_RE, whose
 /// digits are any script's): four characters and a hyphen begin every one.
-fn dated(text: &str) -> bool {
+pub(crate) fn dated(text: &str) -> bool {
     text.chars().nth(4) == Some('-')
 }
 
