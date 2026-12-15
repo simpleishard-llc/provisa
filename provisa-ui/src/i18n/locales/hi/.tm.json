@@ -356,6 +356,8 @@
   "hi/adminPage.json::adminPage.setting.group.flight": "Arrow Flight",
   "hi/adminPage.json::adminPage.setting.group.general": "General and HTTP",
   "hi/adminPage.json::adminPage.setting.group.grpc": "gRPC",
+  "hi/adminPage.json::adminPage.setting.group.minted_flight": "Arrow Flight for minted tokens",
+  "hi/adminPage.json::adminPage.setting.group.minted_pgwire": "PostgreSQL wire for minted tokens",
   "hi/adminPage.json::adminPage.setting.group.pgwire": "PostgreSQL wire",
   "hi/adminPage.json::adminPage.setting.invalidJson": "Enter a valid JSON object.",
   "hi/adminPage.json::adminPage.setting.loadFailed": "Could not load the settings: {{error}}",
