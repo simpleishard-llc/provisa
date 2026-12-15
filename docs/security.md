@@ -478,6 +478,10 @@ A rule of your own that names a secret (`${secret:NAME}`) replaces that secret's
 
 The audit log keeps each statement readable. In a SQL statement only a string literal that stands where a credential does is replaced, together with held random values and the built-in patterns inside literals, so no comment or quote in a statement can hide the tables and columns it read.
 
+A SQL statement's credential is hidden where the statement names its position: after a keyword or an option key (`PASSWORD`, `IDENTIFIED BY`, `SECRET`, a dotted setting such as `fs.azure.account.key.<account>.dfs.core.windows.net` with a credential word in any part), after a connection-string or address key, in a Trino catalog property whose name holds a credential word (`bigquery.credentials-key`), and in a table function argument that the function's documented signature makes the credential (ClickHouse `s3` and `remote`, `postgresql`, `mysql` and `mongodb`). A statement inside a `DO` body or an `EXECUTE` string is read the same way, whatever the body's quoting.
+
+A value that is a credential only because of its place in an argument list or a `VALUES` row is not hidden. This is a stated limit. Examples are the key passed to `crypt` or `pgp_sym_encrypt`, a password inserted with `INSERT ... VALUES`, and the arguments of `sp_addlinkedsrvlogin` and `sp_password`. Keep such values out of statement text: bind them as parameters, or reference a secret.
+
 A credential that your organization's own store or source signs in with is matched only in your organization's text. Only the logins Provisa opens its own control planes with are matched in every organization's text. A caller that has signed in to no organization has its errors redacted with the deployment's values only, and a request that fails validation (HTTP 422) is answered without the input it sent.
 
 In a sandbox, and on a server of many organizations, your organization's rules cannot use `${env:NAME}`. Saving one is refused with `redaction.server_reference`. Use `${secret:NAME}` from your organization's vault instead. The deployment's own organization keeps `${env:NAME}`.
