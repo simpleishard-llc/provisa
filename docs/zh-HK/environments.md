@@ -150,7 +150,7 @@ provisa env merge --org acme --from dev --into prod --message "Mask customer ema
 
 每個執行個體的每個 worker 都會在傳播間隔內取得變更，預設為 2 秒。變更到達時已在執行的請求，可能會以其開始時的模型完成。
 
-要確保變更對一切生效，請重新啟動。撤銷存取權後，務必重新啟動。
+要確保變更對一切生效，請重新啟動。收窄角色或其列篩選器後，務必重新啟動。收回授予、成員資格、帳戶或權杖無需重新啟動：它[在 5 秒內](security.md#when-a-change-takes-hold)生效。
 
 請在「部署設定」頁面的「並行」之下，以**設定重新載入間隔**設定此間隔。在設定檔中，它是 `server.config_reload_interval`：
 

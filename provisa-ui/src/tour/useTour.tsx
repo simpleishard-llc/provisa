@@ -89,6 +89,9 @@ function demoTrackDone(stamp: string): boolean {
   return getStored(DEMO_TRACK_DONE_KEY) === stamp;
 }
 
+/** The hand-offs the tour has made: each one's id, so the page that takes it can say so. */
+let handoffs = 0;
+
 /** Two frames: long enough for React to commit what a navigation hand-off changed. */
 /** The hand-offs the tour has made: each one's id, so the page that takes it can say so. */
 let handoffs = 0;

@@ -9,11 +9,12 @@
 // permission from the copyright holder.
 
 // REQ-2282 (A SEARCH PAGE): a search's results and the columns it could not search, as the Search
-// page lists them.
+// page lists them; while it runs, the sources still searching, and the results that arrived after
+// those shown (SEARCH STREAMS BY DATABASE).
 
 import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
-import { Badge, Group, Highlight, Table, Text } from "@mantine/core";
+import { Badge, Button, Group, Highlight, Loader, Table, Text } from "@mantine/core";
 import {
   NOT_SEARCHED_REASONS,
   keywordsOf,
@@ -21,12 +22,59 @@ import {
   type SearchColumn,
   type SearchHit,
   type SearchMention,
+  type SearchSource,
 } from "../../api/searchText";
 import { EntityLink, EntityPageLink } from "../../components/EntityLink";
+import { CancelButton } from "../../components/form/CancelButton";
 import { entityRowHref } from "../../components/graph3d/nodeHref";
 import { ListCell } from "../../components/list/ListCell";
 import { ListRow } from "../../components/list/ListTable";
 import { SortGroupTable } from "../../components/list/SortGroupTable";
+import type { StreamedSearch, UnfinishedSource } from "./useStreamedSearch";
+
+/** A source by its name; the document library by the page's. */
+function useSourceName() {
+  const { t } = useTranslation();
+  return (source: SearchSource) => source ?? t("searchPage.library");
+}
+
+/** While a search runs, the sources still searching and Cancel; then that it was cancelled. Above
+ *  the list, the results that arrived after those shown, to show when the reader chooses. */
+export function SearchProgress({ search }: { search: StreamedSearch }) {
+  const { t } = useTranslation();
+  const name = useSourceName();
+  return (
+    <>
+      {search.state === "searching" && (
+        <Group gap="xs" mb="xs" data-testid="search-running">
+          <Loader size="xs" />
+          <Text size="sm">
+            {search.running === null || search.running.length === 0
+              ? t("searchPage.searching")
+              : t("searchPage.running", { sources: search.running.map(name).join(", ") })}
+          </Text>
+          <CancelButton onClick={search.cancel} testId="search-cancel" />
+        </Group>
+      )}
+      {search.state === "cancelled" && (
+        <Text size="sm" c="dimmed" mb="xs" data-testid="search-cancelled">
+          {t("searchPage.cancelled")}
+        </Text>
+      )}
+      {search.waiting > 0 && (
+        <Button
+          size="xs"
+          variant="light"
+          mb="xs"
+          onClick={search.showWaiting}
+          data-testid="search-new-results"
+        >
+          {t("searchPage.newResults", { count: search.waiting })}
+        </Button>
+      )}
+    </>
+  );
+}
 
 const placeText = (p: { domain: string; table: string; column: string }) =>
   `${p.domain} · ${p.table} · ${p.column}`;
@@ -186,12 +234,32 @@ export function SearchResults({
   );
 }
 
-/** The columns the search could not read, each with why. */
-export function SkippedColumns({ skipped }: { skipped: NotSearched[] }) {
+/** A row of what the search did not search: a column, or a whole source that never answered. */
+interface Skipped {
+  place: string;
+  reason: string;
+}
+
+/** The columns the search could not read, and the sources that never answered, each with why. */
+export function SkippedColumns({
+  skipped,
+  unfinished,
+}: {
+  skipped: NotSearched[];
+  unfinished: UnfinishedSource[];
+}) {
   const { t } = useTranslation();
+  const name = useSourceName();
   // A reason this build of the UI has no words for is shown in the server's.
   const reason = (s: NotSearched) =>
     s.reason in NOT_SEARCHED_REASONS ? t(NOT_SEARCHED_REASONS[s.reason]) : s.reason;
+  const rows: Skipped[] = [
+    ...unfinished.map((u) => ({
+      place: name(u.source),
+      reason: t(`searchPage.reason.${u.reason}`),
+    })),
+    ...skipped.map((s) => ({ place: placeText(s), reason: reason(s) })),
+  ];
   return (
     <>
       <Text fw={600} size="sm" mt="md" mb="xs">
@@ -200,18 +268,18 @@ export function SkippedColumns({ skipped }: { skipped: NotSearched[] }) {
       <SortGroupTable
         testPrefix="search-skipped"
         testId="search-skipped"
-        rows={skipped}
+        rows={rows}
         columns={[
-          { key: "column", label: t("searchPage.columnColumn"), sortValue: placeText },
-          { key: "reason", label: t("searchPage.columnReason"), sortValue: reason },
+          { key: "column", label: t("searchPage.columnColumn"), sortValue: (s) => s.place },
+          { key: "reason", label: t("searchPage.columnReason"), sortValue: (s) => s.reason },
         ]}
         headers={[{ col: "column" }, { col: "reason" }]}
         colSpan={2}
-        rowKey={placeText}
+        rowKey={(s) => s.place}
         render={(s) => (
-          <ListRow key={placeText(s)} testId="search-skipped-row">
-            <Table.Td>{placeText(s)}</Table.Td>
-            <Table.Td>{reason(s)}</Table.Td>
+          <ListRow key={s.place} testId="search-skipped-row">
+            <Table.Td>{s.place}</Table.Td>
+            <Table.Td>{s.reason}</Table.Td>
           </ListRow>
         )}
       />

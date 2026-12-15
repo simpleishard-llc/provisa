@@ -874,6 +874,36 @@ describe("SettingsCatalogPanel", () => {
     );
   });
 
+  // REQ-2282 (amended 2026-12-14, SEARCH STREAMS BY DATABASE): the operator's text search time limit.
+  it("shows the text search time limit in the limits card and saves it", async () => {
+    const limit = mk({
+      key: "search.text_time_limit",
+      type: "float",
+      value: 30,
+      stored: null,
+      default: 30,
+      source: "default",
+      min: 1,
+      max: undefined,
+    });
+    fetchMock.mockResolvedValue({
+      snapshot_ttl_seconds: 5,
+      pending_restart: [],
+      cards: [{ id: "limits", settings: [limit] }],
+    });
+    updateMock.mockResolvedValue({ updated: ["search.text_time_limit"], pending_restart: [] });
+    wrap(<SettingsCatalogPanel />);
+    const card = await screen.findByTestId("catalog-card-limits");
+    expect(within(card).getByText("Text search time limit")).toBeInTheDocument();
+    fireEvent.change(within(card).getByTestId(id("search.text_time_limit")), {
+      target: { value: "12" },
+    });
+    fireEvent.click(within(card).getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(updateMock).toHaveBeenCalledWith({ "search.text_time_limit": 12 }, []),
+    );
+  });
+
   it("renders one card per catalog card plus the pending banner", async () => {
     fetchMock.mockResolvedValue(catalog(["server.workers"]));
     wrap(<SettingsCatalogPanel />);
