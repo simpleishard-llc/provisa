@@ -25,12 +25,19 @@ anything a read is decided under. The adapter is told at once, and serves no rea
 another. What changes with no write in this process is looked at by :meth:`_Serving._tend`.
 
 WHAT THE ADAPTER LEAVES TO PYTHON, done by one thread (:meth:`_Serving._tend`): connections for
-psycopg's pool to close, the access log, the metered egress, and the requests' spans and metrics."""
+psycopg's pool to close, the access log, the metered egress, and the requests' spans and metrics.
+
+A SOURCE THAT IS NOT POSTGRESQL. The statement of a kept read of a MySQL, Oracle or SQL Server
+source runs through the source's own Python driver and pool (:class:`_DriverRead`), on threads of
+Python's that take each run from the source's line (:class:`_Lines`); the adapter does the rest of
+the request. Those threads are the pool's size: a run waits its turn in the line within its
+deadline, as a PostgreSQL read waits for its connection."""
 
 # Requirements: REQ-2404, REQ-2403, REQ-596, REQ-1452, REQ-1905, REQ-1910
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import secrets
@@ -132,6 +139,9 @@ class _Serving:
         # The requests whose reads are not kept, though nothing but compiling them says so.
         self._refused: set[_Refused] = set()
         self._refused_under = 0
+        # The lines of the sources whose statements Python's drivers run.
+        self.lines = _Lines(self.adapter)
+        self._cancelling: threading.Thread | None = None
 
     # -- while the application serves -----------------------------------------------------------
 
@@ -143,6 +153,10 @@ class _Serving:
         self._open = True
         model_epochs.watch(self._moved)
         self._tending = spawn_long_lived(self._tend(state), name="http-graphql-adapter")
+        self._cancelling = threading.Thread(
+            target=self._cancel, name="http-graphql-cancels", daemon=True
+        )
+        self._cancelling.start()
 
     async def stop(self) -> None:
         """Serve nothing more. Called once the servers have answered their last request."""
@@ -156,6 +170,10 @@ class _Serving:
         tending, self._tending = self._tending, None
         if tending is not None:
             await tending.wait()
+        self.lines.close_all()
+        cancelling, self._cancelling = self._cancelling, None
+        if cancelling is not None:
+            cancelling.join()
 
     def _moved(self) -> None:
         """Something a read may have been decided under has changed."""
@@ -316,6 +334,7 @@ class _Serving:
                         # Lost to its pool, which opens another; the rest go back.
                         log.exception("a connection could not be given back to its pool")
                 self._settle()
+                self.lines.close_gone(state)
                 if last:
                     return
                 await self._look(state)
@@ -325,6 +344,18 @@ class _Serving:
                 self._open = False
                 self.adapter.publish(None)
                 self._front = None
+
+    def _cancel(self) -> None:
+        """Until the adapter stops: the statement of each run of Python's whose client left is
+        cancelled through its driver, as Python's own request's is (``ClientWatch``)."""
+        from provisa.core.request_deadline import CLIENT_DISCONNECTED
+
+        while True:
+            last = self._stopping.is_set()
+            for deadline in self.adapter.take_cancelled(0.0 if last else _TEND_S):
+                deadline.expire(CLIENT_DISCONNECTED)
+            if last:
+                return
 
     def _settle(self) -> None:
         """The access log, the metered bytes, the spans and the metrics of the requests answered."""
@@ -691,6 +722,8 @@ def _bind_failure(named: str) -> None:
     number, kind, sqlstate, message, fields = failure
 
     def error() -> BaseException:
+        if kind == "raised":
+            return _raised.pop(int(message))
         if kind == "deadline":
             deadline = request_deadline.current()
             assert deadline is not None  # every request has one (REQ-1905)
@@ -822,8 +855,9 @@ def _check_answer(plan: Any, *, cached: bool) -> None:
 
 
 def _check_plan(answered: Any, state: Any) -> None:
-    """Whether the field was one statement on a PostgreSQL source, whose values every request of
-    the read gives."""
+    """Whether the field was one statement on a PostgreSQL source, or on a source whose Python
+    driver runs it for the adapter (:func:`_run_by_python`), whose values every request of the
+    read gives."""
     from provisa.executor.drivers.postgresql import PostgreSQLDriver
     from provisa.transpiler.router import Route
 
@@ -833,9 +867,12 @@ def _check_plan(answered: Any, state: Any) -> None:
     if plan.cache_opt_in:
         raise _Pythons("its answer is kept by the response cache, which had none")
     pools = state.source_pools
-    if not pools.has(plan.source_id) or type(pools.get(plan.source_id)) is not PostgreSQLDriver:
-        raise _Pythons("its source is not PostgreSQL")
-    if answered.libpq_columns is None:
+    if not pools.has(plan.source_id):
+        raise _Pythons("its source is not open")
+    driver = pools.get(plan.source_id)
+    if type(driver) is not PostgreSQLDriver and not _run_by_python(driver):
+        raise _Pythons(f"its source's driver, {type(driver).__name__}, runs no statement for it")
+    if type(driver) is PostgreSQLDriver and answered.libpq_columns is None:
         raise _Pythons("the encoder does not read one of its columns from libpq")
     if compiled.api_args or compiled.gql_remote_extra_selections:
         raise _Pythons("part of it is asked of an API")
@@ -854,9 +891,35 @@ def _check_cut(fields: list[Any], state: Any) -> None:
         compiled = f.compiled
         if compiled.single_row or (compiled.is_aggregate and not compiled.has_nodes):
             continue
-        most = row_bound(f.plan.bound_statement(state.source_pools))
+        if _run_by_python(state.source_pools.get(f.plan.source_id)):
+            most = _stated_bound(f.plan.direct.tree, f.plan.exec_params or [])
+        else:
+            most = row_bound(f.plan.bound_statement(state.source_pools))
         if most is None or most > _STREAM_BATCH_ROWS:
             raise _Pythons("a row limit may cut it past one batch")
+
+
+def _stated_bound(tree: Any, values: list[Any]) -> int | None:  # noqa: ANN401 -- a lowered tree
+    """The most rows a lowered statement can return, when its outermost row count says so (a
+    LIMIT, TOP or FETCH FIRST, in whichever form its dialect writes it): a number, or a value bound
+    as ``$N``. None when it states none. (REQ-913: read from the tree, never the text.)"""
+    import sqlglot.expressions as exp
+
+    stated = tree.args.get("limit")
+    if isinstance(stated, exp.Limit):
+        count = stated.expression
+    elif isinstance(stated, exp.Fetch):
+        count = stated.args.get("count")
+    else:
+        stated = tree.args.get("fetch")
+        count = stated.args.get("count") if isinstance(stated, exp.Fetch) else None
+    if isinstance(count, exp.Literal) and count.is_int:
+        return int(count.this)
+    if isinstance(count, exp.Parameter) and isinstance(count.this, exp.Literal):
+        at = int(count.this.this) - 1
+        value = values[at] if 0 <= at < len(values) else None
+        return value if type(value) is int else None
+    return None
 
 
 # -- which variables a kept read binds ------------------------------------------------------------
@@ -1020,6 +1083,30 @@ def _kept_field(
         parts = path.split(".")
         nested.update(".".join(parts[:n]) for n in range(1, len(parts) + 1))
     kind = "aggregate" if compiled.is_aggregate else "one" if compiled.single_row else "rows"
+    to_one = {path: dumps(to_one_truncated(path).as_dict()).decode() for path in nested}
+    cut_at = None if plan.row_limit is None else plan.row_limit.limit
+    driver = state.source_pools.get(plan.source_id)
+    if _run_by_python(driver):
+        assert _serving is not None  # _keep()
+        read = _DriverRead(
+            driver,
+            plan.direct,
+            state.source_pools.bind_style(plan.source_id),
+            compiled.columns,
+            written_by(plan),
+            kind,
+            compiled.result_limit,
+            compiled.agg_alias if compiled.is_aggregate else None,
+        )
+        return http_graphql.Field.by_python(
+            dumps(compiled.root_field) + b":",
+            template,
+            _serving.lines.line(driver, plan.source_id),
+            read,
+            list=kind == "rows",
+            cut_at=cut_at,
+            record=_owed(record),
+        )
     return http_graphql.Field(
         dumps(compiled.root_field) + b":",
         template,
@@ -1029,8 +1116,8 @@ def _kept_field(
         kind=kind,
         limit=compiled.result_limit,
         alias=compiled.agg_alias if compiled.is_aggregate else None,
-        to_one={path: dumps(to_one_truncated(path).as_dict()).decode() for path in nested},
-        cut_at=None if plan.row_limit is None else plan.row_limit.limit,
+        to_one=to_one,
+        cut_at=cut_at,
         record=_owed(record),
     )
 
@@ -1064,3 +1151,211 @@ def _template(org_id: str, plans: list[Any], *, cached: bool) -> ServedTemplate 
     if span is None and not statements:
         return None
     return otel_setup.ServedTemplate(org_id, span, statements)
+
+
+# -- a source whose Python driver runs the statement ----------------------------------------------
+
+
+def _run_by_python(driver: Any) -> bool:
+    """Whether a kept read of ``driver``'s source has its statement run by the driver itself, for
+    the adapter. REQ-2404 (amended 2026-12-14): a direct source that is not PostgreSQL, where its
+    driver's call leaves room under the budget of a request; measured for MySQL, Oracle and SQL
+    Server, the drivers named here. Any other is Python's, request and all."""
+    from provisa.executor.drivers.mysql import MySQLDriver
+    from provisa.executor.drivers.oracle import OracleDriver
+    from provisa.executor.drivers.sqlserver import SQLServerDriver
+
+    return type(driver) in (MySQLDriver, OracleDriver, SQLServerDriver)
+
+
+#: The exceptions runs of Python's raised, by the number the adapter hands back with the request
+#: when it gives the request to Python (``_bind_failure``). A run whose answer had begun is not
+#: handed back: the most kept is bounded, the oldest dropped first.
+_raised: dict[int, BaseException] = {}
+_RAISED_KEPT = 4096
+_raised_numbers = itertools.count()
+_raised_lock = threading.Lock()
+
+
+def _keep_raised(exc: BaseException) -> int:
+    with _raised_lock:
+        number = next(_raised_numbers)
+        while len(_raised) >= _RAISED_KEPT:
+            del _raised[next(iter(_raised))]
+        _raised[number] = exc
+    return number
+
+
+@dataclass(frozen=True)
+class _DriverRead:
+    """A kept root field's statement as its source's Python driver runs it, and how its rows are
+    written: as the Python pipeline runs and writes them (``endpoint._StreamedField``), its rows
+    read from the driver's stream (``_pipeline._direct_plan_rows``) a batch at a time."""
+
+    driver: Any  # DirectDriver
+    statement: Any  # transpile.Lowered: the plan's DIRECT statement
+    style: Any  # the driver's BindStyle
+    columns: list[Any]  # the compiled field's ColumnRefs
+    written_by: str | None
+    kind: str  # "rows", "one" or "aggregate"
+    limit: int | None
+    alias: str | None
+
+    def answer(self, job: Any) -> None:  # noqa: ANN401 -- http_graphql.Job
+        """Runs the statement with ``job``'s values, and hands ``job`` the field's text."""
+        from provisa.api.data.endpoint import _row_kinds
+        from provisa.executor.json_encoders import (
+            _encoded,
+            _encoders,
+            graphql_aggregate,
+            graphql_field,
+            plan_tuples,
+            single_row_body,
+        )
+        from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
+
+        statement = self.statement.bound(self.style, job.values())
+        stream = _now(self.driver.open_stream(statement))
+        try:
+            kinds = _row_kinds(stream)
+            row_batches = _encoders().RowBatches
+            read = 0
+            if self.kind == "rows":
+                writer = _encoders().graphql.open_field(
+                    plan_tuples(self.columns, self.written_by), self.limit
+                )
+                while batch := _now(stream.fetch(_STREAM_BATCH_ROWS)):
+                    read += len(batch)
+                    text = _encoded(lambda: writer.push(row_batches([batch], kinds)))
+                    if text and not job.send(text, read):
+                        return
+                tail, rows, _joined, truncated = _encoded(writer.finish)
+                job.done(tail, read, rows, _warnings(truncated))
+                return
+            batches = []
+            while batch := _now(stream.fetch(_STREAM_BATCH_ROWS)):
+                read += len(batch)
+                batches.append(batch)
+            if self.kind == "aggregate":
+                assert self.alias is not None  # _kept_field
+                body = graphql_aggregate(
+                    row_batches(batches, kinds), self.columns, self.alias, self.written_by
+                )
+                job.done(body, read, 0, [])
+                return
+            answer = graphql_field(
+                row_batches(batches, kinds), self.columns, self.limit, self.written_by
+            )
+            job.done(single_row_body(answer), read, answer.rows or 0, _warnings(answer.truncated))
+        finally:
+            _now(stream.close())
+
+
+def _warnings(truncated: list[str]) -> list[str]:
+    """Each to-one path that matched several rows, as the answer's ``extensions.warnings`` holds
+    its warning."""
+    from provisa.api.json_response import dumps
+    from provisa.executor.serialize import to_one_truncated
+
+    return [dumps(to_one_truncated(path).as_dict()).decode() for path in truncated]
+
+
+def _now(call: Any) -> Any:  # noqa: ANN401 -- a driver's coroutine, and what it returns
+    """A driver's coroutine that never waits (``DirectDriver``: async only for the contract; each
+    call runs synchronously in its thread), run to its end on the calling thread."""
+    try:
+        call.send(None)
+    except StopIteration as done:
+        return done.value
+    call.close()
+    raise RuntimeError(f"{call.__qualname__} waited for an event loop")
+
+
+def _run(job: Any) -> None:  # noqa: ANN401 -- http_graphql.Job
+    """One run, under a deadline that is the request's: its failure is handed to the request."""
+    from provisa.core import request_deadline
+
+    read: _DriverRead = job.reader
+    shield = request_deadline.shielded()
+    deadline = None
+    try:
+        with request_deadline.within(job.remaining_s) as deadline:
+            if not job.begin(deadline):
+                return  # its client left before it began
+            read.answer(job)
+    except Exception as exc:
+        if deadline is not None and deadline.fired:
+            job.expired()
+        else:
+            job.raised(str(exc), _keep_raised(exc))
+    finally:
+        with shield.lock:
+            shield.settle()
+            shield.quiesce()
+
+
+class _Line:
+    """One source's line, and the threads of Python's that run its statements: as many as its
+    pool holds connections."""
+
+    def __init__(self, adapter: http_graphql.Adapter, driver: Any, source_id: str) -> None:
+        self.driver = driver
+        self.source_id = source_id
+        self.line = http_graphql.Line(adapter)
+        self.threads = [
+            threading.Thread(target=self._serve, name=f"http-graphql-{source_id}-{n}", daemon=True)
+            for n in range(driver.pool_max)
+        ]
+        for thread in self.threads:
+            thread.start()
+
+    def _serve(self) -> None:
+        while not self.line.closed:
+            job = self.line.take(_TEND_S)
+            if job is None:
+                continue
+            try:
+                _run(job)
+            except Exception:
+                # One run's failure to be told is that request's; the thread serves the next.
+                log.exception("a run of the source %s was not answered", self.source_id)
+
+    def close(self) -> None:
+        self.line.close()
+
+
+class _Lines:
+    """The line of each source whose statements its Python driver runs for the adapter."""
+
+    def __init__(self, adapter: http_graphql.Adapter) -> None:
+        self._adapter = adapter
+        self._lock = threading.Lock()
+        self._lines: dict[int, _Line] = {}  # by the driver's id: one line per open driver
+
+    def line(self, driver: Any, source_id: str) -> http_graphql.Line:  # noqa: ANN401 -- DirectDriver
+        with self._lock:
+            held = self._lines.get(id(driver))
+            if held is None or held.driver is not driver:
+                held = self._lines[id(driver)] = _Line(self._adapter, driver, source_id)
+            return held.line
+
+    def close_gone(self, state: Any) -> None:
+        """Closes the line of each driver closed, or no longer its source's."""
+        pools = state.source_pools
+        with self._lock:
+            gone = [
+                key
+                for key, held in self._lines.items()
+                if not held.driver.is_connected
+                or not pools.has(held.source_id)
+                or pools.get(held.source_id) is not held.driver
+            ]
+            closed = [self._lines.pop(key) for key in gone]
+        for held in closed:
+            held.close()
+
+    def close_all(self) -> None:
+        with self._lock:
+            closed, self._lines = list(self._lines.values()), {}
+        for held in closed:
+            held.close()

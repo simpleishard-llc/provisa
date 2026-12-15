@@ -127,6 +127,17 @@ class MySQLDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
             raise RuntimeError("MySQLDriver is not connected")
         return self._pool
 
+    @property
+    def pool_name(self) -> str:
+        """The name the source's pool is opened under (REQ-2404: what a kept read names it by)."""
+        return str(self._require_pool().counts()["name"])
+
+    @property
+    def pool_max(self) -> int:
+        """The most connections the source's pool opens in this worker (REQ-2404: the threads
+        that run its kept reads' statements)."""
+        return self._require_pool().maxsize
+
     def _kill_query(self, thread_id: int) -> None:
         """Cancel the statement running on server thread ``thread_id`` from a second connection."""
         assert self._connect is not None

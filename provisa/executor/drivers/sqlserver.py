@@ -83,6 +83,17 @@ class SQLServerDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
             raise RuntimeError("SQLServerDriver is not connected")
         return self._pool
 
+    @property
+    def pool_name(self) -> str:
+        """The name the source's pool is opened under (REQ-2404: what a kept read names it by)."""
+        return str(self._require_pool().counts()["name"])
+
+    @property
+    def pool_max(self) -> int:
+        """The most connections the source's pool opens in this worker (REQ-2404: the threads
+        that run its kept reads' statements)."""
+        return self._require_pool().maxsize
+
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
     async def execute(self, statement: BoundStatement) -> QueryResult:
         args = statement.args(self.bind_style)

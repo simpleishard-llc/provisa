@@ -14,30 +14,34 @@ pub struct PyAdapter;
 
 #[cfg(unix)]
 mod here {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, VecDeque};
     use std::future::poll_fn;
     use std::mem;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Condvar, Mutex, PoisonError};
-    use std::time::{Duration, UNIX_EPOCH};
+    use std::time::{Duration, Instant, UNIX_EPOCH};
 
     use json_encoder::kept::{KeptField, KeptWriter, Kind};
     use ops_audit::python::{haste, PyQueue};
     use ops_audit::{Bounded, Event, Haste, Queue, Record, Refused};
-    use ops_bind::python::PyTemplate;
+    use ops_bind::python::{given_back, PyTemplate};
+    use ops_bind::Value;
     use ops_pgexec::lender::{Grant, Place};
     use ops_pgexec::python::{Owner, PyLender};
-    use ops_pgexec::{After, Failure, Lent, RawResult};
+    use ops_pgexec::{After, Cancelled, Failure, Lent, RawResult};
     use ops_plans::python::PyEpochs;
     use ops_plans::{Destination, Kept, Room};
     use ops_redis::python::PyStore;
     use ops_token::python::PyPrincipals;
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
-    use pyo3::types::PyBytes;
+    use pyo3::types::{PyBytes, PyList};
+    use tokio::sync::mpsc;
 
     use crate::{
-        json, Adapter, Ask, Cached, Connection, Connections, Encoder, Field, Front, HitHeaders, Org, Pending, Reads,
-        Recorder, Said, Secured, Seen, Served, Tracer, Unwritten, Writing,
+        json, Adapter, Ask, Cached, Cancel, Connection, Connections, Encoder, Fault, Field, Front, HitHeaders, Org,
+        Part, Pending, Reads, Recorder, Run, Said, Secured, Seen, Served, Started, Statements, Tracer, Unwritten,
+        Writing,
     };
 
     /// What a kept plan costs beside its texts: its slots, its encoder's plan, its records.
@@ -131,6 +135,252 @@ mod here {
                     }
                 }
             })
+        }
+    }
+
+    /// The deadlines of Python's runs whose clients left, for Python to end (`take_cancelled`).
+    #[derive(Default)]
+    struct Cancels {
+        held: Mutex<Vec<Py<PyAny>>>,
+        any: Condvar,
+    }
+
+    impl Cancels {
+        fn put(&self, deadline: Py<PyAny>) {
+            self.held.lock().unwrap_or_else(PoisonError::into_inner).push(deadline);
+            self.any.notify_one();
+        }
+
+        fn take(&self, timeout: Duration) -> Vec<Py<PyAny>> {
+            let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+            let waited = self.any.wait_timeout_while(held, timeout, |held| held.is_empty());
+            mem::take(&mut *waited.unwrap_or_else(PoisonError::into_inner).0)
+        }
+    }
+
+    /// Whether a run's client has left, and the deadline Python runs it under once it has begun.
+    struct Begun {
+        left: bool,
+        deadline: Option<Py<PyAny>>,
+    }
+
+    /// One run of a statement, from the request that asks for it to the thread of Python's that
+    /// runs it.
+    struct Job {
+        /// What runs the field's statement and writes its text: http_graphql._DriverRead.
+        reader: Arc<Py<PyAny>>,
+        values: Vec<Value>,
+        until: Instant,
+        parts: mpsc::Sender<Part>,
+        begun: Arc<Mutex<Begun>>,
+    }
+
+    /// The request's hold on its run.
+    struct Asked {
+        begun: Arc<Mutex<Begun>>,
+        cancels: Arc<Cancels>,
+    }
+
+    impl Cancel for Asked {
+        fn cancel(&self, why: Cancelled) {
+            // A deadline, or the server stopping, ends Python's run by itself: its deadline is the
+            // request's, and the server's stop ends every deadline.
+            if why != Cancelled::ClientGone {
+                return;
+            }
+            let mut begun = self.begun.lock().unwrap_or_else(PoisonError::into_inner);
+            begun.left = true;
+            if let Some(deadline) = begun.deadline.take() {
+                self.cancels.put(deadline);
+            }
+        }
+    }
+
+    /// The runs waiting for one of the threads of Python's that run a source's statements.
+    struct Waiting {
+        jobs: Mutex<VecDeque<Job>>,
+        any: Condvar,
+        closed: AtomicBool,
+        cancels: Arc<Cancels>,
+    }
+
+    impl Waiting {
+        fn held(&self) -> std::sync::MutexGuard<'_, VecDeque<Job>> {
+            self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+    }
+
+    impl Waiting {
+        fn closed(&self) -> bool {
+            self.closed.load(Ordering::Acquire)
+        }
+    }
+
+    /// One root field's statement, run from its source's line.
+    struct Lined {
+        line: Arc<Waiting>,
+        reader: Arc<Py<PyAny>>,
+    }
+
+    impl Statements for Lined {
+        fn start(&self, values: Vec<Value>, until: Instant) -> Option<Started> {
+            let (parts, given) = mpsc::channel(1);
+            let begun = Arc::new(Mutex::new(Begun { left: false, deadline: None }));
+            let line = &self.line;
+            {
+                let mut jobs = line.held();
+                // Looked at under the lock `close` empties the line with.
+                if line.closed() {
+                    return None;
+                }
+                jobs.push_back(Job { reader: self.reader.clone(), values, until, parts, begun: begun.clone() });
+            }
+            line.any.notify_one();
+            Some(Started { parts: given, run: Box::new(Asked { begun, cancels: line.cancels.clone() }) })
+        }
+
+        fn closed(&self) -> bool {
+            self.line.closed()
+        }
+    }
+
+    /// A source's statements as its Python driver runs them: the line Python's threads take each
+    /// run from (REQ-2404).
+    #[pyclass(name = "Line", module = "provisa._encoders.http_graphql", frozen)]
+    pub struct PyLine(Arc<Waiting>);
+
+    #[pymethods]
+    impl PyLine {
+        #[new]
+        fn new(adapter: &PyAdapter) -> Self {
+            Self(Arc::new(Waiting {
+                jobs: Mutex::default(),
+                any: Condvar::new(),
+                closed: AtomicBool::new(false),
+                cancels: adapter.3.clone(),
+            }))
+        }
+
+        /// The next run, waiting at most `timeout_s` for one; None when there is none, or the line
+        /// is closed. A run whose request has stopped waiting is not given.
+        fn take(&self, py: Python<'_>, timeout_s: f64) -> PyResult<Option<PyJob>> {
+            let timeout = seconds("timeout_s", timeout_s)?;
+            let waiting = self.0.clone();
+            let job = py.allow_threads(move || {
+                let held = waiting.held();
+                let (mut held, _) = waiting
+                    .any
+                    .wait_timeout_while(held, timeout, |jobs| jobs.is_empty() && !waiting.closed())
+                    .unwrap_or_else(PoisonError::into_inner);
+                while let Some(job) = held.pop_front() {
+                    if !job.parts.is_closed() {
+                        return Some(job);
+                    }
+                }
+                None
+            });
+            Ok(job.map(|job| PyJob(Mutex::new(Some(job)))))
+        }
+
+        /// Runs nothing more: each run still waiting is Python's, as its request is.
+        fn close(&self) {
+            let dropped = {
+                let mut jobs = self.0.held();
+                self.0.closed.store(true, Ordering::Release);
+                mem::take(&mut *jobs)
+            };
+            drop(dropped);
+            self.0.any.notify_all();
+        }
+
+        #[getter]
+        fn closed(&self) -> bool {
+            self.0.closed()
+        }
+    }
+
+    /// One run, in the hands of the thread of Python's running it.
+    #[pyclass(name = "Job", module = "provisa._encoders.http_graphql", frozen)]
+    pub struct PyJob(Mutex<Option<Job>>);
+
+    impl PyJob {
+        fn held(&self) -> std::sync::MutexGuard<'_, Option<Job>> {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        /// Hands the request `part`, waiting while it has not taken the one before: whether it
+        /// still waits for the run. The last part ends the job.
+        fn give(&self, py: Python<'_>, part: Part, last: bool) -> bool {
+            let parts = {
+                let mut held = self.held();
+                let Some(job) = held.as_ref() else { return false };
+                let parts = job.parts.clone();
+                if last {
+                    *held = None;
+                }
+                parts
+            };
+            py.allow_threads(move || parts.blocking_send(part).is_ok())
+        }
+    }
+
+    #[pymethods]
+    impl PyJob {
+        /// What runs the statement and writes the field's text.
+        #[getter]
+        fn reader(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+            let held = self.held();
+            let job = held.as_ref().ok_or_else(|| PyValueError::new_err("the run has ended"))?;
+            Ok(job.reader.clone_ref(py))
+        }
+
+        /// The statement's values, `$1` first, as the Python values the plan's own were.
+        fn values<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+            let held = self.held();
+            let job = held.as_ref().ok_or_else(|| PyValueError::new_err("the run has ended"))?;
+            let values = job.values.iter().map(|v| given_back(py, v)).collect::<PyResult<Vec<_>>>()?;
+            PyList::new(py, values)
+        }
+
+        /// The seconds left before the request's deadline.
+        #[getter]
+        fn remaining_s(&self) -> f64 {
+            self.held().as_ref().map_or(0.0, |job| job.until.saturating_duration_since(Instant::now()).as_secs_f64())
+        }
+
+        /// The run begins under `deadline`, which is ended if the client leaves: false when it
+        /// has already, and nothing is to be run.
+        fn begin(&self, deadline: Py<PyAny>) -> bool {
+            let held = self.held();
+            let Some(job) = held.as_ref() else { return false };
+            let mut begun = job.begun.lock().unwrap_or_else(PoisonError::into_inner);
+            if begun.left || job.parts.is_closed() {
+                return false;
+            }
+            begun.deadline = Some(deadline);
+            true
+        }
+
+        /// More of the field's text; `read`, the rows the source has given so far. False when the
+        /// request no longer waits for it.
+        fn send(&self, py: Python<'_>, text: &[u8], read: u64) -> bool {
+            self.give(py, Part::Text(text.to_vec(), read), false)
+        }
+
+        /// The end of the field's text.
+        fn done(&self, py: Python<'_>, text: &[u8], read: u64, rows: u64, warnings: Vec<String>) -> bool {
+            let warnings = warnings.into_iter().map(Into::into).collect();
+            self.give(py, Part::Done { text: text.to_vec(), read, rows, warnings }, true)
+        }
+
+        /// The request's time ran out.
+        fn expired(&self, py: Python<'_>) -> bool {
+            self.give(py, Part::Deadline, true)
+        }
+
+        /// The driver or the encoder raised: what it said, and the number Python keeps it under.
+        fn raised(&self, py: Python<'_>, said: String, kept: u64) -> bool {
+            self.give(py, Part::Raised { said, kept }, true)
         }
     }
 
@@ -263,13 +513,18 @@ mod here {
         Duration::try_from_secs_f64(value).map_err(|e| PyValueError::new_err(format!("{name}: {e}")))
     }
 
+    /// What runs a root field's statement.
+    enum Runs {
+        Pg { lender: Py<PyLender>, encoder: Arc<dyn Encoder> },
+        Python { line: Arc<Waiting>, reader: Arc<Py<PyAny>>, list: bool },
+    }
+
     /// One root field of a kept read.
     #[pyclass(name = "Field", module = "provisa._encoders.http_graphql", frozen)]
     pub struct PyField {
         open: Vec<u8>,
         template: Py<PyTemplate>,
-        lender: Py<PyLender>,
-        encoder: Arc<dyn Encoder>,
+        runs: Runs,
         cut_at: Option<u64>,
         record: Option<Py<PyAny>>,
     }
@@ -295,7 +550,24 @@ mod here {
             let field = Arc::new(KeptField::new(columns, kind, limit, alias, read)?);
             let to_one = Arc::new(to_one.into_iter().map(|(path, warning)| (path, warning.into())).collect());
             let encoder = Arc::new(Written { field, to_one });
-            Ok(Self { open, template, lender, encoder, cut_at, record })
+            Ok(Self { open, template, runs: Runs::Pg { lender, encoder }, cut_at, record })
+        }
+
+        /// A root field whose statement the source's Python driver runs, taken from `line`
+        /// (REQ-2404). `list`: its answer is a list of rows.
+        #[staticmethod]
+        #[pyo3(signature = (open, template, line, reader, *, list, cut_at, record))]
+        fn by_python(
+            open: Vec<u8>,
+            template: Py<PyTemplate>,
+            line: &PyLine,
+            reader: Py<PyAny>,
+            list: bool,
+            cut_at: Option<u64>,
+            record: Option<Py<PyAny>>,
+        ) -> Self {
+            let runs = Runs::Python { line: line.0.clone(), reader: Arc::new(reader), list };
+            Self { open, template, runs, cut_at, record }
         }
     }
 
@@ -350,14 +622,20 @@ mod here {
                 .iter()
                 .map(|field| {
                     let field = field.get();
+                    let run = match &field.runs {
+                        Runs::Pg { lender, encoder } => Run::Pg {
+                            connections: Arc::new(Lends { lender: lender.clone_ref(py), returned: adapter.1.clone() }),
+                            encoder: encoder.clone(),
+                        },
+                        Runs::Python { line, reader, list } => Run::Python {
+                            statements: Arc::new(Lined { line: line.clone(), reader: reader.clone() }),
+                            list: *list,
+                        },
+                    };
                     Ok(Field {
                         open: field.open.clone().into(),
                         template: field.template.get().0.clone(),
-                        connections: Arc::new(Lends {
-                            lender: field.lender.clone_ref(py),
-                            returned: adapter.1.clone(),
-                        }),
-                        encoder: field.encoder.clone(),
+                        run,
                         cut_at: field.cut_at,
                         recorder: recorder(py, queue, field.record.as_ref().map(|r| r.clone_ref(py)))?,
                     })
@@ -510,13 +788,13 @@ mod here {
 
     /// One worker's adapter.
     #[pyclass(name = "Adapter", module = "provisa._encoders.http_graphql", frozen)]
-    pub struct PyAdapter(pub Arc<Adapter>, Arc<Returned>, Arc<Traces>);
+    pub struct PyAdapter(pub Arc<Adapter>, Arc<Returned>, Arc<Traces>, Arc<Cancels>);
 
     #[pymethods]
     impl PyAdapter {
         #[new]
         fn new(secret: &str) -> Self {
-            Self(Arc::new(Adapter::new(secret)), Arc::default(), Arc::default())
+            Self(Arc::new(Adapter::new(secret)), Arc::default(), Arc::default(), Arc::default())
         }
 
         #[pyo3(signature = (front))]
@@ -561,6 +839,10 @@ mod here {
 
         fn take_failure<'py>(&self, py: Python<'py>, named: &str) -> Option<FailureParts<'py>> {
             let (field, failure) = self.0.take_failure(named)?;
+            let failure = match failure {
+                Fault::Statement(failure) => failure,
+                Fault::Raised(kept) => return Some((field, "raised", String::new(), kept.to_string(), Vec::new())),
+            };
             let said = failure.to_string();
             Some(match failure {
                 Failure::Server(e) => {
@@ -570,6 +852,14 @@ mod here {
                 Failure::Deadline | Failure::ClientGone => (field, "deadline", String::new(), said, Vec::new()),
                 Failure::Lost(_) | Failure::NoConnection => (field, "lost", String::new(), said, Vec::new()),
             })
+        }
+
+        /// The deadlines of the runs of Python's whose clients left, for Python to end: waiting at
+        /// most `timeout_s` for one.
+        fn take_cancelled(&self, py: Python<'_>, timeout_s: f64) -> PyResult<Vec<Py<PyAny>>> {
+            let timeout = seconds("timeout_s", timeout_s)?;
+            let cancels = self.3.clone();
+            Ok(py.allow_threads(move || cancels.take(timeout)))
         }
 
         /// The connections to give back to psycopg's pool, waiting at most `timeout_s` for one.
@@ -633,6 +923,8 @@ pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>
     #[cfg(unix)]
     {
         m.add_class::<here::PyField>()?;
+        m.add_class::<here::PyLine>()?;
+        m.add_class::<here::PyJob>()?;
         m.add_class::<here::PyOrg>()?;
         m.add_class::<here::PyFront>()?;
         m.add_function(wrap_pyfunction!(here::bindable, &m)?)?;

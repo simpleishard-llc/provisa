@@ -28,8 +28,9 @@ mod sending;
 pub use answer::{Answer, Outcome};
 #[cfg(unix)]
 pub use front::{
-    Adapter, Cached, CachedTimes, Connection, Connections, Encoder, Field, Front, HitHeaders, LogLine, Org, Pending,
-    Reads, Recorder, Said, Secured, Seen, Served, Tracer, Unwritten, Writing,
+    Adapter, Cached, CachedTimes, Cancel, Connection, Connections, Encoder, Fault, Field, Front, HitHeaders, LogLine,
+    Org, Part, Pending, Reads, Recorder, Run, Said, Secured, Seen, Served, Started, Statements, Tracer, Unwritten,
+    Writing,
 };
 #[cfg(unix)]
 pub use run::Client;
