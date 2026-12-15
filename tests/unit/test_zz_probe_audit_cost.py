@@ -38,11 +38,16 @@ def _tasks() -> dict[int, tuple[str, int]]:
 
 
 @pytest.mark.skipif(not os.path.isdir("/proc/self/task"), reason="probe reads Linux /proc")
-@pytest.mark.parametrize("burners", [0, 4])
-@pytest.mark.parametrize("rep", range(5))
-def test_probe(control_plane, rep, burners):
+@pytest.mark.parametrize("instrumented", [None])
+@pytest.mark.parametrize("burners", [0])
+@pytest.mark.parametrize("rep", range(3))
+def test_probe(control_plane, rep, burners, instrumented):
     import subprocess
     import sys
+
+    from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor
+
+    inst = PsycopgInstrumentor()
 
     procs = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(burners)]
     db = control_plane.org()
@@ -64,6 +69,24 @@ def test_probe(control_plane, rep, burners):
         assert writer.flush(10.0), writer.status()
         sizes.clear()
         names = sorted(t.name for t in threading.enumerate())
+        import gc
+        import json as _json
+        import logging
+        import sys as _sys
+
+        c0 = time.process_time()
+        blob = {"k": list(range(50)), "s": "x" * 200}
+        for _ in range(20000):
+            _json.loads(_json.dumps(blob))
+        calib_ms = (time.process_time() - c0) * 1e3
+        env = (
+            f"calib={calib_ms:.0f}ms inst_now={inst.is_instrumented_by_opentelemetry} "
+            f"handlers={[type(h).__name__ for h in logging.getLogger().handlers]} "
+            f"rootlvl={logging.getLogger().level} gc={gc.get_count()} "
+            f"frozen={gc.get_freeze_count()} objs={len(gc.get_objects())} "
+            f"prof={_sys.getprofile()} trace={_sys.gettrace()} "
+            f"tp={type(__import__('opentelemetry.trace', fromlist=['x']).get_tracer_provider()).__name__}"
+        )
         with heap_frozen_as_a_ready_worker_freezes_it():
             before = _tasks()
             cpu = time.process_time()
@@ -89,8 +112,8 @@ def test_probe(control_plane, rep, burners):
     per.sort(reverse=True)
     detail = ", ".join(f"{tag}={us:.0f}" for us, tag, _ in per[:8])
     raise AssertionError(
-        f"PROBE burners={burners} rep={rep} cpus={os.cpu_count()} proc={proc_us:.0f}us wall={wall_us:.0f}us "
-        f"batches={batches} sizes={sorted(set(sizes))} threads={len(after)} py={names} | {detail}"
+        f"PROBE inst={instrumented} burners={burners} rep={rep} cpus={os.cpu_count()} proc={proc_us:.0f}us wall={wall_us:.0f}us "
+        f"batches={batches} sizes={sorted(set(sizes))} threads={len(after)} py={names} | {detail} || {env}"
     )
 
 
