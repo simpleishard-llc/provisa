@@ -1,6 +1,5 @@
 {
   "mcpExplore": {
-    "title": "MCP",
     "intro": "Chat met een AI-assistent die de catalogus verkent en SQL uitvoert via dezelfde beheerde MCP-tools die externe agents gebruiken.",
     "roleNote": "Actief als rol: {{role}}",
     "noRole": "(geen rol)",

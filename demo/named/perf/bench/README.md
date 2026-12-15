@@ -102,6 +102,16 @@ A request has 30 seconds. One that takes longer is a timeout, counted in its ste
 
 `nested_flags.py` reads the defaults in which the two products differ. It asks each product, as shipped, and Provisa again with the settings that should make them match.
 
+## Provisa against the raw database
+
+```bash
+demo/named/perf/bench/timing.sh --ref SHA --stages raw --machine n2-standard-32
+```
+
+`raw_bench.py` asks what Provisa adds over sending the same statement straight to PostgreSQL. It reads the first 1, 100 and 1,000 trips over HTTP GraphQL, uncached, at 1, 16 and 64 clients, as a role without rules and as `card_analyst`, whose row rule (card-paid trips) and mask (the fare as null) are in the SQL Provisa sends. For each read it takes from PostgreSQL's log the statements Provisa sent after its warm-up, and runs them with Provisa's values through pgbench in prepared mode, from the bench PostgreSQL's own image, on the harness's cores. pgbench reads every result whole. Both sides use one connection a client. Before timing, both sides' rows are checked against PostgreSQL's own rows for the role.
+
+Each step reads the CPU of the client, Provisa and PostgreSQL over its window. At one client the difference between the two sides is the time Provisa adds. At more clients it includes queueing, and the tables label it that way. `raw_bench.py tables DIR/raw.json` prints the tables and the figures behind the two claims.
+
 ## Sanity and chaos
 
 `bench_sanity.py` flags cells that moved 2x or more against the last run on the same VM, and relationships that went the wrong way within a run. `harness_trial.py` writes its report as `<engine>-sanity.json`. A flag needs an explanation and fails nothing by itself.

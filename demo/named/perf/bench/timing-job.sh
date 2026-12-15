@@ -9,6 +9,7 @@
 #   scaling: 1 to 8 product cores
 #   nested: the nested reads against Hasura; nested-detail: over the tables of that stage, the
 #   slower cases taken apart, 1 to 8 CPUs, the check and the report
+#   raw: Provisa against the statement it sent, run straight against PostgreSQL by pgbench
 set -uo pipefail
 source ~/step.sh
 SRC=~/src
@@ -149,6 +150,10 @@ for stage in $STAGES; do
     scaled scaling-3
     # The VM ends at 230 minutes; a round without the indexes takes about 45.
     if up_for 180; then no_index no-index-2 --parts lean --gate-draws 1; fi;;
+  raw)
+    step smoke-raw bench raw_bench.py smoke-raw --sizes 1 100 --clients 1 64 --rounds 1 \
+      --warmup-s 0.5 --window-s 1
+    step raw bench raw_bench.py raw;;
   nested-scaling)
     smoke_scaling
     # shellcheck disable=SC2086
