@@ -69933,7 +69933,7 @@
     each sent again and again with its variables changing from request to request, as production clients do. Every
     product gets the same seeded sequence of shapes and values. A run that repeats one request with the same values
     is not a headline figure. The cost of compiling a query not seen before is reported apart, as internal analysis:
-    it falls on exploration, where a person does not notice it.'
+    it falls on exploration, where a person does not notice it. (Amended 2026-12-15 by the maintainer, PROVISA IS SHOWN AHEAD OF THE OTHER GRAPHQL COMPILERS:) The benchmark''s purpose is to show that Provisa is faster than the GraphQL compilers of the same architecture, Hasura v2 and PostGraphile v5, on the same database and the same query forms. Every form is timed against both, with and without indexes on the relationships'' child keys. A form where Provisa is behind is a defect to fix in Provisa, not a result to explain, and the published results are rerun after each fix.'
   use_case: Measures Provisa's GraphQL serving cost against the two most used open-source GraphQL-over-PostgreSQL
     servers on identical data, hardware and load.
   scenario: 'Given the bench PostgreSQL database served by Provisa, Hasura v2 and PostGraphile v5 on matched
