@@ -201,8 +201,8 @@ def test_the_report_has_the_median_the_spread_and_each_timeout(tmp_path: Path) -
         "90.0 (90.0 to 90.0) | 20.0 (20.0 to 20.0) | over 30 s (over 30 s to over 30 s) | "
         "50.0 (50.0 to 50.0) | 0.0 (0.0 to 0.0) |"
     ) in said
-    assert "| no index | 1 | zone_trips_1 | 1 | Hasura | 0 | 2 | 0 |  |" in said
-    assert "| no index | 1 | zone_trips_1 | Hasura |" in said
+    assert "| no index | lean 1 | zone_trips_1 | 1 | Hasura | 0 | 2 | 0 |  |" in said
+    assert "| no index | lean 1 | zone_trips_1 | Hasura |" in said
 
 
 def test_a_case_of_one_product_alone_is_an_error(tmp_path: Path) -> None:

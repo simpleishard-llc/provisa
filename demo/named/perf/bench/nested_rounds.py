@@ -73,9 +73,10 @@ def _number(value: float, limit_s: float) -> str:
 
 
 def read(directories: Iterable[Path], part: str) -> list[dict[str, Any]]:
-    """Part ``part`` of every round that played it."""
+    """Part ``part`` of every round that played it, each named in ``run`` by the part and its count."""
     files = [d / f"nested-{part}.json" for d in directories]
-    return [json.loads(f.read_text()) for f in files if f.exists()]
+    held = [json.loads(f.read_text()) for f in files if f.exists()]
+    return [p | {"run": f"{part} {n}"} for n, p in enumerate(held, 1)]
 
 
 def past_limit(ms: float | None) -> float:
@@ -178,14 +179,21 @@ def unanswered_rows(rounds: Mapping[str, Sequence[Mapping[str, Any]]]) -> Rows:
     """Every step in which a request timed out or failed."""
     out: Rows = []
     for database, parts in rounds.items():
-        for n, part in enumerate(parts, 1):
+        for part in parts:
             for s in part["steps"]:
                 if s["timeouts"] or s["errors"]:
                     case = (s["form"], s["values_in"], s["clients"])
                     said = "; ".join(s["error_samples"])
                     counts = [s["requests"], s["timeouts"], s["errors"], said]
                     out.append(
-                        [database, n, case_name(case), case[2], NAMED[s["product"]], *counts]
+                        [
+                            database,
+                            part["run"],
+                            case_name(case),
+                            case[2],
+                            NAMED[s["product"]],
+                            *counts,
+                        ]
                     )
     return out
 
@@ -193,9 +201,9 @@ def unanswered_rows(rounds: Mapping[str, Sequence[Mapping[str, Any]]]) -> Rows:
 def uncompared_rows(rounds: Mapping[str, Sequence[Mapping[str, Any]]]) -> Rows:
     """The forms whose rows were not compared, because a product had no answer to compare."""
     return [
-        [database, n, g["form"], ", ".join(NAMED[p] for p in g["failed"])]
+        [database, part["run"], g["form"], ", ".join(NAMED[p] for p in g["failed"])]
         for database, parts in rounds.items()
-        for n, part in enumerate(parts, 1)
+        for part in parts
         for g in part["gate"]
         if "failed" in g
     ]
@@ -339,10 +347,10 @@ def report(
         out += table(head, behind_rows(played[database], limit_s))
     both = {d: [*lean[d], *wide[d]] for d in DATABASES}
     out += ["## Steps in which a request timed out or failed", ""]
-    head = ["Database", "Round", "Form", "Clients", "Product", "Answered", "Timed out", "Failed"]
+    head = ["Database", "Run", "Form", "Clients", "Product", "Answered", "Timed out", "Failed"]
     out += table([*head, "What it said"], unanswered_rows(both))
     out += ["## Forms whose rows were not compared", ""]
-    out += table(["Database", "Round", "Form", "No answer from"], uncompared_rows(both))
+    out += table(["Database", "Run", "Form", "No answer from"], uncompared_rows(both))
     cpu = ("server", "postgresql")
     out += ["## CPU a request", ""]
     out += table(beside_head(cpu), beside(played, cpu, limit_s))
