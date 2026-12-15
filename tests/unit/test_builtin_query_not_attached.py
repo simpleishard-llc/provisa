@@ -177,6 +177,7 @@ def _runtime_row(source_type: str) -> dict:
         # A built-in source's mapping as its save writes it: built-in code, no mode (dev).
         "mapping": {"code": {"kind": "builtin"}, "content_hash": "h1"},
         "max_live_concurrency": None,
+        "pool_max": 10,  # REQ-1909: a sources row always carries it
         "download_from": None,
     }
 
