@@ -581,13 +581,16 @@ main {
    * (relationships-header.spec.ts measures that); the middle track must be a
    * fraction, not `auto`, or the filter collapses to its content width.
    *
-   * Thirds, not 1fr/2fr/1fr: a side track still floors at its content's min-content
-   * width, so once the actions outgrow their share the extra comes out of the LEFT
-   * track and the middle stops being centred. /tables carries the widest action row
-   * (Add table, Add view, Model, two help bubbles, the ERD icon) at ~350px against a
-   * 302px quarter-share — 32px off centre. A third of the header is 403px, which the
-   * row fits inside. */
-  grid-template-columns: 1fr minmax(var(--page-filter-min), 1fr) 1fr;
+   * A side track floors at its content's min-content width, so once the actions
+   * outgrow their share the extra comes out of the LEFT track and the middle stops
+   * being centred. /tables carries the widest action row (Add table, Add view, Model,
+   * the help bubble, the ERD icon) at 380px. So the filter is a third of the header
+   * while a third holds that row, gives way to it below that (beside the section's
+   * list a 1280px window leaves a 1032px header), and stays near a quarter after. */
+  grid-template-columns:
+    1fr
+    minmax(var(--page-filter-min), clamp(23.5%, 100% - 49.5rem, (100% - 1.5rem) / 3))
+    1fr;
   align-items: center;
   gap: 0.75rem;
   margin-bottom: 1rem;
