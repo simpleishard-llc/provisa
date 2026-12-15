@@ -1,6 +1,5 @@
 {
   "mcpExplore": {
-    "title": "MCP",
     "intro": "与 AI 助手对话，它会通过外部代理所用的受治理 MCP 工具浏览目录并为您运行 SQL。",
     "roleNote": "当前角色：{{role}}",
     "noRole": "（无角色）",
