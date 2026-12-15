@@ -45,6 +45,7 @@ from provisa.core.env_reaper import utcnow
 from provisa.core.environments import PROD, is_env_name
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
     from datetime import datetime
 
     from provisa.auth.models import AuthIdentity
@@ -335,7 +336,18 @@ async def _settle_owner(state, org_id: str, env: str, identity) -> None:
     # being owned: a session served prod holds no owner right, whatever an earlier binding of the
     # same identity settled (bind_owner_capabilities clears it there).
     if identity is not None:
-        await bind_owner_capabilities(state.admin_db, org_id, env, identity)
+
+        async def _held_now() -> set[str]:
+            # A wire session's identity carries no roles of its own: what its principal holds is
+            # read for each statement, in the environment that serves it (REQ-1602), as the
+            # surfaces read the roles it acts as (held_assignments.sign_in_roles).
+            from provisa.auth.held_assignments import held_assignments
+            from provisa.core.request_context import serving
+
+            with serving(org_id, env):
+                return {a.role_id for a in await held_assignments(state, identity, org_id)}
+
+        await _bind_owner(state.admin_db, org_id, env, identity, _held_now)
 
 
 async def bind_owner_capabilities(
@@ -350,23 +362,46 @@ async def bind_owner_capabilities(
 
     prod is never asked about: the row provisioning writes has no creator, and its rights are the
     org's own, held the ordinary way.
+
+    ``identity.roles`` are the roles its principal holds for this request, as its caller settled
+    them (the HTTP auth middleware; a data-change command's acting role): a personal access
+    token's owner rights reach only the scopes among them.
     """
+    from provisa.security.rights import role_ids_from_claims
+
+    async def _settled() -> set[str]:
+        return role_ids_from_claims(identity.roles)
+
+    await _bind_owner(admin_db, org_id, env, identity, _settled)
+
+
+async def _bind_owner(
+    admin_db: "Database | None",
+    org_id: str,
+    env: str,
+    identity: "AuthIdentity",
+    held_now: "Callable[[], Awaitable[set[str]]]",
+) -> None:
+    """:func:`bind_owner_capabilities`, a token's owner rights narrowed to its scopes among
+    ``held_now()``, the roles its principal holds now (read only for a token that owns ``env``)."""
     if env == PROD or admin_db is None or identity.user_id == "anonymous":
         identity.env_capabilities = frozenset()
         return
     from provisa.core import env_authority
 
     within = await env_authority.capabilities_within(admin_db, org_id, env, identity.user_id)
-    from provisa.auth.held_assignments import token_scopes
+    from provisa.auth.held_assignments import live_scopes, token_scopes
 
-    scopes = token_scopes(identity)
-    if within and scopes is not None:
-        # REQ-1263 (amended 2026-12-15, OWNER RIGHTS FOLLOW THE TOKEN'S SCOPES): ownership reaches a
-        # personal access token only as far as its scopes do -- a right no scope carries is not
-        # given by owning the environment. Judged by the org's own prod role definitions, as every
-        # environment right is (org_env_capabilities), never by the environment's own copy.
+    if within and token_scopes(identity) is not None:
+        # REQ-1263 (amended 2026-12-15, OWNER RIGHTS FOLLOW THE TOKEN'S SCOPES; A TOKEN NEVER
+        # OUTLIVES ITS OWNER'S RIGHTS): ownership reaches a personal access token only as far as
+        # its scopes its owner holds now do -- a right no such scope carries is not given by owning
+        # the environment. Judged by the org's own prod role definitions, as every environment
+        # right is (org_env_capabilities), never by the environment's own copy.
         from provisa.auth.middleware import org_env_capabilities
 
+        scopes = live_scopes(identity, await held_now())
+        assert scopes is not None  # a token: token_scopes answered its scopes
         reach = await org_env_capabilities(identity, org_id, scopes)
         if reach is None:
             raise RuntimeError("a personal access token resolved to the unsecured dev principal")

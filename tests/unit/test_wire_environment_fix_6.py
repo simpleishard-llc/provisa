@@ -73,6 +73,8 @@ def _member(credential_env: str | None = None, scopes: list[str] | None = None) 
         identity.credential = "pat"
         identity.credential_id = "hash"
         identity.raw_claims = {"scopes": scopes}
+        # Its owner holds every scope now, as the request's roles were settled (REQ-1263).
+        identity.roles = list(scopes)
     return identity
 
 

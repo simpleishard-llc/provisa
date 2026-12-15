@@ -1442,9 +1442,11 @@ class ProvisaFlightServer(
             finally:
                 temp_tables.unbind(token)
 
+        from provisa.auth.standing import EnvironmentEnded
+
         try:
             return _run_rpc(lambda: self._as_ticket_caller(request, _land))
-        except sessions.ForeignSession as exc:
+        except (sessions.ForeignSession, EnvironmentEnded) as exc:
             raise flight.FlightUnauthorizedError(str(exc)) from exc  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 
     def _flightsql_action(
@@ -1479,17 +1481,21 @@ class ProvisaFlightServer(
 
     @staticmethod
     def _session_owner() -> sessions.Owner:
-        """Who the caller is, as a session is bound to: their identity and org."""
+        """Who the caller is, as a session is bound to: their identity and org, and the
+        environment the call is served (REQ-1596)."""
         from provisa.audit.context import current_audit_identity
-        from provisa.core.request_context import current_org
+        from provisa.core.request_context import active_env, current_org
 
         identity = current_audit_identity()
-        return (identity.user_id if identity is not None else None, current_org.get())
+        return (identity.user_id if identity is not None else None, current_org.get(), active_env())
 
     def _in_flight_session(self, request: dict[str, object], body: Callable[[], T]) -> T:
         """Run ``body`` in the Flight session ``request`` presents, when the store holds it: its
         temporary tables are the ones the caller's statements read and write (REQ-615), as a
-        pgwire session's are. A session begun by another caller is refused."""
+        pgwire session's are. A session begun by another caller is refused; one served another
+        environment than this call's ends, its temporary tables dropped, and the call is refused
+        (REQ-1596), as a pgwire connection ends."""
+        from provisa.auth.standing import EnvironmentEnded
         from provisa.compiler import temp_tables
 
         presented = request.get("flight_session")
@@ -1497,7 +1503,7 @@ class ProvisaFlightServer(
             return body()
         try:
             session = self._sessions.held(str(presented), self._session_owner())
-        except sessions.ForeignSession as exc:
+        except (sessions.ForeignSession, EnvironmentEnded) as exc:
             raise flight.FlightUnauthorizedError(str(exc)) from exc  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         if session is None:
             return body()
@@ -1525,6 +1531,7 @@ class ProvisaFlightServer(
         session's current catalog and schema -- as pgwire answers current_database() and
         current_schema() until the session sets them -- SetSessionOptions sets them, and
         CloseSession ends the session."""
+        from provisa.auth.standing import EnvironmentEnded
         from provisa.proto import Flight_pb2
 
         body = action.body.to_pybytes() if action.body else b""
@@ -1551,7 +1558,7 @@ class ProvisaFlightServer(
                 if not self._sessions.close(session_id, owner):
                     raise _NotFound("no session to close")
                 return flightsql.session_closed()
-            except sessions.ForeignSession as exc:
+            except (sessions.ForeignSession, EnvironmentEnded) as exc:
                 raise flight.FlightUnauthorizedError(str(exc)) from exc  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 
         return [flight.Result(_run_rpc(lambda: self._as_ticket_caller(request, _act)))]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
