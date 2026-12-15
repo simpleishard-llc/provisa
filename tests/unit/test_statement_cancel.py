@@ -229,6 +229,60 @@ def test_a_kill_goes_over_a_connection_outside_the_pool():
     assert said == ["KILL QUERY 42"]
 
 
+@pytest.mark.parametrize("read", ["execute", "open_stream", "engine"])
+def test_a_singlestore_statement_is_killed_by_its_connection_id(read):
+    """SingleStore's handshake carries an id its KILL does not know (warehouse run 49464642310:
+    KILL QUERY 2147491099 answered 1094 "Unknown thread id"): the kill names the statement's
+    CONNECTION_ID(), read before the statement starts. As a source read through SQLAlchemy, and
+    as the SingleStore engine."""
+    from sqlalchemy import create_engine
+
+    from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
+    from provisa.federation.sqlalchemy_runtime import SqlAlchemyFederationRuntime
+
+    statement = _Statement()
+    said: list[str] = []
+
+    class Connection(_Connection):
+        def thread_id(self) -> int:
+            return 2147491099
+
+        def cursor(self) -> Any:
+            return Cursor(self._real.cursor(), self._statement)
+
+    class Cursor(_Cursor):
+        def execute(self, sql: str, *args: Any) -> None:
+            if sql.startswith("KILL"):
+                said.append(sql)
+                self._statement.cancel("kill")
+            elif sql == "SELECT CONNECTION_ID()":
+                assert not statement.cancelled.is_set()  # asked while the connection is idle
+                self._real.execute("SELECT 7451")
+            else:
+                super().execute(sql, *args)
+
+    Connection.__module__ = "singlestoredb.connection"
+    engine = create_engine("sqlite://", creator=lambda: Connection(statement))
+
+    def run_engine() -> None:
+        runtime = SqlAlchemyFederationRuntime(url="sqlite://")
+        runtime._sa = engine
+        runtime._open_side_conn = lambda: Connection(statement)
+        try:
+            list(runtime.run_sync("SELECT * FROM held").iter_rows())
+        finally:
+            runtime.close()
+
+    driver = SQLAlchemyDriver("test")
+    driver._engine = engine
+
+    async def run_driver() -> None:
+        await getattr(driver, read)(authored("SELECT * FROM held"))
+
+    _ends_early(run_engine if read == "engine" else run_driver)
+    assert said == ["KILL QUERY 7451"]
+
+
 # -- JDBC --------------------------------------------------------------------------------------
 
 

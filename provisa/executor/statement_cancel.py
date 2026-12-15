@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import weakref
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -45,10 +46,35 @@ NO_CANCEL: dict[str, str] = {
 }
 
 
+#: The drivers cancelled by ``KILL QUERY`` on a second connection (MySQL has no in-band cancel).
+KILL_QUERY_DRIVERS = ("pymysql", "MySQLdb", "singlestoredb")
+
+#: SingleStore connection ids, by connection: each is asked of the server once.
+_singlestore_ids: weakref.WeakKeyDictionary[Any, int] = weakref.WeakKeyDictionary()
+
+
+def _server_thread_id(dbapi_conn: Any) -> int:
+    """The id ``KILL QUERY`` names the statement on ``dbapi_conn`` by, read while the connection is
+    idle. MySQL's handshake carries it, as the driver's ``thread_id()``. SingleStore's handshake
+    carries an id its ``KILL`` does not know (warehouse run 49464642310: ``KILL QUERY 2147491099``
+    answered 1094 "Unknown thread id"), so SingleStore's is its ``CONNECTION_ID()``."""
+    if driver_of(dbapi_conn) != "singlestoredb":
+        return dbapi_conn.thread_id()
+    if dbapi_conn not in _singlestore_ids:
+        cur = dbapi_conn.cursor()
+        try:
+            cur.execute("SELECT CONNECTION_ID()")
+            ((_singlestore_ids[dbapi_conn],),) = cur.fetchall()
+        finally:
+            cur.close()
+    return _singlestore_ids[dbapi_conn]
+
+
 def _kill_query(dbapi_conn: Any, open_side_conn: Callable[[], Any]) -> Callable[[], None]:
     """The MySQL protocol's cancel: the statement's own connection is busy, so ``KILL QUERY`` for
-    its server thread goes over a short-lived second connection with the same credentials."""
-    thread_id = dbapi_conn.thread_id()
+    its server thread goes over a short-lived second connection with the same credentials. The
+    thread is read here, so this is made before the statement starts."""
+    thread_id = _server_thread_id(dbapi_conn)
 
     def kill() -> None:
         side = open_side_conn()
@@ -96,7 +122,7 @@ def dbapi_cancel(
         return cur.cancel
     if driver == "sqlite3":
         return dbapi_conn.interrupt
-    if driver in ("pymysql", "MySQLdb", "singlestoredb"):
+    if driver in KILL_QUERY_DRIVERS:
         return _kill_query(dbapi_conn, open_side_conn)
     if driver == "exasol":
         return dbapi_conn.connection.abort_query
@@ -123,6 +149,12 @@ def sqlalchemy_cancel(conn: Any) -> Callable[[], None]:
 
     dbapi_conn = conn.connection.dbapi_connection
     running: list[Any] = []
+    # KILL QUERY names a server thread, read while the connection is still idle.
+    kill = (
+        _kill_query(dbapi_conn, lambda: _side_connection(conn.engine))
+        if driver_of(dbapi_conn) in KILL_QUERY_DRIVERS
+        else None
+    )
 
     def started(_conn: Any, cursor: Any, *_: Any) -> None:
         running[:] = [cursor]
@@ -134,6 +166,9 @@ def sqlalchemy_cancel(conn: Any) -> Callable[[], None]:
         if not running:
             return  # no statement has started on the connection
         [cursor] = running
+        if kill is not None:
+            kill()
+            return
         stop = dbapi_cancel(dbapi_conn, cursor, lambda: _side_connection(conn.engine))
         if stop is None:
             stop = getattr(cursor, "cancel", None) or getattr(dbapi_conn, "cancel", None)

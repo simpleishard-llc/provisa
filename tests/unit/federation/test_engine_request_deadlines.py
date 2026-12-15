@@ -369,16 +369,25 @@ def test_sqlalchemy_exasol_aborts_via_its_pyexasol_connection() -> None:
 
 
 def _fake_mysql_conn(module: str, thread_id: int, b: _Blocker) -> Any:
+    """A MySQL-protocol connection whose server thread is ``thread_id``. MySQL's handshake carries
+    it; SingleStore's carries an id its KILL does not know, and CONNECTION_ID() answers it."""
+    singlestore = module.startswith("singlestoredb")
+
     class Connection:
         def thread_id(self) -> int:
-            return thread_id
+            return 2147483648 + thread_id if singlestore else thread_id
 
         def cursor(self) -> Any:
             class _Cur:
                 description = None
 
-                def execute(self, *_: Any) -> None:
+                def execute(self, sql: str, *_: Any) -> None:
+                    if singlestore and sql == "SELECT CONNECTION_ID()":
+                        return
                     b.block()
+
+                def fetchall(self) -> list[tuple[int]]:
+                    return [(thread_id,)]
 
                 def close(self) -> None:
                     pass
