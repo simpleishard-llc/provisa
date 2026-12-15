@@ -84,6 +84,7 @@ def test_the_attached_view_reads_each_renamed_column_by_its_name():
                 federation_hints={},
                 mapping={},
                 max_live_concurrency=None,
+                pool_max=10,  # REQ-1909: a source always carries its pool
                 schema_name="public",
                 table_name="products",
             )

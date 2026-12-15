@@ -101,9 +101,19 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
     placement: "list",
   },
   "/jsonapi": { purpose: p("jsonapi"), docs: "conformance/jsonapi/", placement: "list" },
-  "/odata": { purpose: p("odata"), docs: "odata/", placement: "title" },
+  "/odata": {
+    purpose: p("odata"),
+    more: ["odataPage.description"],
+    docs: "odata/",
+    placement: "list",
+  },
   "/openapi": { purpose: p("openapi"), docs: "conformance/rest/", placement: "list" },
-  "/explore": { purpose: p("explore"), docs: "conformance/mcp/", placement: "title" },
+  "/explore": {
+    purpose: p("explore"),
+    more: ["mcpExplore.intro"],
+    docs: "conformance/mcp/",
+    placement: "list",
+  },
   "/python": { purpose: p("python"), docs: "python-client/", placement: "list" },
   "/notebook": {
     purpose: p("notebook"),

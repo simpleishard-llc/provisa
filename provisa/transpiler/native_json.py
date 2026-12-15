@@ -35,7 +35,7 @@ from dataclasses import dataclass
 import sqlglot.expressions as exp
 
 from provisa.transpiler.form_templates import fill
-from provisa.transpiler.json_member import resolve_members
+from provisa.transpiler.json_member import reads_its_array, resolve_members
 
 from provisa.core.json_refusal import NON_FINITE, JsonRefused
 from provisa.core.native_types import natively_nested
@@ -356,7 +356,9 @@ def resolve_native_json(tree: exp.Expr, dialect: str, product: str | None = None
         if marked is None:
             continue
         column, nested = marked
-        if _projected(node) and _read_natively(nested, dialect):
+        if (_projected(node) and _read_natively(nested, dialect)) or reads_its_array(
+            node, dialect, product
+        ):
             node.replace(column)
             continue
         # The backend's form, its column a hole the column's node takes.

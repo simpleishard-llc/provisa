@@ -535,3 +535,32 @@ async def test_a_restricted_role_reads_neither_the_hidden_rows_nor_the_masked_co
     assert "board member" not in json.dumps(rows) and "internal" not in json.dumps(rows)
     skipped = [r for r in rows if r["not_searched"] is not None]
     assert [(r["column"], r["not_searched"]) for r in skipped] == [("memo", MASKED)]
+
+
+@pytest.mark.parametrize(
+    ("question", "keys"),
+    [("orders", ["2"]), ("arriving", ["1"]), ("deliveries", [])],
+)
+async def test_the_keyword_read_finds_every_dictionary_form_on_the_store(built, question, keys):
+    """REQ-2282: the keyword read, run on each engine, finds a row by any dictionary form of the
+    word typed (orders finds "ordered", arriving finds "arrived"), and never by a different word."""
+    from provisa.pgwire import _pipeline
+    from provisa.vector.text_search import SearchColumn, _as_caller, _keyword_read, words
+
+    def quoted(name: str) -> sqlglot.exp.Column:
+        return sqlglot.exp.column(sqlglot.exp.to_identifier(name, quoted=True))
+
+    col = SearchColumn(
+        companion=_companion("body"),
+        domain=DOMAIN,
+        table="notes",
+        column="body",
+        table_ref=sqlglot.exp.table_("notes", db=DOMAIN, quoted=True),
+        column_sql=quoted("body"),
+        key_sql=(quoted("id"),),
+        state="plain",
+        source="notes_src",
+    )
+    statement = _as_caller(_keyword_read(col, words(question), 10))
+    result = await _pipeline.execute_sql_batch(statement, "analyst", built.state, True)
+    assert sorted(str(row[0]) for row in result.rows) == keys
