@@ -7689,7 +7689,12 @@ def _name_views_as_registered(tree: Any, view_map: Mapping[str, str], gov_ctx: A
     from provisa.compiler.view_expand import view_of
     from provisa.mv.view_read import view_names
 
-    unread = [t for t in tree.find_all(exp.Table) if table_id_of(t, gov_ctx.table_map) is None]
+    # REQ-1366: a name governance reads in other letters is still given the registered one here.
+    unread = [
+        t
+        for t in tree.find_all(exp.Table)
+        if table_id_of(t, gov_ctx.table_map, folded=False) is None
+    ]
     if held := temp_tables.names():  # REQ-615: the session's own, ahead of a view of its name
         unread = [t for t in unread if t.db or held.isdisjoint((t.name, t.name.lower()))]
     if not unread:
