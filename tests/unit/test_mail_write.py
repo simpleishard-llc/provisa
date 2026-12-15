@@ -472,6 +472,49 @@ async def test_a_microsoft_series_is_written_as_a_graph_pattern():
     }
 
 
+#: One occurrence of an all-day weekly series, as Graph lists a series' instances: its original
+#: start is a DateTimeOffset, "always in UTC", all-day or not (event resource, ``originalStart``).
+ALL_DAY_OCCURRENCE = {
+    "id": "o1",
+    "type": "occurrence",
+    "isAllDay": True,
+    "seriesMasterId": "s1",
+    "originalStart": "2026-10-14T00:00:00Z",
+    "start": {"dateTime": "2026-10-14T00:00:00.0000000", "timeZone": "UTC"},
+    "end": {"dateTime": "2026-10-15T00:00:00.0000000", "timeZone": "UTC"},
+}
+
+
+class _SeriesGraph(_Graph):
+    """A series master and its instances in whatever window is asked for."""
+
+    def send(self, method, url, params, headers, body) -> Answer:
+        path = url.split("/v1.0", 1)[1]
+        if method == "GET" and path.endswith("/events/s1/instances"):
+            self.asked.append((method, path, dict(params or {})))
+            return Answer(200, {}, {"value": [ALL_DAY_OCCURRENCE]})
+        return super().send(method, url, params, headers, body)
+
+
+async def test_an_all_day_microsoft_occurrence_is_named_by_its_original_start_at():
+    """Graph states an all-day occurrence's original start as an instant, as it does any other:
+    the row holds it in original_start_at, and a write names the occurrence by it."""
+    stub = _SeriesGraph()
+    events = f"/users/{ADA.replace('@', '%40')}/events"
+    stub.answers[("GET", f"{events}/s1")] = {"id": "s1", "calendar": {"id": "cal1"}}
+    writer = _graph_writer(stub, False)
+    (found,) = await writer.find_events({"series_id": "s1", "original_start_at": "2026-10-14"})
+    assert (found.row["id"], found.row["is_all_day"], found.row["start_date"].isoformat()) == (
+        "o1",
+        True,
+        "2026-10-14",
+    )
+    assert found.row["original_start_at"].isoformat() == "2026-10-14T00:00:00+00:00"
+    assert found.row["original_start_date"] is None
+    with pytest.raises(WriteRefused, match="keeps no original_start_date"):
+        await writer.find_events({"series_id": "s1", "original_start_date": "2026-10-14"})
+
+
 class _TaskGraph(_Graph):
     """To Do with two task lists, on two pages, as Graph answers: a task asked for in a list
     that does not hold it is a 400, not a 404."""

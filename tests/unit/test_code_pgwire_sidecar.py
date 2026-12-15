@@ -376,6 +376,29 @@ def test_a_sidecar_that_cannot_serve_says_why_at_its_start(code, monkeypatch, tm
     assert not running.alive()
 
 
+def test_a_sidecar_that_exits_before_its_hello_is_refused_with_what_it_said(
+    code, monkeypatch, tmp_path
+):
+    """Run 49377761996: a sidecar that exited before Provisa said hello to it raised a bare
+    BrokenPipeError from the hello, not its exit with its last words. Its start here returns only
+    once the process has exited, so every send to it fails."""
+    broken = tmp_path / "sidecar.py"
+    broken.write_text("import sys\nsys.exit('no room for it')\n")
+    monkeypatch.setattr(pgwire_sidecar, "PROGRAM", broken)
+    started = subprocess.Popen
+
+    def exited_first(*args, **kwargs):
+        process = started(*args, **kwargs)
+        process.wait()
+        return process
+
+    monkeypatch.setattr(pgwire_sidecar.subprocess, "Popen", exited_first)
+    running = _sidecar(code, _free_port())
+    with pytest.raises(pgwire_sidecar.ServerExited, match="no room for it"):
+        running.start()
+    assert not running.alive()
+
+
 def _prepared(code, *, content_hash: str = "h1", remote: dict | None = None):
     return SimpleNamespace(
         org_id="acme",

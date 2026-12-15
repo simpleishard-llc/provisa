@@ -69,6 +69,7 @@ class _Google:
     def __init__(self) -> None:
         self.answers: dict[tuple[str, str, str | None], tuple[int, Any]] = {}
         self.asked: list[tuple[str, str, Any]] = []
+        self.params: list[dict[str, str]] = []
 
     def says(self, method: str, path: str, body: Any, *, page=None, status: int = 200) -> None:
         self.answers[(method, path, page)] = (status, body)
@@ -77,6 +78,7 @@ class _Google:
         path = request.url.path
         body = json.loads(request.content) if request.content else None
         self.asked.append((request.method, path, body))
+        self.params.append(dict(request.url.params))
         key = (request.method, path, request.url.params.get("pageToken"))
         status, answer = self.answers.get(
             key, (404, {"error": {"errors": [{"reason": "notFound"}]}})
@@ -189,6 +191,65 @@ async def test_an_all_day_series_has_no_time_zone(google):
     assert (body["start"], body["end"]) == ({"date": "2026-10-13"}, {"date": "2026-10-14"})
 
 
+#: One occurrence of an all-day daily series, as ``events.instances`` gives it: its original
+#: start is a day (``originalStartTime.date``, "yyyy-mm-dd", if this is an all-day event).
+ALL_DAY = {
+    "id": "s2_20261014",
+    "status": "confirmed",
+    "summary": "Leave",
+    "recurringEventId": "s2",
+    "originalStartTime": {"date": "2026-10-14"},
+    "start": {"date": "2026-10-14"},
+    "end": {"date": "2026-10-15"},
+}
+
+
+async def test_an_all_day_occurrence_is_named_by_its_original_start_date(google):
+    """An occurrence of an all-day series has no original start time, only its day: the write
+    names it by series_id and original_start_date, and Google is asked for that day."""
+    instances = f"{EVENTS}/s2/instances"
+    google.says("GET", instances, {"items": [ALL_DAY]})
+    google.says("PATCH", f"{EVENTS}/{ALL_DAY['id']}", ALL_DAY)
+    (found,) = await google.writer.find_events(
+        {"calendar_id": "primary", "series_id": "s2", "original_start_date": "2026-10-14"}
+    )
+    assert google.params[-1]["originalStart"] == "2026-10-14"
+    assert (found.row["id"], found.row["original_start_date"].isoformat()) == (
+        ALL_DAY["id"],
+        "2026-10-14",
+    )
+    assert found.row["original_start_at"] is None
+    await google.writer.update_event(found.handle, {"title": "Leave (half day)"})
+    assert google.asked[-1] == (
+        "PATCH",
+        f"{EVENTS}/{ALL_DAY['id']}",
+        {"summary": "Leave (half day)"},
+    )
+
+
+async def test_an_occurrence_whose_original_start_is_not_the_one_named_is_no_row(google):
+    """Only the occurrence whose original start is the one named is written, whatever else the
+    answer holds."""
+    google.says("GET", f"{EVENTS}/s2/instances", {"items": [ALL_DAY]})
+    assert (
+        await google.writer.find_events(
+            {"calendar_id": "primary", "series_id": "s2", "original_start_date": "2026-10-15"}
+        )
+        == []
+    )
+    google.says("GET", f"{EVENTS}/s1/instances", {"items": [MOVED]})
+    assert (
+        await google.writer.find_events(
+            {
+                "calendar_id": "primary",
+                "series_id": "s1",
+                "original_start_at": "2026-10-15T08:00:00Z",
+            }
+        )
+        == []
+    )
+
+
 # -- tasks -------------------------------------------------------------------------------------
 
 
@@ -227,3 +288,46 @@ async def test_a_task_the_list_holds_and_google_refuses_is_a_refusal(two_lists):
     two_lists.says("GET", "/tasks/v1/lists/l1/tasks", {"items": [{"id": "t1"}]})
     with pytest.raises(GmailRefused, match="tasks.get"):
         await two_lists.writer.find_tasks({"id": "t1"})
+
+
+#: A task assigned to the account from a document, as ``tasks.list`` gives it with
+#: ``showAssigned``: its ``assignmentInfo`` is output only (Tasks API, Task resource).
+ASSIGNED = {
+    "id": "t9",
+    "title": "Review section 2",
+    "status": "needsAction",
+    "assignmentInfo": {
+        "linkToTask": "https://docs.google.com/document/d/doc1/edit?disco=AAAA",
+        "surfaceType": "DOCUMENT",
+        "driveResourceInfo": {"driveFileId": "doc1", "resourceKey": ""},
+    },
+}
+
+
+class _AssignedTasks(_Google):
+    """Google's ``tasks.list``: a task assigned from Docs or Chat is in the answer only when
+    ``showAssigned`` is asked for (its default is false)."""
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/tasks/v1/lists/l1/tasks":
+            self.params.append(dict(request.url.params))
+            own = {"id": "t1", "title": "Call", "status": "needsAction"}
+            shown = request.url.params.get("showAssigned") == "true"
+            return httpx.Response(200, json={"items": [own, *([ASSIGNED] if shown else [])]})
+        return super().handle(request)
+
+
+async def test_the_tasks_read_holds_the_tasks_assigned_to_the_account():
+    stub = _AssignedTasks()
+    stub.says("GET", LISTS, {"items": [{"id": "l1"}]})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(stub.handle)) as client:
+
+        async def token() -> str:
+            return "token"
+
+        api = WorkspaceApi(ADA, token, client)
+        batches = [batch async for batch in calendar_read.account_rows(api, "tasks")]
+    rows = {row["id"]: row for batch in batches for row in batch}
+    assert set(rows) == {"t1", "t9"}
+    assert rows["t9"]["assignment_info"] == ASSIGNED["assignmentInfo"]
+    assert rows["t1"]["assignment_info"] is None
