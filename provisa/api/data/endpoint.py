@@ -1179,7 +1179,7 @@ async def _answer_of_parts(  # REQ-2399
     field_args: dict,  # noqa: ANN401
 ) -> Response:
     """:func:`_streamed_answer`'s answer, each root field added to ``fields`` once governed."""
-    from provisa.audit.provenance import replicas_read
+    from provisa.audit.provenance import read_from
     from provisa.cache.parts import ListRoot, Unanswered, answer_keep, answer_parts
     from provisa.pgwire._pipeline import (
         _response_cache_org_id,
@@ -1247,7 +1247,7 @@ async def _answer_of_parts(  # REQ-2399
     except Unanswered as exc:
         raise exc.error from exc.__cause__  # the request's answer, as a buffered answer's
     landing.rows = sum(f.rows_written for f in fields)
-    landing.replicas = [replicas_read(f.plan) for f in fields]  # REQ-1920: every root has been read
+    landing.reads = [read_from(f.plan) for f in fields]  # REQ-1920: every root has been read
     # A warned answer (a to-one cut to its first row) is the request's, never kept as the
     # statements' answer: a hit would answer it without its warnings.
     if [w for w in raised() if w not in before]:
