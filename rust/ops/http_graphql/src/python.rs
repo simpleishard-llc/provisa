@@ -181,18 +181,33 @@ mod here {
         cancels: Arc<Cancels>,
     }
 
-    impl Cancel for Asked {
-        fn cancel(&self, why: Cancelled) {
-            // A deadline, or the server stopping, ends Python's run by itself: its deadline is the
-            // request's, and the server's stop ends every deadline.
-            if why != Cancelled::ClientGone {
-                return;
-            }
+    impl Asked {
+        /// The request waits for the run no more: it is not begun, and once begun it is ended.
+        fn leave(&self) {
             let mut begun = self.begun.lock().unwrap_or_else(PoisonError::into_inner);
             begun.left = true;
             if let Some(deadline) = begun.deadline.take() {
                 self.cancels.put(deadline);
             }
+        }
+    }
+
+    impl Cancel for Asked {
+        fn cancel(&self, why: Cancelled) {
+            // A deadline, or the server stopping, ends Python's run by itself: its deadline is the
+            // request's, and the server's stop ends every deadline.
+            if why == Cancelled::ClientGone {
+                self.leave();
+            }
+        }
+    }
+
+    impl Drop for Asked {
+        /// However the request stopped waiting (its client lost while it was sent, the request
+        /// handed to Python, the request dropped), a run still going is ended through its driver.
+        /// A run that gave its last part has no deadline left to end.
+        fn drop(&mut self) {
+            self.leave();
         }
     }
 
@@ -314,6 +329,8 @@ mod here {
                 let Some(job) = held.as_ref() else { return false };
                 let parts = job.parts.clone();
                 if last {
+                    // Its run is over: nothing is left for the request to end.
+                    job.begun.lock().unwrap_or_else(PoisonError::into_inner).deadline = None;
                     *held = None;
                 }
                 parts
@@ -376,9 +393,15 @@ mod here {
             self.give(py, Part::Deadline, true)
         }
 
-        /// The driver or the encoder raised: what it said, and the number Python keeps it under.
-        fn raised(&self, py: Python<'_>, said: String, kept: u64) -> bool {
-            self.give(py, Part::Raised { said, kept }, true)
+        /// The encoder refuses the rows, in these words: as Python's own path refuses them.
+        fn refused(&self, py: Python<'_>, said: String) -> bool {
+            self.give(py, Part::Refused(said), true)
+        }
+
+        /// The driver or the encoder raised `error`, which said `said`: the request that waits for
+        /// the run raises it; one that does not drops it with the part.
+        fn raised(&self, py: Python<'_>, said: String, error: Py<PyAny>) -> bool {
+            self.give(py, Part::Raised { said, error: Box::new(error) }, true)
         }
     }
 
@@ -782,7 +805,10 @@ mod here {
         Option<(u64, u64)>,
     );
 
-    type FailureParts<'py> = (usize, &'static str, String, String, Vec<(u8, Bound<'py, PyBytes>)>);
+    /// The root field, the kind, the SQLSTATE, the message and the fields of a statement's failure;
+    /// last, the exception itself when Python's driver or encoder raised it.
+    type FailureParts<'py> =
+        (usize, &'static str, String, String, Vec<(u8, Bound<'py, PyBytes>)>, Option<Py<PyAny>>);
 
     /// One worker's adapter.
     #[pyclass(name = "Adapter", module = "provisa._encoders.http_graphql", frozen)]
@@ -835,21 +861,27 @@ mod here {
             self.0.expire();
         }
 
-        fn take_failure<'py>(&self, py: Python<'py>, named: &str) -> Option<FailureParts<'py>> {
-            let (field, failure) = self.0.take_failure(named)?;
+        fn take_failure<'py>(&self, py: Python<'py>, named: &str) -> PyResult<Option<FailureParts<'py>>> {
+            let Some((field, failure)) = self.0.take_failure(named) else { return Ok(None) };
             let failure = match failure {
                 Fault::Statement(failure) => failure,
-                Fault::Raised(kept) => return Some((field, "raised", String::new(), kept.to_string(), Vec::new())),
+                Fault::Raised(error) => {
+                    // Only PyJob.raised makes one.
+                    let error = error
+                        .downcast::<Py<PyAny>>()
+                        .map_err(|_| PyValueError::new_err("a raised failure holds no Python exception"))?;
+                    return Ok(Some((field, "raised", String::new(), String::new(), Vec::new(), Some(*error))));
+                }
             };
             let said = failure.to_string();
-            Some(match failure {
+            Ok(Some(match failure {
                 Failure::Server(e) => {
                     let fields = e.fields.iter().map(|(code, text)| (*code, PyBytes::new(py, text.as_bytes()))).collect();
-                    (field, "server", e.sqlstate.into(), e.message.into(), fields)
+                    (field, "server", e.sqlstate.into(), e.message.into(), fields, None)
                 }
-                Failure::Deadline | Failure::ClientGone => (field, "deadline", String::new(), said, Vec::new()),
-                Failure::Lost(_) | Failure::NoConnection => (field, "lost", String::new(), said, Vec::new()),
-            })
+                Failure::Deadline | Failure::ClientGone => (field, "deadline", String::new(), said, Vec::new(), None),
+                Failure::Lost(_) | Failure::NoConnection => (field, "lost", String::new(), said, Vec::new(), None),
+            }))
         }
 
         /// The deadlines of the runs of Python's whose clients left, for Python to end: waiting at
@@ -912,6 +944,72 @@ mod here {
     #[pyfunction]
     pub fn bindable(text: &str) -> bool {
         json::bindable(text).is_some()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// A run as its source's line holds it, the request's hold on it, and where the deadlines
+        /// of the runs to end go. `parts`: what the request reads, kept open while it waits.
+        fn asked(py: Python<'_>) -> (PyJob, Asked, Arc<Cancels>, mpsc::Receiver<Part>) {
+            let cancels = Arc::new(Cancels::default());
+            let (parts, given) = mpsc::channel(1);
+            let begun = Arc::new(Mutex::new(Begun { left: false, deadline: None }));
+            let until = Instant::now() + Duration::from_secs(30);
+            let job = Job { reader: Arc::new(py.None()), values: Vec::new(), until, parts, begun: begun.clone() };
+            (PyJob(Mutex::new(Some(job))), Asked { begun, cancels: cancels.clone() }, cancels, given)
+        }
+
+        #[test]
+        fn a_request_that_stops_waiting_however_it_stops_ends_the_run_it_began() {
+            pyo3::prepare_freethreaded_python();
+            Python::with_gil(|py| {
+                let (job, asked, cancels, _given) = asked(py);
+                assert!(job.begin(py.None()));
+                // Its client was lost while it was sent, or it was handed to Python: no cancel.
+                drop(asked);
+                assert_eq!(cancels.take(Duration::ZERO).len(), 1);
+            });
+        }
+
+        #[test]
+        fn a_request_that_stops_waiting_before_its_run_begins_has_it_run_nothing() {
+            pyo3::prepare_freethreaded_python();
+            Python::with_gil(|py| {
+                let (job, asked, cancels, _given) = asked(py);
+                drop(asked);
+                assert!(!job.begin(py.None()));
+                assert!(cancels.take(Duration::ZERO).is_empty());
+            });
+        }
+
+        #[test]
+        fn a_run_that_gave_its_last_part_is_not_ended_when_its_request_lets_go() {
+            pyo3::prepare_freethreaded_python();
+            Python::with_gil(|py| {
+                let (job, asked, cancels, mut given) = asked(py);
+                assert!(job.begin(py.None()));
+                assert!(job.expired(py));
+                assert!(matches!(given.try_recv(), Ok(Part::Deadline)));
+                drop(asked);
+                assert!(cancels.take(Duration::ZERO).is_empty());
+            });
+        }
+
+        #[test]
+        fn the_exception_a_run_raised_is_the_one_its_request_is_given() {
+            pyo3::prepare_freethreaded_python();
+            Python::with_gil(|py| {
+                let (job, _asked, _cancels, mut given) = asked(py);
+                let error = PyValueError::new_err("the source refused it").into_value(py).into_any();
+                assert!(job.raised(py, "the source refused it".into(), error.clone_ref(py)));
+                let Ok(Part::Raised { said, error: thrown }) = given.try_recv() else { panic!("no exception given") };
+                assert_eq!(said, "the source refused it");
+                let thrown = thrown.downcast::<Py<PyAny>>().expect("a Python exception");
+                assert!(thrown.is(&error));
+            });
+        }
     }
 }
 

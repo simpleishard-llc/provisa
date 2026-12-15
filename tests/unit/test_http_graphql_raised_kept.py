@@ -12,15 +12,19 @@
 that waits for it, whatever other runs raised meanwhile, and is not held for a request that
 does not.
 
-A run of a MySQL, Oracle or SQL Server statement for the compiled adapter (``_run``) keeps what
-it raised under a number; the adapter hands the request to Python with that number
-(``_bind_failure``), and the request's read raises it (``handed_failure.raise_for_read``)."""
+A run of a MySQL, Oracle or SQL Server statement for the compiled adapter (``_run``) gives the
+exception itself to the run's job, which the adapter drops with the run when no request waits for
+it; the adapter hands the waiting request to Python with it (``_bind_failure``), and the request's
+read raises it (``handed_failure.raise_for_read``). An encoder's refusal is said back instead, so
+that the request is Python's own and answered as Python's path answers it."""
 
 # Requirements: REQ-2404
 
 from __future__ import annotations
 
 import contextvars
+import gc
+import weakref
 from types import SimpleNamespace
 from typing import Any
 
@@ -28,6 +32,7 @@ import pytest
 
 from provisa.api import http_graphql
 from provisa.core import handed_failure
+from provisa.core.json_refusal import NonFiniteNumber
 
 pytestmark = [pytest.mark.unit]
 
@@ -45,13 +50,15 @@ class _Reader:
 
 
 class _Job:
-    """A run as the adapter's line hands it to a thread of Python's."""
+    """A run as the adapter's line hands it to a thread of Python's. ``waits``: whether its
+    request still waits for it; one that does not is dropped, and what it was given with it."""
 
     def __init__(self, exc: BaseException, *, waits: bool) -> None:
         self.reader = _Reader(exc)
         self.remaining_s = 30.0
         self.waits = waits
-        self.kept: int | None = None
+        self.error: BaseException | None = None
+        self.said: str | None = None
 
     def begin(self, deadline: Any) -> bool:  # noqa: ARG002
         return True
@@ -59,19 +66,19 @@ class _Job:
     def expired(self) -> bool:
         raise AssertionError("the run's time did not run out")
 
-    def raised(self, said: str, kept: int) -> bool:  # noqa: ARG002
-        self.kept = kept
+    def refused(self, said: str) -> bool:
+        self.said = said
+        return self.waits
+
+    def raised(self, said: str, error: BaseException) -> bool:  # noqa: ARG002
+        if self.waits:
+            self.error = error
         return self.waits
 
 
-@pytest.fixture(autouse=True)
-def _none_kept(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(http_graphql, "_raised", {})
-
-
-def _handed_back(monkeypatch: pytest.MonkeyPatch, kept: int) -> BaseException:
-    """What the request's read raises once the adapter hands it to Python with ``kept``."""
-    adapter = SimpleNamespace(take_failure=lambda named: (0, "raised", "", str(kept), []))
+def _handed_back(monkeypatch: pytest.MonkeyPatch, error: BaseException) -> BaseException:
+    """What the request's read raises once the adapter hands it to Python with ``error``."""
+    adapter = SimpleNamespace(take_failure=lambda named: (0, "raised", "", "", [], error))
     monkeypatch.setattr(http_graphql, "_serving", SimpleNamespace(adapter=adapter))
 
     def read() -> BaseException:
@@ -87,15 +94,28 @@ def test_the_error_a_request_waits_for_survives_the_raises_nobody_collects(monke
     waited = _Refused("the source refused the statement")
     job = _Job(waited, waits=True)
     http_graphql._run(job)
-    assert job.kept is not None
+    assert job.error is waited
     # Meanwhile the source fails every other run, each for a request that no longer waits for it
-    # (its client left, or its answer had begun): more than the most kept.
-    for _ in range(http_graphql._RAISED_KEPT):
+    # (its client left, or its answer had begun): more than any number a table could hold.
+    for _ in range(8192):
         http_graphql._run(_Job(_Refused("nobody waits for this"), waits=False))
-    assert _handed_back(monkeypatch, job.kept) is waited
+    assert _handed_back(monkeypatch, job.error) is waited
 
 
 def test_an_error_no_request_waits_for_is_not_held():
     """What a run raised holds its frames, and with them the rows it had read."""
-    http_graphql._run(_Job(_Refused("nobody waits for this"), waits=False))
-    assert http_graphql._raised == {}
+    job = _Job(_Refused("nobody waits for this"), waits=False)
+    gone = weakref.ref(job.reader.exc)
+    http_graphql._run(job)
+    del job
+    gc.collect()
+    assert gone() is None
+
+
+def test_an_encoders_refusal_is_said_back_not_raised():
+    """The request goes to Python unhanded, which answers it as its own path does (422)."""
+    refusal = NonFiniteNumber()
+    job = _Job(refusal, waits=True)
+    http_graphql._run(job)
+    assert job.said == str(refusal)
+    assert job.error is None

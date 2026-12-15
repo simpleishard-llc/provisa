@@ -37,7 +37,6 @@ deadline, as a PostgreSQL read waits for its connection."""
 
 from __future__ import annotations
 
-import itertools
 import json
 import logging
 import secrets
@@ -719,11 +718,12 @@ def _bind_failure(named: str) -> None:
     failure = _serving.adapter.take_failure(named)
     if failure is None:
         return  # a client's own header: it names nothing
-    number, kind, sqlstate, message, fields = failure
+    number, kind, sqlstate, message, fields, raised = failure
 
     def error() -> BaseException:
         if kind == "raised":
-            return _raised.pop(int(message))
+            assert raised is not None  # the adapter gives the exception of every raised failure
+            return raised
         if kind == "deadline":
             deadline = request_deadline.current()
             assert deadline is not None  # every request has one (REQ-1905)
@@ -1168,24 +1168,6 @@ def _run_by_python(driver: Any) -> bool:
     return type(driver) in (MySQLDriver, OracleDriver, SQLServerDriver)
 
 
-#: The exceptions runs of Python's raised, by the number the adapter hands back with the request
-#: when it gives the request to Python (``_bind_failure``). A run whose answer had begun is not
-#: handed back: the most kept is bounded, the oldest dropped first.
-_raised: dict[int, BaseException] = {}
-_RAISED_KEPT = 4096
-_raised_numbers = itertools.count()
-_raised_lock = threading.Lock()
-
-
-def _keep_raised(exc: BaseException) -> int:
-    with _raised_lock:
-        number = next(_raised_numbers)
-        while len(_raised) >= _RAISED_KEPT:
-            del _raised[next(iter(_raised))]
-        _raised[number] = exc
-    return number
-
-
 @dataclass(frozen=True)
 class _DriverRead:
     """A kept root field's statement as its source's Python driver runs it, and how its rows are
@@ -1272,8 +1254,11 @@ def _now(call: Any) -> Any:  # noqa: ANN401 -- a driver's coroutine, and what it
 
 
 def _run(job: Any) -> None:  # noqa: ANN401 -- http_graphql.Job
-    """One run, under a deadline that is the request's: its failure is handed to the request."""
+    """One run, under a deadline that is the request's: its failure is handed to the request,
+    the exception itself, which is dropped with it when the request no longer waits. An encoder's
+    refusal is said back instead, and the request is Python's own, as a PostgreSQL read's is."""
     from provisa.core import request_deadline
+    from provisa.core.json_refusal import JsonRefused
 
     read: _DriverRead = job.reader
     shield = request_deadline.shielded()
@@ -1283,11 +1268,13 @@ def _run(job: Any) -> None:  # noqa: ANN401 -- http_graphql.Job
             if not job.begin(deadline):
                 return  # its client left before it began
             read.answer(job)
+    except JsonRefused as exc:
+        job.refused(str(exc))
     except Exception as exc:
         if deadline is not None and deadline.fired:
             job.expired()
         else:
-            job.raised(str(exc), _keep_raised(exc))
+            job.raised(str(exc), exc)
     finally:
         with shield.lock:
             shield.settle()

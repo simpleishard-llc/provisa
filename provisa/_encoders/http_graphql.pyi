@@ -91,9 +91,12 @@ class Job:
     def expired(self) -> bool:
         """The request's time ran out."""
 
-    def raised(self, said: str, kept: int) -> bool:
-        """The driver or the encoder raised: what it said, and the number Python keeps it
-        under."""
+    def refused(self, said: str) -> bool:
+        """The encoder refuses the rows, in these words: as Python's own path refuses them."""
+
+    def raised(self, said: str, error: BaseException) -> bool:
+        """The driver or the encoder raised ``error``, which said ``said``: the request that
+        waits for the run raises it; one that does not drops it."""
 
 @final
 class Line:
@@ -216,13 +219,18 @@ class Adapter:
         self, named: str
     ) -> (
         tuple[
-            int, Literal["server", "deadline", "lost", "raised"], str, str, list[tuple[int, bytes]]
+            int,
+            Literal["server", "deadline", "lost", "raised"],
+            str,
+            str,
+            list[tuple[int, bytes]],
+            BaseException | None,
         ]
         | None
     ):
         """The failure ``named`` names, once: the number of its root field, its kind, and for the
-        source's own error its SQLSTATE, message and fields; for an exception a run of Python's
-        raised, the number Python keeps it under in the message's place."""
+        source's own error its SQLSTATE, message and fields; last, for an exception a run of
+        Python's raised, the exception itself."""
 
     def take_cancelled(self, timeout_s: float) -> list[Any]:
         """The deadlines of the runs of Python's whose clients left, for Python to end: waiting

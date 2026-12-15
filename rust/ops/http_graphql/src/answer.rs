@@ -13,7 +13,7 @@ use tokio::time::{sleep, sleep_until, timeout_at};
 
 use crate::front::{
     Adapter, CachedTimes, Connection, Connections, Fault, Field, Front, LogLine, Org, Part, Pending, Reads, Recorder,
-    Run, Said, Seen, Served, Started, Statements, Tracer, Unwritten, Writing,
+    Run, Said, Seen, Served, Started, Statements, Thrown, Tracer, Unwritten, Writing,
 };
 use crate::http::Ask;
 use crate::json;
@@ -65,8 +65,8 @@ enum Stopped {
     Source(Failure),
     /// The encoder refuses them, as Python's would.
     Refused(String),
-    /// Python's driver or encoder raised this, kept by Python under this number.
-    Raised(String, u64),
+    /// Python's driver or encoder raised this exception, in these words.
+    Raised(String, Thrown),
 }
 
 impl Stopped {
@@ -77,7 +77,7 @@ impl Stopped {
             // that leaves.
             Self::Python | Self::Refused(_) | Self::Source(Failure::ClientGone) => Short::Python,
             Self::Source(failure) => Short::Failed(field, Fault::Statement(failure)),
-            Self::Raised(_, kept) => Short::Failed(field, Fault::Raised(kept)),
+            Self::Raised(_, error) => Short::Failed(field, Fault::Raised(error)),
         }
     }
 
@@ -516,7 +516,8 @@ impl Source {
                     return Ok((Said { rows, warnings }, read));
                 }
                 Some(Part::Deadline) => return Err(Stopped::Source(Failure::Deadline)),
-                Some(Part::Raised { said, kept }) => return Err(Stopped::Raised(said, kept)),
+                Some(Part::Refused(said)) => return Err(Stopped::Refused(said)),
+                Some(Part::Raised { said, error }) => return Err(Stopped::Raised(said, error)),
                 // No thread of Python's took it: the source was opened again, or closed.
                 None => return Err(Stopped::Python),
             }

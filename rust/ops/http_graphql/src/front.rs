@@ -159,9 +159,15 @@ pub enum Part {
     Done { text: Vec<u8>, read: u64, rows: u64, warnings: Vec<Arc<str>> },
     /// Its time ran out, by the clock or the server stopping.
     Deadline,
-    /// Python's driver or encoder raised: what it said, and the number Python keeps it under.
-    Raised { said: String, kept: u64 },
+    /// Python's encoder refuses the rows, in these words, as it refuses them on Python's own path.
+    Refused(String),
+    /// Python's driver or encoder raised: what it said, and the exception itself.
+    Raised { said: String, error: Thrown },
 }
+
+/// The exception Python's driver or encoder raised, held for the request that raises it again: the
+/// core names no pyo3, so it is opaque here.
+pub type Thrown = Box<dyn std::any::Any + Send>;
 
 /// A run that has been asked for.
 pub struct Started {
@@ -186,8 +192,8 @@ pub trait Statements: Send + Sync {
 #[derive(Debug)]
 pub enum Fault {
     Statement(Failure),
-    /// The number Python keeps the exception under.
-    Raised(u64),
+    /// The exception, given back to Python with the request that raises it.
+    Raised(Thrown),
 }
 
 /// One root field of a kept read.
