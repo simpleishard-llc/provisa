@@ -9,14 +9,12 @@
 // permission from the copyright holder.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Alert, Box, Loader, SegmentedControl, Stack, Text } from "@mantine/core";
+import { Alert, Box, Group, Loader, SegmentedControl, Stack, Text } from "@mantine/core";
 import { AlertCircle } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useDomainFilter } from "../context/DomainFilterContext";
-import { useSubnavExtraSlot } from "../context/subnavExtraSlot";
 import { useTables, useAllRelationships, useDomains } from "../hooks/useAdminQueries";
 import { ErdPanel } from "../components/erd/ErdPanel";
 import { useShowWithdrawn } from "../components/erd/useShowWithdrawn";
@@ -37,7 +35,6 @@ export function SchemaExplorer() {
   // REQ-1620: under "Role: All" the schema shown is the active set's (their meta-role's).
   const roleHeader = actingRoles;
   const { domains, checkedDomains } = useDomainFilter();
-  const { node: subnavExtraNode } = useSubnavExtraSlot();
   const [view, setView] = useState<"sdl" | "erd">("sdl");
   const [srcDoc, setSrcDoc] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -155,19 +152,17 @@ setTimeout(function() {
 
   return (
     <Stack className="page" gap={0} h="100%">
-      {subnavExtraNode &&
-        createPortal(
-          <SegmentedControl
-            size="xs"
-            value={view}
-            onChange={(v) => setView(v as "sdl" | "erd")}
-            data={[
-              { label: t("schemaExplorer.sdlTab"), value: "sdl" },
-              { label: t("schemaExplorer.erdTab"), value: "erd" },
-            ]}
-          />,
-          subnavExtraNode,
-        )}
+      <Group pb="xs">
+        <SegmentedControl
+          size="xs"
+          value={view}
+          onChange={(v) => setView(v as "sdl" | "erd")}
+          data={[
+            { label: t("schemaExplorer.sdlTab"), value: "sdl" },
+            { label: t("schemaExplorer.erdTab"), value: "erd" },
+          ]}
+        />
+      </Group>
       <div className="schema-explorer-page">
         {view === "sdl" ? (
           sdlContent

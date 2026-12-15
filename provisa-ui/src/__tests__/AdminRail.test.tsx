@@ -8,13 +8,13 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-1559: Admin's entries stand in a vertical rail on an admin route, and nowhere else. What is
-// worth testing is that the rail shows exactly the surfaces the person's rights reach — a link to
+// REQ-1559: Admin's entries stand in its section's list at the left (REQ-2277) on an admin route.
+// What is worth testing is that the list shows exactly the surfaces the person's rights reach — a link to
 // one they do not hold leads straight to a permission error.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { cleanup, render, screen } from "../test-utils/render";
-import { AdminRail } from "../components/AdminRail";
+import { SectionNav } from "../components/SectionNav";
 
 const auth = {
   loading: false,
@@ -34,19 +34,21 @@ beforeEach(() => {
 });
 
 function renderAt(path: string) {
-  render(<AdminRail />, { initialEntries: [path] });
+  render(<SectionNav />, { initialEntries: [path] });
 }
 
-describe("AdminRail", () => {
+describe("Admin's list", () => {
   it("stands on an admin route", () => {
     renderAt("/admin/domains");
-    expect(screen.getByTestId("admin-rail")).toBeInTheDocument();
+    expect(screen.getByTestId("section-nav")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Domains" })).toHaveAttribute("href", "/admin/domains");
   });
 
-  it("is absent everywhere else, so no other page loses its width to it", () => {
+  it("is absent everywhere else: another section's list holds none of its entries", () => {
+    auth.capabilities = ["org_settings", "query_development"];
     renderAt("/query");
-    expect(screen.queryByTestId("admin-rail")).toBeNull();
+    expect(screen.getByTestId("section-nav")).toHaveAttribute("data-section", "explore");
+    expect(screen.queryByRole("link", { name: "Domains" })).toBeNull();
   });
 
   it("offers an org administrator no deployment-wide surface", () => {

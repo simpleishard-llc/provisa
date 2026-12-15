@@ -68,9 +68,6 @@ vi.mock("../../api/admin", async (importOriginal) => ({
 }));
 
 // What the bar embeds is not under test: only its domain selector is.
-vi.mock("../../context/subnavExtraSlot", () => ({
-  useSubnavExtraSlot: () => ({ setNode: () => {} }),
-}));
 vi.mock("../../components/RoleSelector", () => ({ RoleSelector: () => null }));
 vi.mock("../../components/OrgSwitcher", () => ({ OrgSwitcher: () => null }));
 vi.mock("../../components/EnvSwitcher", () => ({ EnvSwitcher: () => null }));
