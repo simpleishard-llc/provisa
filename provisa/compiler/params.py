@@ -24,6 +24,8 @@ from typing import Any
 
 import sqlglot.expressions as exp
 
+from provisa.core.domain_policy import trusted_mark
+
 
 class ParametersDoNotFit(ValueError):
     """The values sent with a statement are not the values its placeholders number."""
@@ -160,7 +162,7 @@ def embed_params_comment(sql: str, params: list) -> str:
 # ``Expression.meta``, which copies with the tree). The directive is a line comment by its grammar
 # and SQLGlot writes every comment it keeps as a block comment, so the values ride on the tree as
 # metadata and the line comment is written only where the statement leaves as text.
-PARAMS_META = "provisa_params"
+PARAMS_META = trusted_mark("provisa_params")  # REQ-039: keyed, as every trusted mark is
 
 
 def with_params(tree: Any, params: list) -> Any:  # noqa: ANN401 -- a sqlglot statement
@@ -179,7 +181,7 @@ def params_of(tree: Any) -> list:  # noqa: ANN401 -- a sqlglot statement
 # REQ-531, REQ-740: the key a not-null test a graph pattern implies is marked under (``meta`` of its
 # ``IS``). No statement a client sends carries it: it is set where the pattern is lowered and is
 # never text. Governance reads a masked column's mask in it, so it is no filter on the hidden value.
-IMPLIED_VALUE = "provisa_implied_value"
+IMPLIED_VALUE = trusted_mark("provisa_implied_value")  # REQ-039: keyed
 
 
 @dataclass(frozen=True)
