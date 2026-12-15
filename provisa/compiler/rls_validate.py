@@ -43,7 +43,7 @@ from sqlglot.errors import SqlglotError
 
 from provisa.compiler.cte_utils import names_a_cte_in_scope
 from provisa.compiler.naming import apply_sql_name, domain_to_sql_name, lowered_catalog
-from provisa.compiler.rls import rows_functions, unanswered
+from provisa.compiler.rls import rows_functions, unanswered, unnameable
 from provisa.core.domain_policy import ReservedPrefixName, refuse_reserved_names_of
 
 
@@ -53,7 +53,8 @@ class _Table:
 
     label: str  # the name reported in an error message
     names: frozenset[str]  # bare names this table answers to, lower case
-    schemas: frozenset[str]  # its domain's qualifiers (domain SQL schema, domain id), lower case
+    stored: str  # its physical table name, lower case: the one name under its schema or catalog
+    schemas: frozenset[str]  # its domain's SQL schema name, lower case
     physical: tuple[str, str] = ("", "")  # its catalog and physical schema, lower case
     columns: dict[str, str] = field(default_factory=dict)  # accepted column name → data_type
     boolean_columns: frozenset[str] = frozenset()
@@ -66,7 +67,9 @@ def _table_from_row(row: dict, source_catalogs: Mapping[str, str] | None) -> _Ta
     exposed = row.get("alias") or row["table_name"]
     names = {name.lower() for name in (exposed, row["table_name"], apply_sql_name(exposed))}
     domain_id = row.get("domain_id") or ""
-    schemas = {domain_id.lower(), domain_to_sql_name(domain_id).lower()} if domain_id else set()
+    # A domain is qualified by its SQL name alone (naming.semantic_relation_names); its id, where
+    # that is no SQL name ("sales-eu"), names nothing at run time.
+    schemas = {domain_to_sql_name(domain_id).lower()} if domain_id else set()
     source_id = row.get("source_id") or ""
     catalog = lowered_catalog(source_catalogs, source_id).lower() if source_id else ""
     columns: dict[str, str] = {}
@@ -81,6 +84,7 @@ def _table_from_row(row: dict, source_catalogs: Mapping[str, str] | None) -> _Ta
     return _Table(
         label=exposed,
         names=frozenset(names),
+        stored=row["table_name"].lower(),
         schemas=frozenset(schemas),
         physical=(catalog, (row.get("schema_name") or "").lower()),
         columns=columns,
@@ -89,15 +93,20 @@ def _table_from_row(row: dict, source_catalogs: Mapping[str, str] | None) -> _Ta
 
 
 def _names(ref: exp.Table, table: _Table) -> bool:
-    """Whether ``ref`` names ``table``: bare, by its domain, by its physical schema, or by its
-    catalog and physical schema."""
+    """Whether ``ref`` names ``table`` as governance's table map does (stage2._context_names):
+    bare or by its domain under any of its names, and by its physical schema, or its catalog and
+    physical schema, under its physical table name alone."""
     catalog, schema = table.physical
-    if ref.name.lower() not in table.names:
-        return False
+    name = ref.name.lower()
     if ref.catalog:
-        return (ref.catalog.lower(), ref.db.lower()) == (catalog, schema) and bool(schema)
-    return (
-        not ref.db or ref.db.lower() in table.schemas or (bool(schema) and ref.db.lower() == schema)
+        return (ref.catalog.lower(), ref.db.lower(), name) == (catalog, schema, table.stored) and (
+            bool(schema)
+        )
+    if not ref.db:
+        return name in table.names
+    db = ref.db.lower()
+    return (db in table.schemas and name in table.names) or (
+        bool(schema) and (db, name) == (schema, table.stored)
     )
 
 
@@ -245,8 +254,12 @@ def validate_rls_predicate(  # REQ-1676
         )
 
     for ref in tree.find_all(exp.Table):
-        if names_a_cte_in_scope(ref):
+        if names_a_cte_in_scope(ref) or isinstance(ref.this, exp.Values):
             continue
+        # REQ-1366: what the query path refuses by name (compiler.rls.name_tables_as_registered).
+        problem = unnameable(ref)
+        if problem is not None:
+            return f"RLS predicate {problem}"
         shown = ".".join(part for part in (ref.catalog, ref.db, ref.name) if part)
         named = _named_by(ref, registry_tables)
         if not named:

@@ -427,11 +427,14 @@ def _context_names(ctx: Any) -> tuple[dict[str, int], dict[str, int]]:
 
 def _domain_names_first(domain_named: dict[str, int], physical: dict[str, int]) -> dict[str, int]:
     """One table map of both: a name a domain gives one table and is another's physical
-    schema.table is the domain's table (REQ-1366), whichever was registered last. The other is
+    schema.table, the same but for case included, is the domain's table (REQ-1366), whichever
+    was registered last; names are compared without case (naming.registered_name). The other is
     reached by its own domain's name and its catalog-physical one."""
     table_map = dict(domain_named)
+    folded = {said.lower() for said in domain_named}
     for said, table_id in physical.items():
-        table_map.setdefault(said, table_id)
+        if said.lower() not in folded:
+            table_map.setdefault(said, table_id)
     return table_map
 
 

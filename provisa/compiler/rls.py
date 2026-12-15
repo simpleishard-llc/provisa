@@ -129,16 +129,29 @@ def _full_name(
     return None
 
 
-def _unnameable(table: exp.Table) -> str | None:
-    """Why ``table`` can name no registered table, or None: a function in FROM (read_csv,
-    generate_series) reads none (REQ-1366), and a single quoted identifier holding a dot
-    (``"sales.payments"``) is one name, no qualified one."""
+def unnameable(table: exp.Table) -> str | None:  # REQ-1366
+    """Why ``table``, a FROM item of a rule that is no CTE of its own, can name no registered
+    table as it is now, or None. A function in FROM (read_csv, generate_series) reads none; a FROM
+    item that is no name (a four-part name, a parameter, a placeholder) names none; a single quoted
+    identifier holding a dot (``"sales.payments"``) is one name, no qualified one; and a time
+    travel clause (FOR TIMESTAMP AS OF, AT (..)) reads the table at another time, never as it is
+    now (REQ-1366). A literal VALUES list reads no table and is no problem."""
     function = _rows_function(table)
     if function is not None:
         return _function_problem(function)
+    if isinstance(table.this, exp.Values):
+        return None
+    if not isinstance(table.this, exp.Identifier):
+        return f"reads {table.sql(dialect='postgres')!r}, which names no registered table"
+    said = ".".join(part for part in (table.catalog, table.db, table.name) if part)
     if any("." in part for part in (table.catalog, table.db, table.name)):
-        said = ".".join(part for part in (table.catalog, table.db, table.name) if part)
         return f"reads {said!r}, one quoted name, which is no registered table"
+    when = table.args.get("version") or table.args.get("when")
+    if when is not None:
+        return (
+            f"reads {said!r} {when.sql(dialect='postgres')}, at another time: a rule reads its "
+            "tables as they are now"
+        )
     return None
 
 
@@ -164,12 +177,12 @@ def name_tables_as_registered(
     ]
     for table in tables:
         table.meta.pop(AS_WRITTEN, None)
-        if not isinstance(table.this, exp.Identifier) and _rows_function(table) is None:
+        if isinstance(table.this, exp.Values):
             continue  # a literal VALUES list reads no table
-        unnameable = _unnameable(table)
-        if unnameable is not None:
-            table.meta[UNRESOLVED] = unnameable
-            problems.append(unnameable)
+        problem = unnameable(table)
+        if problem is not None:
+            table.meta[UNRESOLVED] = problem
+            problems.append(problem)
             continue
         said = ".".join(part for part in (table.catalog, table.db, table.name) if part)
         ids = registered_under(said, table_map, domain_names)
