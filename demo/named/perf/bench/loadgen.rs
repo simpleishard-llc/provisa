@@ -2,18 +2,21 @@
 // thread a connection, each sending HTTP/1.1 requests one after another on its own keep-alive
 // connection: one request again and again, or the next of a sequence all the connections share. Standard library only: `rustc --edition 2021 -O loadgen.rs` builds it (loadgen.py).
 //
-// stdin: `address HOST:PORT`, `connections N`, `warmup_ms N`, `window_ms N`, `samples 0|1`,
+// stdin: `address HOST:PORT`, `connections N`, `warmup_ms N`, `window_ms N`, `limit_ms N`,
+// `grace_ms N`, `samples 0|1`,
 // `requests K`, then K times `expect_bytes N` (0: any length, the first answer's from then on),
 // `marker N` with the N bytes whose occurrences in an answer are its rows (0: not counted), and
 // `request N` with the N bytes of the request as they are sent. The warm-up takes the sequence's
 // first requests and the window goes on from there; past its end it begins again.
 // stdout: `open` once every connection is, `measure` when the window begins, `end` when it ends
 // (the caller reads the product's CPU at these), then one JSON line. An answer counts when it
-// finished inside the window with status 200, no `"errors"` and the expected length. With
+// finished inside the window with status 200, no `"errors"` and the expected length. A request with
+// no whole answer `limit_ms` after it was sent is one of `timeouts`. One still open when the window
+// ends counts as nothing and is given up `grace_ms` later. With
 // `samples 1`, one line `REQUEST NANOSECONDS BYTES ROWS` follows for each answer that counts
 // (REQUEST its number in the sequence).
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
@@ -22,7 +25,8 @@ use std::time::{Duration, Instant};
 
 const SCAN: usize = 4096;
 const SAMPLES: usize = 3;
-const TIMEOUT: Duration = Duration::from_secs(600);
+/// What a request that had no whole answer within the limit is said to be.
+const LATE: &str = "no answer within the limit";
 
 #[repr(C)]
 struct Timespec {
@@ -59,6 +63,10 @@ struct Spec {
     connections: usize,
     warmup: Duration,
     window: Duration,
+    /// How long a request may take; one with no whole answer by then has timed out.
+    limit: Duration,
+    /// How long after the window a request sent in it is still waited for: it does not count.
+    grace: Duration,
     samples: bool,
     requests: Vec<Request>,
     next: AtomicU64,
@@ -88,6 +96,8 @@ fn spec() -> Spec {
     let connections = number(&mut input, "connections");
     let warmup = Duration::from_millis(number(&mut input, "warmup_ms") as u64);
     let window = Duration::from_millis(number(&mut input, "window_ms") as u64);
+    let limit = Duration::from_millis(number(&mut input, "limit_ms") as u64);
+    let grace = Duration::from_millis(number(&mut input, "grace_ms") as u64);
     let samples = number(&mut input, "samples") == 1;
     let requests: Vec<_> = (0..number(&mut input, "requests"))
         .map(|_| Request {
@@ -98,7 +108,7 @@ fn spec() -> Spec {
         })
         .collect();
     assert!(!requests.is_empty(), "no request");
-    Spec { address, connections, warmup, window, samples, requests, next: AtomicU64::new(0) }
+    Spec { address, connections, warmup, window, limit, grace, samples, requests, next: AtomicU64::new(0) }
 }
 
 /// How many times `marker` stands in `body`.
@@ -122,7 +132,6 @@ struct Connection(BufReader<TcpStream>);
 fn connect(address: &str) -> std::io::Result<Connection> {
     let stream = TcpStream::connect(address)?;
     stream.set_nodelay(true)?;
-    stream.set_read_timeout(Some(TIMEOUT))?;
     Ok(Connection(BufReader::with_capacity(64 * 1024, stream)))
 }
 
@@ -141,7 +150,8 @@ impl Connection {
     }
 
     /// One request and its answer's status, the body in `body`.
-    fn ask(&mut self, request: &[u8], body: &mut Vec<u8>) -> std::io::Result<u16> {
+    fn ask(&mut self, request: &[u8], body: &mut Vec<u8>, within: Duration) -> std::io::Result<u16> {
+        self.0.get_mut().set_read_timeout(Some(within))?;
         self.0.get_mut().write_all(request)?;
         let mut line = String::new();
         self.line(&mut line)?;
@@ -220,14 +230,19 @@ fn main() {
                 let from = Instant::now() + spec.warmup;
                 let until = from + spec.window;
                 let (mut took, mut errors, mut body) = (Vec::<Answered>::new(), Vec::<String>::new(), Vec::new());
-                let mut failed = 0u64;
+                let (mut failed, mut late) = (0u64, 0u64);
                 while Instant::now() < until {
                     let number = spec.next.fetch_add(1, Ordering::Relaxed) as usize % spec.requests.len();
                     let request = &spec.requests[number];
                     let sent = Instant::now();
                     let said = match &mut connection {
-                        Some(c) => match c.ask(&request.bytes, &mut body) {
+                        Some(c) => match c.ask(&request.bytes, &mut body, spec.limit.min(until + spec.grace - sent)) {
+                            Ok(_) if sent.elapsed() > spec.limit => Some(LATE.into()),
                             Ok(status) => failure(status, &body, request.expect.load(Ordering::Relaxed)),
+                            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                                connection = None;
+                                Some(LATE.into())
+                            }
                             Err(e) => {
                                 connection = None;
                                 Some(format!("connection: {e}"))
@@ -252,6 +267,7 @@ fn main() {
                     }
                     match said {
                         None => took.push((number, (done - sent).as_nanos() as u64)),
+                        Some(said) if said == LATE => late += 1,
                         Some(said) => {
                             failed += 1;
                             if errors.len() < SAMPLES && !errors.contains(&said) {
@@ -260,7 +276,7 @@ fn main() {
                         }
                     }
                 }
-                (took, failed, errors)
+                (took, failed, late, errors)
             };
             thread::Builder::new().stack_size(256 * 1024).spawn(run).expect("a thread")
         })
@@ -274,11 +290,12 @@ fn main() {
     thread::sleep(spec.window);
     let (cpu, window) = (cpu_seconds() - cpu, began.elapsed().as_secs_f64());
     println!("end");
-    let (mut took, mut failed, mut errors) = (Vec::new(), 0, Vec::<String>::new());
+    let (mut took, mut failed, mut late, mut errors) = (Vec::new(), 0, 0, Vec::<String>::new());
     for t in threads {
-        let (t, f, e) = t.join().expect("a load thread");
+        let (t, f, l, e) = t.join().expect("a load thread");
         took.extend(t);
         failed += f;
+        late += l;
         for said in e {
             if errors.len() < SAMPLES && !errors.contains(&said) {
                 errors.push(said);
@@ -290,7 +307,7 @@ fn main() {
     took.sort_unstable();
     let samples: Vec<_> = errors.iter().map(|e| format!("{:?}", e)).collect();
     println!(
-        "{{\"requests\": {}, \"errors\": {failed}, \"error_samples\": [{}], \"window_s\": {window:.6}, \
+        "{{\"requests\": {}, \"errors\": {failed}, \"timeouts\": {late}, \"error_samples\": [{}], \"window_s\": {window:.6}, \
          \"cpu_s\": {cpu:.6}, \"p50_ms\": {}, \"p95_ms\": {}, \"p99_ms\": {}}}",
         took.len(),
         samples.join(", "),
