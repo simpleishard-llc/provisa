@@ -563,7 +563,9 @@ def measure_product(
 
 
 def run_all(args: argparse.Namespace) -> int:
-    with cs.Stack(args) as stack:
+    # Every product holds its pools open beside the others (frozen while one runs alone), the Node
+    # servers one a process (REQ-2396: one process a CPU): past PostgreSQL's 200 of PG_SETTINGS.
+    with cs.Stack(args, (f"max_connections={cs.MAX_CONNECTIONS}",)) as stack:
         _time_stack(stack, args)
     return 0
 

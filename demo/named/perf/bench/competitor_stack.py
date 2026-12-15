@@ -47,6 +47,9 @@ import configurations as cf
 import cores
 
 PROJECT = "provisa-benchtiming"
+# Above every connection of the largest step: 16 workers' reads, engines and control planes, and
+# the pools of the Node servers' processes, one a CPU each (cluster.mjs).
+MAX_CONNECTIONS = 1000
 # The OTLP receiver's service: the stock Python image runs the bench's own script.
 RECEIVER, RECEIVER_IMAGE, RECEIVER_PORT = "otlp", "python:3.12.12-alpine", 4318
 

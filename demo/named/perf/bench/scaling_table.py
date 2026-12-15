@@ -61,8 +61,7 @@ def on_cores(plan: cs.CpuPlan, cores: Sequence[tuple[int, ...]], n: int) -> cs.C
     return replace(plan, product=tuple(sorted(c for core in mine[:n] for c in core)))
 
 
-# Above every connection of the largest step: 16 workers' reads, engines and control planes.
-MAX_CONNECTIONS = 1000
+MAX_CONNECTIONS = cs.MAX_CONNECTIONS
 
 
 def budget(stack: cs.Stack, connections: int) -> None:
