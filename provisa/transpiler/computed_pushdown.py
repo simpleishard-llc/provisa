@@ -27,8 +27,13 @@ from dataclasses import dataclass
 import sqlglot.expressions as exp
 from sqlglot.errors import ErrorLevel, SqlglotError
 
-#: The comment an expanded computed column carries: ``provisa:computed <table id> <column>``.
-MARKER = "provisa:computed "
+from provisa.core.domain_policy import KEY_MARK
+
+#: The comment an expanded computed column carries: ``provisa:computed <key mark><table id>
+#: <column>``. It holds this process's key mark (REQ-039), which no statement a client writes can
+#: name and every text that leaves the server is read without (``domain_policy.without_key_marks``):
+#: a comment a client writes in its place is no mark, and an EXPLAIN shows the mark without it.
+MARKER = f"provisa:computed {KEY_MARK}"
 
 
 @dataclass(frozen=True)

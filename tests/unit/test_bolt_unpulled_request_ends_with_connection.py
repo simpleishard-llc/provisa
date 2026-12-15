@@ -47,10 +47,10 @@ async def _run_unpulled():
 async def test_closing_the_session_ends_its_unpulled_request():
     session = await _run_unpulled()
     try:
-        assert session._deadline is not None  # held for the PULL that never comes
+        assert session._sign_in.deadline is not None  # held for the PULL that never comes
     finally:
         session.close()
-    assert session._deadline is None
+    assert session._sign_in.deadline is None
     assert request_deadline.expire_all("the server is shutting down") == 0
 
 

@@ -54,10 +54,10 @@ class DuckStore:
         return exp.Table(db=exp.to_identifier(schema_name, quoted=True))
 
     async def run(self, statement: exp.Expr) -> None:
-        self.db.execute(transpile(statement, "duckdb", generated=False))
+        self.db.cursor().execute(transpile(statement, "duckdb", generated=False))
 
     async def read(self, statement: exp.Expr) -> list[tuple]:
-        return self.db.execute(transpile(statement, "duckdb", generated=False)).fetchall()
+        return self.db.cursor().execute(transpile(statement, "duckdb", generated=False)).fetchall()
 
 
 async def sections_of(conn: Any, allowed: AbstractSet[str] | None) -> list[tuple]:
@@ -147,6 +147,7 @@ async def caller_library(
                     column_sql=exp.column(exp.to_identifier("body", quoted=True)),
                     key_sql=(exp.column(exp.to_identifier("id", quoted=True)),),
                     state="plain",
+                    source=None,
                 ),
                 table=exp.table_("library_sections", db=domain, quoted=True),
                 key="id",
@@ -161,6 +162,6 @@ async def caller_library(
     async def read(sql: str) -> list[tuple]:
         if reads is not None:
             reads.append(sql)
-        return db.execute(transpile(sql, "duckdb", generated=False)).fetchall()
+        return db.cursor().execute(transpile(sql, "duckdb", generated=False)).fetchall()
 
     return retrieve.Library(tables, companions, embedder.model, read)

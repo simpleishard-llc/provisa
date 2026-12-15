@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
@@ -179,11 +179,9 @@ class TestWebhookApprovalHook:
             json={"approved": True, "reason": "policy pass"},
             request=httpx.Request("POST", "http://hook.test/evaluate"),
         )
-        with patch("provisa.auth.approval_hook.httpx.AsyncClient") as mock_cls:
-            client = AsyncMock()
+        with patch("provisa.auth.approval_hook.httpx.Client") as mock_cls:
+            client = MagicMock()
             client.post.return_value = mock_resp
-            client.__aenter__ = AsyncMock(return_value=client)
-            client.__aexit__ = AsyncMock(return_value=False)
             mock_cls.return_value = client
 
             result = await hook.evaluate(_REQ)
@@ -212,11 +210,9 @@ class TestWebhookApprovalHook:
             json={"approved": True, "reason": "", "additional_filter": "tenant = 'acme'"},
             request=httpx.Request("POST", "http://hook.test/evaluate"),
         )
-        with patch("provisa.auth.approval_hook.httpx.AsyncClient") as mock_cls:
-            client = AsyncMock()
+        with patch("provisa.auth.approval_hook.httpx.Client") as mock_cls:
+            client = MagicMock()
             client.post.return_value = mock_resp
-            client.__aenter__ = AsyncMock(return_value=client)
-            client.__aexit__ = AsyncMock(return_value=False)
             mock_cls.return_value = client
 
             result = await hook.evaluate(req)
@@ -234,11 +230,9 @@ class TestWebhookApprovalHook:
             json={"approved": False, "reason": "PII access blocked"},
             request=httpx.Request("POST", "http://hook.test/evaluate"),
         )
-        with patch("provisa.auth.approval_hook.httpx.AsyncClient") as mock_cls:
-            client = AsyncMock()
+        with patch("provisa.auth.approval_hook.httpx.Client") as mock_cls:
+            client = MagicMock()
             client.post.return_value = mock_resp
-            client.__aenter__ = AsyncMock(return_value=client)
-            client.__aexit__ = AsyncMock(return_value=False)
             mock_cls.return_value = client
 
             result = await hook.evaluate(_REQ)
@@ -249,11 +243,9 @@ class TestWebhookApprovalHook:
     @pytest.mark.asyncio
     async def test_timeout_fallback_deny(self):
         hook = WebhookApprovalHook(_cfg(fallback=FallbackPolicy.DENY))
-        with patch("provisa.auth.approval_hook.httpx.AsyncClient") as mock_cls:
-            client = AsyncMock()
+        with patch("provisa.auth.approval_hook.httpx.Client") as mock_cls:
+            client = MagicMock()
             client.post.side_effect = httpx.TimeoutException("timed out")
-            client.__aenter__ = AsyncMock(return_value=client)
-            client.__aexit__ = AsyncMock(return_value=False)
             mock_cls.return_value = client
 
             result = await hook.evaluate(_REQ)
@@ -264,11 +256,9 @@ class TestWebhookApprovalHook:
     @pytest.mark.asyncio
     async def test_timeout_fallback_allow(self):
         hook = WebhookApprovalHook(_cfg(fallback=FallbackPolicy.ALLOW))
-        with patch("provisa.auth.approval_hook.httpx.AsyncClient") as mock_cls:
-            client = AsyncMock()
+        with patch("provisa.auth.approval_hook.httpx.Client") as mock_cls:
+            client = MagicMock()
             client.post.side_effect = httpx.TimeoutException("timed out")
-            client.__aenter__ = AsyncMock(return_value=client)
-            client.__aexit__ = AsyncMock(return_value=False)
             mock_cls.return_value = client
 
             result = await hook.evaluate(_REQ)
@@ -317,11 +307,9 @@ class TestCircuitBreaker:
         )
         hook = WebhookApprovalHook(cfg)
 
-        with patch("provisa.auth.approval_hook.httpx.AsyncClient") as mock_cls:
-            client = AsyncMock()
+        with patch("provisa.auth.approval_hook.httpx.Client") as mock_cls:
+            client = MagicMock()
             client.post.side_effect = httpx.ConnectError("refused")
-            client.__aenter__ = AsyncMock(return_value=client)
-            client.__aexit__ = AsyncMock(return_value=False)
             mock_cls.return_value = client
 
             # Trip the breaker
@@ -329,10 +317,8 @@ class TestCircuitBreaker:
             await hook.evaluate(_REQ)
 
         # Now circuit is open — next call should NOT make HTTP request
-        with patch("provisa.auth.approval_hook.httpx.AsyncClient") as mock_cls2:
-            client2 = AsyncMock()
-            client2.__aenter__ = AsyncMock(return_value=client2)
-            client2.__aexit__ = AsyncMock(return_value=False)
+        with patch("provisa.auth.approval_hook.httpx.Client") as mock_cls2:
+            client2 = MagicMock()
             mock_cls2.return_value = client2
 
             result = await hook.evaluate(_REQ)

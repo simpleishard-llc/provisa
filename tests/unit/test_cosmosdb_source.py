@@ -30,6 +30,7 @@ from provisa.federation.replica_address import ReplicaRoutes
 from provisa.core.models import Column, Table
 from provisa.cosmosdb.fetch import CosmosConnection, CosmosSourceInvalid, iter_query_batches
 from provisa.cosmosdb.table import CosmosTableRefused, check_table, plan
+from tests.helpers import engine_state
 
 _ENDPOINT = "https://acct.documents.azure.com:443/"
 
@@ -270,13 +271,13 @@ async def test_a_read_checks_its_documents_reading_dates_held_as_text():
         ),
         patch("provisa.cosmosdb.fetch.iter_query_batches", return_value=iter([docs])) as ran,
     ):
-        answer = await read(SimpleNamespace(), table, {"customerId": "c-7"})
+        answer = await read(engine_state(), table, {"customerId": "c-7"})
     assert ran.call_args.args[1:] == ("orders", "SELECT * FROM c", [], 1000, "c-7")
     assert answer.rows == [
         {"id": "o1", "total": Decimal("12.5"), "placed": date(2025, 3, 2)},
         {"id": "o2", "total": Decimal("3"), "placed": None},
     ]
-    assert answer.columns == [("id", "text"), ("total", "numeric"), ("placed", "date")]
+    assert answer.columns == [("id", "text"), ("total", "double"), ("placed", "date")]
 
 
 async def test_a_required_partition_key_left_out_is_refused_before_any_read():
@@ -310,7 +311,7 @@ async def test_a_parameterized_cosmos_table_with_a_ttl_of_its_own_is_landed():
     from provisa.mongodb.pipeline_table import PipelineRead
 
     table = {**_state_table(None, ("customerId", "partition_key", "text")), "cache_ttl": 300}
-    engine = MagicMock()
+    engine = MagicMock(dialect="duckdb")
     engine.land_source_table = AsyncMock()
     state = SimpleNamespace(
         hot_manager=None,
@@ -349,7 +350,7 @@ async def test_a_parameterized_cosmos_table_with_no_ttl_of_its_own_is_read_per_s
     from provisa.mongodb.pipeline_table import PipelineRead
 
     table = _state_table(None, ("customerId", "partition_key", "text"))
-    engine = MagicMock()
+    engine = MagicMock(dialect="duckdb")
     engine.land_source_table = AsyncMock()
     state = SimpleNamespace(
         hot_manager=None,

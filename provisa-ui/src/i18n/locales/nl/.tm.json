@@ -9069,6 +9069,8 @@
   "nl/settings.json::settings.sandbox.telemetry_retention_days.label": "Demo trace records kept",
   "nl/settings.json::settings.sandbox.template_builds_at_once.help": "How many demo templates the sandbox tier builds together after it starts; the rest wait their turn, and a demo a visitor opens is built next. More finish sooner on a larger machine; on a small one, building them all at once leaves it too busy to serve visitors. Takes effect at the next start.",
   "nl/settings.json::settings.sandbox.template_builds_at_once.label": "Demo templates built at once",
+  "nl/settings.json::settings.search.text_time_limit.help": "How long a text search over SQL or MCP may take to give its one ranked answer. A database that has not answered by then is named as not searched. The Search page shows each database's results as it finishes and does not use this limit.",
+  "nl/settings.json::settings.search.text_time_limit.label": "Text search time limit",
   "nl/settings.json::settings.security.mode.help": "Standard, or high security, where data endpoints refuse any client that cannot decrypt results itself and the pgwire, Bolt and MCP listeners are not started. Restart required because it decides which listeners start; guarded because it cuts off ordinary clients.",
   "nl/settings.json::settings.security.mode.label": "Security mode",
   "nl/settings.json::settings.security.superuser.password.help": "The break-glass account's password. Secret; restart required; guarded.",

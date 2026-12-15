@@ -1,0 +1,578 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 4f763fb9-4984-4450-9eb0-04c31cb7324d
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A text search answers each source as it finishes, and a cancelled one leaves no statement
+running (REQ-2282, SEARCH STREAMS BY DATABASE).
+
+Three databases hold a tagged column each: one answers at once, one fails, one runs until its
+statement is cancelled. The statements block their thread as a driver's do, and register the cancel
+a driver registers (REQ-1905). Asked over HTTP (the streaming route behind the app's own thread and
+transport layers), over MCP and in SQL."""
+
+# Requirements: REQ-2282, REQ-1905, REQ-1882
+
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+import time
+from contextlib import aclosing
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from provisa.core import request_deadline
+from provisa.pgwire.client_statement import ClientStatement
+from provisa.vector import by_source, text_runtime, text_search
+from provisa.vector.by_source import Piece, Room, as_sources_finish
+
+QUESTION = "late payment"
+SECRET = 'relation "payroll.salaries" does not exist'
+# A statement nothing cancels ends by itself after this long, and the test fails.
+_RUNAWAY_S = 20.0
+
+
+class Databases:
+    """The three databases: the statements running on each, how many began, and how many were
+    cancelled."""
+
+    def __init__(self) -> None:
+        self.running: set[str] = set()
+        self.began: list[str] = []
+        self.cancelled: list[str] = []
+        self.slow_began = threading.Event()
+        self.tables = {"quick_notes": "quick", "broken_notes": "broken", "slow_notes": "slow"}
+        self.failure: Exception = RuntimeError(SECRET)
+        self.kinds = {
+            "quick": ("postgresql", {}),
+            "broken": ("postgresql", {}),
+            "slow": ("mysql", {}),
+        }
+        # The tables whose read the role is refused before it runs (its rights, the approval hook).
+        self.refused: set[str] = set()
+
+    def _wait_cancelled(self, source: str) -> None:
+        ended = threading.Event()
+
+        def cancel() -> None:
+            self.cancelled.append(source)
+            ended.set()
+
+        self.running.add(source)
+        try:
+            with request_deadline.cancel_on_deadline(cancel):
+                self.slow_began.set()
+                assert ended.wait(_RUNAWAY_S), "the statement was never cancelled"
+                raise RuntimeError("canceling statement due to user request")
+        finally:
+            self.running.discard(source)
+
+    async def execute_sql_batch(self, sql: str, role: str, state: Any, buffered: bool) -> Any:
+        source = next(s for t, s in self.tables.items() if t in sql)
+        self.began.append(source)
+        if source == "slow":
+            self._wait_cancelled(source)
+        if source == "broken":
+            raise self.failure
+        return SimpleNamespace(rows=[(1, "a late payment"), (2, "the payment")])
+
+    async def admit_read(self, sql: str, role: str, state: Any) -> None:
+        if any(table in sql for table in self.refused):
+            raise PermissionError(SECRET)
+
+    async def source_kinds(self, _conn: Any, ids: Any) -> dict[str, tuple[str, dict]]:
+        return {source: self.kinds[source] for source in ids}
+
+    def none_running(self) -> bool:
+        ends = time.monotonic() + 5
+        while (self.running or by_source.ROOM.taken) and time.monotonic() < ends:
+            time.sleep(0.01)
+        return not self.running and by_source.ROOM.taken == 0
+
+
+class _Pool:
+    def acquire(self) -> Any:
+        class Held:
+            async def __aenter__(self) -> object:
+                return object()
+
+            async def __aexit__(self, *exc: object) -> bool:
+                return False
+
+        return Held()
+
+
+def _target(table_id: int, name: str, source: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        table_id=table_id,
+        domain_id="sales",
+        table_name=name,
+        column_name="body",
+        source_id=source,
+        schema_name="public",
+        sections=False,
+    )
+
+
+@pytest.fixture
+def databases(monkeypatch) -> Databases:
+    from provisa.api import catalog_commands
+    from provisa.api.mcp import column_state, tools
+    from provisa.entities.text import scope
+    from provisa.pgwire import _pipeline
+
+    dbs = Databases()
+
+    async def load_targets(_conn: Any) -> list[Any]:
+        return [
+            _target(n, name, source) for n, (name, source) in enumerate(dbs.tables.items(), start=1)
+        ]
+
+    async def declared_keys(_conn: Any, _ids: Any) -> dict[int, list[str]]:
+        return {1: ["id"], 2: ["id"], 3: ["id"]}
+
+    async def no_model(_state: Any) -> None:
+        return None
+
+    monkeypatch.setattr(scope, "load_targets", load_targets)
+    monkeypatch.setattr(text_runtime, "declared_keys", declared_keys)
+    monkeypatch.setattr(text_runtime, "companion_store", lambda state: None)
+    monkeypatch.setattr(column_state, "column_state", lambda gov, tid, col: "plain")
+    monkeypatch.setattr(catalog_commands, "_role_governance", lambda state, role: None)
+    monkeypatch.setattr(tools, "enabled_embedding_model", no_model)
+    monkeypatch.setattr(_pipeline, "execute_sql_batch", dbs.execute_sql_batch)
+    monkeypatch.setattr(_pipeline, "admit_read", dbs.admit_read)
+    monkeypatch.setattr(text_runtime, "source_kinds", dbs.source_kinds)
+    return dbs
+
+
+@pytest.fixture
+def state(databases) -> Any:
+    from provisa.core.builtin_commands import declared
+
+    fn = next(f for f in declared() if f["name"] == "provisa.search_text")
+    fn["visible_to"] = ["analyst"]
+    names = list(databases.tables)
+    context = SimpleNamespace(
+        tables={
+            n: SimpleNamespace(table_id=n, domain_id="sales", display_name=t, field_name=t)
+            for n, t in enumerate(names, start=1)
+        },
+        physical_to_sql={(n, c): c for n in (1, 2, 3) for c in ("id", "body")},
+    )
+    return SimpleNamespace(
+        model_db=_Pool(),
+        contexts={"analyst": context},
+        schemas={"analyst": object(), "outsider": object()},
+        tracked_functions={"provisa.search_text": fn},
+        tracked_webhooks={},
+        org_registry={},  # no model is built: an error names no physical table
+        roles={
+            "analyst": {
+                "id": "analyst",
+                "capabilities": ["catalog_read"],
+                "domain_access": ["sales", "meta"],
+            },
+            "outsider": {"id": "outsider", "capabilities": [], "domain_access": ["sales"]},
+        },
+    )
+
+
+def _limit(monkeypatch, seconds: float) -> None:
+    monkeypatch.setenv("PROVISA_TEXT_SEARCH_TIME_LIMIT", str(seconds))
+
+
+# -- one final answer: SQL and MCP ---------------------------------------------------------------
+
+
+_UNFINISHED = {
+    "broken_notes": text_search.FAILED,
+    "slow_notes": text_search.TOO_SLOW,
+}
+
+
+async def test_sql_gives_one_ranked_answer_within_the_limit(databases, state, monkeypatch):
+    from provisa.pgwire.function_call import maybe_invoke_registered_function
+
+    _limit(monkeypatch, 1)
+    began = time.monotonic()
+    result = await maybe_invoke_registered_function(
+        ClientStatement(f"select * from provisa.search_text('{QUESTION}')"), "analyst", state
+    )
+    assert time.monotonic() - began < 5
+    assert result is not None
+    rows = [dict(zip(result.column_names, r)) for r in result.rows]
+    assert [(r["table"], r["row_key"]) for r in rows if r["not_searched"] is None] == [
+        ("quick_notes", "1"),
+        ("quick_notes", "2"),
+    ]
+    assert {r["table"]: r["not_searched"] for r in rows if r["not_searched"]} == _UNFINISHED
+    assert SECRET not in str(rows)
+    assert databases.none_running() and databases.cancelled == ["slow"]
+
+
+async def test_the_mcp_tool_names_the_unfinished(databases, state, monkeypatch):
+    from provisa.api.mcp.chat import _dispatch_tool
+
+    _limit(monkeypatch, 1)
+    found = await _dispatch_tool(
+        state, "analyst", "search_text", {"question": QUESTION}, scope=None
+    )
+    assert [h["row_key"] for h in found["hits"]] == ["1", "2"]
+    assert {n["table"]: n["reason"] for n in found["not_searched"]} == _UNFINISHED
+    assert SECRET not in json.dumps(found)
+    assert databases.none_running()
+
+
+async def test_a_search_leaves_its_request_time_to_answer(databases, state, monkeypatch):
+    _limit(monkeypatch, 60)
+    with request_deadline.within(2) as deadline:
+        found = await text_runtime.search_as(state, "analyst", QUESTION, k=3)
+        assert not deadline.fired
+    assert {n["table"]: n["reason"] for n in found["not_searched"]} == _UNFINISHED
+    assert databases.none_running()
+
+
+async def test_a_search_no_database_answers_fails(databases, state):
+    with pytest.raises(text_search.SearchFailed) as failed:
+        await text_runtime.search_as(
+            state, "analyst", QUESTION, tables=frozenset({"broken_notes"}), k=3
+        )
+    assert SECRET not in str(failed.value)
+
+
+async def test_a_read_the_role_is_refused_is_never_named(databases, state):
+    databases.failure = PermissionError(SECRET)
+    found = await text_runtime.search_as(
+        state, "analyst", QUESTION, tables=frozenset({"quick_notes", "broken_notes"}), k=3
+    )
+    assert len(found["hits"]) == 2 and found["not_searched"] == []
+    alone = await text_runtime.search_as(
+        state, "analyst", QUESTION, tables=frozenset({"broken_notes"}), k=3
+    )
+    assert alone == {"hits": [], "not_searched": []}
+
+
+def test_the_limit_is_an_operator_setting():
+    from provisa.core import settings_registry
+    from provisa.core.settings_catalog import DECLARED
+
+    setting = next(s for s in DECLARED if s.key == "search.text_time_limit")
+    assert (setting.card, setting.unit, setting.effect) == ("limits", "seconds", "live")
+    assert settings_registry.value(setting.key) == 30.0
+
+
+# -- the streaming route --------------------------------------------------------------------------
+
+
+class _Client:
+    """One HTTP connection to the app: its request body, what it was sent, and its leaving."""
+
+    def __init__(self, body: dict) -> None:
+        self._body = json.dumps(body).encode()
+        self._asked = False
+        self.left = asyncio.Event()
+        self.status = 0
+        self.headers: dict[str, str] = {}
+        self.raw = b""
+        self.got = asyncio.Event()
+
+    async def receive(self) -> dict:
+        if not self._asked:
+            self._asked = True
+            return {"type": "http.request", "body": self._body, "more_body": False}
+        await self.left.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(self, message: Any) -> None:
+        if message["type"] == "http.response.start":
+            self.status = message["status"]
+            self.headers = {k.decode(): v.decode() for k, v in message["headers"]}
+        elif message["type"] == "http.response.body":
+            self.raw += message.get("body", b"")
+            self.got.set()
+            if not message.get("more_body"):
+                self.left.set()
+
+    @property
+    def messages(self) -> list[dict]:
+        return [
+            json.loads(part.removeprefix(b"data: ")) for part in self.raw.split(b"\n\n") if part
+        ]
+
+    async def until(self, count: int) -> None:
+        async with asyncio.timeout(10):
+            while len(self.messages) < count:
+                self.got.clear()
+                await self.got.wait()
+
+
+@pytest.fixture
+def app(state, monkeypatch) -> Any:
+    """The route behind the layers the app serves it through."""
+    from fastapi import FastAPI
+
+    from provisa.api import app as app_module
+    from provisa.api.data.text_search_stream import router
+    from provisa.api.middleware.request_transport import RequestTransportMiddleware
+    from provisa.core.request_thread import RequestThreadMiddleware
+
+    monkeypatch.setattr(app_module, "state", state)
+    inner = FastAPI()
+    inner.include_router(router)
+    return RequestThreadMiddleware(RequestTransportMiddleware(inner))
+
+
+def _ask(app: Any, body: dict, role: str = "analyst") -> tuple[_Client, "asyncio.Task[None]"]:
+    client = _Client(body)
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/data/sql/search_text",
+        "raw_path": b"/data/sql/search_text",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (b"host", b"data.example"),
+            (b"content-type", b"application/json"),
+            (b"x-provisa-role", role.encode()),
+        ],
+        "client": ("127.0.0.1", 1),
+        "server": ("127.0.0.1", 8000),
+        "state": {},
+    }
+    return client, asyncio.ensure_future(app(scope, client.receive, client.send))
+
+
+async def test_each_source_is_sent_as_it_finishes_and_a_cancel_stops_the_rest(databases, app):
+    client, request = _ask(app, {"question": QUESTION})
+    await client.until(3)
+    assert client.status == 200
+    assert client.headers["content-type"].startswith("text/event-stream")
+    start, *answered = client.messages
+    assert start == {
+        "type": "start",
+        "sources": ["PostgreSQL 1", "PostgreSQL 2", "MySQL"],
+        "rows": [],
+    }
+    by_name = {m["source"]: m for m in answered}
+    assert set(by_name) == {"PostgreSQL 1", "PostgreSQL 2"}
+    assert [r["row_key"] for r in by_name["PostgreSQL 1"]["rows"]] == ["1", "2"]
+    (broken,) = by_name["PostgreSQL 2"]["rows"]
+    assert broken["table"] == "broken_notes" and broken["not_searched"] == text_search.FAILED
+    assert answered[-1]["remaining"] == ["MySQL"]
+    assert SECRET.encode() not in client.raw
+    # The slow database is still at it when the caller cancels.
+    await asyncio.to_thread(databases.slow_began.wait, 5)
+    assert databases.running == {"slow"}
+    client.left.set()
+    await asyncio.wait({request}, timeout=10)
+    assert request.done()
+    assert await asyncio.to_thread(databases.none_running)
+    assert databases.cancelled == ["slow"]
+
+
+async def test_the_stream_ends_with_the_request_time_naming_the_unfinished(
+    databases, app, monkeypatch
+):
+    monkeypatch.setattr("provisa.core.limits.request_timeout_for", lambda transport: 2.0)
+    client, request = _ask(app, {"question": QUESTION})
+    await asyncio.wait_for(request, 10)
+    *_, slow, done = client.messages
+    assert slow["source"] == "MySQL" and slow["remaining"] == []
+    assert [r["not_searched"] for r in slow["rows"]] == [text_search.TOO_SLOW]
+    assert done == {"type": "done"}
+    assert await asyncio.to_thread(databases.none_running)
+
+
+async def test_a_stream_no_database_answers_ends_in_an_error(databases, app):
+    client, request = _ask(app, {"question": QUESTION, "tables": "broken_notes"})
+    await asyncio.wait_for(request, 10)
+    assert [m["type"] for m in client.messages] == ["start", "source", "error"]
+    assert SECRET.encode() not in client.raw
+
+
+async def test_a_source_whose_every_read_is_refused_is_not_named(databases, app):
+    """Nothing sent tells of it, the numbering of those alike included."""
+    databases.refused = {"broken_notes"}
+    client, request = _ask(app, {"question": QUESTION, "tables": "quick_notes,broken_notes"})
+    await asyncio.wait_for(request, 10)
+    start, quick, done = client.messages
+    assert start == {"type": "start", "sources": ["PostgreSQL"], "rows": []}
+    assert (quick["source"], quick["remaining"]) == ("PostgreSQL", [])
+    assert done == {"type": "done"}
+    assert databases.began == ["quick"]
+    assert b"broken" not in client.raw
+
+
+async def test_a_source_with_one_read_refused_is_named_for_the_others(databases, app):
+    databases.tables = {"quick_notes": "quick", "broken_notes": "quick"}
+    databases.refused = {"quick_notes"}
+    client, request = _ask(app, {"question": QUESTION})
+    await asyncio.wait_for(request, 10)
+    start, quick, _done = client.messages
+    assert start["sources"] == ["PostgreSQL"]
+    assert {r["table"] for r in quick["rows"]} == {"broken_notes"}
+
+
+async def test_a_source_refused_once_the_search_began_is_named_no_more(databases, app):
+    databases.failure = PermissionError(SECRET)
+    client, request = _ask(app, {"question": QUESTION, "tables": "broken_notes"})
+    await asyncio.wait_for(request, 10)
+    assert [m["type"] for m in client.messages] == ["start", "done"]
+    assert SECRET.encode() not in client.raw
+
+
+async def test_an_error_after_the_start_is_redacted_as_any_other(databases, app, monkeypatch):
+    """REQ-2087: the embedding service fails once the stream has begun."""
+    import httpx
+
+    from provisa.api.mcp import tools
+    from provisa.vector import providers
+
+    class Service:
+        async def embed(self, texts: Any, model: Any) -> Any:
+            httpx.Response(
+                500, request=httpx.Request("POST", "http://embed.internal:8080/v1?key=abc")
+            ).raise_for_status()
+
+    async def model(_state: Any) -> Any:
+        return SimpleNamespace(provider="held", id="m")
+
+    monkeypatch.setattr(tools, "enabled_embedding_model", model)
+    monkeypatch.setattr(providers, "get_provider", lambda name: Service())
+    client, request = _ask(app, {"question": QUESTION})
+    await asyncio.wait_for(request, 10)
+    start, error = client.messages
+    assert (start["type"], error["type"]) == ("start", "error")
+    assert error["detail"].startswith("a source answered 500 Internal Server Error")
+    assert b"embed.internal" not in client.raw and b"key=abc" not in client.raw
+
+
+async def test_a_role_that_may_not_call_the_command_is_refused(databases, app):
+    client, request = _ask(app, {"question": QUESTION}, role="outsider")
+    await asyncio.wait_for(request, 10)
+    assert client.status >= 400
+    assert b"notes" not in client.raw and databases.began == []
+
+
+# -- the parts ------------------------------------------------------------------------------------
+
+
+def test_a_source_is_called_what_the_picker_calls_its_type():
+    kinds = {
+        "a-1": ("postgresql", {}),
+        "a-2": ("graphql_remote", {"brand": "github"}),
+        "a-3": ("postgresql", {}),
+        "a-4": ("files", {"kaggle_owner": "o", "kaggle_ref": "r"}),
+        "provisa-admin": ("postgresql", {}),
+    }
+    assert text_runtime.display_names(kinds) == {
+        "a-1": "PostgreSQL 1",
+        "a-2": "GitHub",
+        "a-3": "PostgreSQL 2",
+        "a-4": "Kaggle",
+        "provisa-admin": "Provisa",
+    }
+
+
+async def test_a_sources_type_and_brand_are_read_from_the_model_store(tmp_path):
+    from sqlalchemy import insert
+
+    from provisa.core import schema_org
+    from provisa.core.database import Database, create_engine_from_url
+
+    store = Database(
+        create_engine_from_url(f"sqlite+pysqlite:///{tmp_path / 'store.db'}"), name="search-names"
+    )
+    with store.engine.begin() as conn:
+        schema_org.metadata.create_all(conn, tables=[schema_org.sources])
+    async with store.acquire() as conn:
+        for row in (
+            {"id": "code", "type": "graphql_remote", "federation_hints": {"brand": "github"}},
+            {"id": "crm", "type": "postgresql", "federation_hints": {}},
+            {"id": "other", "type": "mysql", "federation_hints": {}},
+        ):
+            await conn.execute_core(insert(schema_org.sources).values(**row))
+        assert await text_runtime.source_kinds(conn, ["code", "crm"]) == {
+            "code": ("graphql_remote", {"brand": "github"}),
+            "crm": ("postgresql", {}),
+        }
+
+
+async def test_a_source_holds_only_its_own_places(monkeypatch):
+    """With room for two of a source and three in all, a source with five waiting columns leaves
+    another's column its place, and never reads more than two at once."""
+    monkeypatch.setattr(by_source, "ROOM", Room(2, 3))
+    lock = threading.Lock()
+    inside = {"crowd": 0, "most": 0}
+    release = threading.Event()
+
+    async def crowd() -> None:
+        with lock:
+            inside["crowd"] += 1
+            inside["most"] = max(inside["most"], inside["crowd"])
+        assert release.wait(10)
+        with lock:
+            inside["crowd"] -= 1
+
+    async def alone() -> str:
+        return "answered"
+
+    pieces = [*(Piece("crowd", crowd) for _ in range(5)), Piece("alone", alone)]
+    finished = []
+    async with aclosing(as_sources_finish(pieces, 10)) as answers:
+        async for answer in answers:
+            finished.append(answer.source)
+            release.set()
+    assert finished == ["alone", "crowd"]
+    assert inside["most"] == 2
+
+
+async def test_a_waiting_column_never_starts_after_a_cancel(monkeypatch):
+    monkeypatch.setattr(by_source, "ROOM", Room(1, 1))
+    began = []
+    ended = threading.Event()
+
+    async def held() -> None:
+        began.append("held")
+        with request_deadline.cancel_on_deadline(ended.set):
+            assert ended.wait(_RUNAWAY_S)
+
+    async def quick() -> None:
+        began.append("quick")
+
+    async with aclosing(
+        as_sources_finish([Piece("a", quick), Piece("b", held), Piece("b", held)], 10)
+    ) as answers:
+        assert (await anext(answers)).source == "a"
+    ends = time.monotonic() + 5
+    while by_source.ROOM.taken and time.monotonic() < ends:
+        await asyncio.sleep(0.01)
+    assert by_source.ROOM.taken == 0
+    assert began.count("held") <= 1
+
+
+def test_a_request_that_ends_early_ends_the_tighter_budget_inside_it():
+    """A role's own statement limit binds a budget inside the request's, and its statement's cancel
+    there: a client that leaves stops that statement too."""
+    cancels: list[int] = []
+    with request_deadline.within(30) as outer, request_deadline.within(10) as inner:
+        assert inner is not outer
+        with pytest.raises(TimeoutError):
+            with request_deadline.cancel_on_deadline(lambda: cancels.append(1)):
+                outer.expire("the client disconnected")
+        assert inner.fired
+    assert cancels == [1]
