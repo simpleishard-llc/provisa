@@ -16,14 +16,19 @@ parents alone where those are filtered or limited. The rows are the same in each
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
+from dataclasses import replace
+from types import SimpleNamespace
 
 import psycopg
 import pytest
 import sqlglot
 import sqlglot.expressions as exp
+from psycopg.rows import dict_row
 
+from provisa.core.source_indexes import ColumnType, read_catalog
 from provisa.executor import json_encoders as je
 from provisa.executor.drivers import postgresql as pgd
 from provisa.transpiler.nested_reads import mark_indexes
@@ -159,6 +164,94 @@ def test_a_composite_key_needs_an_index_that_begins_with_all_of_it():
         written = sent(short)
         assert "LATERAL" not in written
         assert '("t1"."x", "t1"."y") IN (SELECT "t0"."a", "t0"."b"' in written
+
+
+# --- The types of the two columns ----------------------------------------------------------------
+
+
+@pytest.fixture
+def typed(embedded_postgres):
+    """A statement's rows and plan on tables ``p(id, a)`` and ``c(k, n)``, its ``k`` indexed, of
+    the types given, the read being stated by what the source's own catalog tells."""
+    name = f"key_types_{uuid.uuid4().hex[:8]}"
+    with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as admin:
+        admin.execute(f"CREATE DATABASE {name}")  # pyright: ignore[reportArgumentType]
+        with psycopg.connect(embedded_postgres.dsn(name), autocommit=True) as con:
+
+            def run(key: str, parent: str, outer: str = '"t0"."a"', k: str = '"t1"."k"'):
+                con.execute(f"CREATE TABLE p (id int PRIMARY KEY, a {parent})")  # pyright: ignore[reportArgumentType]
+                con.execute(f"CREATE TABLE c (k {key}, n int)")  # pyright: ignore[reportArgumentType]
+                con.execute("INSERT INTO p SELECT g, g FROM generate_series(1, 2000) g")
+                con.execute("INSERT INTO c SELECT g % 1990, g FROM generate_series(1, 6000) g")
+                con.execute("CREATE INDEX c_k ON c (k)")
+                con.execute("ANALYZE p, c")
+
+                async def fetch(sql):
+                    return con.cursor(row_factory=dict_row).execute(sql).fetchall()
+
+                told = asyncio.run(read_catalog(SimpleNamespace(fetch=fetch)))
+                tree = sqlglot.parse_one(_TYPED.format(outer=outer, k=k), read="postgres")
+                sent = transpile(
+                    mark_indexes(tree, told), "postgres", generated=True, json_build_object=True
+                )
+                plan = con.execute(f"EXPLAIN {sent}").fetchall()  # pyright: ignore[reportArgumentType]
+                rows = con.execute(sent).fetchall()  # pyright: ignore[reportArgumentType]
+                return sorted(rows), sent, "\n".join(line for (line,) in plan)
+
+            yield run
+        admin.execute(f"DROP DATABASE {name}")  # pyright: ignore[reportArgumentType]
+
+
+_TYPED = """
+  SELECT "t0"."id", "r_read"."_value" AS "r" FROM "public"."p" AS "t0" LEFT JOIN (
+    SELECT {k} AS "_key0", JSON_AGG(JSON_OBJECT('n': "t1"."n")) AS "_value"
+    FROM "public"."c" AS "t1" GROUP BY {k}) AS "r_read" ON "r_read"."_key0" = {outer}
+  WHERE "t0"."id" <= 3"""
+
+
+@pytest.mark.parametrize(
+    "key, parent, per_row",
+    [
+        ("integer", "bigint", True),
+        ("bigint", "integer", True),
+        ("text", "varchar(9)", True),
+        # The parent's value is turned into a numeric, so the index of numerics finds it.
+        ("numeric", "bigint", True),
+        ("bigint", "numeric", False),
+        ("integer", "numeric(9,2)", False),
+        ("text", 'text COLLATE "C"', False),
+        # Two bigints may equal one double: grouped, such a parent would be answered twice.
+        ("bigint", "double precision", True),
+    ],
+)
+def test_a_read_is_per_row_where_the_index_is_looked_up_by_the_parent_s_type(
+    typed, key, parent, per_row
+):
+    rows, sent, plan = typed(key, parent)
+    assert ("LATERAL" in sent) is per_row, sent
+    assert ("Index Cond: (k = " in plan) is (per_row and parent != "double precision"), plan
+    held = {i: sorted(r["n"] for r in listed) for i, listed in rows}
+    assert held == {i: [i, i + 1990, i + 3980, *([i + 5970] if i <= 30 else [])] for i in (1, 2, 3)}
+
+
+def test_a_text_key_of_an_integer_parent_is_grouped(typed):
+    """PostgreSQL compares no such two, so the compiler states both as text (``join_column``)."""
+    rows, sent, _ = typed(
+        "text", "integer", 'CAST("t0"."a" AS VARCHAR)', 'CAST("t1"."k" AS VARCHAR)'
+    )
+    assert "LATERAL" not in sent and "_provisa_rows_t0" in sent
+    assert [(i, len(listed)) for i, listed in rows] == [(1, 4), (2, 4), (3, 4)]
+
+
+def test_a_read_nested_in_another_is_per_row_by_its_own_parent_s_type():
+    """The type is that of the column of the read it is nested in, whatever the outermost's."""
+    query = "{ zones(where: {area: {eq: 1}}) { id trips { id stops { place } } } }"
+    told = dict(city_rows.INDEXED)
+    assert _laterals(_sent(query, told)) == 2
+    trips = told[_TRIPS]
+    told[_TRIPS] = replace(trips, types={**trips.types, "id": ColumnType("1700", 0)})
+    # The stops are found by no index, and so neither are their trips read for each zone.
+    assert _laterals(_sent(query, told)) == 0
 
 
 # --- The rows ---------------------------------------------------------------------------------
