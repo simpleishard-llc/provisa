@@ -32,7 +32,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from provisa.core import request_deadline
-from provisa.executor.drivers.bigquery import query_job
+from provisa.executor.drivers.bigquery import running_job
 from provisa.executor.result import QueryResult
 from provisa.executor.result import ResultStream
 from provisa.federation.bigquery_store import schema_field
@@ -331,8 +331,7 @@ class BigQueryFederationRuntime:  # REQ — BigQuery federation engine
     def run_arrow(self, sql: str, params: dict[str, Any] | None = None) -> Any:
         """Execute BigQuery-dialect SQL and return a ``pyarrow.Table`` — BigQuery delivers Arrow
         natively via the Storage Read API (``to_arrow``), so no Python rows are materialized."""
-        job = query_job(self._client, sql, params)
-        with request_deadline.cancel_on_deadline(_job_cancel(job)):
+        with running_job(self._client, sql, params) as job:
             return job.to_arrow()
 
     def run_arrow_stream(self, sql: str, params: dict[str, Any] | None = None) -> tuple[Any, Any]:
@@ -344,8 +343,7 @@ class BigQueryFederationRuntime:  # REQ — BigQuery federation engine
         zero-row result yields an empty-schema stream (column names from the query schema, no rows)."""
         import pyarrow as pa
 
-        job = query_job(self._client, sql, params)
-        with request_deadline.cancel_on_deadline(_job_cancel(job)):
+        with running_job(self._client, sql, params) as job:
             it = job.result()
             batch_iter = iter(it.to_arrow_iterable())
             first = next(batch_iter, None)
