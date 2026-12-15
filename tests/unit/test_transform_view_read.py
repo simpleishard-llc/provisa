@@ -674,7 +674,7 @@ def test_a_build_of_another_shape_lands_beside_the_last_never_into_it(monkeypatc
 
     shapes = iter([[("id", "integer")], [("id", "integer"), ("__rule_input_s__id", "integer")]])
 
-    async def _typed(_mv, _plan):
+    async def _typed(_mv, _plan, _dialect):
         return next(shapes)
 
     monkeypatch.setattr("provisa.pgwire._pipeline._execute_plan", _execute)
