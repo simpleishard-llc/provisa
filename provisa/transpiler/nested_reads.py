@@ -32,7 +32,9 @@ rows alone::
         WHERE "t1"."zone" IN (SELECT "t0"."id" FROM _provisa_rows_t0 AS "t0") GROUP BY ...) ...
 
 The parents are the rows the statement itself reads, under their own rules, filter and limit, and
-they are chosen once. Which columns are indexed is told beforehand (:func:`mark_indexes`, from
+they are chosen once. Where a parent's value may equal two keys that differ (a double, two bigints
+it rounds; ``TableIndexes.exact``), the read is grouped by the parents' values instead of its keys,
+each row of every value it equals, and joined back by them: each parent is answered once. Which columns are indexed is told beforehand (:func:`mark_indexes`, from
 ``core.source_indexes``); a table nothing is told of has none.
 
 A PostgreSQL source writes no JSON of such a read: it answers the text of the rows themselves, one

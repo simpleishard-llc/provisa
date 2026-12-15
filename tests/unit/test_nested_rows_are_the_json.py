@@ -288,6 +288,41 @@ def test_an_array_of_exact_decimals_is_its_digits_wherever_it_is_read(types, pla
     assert read[1] == ["1.10", None, "-2.00"] and read[2] is None
 
 
+@pytest.fixture(scope="module")
+def grids(embedded_postgres):
+    """A table whose array of decimals holds one of two dimensions."""
+
+    def fill(con) -> None:
+        con.execute(
+            "CREATE TABLE public.vals (id int PRIMARY KEY, parent_id int, tolls numeric(10,2)[])"
+        )
+        con.execute("CREATE INDEX ON public.vals (parent_id)")
+        con.execute(
+            "INSERT INTO public.vals VALUES (1, 1, '{{1.10,NULL},{-2.00,3}}'), (2, 2, NULL)"
+        )
+
+    yield from _made(embedded_postgres, fill)
+
+
+@_EITHER
+@pytest.mark.parametrize("rows", [True, False], ids=["rows", "json"])
+@pytest.mark.parametrize("exact", [True, False], ids=["exact decimals", "numbers"])
+@pytest.mark.parametrize("place", PLACES)
+def test_an_array_of_decimals_keeps_its_dimensions(grids, place, exact, rows, indexed):
+    """Its type records no dimensions; the array read from its table keeps the two it has."""
+
+    def run(_root, sql: str):
+        return je.result_batches(
+            _Result(grids.streamed(grids.stated(sql, rows=rows, indexed=indexed)))
+        )
+
+    read = nested_values("tolls", run, place, exact_decimals=exact)
+    assert read[2] is None
+    texts = [[None if v is None else str(v) for v in inner] for inner in read[1]]
+    assert texts == [["1.10", None], ["-2.00", "3.00"]], read[1]
+    assert all(isinstance(v, str) is exact for inner in read[1] for v in inner if v is not None)
+
+
 def _others(names: dict[str, str]) -> str:
     members = ", ".join(f'\'{said}\': "t1"."{c}"' for said, c in names.items())
     return f"""
