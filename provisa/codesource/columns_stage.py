@@ -74,7 +74,7 @@ class JoinKey:
     (REQ-913)."""
 
     column: str
-    relation: exp.Table
+    relation: exp.Expr  # a table, or the derived table governance reads a registered one as
     other: str
     key: exp.Column
     conditions: tuple[exp.Expr, ...] = ()
@@ -179,10 +179,8 @@ def _exists_key(conjunct: exp.Expr, alias: str, computed: set[str]) -> JoinKey |
         return None
     inner = conjunct.this
     relations = _relations(inner)
-    if len(relations) != 1 or not isinstance(relations[0], exp.Table):
+    if len(relations) != 1 or not _read_alone(relations[0], correlated=True):
         return None
-    if names_a_cte_in_scope(relations[0]):
-        return None  # a CTE of the statement: no relation a read of its own could name (REQ-039)
     other = _named(relations[0])
     key, rest = None, []
     for c in _conjuncts(inner.args["where"].this if inner.args.get("where") else None):
@@ -198,6 +196,42 @@ def _exists_key(conjunct: exp.Expr, alias: str, computed: set[str]) -> JoinKey |
     if key is None:
         return None
     return JoinKey(key[0], relations[0], other, key[2], tuple(rest))
+
+
+def _within(node: exp.Expr, ancestor: exp.Expr) -> bool:
+    """Whether ``node`` is ``ancestor`` or stands in it."""
+    at: exp.Expr | None = node
+    while at is not None:
+        if at is ancestor:
+            return True
+        at = at.parent
+    return False
+
+
+def _names_in(node: exp.Expr) -> set[str]:
+    """The names the relations read anywhere in ``node`` are read by."""
+    return {r.alias_or_name for r in node.find_all(exp.Table, exp.Subquery) if r.alias_or_name}
+
+
+def _read_alone(relation: exp.Expr, correlated: bool) -> bool:
+    """Whether a read of its own can read ``relation`` as the statement does: a table that names
+    no CTE of the statement, or a derived table -- governance reads a registered table as one --
+    that reads no CTE outside itself (REQ-039). Where it could be correlated (``correlated``: it
+    stands in a subquery of the statement), each column it names is also one of its own
+    relations'; an unqualified one could be the outer query's, so it is not read alone."""
+    if isinstance(relation, exp.Table):
+        return not names_a_cte_in_scope(relation)
+    if not isinstance(relation, exp.Subquery) or not relation.alias:
+        return False
+    for table in relation.find_all(exp.Table):
+        read = cte_in_scope(table)
+        if read is not None and not _within(read, relation):
+            return False
+    if correlated:
+        own = _names_in(relation.this)
+        if any(c.table not in own for c in relation.find_all(exp.Column)):
+            return False
+    return True
 
 
 def _reading(relations: list[exp.Expr], cte: str) -> list[exp.Table]:
@@ -226,7 +260,7 @@ def classify(tree: exp.Select, cte: str, computed: set[str]) -> Classified:
             _named(r): r
             for r in relations
             # A CTE of the statement is no relation a read of its own could name (REQ-039).
-            if isinstance(r, exp.Table) and r is not reading[0] and not names_a_cte_in_scope(r)
+            if r is not reading[0] and _read_alone(r, correlated=False)
         }
         if reading
         else {}

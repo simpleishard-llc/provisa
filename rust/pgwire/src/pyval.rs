@@ -386,7 +386,18 @@ pub fn dated(days: i64, rest: &str) -> String {
     format!("{year:04}-{m:02}-{d:02}{rest}{era}")
 }
 
-/// The value at `i` of what a list, a struct or a map holds.
+/// The value at `i` of what a list, a struct or a map holds: a REAL as a row holds it there
+/// (`json::real_as_written`), any other value as `nested_at` reads it.
+fn member_at(arr: &ArrayRef, i: usize, ext: Ext) -> R<PyVal> {
+    match arr.data_type() {
+        DataType::Float32 if !arr.is_null(i) => {
+            Ok(PyVal::Float(crate::json::real_as_written(typed::<Float32Array>(arr).value(i))))
+        }
+        _ => nested_at(arr, i, ext),
+    }
+}
+
+/// The value at `i` of what a list, a struct, a map or a union holds.
 fn nested_at(arr: &ArrayRef, i: usize, ext: Ext) -> R<PyVal> {
     let tz = nested_tz(arr)?;
     match past_calendar(arr, i, tz.as_ref())? {
@@ -546,7 +557,7 @@ fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>) -
             let item = Ext::of(f);
             let mut items = Vec::with_capacity(e - s);
             for j in s..e {
-                items.push(nested_at(&values, j, item)?);
+                items.push(member_at(&values, j, item)?);
             }
             PyVal::List(items)
         }
@@ -555,7 +566,7 @@ fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>) -
             let mut items: Vec<(PyVal, PyVal)> = Vec::with_capacity(fields.len());
             for (k, f) in fields.iter().enumerate() {
                 let col = a.column(k).clone();
-                let v = nested_at(&col, i, Ext::of(f))?;
+                let v = member_at(&col, i, Ext::of(f))?;
                 dict_set(&mut items, PyVal::Str(f.name().clone()), v);
             }
             PyVal::Dict(items)
@@ -571,8 +582,8 @@ fn value_at(arr: &ArrayRef, i: usize, ext: Ext, tz: Option<&(TzSpec, TzRepr)>) -
             // A dict, as a row holds it (duckdb_arrow.arrow_rows).
             let mut items: Vec<(PyVal, PyVal)> = Vec::new();
             for j in o[i] as usize..o[i + 1] as usize {
-                let k = nested_at(&keys, j, key_ext)?;
-                let v = nested_at(&values, j, item_ext)?;
+                let k = member_at(&keys, j, key_ext)?;
+                let v = member_at(&values, j, item_ext)?;
                 dict_set(&mut items, k, v);
             }
             PyVal::Dict(items)

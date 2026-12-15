@@ -580,7 +580,9 @@ impl Reader {
             Reader::Time(a, u) => {
                 let v = a.value(r);
                 let us = if *u == Unit::Ns { v.div_euclid(1000).rem_euclid(DAY_US) } else { v * u.us_mult() };
-                if !(0..DAY_US).contains(&us) {
+                // 24:00:00 is a time PostgreSQL holds, and a row holds as its text
+                // (duckdb_arrow._time)
+                if !(0..=DAY_US).contains(&us) {
                     return err("time out of range");
                 }
                 P::Time(us)

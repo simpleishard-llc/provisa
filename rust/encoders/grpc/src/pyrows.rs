@@ -39,6 +39,8 @@ pub enum Pv {
     List(Vec<Pv>),
     /// A dict with str keys, in its order.
     Dict(Vec<(String, Pv)>),
+    /// A dict keyed by what is not all str (a map's dates, numbers, tuples, structs), in its order.
+    Map(Vec<(Pv, Pv)>),
 }
 
 /// What reading a row result's cells needs from Python, looked up once per call.
@@ -137,6 +139,11 @@ impl<'py> Cells<'py> {
                 }
                 return Ok(Pv::Dict(entries));
             }
+            let mut entries = Vec::with_capacity(d.len());
+            for (k, item) in d.iter() {
+                entries.push((self.read(&k, None)?, self.read(&item, None)?));
+            }
+            return Ok(Pv::Map(entries));
         } else if v.is_instance_of::<PyMemoryView>() {
             return Ok(Pv::Bin(v.call_method0("tobytes")?.downcast::<PyBytes>()?.as_bytes().to_vec()));
         }

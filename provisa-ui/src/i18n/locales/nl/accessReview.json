@@ -1,7 +1,7 @@
 {
   "accessReview": {
     "heading": "Toegangsreview",
-    "help": "Elke review toont de roltoewijzing van elk lid met de bijbehorende rechten en het laatste gebruik, gegroepeerd per domein. De eigenaar van elk domein bevestigt of trekt elke rij in en geeft een reden. Een intrekking verwijdert de toewijzing direct.",
+    "help": "Elke review toont de roltoewijzing van elk lid met de bijbehorende rechten en het laatste gebruik, gegroepeerd per domein. De eigenaar van elk domein bevestigt of trekt elke rij in en geeft een reden. Een intrekking wordt direct vastgelegd en geldt binnen 5 seconden voor nieuwe verzoeken.",
     "scheduleLabel": "Reviewschema",
     "scheduleHint": "Cron in UTC: minuut uur dag maand weekdag. Leeg: geen geplande review.",
     "scheduleSaved": "Reviewschema opgeslagen",
@@ -34,7 +34,7 @@
     "revoke": "Intrekken",
     "prompt": {
       "confirmed": "De toewijzing van rol {{role}} van {{member}} in {{domain}} bevestigen.",
-      "revoked": "De toewijzing van rol {{role}} van {{member}} in {{domain}} intrekken. Deze wordt direct verwijderd."
+      "revoked": "De toewijzing van rol {{role}} van {{member}} in {{domain}} intrekken. Deze wordt direct vastgelegd en geldt binnen 5 seconden voor nieuwe verzoeken."
     },
     "reasonLabel": "Reden",
     "reasonHint": "Waarom u deze toegang bevestigt of intrekt. Dit wordt vastgelegd bij uw beslissing.",
