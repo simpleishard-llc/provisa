@@ -1,7 +1,7 @@
 {
   "accessReview": {
     "heading": "访问审查",
-    "help": "每次审查按域分组，列出每位成员的角色授予及其权限和最近使用情况。每个域的所有者确认或撤销每一行并说明原因。撤销会立即移除该授予。",
+    "help": "每次审查按域分组，列出每位成员的角色授予及其权限和最近使用情况。每个域的所有者确认或撤销每一行并说明原因。撤销会立即记录，并在 5 秒内对新请求生效。",
     "scheduleLabel": "审查计划",
     "scheduleHint": "UTC 的 cron：分 时 日 月 星期。留空：不进行定期审查。",
     "scheduleSaved": "审查计划已保存",
@@ -34,7 +34,7 @@
     "revoke": "撤销",
     "prompt": {
       "confirmed": "确认 {{member}} 在 {{domain}} 中的 {{role}} 授予。",
-      "revoked": "撤销 {{member}} 在 {{domain}} 中的 {{role}} 授予。它将立即被移除。"
+      "revoked": "撤销 {{member}} 在 {{domain}} 中的 {{role}} 授予。撤销会立即记录，并在 5 秒内对新请求生效。"
     },
     "reasonLabel": "原因",
     "reasonHint": "您确认或撤销此访问的原因。它会与您的决定一并记录。",

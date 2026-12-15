@@ -152,9 +152,12 @@ def column_values(column: pa.Array | pa.ChunkedArray) -> list[Any]:
     infinite date or timestamp the IR infinity it is (ir_types.infinite_date,
     infinite_timestamp), which ``to_pylist`` cannot hold, and a timestamp in a zone in that zone
     as zoneinfo and PostgreSQL write it (``_zoned_values``). A map, at any depth, is a dict, as a
-    driver's own rows hold one. A date or timestamp Python's calendar
+    driver's own rows hold one, each key a dict cannot hold (a list, a struct) of the same form
+    held as one it can (:func:`map_key`). A REAL a list, struct or map holds is the double its
+    shortest text names (:func:`reals_as_written`). A date or timestamp Python's calendar
     cannot hold (BC, past year 9999), at any depth, is PostgreSQL's text of it
     (ir_types.CalendarText), as the PostgreSQL driver reads one (REQ-1908, REQ-2171)."""
+    column = reals_as_written(column)
     try:
         return _calendar_values(column)
     except OverflowError:
@@ -215,9 +218,64 @@ def _nested_reader(t: pa.DataType) -> Callable[[Any], Any] | None:
             else None
         )
     if pa.types.is_map(t):
-        value = _nested_reader(t.item_type)
-        return lambda v: {k: x if value is None or x is None else value(x) for k, x in v}
+        key, value = _nested_reader(t.key_type), _nested_reader(t.item_type)
+        return lambda v: {
+            map_key(k if key is None else key(k)): x if value is None or x is None else value(x)
+            for k, x in v
+        }
     return None
+
+
+class StructKey(dict):
+    """A struct a map is keyed by, as a row holds it: a dict, which a dict can be keyed by. Its
+    values are map keys too (:func:`map_key`), so it hashes; nothing changes it once made."""
+
+    def __hash__(self) -> int:  # type: ignore[override]
+        return hash(frozenset(self.items()))
+
+
+def map_key(key: Any) -> Any:  # noqa: ANN401 — any value a map is keyed by
+    """``key`` as a dict holds it: a list (or an ARRAY's tuple) a tuple, a struct or map a
+    :class:`StructKey`, at any depth; any other value as it is. The encoders write each as they
+    write the list or struct it was, so a map's key has one form from Arrow and from rows."""
+    if isinstance(key, (list, tuple)):
+        return tuple(map_key(k) for k in key)
+    if isinstance(key, dict):
+        return StructKey({n: map_key(k) for n, k in key.items()})
+    return key
+
+
+def _with_float_members(t: pa.DataType, leaf: pa.DataType) -> pa.DataType:
+    """``t`` with each REAL it nests, at any depth, as ``leaf``; a REAL that is ``t`` itself is
+    kept."""
+
+    def field(f: pa.Field) -> pa.Field:
+        if pa.types.is_float32(f.type):
+            return f.with_type(leaf)
+        return f.with_type(_with_float_members(f.type, leaf))
+
+    if pa.types.is_list(t):
+        return pa.list_(field(t.value_field))
+    if pa.types.is_large_list(t):
+        return pa.large_list(field(t.value_field))
+    if pa.types.is_fixed_size_list(t):
+        return pa.list_(field(t.value_field), t.list_size)
+    if pa.types.is_struct(t):
+        return pa.struct([field(f) for f in t])
+    if pa.types.is_map(t):
+        return pa.map_(field(t.key_field), field(t.item_field))
+    return t
+
+
+def reals_as_written(column: pa.Array | pa.ChunkedArray) -> pa.Array | pa.ChunkedArray:
+    """``column`` with each REAL a list, struct or map holds the double its shortest text names
+    (0.1, not 0.10000000149011612), as PostgreSQL's JSON writes a REAL and as the encoders write
+    one read from Arrow; a column that holds none is returned as it is. A top-level REAL keeps
+    its value: its column's type says what it is."""
+    written = _with_float_members(column.type, pa.string())
+    if written == column.type:
+        return column
+    return column.cast(written).cast(_with_float_members(column.type, pa.float64()))
 
 
 def _holds_dates(t: pa.DataType) -> bool:
@@ -242,7 +300,9 @@ def _past_calendar(column: pa.Array | pa.ChunkedArray) -> list[Any]:
         # A map is stored as a list of its entries, each a key and a value.
         entry = pa.struct([t.key_field, t.item_field])
         maps = _past_calendar(column.cast(pa.list_(entry)))
-        return [None if m is None else dict(e.values() for e in m) for m in maps]
+        return [
+            None if m is None else {map_key(k): x for k, x in (e.values() for e in m)} for m in maps
+        ]
     if _is_list(t):
         import pyarrow.compute as pc
 

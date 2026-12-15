@@ -25,7 +25,10 @@ infinite date or timestamp is the IR infinity, not the last date Python holds
 9999) is PostgreSQL's text of it, as every other reader gives it. A ``TIMESTAMP_NS`` or
 ``TIME_NS`` is read at microseconds, truncated, as DuckDB's rows read it, and a ``TIME`` or
 ``TIMETZ`` at ``24:00:00``, which PostgreSQL holds and Python's ``time`` does not, is the text
-DuckDB's rows hold for it.
+DuckDB's rows hold for it. A ``REAL`` a list, struct or map holds is the double its shortest text
+names, as PostgreSQL's JSON writes it (``ir_arrow.reals_as_written``), and a map keyed by a list or
+a struct is a dict too, its key held as a tuple or a ``StructKey`` (``ir_arrow.map_key``), where
+DuckDB's rows give such a map as its lists of keys and values.
 
 An Arrow client (Flight SQL) of the DuckDB engine, or of a DuckDB source read directly, is streamed
 the read in Arrow's own types (``client_export``): what DuckDB's default export gives, but for the
@@ -50,7 +53,7 @@ import numpy as np
 import pyarrow as pa
 
 from provisa.codehost.duckdb_sql import engine_error
-from provisa.core.ir_arrow import column_values
+from provisa.core.ir_arrow import column_values, map_key, reals_as_written
 from provisa.core.pg_error import from_engine
 from provisa.core.ir_types import infinite_date, infinite_timestamp, interval_value
 
@@ -291,7 +294,7 @@ def _fix(t: pa.DataType) -> _Fix | None:
         # DuckDB's rows read a MAP as a dict.
         key, item = _fix(t.key_type), _fix(t.item_type)
         return lambda v: {
-            (k if key is None else key(k)): (x if item is None or x is None else item(x))
+            map_key(k if key is None else key(k)): (x if item is None or x is None else item(x))
             for k, x in v
         }
     return None
@@ -394,12 +397,16 @@ def _part_values(column: pa.Array) -> list[Any]:
     spans = list(zip(valid, ends, ends[1:], strict=False))
     if pa.types.is_map(t):
         keys, items = _column(column.keys), _column(column.items)
-        return [dict(zip(keys[a:b], items[a:b], strict=True)) if ok else None for ok, a, b in spans]
+        return [
+            {map_key(k): x for k, x in zip(keys[a:b], items[a:b], strict=True)} if ok else None
+            for ok, a, b in spans
+        ]
     values = _column(column.values)
     return [values[a:b] if ok else None for ok, a, b in spans]
 
 
 def _column(column: pa.Array | pa.ChunkedArray) -> list[Any]:
+    column = reals_as_written(column)
     if _by_parts(column.type):
         return [v for chunk in _chunks(column) for v in _part_values(chunk)]
     read = _retyped(column.type, _read_leaf)
