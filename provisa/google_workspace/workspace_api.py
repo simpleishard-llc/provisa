@@ -200,6 +200,9 @@ class WorkspaceApi:
                 "showCompleted": "true",
                 "showHidden": "true",
                 "showDeleted": "true",
+                # A task assigned to the account from Docs or Chat is listed only when asked for
+                # (Tasks API, tasks.list: showAssigned defaults to false).
+                "showAssigned": "true",
             },
             call="tasks.list",
         ):
