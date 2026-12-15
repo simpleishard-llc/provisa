@@ -58,7 +58,7 @@ _FIELD = re.compile(
 _SPACED = re.compile(
     r"(?:(?i:(?:\b|_)(?:password|passwd|pwd)(?:\s{1,4}is)?|\bidentified\s{1,4}by)"
     r"|(?:\b|_)(?:SECRET|TOKEN|(?:API|ACCESS|PRIVATE|ACCOUNT|SECRET|MASTER|SIGNING)_KEY))"
-    r"\s{1,8}(?=[A-Za-z]{0,2}['\"])"
+    r"\s++(?=[A-Za-z]{0,2}['\"])"
 )
 #: SQL's ``IDENTIFIED BY x``, its value quoted or not.
 _IDENTIFIED = re.compile(r"(?i)\bidentified\s{1,4}by\s{1,8}(?=\S)")

@@ -585,7 +585,7 @@ _SQL_PART = re.compile(
     r'|(?P<name>"(?:[^"]|"")*+")'
     r"|(?P<block>/\*)"
     r"|(?P<dollar>(?<![\w$])\$(?:[^\W\d]\w*+)?\$)"
-    r"|(?P<open>['\"])",
+    r"|(?P<open>(?<![\w$])[Ee]'|['\"])",
     re.DOTALL,
 )
 _BLOCK_EDGE = re.compile(r"/\*|\*/")
@@ -694,19 +694,29 @@ def _in_literals(
 #: A name as SQL writes one unquoted (Postgres): a letter or an underscore, then those, digits and
 #: dollar signs.
 _BARE_NAME = re.compile(r"[^\W\d][\w$]*+")
-#: The keyword a role statement writes its password after, and the head of a role statement
-#: (Postgres: CREATE or ALTER ROLE, USER or GROUP). The grammar takes only a string or NULL after
-#: PASSWORD there, so a bare word written there is no name the statement read (REQ-2087, amended
-#: 2026-12-15).
+#: The keyword a credential is written after: a role statement's PASSWORD and an OPTIONS list's
+#: password key. The grammar takes only a string or NULL after PASSWORD in a role statement, so a
+#: bare word written there is no name the statement read (REQ-2087, amended 2026-12-15).
 _PASSWORD_KEYWORD = re.compile(r"(?i)(?<![\w$])password(?![\w$])")
-_ROLE_STATEMENT = re.compile(r"(?i)(?:alter|create)\s++(?:role|user|group)(?![\w$])")
+#: The head of a role statement (Postgres: CREATE or ALTER ROLE, USER or GROUP), its two words
+#: matched apart, as a comment may stand between them.
+_ROLE_VERB = re.compile(r"(?i)(?:alter|create)(?![\w$])")
+_ROLE_NOUN = re.compile(r"(?i)(?:role|user|group)(?![\w$])")
+_SEMICOLON = re.compile(";")
+#: What stands unquoted after PASSWORD: whatever runs to the next space, quote, comma, parenthesis
+#: or semicolon, a word or not (``12345678`` is no name either).
+_BARE_VALUE = re.compile(r"[^\s;,()'\"]++")
 
 
-def _bare_passwords(text: str, parts: _Parts) -> set[tuple[int, int]]:
-    """Each bare word a role statement of the SQL statement ``text`` (read into ``parts``) writes
-    after PASSWORD, as its span, a comment between them skipped: a keyword or a semicolon inside a
-    literal, a comment or a quoted name is none. One pass over the text, so the cost is in
-    proportion to it."""
+def _password_positions(text: str, parts: _Parts) -> list[tuple[int, int]]:
+    """Where a credential stands after PASSWORD in the SQL statement ``text`` (read into
+    ``parts``), whether or not anything held is written there (REQ-2087, amended 2026-12-15): the
+    value of the literal that follows it in any form Postgres reads (plain, ``E``, ``U&``,
+    dollar-quoted), with each literal continued from it on a following line, and in a role
+    statement the bare word that follows it. White space and comments of any length may stand
+    between. A keyword inside a literal, a comment or a quoted name is none, nor one past where the
+    statement stops being SQL the dialect reads. Each part of the text is read a bounded number of
+    times, so the cost is in proportion to its length."""
     regions = sorted(
         [(literal.start, literal.end) for literal in parts.literals] + parts.comments + parts.names
     )
@@ -717,6 +727,7 @@ def _bare_passwords(text: str, parts: _Parts) -> set[tuple[int, int]]:
         return regions[i] if i >= 0 and at < regions[i][1] else None
 
     comment_at = dict(parts.comments)
+    literal_at = {literal.start: literal for literal in parts.literals}
 
     def past_space(at: int) -> int:
         """Where the next word after ``at`` begins, white space and comments skipped."""
@@ -728,19 +739,52 @@ def _bare_passwords(text: str, parts: _Parts) -> set[tuple[int, int]]:
                 return at
             at = end
 
-    statement_heads = [0] + [
-        m.end() for m in re.finditer(";", text) if region_at(m.start()) is None
+    stop = len(text) if parts.open_from is None else parts.open_from
+    heads = [0] + [
+        m.end() for m in _SEMICOLON.finditer(text, 0, stop) if region_at(m.start()) is None
     ]
-    found: set[tuple[int, int]] = set()
-    for keyword in _PASSWORD_KEYWORD.finditer(text):
+    roles: dict[int, bool] = {}  # each head read once, however many keywords its statement has
+
+    def is_role(head: int) -> bool:
+        if head not in roles:
+            verb = _ROLE_VERB.match(text, past_space(head))
+            roles[head] = (
+                verb is not None and _ROLE_NOUN.match(text, past_space(verb.end())) is not None
+            )
+        return roles[head]
+
+    found: list[tuple[int, int]] = []
+    for keyword in _PASSWORD_KEYWORD.finditer(text, 0, stop):
         if region_at(keyword.start()) is not None:
             continue
-        word = _BARE_NAME.match(text, past_space(keyword.end()))
-        if word is None or word.group().lower() == "null":
+        at = past_space(keyword.end())
+        literal = literal_at.get(at)
+        if literal is not None:
+            pieces = [literal]
+            # Two literals with only white space holding a newline between are one (Postgres); a
+            # dollar-quoted one is never continued.
+            while text[literal.start] != "$":
+                after = past_space(literal.end)
+                following = literal_at.get(after)
+                if (
+                    following is None
+                    or text[following.start] == "$"
+                    or "\n" not in text[literal.end : after]
+                ):
+                    break
+                pieces.append(following)
+                literal = following
+            value = "".join(text[piece.opened : piece.closed] for piece in pieces)
+            if credential_positions.is_value(value):
+                found += [(p.opened, p.closed) for p in pieces if p.opened < p.closed]
             continue
-        head = statement_heads[bisect_right(statement_heads, keyword.start()) - 1]
-        if _ROLE_STATEMENT.match(text, past_space(head)) is not None:
-            found.add(word.span())
+        word = _BARE_VALUE.match(text, at)
+        if (
+            word is not None
+            and credential_positions.is_value(word.group())
+            and is_role(heads[bisect_right(heads, keyword.start()) - 1])
+        ):
+            found.append(word.span())
     return found
 
 
@@ -765,8 +809,8 @@ def _held_in_sql(
     text: str, parts: _Parts, positions: list[tuple[int, int]], held: list[tuple[int, int, str]]
 ) -> list[tuple[int, int, str]]:
     """What of ``held`` (held values found in the SQL statement ``text``) is replaced: one inside a
-    literal's value or a comment, one where a credential stands, one written bare where a role
-    statement takes a password, and one written bare that no name can be written as. A held value
+    literal's value or a comment, one where a credential stands, and one written bare that no name
+    can be written as (what stands after PASSWORD is replaced by :func:`_in_sql`). A held value
     the statement writes as a name, quoted or not, is a name it read, and stays. A statement with a
     quote or a comment never closed is no SQL the dialect reads and names nothing: every held value
     in it is replaced, quoted names included (REQ-2087, amended 2026-12-15)."""
@@ -778,7 +822,6 @@ def _held_in_sql(
     starts = [start for start, _ in regions]
     name_starts = [start for start, _ in parts.names]
     within = _within(positions)
-    passwords = _bare_passwords(text, parts)
     found = []
     for start, end, name in held:
         i = bisect_right(starts, start) - 1
@@ -786,7 +829,6 @@ def _held_in_sql(
         if (
             (i >= 0 and end <= regions[i][1])
             or within(start, end)
-            or (start, end) in passwords
             or not (
                 (j >= 0 and end <= parts.names[j][1])
                 or _BARE_NAME.fullmatch(text, start, end) is not None
@@ -801,7 +843,8 @@ def _in_sql(
 ) -> list[tuple[int, int, str]]:
     """What a SQL statement holds that is replaced: of ``held`` what :func:`_held_in_sql` keeps; a
     literal that stands where a credential does, what stands where one does inside a literal, and
-    the built-in shapes there. A statement with a quote or a comment never closed is read up to
+    the built-in shapes there; and what stands after PASSWORD (:func:`_password_positions`), held
+    or not. A statement with a quote or a comment never closed is read up to
     that point: a literal closed before it is a literal of the statement, and is replaced as one
     (REQ-2087, amended 2026-12-15). The statement is read for its literals only once something is
     found that one may hold: most hold nothing to replace, and are not read so."""
@@ -817,11 +860,15 @@ def _in_sql(
     for name, pattern, check, marks in _LITERAL_PATTERNS:
         if any(mark in lowered for mark in marks):
             spans += [(m.span(), name) for m in pattern.finditer(text) if check is None or check(m)]
-    if not spans and not held:
+    if not spans and not held and "password" not in lowered:
         return []
     if parts is None:
         parts = _sql_parts(text)
     found = _held_in_sql(text, parts, positions, held) if held else []
+    if "password" in lowered:
+        found += [
+            (start, end, CREDENTIAL_FIELD.name) for start, end in _password_positions(text, parts)
+        ]
     # Only literals closed before an unclosed quote or comment are listed, so nothing is read
     # past where the statement stops being SQL the dialect reads.
     return found + _in_literals(parts.literals, spans)

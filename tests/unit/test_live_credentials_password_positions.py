@@ -1,0 +1,103 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 95a55ac4-3db4-4795-8973-648d39ef36f0
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""What stands after PASSWORD in a kept SQL statement (REQ-2087, amended 2026-12-15): a credential,
+held or not, in every form Postgres reads one, and nothing else around it. Every value here is made
+up."""
+
+# Requirements: REQ-2087
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from provisa.core.request_context import reset_current_org, set_current_org
+from provisa.security import redaction
+
+TYPED = "hunter2xyz"
+
+
+@pytest.fixture(autouse=True)
+def _one_org():
+    redaction.reset()
+    redaction.set_org("acme", [], {}, lambda reference: reference)
+    token = set_current_org("acme")
+    yield
+    reset_current_org(token)
+    redaction.reset()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT password FROM users WHERE id = 1",
+        "INSERT INTO users (name, password) VALUES ('ann', 'x')",
+        "ALTER ROLE app PASSWORD NULL",
+        "ALTER ROLE app PASSWORD '${secret:APP_PW}'",
+        "GRANT SELECT ON password_history TO app",
+    ],
+)
+def test_what_names_no_credential_after_password_stays(sql):
+    """A column named password, NULL and a reference say no credential."""
+    assert redaction.redact_statement(sql, "acme", "sql") == sql
+
+
+def test_a_bare_word_after_password_outside_a_role_statement_stays():
+    """Only a role statement's grammar takes a password there: elsewhere the word is the
+    statement's own."""
+    sql = "SELECT password typed_name FROM users"
+    assert redaction.redact_statement(sql, "acme", "sql") == sql
+
+
+def test_the_statement_after_a_role_statement_keeps_its_words():
+    sql = f"ALTER ROLE app PASSWORD {TYPED}; SELECT password other_col FROM t"
+    out = redaction.redact_statement(sql, "acme", "sql")
+    assert TYPED not in out, out
+    assert "other_col" in out, out
+
+
+def test_a_dollar_quoted_password_is_never_continued():
+    """A dollar-quoted literal is not continued by the next line's literal: that one is the
+    statement's own."""
+    sql = f"ALTER ROLE app PASSWORD $${TYPED}$$\n'kept_value'"
+    out = redaction.redact_statement(sql, "acme", "sql")
+    assert TYPED not in out, out
+    assert "kept_value" in out, out
+
+
+def test_a_literal_on_the_same_line_is_no_continuation():
+    sql = f"CREATE USER MAPPING FOR u SERVER s OPTIONS (password '{TYPED}', user 'kept_user')"
+    out = redaction.redact_statement(sql, "acme", "sql")
+    assert TYPED not in out, out
+    assert "kept_user" in out, out
+
+
+def test_password_positions_cost_time_in_proportion():
+    """Many PASSWORD keywords after long white space, and long white space between a keyword and its
+    literal: each part of the statement is read a bounded number of times."""
+    import gc
+
+    size = 100_000
+    took = []
+    gc.collect()
+    gc.freeze()
+    try:
+        for n in (size, 2 * size):
+            head = "ALTER ROLE app" + " " * (n // 2)
+            unit = "PASSWORD pw_value_x "
+            text = head + unit * (n // (2 * len(unit))) + "PASSWORD" + " " * (n // 4) + "'tail_pw'"
+            start = time.perf_counter()
+            redaction.redact_statement(text, "acme", "sql")
+            took.append(time.perf_counter() - start)
+    finally:
+        gc.unfreeze()
+    assert not (took[1] > 3 * took[0] and took[1] > 0.3 or took[1] > 2), took
