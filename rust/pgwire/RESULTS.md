@@ -251,11 +251,14 @@ The new tests (`test_compare.py`):
 | `interval_days` | days by float division: a day too many within ~10 ms of the next near a billion days | exact |
 | `coerced_infinity` | `_to_date`, `_to_timestamp` and `_of_no_zone` turn ±infinity into 9999-12-31 / 0001-01-01 | infinity kept |
 | `uuid_bytes` | (defect 5) a plain `fixed_size_binary(16)` uuid as `str(bytes)`; binary refused | the UUID |
+| `nested_text` | a struct, map or list in a text column as Python's `repr` | its JSON, as a column of its own type is sent (REQ-589) |
+| `json_members` | a date, decimal, UUID or interval in a struct, map or list refused (`json.dumps`); a map a list of pairs | `to_json`'s form of the value; a map an object |
+| `json_text` | every character past ASCII escaped; a bare `NaN` or `Infinity`, which is no JSON | the character itself; the float's text in quotes |
 
 Kept as the product has them (no PostgreSQL answer to port, or one the value cannot give): geometry
 and geography in text only (PostGIS sends EWKB; Provisa holds WKT); the text-only catalog types,
 whose binary is an oid or an internal structure the text does not carry; a TEXT column's `str()` of
-any value; tsvector positions past 16383 (PostgreSQL never writes one).
+any value that is not nested; tsvector positions past 16383 (PostgreSQL never writes one).
 
 ### PostgreSQL check (`pg_types_check.py`)
 

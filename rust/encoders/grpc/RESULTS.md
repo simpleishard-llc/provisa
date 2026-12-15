@@ -42,7 +42,7 @@ As the Python path wrote it, with the values REQ-1965 (amended 2026-11-02, J502)
   interval as ISO 8601; bytes as PostgreSQL's hex (`\x6162`); PostgreSQL's infinities as
   `infinity` / `-infinity`; an array, struct or map as compact JSON (a decimal inside as its exact
   text, a date or time as PostgreSQL's json writes it, bytes as hex, an interval as ISO 8601, NaN
-  and the infinities refused by name; a map an object keyed by `str(key)`, an empty one `[]`);
+  and the infinities refused by name; a map an object keyed by `str(key)`, an empty one `{}`);
 - a bytes field: bytes as they are, anything else as the string field's text;
 - a Timestamp field: the instant (naive is UTC), PostgreSQL's infinities as
   9999-12-31T23:59:59.999999Z and 0001-01-01T00:00:00Z, text through `datetime.fromisoformat`;

@@ -472,7 +472,9 @@ def keyed(embedded_postgres):
 def test_a_to_one_never_answers_its_parent_twice(keyed, pair):
     """Two keys that differ equal one value of another type, compared as that type."""
     sql = _TO_ONE.format(s=f"k{[*_KEYS].index(pair)}")
-    assert sorted(_same(keyed, sql, indexed=True)) == [(1, '{"note":"n"}'), (2, None)]
+    # Parsed: PostgreSQL spaces the object of a grouped read, as one is whose index finds no such key.
+    read = sorted(_same(keyed, sql, indexed=True))
+    assert [(i, one and json.loads(one)) for i, one in read] == [(1, {"note": "n"}), (2, None)]
     assert ("LATERAL" not in keyed.stated(sql, rows=True).text()) == _KEYS[pair][-1]
 
 

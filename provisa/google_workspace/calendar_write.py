@@ -14,7 +14,8 @@ A row written is turned into the Calendar or Tasks call that makes it so, as the
 row names: an INSERT creates, an UPDATE patches what it sets, a DELETE removes. A change to an
 event or its attendees tells the attendees only when the source says so
 (``calendar_send_updates``). A single occurrence of a series is named by the series and the
-occurrence's original start; changing or removing it makes it an exception of the series.
+occurrence's original start (``original_start_at``, or ``original_start_date`` for an all-day
+series); changing or removing it makes it an exception of the series.
 
 Google's Tasks API has no reminder and keeps only the day of a task's due time, so a task
 write of those Microsoft-only columns is refused by name (``canonical_mail``: what Google
@@ -77,35 +78,52 @@ class GoogleWriter:
         except GmailNotFound:
             return None
 
-    async def _occurrence(self, calendar_id: str, series_id: str, start: Any) -> dict | None:
-        """The occurrence of ``series_id`` that originally starts at ``start``: an exception
-        already made of it, or the occurrence as the series gives it."""
+    async def _occurrence(
+        self, calendar_id: str, series_id: str, original: dict[str, str]
+    ) -> dict | None:
+        """The occurrence of ``series_id`` whose ``originalStartTime`` is ``original``: an
+        exception already made of it, or the occurrence as the series gives it. ``original`` is
+        ``{"dateTime": <RFC 3339>}`` for a timed series and ``{"date": "yyyy-mm-dd"}`` for an
+        all-day one, the form the Events resource gives ``originalStartTime`` in; Google is
+        asked for the instance by that same value."""
+        ((form, value),) = original.items()
+        named = _original_start({"originalStartTime": original}, form)
         try:
             async for page in self.api.pages(
                 CALENDAR_URL + f"calendars/{_q(calendar_id)}/events/{_q(series_id)}/instances",
-                {"originalStart": rfc3339(as_instant(start)), "showDeleted": "true"},
+                {"originalStart": value, "showDeleted": "true"},
                 call="events.instances",
             ):
                 for item in page.get("items", []):
-                    return item
+                    if _original_start(item, form) == named:
+                        return item
         except GmailNotFound:
             return None
         return None
 
+    def _named_occurrence(self, pins: dict[str, Any]) -> dict[str, str] | None:
+        """The original start a statement names an occurrence by: an instant for a timed
+        series, a day for an all-day one (``originalStartTime.date``)."""
+        if pins.get("original_start_at") is not None:
+            return {"dateTime": str(rfc3339(as_instant(pins["original_start_at"])))}
+        if pins.get("original_start_date") is not None:
+            return {"date": str(as_date(pins["original_start_date"]))}
+        return None
+
     async def find_events(self, pins: dict[str, Any]) -> list[Found]:
+        original = self._named_occurrence(pins)
+        if pins.get("id") is None and (pins.get("series_id") is None or original is None):
+            raise WriteRefused(
+                "a write to events names its event by id, or one occurrence of a series by "
+                "series_id and original_start_at (original_start_date for an all-day series)"
+            )
         found: list[Found] = []
         for calendar_id in await self._calendar_ids(pins):
             if pins.get("id") is not None:
                 item = await self._event(calendar_id, pins["id"])
-            elif pins.get("series_id") is not None and pins.get("original_start_at") is not None:
-                item = await self._occurrence(
-                    calendar_id, pins["series_id"], pins["original_start_at"]
-                )
             else:
-                raise WriteRefused(
-                    "a write to events names its event by id, or one occurrence of a series "
-                    "by series_id and original_start_at"
-                )
+                assert original is not None  # refused above otherwise
+                item = await self._occurrence(calendar_id, pins["series_id"], original)
             if item is None or item.get("status") == "cancelled":
                 continue
             event, _people = rows.event_rows(self.api.account, calendar_id, item)
@@ -317,6 +335,15 @@ class GoogleWriter:
         await self.api.call(
             "DELETE", TASKS_URL + f"lists/{_q(list_id)}/tasks/{_q(item['id'])}", call="tasks.delete"
         )
+
+
+def _original_start(item: dict, form: str) -> Any:
+    """``item``'s original start in ``form`` (``dateTime`` or ``date``), comparable across the
+    ways RFC 3339 writes one instant."""
+    value = (item.get("originalStartTime") or {}).get(form)
+    if value is None:
+        return None
+    return as_instant(value) if form == "dateTime" else as_date(value)
 
 
 def _mapped(column: str, value: Any, table: dict[str, str]) -> str:
