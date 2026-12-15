@@ -504,9 +504,10 @@ def test_the_rest_of_a_result_is_held_to_the_bound_too(server):
             f"UPDATE user_role_assignments SET role_id = 'org_admin' WHERE user_id = '{moves.name}'",
         )
         await asyncio.sleep(_BOUND_S)
-        with pytest.raises(asyncpg.PostgresError) as ended:
+        # Ended with "not permitted": asyncpg reports a connection closed before its ReadyForQuery
+        # as closed, whatever the server said.
+        with pytest.raises(asyncpg.ConnectionDoesNotExistError):
             await rest[leaves.name]()
-        assert ended.value.sqlstate == "42501"
         # Never its first row again, read as another role.
         with pytest.raises(asyncpg.PostgresError, match="ended when the roles") as changed:
             await rest[moves.name]()
@@ -519,8 +520,12 @@ def test_the_rest_of_a_result_is_held_to_the_bound_too(server):
 @pytest.fixture(scope="module")
 def tenants():
     """A multi-tenant server with an org ``acme`` besides its own."""
+    # The orgs of one deployment share its engine, which a native one is for a single org only
+    # (REQ-1266): the test stack's Trino, reading replicas from the control plane's database.
     boot = tenancy.boot_server(
-        env={"PROVISA_CONFIG_RELOAD_INTERVAL": "600"}, auth={"default_role": _ROLE}
+        engine="trino",
+        env={"PROVISA_CONFIG_RELOAD_INTERVAL": "600", "PROVISA_MATERIALIZE_URL": ""},
+        auth={"default_role": _ROLE},
     )
     try:
         operator = tenancy.operator_token(boot)
@@ -550,6 +555,7 @@ def tenants():
         boot.cleanup()
 
 
+@pytest.mark.requires_trino
 def test_a_grant_lost_in_one_org_ends_the_connections_to_it(tenants):
     """The person holds the same role in the deployment's own org throughout."""
     from neo4j import GraphDatabase

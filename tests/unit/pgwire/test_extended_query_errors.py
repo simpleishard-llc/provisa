@@ -69,7 +69,9 @@ def _codes(written: list[bytes]) -> list[bytes]:
 def test_a_syntax_error_is_refused_at_parse():
     handler, written = _handler()
     ctx = _Ctx(
-        session=SimpleNamespace(org_id=None, parsed={}, standing=None),
+        session=SimpleNamespace(
+            org_id=None, parsed={}, standing=None, cycle_portals=set(), ended_portals=set()
+        ),
         has_error=False,
         stmts={},
         portals={},
@@ -83,7 +85,9 @@ def test_a_syntax_error_is_refused_at_parse():
 def test_messages_after_an_error_are_discarded_until_sync():
     handler, written = _handler()
     ctx = _Ctx(
-        session=SimpleNamespace(org_id=None, parsed={}, standing=None),
+        session=SimpleNamespace(
+            org_id=None, parsed={}, standing=None, cycle_portals=set(), ended_portals=set()
+        ),
         has_error=True,
         stmts={},
         portals={},
@@ -96,7 +100,9 @@ def test_messages_after_an_error_are_discarded_until_sync():
 def test_a_valid_statement_parses():
     handler, written = _handler()
     ctx = _Ctx(
-        session=SimpleNamespace(org_id=None, parsed={}, standing=None),
+        session=SimpleNamespace(
+            org_id=None, parsed={}, standing=None, cycle_portals=set(), ended_portals=set()
+        ),
         has_error=False,
         stmts={},
         portals={},
@@ -109,7 +115,9 @@ def test_a_valid_statement_parses():
 def test_a_bind_with_the_wrong_parameter_count_is_refused():
     handler, written = _handler()
     ctx = _Ctx(
-        session=SimpleNamespace(org_id=None, parsed={}, standing=None),
+        session=SimpleNamespace(
+            org_id=None, parsed={}, standing=None, cycle_portals=set(), ended_portals=set()
+        ),
         has_error=False,
         stmts={"": ("SELECT $1::int AS val", [])},
         portals={},
@@ -123,7 +131,9 @@ def test_a_bind_with_the_wrong_parameter_count_is_refused():
 def test_a_bind_with_the_right_parameter_count_binds():
     handler, written = _handler()
     ctx = _Ctx(
-        session=SimpleNamespace(org_id=None, parsed={}, standing=None),
+        session=SimpleNamespace(
+            org_id=None, parsed={}, standing=None, cycle_portals=set(), ended_portals=set()
+        ),
         has_error=False,
         stmts={"": ("SELECT $1::int AS val, '$2'", [])},
         portals={},
@@ -211,7 +221,16 @@ def test_a_failed_query_in_a_transaction_reports_it_failed_until_rollback():
     failed statement in a transaction ReadyForQuery reports 'E', and 'I' once it is rolled back."""
     handler, written = _query_handler()
     ctx = BVContext(
-        _TxSession(org_id=None, transaction_open=False, parsed={}, standing=None), None, {}
+        _TxSession(
+            org_id=None,
+            transaction_open=False,
+            parsed={},
+            standing=None,
+            cycle_portals=set(),
+            ended_portals=set(),
+        ),
+        None,
+        {},
     )
     assert _status_after(handler, written, ctx, "BEGIN") == b"T"
     assert _status_after(handler, written, ctx, "SELECT bogus") == b"E"
@@ -223,7 +242,16 @@ def test_a_failed_transaction_still_answers_the_next_extended_cycle():
     """The failed transaction is not the cycle's error: the next extended cycle is answered."""
     handler, written = _query_handler()
     ctx = BVContext(
-        _TxSession(org_id=None, transaction_open=False, parsed={}, standing=None), None, {}
+        _TxSession(
+            org_id=None,
+            transaction_open=False,
+            parsed={},
+            standing=None,
+            cycle_portals=set(),
+            ended_portals=set(),
+        ),
+        None,
+        {},
     )
     _status_after(handler, written, ctx, "BEGIN")
     assert _status_after(handler, written, ctx, "SELECT bogus") == b"E"
@@ -236,6 +264,15 @@ def test_a_failed_transaction_still_answers_the_next_extended_cycle():
 def test_an_error_outside_a_transaction_reports_idle():
     handler, written = _query_handler()
     ctx = BVContext(
-        _TxSession(org_id=None, transaction_open=False, parsed={}, standing=None), None, {}
+        _TxSession(
+            org_id=None,
+            transaction_open=False,
+            parsed={},
+            standing=None,
+            cycle_portals=set(),
+            ended_portals=set(),
+        ),
+        None,
+        {},
     )
     assert _status_after(handler, written, ctx, "SELECT bogus") == b"I"

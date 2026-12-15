@@ -179,7 +179,7 @@ class TestBolt:
         session._sign_in.credential_org = None
         monkeypatch.setattr(BoltSession, "_authenticate", staticmethod(_authenticated))
 
-        async def _holds(_state, _identity):
+        async def _holds(_state, _identity, _org_id=None):
             return SignIn("analyst", ["analyst"], None)
 
         monkeypatch.setattr(BoltSession, "_holds", staticmethod(_holds))
