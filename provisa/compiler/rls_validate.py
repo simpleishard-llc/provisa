@@ -217,6 +217,17 @@ def _check_column(  # allow-cc: one branch per scope the column can bind in
     return _check_column_in_all(name, targets)
 
 
+def validate_action_rls_predicate(
+    filter_expr: str, target: dict, source_catalogs: Mapping[str, str] | None = None
+) -> str | None:  # REQ-1679, REQ-1366
+    """Why ``filter_expr`` cannot be saved as a row rule over an action's response contract
+    ``target`` (a registered-table row with ``columns``), or None. An action's rule reads only
+    its own relation (REQ-1366, AN ACTION'S RULE READS ONLY ITS OWN RELATION): it is named
+    against no registry, so any table a subquery in it reads is refused here, at save, as run
+    time refuses it."""
+    return validate_rls_predicate(filter_expr, [target], [], source_catalogs)
+
+
 def validate_rls_predicate(  # REQ-1676
     filter_expr: str,
     targets: list[dict],

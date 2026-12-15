@@ -8631,7 +8631,7 @@ async def _upsert_action_rls_rule(
     a table rule is validated against the table (REQ-1676), gated on the action's domain."""
     from provisa.api.app import state
     from provisa.api.data.action_governance import contract_columns
-    from provisa.compiler.rls_validate import validate_rls_predicate
+    from provisa.compiler.rls_validate import validate_action_rls_predicate
     from provisa.core.models import RLSRule as RLSRuleModel
 
     name = input.action_name or ""
@@ -8673,7 +8673,7 @@ async def _upsert_action_rls_rule(
     from provisa.api.app import state  # noqa: PLC0415
 
     # REQ-1366: the org's catalogs, as the query path names its tables by.
-    problem = validate_rls_predicate(input.filter_expr, [target], [target], state.source_catalogs)
+    problem = validate_action_rls_predicate(input.filter_expr, target, state.source_catalogs)
     if problem is not None:
         return MutationResult(
             success=False,

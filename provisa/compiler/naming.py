@@ -404,17 +404,15 @@ def table_id_of(table: Any, table_map: Mapping[str, int], *, folded: bool = True
     A name is compared without case, as a row rule's is (REQ-1366, :func:`registered_name`);
     not ``folded``, only as written, for a reader that gives a name in other letters the
     registered one."""
+    # REQ-1366 (A QUALIFIED NAME NEVER FALLS BACK): a qualified reference is read by its
+    # qualified name alone; one no table, or more than one, holds names none -- never the table
+    # its bare name is, which a qualifier naming nothing registered would otherwise reach.
     if table.catalog and table.db:
-        found = registered_name(
+        return registered_name(
             physical_relation_name(table.catalog, table.db, table.name), table_map, folded=folded
         )
-        if found is not None:
-            return found
     if table.db:
-        found = registered_name(f"{table.db}.{table.name}", table_map, folded=folded)
-        if found is not None:
-            return found
-        return registered_name(table.name, table_map, folded=folded)
+        return registered_name(f"{table.db}.{table.name}", table_map, folded=folded)
     from provisa.compiler import temp_tables
     from provisa.compiler.cte_utils import names_a_cte_in_scope
 
