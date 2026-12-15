@@ -22,6 +22,8 @@ import path from "node:path";
 // @ts-expect-error plain ESM outside the UI's tsconfig
 import { onRequestPost as contact } from "../../../site/functions/api/contact.js";
 
+import { siteDb, d1, formPost, type Db } from "../test-utils/siteD1";
+
 const SITE = path.resolve(__dirname, "../../../site");
 const INBOX = "sales-inbox@example.test";
 
@@ -37,6 +39,7 @@ interface Sent {
 let sent: Sent[];
 let failEmail: boolean;
 let env: Record<string, unknown>;
+let db: Db;
 
 const ENQUIRY = {
   name: "Ada Lovelace",
@@ -46,17 +49,14 @@ const ENQUIRY = {
 };
 
 function post(body: unknown) {
-  const request = new Request("https://provisa.dev/api/contact", {
-    method: "POST",
-    body: typeof body === "string" ? body : JSON.stringify(body),
-  });
-  return contact({ request, env }) as Promise<Response>;
+  return contact({ request: formPost("https://provisa.dev/api/contact", body), env }) as Promise<Response>;
 }
 
 beforeEach(() => {
   sent = [];
   failEmail = false;
-  env = { RESEND_API_KEY: "re_test", SALES_INBOX: INBOX };
+  db = siteDb();
+  env = { DB: d1(db), RESEND_API_KEY: "re_test", SALES_INBOX: INBOX };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     expect(new URL(url).pathname).toBe("/emails");
     if (failEmail) return new Response(JSON.stringify({ message: "down" }), { status: 500 });
@@ -67,6 +67,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  db.close();
 });
 
 describe("REQ-2286 POST /api/contact", () => {

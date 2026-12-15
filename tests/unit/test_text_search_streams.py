@@ -26,6 +26,7 @@ import threading
 import time
 from contextlib import aclosing
 from types import SimpleNamespace
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -576,3 +577,81 @@ def test_a_request_that_ends_early_ends_the_tighter_budget_inside_it():
                 outer.expire("the client disconnected")
         assert inner.fired
     assert cancels == [1]
+
+
+async def _search_as(org: str, pieces: list[Piece], seconds: float) -> list[Any]:
+    from provisa.core.request_context import current_org
+
+    current_org.set(org)
+    async with aclosing(as_sources_finish(pieces, seconds)) as answers:
+        return [answer async for answer in answers]
+
+
+async def test_another_org_gets_places_while_one_holds_them_all(monkeypatch):
+    """Two orgs share the room: the first, alone, takes every place with slow columns; the second
+    then gets places at once and answers, while the first still holds what it took."""
+    monkeypatch.setattr(by_source, "ROOM", Room(4, 4))
+    lock = threading.Lock()
+    inside = {"slow": 0, "most": 0}
+    full = threading.Event()
+    release = threading.Event()
+
+    async def slow() -> None:
+        with lock:
+            inside["slow"] += 1
+            inside["most"] = max(inside["most"], inside["slow"])
+            if inside["slow"] == 4:
+                full.set()
+        assert release.wait(10)
+        with lock:
+            inside["slow"] -= 1
+
+    async def quick() -> str:
+        return "answered"
+
+    first = asyncio.create_task(
+        _search_as("first-org", [Piece(f"db{n}", slow) for n in range(6)], 10)
+    )
+    try:
+        assert await asyncio.to_thread(full.wait, 5), "the org alone never took every place"
+        began = time.monotonic()
+        answers = await _search_as("second-org", [Piece("crm", quick), Piece("erp", quick)], 2)
+        took = time.monotonic() - began
+        assert [sorted(a.answered.values()) for a in answers] == [["answered"], ["answered"]]
+        assert [a.unfinished for a in answers] == [[], []]
+        assert took < 1.5
+        assert not release.is_set()
+    finally:
+        release.set()
+        await first
+    assert inside["most"] == 4
+
+
+def test_a_place_freed_goes_to_the_org_holding_fewest():
+    """With the room full, an org below its share enters at once; past its share it waits, and the
+    places freed go to the org holding fewest until the shares are even."""
+    room = Room(10, 4)
+    started: list[str] = []
+
+    def start(org: str) -> Callable[[], None]:
+        return lambda: started.append(org)
+
+    for _ in range(6):
+        room.ask("a", ("a", None, "db"), start("a"))
+    assert started == ["a"] * 4
+    room.ask("b", ("b", None, "db"), start("b"))
+    room.ask("b", ("b", None, "db"), start("b"))
+    room.ask("b", ("b", None, "db"), start("b"))
+    # Its share of four between two orgs is two: those two start at once, the third waits.
+    assert started == ["a"] * 4 + ["b"] * 2
+    for _ in range(2):
+        room.leave("a", ("a", None, "db"))
+    # Four inside, a still past its share: the places freed go to nobody yet.
+    assert started == ["a"] * 4 + ["b"] * 2
+    room.leave("a", ("a", None, "db"))
+    # Three inside, a holding one and b two: the free place goes to a, holding fewest.
+    assert started == ["a"] * 4 + ["b"] * 2 + ["a"]
+    room.leave("b", ("b", None, "db"))
+    # Even again at two each: the place b freed goes to b's waiting column, holding fewest.
+    assert started == ["a"] * 4 + ["b"] * 2 + ["a", "b"]
+    assert room.taken == 4

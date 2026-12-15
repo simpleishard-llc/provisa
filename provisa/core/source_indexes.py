@@ -17,7 +17,9 @@ A nested field is read per row of its parent only where the child's key is index
   build of the model -- at startup, when a table is registered, when its schema is refreshed -- and
   again every :data:`MINUTES` minutes, so an index added or dropped at the source is followed. An
   index counts if it is valid, covers every row and is one equality is looked up in; the columns it
-  includes beyond its key, and those after an expression, do not;
+  includes beyond its key, and those after an expression, do not. Beside each column of it is read
+  which types a value may have to be looked up there (:class:`IndexedColumn`): a text index finds
+  no integer, and a bigint one no numeric, for PostgreSQL compares those as the other type;
 * a copy of Provisa's own in the PostgreSQL engine's store (a replica, a materialized view,
   REQ-2015), from the copy's own record: its indexes are built after it lands, and only one
   recorded as built counts. Each change of a record moves the ``indexes`` stamp, which every
@@ -38,8 +40,9 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from itertools import takewhile
 from typing import TYPE_CHECKING, Any, Protocol
 
 from provisa.core import config_stamp
@@ -57,8 +60,86 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: The columns of each index of a table, in the index's order, by the table's (schema, name).
-Indexes = Mapping[tuple[str, str], tuple[tuple[str, ...], ...]]
+
+@dataclass(frozen=True)
+class ColumnType:
+    """What decides the operator a column is compared by: its type (a domain's is the one it is
+    over) and its collation, 0 for a type that has none, both as ``pg_catalog`` numbers them."""
+
+    oid: str
+    collation: int
+
+
+#: The collation ``default``, which yields to any other a comparison is given.
+_DEFAULT_COLLATION = 100
+
+
+@dataclass(frozen=True)
+class IndexedColumn:
+    """A column of an index's key, and what it is looked up by."""
+
+    name: str
+    #: The types whose values PostgreSQL compares with the column through the index's operators.
+    types: frozenset[str]
+    #: The collation the index is ordered by; 0 for one that has none.
+    collation: int
+
+    def finds(self, own: ColumnType, value: ColumnType) -> bool:
+        """Whether ``column = value`` is looked up in the index, ``own`` being the column's type."""
+        return value.oid in self.types and self.collation in (0, _compared_under(own, value))
+
+
+def _compared_under(own: ColumnType, value: ColumnType) -> int | None:
+    """The collation two columns are compared under; None where PostgreSQL refuses to choose."""
+    told = {c for c in (own.collation, value.collation) if c not in (0, _DEFAULT_COLLATION)}
+    if len(told) > 1:
+        return None
+    return told.pop() if told else _DEFAULT_COLLATION
+
+
+@dataclass(frozen=True)
+class TableIndexes:
+    """The indexes of one table of a source, and the types of its columns."""
+
+    #: The columns of each index, in the index's order.
+    indexes: tuple[tuple[IndexedColumn, ...], ...]
+    types: Mapping[str, ColumnType]
+
+    def finds(self, keys: Iterable[tuple[str, ColumnType]]) -> bool:
+        """Whether one index begins with the columns of ``keys`` and is looked up by the value
+        each is compared with."""
+        values = dict(keys)
+        for index in self.indexes:
+            first = {column.name: column for column in index[: len(values)]}
+            if first.keys() == values.keys() and all(
+                first[name].finds(self.types[name], value) for name, value in values.items()
+            ):
+                return True
+        return False
+
+    def exact(self, keys: Iterable[tuple[str, ColumnType]]) -> bool:
+        """Whether no value ``keys`` are compared with equals two of a column's that differ, as a
+        double equals every bigint it rounds."""
+        return all(_exact(self.types[name], value) for name, value in keys)
+
+
+#: The types, as ``pg_catalog`` numbers them, whose values are equal across them by one rule that
+#: loses nothing: int8, int2, int4 and numeric; text and varchar.
+_EXACT = (frozenset({"20", "21", "23", "1700"}), frozenset({"25", "1043"}))
+#: The first number PostgreSQL gives to what a user makes. Every collation below it tells apart any
+#: two texts that differ; one a user made may not.
+_FIRST_MADE = 16384
+
+
+def _exact(own: ColumnType, value: ColumnType) -> bool:
+    if own.oid != value.oid and not any({own.oid, value.oid} <= alike for alike in _EXACT):
+        return False
+    return own.collation == value.collation or max(own.collation, value.collation) < _FIRST_MADE
+
+
+#: What is known of the indexes of each table, by its (schema, name): a source's tables with their
+#: columns' types, a copy of Provisa's own by the columns of each index alone.
+Indexes = Mapping[tuple[str, str], TableIndexes | tuple[tuple[str, ...], ...]]
 
 #: How often the indexes are read again (REQ-2404, amended 2026-12-13).
 MINUTES = 5
@@ -67,22 +148,77 @@ JOB_ID = "source_indexes"
 #: The turn of Provisa's own copies, beside each source's by its id.
 _COPIES = ""
 
+#: Each column of each table (``index_id`` null), then the key of each index, column by column. The
+#: types looked up in an index's column are those PostgreSQL compares with it by an operator of the
+#: index's family: one the family names, the column's own, or one that is turned into the column's.
+#: Of two types each turned into the other and each with an equality (text and char), the preferred
+#: one is compared.
 _CATALOG = """
-SELECT n.nspname::text AS schema_name, c.relname::text AS table_name,
-       i.indexrelid::bigint AS index_id, a.attname::text AS column_name
-FROM pg_catalog.pg_index i
-JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
-JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WITH tables AS (
+  SELECT c.oid, n.nspname::text AS schema_name, c.relname::text AS table_name
+  FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+    AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+), columns AS (
+  SELECT a.attrelid, a.attnum, a.attname::text AS column_name, a.attcollation AS collation_id,
+         CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.oid END AS type_id
+  FROM pg_catalog.pg_attribute a
+  JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+  WHERE a.attnum > 0 AND NOT a.attisdropped
+), equal AS (
+  SELECT e.amopfamily, e.amoplefttype, e.amoprighttype
+  FROM pg_catalog.pg_amop e
+  JOIN pg_catalog.pg_am m ON m.oid = e.amopmethod
+  JOIN pg_catalog.pg_operator o ON o.oid = e.amopopr
+  WHERE e.amoppurpose = 's' AND o.oprname = '='
+    AND (m.amname, e.amopstrategy) IN (('btree', 3), ('hash', 1))
+)
+SELECT r.schema_name, r.table_name, NULL::bigint AS index_id, 0::bigint AS place,
+       a.column_name, a.type_id::text AS types, a.collation_id::bigint AS collation_id
+FROM tables r
+JOIN columns a ON a.attrelid = r.oid
+UNION ALL
+SELECT r.schema_name, r.table_name, i.indexrelid::bigint, k.place, a.column_name,
+       (SELECT string_agg(DISTINCT f.type_id::text, ' ')
+        FROM (
+          SELECT e.amoprighttype
+          FROM equal e
+          WHERE e.amopfamily = p.opcfamily AND e.amoplefttype = p.opcintype
+          UNION ALL
+          SELECT a.type_id
+          FROM equal e
+          WHERE e.amopfamily = p.opcfamily
+            AND e.amoplefttype = p.opcintype AND e.amoprighttype = p.opcintype
+          UNION ALL
+          SELECT t.castsource
+          FROM pg_catalog.pg_cast t
+          JOIN pg_catalog.pg_type own ON own.oid = t.casttarget
+          JOIN equal e ON e.amopfamily = p.opcfamily
+            AND e.amoplefttype = p.opcintype AND e.amoprighttype = p.opcintype
+          WHERE t.casttarget = p.opcintype AND t.castcontext = 'i' AND a.type_id = p.opcintype
+            AND (own.typispreferred OR NOT EXISTS (
+              SELECT 1 FROM pg_catalog.pg_cast back
+              JOIN pg_catalog.pg_operator o ON o.oprname = '='
+                AND o.oprleft = t.castsource AND o.oprright = t.castsource
+              WHERE back.castsource = t.casttarget AND back.casttarget = t.castsource
+                AND back.castcontext = 'i'))
+            AND NOT EXISTS (
+              SELECT 1 FROM pg_catalog.pg_operator o
+              WHERE o.oprname = '=' AND o.oprleft = t.casttarget AND o.oprright = t.castsource)
+        ) AS f(type_id)),
+       i.indcollation[(k.place - 1)::int]::bigint
+FROM tables r
+JOIN pg_catalog.pg_index i ON i.indrelid = r.oid
 JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid
 JOIN pg_catalog.pg_am m ON m.oid = x.relam
 CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, place)
-LEFT JOIN pg_catalog.pg_attribute a
-  ON a.attrelid = c.oid AND a.attnum = k.attnum AND k.attnum > 0
+LEFT JOIN columns a ON a.attrelid = r.oid AND a.attnum = k.attnum
+LEFT JOIN pg_catalog.pg_opclass p ON p.oid = i.indclass[(k.place - 1)::int]
 WHERE i.indisvalid AND i.indisready AND i.indpred IS NULL
   AND m.amname IN ('btree', 'hash')
   AND k.place <= i.indnkeyatts
-  AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
-ORDER BY n.nspname, c.relname, i.indexrelid, k.place
+ORDER BY schema_name, table_name, index_id, place
 """
 
 
@@ -218,17 +354,32 @@ def unread(state: Any, source_id: str) -> str | None:
     return _held(state).unread.get(source_id)
 
 
-async def read_catalog(conn: _Fetches) -> dict[tuple[str, str], tuple[tuple[str, ...], ...]]:
-    """The indexes of every table of a PostgreSQL database, in one query."""
-    indexes: dict[tuple[str, str], dict[int, list[str | None]]] = {}
+async def read_catalog(conn: _Fetches) -> dict[tuple[str, str], TableIndexes]:
+    """The indexes of every table of a PostgreSQL database, and its columns' types, in one query."""
+    types: dict[tuple[str, str], dict[str, ColumnType]] = {}
+    indexes: dict[tuple[str, str], dict[int, list[IndexedColumn | None]]] = {}
     for row in await conn.fetch(_CATALOG):
-        table = indexes.setdefault((row["schema_name"], row["table_name"]), {})
-        table.setdefault(row["index_id"], []).append(row["column_name"])
-    return {
-        table: tuple(
-            columns for named in by_index.values() if (columns := _before_expression(named))
+        table, name = (row["schema_name"], row["table_name"]), row["column_name"]
+        if row["index_id"] is None:
+            types.setdefault(table, {})[name] = ColumnType(row["types"], row["collation_id"])
+            continue
+        # No name: an expression. No types: an operator class with no equality of its own.
+        key = (
+            None
+            if name is None or row["types"] is None
+            else IndexedColumn(name, frozenset(row["types"].split()), row["collation_id"])
         )
-        for table, by_index in indexes.items()
+        indexes.setdefault(table, {}).setdefault(row["index_id"], []).append(key)
+    return {
+        table: TableIndexes(
+            tuple(
+                columns
+                for key in indexes.get(table, {}).values()
+                if (columns := tuple(c for c in takewhile(lambda c: c is not None, key) if c))
+            ),
+            columns_types,
+        )
+        for table, columns_types in types.items()
     }
 
 
@@ -262,15 +413,6 @@ async def read_values(conn: _Fetches) -> dict[tuple[str, str], TableValues]:
         )
         for table, named in kinds.items()
     }
-
-
-def _before_expression(columns: list[str | None]) -> tuple[str, ...]:
-    held: list[str] = []
-    for column in columns:
-        if column is None:
-            break
-        held.append(column)
-    return tuple(held)
 
 
 async def read_sources(state: Any) -> None:

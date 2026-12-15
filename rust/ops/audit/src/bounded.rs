@@ -242,7 +242,7 @@ mod tests {
             rows: Some(rows),
             region: None,
             cache_age: None,
-            cache_replicas: None,
+            cache_reads: None,
         }
     }
 

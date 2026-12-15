@@ -692,7 +692,7 @@ pub fn prepare(batches: &[RecordBatch], spec: &[Col]) -> Res<Vec<Batch>> {
         }
         let mut cells = Vec::with_capacity(spec.len());
         for ((f, a), c) in rb.schema().fields().iter().zip(rb.columns()).zip(spec) {
-            let r = Reader::new(f, a, true)?;
+            let r = Reader::new(f, a)?;
             r.validate(rb.num_rows())?;
             cells.push(Cell::new(r, c.mode.clone(), c.field.clone()));
         }

@@ -22,17 +22,25 @@ const box = async (page: Page, selector: string) =>
 for (const width of [768, 1280, 1900]) {
   test(`every section lists its pages at the left at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
-    for (const [route, section, listWidth] of [
-      ["/tables", "data", 200],
-      ["/security/roles", "security", 200],
-      ["/context/health", "context", 200],
-      ["/admin/overview", "admin", 200],
-      ["/graph", "explore", 64],
-      ["/sql", "explore", 64],
+    for (const [route, section, listWidth, picker] of [
+      ["/tables", "data", 200, true],
+      ["/security/roles", "security", 200, true],
+      ["/context/health", "context", 200, true],
+      ["/admin/overview", "admin", 200, false],
+      ["/graph", "explore", 64, true],
+      ["/sql", "explore", 64, true],
     ] as const) {
       await page.goto(route);
       const list = page.getByTestId("section-nav");
       await expect(list, route).toHaveAttribute("data-section", section, { timeout: 90_000 });
+      // The bar takes a second row when its Domains picker arrives after the page (the Context
+      // pages' picker waits for the server's technical domains), and the list moves down with it.
+      // So a page the picker narrows is read once the picker is in the bar.
+      if (picker) {
+        await expect(page.getByTestId("navbar-domain-trigger"), route).toBeVisible({
+          timeout: 90_000,
+        });
+      }
       const at = await box(page, ".section-nav");
       const bar = await box(page, ".navbar");
       const main = await box(page, "main");

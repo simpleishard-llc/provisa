@@ -293,6 +293,13 @@ def stand_in_plan(**fields: Any) -> _Plan:
     return plan
 
 
+def live_read() -> dict[str, Any]:
+    """What a response-cache entry keeps of a statement read live in this process's region."""
+    from provisa.audit.provenance import read_from
+
+    return read_from(stand_in_plan())
+
+
 def engine_state(dialect: str = "duckdb", **fields: Any) -> SimpleNamespace:
     """The app state a source reader types its rows by: the bound engine's dialect (REQ-826)."""
     return SimpleNamespace(federation_engine=SimpleNamespace(dialect=dialect), **fields)
