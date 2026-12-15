@@ -1852,10 +1852,11 @@ class TrinoBackend(EngineBackend):
         """A fresh, thread-isolated Trino dbapi connection, closed on exit. Yields an
         :class:`EngineSession`, never the raw ``trino.dbapi`` connection."""
         from provisa.executor.session import EngineSession
+        from provisa.executor.statement_cancel import trino_cancellable
         from provisa.federation import trino_lifecycle
 
         conn = trino_lifecycle.connect(state.engine_conn_kwargs)
-        session = EngineSession(conn, dialect=self.dialect)
+        session = EngineSession(conn, dialect=self.dialect, cancellable=trino_cancellable)
         try:
             yield session
         finally:

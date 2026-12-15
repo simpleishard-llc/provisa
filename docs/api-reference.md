@@ -273,7 +273,7 @@ A row has the columns `provisa.search_text` returns; `mentions` is a JSON array 
 - **Keywords.** Each English word of the question is also searched in every form the dictionary gives it: `deliveries` finds `delivery`, `paid` finds `paying`, `went` finds `goes`. A row scores by the whole words it holds that are one of those forms. Words are not cut down to a stem, so a noun and a verb that are different dictionary words do not find each other by keyword: `deliveries` does not find `delivered`. A word the dictionary does not list, such as a name, a code or a word in another language, is searched as typed.
 - **Ranking.** Each database's hits are ranked among themselves. Order the hits of several databases by `score`.
 - **Time limit.** The search runs until its request's timeout is nearly reached, and then names what has not finished.
-- **Cancel.** Close the request. The statements still running are cancelled through their drivers.
+- **Cancel.** Close the request. The statements still running are cancelled through their drivers. [Three drivers have no cancel](engines.md#statements-that-cannot-be-cancelled).
 
 A call refused before the first message is an ordinary HTTP error. The text of an `error` message is redacted as an HTTP error's is.
 

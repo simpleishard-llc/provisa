@@ -865,12 +865,14 @@ async def _asked(
     k: int,
 ) -> _Search:
     from provisa.api.mcp.tools import enabled_embedding_model
+    from provisa.vector.text_search import read_forms
 
     if not question or not question.strip():
         raise ValueError("search_text needs a question")
     if k <= 0:
         raise ValueError("k must be a positive integer")
     columns, skipped = await searchable(state, role, domains=domains, tables=tables)
+    await read_forms(question)
     return _Search(
         state,
         role,
