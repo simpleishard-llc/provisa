@@ -215,6 +215,7 @@ async def test_the_rows_read_are_merged_on_the_target(model, routed, monkeypatch
     )
     two = _pipeline._two_step_write(governed, _BOX, model)
     assert two is not None
+    two.read = SimpleNamespace(replicas_read={})  # routed read plan: the fields _step_rows reads
     answered = QueryResult(rows=[(1,)], column_names=["id"])
     monkeypatch.setattr(_pipeline, "_execute_plan_bound", AsyncMock(return_value=answered))
     typed = AsyncMock(return_value=[exp.DataType.build("int")])
@@ -232,6 +233,7 @@ async def test_the_rows_read_are_inserted_without_the_statements_ctes(model, rou
     )
     two = _pipeline._two_step_write(governed, _BOX, model)
     assert two is not None
+    two.read = SimpleNamespace(replicas_read={})  # routed read plan: the fields _step_rows reads
     answered = QueryResult(rows=[(7, "own")], column_names=["id", "ssn"])
     monkeypatch.setattr(_pipeline, "_execute_plan_bound", AsyncMock(return_value=answered))
     with pytest.raises(_Routed):
