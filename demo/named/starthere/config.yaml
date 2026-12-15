@@ -519,7 +519,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: inquiries-sqlite
-  class_term: user
+  class_term: customer
   table: users
   write_grants:
   - role: org_admin
@@ -706,3 +706,7 @@ tag_assignments:
   object_type: column
   table_ref: inquiries-sqlite.default.users
   column_name: phone
+- tag_id: natural_language
+  object_type: column
+  table_ref: inquiries-sqlite.default.inquiries
+  column_name: message
