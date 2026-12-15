@@ -151,7 +151,7 @@ for stage in $STAGES; do
     # The VM ends at 230 minutes; a round without the indexes takes about 45.
     if up_for 180; then no_index no-index-2 --parts lean --gate-draws 1; fi;;
   raw)
-    step smoke-raw bench raw_bench.py smoke-raw --sizes 1 100 --clients 1 4 --rounds 1 \
+    step smoke-raw bench raw_bench.py smoke-raw --sizes 1 100 --clients 1 64 --rounds 1 \
       --warmup-s 0.5 --window-s 1
     step raw bench raw_bench.py raw;;
   nested-scaling)
