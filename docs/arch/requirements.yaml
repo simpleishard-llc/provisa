@@ -50218,7 +50218,7 @@
     input nor an output port of it is an orphan of that product, shown with a warning; a model change
     that strands an assigned check is not refused, the check becomes an orphan. These states are derived
     at read time, never stored, and are queryable in the meta domain. The metadata export groups a
-    checker table into the product it is assigned to.'
+    checker table into the product it is assigned to. (Amended 2026-12-15 by the maintainer, RUN A CHECKER SOURCE''S DQ ON DEMAND:) A DQ checker source (dq-soda, dq-checker and the like) has a source-level Run DQ now action, as the Data Profiler has run-now: in the source''s detail panel, as an MCP tool and a CALL, it runs every results table of that source at once, with the same rights and the same result as running each table''s check now.'
   use_case: An org already running Soda points it at a Provisa-governed table, registers the contract
     as a source, and gets scan history, a quality scorecard, lineage from check back to table, and change-driven
     rather than cron-driven scans, without Provisa shipping a data-quality engine or the operator hand-declaring
