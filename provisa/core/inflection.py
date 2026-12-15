@@ -147,7 +147,8 @@ def _lemma_map(upos: str) -> dict[str, str]:
         for raw in f:
             word, category, forms = raw.strip().split(",")
             if category.upper() == upos and word == word.lower():
-                lemma_of[word] = forms.split("/", 1)[0].lower()
+                lemma = forms.split("/", 1)[0].lower()
+                lemma_of[word] = word if lemma == word else lemma  # one string where they match
     for word, pos, form in _overrides(_lemminflect_config.lemma_overrides_fn):
         if pos == upos and word == word.lower():
             lemma_of[word] = form.lower()
@@ -199,11 +200,11 @@ def _lemminflect_nouns() -> tuple[dict[str, str], dict[str, str | None]]:
     return _lemma_map("NOUN"), _plural_map()
 
 
-#: lemminflect's tags of each upos (uposToTags), and of each row category the tags of its form
-#: fields in order (InflectionLUCodec.penn_dict) and of its base form, the row's own word.
+#: lemminflect's tags of each upos (uposToTags), sorted, and of each row category the tags of its
+#: form fields in order (InflectionLUCodec.penn_dict) and of its base form, the row's own word.
 _UPOS_TAGS = {
-    "VERB": frozenset({"VB", "VBD", "VBG", "VBN", "VBP", "VBZ", "MD"}),
-    "ADJ": frozenset({"JJ", "JJR", "JJS"}),
+    "VERB": ("MD", "VB", "VBD", "VBG", "VBN", "VBP", "VBZ"),
+    "ADJ": ("JJ", "JJR", "JJS"),
 }
 _ROW_TAGS = {"verb": ("VBD", "VBN", "VBG", "VBZ"), "adj": ("JJR", "JJS")}
 _BASE_TAGS = {"verb": ("VB", "VBP"), "adj": ("JJ",)}
@@ -217,30 +218,47 @@ def _inflection_map(category: str) -> dict[str, tuple[str, ...]]:
     Streams lemminflect's inflection table row by row as InflectionLUCodec parses it: a
     ``category`` row gives its word the base tags and, for each form field that is not empty, that
     tag's spellings, replacing an earlier row's; the aux and modal words are then replaced by
-    lemminflect's own verb-only forms; then its overrides apply. Only lower-case lemmas are kept."""
+    lemminflect's own verb-only forms; then its overrides apply. Only lower-case lemmas are kept.
+    Each lemma's forms are held in a list of one slot per tag while the files are read, each list
+    made a tuple in its place after."""
     upos_tags = _UPOS_TAGS[category.upper()]
-    tags_of: dict[str, dict[str, str]] = {}
+    slot = {tag: at for at, tag in enumerate(upos_tags)}
+    row_slots = tuple(slot[tag] for tag in _ROW_TAGS[category])
+    base_slots = tuple(slot[tag] for tag in _BASE_TAGS[category])
+    slots_of: dict[str, list[str | None]] = {}
+
+    def slots(word: str) -> list[str | None]:
+        found = slots_of.get(word)
+        if found is None:
+            found = slots_of[word] = [None] * len(upos_tags)
+        return found
+
     with gzip.open(_lemminflect_config.inflection_lu_fn, "rt", encoding="utf-8") as f:
         for raw in f:
             word, row_category, *forms = raw.strip().split(",")
             if row_category != category or word != word.lower():
                 continue
-            tags = tags_of.setdefault(word, {})
-            for tag, spellings in zip(_ROW_TAGS[category], forms):
+            held = slots(word)
+            for at, spellings in zip(row_slots, forms):
                 if spellings:
-                    tags[tag] = spellings.split("/", 1)[0].lower()
-            for tag in _BASE_TAGS[category]:
-                tags[tag] = word
+                    form = spellings.split("/", 1)[0].lower()
+                    held[at] = word if form == word else form  # one string where they match
+            for at in base_slots:
+                held[at] = word
     for word, replaced in InflectionLUCodec.updateForAuxMod({}).items():
-        tags_of[word] = {
-            tag: spellings[0] for tag, spellings in replaced.items() if tag in upos_tags
-        }
+        held = slots_of[word] = [None] * len(upos_tags)
+        for tag, spellings in replaced.items():
+            if tag in slot:
+                held[slot[tag]] = spellings[0]
     for word, pos, form in _overrides(_lemminflect_config.infl_overrides_fn):
-        if pos in upos_tags and word == word.lower():
-            tags_of.setdefault(word, {})[pos] = form.lower()
-    return {
-        word: tuple(tags[tag] for tag in sorted(tags)) for word, tags in tags_of.items() if tags
-    }
+        if pos in slot and word == word.lower():
+            slots(word)[slot[pos]] = form.lower()
+    forms_of: dict[str, tuple[str, ...]] = {}
+    for word in list(slots_of):
+        forms = tuple(form for form in slots_of.pop(word) if form is not None)
+        if forms:
+            forms_of[word] = forms
+    return forms_of
 
 
 @functools.cache
