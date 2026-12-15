@@ -48,7 +48,7 @@ OWN_IDENTIFIER = trusted_mark("provisa_own")
 #: The meta key of a table an administrator's rule reads by a bare name the role's model does not
 #: hold: what a source answers it with is its own relation, so a CTE or a temporary table the role
 #: gives that name is refused (``sql_rewrite.refuse_ungoverned_reads``, REQ-039).
-RULE_NAME = "provisa_rule_name"
+RULE_NAME = trusted_mark("provisa_rule_name")  # REQ-039: keyed
 
 
 def mark_own_names(tree: exp.Expr) -> None:
