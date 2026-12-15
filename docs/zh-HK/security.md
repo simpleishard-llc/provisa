@@ -559,6 +559,21 @@ roles:
 
 在 `provisa.yaml` 中設定的超級使用者（使用者名稱加上來自環境密鑰的密碼），不論設定了哪個提供者，都一律取得 admin 角色及所有能力，這是初始設定的引導路徑。
 
+### 變更何時生效 {: #when-a-change-takes-hold }
+
+收回角色授予、成員資格、帳戶或個人存取權杖，會在儲存後 5 秒內對每個新請求生效。給予存取權的變更也是如此。這在每個介面、每個 worker 和每個執行個體上都相同，任何設定都不會改變它。
+
+- **已經在執行的請求**以開始時的權限完成。
+- **開啟中的 pgwire 和 Bolt 連線**在每條陳述式之前都會檢查。角色有變的連線會以其使用者現時持有的角色繼續，並保留其預備陳述式。它仍在讀取的結果或游標會以一條說明此情況的錯誤結束；請重新執行該陳述式。帳戶、權杖、成員資格或指定角色已不存在的連線會以 "not permitted" 關閉。
+- **分批擷取的結果**會在後續請求要求更多列時再次檢查（`Sync` 之後的 pgwire `Execute`，或從游標 `FETCH`）。
+- **執行中的訂閱和 Kafka sink** 每 30 秒檢查一次其擁有者的存取權。
+- **無法連上控制平面的 worker** 在 5 秒內一直無法連上時，會拒絕請求，直至能夠連上為止。開啟中的連線會被告知重試，並保持開啟。在其 worker 載入剛剛建立的角色期間，也會這樣告知它。
+- **設有到期時間的授予或權杖**在那一刻結束。以權杖（個人存取權杖、Provisa 工作階段權杖或身分識別提供者的權杖）登入的開啟中 pgwire 或 Bolt 連線，會在權杖到期後的下一條陳述式時關閉，錯誤會說明權杖已到期。密碼沒有到期時間。
+
+角色本身的定義及其列篩選器屬於模型。對它們的變更會在每個 worker 載入模型時生效，即在[設定重新載入間隔](environments.md#changing-the-model-of-a-running-server)之內。
+
+外部身分識別提供者中的帳戶屬於該提供者。在那裏停用一個帳戶會阻止下一次登入。已經開啟的 pgwire 或 Bolt 連線會繼續，直至其登入所用的權杖到期；如以密碼登入，則直至它中斷連線。工作階段權杖在到期前一直有效。要更早停止它們，請在 Provisa 中移除該使用者的成員資格或授予。
+
 ### 各介面與憑證 {: #surfaces-and-credentials }
 
 每個介面都透過同一個供應者驗證呼叫方，因此一份憑證在一個介面上可用，在所有介面上都可用，只要協定有地方承載它。
@@ -610,6 +625,8 @@ SCRAM 需要 RFC 5802 驗證器，而它無法從 bcrypt 雜湊推導。每當�
 ### TLS 版本 {: #tls-versions }
 
 Provisa 終結 TLS 的每個監聽器（HTTP API 及 UI、pgwire、Bolt、MCP、gRPC 及 Arrow Flight）都接受 TLS 1.2 及 TLS 1.3，並拒絕 TLS 1.0 及 1.1。Provisa 本身不設定協定版本或加密套件清單。HTTP、pgwire 及 Bolt 監聽器使用 Python `ssl` 模組的伺服器預設值（最低 TLS 1.2）。gRPC 及 Arrow Flight 使用 gRPC 的預設值（最低 TLS 1.2）。這些版本不可設定。
+
+**HTTP 監聽器的計劃變更。** Provisa 附帶一個已編譯的 HTTP 監聽器，但它處於關閉狀態，因此 HTTPS 的行為如上所述。之後的版本會將其開啟。屆時，HTTP API 和 UI 會拒絕只提供 DHE 或 CBC 加密套件的 TLS 1.2 用戶端。TLS 1.2 用戶端將需要一個使用 AES-GCM 或 ChaCha20-Poly1305 的 ECDHE 套件。TLS 1.3 用戶端不受影響，其他監聽器亦不受影響。
 
 ### 登入節流 {: #login-throttling }
 
@@ -775,9 +792,24 @@ Explore 的 Python 和 Notebook 分頁在訪客的瀏覽器中執行 Python。�
 
 | 設定 | 效果 |
 | -------- | -------- |
-| `auth.approval_hook.scope: all` | 每個查詢都呼叫掛鉤 |
+| `auth.approval_hook.scope: all` | 每個已註冊的資料表都呼叫掛鉤 |
 | `sources[].approval_hook: true` | 該數據來源的所有資料表都呼叫掛鉤 |
 | `tables[].approval_hook: true` | 該資料表呼叫掛鉤 |
+
+資料表或數據來源的旗標亦可在管理 UI 中設定，即 **需要批准**：
+
+- 對於資料表，在其表單的 **API** 部分。需要 `table_registration`。
+- 對於數據來源，在其表單的 **管治** 部分。需要 `source_registration`。
+
+資料表的表單會說明其數據來源的旗標或 `scope: all` 何時已經涵蓋該資料表。兩個表單都會說明何時沒有設定掛鉤。在此之前設定的旗標會被保留，並在設定掛鉤後生效。掛鉤本身只在設定中設定。
+
+已儲存的旗標會即時生效，如同已套用的設定，並記錄在變更記錄中。在管理 API 中，它是 `tables`、`sources`、`updateTable`、`createSource`、`updateSource` 和 `updateSourceAllowedDomains` 上的 `approvalHook`；請參閱 [Admin GraphQL](admin-graphql.md)。省略它的儲存會保留已儲存的旗標，null 會被拒絕。
+
+受涵蓋的資料表在每種協定上、讀取和寫入時、以及經由檢視讀取時都會呼叫掛鉤。推送至 `POST /data/ingest/{source}/{table}` 的列會在寫入任何一列之前詢問。不讀取任何已註冊資料表的陳述式（如 `SELECT 1`）不會詢問。
+
+只要設定了掛鉤，Provisa 保存的任何內容都不會不經詢問就作答。重複執行預備陳述式會再次詢問，答案在回應快取中的請求亦會再次詢問。在其變更操作為 Reversible 的環境中，變更操作只以 `mutation` 詢問一次。讀取它將變更的列是其一部分，帶有相同的附加篩選器，不會再次詢問。
+
+在受涵蓋的資料表上建立具體化檢視會以 `build` 詢問。你的政策必須允許 `build`。如果它拒絕自己不認識的操作，這些檢視將停止重新整理，並經由其定義讀取。
 
 ### 各項協定 {: #protocols }
 
@@ -810,10 +842,34 @@ message ApprovalRequest {
 message ApprovalResponse {
   bool approved = 1;
   string reason = 2;
+  string additional_filter = 3;  // a condition on the rows; empty for none
 }
 ```
 
 gRPC 通道是持久的：每個 Provisa 執行個體一個通道，在對該掛鉤端點的所有呼叫中重用。
+
+#### 保持連線開啟 {: #keeping-the-connection-open }
+
+經由 `webhook` 或 `unix_socket` 傳送的每個問題都在標頭 `X-Provisa-Question-Id` 中攜帶一個新的隨機 id。在回應的同一標頭中傳回它，Provisa 就會為後續問題保留該連線，而不是每次都開啟一個新連線。對於 Flask 服務，其中 `is_allowed` 是你的政策：
+
+```python
+@app.post("/evaluate")
+def evaluate():
+    return {"approved": is_allowed(request.json)}, {"X-Provisa-Question-Id": request.headers["X-Provisa-Question-Id"]}
+```
+
+傳回該標頭是可選的：
+
+| 回應的 `X-Provisa-Question-Id` | 效果 |
+| -------- | -------- |
+| 問題的 id | 使用該回應，並保留連線 |
+| 缺少 | 使用該回應，並關閉連線 |
+| 任何其他 id，在保留的連線上 | 不使用該回應，關閉連線，Provisa 在新連線上重新提出該問題 |
+| 任何其他 id，在新連線上 | 不使用該回應，適用 `fallback` 政策 |
+
+要麼在每個回應中都傳回該 id，要麼都不傳回，並且只傳回一次、不加改動：重複它或改變其大小寫的回應不指明該問題。在保留的連線上沒有它的回應不會被使用，Provisa 會在新連線上重新提出該問題。當服務在回應之前關閉了保留的連線時，它亦會重新提問，因此你的服務可能會看到同一個問題兩次。
+
+保留的連線在 30 秒內沒有問題後，或在存在 60 秒後，就不再使用。服務地址或憑證的變更會在這段時間內被察覺。Provisa 信任的憑證授權單位只讀取一次，因此變更它們後請重新啟動 Provisa。
 
 ### 請求／回應 {: #request-response }
 
@@ -821,15 +877,62 @@ gRPC 通道是持久的：每個 Provisa 執行個體一個通道，在對該掛
 
 | 欄位 | 類型 | 說明 |
 | ------- | ------ | ------------- |
-| `user` | string | 已驗證使用者的身份 |
-| `roles` | string[] | 使用者的 Provisa 角色 |
-| `tables` | string[] | 查詢參照的資料表 id |
-| `columns` | string[] | 查詢中選取的欄位 |
-| `operation` | string | `"query"` 或 `"mutation"`；命令呼叫為 `"command"` |
+| `user` | string | 已驗證的使用者；在未設定登入的地方為 `anonymous`（pgwire 和 Bolt 給出用戶端傳送的名稱），或伺服器自身工作所用的具名系統讀取者。從不為空。請參閱[以誰的名義詢問](#who-is-asked-as) |
+| `roles` | string[] | 請求所代表的 Provisa 角色 |
+| `tables` | string[] | 查詢讀取或寫入的資料表的 ID，包括檢視背後的資料表 |
+| `columns` | string[] | 查詢讀取或寫入的欄位的註冊名稱，包括只在篩選或排序中使用的欄位 |
+| `operation` | string | `"query"`、`"mutation"`、用於建立具體化檢視的 `"build"`，或用於命令呼叫的 `"command"` |
 | `command` | string | 命令呼叫時的命令名稱；查詢時為空 |
 | `arguments` | object | 呼叫命令所用的引數；查詢時為空 |
 
-webhook 及 Unix socket 傳輸交換 JSON，以 `command` 及 `arguments` 為鍵。在 gRPC 上，引數以 JSON 文字 `arguments_json` 傳遞。回應必須包含 `approved`（bool），並可選包含 `reason`（string）。
+webhook 和 Unix socket 傳輸交換 JSON，以 `command` 和 `arguments` 作為鍵。在 gRPC 上，引數以 JSON 文字 `arguments_json` 傳遞。回應必須包含 `approved`，並且可以包含 `reason`（string）和 `additional_filter`（string）。只有 JSON 布林值 `true` 表示批准。任何其他值，例如 `"true"` 或 `1`，都是一次說明此情況的拒絕，無論 `fallback` 設為何值。不是 JSON 物件的主體亦是拒絕。
+
+被拒絕的查詢會以 403 和代碼 `data.approval_denied` 被拒。原因在訊息中。
+
+### 以誰的名義詢問 {: #who-is-asked-as }
+
+列常常在需要它們的請求結束之後才被讀取。此時 `user` 是為其讀取的那個人：
+
+- 即時查詢的每次輪詢都以其訂閱者的名義詢問。訂閱後被你的政策拒絕的人不會再收到列。每次輪詢亦會以那個人的名義記入查詢審計記錄。
+- 在 Reversible 環境中保留的變更操作以傳送它的人的名義詢問。
+- 請求留在背景執行的工作（例如一次探索執行）以啟動它的人的名義詢問。
+- 排程觸發器以 `scheduler:<trigger id>` 詢問，排程的關係檢查以 `scheduler:relationships:kind_checks` 進行。
+
+不為任何人進行的讀取以一個固定名稱詢問，你的政策可以允許或拒絕它：
+
+| `user` | 讀取的內容 |
+| -------- | -------- |
+| `system:view-refresh` | 具體化檢視為每個讀取者儲存的列。即使是某個人的請求啟動了重新整理，亦是如此 |
+| `system:build-check` | 對建立的列的檢查向 Provisa 數據質素服務詢問的內容 |
+| `system:live-output` | 即時查詢傳送至已設定 Kafka 主題的列 |
+| `system:profiler` | Data Profiler 數據來源的排程執行 |
+| `system:fake-checks` | 對虛假值所洩露內容的排程檢查 |
+| `system:model-build` | 模型建立為以虛假值遮罩的欄位所量度的內容 |
+| `system:metadata-export` | 排程發佈傳送至數據目錄的數據質素結果 |
+| `system:demo-data` | 示範的概況和產生的列 |
+| `system:startup` | worker 在報告就緒之前進行的讀取 |
+
+只允許其已知使用者的政策必須允許這些名稱，否則在掛鉤涵蓋資料表的地方工作會停止。使用者名稱等於這些名稱之一的登入會被當作該名稱來判斷，因此不要發出這樣的使用者名稱。
+
+Provisa 從不使用空的 `user` 詢問。既不指明某個人亦不指明系統讀取者的讀取會被拒絕並記錄為錯誤，即使 `fallback` 為 `allow`。
+
+### 附加篩選器 {: #added-filters }
+
+`additional_filter` 是一個針對列的 SQL 條件，例如 `region = 'east'`。省略它或傳送 `null` 即不加入任何篩選器。
+
+該條件作用於陳述式讀取或寫入的每個受涵蓋資料表，在每個分支、子查詢和檢視中都成立，並限制寫入可以觸及哪些列。由 `AND` 連接的每個部分分別套用。要讓某部分只作用於一個資料表，請以該資料表的註冊名稱限定其欄位，可帶或不帶其網域：`orders.region = 'east'` 或 `sales.orders.region = 'east'`。陳述式給資料表起的別名不是篩選器可以使用的名稱。
+
+篩選器子查詢中的資料表始終是該名稱的已註冊資料表。呼叫方以相同名稱命名的 CTE 或暫存資料表永遠不會代替它被讀取。當兩個網域有同名的資料表時，請寫出網域，如 `sales.payments`。
+
+當篩選器無法成立時，請求會被拒絕：
+
+- 陳述式中某個受涵蓋資料表缺少篩選器讀取的欄位，而篩選器沒有指明它的資料表。使用 `scope: all` 時，檢視亦是受涵蓋資料表。
+- 篩選器指明了陳述式沒有讀取的資料表。
+- 受涵蓋資料表經由一個由其自身儲存的列作答的檢視讀取：雙時態檢視、欄位轉換或程式碼命令的檢視，或另一個區域保留的副本。即使陳述式亦直接讀取該資料表，亦是如此。
+- 篩選器不是一個條件：一條陳述式、多條陳述式、一個值、一個彙總，或帶有 `$1` 之類參數的條件。
+- 篩選器中的子查詢讀取了一個沒有任何已註冊資料表使用的名稱，或多個已註冊資料表都使用的名稱。
+- 篩選器中的子查詢讀取了其外部的列。`id IN (SELECT order_id FROM sales.payments)` 可行；`EXISTS (SELECT 1 FROM sales.payments p WHERE p.order_id = orders.id)` 不可行。
+- 請求是 `build`（其列為每個讀取者儲存）或 `command`。
 
 ### 命令呼叫 {: #command-calls }
 
@@ -837,7 +940,7 @@ webhook 及 Unix socket 傳輸交換 JSON，以 `command` 及 `arguments` 為鍵
 
 ```json
 {
-  "user": "analyst",
+  "user": "dana@example.com",
   "roles": ["analyst"],
   "tables": [],
   "columns": [],
@@ -850,7 +953,7 @@ webhook 及 Unix socket 傳輸交換 JSON，以 `command` 及 `arguments` 為鍵
 兩種拒絕，均為 403：
 
 - `functions.approval_unavailable`：沒有設定掛鉤。與查詢不同，需要批准的命令在沒有掛鉤時從不放行。
-- `functions.approval_denied`：掛鉤回應了 `approved: false`。原因在訊息中。
+- `functions.approval_denied`：掛鉤沒有批准，或者加入了命令無法承載的篩選器。原因在訊息中。
 
 ### 逾時與退路 {: #timeout-and-fallback }
 
@@ -859,12 +962,16 @@ auth:
   approval_hook:
     type: grpc          # webhook | grpc | unix_socket
     url: "localhost:50051"
-    timeout_ms: 500     # default 5000
+    timeout_ms: 500     # default 500
     fallback: deny      # allow | deny — applied on timeout or error
-    scope: ""           # "" = use per-table/per-source flags; "all" = every query
+    scope: ""           # "" = use per-table/per-source flags; "all" = every registered table
 ```
 
-逾時或傳輸錯誤時，會套用 `fallback` 政策。斷路器（預設：連續 5 次錯誤後斷開，30 秒後半開）可防止緩慢的掛鉤端點引發連鎖故障。
+發生逾時或傳輸錯誤時，適用 `fallback` 政策。預設逾時為 500 ms，因此花更長時間回應的掛鉤視為沒有回應。使用 `fallback: allow` 時，這樣的請求會像掛鉤批准了它一樣執行，不帶附加篩選器，即使掛鉤本會拒絕它。請將 `timeout_ms` 設定為高於你預期的最慢回應，或保留 `fallback: deny`。
+
+請求亦有其自身的時間限制，按其到達所用的協定設定。如果在掛鉤回應之前該時限已過，請求會以其逾時結束：遲到的回應不會被使用，`fallback` 政策亦不會。
+
+斷路器可防止緩慢的掛鉤端點拖住每個請求。它在連續 5 次失敗後打開，打開期間由 `fallback` 政策回應。30 秒後會放行一次呼叫作為試探：若成功，斷路器關閉；若失敗，斷路器再打開 30 秒。
 
 ### 設定範例 {: #configuration-example }
 

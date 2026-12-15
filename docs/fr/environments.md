@@ -167,7 +167,7 @@ Vous pouvez aussi modifier le modèle pendant que le serveur tourne, dans l'inte
 
 Chaque worker de chaque instance a la modification dans l'intervalle de propagation, 2 secondes par défaut. Une requête déjà en cours quand la modification arrive peut se terminer sous le modèle avec lequel elle a commencé.
 
-Pour garantir qu'une modification s'applique partout, redémarrez. Faites-le toujours après avoir retiré un accès.
+Pour garantir qu'une modification s'applique partout, redémarrez. Faites-le toujours après avoir restreint un rôle ou ses filtres de lignes. Retirer une attribution, une adhésion, un compte ou un jeton ne demande pas de redémarrage : cela s'applique [dans les 5 secondes](security.md#when-a-change-takes-hold).
 
 Réglez l'intervalle sur la page Paramètres du déploiement, sous Concurrence, avec **Intervalle de rechargement des paramètres**. Le fichier de configuration le prend sous `server.config_reload_interval` :
 
