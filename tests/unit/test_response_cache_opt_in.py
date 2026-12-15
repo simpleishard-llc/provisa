@@ -173,13 +173,14 @@ async def test_an_unhinted_plan_never_reads_an_existing_entry():
 
 
 @pytest.mark.asyncio
-async def test_a_hit_records_the_replicas_its_entry_was_built_from(monkeypatch):
-    """REQ-1920: the entry keeps each replica its rows were read from and when that build
-    completed; a hit's audit row gives those, though the replica was built again since."""
+async def test_a_hit_records_what_its_entry_was_read_from(monkeypatch):
+    """REQ-1920: the entry keeps each replica and stored view its rows were read from, when that
+    build completed, and the region whose data it was; a hit's audit row gives those, though they
+    were built again since, and is itself the row of the region that answered."""
     recorded = []
 
     async def _write(pending, status_code, state=None, **outcome):
-        recorded.append(outcome["data_age"])
+        recorded.append((outcome["data_age"], outcome["answered_in"]))
 
     monkeypatch.setattr("provisa.audit.pipeline.write_audit", _write)
     key = ("pg", "public", "t")
@@ -188,16 +189,25 @@ async def test_a_hit_records_the_replicas_its_entry_was_built_from(monkeypatch):
     tee = response_cache_tee(read, state, run=None)
     assert tee is not None
     read.replicas_read = {key: datetime(2026, 1, 2, tzinfo=UTC)}
+    read.views_read = {"views.v": datetime(2026, 1, 4, tzinfo=UTC)}
+    read.answered_in = "eu"
     _drain(tee)
     await tee.commit()
 
     asked_again = _plan(cache_opt_in=True)
     asked_again.replicas_read = {key: datetime(2026, 1, 3, tzinfo=UTC)}
+    asked_again.views_read = {"views.v": datetime(2026, 1, 5, tzinfo=UTC)}
+    asked_again.answered_in = "eu"  # what its residency found before the entry was
     assert await check_response_cache(asked_again, state) is not None
-    (age,) = recorded
+    ((age, answered_in),) = recorded
+    assert answered_in is None  # this node's region
     assert isinstance(age.pop("cache_age_seconds"), int)
     built = {"source": "pg", "schema": "public", "table": "t"}
-    assert age == {"replicas": [{**built, "built_at": "2026-01-02T00:00:00+00:00"}]}
+    assert age == {
+        "cached_region": "eu",
+        "replicas": [{**built, "built_at": "2026-01-02T00:00:00+00:00"}],
+        "views": [{"view": "views.v", "built_at": "2026-01-04T00:00:00+00:00"}],
+    }
 
 
 @pytest.mark.asyncio
@@ -205,7 +215,7 @@ async def test_a_disabled_source_blocks_a_hint(monkeypatch):
     captured: list[int] = []
     store = FakeCacheStore()
 
-    async def _set(key, data, ttl, tenant_id=None, table_ids=None, replicas=()):
+    async def _set(key, data, ttl, tenant_id=None, table_ids=None, reads=()):
         captured.append(ttl)
 
     monkeypatch.setattr(store, "set", _set)

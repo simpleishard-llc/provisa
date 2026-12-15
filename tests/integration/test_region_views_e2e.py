@@ -13,12 +13,15 @@ table carries a row rule on the region attribute for the organisation's administ
 * A view naming no region is built by each region, governed as that region's administrator: each
   region's copy holds only that region's rows.
 * A view naming ``eu`` is built only by ``eu``; a read through ``us`` is served from ``eu``'s copy,
-  and ``us``'s record names ``eu`` as the region that answered."""
+  and ``us``'s record names ``eu`` as the region that answered and the view with when ``eu``'s
+  build of it completed (REQ-1920). The same answer read again from ``us``'s response cache is
+  recorded as ``us``'s, with ``eu`` as the region whose data it is."""
 
 from __future__ import annotations
 
 import tempfile
 import time
+from datetime import timezone
 from pathlib import Path
 
 import httpx
@@ -96,12 +99,12 @@ def _until_copy(stack: _Stack, region: str, view: str) -> list[tuple[int, str]]:
     )
 
 
-def _read_view(srv, view: str) -> list[tuple[int, str]]:
+def _read_view(srv, view: str, hint: str = "") -> list[tuple[int, str]]:
     deadline, last = time.monotonic() + 90, None
     while time.monotonic() < deadline:
         response = httpx.post(
             f"{srv.base_url}/data/sql",
-            json={"sql": f'SELECT "id", "region" FROM "{view}" ORDER BY "id"', "role": _ROLE},
+            json={"sql": f'{hint}SELECT "id", "region" FROM "{view}" ORDER BY "id"', "role": _ROLE},
             headers={"X-Provisa-Role": _ROLE},
             timeout=srv.request_timeout + 10,
         )
@@ -112,9 +115,10 @@ def _read_view(srv, view: str) -> list[tuple[int, str]]:
     raise AssertionError(f"{srv.base_url} never answered {view}: {last}")
 
 
-def _last_audit_region(stack: _Stack, region: str, view: str) -> str:
-    """The region ``region``'s record names for its latest statement over ``view`` — waited for:
-    the audit writer lands its rows in batches, after the answer."""
+def _last_audit(stack: _Stack, region: str, *, cached: bool) -> tuple[str, dict]:
+    """The region and the data age ``region``'s record gives its latest statement, answered by its
+    response cache or not — waited for: the audit writer lands its rows in batches, after the
+    answer."""
     deadline = time.monotonic() + 60
     while True:
         with psycopg.connect(stack.url(stack.engine_port, f"{region}_store")) as conn:
@@ -127,14 +131,31 @@ def _last_audit_region(stack: _Stack, region: str, view: str) -> str:
             ]
             assert len(schemas) == 1, schemas
             row = conn.execute(
-                sql.SQL("SELECT region FROM {}.query_audit_log ORDER BY id DESC LIMIT 1").format(
-                    sql.Identifier(schemas[0])
-                )
+                sql.SQL(
+                    "SELECT region, data_age FROM {}.query_audit_log "
+                    "WHERE (route IS NOT DISTINCT FROM 'cache') = %s ORDER BY id DESC LIMIT 1"
+                ).format(sql.Identifier(schemas[0])),
+                (cached,),
             ).fetchone()
         if row is not None:
-            return row[0]
-        assert time.monotonic() < deadline, f"{region} recorded no statement over {view}"
+            return row[0], row[1]
+        assert time.monotonic() < deadline, f"{region} recorded no such statement: {cached=}"
         time.sleep(1)
+
+
+def _view_built_at(stack: _Stack, region: str, view: str) -> str:
+    """When ``region``'s record says its build of ``view`` completed."""
+    with psycopg.connect(stack.url(stack.engine_port, f"{region}_store")) as conn:
+        (schema,) = conn.execute(
+            "SELECT table_schema FROM information_schema.tables WHERE table_name = 'mv_build_state'"
+        ).fetchone()
+        (built_at,) = conn.execute(
+            sql.SQL("SELECT built_at FROM {}.mv_build_state WHERE mv_id = %s").format(
+                sql.Identifier(schema)
+            ),
+            (f"view-views.{view}",),
+        ).fetchone()
+    return built_at.astimezone(timezone.utc).isoformat()
 
 
 @pytest.fixture
@@ -154,6 +175,7 @@ def test_each_region_builds_its_own_copy_and_a_view_naming_eu_is_read_from_eu(st
         files = work / "orders" / "orders.csv"
         files.write_text("id,amount,region\n1,10,eu\n2,20,us\n3,30,us\n4,40,eu\n")
         config = _config(stack, files, work, "csv")
+        config["cache"] = {"enabled": True}
         config["tables"] += [_view("every_orders", None), _view("eu_orders", "eu")]
         # The administrator refreshes the views now rather than the test waiting for their
         # schedule: table_registration is the right refreshMv asks for, and the seeded org_admin
@@ -227,4 +249,10 @@ def _assertions(stack: _Stack, eu, us) -> None:
     assert _until_copy(stack, "eu", "eu_orders") == [(1, "eu"), (4, "eu")]
     assert _read_view(us, "eu_orders") == [(1, "eu"), (4, "eu")]
     assert _copy(stack, "us", "eu_orders") is None
-    assert _last_audit_region(stack, "us", "eu_orders") == "eu"
+    views = [{"view": "views.eu_orders", "built_at": _view_built_at(stack, "eu", "eu_orders")}]
+    assert _last_audit(stack, "us", cached=False) == ("eu", {"views": views})
+    for _ in range(2):  # kept, then answered by us's cache
+        assert _read_view(us, "eu_orders", "-- @provisa cache=true\n") == [(1, "eu"), (4, "eu")]
+    answered_by, age = _last_audit(stack, "us", cached=True)
+    assert answered_by == "us" and isinstance(age.pop("cache_age_seconds"), int)
+    assert age == {"cached_region": "eu", "views": views}

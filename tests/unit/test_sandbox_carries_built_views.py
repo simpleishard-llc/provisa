@@ -23,6 +23,7 @@ build left a window in which they read the view stale."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import duckdb
@@ -42,6 +43,7 @@ _TEMPLATE = "sbxtplshop"
 _SANDBOX = "sbx0c4f"
 _BUILT = {"view-views.view_mart": "mv_views__view_mart"}
 _MART = [("h1", 30), ("h2", 12)]
+_BUILT_AT = datetime(2026, 10, 5, tzinfo=UTC)
 
 
 def _view(view_id: str, **declared) -> dict:
@@ -237,6 +239,7 @@ async def _record_build(db, mv_id: str, status: str, rows: int | None) -> None:
                 status=status,
                 row_count=rows,
                 writer="template-node:1",
+                built_at=_BUILT_AT if status == "fresh" else None,
             )
         )
 
@@ -276,6 +279,7 @@ async def test_a_sandbox_opens_with_its_templates_built_view_fresh_and_read_from
 
     mv = registry.get("view-views.view_mart")
     assert (mv.status, mv.row_count) == (MVStatus.FRESH, len(_MART))
+    assert mv.built_at == _BUILT_AT.timestamp()  # REQ-1920: the template's build, not the copy
     # Its read is its stored rows, never its SQL over the source.
     stored = _stored_rows("views.view_mart", SimpleNamespace(mv_registry=registry))
     assert stored is not None
@@ -380,7 +384,9 @@ async def test_the_runtime_build_registers_a_carried_view_fresh_in_the_registrat
 
     state = appmod.state
     registry = MVRegistry()
-    registry.carry([{"mv_id": "view-views.view_mart", "row_count": len(_MART)}])
+    registry.carry(
+        [{"mv_id": "view-views.view_mart", "row_count": len(_MART), "built_at": _BUILT_AT}]
+    )
     seen: list[tuple] = []
     register = registry.register
 

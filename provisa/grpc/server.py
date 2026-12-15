@@ -1189,10 +1189,9 @@ class ProvisaServicer:  # REQ-045, REQ-143
             # via JOIN — no literal predicate — read its own still-empty replica through here too,
             # same class of bug cypher_cross_engine hit over the HTTP-cypher transport.)
             from provisa.federation.query_residency import (
-                ensure_resident,
                 ensure_rows_resident,
+                make_resident,
                 pushdown_row_materialize,
-                put_on_plan,
             )
 
             await ensure_rows_resident(state, plan.pk_bounds, reader_role=plan.role_id)
@@ -1202,12 +1201,7 @@ class ProvisaServicer:  # REQ-045, REQ-143
                 plan.exec_params,
                 reader_role=plan.role_id,
             )
-            put_on_plan(
-                plan,
-                await ensure_resident(
-                    state, plan.sources, reader_role=plan.role_id, table_ids=plan.table_ids
-                ),
-            )
+            await make_resident(state, plan)
             # REQ-1897: this streaming terminal bypasses _execute_plan_in_org entirely. A HIT was
             # served above from the plan itself; a plan that reaches here is a MISS (or did not
             # opt in), so the engine runs and an opted-in result is written through.
