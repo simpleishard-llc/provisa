@@ -212,21 +212,28 @@ def _mark(marked: set[int]) -> dict[str, Any]:
     return {"marked": len(marked)}
 
 
-def _grown(marked: set[int]) -> dict[str, Any]:
+def _named_type(o: Any) -> str:
+    return f"{type(o).__module__}.{type(o).__qualname__}"
+
+
+def _grown(marked: set[int], of_type: str | None = None) -> dict[str, Any]:
     """The objects there are now and were not when they were ``marked``: how many of each type, and
-    what holds an even sample of them. One at the address of a marked object freed since is not told
-    from it, so the counts are a little low. Before any :func:`_mark` nothing is grown: counted, every
-    object of the process was, and a sample of the whole heap walked to its holders took minutes of
-    a long process (run 49416069028)."""
+    what holds an even sample of them, of ``of_type`` only when it is given (``builtins.list``), each
+    chain then told whole, nearest first. One at the address of a marked object freed since is not
+    told from it, so the counts are a little low. Before any :func:`_mark` nothing is grown:
+    counted, every object of the process was, and a sample of the whole heap walked to its holders
+    took minutes of a long process (run 49416069028)."""
     if not marked:
         return {"types": {}, "held_by": {}}
     gc.collect()
     every = gc.get_objects()
     new = [o for o in every if id(o) not in marked]
-    by_type = collections.Counter(f"{type(o).__module__}.{type(o).__qualname__}" for o in new)
-    sample = new[:: max(1, len(new) // _TRACED)][:_TRACED]
+    by_type = collections.Counter(map(_named_type, new))
+    traced = new if of_type is None else [o for o in new if _named_type(o) == of_type]
+    sample = traced[:: max(1, len(traced) // _TRACED)][:_TRACED]
     ends = collections.Counter(
-        " < ".join(holders(o, ignore=(every, new, sample))[-5:]) for o in sample
+        " < ".join(chain if of_type else chain[-5:])
+        for chain in (holders(o, ignore=(every, new, traced, sample)) for o in sample)
     )
     return {"types": dict(by_type.most_common(12)), "held_by": dict(ends.most_common())}
 
@@ -240,9 +247,7 @@ def _counted(_marked: set[int]) -> dict[str, Any]:
     taken apart say what grew between them, with no walk to the holders, which a long process
     takes minutes over (:func:`_grown`)."""
     gc.collect()
-    by_type = collections.Counter(
-        f"{type(o).__module__}.{type(o).__qualname__}" for o in gc.get_objects()
-    )
+    by_type = collections.Counter(map(_named_type, gc.get_objects()))
     return {"types": dict(by_type.most_common(_COUNTED))}
 
 
@@ -304,13 +309,18 @@ def mount(app: Any) -> None:
         hold: bool = False,
         runtimes: bool = False,
         objects: Literal["mark", "grown", "count"] | None = None,
+        of_type: str | None = None,
     ) -> dict[str, Any]:
         if stacks:
             # What each thread is doing, without a snapshot: the next growth reading still
             # compares against the last one.
             return {"stacks": _thread_stacks()}
         if objects is not None:
-            read = {"mark": _mark, "grown": _grown, "count": _counted}[objects]
+            if objects == "grown":
+                return await asyncio.get_running_loop().run_in_executor(
+                    worker, _grown, marked, of_type
+                )
+            read = _mark if objects == "mark" else _counted
             return await asyncio.get_running_loop().run_in_executor(worker, read, marked)
         if runtimes:
             return await asyncio.get_running_loop().run_in_executor(worker, _runtimes)

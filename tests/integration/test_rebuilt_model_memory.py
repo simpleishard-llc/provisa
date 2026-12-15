@@ -34,7 +34,7 @@ import yaml
 pytestmark = [pytest.mark.integration, pytest.mark.local_platform]
 
 _TABLES = 300
-_REBUILDS = 30
+_REBUILDS = 14  # DIAGNOSTIC rebuild-growth-found
 #: How long the work a build leaves for after its answer may take to let go of the model before.
 _SETTLED_S = 60
 
@@ -214,6 +214,21 @@ def test_thirty_rebuilds_leave_no_old_model_and_no_growth(server, capsys):
             f"a collection {held['collection_s']:.2f}s, the save {rebuilt:.2f}s, "
             f"a new statement {took[len(took) // 2]:.3f}s, the slowest {took[-1]:.3f}s"
         )
+        if change == 4:  # DIAGNOSTIC rebuild-growth-found
+            now = _counted(server)
+            fell = sorted((n - counted.get(t, 0), t) for t, n in now.items())[:15]
+            say("before held more than rebuild 4, by type:", *(f"{n} {t}" for n, t in fell))
+            httpx.get(
+                f"{server.base_url}/debug/leak-probe", params={"objects": "mark"}, timeout=600
+            )
+        if change == 14:
+            grown = httpx.get(
+                f"{server.base_url}/debug/leak-probe",
+                params={"objects": "grown", "of_type": "builtins.list"},
+                timeout=600,
+            ).json()
+            say("new 4..14, by type:", *(f"{n} {t}" for t, n in grown["types"].items()))
+            say("new lists 4..14, held by:", *(f"{n} {h}" for h, n in grown["held_by"].items()))
     last = _settled(server)
     say(f"after: {process.memory_info().rss // 2**20} MiB, {last['objects']} objects")
     say("the oldest model is held by:", *last["oldest_model_held_by"])

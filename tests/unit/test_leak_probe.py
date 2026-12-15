@@ -395,3 +395,25 @@ def test_a_count_answers_each_types_objects_with_no_walk_to_their_holders(monkey
     named = next(t for t in after if t.endswith("Entry"))
     assert after[named] - before.get(named, 0) == 5000
     assert not walked
+
+
+def test_what_grew_of_one_type_is_traced_from_that_type_alone(monkeypatch):
+    """The lists a rebuild left were outnumbered by the new model's own objects, so an even sample
+    of everything new seldom reached one."""
+    from provisa.core import held_sizes
+
+    class Entry:
+        pass
+
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    client = TestClient(_app())
+    client.get("/debug/leak-probe?objects=grown")
+    client.get("/debug/leak-probe?objects=mark")
+    monkeypatch.setitem(held_sizes.__dict__, "_noise_of_test", [Entry() for _ in range(200_000)])
+    monkeypatch.setitem(held_sizes.__dict__, "_kept_of_test", {"k": [[i] for i in range(1000)]})
+    named = f"{__name__}.test_what_grew_of_one_type_is_traced_from_that_type_alone.<locals>.Entry"
+    grown = client.get(
+        "/debug/leak-probe", params={"objects": "grown", "of_type": "builtins.list"}
+    ).json()
+    assert grown["types"][named] >= 190_000
+    assert any("held_sizes['_kept_of_test']" in chain for chain in grown["held_by"]), grown
