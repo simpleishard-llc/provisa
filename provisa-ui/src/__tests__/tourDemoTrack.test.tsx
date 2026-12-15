@@ -517,14 +517,16 @@ function Launcher() {
   );
 }
 
-/** The page the app is on, and the Graph page's newest frame, answered once that page is open. */
+/** The page the app is on, what it last took as handed, and the Graph page's newest frame. */
 function Where() {
-  const location = useLocation();
-  const onGraph = location.pathname === "/graph";
+  const { pathname } = useLocation();
+  const [handed, setHanded] = React.useState<unknown>(null);
+  useNavPayload<unknown>(setHanded);
+  const onGraph = pathname === "/graph";
   return (
     <>
-      <output data-testid="where">{location.pathname}</output>
-      <output data-testid="where-state">{JSON.stringify(location.state ?? null)}</output>
+      <output data-testid="where">{pathname}</output>
+      <output data-testid="where-state">{JSON.stringify(handed)}</output>
       <div className="graph-stream" data-handoff-status={onGraph ? "done" : undefined}>
         <div className="gf-frame" />
       </div>
@@ -596,9 +598,7 @@ describe("the tour button in a named demo", () => {
       await act(async () => chunksResolve());
       expect(await screen.findByText("tour.steps.weblogsSources.title")).toBeInTheDocument();
       fireEvent.click(document.querySelector<HTMLElement>(".driver-popover-next-btn")!);
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(when === "waiting" ? 2000 : 62000);
-      });
+      await act(() => vi.advanceTimersByTimeAsync(when === "waiting" ? 2000 : 62000));
       expect(screen.getByText(`tour.status.${when}`)).toBeInTheDocument();
 
       fireEvent.click(screen.getByText("tour.status.skip"));
@@ -606,9 +606,7 @@ describe("the tour button in a named demo", () => {
       expect(screen.queryByText("tour.status.waiting")).not.toBeInTheDocument();
       expect(screen.queryByText("tour.status.stuck")).not.toBeInTheDocument();
       // Nothing of the skipped step's wait is left to raise its status again.
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(62000);
-      });
+      await act(() => vi.advanceTimersByTimeAsync(62000));
       expect(screen.queryByText("tour.status.waiting")).not.toBeInTheDocument();
       expect(screen.queryByText("tour.status.stuck")).not.toBeInTheDocument();
       expect(screen.getByText("tour.steps.weblogsDbLog.title")).toBeInTheDocument();
@@ -1051,6 +1049,7 @@ describe("a demo step's anchor rendered again", () => {
     // longer on the page, and its popover sat in the window's corner.
     function Explorer() {
       const [n, setN] = React.useState(0);
+      useNavPayload(() => {}); // it takes the statement, as the SQL explorer does
       return (
         <>
           <button type="button" onClick={() => setN((v) => v + 1)}>

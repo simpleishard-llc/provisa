@@ -6,7 +6,9 @@
 
 // REQ-2259: the Context group's Metrics, Tags and Classification pages are read-only views of the
 // components that edit them; editing stays in Data and Admin. Each is reached from the group's
-// list, shows its content, and offers no control that writes.
+// list, shows its content, and offers no control that writes. A page's first read waits as the other
+// Context specs' do (60 s): the server may still be warming the roles after a rebuild then, and a
+// first load took 6 s once.
 
 import { test, expect } from "./coverage";
 
@@ -27,7 +29,7 @@ test("Context Tags lists each tag with where it is applied and what depends on i
   await page.getByTestId("tags-scope-column").click();
   await expect(page).toHaveURL(/\/context\/tags\?scope=column$/);
   // REQ-2208: the list holds one line of counts per tag; the panel names them.
-  await expect(page.getByTestId("tags-where-summary-pii")).toBeVisible();
+  await expect(page.getByTestId("tags-where-summary-pii")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("tags-dependents-summary-pii")).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Where applied" })).toBeVisible();
   await expect(page.getByTestId("tags-create-button")).toHaveCount(0);
@@ -52,7 +54,7 @@ test("Context Classification lists the kinds and where each was detected, withou
 
   await page.goto("/context/classification");
   const row = page.getByTestId("classification-kind-us_ssn");
-  await expect(row).toBeVisible();
+  await expect(row).toBeVisible({ timeout: 60_000 });
   await expect(row.getByTestId("classification-kind-detected-us_ssn")).toBeVisible();
   await expect(page.getByTestId("classification-kind-enabled-us_ssn")).toHaveCount(0);
   await expect(page.getByRole("switch")).toHaveCount(0);
@@ -66,7 +68,7 @@ test("Context Classification lists the kinds and where each was detected, withou
 
 test("Context Metrics shows the metrics with no control that writes", async ({ page }) => {
   await page.goto("/context/metrics");
-  await expect(page.getByTestId("metrics-table")).toBeVisible();
+  await expect(page.getByTestId("metrics-table")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("metrics-new-button")).toHaveCount(0);
   await expect(page.getByTestId("metrics-bulk")).toHaveCount(0);
 });
