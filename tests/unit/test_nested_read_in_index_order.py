@@ -189,7 +189,7 @@ def test_the_catalog_tells_the_order_of_each_index_s_columns(city_db):
         "trips(order_by: [{id: asc}], limit: 1)",
         "trips(order_by: [{id: desc}], limit: 3)",
         "trips(where: {fare: {gte: 2}}, order_by: [{id: asc}], limit: 2, offset: 1)",
-        "trips(order_by: [{driver_id: asc_nulls_first}, {id: desc}], limit: 2)",
+        "trips(order_by: [{driverId: asc_nulls_first}, {id: desc}], limit: 2)",
     ],
 )
 def test_the_rows_are_those_of_the_grouped_read(city_db, inner):
