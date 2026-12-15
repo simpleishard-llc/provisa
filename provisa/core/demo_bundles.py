@@ -43,6 +43,8 @@ from pathlib import Path
 
 import httpx
 
+from provisa.security.redaction import note_live_credential
+
 ARTIFACT_TYPE = "application/vnd.provisa.demo-bundle.v1"
 CONFIG_TYPE = "application/vnd.provisa.demo-bundle.manifest.v1+json"
 LAYER_TYPE = "application/vnd.provisa.demo-bundle.layer.v1.tar+gzip"
@@ -312,7 +314,9 @@ class Registry:
         response = self.client.get(fields["realm"], params=params, auth=auth)
         _ok(response, f"a token for {scope}")
         body = response.json()
-        return body.get("token") or body["access_token"]
+        return note_live_credential(
+            "registry_token", body.get("token") or body["access_token"], holder=scope, platform=True
+        )
 
     def _scope(self, actions: str) -> str:
         return f"repository:{self.namespace}/{REPOSITORY}:{actions}"

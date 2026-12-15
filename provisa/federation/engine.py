@@ -898,6 +898,9 @@ def _platform_db_materialize_default() -> str | None:
     url = os.environ.get("TENANT_DATABASE_URL")
     if not url:
         return None
+    from provisa.security.redaction import note_platform_address
+
+    note_platform_address("database_login", url)
     scheme, sep, rest = url.partition("://")
     return f"{scheme.split('+', 1)[0]}://{rest}" if sep else None
 
@@ -1964,11 +1967,18 @@ def configured_engine_url() -> str | None:
     is what every other org uses."""
     import os
 
-    return (
-        active_org_engine_url()
-        or os.environ.get("PROVISA_ENGINE_URL")
-        or _engine_config().get("federation_engine_url")
-    )
+    from provisa.security.redaction import note_credential_parts, note_platform_address
+
+    # REQ-2087: a runtime reads the login out of the address itself, and its driver's error may
+    # name it. The org's is the org's; the deployment's is the server's own.
+    own = active_org_engine_url()
+    if own:
+        note_credential_parts("engine_url", own)
+        return own
+    url = os.environ.get("PROVISA_ENGINE_URL") or _engine_config().get("federation_engine_url")
+    if url:
+        note_platform_address("engine_login", url)
+    return url
 
 
 # Per-source-catalog federators (REQ-840's BROAD/PARTIAL-with-live-ATTACH engines): each source

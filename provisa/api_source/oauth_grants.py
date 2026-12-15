@@ -48,6 +48,7 @@ from provisa.api_source.caller import ApiCallError
 from provisa.core.auth_models import ApiAuthGoogleServiceAccount, ApiAuthOAuth2RefreshToken
 from provisa.core.request_context import require_current_org
 from provisa.core.secrets import resolve_secrets
+from provisa.security.redaction import note_live_credential, note_token_answer, stated_life
 
 _TIMEOUT = 10.0
 _EXPIRY_MARGIN = 30.0  # a token this close to lapsing is not sent
@@ -130,10 +131,11 @@ def exchange_refresh_token(auth: ApiAuthOAuth2RefreshToken) -> RefreshGrant:
     if auth.scope:
         form["scope"] = auth.scope
     body = _exchange(auth.token_url, form, _approval(client_id))
+    note_token_answer(body, f"{auth.token_url} {client_id}")
     answered = body.get("refresh_token")
     return RefreshGrant(
         access_token=body["access_token"],
-        expires_in=float(body["expires_in"]) if "expires_in" in body else None,
+        expires_in=stated_life(body),
         replacement=answered if answered and answered != refresh_token else None,
     )
 
@@ -254,15 +256,17 @@ def _signed_grant(key_text: str, subject: str | None, scopes: list[str]) -> str:
         raise ServiceAccountKeyInvalid(
             "The service account key's private_key is not a key an assertion can be signed with"
         ) from None
+    note_live_credential("oauth_assertion", assertion, holder=key["client_email"])
     reading_as = subject if subject is not None else "itself"
     body = _exchange(
         key["token_uri"],
         {"grant_type": _JWT_BEARER, "assertion": assertion},
         f"Service account {key['client_email']} reading as {reading_as}",
     )
+    note_token_answer(body, f"{key['client_email']} {reading_as} {' '.join(sorted(scopes))}")
     hold_token(
         key_of_hold,
         body["access_token"],
-        float(body["expires_in"]) if "expires_in" in body else None,
+        stated_life(body),
     )
     return body["access_token"]

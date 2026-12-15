@@ -265,9 +265,9 @@ class AuditRecord:
             enforced = {k: v for k, v in enforced.items() if k != "visible_columns"}
         # REQ-2087: redacted by the deployment's and the org's rules before it is hashed or
         # encrypted, so neither the text nor its hash can disclose a matched value.
-        from provisa.security.redaction import redact
+        from provisa.security.redaction import redact_statement
 
-        text = redact(self.query_text, self.tenant_id)
+        text = redact_statement(self.query_text, self.tenant_id)
         return {
             "tenant_id": self.tenant_id,
             "user_id": self.user_id,

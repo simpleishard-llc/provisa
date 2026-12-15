@@ -10,6 +10,7 @@
     "automaticTitle": "Secrets expurgés automatiquement",
     "automaticHelp": "Les secrets du coffre-fort de cette organisation et chaque secret que nomme son modèle, par leur nom uniquement. Les valeurs résolues pour des utilisateurs individuels s'ajoutent à mesure qu'elles sont utilisées ({{count}} jusqu'ici).",
     "builtinTitle": "Motifs intégrés",
+    "credentialField": "Ce qui se trouve à la place d'un identifiant secret : après le nom d'un champ de mot de passe ou de secret, dans la partie utilisateur d'une adresse ou dans une valeur d'autorisation Basic.",
     "none": "Aucune",
     "name": "Nom",
     "value": "Motif ou référence",

@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from pathlib import PurePath
 from typing import Any
 
-from provisa.core.secrets import resolve_secrets
+from provisa.core.secrets import resolve_secret_fields
 from provisa.federation.connector_config import MissingConnectorConfig
 
 # REQ-1947: a cloud inventory source's clouds — per cloud, the mapping key that names it (a cloud
@@ -70,10 +70,7 @@ def cloudops_settings(source: Any) -> dict[str, Any]:
     environment when the model omits them, and this process's environment is not the source's.
     The GCP credential is a file the server opens, so its path must be absolute (the server's
     working directory is its own state directory), as a SharePoint certificate's must."""
-    mapping = {
-        k: resolve_secrets(v) if isinstance(v, str) else v
-        for k, v in (source.mapping or {}).items()
-    }
+    mapping = resolve_secret_fields(source.mapping or {})
     who = f"cloudops source {source.id!r}"
     settings: dict[str, Any] = {}
     named: list[str] = []

@@ -201,9 +201,9 @@ async def log_query(  # REQ-074, REQ-689
             "each id is named, in the same order"
         )
     # REQ-2087: redacted before it is hashed or encrypted, as the batch writer does.
-    from provisa.security.redaction import redact
+    from provisa.security.redaction import redact_statement
 
-    query_text = redact(query_text, tenant_id)
+    query_text = redact_statement(query_text, tenant_id)
     query_hash = hashlib.sha256(query_text.encode()).hexdigest()
     query_text_enc = encryption.encrypt(query_text.encode("utf-8"))
     async with pool.acquire() as conn:

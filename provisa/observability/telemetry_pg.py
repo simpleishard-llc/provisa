@@ -38,6 +38,7 @@ def start(datadir: str) -> str:
     import secrets
 
     from provisa.core.control_plane_pg import (
+        _noted,
         _password,
         _refuse_root,
         _require_passwords,
@@ -45,7 +46,7 @@ def start(datadir: str) -> str:
     )
 
     _refuse_root()
-    password = _password(datadir) or secrets.token_hex(24)
+    password = _password(datadir) or _noted(secrets.token_hex(24))
     with _signed_in(password):
         srv = _server(datadir)
         _require_passwords(srv, datadir, password)

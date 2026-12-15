@@ -473,10 +473,14 @@ def _dereferenced(s: Setting, parsed: Any) -> Any:
     ``${env:NAME}``): it is kept as the reference and resolved each time it is read, so rotating
     what the reference names rotates what the reader is handed."""
     if not s.secret:
+        if isinstance(parsed, str):
+            from provisa.security.redaction import note_credential_parts
+
+            note_credential_parts(s.key, parsed)  # REQ-2087: an address's password
         return parsed
     from provisa.core.secrets import resolve_secrets
 
-    return resolve_secrets(parsed)
+    return resolve_secrets(parsed, credential=True)
 
 
 def stored_value(key: str) -> Any | None:

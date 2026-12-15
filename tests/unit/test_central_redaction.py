@@ -24,6 +24,7 @@ import os
 import grpc
 import pytest
 
+from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.security import redaction
 
 SECRET = "s3cr3t-warehouse-pw"
@@ -32,7 +33,9 @@ SECRET = "s3cr3t-warehouse-pw"
 @pytest.fixture(autouse=True)
 def _fresh_rules():
     redaction.reset()
+    bound = set_current_org("acme")  # the org whose secrets these are writes the records
     yield
+    reset_current_org(bound)
     redaction.reset()
 
 
@@ -163,8 +166,6 @@ def test_a_value_shorter_than_the_minimum_is_not_matched():
 
 
 def test_a_user_value_is_matched_from_its_first_resolution():
-    from provisa.core.request_context import reset_current_org, set_current_org
-
     assert redaction.redact("personal-token-99") == "personal-token-99"
     token = set_current_org("acme")  # resolved in a request of acme
     try:
