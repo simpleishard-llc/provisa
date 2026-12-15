@@ -20,7 +20,9 @@ processes, or its threads for a runtime that runs one process: ``Profile.unit``)
 twentieth of a CPU or more over the warm-up, and the CPUs they were seen on. ``require`` stops the
 run when a CPU of the cpuset had no busy worker on it, naming the product and the CPU, or when fewer
 workers were busy than the product has CPUs: one event loop that the scheduler moved over every CPU
-in turn is seen on each of them, yet uses one at a time.
+in turn is seen on each of them, yet uses one at a time. A busy worker's task seen on a CPU outside
+the cpuset (an io_uring polling thread, which the kernel may let run on any CPU) is kept in the record
+and said in the cores line, by CPU and task name.
 
 ``line`` is the record as the line every report table gains (``under_tables``): the cpuset, whether
 the product used it automatically or as configured, and the setting.
@@ -97,15 +99,17 @@ def _tgid(status: str) -> int:
 
 
 def read_tasks(cgroup: Path, proc: Path) -> dict[int, Task]:
-    """Every thread of ``cgroup`` (its ``cgroup.threads``) as ``/proc`` has it now. A thread that
-    ended between the listing and its reading has no entry left to read and is not in the result:
-    it is not running, so it uses no CPU from here on."""
+    """Every thread of ``cgroup`` (its ``cgroup.threads``) as ``/proc`` has it now: its thread
+    group from ``/proc/TID/status``, its own CPU time and CPU from ``/proc/TGID/task/TID/stat``
+    (``/proc/TID/stat`` holds the whole group's time). A thread that ended between the listing and
+    its reading has no entry left to read and is not in the result: it is not running, so it uses
+    no CPU from here on."""
     out: dict[int, Task] = {}
     for word in (cgroup / "cgroup.threads").read_text().split():
         tid = int(word)
         try:
-            stat = parse_stat((proc / word / "stat").read_text())
             tgid = _tgid((proc / word / "status").read_text())
+            stat = parse_stat((proc / str(tgid) / "task" / word / "stat").read_text())
         except (FileNotFoundError, ProcessLookupError):
             continue
         out[tid] = Task(tid, tgid, stat)
@@ -288,7 +292,8 @@ def examine(
     ticks: dict[int, int] = defaultdict(int)
     cpus: dict[int, set[int]] = defaultdict(set)
     names: dict[int, set[str]] = defaultdict(set)
-    for t in tasks:
+    held = list(tasks)
+    for t in held:
         unit = t.tgid if profile.unit == "process" else t.tid
         ticks[unit] += t.ticks
         cpus[unit] |= t.cpus
@@ -296,6 +301,12 @@ def examine(
     least = BUSY_SHARE * window_s * hz
     busy = [u for u in ticks if ticks[u] >= least]
     seen = set().union(*(cpus[u] for u in busy)) if busy else set()
+    # the tasks of busy workers seen on a CPU the product was not given, by CPU
+    outside: dict[str, list[str]] = defaultdict(list)
+    for t in held:
+        if (t.tgid if profile.unit == "process" else t.tid) in busy:
+            for cpu in sorted(t.cpus - set(cpuset)):
+                outside[str(cpu)].append(t.comm)
     units = [
         {
             "id": u,
@@ -315,6 +326,7 @@ def examine(
         "unit": profile.unit,
         "busy": len(busy),
         "idle": sorted(set(cpuset) - seen),
+        "outside": {c: sorted(set(n)) for c, n in sorted(outside.items(), key=lambda i: int(i[0]))},
         "units": units,
         "window_s": window_s,
     }
@@ -349,11 +361,17 @@ def line(record: Mapping[str, Any]) -> str:
     unit = record["unit"]
     plural = "processes" if unit == "process" else "threads"
     busy = record["busy"]
-    return (
+    said = (
         f"- Cores, {cc.LABEL[record['product']]}: CPUs {record['cpuset']} ({record['cpus']}); "
         f"{record['mode']}: {record['setting']}; {busy} busy "
         f"{plural if busy != 1 else unit} in the warm-up"
     )
+    outside = record["outside"]
+    if outside:
+        which = "CPU" if len(outside) == 1 else "CPUs"
+        names = sorted({n for held in outside.values() for n in held})
+        said += f"; also ran outside its cpuset: {which} {','.join(outside)} ({', '.join(names)})"
+    return said
 
 
 def of_part(part: Mapping[str, Any]) -> Mapping[str, Mapping[str, Any]]:

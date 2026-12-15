@@ -49,13 +49,20 @@ class FakeProc:
         self.proc.mkdir()
 
     def tasks(self, *tasks: tuple[int, int, str, str, int, int]) -> None:
-        """Each task as (tid, tgid, comm, state, ticks, cpu)."""
+        """Each task as (tid, tgid, comm, state, ticks, cpu). As Linux has it, ``/proc/TID/stat``
+        holds the ticks of the task's whole thread group, ``/proc/TGID/task/TID/stat`` its own."""
         (self.cgroup / "cgroup.threads").write_text("".join(f"{t[0]}\n" for t in tasks))
+        group: dict[int, int] = {}
+        for _, tgid, _, _, ticks, _ in tasks:
+            group[tgid] = group.get(tgid, 0) + ticks
         for tid, tgid, comm, state, ticks, cpu in tasks:
             d = self.proc / str(tid)
             d.mkdir(exist_ok=True)
-            (d / "stat").write_text(_stat(tid, comm, state, ticks, cpu))
+            (d / "stat").write_text(_stat(tid, comm, state, group[tgid], cpu))
             (d / "status").write_text(f"Name:\t{comm}\nTgid:\t{tgid}\nPid:\t{tid}\n")
+            own = self.proc / str(tgid) / "task" / str(tid)
+            own.mkdir(parents=True, exist_ok=True)
+            (own / "stat").write_text(_stat(tid, comm, state, ticks, cpu))
 
 
 def test_a_stat_line_is_read_past_a_command_name_with_spaces_and_parentheses() -> None:
@@ -90,6 +97,40 @@ def test_a_task_is_seen_on_the_cpu_it_ran_on_only_while_it_used_cpu(tmp_path: Pa
     # it used no CPU in the window: the CPU it last ran on before it says nothing
     assert seen[11].cpus == frozenset()
     assert seen[11].ticks == 0
+
+
+def test_a_thread_is_read_by_its_own_ticks_not_its_process_s(tmp_path: Path) -> None:
+    """``/proc/TID/stat`` of a thread holds its whole process's CPU time: read alone, one thread
+    that did all the work makes every idle sibling look busy."""
+    fake = FakeProc(tmp_path)
+    watch = _watched(
+        fake,
+        [
+            [(30, 30, "ghc_worker", "R", 0, 0), (31, 30, "ghc_worker", "S", 0, 1)],
+            [(30, 30, "ghc_worker", "R", 400, 0), (31, 30, "ghc_worker", "S", 0, 1)],
+        ],
+    )
+    seen = {t.tid: t for t in watch.tasks()}
+    assert seen[30].ticks == 400
+    assert seen[31].ticks == 0
+    assert seen[31].cpus == frozenset()
+
+
+def test_a_busy_worker_seen_outside_its_cpuset_is_in_the_record_and_the_line(
+    tmp_path: Path,
+) -> None:
+    """A thread of the product's that ran on a CPU outside its cpuset (an io_uring poller the
+    kernel lets run anywhere) is named with the CPUs, in the record and in the cores line."""
+    first = [(600 + c, 600 + c, "python", "R", 0, c) for c in range(2)]
+    first += [(610, 600, "iou-sqp-600", "R", 0, 7)]
+    then = [(600 + c, 600 + c, "python", "R", 60, c) for c in range(2)]
+    then += [(610, 600, "iou-sqp-600", "R", 50, 7)]
+    record = _record(tmp_path, [first, then], (0, 1), NODE)
+    assert record["outside"] == {"7": ["iou-sqp-600"]}
+    cores.require(record)  # what ran outside is said, the run goes on
+    assert cores.line(record).endswith(
+        "; 2 busy processes in the warm-up; also ran outside its cpuset: CPU 7 (iou-sqp-600)"
+    )
 
 
 def _record(
@@ -198,6 +239,7 @@ def _passed(product: str, cpuset: tuple[int, ...], profile: cores.Profile) -> di
         "unit": profile.unit,
         "busy": len(cpuset),
         "idle": [],
+        "outside": {},
         "units": [],
         "window_s": 5.0,
     }
