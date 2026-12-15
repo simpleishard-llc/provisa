@@ -147,7 +147,13 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
       // REQ-1159: a handed query runs, once per navigation, unless it is held (a command that
       // writes, or parameter placeholders to fill): then it fills the editor, waiting for Run.
       if (payload.hold) setHistoryQuery(query);
-      else setForwarded((prev) => ({ query, seq: (prev?.seq ?? 0) + 1, view }));
+      else {
+        setForwarded((prev) => ({ query, seq: (prev?.seq ?? 0) + 1, view }));
+        // REQ-2010: the frame the last hand-off ran in is no longer the one waited on. Cleared
+        // with the hand-off, so the page reports it taken without the step before's status,
+        // before the run effect switches to the new frame.
+        setHandoffFrameId(null);
+      }
       return;
     }
     // No query: the view is for the frame on screen, the newest one, and its query is kept.

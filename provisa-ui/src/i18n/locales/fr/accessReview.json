@@ -1,7 +1,7 @@
 {
   "accessReview": {
     "heading": "Revue des accès",
-    "help": "Chaque revue liste l'attribution de rôle de chaque membre avec ses droits et sa dernière utilisation, regroupées par domaine. Le propriétaire de chaque domaine confirme ou révoque chaque ligne et en indique le motif. Une révocation supprime l'attribution immédiatement.",
+    "help": "Chaque revue liste l'attribution de rôle de chaque membre avec ses droits et sa dernière utilisation, regroupées par domaine. Le propriétaire de chaque domaine confirme ou révoque chaque ligne et en indique le motif. Une révocation est enregistrée immédiatement et s'applique aux nouvelles requêtes dans les 5 secondes.",
     "scheduleLabel": "Planification de la revue",
     "scheduleHint": "Cron en UTC : minute heure jour mois jour de la semaine. Vide : aucune revue planifiée.",
     "scheduleSaved": "Planification de la revue enregistrée",
@@ -35,7 +35,7 @@
     "revoke": "Révoquer",
     "prompt": {
       "confirmed": "Confirmer l'attribution du rôle {{role}} de {{member}} dans {{domain}}.",
-      "revoked": "Révoquer l'attribution du rôle {{role}} de {{member}} dans {{domain}}. Elle est supprimée immédiatement."
+      "revoked": "Révoquer l'attribution du rôle {{role}} de {{member}} dans {{domain}}. Elle est enregistrée immédiatement et s'applique aux nouvelles requêtes dans les 5 secondes."
     },
     "reasonLabel": "Motif",
     "reasonHint": "Pourquoi vous confirmez ou révoquez cet accès. Il est enregistré avec votre décision.",
