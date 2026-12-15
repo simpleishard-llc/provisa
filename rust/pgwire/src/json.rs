@@ -115,10 +115,22 @@ fn list_items(arr: &dyn Array, i: usize, out: &mut Vec<u8>) -> R<()> {
         if j > s {
             out.extend_from_slice(b", ");
         }
-        dumps(values.as_ref(), j, out)?;
+        member(values.as_ref(), j, out)?;
     }
     out.push(b']');
     Ok(())
+}
+
+/// [`dumps`] of what a list, a struct or a map holds: a REAL as a row holds it there
+/// ([`real_as_written`]).
+fn member(arr: &dyn Array, i: usize, out: &mut Vec<u8>) -> R<()> {
+    match arr.as_any().downcast_ref::<Float32Array>() {
+        Some(a) if !a.is_null(i) => {
+            float(real_as_written(a.value(i)), out);
+            Ok(())
+        }
+        _ => dumps(arr, i, out),
+    }
 }
 
 pub fn dumps(arr: &dyn Array, i: usize, out: &mut Vec<u8>) -> R<()> {
@@ -146,7 +158,7 @@ pub fn dumps(arr: &dyn Array, i: usize, out: &mut Vec<u8>) -> R<()> {
         DataType::UInt16 => int!(UInt16Array),
         DataType::UInt32 => int!(UInt32Array),
         DataType::UInt64 => int!(UInt64Array),
-        DataType::Float32 => float(real_as_written(arr.as_any().downcast_ref::<Float32Array>().unwrap().value(i)), out),
+        DataType::Float32 => float(arr.as_any().downcast_ref::<Float32Array>().unwrap().value(i) as f64, out),
         DataType::Float64 => float(arr.as_any().downcast_ref::<Float64Array>().unwrap().value(i), out),
         DataType::Utf8 => string(arr.as_any().downcast_ref::<StringArray>().unwrap().value(i), out),
         DataType::LargeUtf8 => string(arr.as_any().downcast_ref::<LargeStringArray>().unwrap().value(i), out),
@@ -161,7 +173,7 @@ pub fn dumps(arr: &dyn Array, i: usize, out: &mut Vec<u8>) -> R<()> {
                 }
                 string(f.name(), out);
                 out.extend_from_slice(b": ");
-                dumps(a.column(k).as_ref(), i, out)?;
+                member(a.column(k).as_ref(), i, out)?;
             }
             out.push(b'}');
         }
@@ -174,9 +186,9 @@ pub fn dumps(arr: &dyn Array, i: usize, out: &mut Vec<u8>) -> R<()> {
                 if j > o[i] as usize {
                     out.extend_from_slice(b", ");
                 }
-                dumps(keys.as_ref(), j, out)?;
+                member(keys.as_ref(), j, out)?;
                 out.extend_from_slice(b": ");
-                dumps(values.as_ref(), j, out)?;
+                member(values.as_ref(), j, out)?;
             }
             out.push(b'}');
         }
