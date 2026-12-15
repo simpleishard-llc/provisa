@@ -179,12 +179,15 @@ def write_grant_predicates_refusal(
     None. ``registry`` is every registered table, the table itself among them."""
     from provisa.compiler.rls_validate import validate_rls_predicate
 
+    from provisa.api.app import state  # noqa: PLC0415
+
     target = [t for t in registry if t["id"] == table_id]
     for grant in grants:
         for stated in (grant.rows, grant.check):
             if stated is None:
                 continue
-            problem = validate_rls_predicate(stated, target, registry)
+            # REQ-1366: the org's catalogs, as the query path names its tables by.
+            problem = validate_rls_predicate(stated, target, registry, state.source_catalogs)
             if problem is not None:
                 return write_grant_invalid(f"{grant.operation} grant for {grant.role!r}: {problem}")
     return None
@@ -628,12 +631,15 @@ async def save_row_rules(info: Any, conn: "Connection", inp: "TableInput", model
     name = model.alias or model.table_name
     registry = await table_repo.list_all(conn)
     targets = [t for t in registry if (t.get("alias") or t["table_name"]) == name]
+    from provisa.api.app import state  # noqa: PLC0415
+
     rule: RLSRuleInput
     for rule in inp.row_rules:
         refusal = await row_rule_refusal(conn, rule.role_id, rule.description, rule.rights)
         if refusal is not None:
             raise TableSaveRefused(refusal)
-        problem = validate_rls_predicate(rule.filter_expr, targets, registry)
+        # REQ-1366: the org's catalogs, as the query path names its tables by.
+        problem = validate_rls_predicate(rule.filter_expr, targets, registry, state.source_catalogs)
         if problem is not None:
             raise TableSaveRefused(
                 MutationResult(

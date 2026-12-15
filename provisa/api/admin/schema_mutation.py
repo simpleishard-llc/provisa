@@ -6710,7 +6710,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         _unread = await _rule_beyond_reads(info, input, targets)
         if _unread is not None:
             return _unread
-        problem = validate_rls_predicate(input.filter_expr, targets, registry)
+        from provisa.api.app import state  # noqa: PLC0415
+
+        # REQ-1366: the org's catalogs, as the query path names its tables by.
+        problem = validate_rls_predicate(
+            input.filter_expr, targets, registry, state.source_catalogs
+        )
         if problem is not None:
             return MutationResult(
                 success=False,
@@ -8487,8 +8492,13 @@ async def _tag_filter_problem(  # REQ-1384, REQ-1676
         return None
     registry = await table_repo.list_all(conn)
     targets = [t for t in registry if t["id"] == table_id]
+    from provisa.api.app import state  # noqa: PLC0415
+
     for rule in filters:
-        problem = validate_rls_predicate(rule["filter_expr"], targets, registry)
+        # REQ-1366: the org's catalogs, as the query path names its tables by.
+        problem = validate_rls_predicate(
+            rule["filter_expr"], targets, registry, state.source_catalogs
+        )
         if problem is not None:
             return f"the tag's row filter for role {rule['role_id']!r} does not fit: {problem}"
     return None
@@ -8546,7 +8556,12 @@ async def _upsert_tag_rls_rule(
         require_right_in_domains(info, "masking_config", {t["domain_id"] for t in targets})
         if targets:
             registry = await table_repo.list_all(cast("Connection", conn))
-            problem = validate_rls_predicate(input.filter_expr, targets, registry)
+            from provisa.api.app import state  # noqa: PLC0415
+
+            # REQ-1366: the org's catalogs, as the query path names its tables by.
+            problem = validate_rls_predicate(
+                input.filter_expr, targets, registry, state.source_catalogs
+            )
         else:
             # No table carries the tag yet, so there is nothing to resolve a column against;
             # the predicate is checked for shape now and against each table as it is tagged
@@ -8655,7 +8670,10 @@ async def _upsert_action_rls_rule(
             {"column_name": c["name"], "data_type": c.get("type"), "alias": None} for c in cols
         ],
     }
-    problem = validate_rls_predicate(input.filter_expr, [target], [target])
+    from provisa.api.app import state  # noqa: PLC0415
+
+    # REQ-1366: the org's catalogs, as the query path names its tables by.
+    problem = validate_rls_predicate(input.filter_expr, [target], [target], state.source_catalogs)
     if problem is not None:
         return MutationResult(
             success=False,

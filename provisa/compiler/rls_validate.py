@@ -33,6 +33,7 @@ resolved here; they are resolved per request by the pipeline.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -41,8 +42,8 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from provisa.compiler.cte_utils import names_a_cte_in_scope
-from provisa.compiler.naming import apply_sql_name, domain_to_sql_name, source_to_catalog
-from provisa.compiler.rls import unanswered
+from provisa.compiler.naming import apply_sql_name, domain_to_sql_name, lowered_catalog
+from provisa.compiler.rls import rows_functions, unanswered
 from provisa.core.domain_policy import ReservedPrefixName, refuse_reserved_names_of
 
 
@@ -58,13 +59,16 @@ class _Table:
     boolean_columns: frozenset[str] = frozenset()
 
 
-def _table_from_row(row: dict) -> _Table:
+def _table_from_row(row: dict, source_catalogs: Mapping[str, str] | None) -> _Table:
+    """``row`` as the validator sees it. Its catalog is the one its source is lowered under in the
+    serving org (``source_catalogs``, org- and environment-prefixed; naming.lowered_catalog): the
+    catalog-physical name governance's table map holds for it."""
     exposed = row.get("alias") or row["table_name"]
     names = {name.lower() for name in (exposed, row["table_name"], apply_sql_name(exposed))}
     domain_id = row.get("domain_id") or ""
     schemas = {domain_id.lower(), domain_to_sql_name(domain_id).lower()} if domain_id else set()
     source_id = row.get("source_id") or ""
-    catalog = source_to_catalog(source_id).lower() if source_id else ""
+    catalog = lowered_catalog(source_catalogs, source_id).lower() if source_id else ""
     columns: dict[str, str] = {}
     booleans: set[str] = set()
     for col in row.get("columns") or []:
@@ -194,13 +198,17 @@ def validate_rls_predicate(  # REQ-1676
     filter_expr: str,
     targets: list[dict],
     registry: list[dict],
+    source_catalogs: Mapping[str, str] | None = None,
 ) -> str | None:
     """Return why ``filter_expr`` cannot be saved as an RLS rule, or None when it can.
 
     ``targets`` are the registered-table rows (with ``columns``) the rule binds to — one for a
     table-level rule, every table of the domain for a domain-level rule. A bare column must exist
     on every target because a domain rule is applied to every table of the domain. ``registry``
-    is every registered table, for the tables a subquery may read.
+    is every registered table, for the tables a subquery may read. ``source_catalogs`` is the
+    serving org's catalog for each source (``state.source_catalogs``), so a catalog-qualified name
+    is accepted exactly where the query path resolves it; None in a model whose sources are read
+    under their base catalogs (naming.lowered_catalog).
     """
     if not filter_expr or not filter_expr.strip():
         return "RLS predicate is empty"
@@ -219,8 +227,16 @@ def validate_rls_predicate(  # REQ-1676
     if isinstance(tree, (exp.Select, exp.Union, exp.Command, exp.Insert, exp.Update, exp.Delete)):
         return f"RLS predicate must be a boolean expression, not a {type(tree).__name__.upper()}"
 
-    target_tables = [_table_from_row(r) for r in targets]
-    registry_tables = [_table_from_row(r) for r in registry]
+    functions = rows_functions(tree)
+    if functions:
+        # REQ-1366: a rule reads only registered tables and literal VALUES lists.
+        return (
+            f"RLS predicate reads {functions[0]!r}, a function that returns rows, "
+            "which is no registered table"
+        )
+
+    target_tables = [_table_from_row(r, source_catalogs) for r in targets]
+    registry_tables = [_table_from_row(r, source_catalogs) for r in registry]
 
     if not _is_boolean(tree, target_tables):
         return (

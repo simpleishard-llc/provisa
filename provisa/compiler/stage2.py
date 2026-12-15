@@ -41,6 +41,7 @@ from provisa.compiler.rls import (
     every_row,
     name_tables_as_registered,
     qualified_filter,
+    written_as_said,
 )
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import extracts_paths, stored_path
@@ -78,8 +79,9 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     public_tables: frozenset[int] = frozenset()
     # "schema.table" or "table" → table_id
     table_map: dict[str, int] = field(default_factory=dict)
-    # REQ-1366: the names of table_map that are a table's domain-qualified name. Such a name is
-    # the domain's table, never another table whose physical schema.table it also is.
+    # REQ-1366: the names of table_map that are a table's domain-qualified name, as table_map
+    # holds them. Such a name is the domain's table, never another table whose physical
+    # schema.table it also is, in whatever case.
     domain_names: frozenset[str] = frozenset()
     # table_id → the schema and the name a statement names it in full by (its domain's, and its
     # semantic name): what governance writes for a table it names itself where a CTE of the
@@ -726,7 +728,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             # stored_relation_names gives the domain's name first where the table has a domain.
             (domain_named if domain_id and said == names[0] else physical)[said] = tbl["id"]
     gov.table_map.update(_domain_names_first(domain_named, physical))
-    gov.domain_names = frozenset(name.lower() for name in domain_named if "." in name)
+    gov.domain_names = frozenset(name for name in domain_named if "." in name)
     _name_rule_tables(gov)  # REQ-039: before any rule of governance's own is added
 
     # REQ-1132: row-level meta scoping. A DEFAULT-tier role sees meta ROWS only for its reachable
@@ -2118,7 +2120,12 @@ def _plain(tbl: exp.Table, alias: str) -> exp.Table:
 
 def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """``rule``, a row rule on ``tid``, over the row read under ``alias``: its bare columns, and
-    those it qualifies by a name the table goes by, which REQ-1676 admits, are that row's."""
+    those it qualifies by a name the table goes by, which REQ-1676 admits, are that row's. A rule
+    that reached ``gov_ctx`` as its author wrote it -- a region's, an action's or a domain's, put
+    in by the context that applies it -- has its tables named here, the one point every rule
+    passes into a query, like a role's (REQ-1366, :func:`_name_rule_tables`)."""
+    if written_as_said(rule):
+        rule = _named_rule(rule, gov_ctx)
     rule = rule_in_full(rule, gov_ctx)
     names = _names_of(gov_ctx, tid, {c.table for c in rule.find_all(exp.Column) if c.table})
     bare = {c.name.lower() for c in rule.find_all(exp.Column) if not c.table}
