@@ -218,9 +218,14 @@ async def serve_session_env(state, org_id: str, identity) -> str:
         # sandbox org, so a single-tenant session whose credential names no environment is
         # served prod by the same rule, with nothing to read. Its one org's prod runtime is the
         # one the boot built (ensure_serving_runtime builds nothing for it).
-        return PROD
-    env = await resolve_selected_env(state.admin_db, org_id, identity, None, None)
-    await ensure_serving_runtime(org_id, env)
+        env = PROD
+    else:
+        env = await resolve_selected_env(state.admin_db, org_id, identity, None, None)
+        await ensure_serving_runtime(org_id, env)
+    # REQ-1528: the environment is settled, so what owning it confers is settled with it, as on
+    # HTTP. An unsecured session has no principal to own anything.
+    if identity is not None:
+        await bind_owner_capabilities(state.admin_db, org_id, env, identity)
     return env
 
 

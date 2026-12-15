@@ -3493,13 +3493,17 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         from provisa.core.connection_loop import run_on_connection_loop
 
         _state = self._app_state()
+        # Read where the session is served: its org, in its environment (REQ-1602).
         now = run_on_connection_loop(
-            standing.again(
-                _state,
-                session.identity,
-                org_id=session.org_id,
-                roles_in=session.org_id,
-                transport="pgwire",
+            _run_with_org(
+                session,
+                standing.again(
+                    _state,
+                    session.identity,
+                    org_id=session.org_id,
+                    roles_in=session.org_id,
+                    transport="pgwire",
+                ),
             )
         )
         assert now.sign_in is not None  # a pgwire session has its org from the start
@@ -4308,9 +4312,12 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             if session.standing is not None and session.org_id is not None:
                 session.standing.in_org(session.org_id)
             # The role the sign-in acts as and the roles it may name, as every transport reads
-            # them, in the session's org. REQ-1263: a personal access token's are its scopes its
-            # owner still holds; with none it is refused.
-            holds = run_on_connection_loop(sign_in(_state, identity, session.org_id))
+            # them, in the session's org and the environment it is served by (REQ-1602).
+            # REQ-1263: a personal access token's are its scopes its owner still holds; with none
+            # it is refused.
+            holds = run_on_connection_loop(
+                _run_with_org(session, sign_in(_state, identity, session.org_id))
+            )
         except Unconfirmed as exc:
             self._send_pg_error("FATAL", _CANNOT_CONNECT_NOW, str(exc))
             return

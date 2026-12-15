@@ -54,8 +54,13 @@ class MintedTokenHandler(ProvisaHandler):
         session.act_as(call.role_id, call.members, call.qualifiers)
         session.user_id = call.user_id
         session.org_id = call.org_id
-        # A minted call records no environment (MintedCall), so it is served prod.
-        session.env = PROD
+        # REQ-1503, REQ-1596: served the environment its caller is served by, its runtime built on
+        # whichever worker the connection reached (REQ-1900).
+        session.env = call.env
+        if call.org_id is not None and (getattr(state, "multitenancy", False) or call.env != PROD):
+            from provisa.api.app import ensure_serving_runtime
+
+            run_on_connection_loop(ensure_serving_runtime(call.org_id, call.env), timeout=60)
         session.system_user = f"minted:{call.call_id}"
         self._meter.bind_org(call.org_id)
         self.send_authentication_ok()

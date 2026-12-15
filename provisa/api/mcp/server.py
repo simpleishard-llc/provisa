@@ -122,9 +122,12 @@ async def _resolve_token_role_async(token: str, state: Any) -> str:
     (:func:`_roles_for_identity`). No admin default: if auth is not configured or the token yields
     no role, this raises so the MCP call fails rather than escalating.
     """
+    from provisa.api.env_routing import serve_session_env
+
     identity = await _validate_mcp_token(token, state)
     org_id = await _org_for_identity(identity, state)
-    return (await _roles_for_identity(identity, state, org_id))[0]
+    env = await serve_session_env(state, org_id, identity)
+    return (await _roles_for_identity(identity, state, org_id, env))[0]
 
 
 def _with_warnings(result: Any, found: list) -> Any:
@@ -138,26 +141,27 @@ def _with_warnings(result: Any, found: list) -> Any:
     return {"result": result, "warnings": entries}
 
 
-async def _roles_for_identity(identity: Any, state: Any, org_id: str) -> tuple[str, list[str]]:
-    """The provisa role a validated MCP identity acts as in ``org_id``, and the roles its tool
-    calls may name (REQ-1105, REQ-2076): the identity's assignments in that org, read now as every
-    transport reads them (provisa.auth.held_assignments.sign_in_roles) -- never the roles the
-    credential itself carries, which outlive a role's removal. A personal access token's are its
-    scopes its owner still holds (REQ-1263)."""
+async def _roles_for_identity(
+    identity: Any, state: Any, org_id: str, env: str
+) -> tuple[str, list[str]]:
+    """The provisa role a validated MCP identity acts as in ``org_id``'s environment ``env``, and
+    the roles its tool calls may name (REQ-1105, REQ-2076): the identity's assignments there, read
+    now as every transport reads them (provisa.auth.held_assignments.sign_in_roles) -- never the
+    roles the credential itself carries, which outlive a role's removal. A personal access token's
+    are its scopes its owner still holds (REQ-1263). Read in the environment the session is served
+    by, as HTTP reads them (REQ-1602)."""
     from provisa.auth.held_assignments import default_request, sign_in_roles
-    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.core.request_context import serving
     from provisa.security.meta_role import resolve_requested_role
 
-    # A tool call may name a role, so what the identity holds is read for every request.
-    acts_as, may_name = await sign_in_roles(state, identity, org_id)
-    # REQ-2155: a call naming no role acts as the union of the roles held, built in ``org_id``.
-    token = set_current_org(org_id)
-    try:
+    with serving(org_id, env):
+        # A tool call may name a role, so what the identity holds is read for every request.
+        acts_as, may_name = await sign_in_roles(state, identity, org_id)
+        # REQ-2155: a call naming no role acts as the union of the roles held, built in the
+        # runtime the tool calls run in.
         acting = resolve_requested_role(
             state, set(may_name), default_request(state, identity, acts_as, may_name)
         )
-    finally:
-        reset_current_org(token)
     return acting, may_name
 
 
@@ -1814,7 +1818,7 @@ def _wrap_role_auth(app: Any, state: Any, *, require_token: bool) -> Any:
             # REQ-1503, REQ-1596: the environment of the org the principal is served by.
             env = await serve_session_env(state, org_id, identity)
             # REQ-2076: read in the org's own runtime, once it is built.
-            role, may_name = await _roles_for_identity(identity, state, org_id)
+            role, may_name = await _roles_for_identity(identity, state, org_id, env)
             return identity, role, may_name, org_id, env
 
         try:

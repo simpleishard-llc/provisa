@@ -127,7 +127,7 @@ async def readable(
     ``local`` is given."""
     from provisa.api.flight.call_listener import CallListener, ListenerUnavailable
     from provisa.audit.context import asking_user
-    from provisa.core.request_context import current_org, current_session_vars
+    from provisa.core.request_context import active_env, current_org, current_session_vars
     from provisa.entitlements.runtime import captured_entitlements
     from provisa.pgwire.minted import MintedCall, MintedTokenStore, read_statement, table_key
     from provisa.security.meta_role import acting_roles
@@ -161,6 +161,8 @@ async def readable(
         # or the system reader whose work calls it.
         user_id=asking_user(),
         org_id=current_org.get() or state.org_id,
+        # Read where the caller is served (REQ-1503, REQ-1596), never from production for it.
+        env=active_env(),
         tables=tables,
         session_vars=dict(current_session_vars.get()),
         entitlements=captured_entitlements(),

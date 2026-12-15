@@ -240,7 +240,10 @@ async def held_assignments(
     state: Any, identity: AuthIdentity, org_id: str | None
 ) -> list[RoleAssignment]:
     """``identity``'s assignments, from the source the deployment names, read in ``org_id`` (the
-    org its sign-in is bound to; None, the default org's)."""
+    org its sign-in is bound to; None, the default org's) and in the environment the caller has
+    bound with it (REQ-1503, REQ-1596, REQ-1602): a pinned or sandbox environment holds its
+    members' assignments in its own schema, so a sign-in served one binds it first
+    (:func:`provisa.core.request_context.serving`), as HTTP reads them in the served environment."""
     from provisa.api.org_runtime import ActiveOrgPool
     from provisa.core.request_context import reset_current_org, set_current_org
 
@@ -358,9 +361,14 @@ async def may_act_cross_org(state: Any, identity: AuthIdentity) -> bool:  # REQ-
     a credential carries. Read before any org is bound to the sign-in, with the deployment's own
     org bound: the platform plane lives in its schema, as the HTTP middleware reads it (REQ-1266,
     REQ-1327)."""
+    from provisa.core.environments import PROD
+    from provisa.core.request_context import serving
     from provisa.security.rights import can_act_cross_org, capabilities_for_claims
 
-    held = await held_assignments(state, identity, root_org_id(state))
+    # The platform plane is the deployment's own org's production schema, whatever environment the
+    # caller has bound for its session.
+    with serving(root_org_id(state), PROD):
+        held = await held_assignments(state, identity, root_org_id(state))
     return can_act_cross_org(
         capabilities_for_claims({a.role_id for a in held}, state.platform_roles)
     )

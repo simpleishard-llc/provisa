@@ -168,7 +168,8 @@ def test_a_table_argument_is_read_in_the_environment_its_caller_is_served(served
     token = asyncio.run(served.store.mint(_call(env="dev")))
     _ref(served.uri, token).read()
     assert [(a["org"], a["env"]) for a in served.asked] == [("org1", "dev")]
-    assert built == [("org1", "dev")]
+    # Built for each RPC of the read (its FlightInfo and its stream), in the caller's environment.
+    assert set(built) == {("org1", "dev")}
 
 
 def test_a_wrong_token_is_refused_before_the_pipeline(served):

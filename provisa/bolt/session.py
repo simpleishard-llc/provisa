@@ -431,13 +431,21 @@ class BoltSession:
             self._sign_in.standing = began
             self._sign_in.roles_unread = True
             return identity.user_id, []
-        holds = await self._holds_in(
-            app_state, began, identity, identity.active_org_id or app_state.org_id
-        )
-        if holds is None:
-            return None
-        roles = holds.may_name
-        self._sign_in.default_role = default_request(app_state, identity, roles[0], roles)
+        from provisa.api.env_routing import serve_session_env
+        from provisa.core.request_context import serving
+
+        # REQ-1503, REQ-1596, REQ-1602: the deployment's one org is known now, and so is the
+        # environment the session is served by: the roles are read there, as HTTP reads them.
+        # One that cannot serve it refuses the sign-in (EnvironmentRefused).
+        self._sign_in.env = await serve_session_env(app_state, app_state.org_id, identity)
+        with serving(app_state.org_id, self._sign_in.env):
+            holds = await self._holds_in(
+                app_state, began, identity, identity.active_org_id or app_state.org_id
+            )
+            if holds is None:
+                return None
+            roles = holds.may_name
+            self._sign_in.default_role = default_request(app_state, identity, roles[0], roles)
         self._sign_in.credential_org = identity.active_org_id
         self._sign_in.identity = identity
         self._sign_in.standing = began
@@ -490,12 +498,14 @@ class BoltSession:
         REQ-802): what it holds in another org, the deployment's own included, is not held here.
         One that holds none is refused by name (:class:`NoRoleHeld`)."""
         from provisa.auth.held_assignments import default_request
-        from provisa.core.request_context import reset_current_org, set_current_org
+        from provisa.core.request_context import reset_serving, set_serving
 
         org_id = self._bound_org()
         standing = self._sign_in.standing
         assert standing is not None  # a secured sign-in's, taken before its credential was read
-        token = set_current_org(org_id)
+        # REQ-1602: read in the environment the session is served by, where its members'
+        # assignments and the roles' compiled contexts are.
+        token = set_serving(*self._serving())
         try:
             holds = await self._holds_in(app_state, standing, self._sign_in.identity, org_id)
             if holds is None:
@@ -505,7 +515,7 @@ class BoltSession:
                 app_state, self._sign_in.identity, roles[0], roles
             )
         finally:
-            reset_current_org(token)
+            reset_serving(token)
         self._sign_in.roles = roles
         self._sign_in.role_id = roles[0]
         self._sign_in.roles_unread = False
@@ -579,7 +589,8 @@ class BoltSession:
         from provisa.api.app import state as app_state
         from provisa.auth import standing
         from provisa.auth.held_assignments import default_request
-        from provisa.core.request_context import reset_current_org, set_current_org
+        from provisa.core.environments import PROD
+        from provisa.core.request_context import reset_serving, set_serving
 
         signed_in = self._sign_in
         # Where the sign-in read them: the credential with the deployment's own org bound
@@ -587,7 +598,10 @@ class BoltSession:
         roles_in, bound = signed_in.identity.active_org_id or app_state.org_id, app_state.org_id
         if getattr(app_state, "multitenancy", False):
             roles_in = bound = None if signed_in.roles_unread else self._bound_org()
-        token = set_current_org(app_state.org_id)
+        # REQ-1602: roles read are read in the environment the session is served by; none read,
+        # none is bound.
+        env = PROD if roles_in is None else self._served_env()
+        token = set_serving(app_state.org_id, env)
         try:
             now = await standing.again(
                 app_state,
@@ -597,10 +611,10 @@ class BoltSession:
                 transport="bolt",
             )
         finally:
-            reset_current_org(token)
+            reset_serving(token)
         if now.sign_in is not None:
             assert bound is not None  # the roles were read in an org
-            token = set_current_org(bound)
+            token = set_serving(bound, env)
             try:
                 holds = _selectable(app_state, now.sign_in)
                 if holds is None:
@@ -608,7 +622,7 @@ class BoltSession:
                 roles = holds.may_name
                 default = default_request(app_state, now.identity, roles[0], roles)
             finally:
-                reset_current_org(token)
+                reset_serving(token)
             if set(roles) != set(signed_in.roles):
                 self._end_open_results()
             signed_in.lost = (signed_in.lost | set(signed_in.roles)) - set(roles)
@@ -644,12 +658,16 @@ class BoltSession:
             raise RuntimeError("bolt session has no org resolved; _ensure_org must run first")
         return self._sign_in.org_id
 
+    def _served_env(self) -> str:
+        """The environment this session is served by: resolved with its org (:meth:`_ensure_org`),
+        or at sign-in on a single-tenant deployment, whose one org is known then."""
+        if self._sign_in.env is None:
+            raise RuntimeError("bolt session resolved no environment")
+        return self._sign_in.env
+
     def _serving(self) -> tuple[str, str]:
         """The org and environment this session's work is served by (:meth:`_ensure_org`)."""
-        org_id = self._bound_org()
-        if self._sign_in.env is None:
-            raise RuntimeError(f"bolt session in org {org_id!r} resolved no environment")
-        return org_id, self._sign_in.env
+        return self._bound_org(), self._served_env()
 
     def _meta_role(self, app_state: Any, named: str) -> str:
         from provisa.core.request_context import reset_serving, set_serving
@@ -788,6 +806,8 @@ class BoltSession:
 
     async def handle_hello(self, fields: list[Any]) -> None:
         self._forget_sign_in()
+        from provisa.api.env_routing import EnvironmentRefused
+
         # Bolt 4.x: HELLO carries credentials; Bolt 5.x: HELLO has no credentials (LOGON follows)
         meta: dict = fields[0] if fields and isinstance(fields[0], dict) else {}
         major, _ = self.bolt_version
@@ -809,6 +829,9 @@ class BoltSession:
                 return
             except NoRoleHeld as refused:
                 self.send_failure("Neo.ClientError.Security.Unauthorized", str(refused))
+                return
+            except EnvironmentRefused as exc:
+                self.send_failure("Neo.ClientError.Security.Forbidden", str(exc))
                 return
             except Unconfirmed as exc:
                 self.send_failure(_UNAVAILABLE, str(exc))
@@ -832,6 +855,8 @@ class BoltSession:
 
     async def handle_logon(self, fields: list[Any]) -> None:
         self._forget_sign_in()
+        from provisa.api.env_routing import EnvironmentRefused
+
         meta: dict = fields[0] if fields and isinstance(fields[0], dict) else {}
         principal = meta.get("principal", "")
         credentials = meta.get("credentials", "")
@@ -850,6 +875,9 @@ class BoltSession:
             # REQ-120, REQ-802: a sign-in holding no role is told so by name, not "Invalid
             # credentials" -- its credential was valid.
             self.send_failure("Neo.ClientError.Security.Unauthorized", str(refused))
+            return
+        except EnvironmentRefused as exc:
+            self.send_failure("Neo.ClientError.Security.Forbidden", str(exc))
             return
         except Unconfirmed as exc:
             self.send_failure(_UNAVAILABLE, str(exc))
@@ -1154,116 +1182,117 @@ class BoltSession:
         # served by (REQ-1503); the delivery below reads the org's redirect settings and the
         # role's own, so it is resolved bound.
         _org_token = set_serving(*self._serving())
-        tx_meta = extra.get("tx_metadata") or {}
-        _redir_thr = tx_meta.get("provisa_redirect_threshold")
-        _redir_fmt = tx_meta.get("provisa_redirect_format")
         try:
-            # A format or threshold that cannot be read is refused by name, never defaulted.
-            _fmt = parse_redirect_format(str(_redir_fmt)) if _redir_fmt else None
-            _rows = int(_redir_thr) if _redir_thr is not None else None
-            _asked = str(tx_meta.get("provisa_redirect", "")).lower() == "true"
-            delivery = delivery_from_request(
-                force_redirect=redirect_forced(_asked, _fmt, _rows),
-                redirect_format=_fmt,
-                threshold=_rows,
-                role=role_id,
-            )
-        except ValueError as exc:
-            reset_serving(_org_token)
-            self.send_failure(_ARGUMENT_ERROR, f"invalid redirect metadata: {exc}")
-            return
-        except PermissionError as exc:
-            # REQ-029: a threshold above the operator's.
-            reset_serving(_org_token)
-            self.send_failure("Neo.ClientError.Security.Forbidden", str(exc))
-            return
+            tx_meta = extra.get("tx_metadata") or {}
+            _redir_thr = tx_meta.get("provisa_redirect_threshold")
+            _redir_fmt = tx_meta.get("provisa_redirect_format")
+            try:
+                # A format or threshold that cannot be read is refused by name, never defaulted.
+                _fmt = parse_redirect_format(str(_redir_fmt)) if _redir_fmt else None
+                _rows = int(_redir_thr) if _redir_thr is not None else None
+                _asked = str(tx_meta.get("provisa_redirect", "")).lower() == "true"
+                delivery = delivery_from_request(
+                    force_redirect=redirect_forced(_asked, _fmt, _rows),
+                    redirect_format=_fmt,
+                    threshold=_rows,
+                    role=role_id,
+                )
+            except ValueError as exc:
+                self.send_failure(_ARGUMENT_ERROR, f"invalid redirect metadata: {exc}")
+                return
+            except PermissionError as exc:
+                # REQ-029: a threshold above the operator's.
+                self.send_failure("Neo.ClientError.Security.Forbidden", str(exc))
+                return
 
-        # REQ-074/REQ-1386: attribute this RUN's governed statements to the authenticated principal.
-        # Bolt executes on the event loop (no thread hop), so a plain scope binds it. A connection
-        # that named no principal (an unsecured deployment) is audited as the anonymous one.
-        _audit_scope = audit_identity_scope(self._sign_in.user_id or ANONYMOUS_USER, "bolt")
-        if self._sign_in.qid is not None:
-            # Another RUN of the transaction: its open result stays pullable by its qid.
-            self._set_current_aside()
-        else:
-            self._end_request()  # a RUN over a result that was never drained ends that request
-        shield = request_deadline.shielded()
-        deadline = request_deadline.open_request("bolt")
-        from provisa.core.statement_warnings import collecting
-        from provisa.cypher.counters import counting
-        from provisa.cypher.parser import writes_in
+            # REQ-074/REQ-1386: attribute this RUN's governed statements to the authenticated principal.
+            # Bolt executes on the event loop (no thread hop), so a plain scope binds it. A connection
+            # that named no principal (an unsecured deployment) is audited as the anonymous one.
+            _audit_scope = audit_identity_scope(self._sign_in.user_id or ANONYMOUS_USER, "bolt")
+            if self._sign_in.qid is not None:
+                # Another RUN of the transaction: its open result stays pullable by its qid.
+                self._set_current_aside()
+            else:
+                self._end_request()  # a RUN over a result that was never drained ends that request
+            shield = request_deadline.shielded()
+            deadline = request_deadline.open_request("bolt")
+            from provisa.core.statement_warnings import collecting
+            from provisa.cypher.counters import counting
+            from provisa.cypher.parser import writes_in
 
-        try:
-            # CREATE DATABASE / DROP DATABASE (provisa.bolt.databases), or None: any other Cypher.
-            admin = databases.parse(cypher)
-            # REQ-1350: one collector for the RUN; what its statements' answers say about
-            # themselves is sent as notifications with the RUN's SUCCESS.
-            with (
-                _audit_scope,
-                self._principal_scope(_app_state, role_id),
-                request_deadline.bound(deadline),
-                collecting() as run_warnings,
-                counting() as counted,
-            ):
-                # REQ-2176: the RUN is a statement of the principal's graph session; BEGIN, COMMIT
-                # and ROLLBACK frame none over it -- what a RUN wrote is the session's as it ends.
-                async with self._graph_session(
-                    _app_state, writes=admin is not None or writes_in(cypher)
+            try:
+                # CREATE DATABASE / DROP DATABASE (provisa.bolt.databases), or None: any other Cypher.
+                admin = databases.parse(cypher)
+                # REQ-1350: one collector for the RUN; what its statements' answers say about
+                # themselves is sent as notifications with the RUN's SUCCESS.
+                with (
+                    _audit_scope,
+                    self._principal_scope(_app_state, role_id),
+                    request_deadline.bound(deadline),
+                    collecting() as run_warnings,
+                    counting() as counted,
                 ):
-                    if admin is not None:
-                        columns, rows = databases.run(
-                            admin,
-                            database=db,
-                            parameters=parameters,
-                            multitenancy=multitenant,
-                            org_id=self._sign_in.org_id,
-                        )
-                        redirect = None
-                    else:
-                        columns, rows, redirect = await _execute_cypher(
-                            cypher,
-                            parameters,
-                            role_id,
-                            include_ops=include_ops,
-                            roles=self._sign_in.roles,
-                            orgs=member_orgs,
-                            deliver=delivery,
-                        )
-                # The result is ready only now: not handed over once the deadline has passed.
-                deadline.check()
-                # A count the write could not make exactly is no counter at all: said instead.
-                for reason in counted.unknown:
-                    warn(count_unknown_warning(cypher, reason))
-        except Exception as exc:
-            deadline.stop()
-            request_deadline.let_go(exc)  # what the interrupted frames held is released now
-            if deadline.fired and not deadline.ended_early:
-                # REQ-1905: whatever the RUN failed with, its deadline has passed.
-                self._fail_timed_out(deadline)
-                return
-            from provisa.bolt.run_failure import client_failure
+                    # REQ-2176: the RUN is a statement of the principal's graph session; BEGIN, COMMIT
+                    # and ROLLBACK frame none over it -- what a RUN wrote is the session's as it ends.
+                    async with self._graph_session(
+                        _app_state, writes=admin is not None or writes_in(cypher)
+                    ):
+                        if admin is not None:
+                            columns, rows = databases.run(
+                                admin,
+                                database=db,
+                                parameters=parameters,
+                                multitenancy=multitenant,
+                                org_id=self._sign_in.org_id,
+                            )
+                            redirect = None
+                        else:
+                            columns, rows, redirect = await _execute_cypher(
+                                cypher,
+                                parameters,
+                                role_id,
+                                include_ops=include_ops,
+                                roles=self._sign_in.roles,
+                                orgs=member_orgs,
+                                deliver=delivery,
+                            )
+                    # The result is ready only now: not handed over once the deadline has passed.
+                    deadline.check()
+                    # A count the write could not make exactly is no counter at all: said instead.
+                    for reason in counted.unknown:
+                        warn(count_unknown_warning(cypher, reason))
+            except Exception as exc:
+                deadline.stop()
+                request_deadline.let_go(exc)  # what the interrupted frames held is released now
+                if deadline.fired and not deadline.ended_early:
+                    # REQ-1905: whatever the RUN failed with, its deadline has passed.
+                    self._fail_timed_out(deadline)
+                    return
+                from provisa.bolt.run_failure import client_failure
 
-            refused = client_failure(exc, _app_state.federation_engine)
-            if refused is not None:
-                # A statement refused on purpose, in its own words, as Cypher over HTTP answers
-                # it (provisa.bolt.run_failure): the client's to read and fix.
-                log.warning("[BOLT] RUN refused: %s", exc)
-                self.send_failure(*refused)
+                refused = client_failure(exc, _app_state.federation_engine)
+                if refused is not None:
+                    # A statement refused on purpose, in its own words, as Cypher over HTTP answers
+                    # it (provisa.bolt.run_failure): the client's to read and fix.
+                    log.warning("[BOLT] RUN refused: %s", exc)
+                    self.send_failure(*refused)
+                    return
+                # Anything else is a fault in Provisa, never the client's mistake: said as one, with
+                # no internals, and logged here once with its traceback.
+                log.error("[BOLT] RUN failed with an internal fault", exc_info=exc)
+                self.send_failure(_INTERNAL_ERROR, _INTERNAL_ERROR_MESSAGE)
                 return
-            # Anything else is a fault in Provisa, never the client's mistake: said as one, with
-            # no internals, and logged here once with its traceback.
-            log.error("[BOLT] RUN failed with an internal fault", exc_info=exc)
-            self.send_failure(_INTERNAL_ERROR, _INTERNAL_ERROR_MESSAGE)
-            return
-        except BaseException:
-            # The connection's task was cancelled (or the process is exiting): nobody is answered,
-            # and the request ends here, before the session holds its deadline (REQ-1905).
-            deadline.stop()
-            raise
+            except BaseException:
+                # The connection's task was cancelled (or the process is exiting): nobody is answered,
+                # and the request ends here, before the session holds its deadline (REQ-1905).
+                deadline.stop()
+                raise
+            finally:
+                with shield.lock:  # execution is over: this thread is inside no deadline's scope
+                    shield.settle()
+                    shield.quiesce()
         finally:
-            with shield.lock:  # execution is over: this thread is inside no deadline's scope
-                shield.settle()
-                shield.quiesce()
+            # REQ-1266, REQ-1503: always reset, whatever the RUN raised and wherever.
             reset_serving(_org_token)
 
         self._sign_in.columns = columns

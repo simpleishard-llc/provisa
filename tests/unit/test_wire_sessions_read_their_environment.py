@@ -276,6 +276,13 @@ def test_a_code_calls_minted_pgwire_session_reads_its_callers_environment(monkey
     monkeypatch.setattr(table_reads, "_address", lambda _state, remote: ("127.0.0.1", 1, "disable"))
     monkeypatch.setattr("provisa.security.meta_role.acting_roles", lambda _s, role: (role,))
     monkeypatch.setattr("provisa.audit.context.asking_user", lambda: _USER)
+    built: list[tuple[str, str]] = []
+
+    async def _build(org_id, env):
+        built.append((org_id, env))
+
+    # The minted connection may reach a worker that has not built the caller's runtime (REQ-1900).
+    monkeypatch.setattr("provisa.api.app.ensure_serving_runtime", _build)
     monkeypatch.setattr("provisa.entitlements.runtime.captured_entitlements", lambda: None)
 
     state = _state("sbx")
@@ -303,6 +310,7 @@ def test_a_code_calls_minted_pgwire_session_reads_its_callers_environment(monkey
         handler.handle_md5_password(ctx, b"tok\x00")
     assert not handler._send_pg_error.called, handler._send_pg_error.call_args
     assert ctx.session.serving() == (_ORG, "sbx")
+    assert built == [(_ORG, "sbx")]
 
 
 # --- Flight SQL's ticketless metadata answers from the credential's environment ---------------
@@ -380,8 +388,10 @@ def test_a_bolt_run_that_raises_before_it_executes_lets_go_of_its_serving(monkey
     monkeypatch.setattr(session, "_end_request", _fails)
 
     async def _run():
+        before = current_org.get(), current_env.get()
         with pytest.raises(RuntimeError, match="ending the last request failed"):
             await session.handle_run(["MATCH (n) RETURN n", {}, {"db": "provisa_analyst"}])
-        return current_org.get(), current_env.get()
+        return before, (current_org.get(), current_env.get())
 
-    assert asyncio.run(_run()) == (None, None)
+    before, after = asyncio.run(_run())
+    assert after == before != (_ORG, "dev")
