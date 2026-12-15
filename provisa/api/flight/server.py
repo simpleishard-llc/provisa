@@ -1763,6 +1763,14 @@ class ProvisaFlightServer(
             raise flight.FlightUnauthenticatedError(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
                 f'minted token refused for call "{call.call_id}"'
             )
+        # REQ-1523: only while that environment still serves -- not deleted, not expired -- as HTTP
+        # admits a request served it; being used, its idle expiry is renewed (REQ-1600).
+        from provisa.api.env_routing import EnvironmentRefused, admit_served_env
+
+        try:
+            run_on_connection_loop(admit_served_env(self._state.admin_db, org_id, call.env))
+        except EnvironmentRefused as exc:
+            raise flight.FlightUnauthorizedError(str(exc)) from exc  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         # REQ-1503, REQ-1596: served the environment its caller is served by, its runtime built
         # (a single-tenant deployment's prod is the one its boot built).
         if getattr(self._state, "multitenancy", False) or call.env != PROD:

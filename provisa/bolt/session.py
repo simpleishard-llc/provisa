@@ -577,6 +577,7 @@ class BoltSession:
             with request_deadline.request("bolt"):
                 if not standing.holds():
                     await self._sign_in_again()
+                await self._admit_in_env()
         except (Unconfirmed, TimeoutError):
             self.send_failure(_UNAVAILABLE, str(Unconfirmed()))
             return False
@@ -590,6 +591,27 @@ class BoltSession:
             self._sign_out()
             return False
         return True
+
+    async def _admit_in_env(self) -> None:
+        """Admit the RUN in the environment the session is served by, as HTTP admits a request
+        (REQ-1523, REQ-1600): refused once it is deleted or has expired, its idle expiry renewed.
+        prod is neither deleted nor expires, and a session that has opened no org yet is served
+        none: neither reads anything."""
+        from provisa.api.app import state as app_state
+        from provisa.auth import standing
+        from provisa.core.environments import PROD
+        from provisa.core.request_context import reset_serving, set_serving
+
+        signed_in = self._sign_in
+        if not signed_in.org_resolved or self._served_env() == PROD:
+            return
+        assert signed_in.standing is not None  # checked by _admitted
+        org_id, env = self._serving()
+        token = set_serving(org_id, env)
+        try:
+            await standing.admit_statement(app_state, signed_in.standing, org_id, env)
+        finally:
+            reset_serving(token)
 
     async def _sign_in_again(self) -> None:
         from provisa.api.app import state as app_state
@@ -607,7 +629,8 @@ class BoltSession:
         # REQ-1602: roles read are read in the environment the session is served by; none read,
         # none is bound.
         env = PROD if roles_in is None else self._served_env()
-        token = set_serving(app_state.org_id, env)
+        # The session's own org and environment; before it has opened an org, none is bound.
+        token = None if bound is None else set_serving(bound, env)
         try:
             now = await standing.again(
                 app_state,
@@ -619,7 +642,8 @@ class BoltSession:
                 env=signed_in.env if signed_in.org_resolved else None,
             )
         finally:
-            reset_serving(token)
+            if token is not None:
+                reset_serving(token)
         if now.sign_in is not None:
             assert bound is not None  # the roles were read in an org
             token = set_serving(bound, env)

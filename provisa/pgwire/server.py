@@ -3485,6 +3485,7 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         try:
             if not session.standing.holds():
                 self._sign_in_again(ctx, session)
+            self._admit_in_env(session)
         except (Unconfirmed, TimeoutError) as exc:
             # REQ-1905: a control plane slower than the request's timeout refuses it as one that
             # cannot be read does: the connection stays.
@@ -3499,6 +3500,25 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             self._send_pg_error("FATAL", exc.sqlstate, str(exc))
             raise _SignedOut from exc
         return True
+
+    def _admit_in_env(self, session: "ProvisaSession") -> None:
+        """Admit the statement in the environment the session is served by, as HTTP admits a
+        request (REQ-1523, REQ-1600): refused once it is deleted or has expired, its idle expiry
+        renewed. prod is neither deleted nor expires, so a session served it reads nothing."""
+        from provisa.auth import standing
+        from provisa.core.connection_loop import run_on_connection_loop
+        from provisa.core.environments import PROD
+
+        serving = session.serving()
+        if serving is None or serving[1] == PROD:
+            return
+        assert session.standing is not None  # checked by _admitted
+        run_on_connection_loop(
+            _run_with_org(
+                session,
+                standing.admit_statement(self._app_state(), session.standing, *serving),
+            )
+        )
 
     def _sign_in_again(self, ctx: BVContext, session: "ProvisaSession") -> None:
         """Resolve what the session signed in with as it stands now. One that acts as other roles

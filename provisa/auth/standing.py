@@ -22,16 +22,18 @@ too, naming the expiry (:class:`SignInExpired`), as a transport that checks the 
 request refuses it then.
 
 It is served one environment, picked at sign-in by HTTP's rule for a request naming none
-(``provisa/api/env_routing.py``), and is held to it as HTTP holds a request (REQ-1523): once the
-environment's expiry passes -- which no write announces, so it is kept here as a deadline -- or a
-moved stamp finds the environment deleted or the member pinned to another, the connection ends
-(:class:`EnvironmentEnded`).
+(``provisa/api/env_routing.py``), and is held to it as HTTP holds a request (REQ-1523): each
+statement served by an environment other than prod reads its row (:func:`admit_statement`), so
+once its expiry passes -- whoever wrote it, and whenever -- or it is deleted, the connection ends
+(:class:`EnvironmentEnded`); a moved stamp finds the member pinned to another and ends it too. And
+as each HTTP request does, each statement renews an idle expiry (REQ-1600): a session in use keeps
+its environment.
 
 A statement already running finishes under the rights it began with. What only an external identity
 provider knows (an account disabled there, a role claim changed there) moves no stamp here and is
 read at the next sign-in."""
 
-# Requirements: REQ-2404, REQ-1263, REQ-2266, REQ-1523
+# Requirements: REQ-2404, REQ-1263, REQ-2266, REQ-1523, REQ-1600
 
 from __future__ import annotations
 
@@ -165,6 +167,22 @@ class _Watched(Standing):
             and (self._ends is None or at < self._ends)
             and (self._env_ends is None or at < self._env_ends)
         )
+
+
+async def admit_statement(state: Any, standing: Standing, org_id: str, env: str) -> None:
+    """Admit one statement of a connection served ``env`` of ``org_id`` as HTTP admits a request
+    served it (REQ-1523, REQ-1600): :class:`EnvironmentEnded` once the environment is deleted or
+    its expiry has passed; being used, its idle expiry is renewed. ``standing`` is held to the
+    expiry read. :class:`access_watch.Unconfirmed` when the control plane cannot be read: the
+    connection is refused the statement, and stays."""
+    from provisa.api.env_routing import EnvironmentRefused, admit_served_env
+
+    try:
+        standing.serves(await admit_served_env(state.admin_db, org_id, env))
+    except EnvironmentRefused as gone:
+        raise EnvironmentEnded(str(gone)) from gone
+    except (sa_exc.SQLAlchemyError, PoolBusy) as exc:
+        raise access_watch.Unconfirmed from exc
 
 
 def begin(state: Any) -> Standing:

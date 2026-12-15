@@ -215,7 +215,8 @@ async def serve_session_env(state, org_id: str, identity) -> str:
     from provisa.api.app import ensure_serving_runtime
 
     env = await _session_env(state, org_id, identity)
-    if not _single_tenant_prod(state, identity):
+    # A single-tenant deployment's prod runtime is the one its boot built (REQ-1235).
+    if getattr(state, "multitenancy", False) or env != PROD:
         await ensure_serving_runtime(org_id, env)
     await _settle_owner(state, org_id, env, identity)
     return env
@@ -257,21 +258,57 @@ async def env_expiry(admin_db: "Database | None", org_id: str, name: str) -> "da
     return row["expires_at"]
 
 
-def _single_tenant_prod(state, identity) -> bool:
-    """Whether a session is served prod with nothing to read (REQ-1235): a single-tenant deployment
-    reads no membership -- its one org is the only org there is -- and a pin is written only for a
-    member of a multi-tenant deployment's sandbox org, so a single-tenant session whose credential
-    names no environment is served prod. Its one org's prod runtime is the one the boot built."""
-    return not getattr(state, "multitenancy", False) and not getattr(
-        identity, "credential_env", None
-    )
-
-
 async def _session_env(state, org_id: str, identity) -> str:
-    """The environment HTTP's rule for a request naming none serves ``identity`` in ``org_id``."""
-    if _single_tenant_prod(state, identity):
-        return PROD
+    """The environment HTTP's rule for a request naming none serves ``identity`` in ``org_id``, on
+    every deployment: a single-tenant one reads the member's pin as HTTP does there (REQ-1596), and
+    reads nothing for a principal that could hold none (:func:`resolve_selected_env`)."""
     return await resolve_selected_env(state.admin_db, org_id, identity, None, None)
+
+
+async def admit_served_env(
+    admin_db: "Database | None", org_id: str, name: str
+) -> "datetime | None":
+    """Admit one statement of a session served environment ``name`` of ``org_id``, as HTTP admits
+    each request (REQ-1523, REQ-1600): refused once the environment is deleted or its expiry has
+    passed (:class:`EnvironmentSelectionError`), whatever wrote that expiry and whether or not any
+    stamp moved; and, being used, its idle expiry is renewed. Returns the expiry the row named
+    when read -- the deadline the session is held to until its next statement."""
+    row = await _open_env_row(admin_db, org_id, name)
+    return None if row is None else row["expires_at"]
+
+
+async def _open_env_row(admin_db: "Database | None", org_id: str, name: str) -> "dict | None":
+    """The registry row of ``name`` if the org has it and it has not expired, its idle expiry
+    renewed; None for prod, which has no expiry to read. Refuses it otherwise."""
+    if name == PROD:
+        return None
+    if admin_db is None:
+        # Not a selection failure and so not a 404: the environments table lives on the admin plane,
+        # and a request naming an environment before that plane is bound reached a server that
+        # cannot answer the question at all.
+        raise RuntimeError(f"cannot honour environment {name!r}: no admin control plane is bound")
+    from provisa.core.env_store import get_env
+
+    row = await get_env(admin_db, org_id, name)
+    if row is None:
+        raise EnvironmentSelectionError(f"org {org_id!r} has no environment named {name!r}")
+    # REQ-1523: the deadline is the instant the expiry names, not the instant the sweep next runs.
+    # ``provisa.core.env_reaper`` drops the schemas on a schedule, so between two ticks an expired
+    # environment is still physically there and would still serve -- which would make the expiry a
+    # suggestion. Refusing here is what makes it the deadline it was promised to be.
+    expires_at = row["expires_at"]
+    if expires_at is not None and expires_at <= utcnow():
+        raise EnvironmentSelectionError(
+            f"environment {name!r} expired at {expires_at.isoformat()} and is being deleted"
+        )
+    # REQ-1600: and being served is what a sliding expiry is measured from. An environment carrying
+    # an idle TTL is promised to survive as long as it is used, so the request that reaches it here
+    # -- the last point at which the routing knows the environment was actually reached -- restates
+    # the deadline. A no-op for REQ-1523's fixed expiry, which being used is no argument against.
+    from provisa.core.env_store import renew_idle_expiry
+
+    await renew_idle_expiry(admin_db, org_id, name)
+    return row
 
 
 async def _settle_owner(state, org_id: str, env: str, identity) -> None:
@@ -306,38 +343,12 @@ async def bind_owner_capabilities(
 
 
 async def _existing_env(admin_db: "Database | None", org_id: str, name: str) -> str:
-    """``name`` if the org has it and it has not expired, refusing it otherwise.
+    """``name`` if the org has it and it has not expired, refusing it otherwise
+    (:func:`_open_env_row`).
 
     Separate from the right check above because the pin reaches it without one: what the two callers
     share is the question of whether the environment is still there to be served, and that answer
     must not differ between a named environment and a pinned one.
     """
-    if name == PROD:
-        return PROD
-    if admin_db is None:
-        # Not a selection failure and so not a 404: the environments table lives on the admin plane,
-        # and a request naming an environment before that plane is bound reached a server that
-        # cannot answer the question at all.
-        raise RuntimeError(f"cannot honour environment {name!r}: no admin control plane is bound")
-    from provisa.core.env_store import get_env
-
-    row = await get_env(admin_db, org_id, name)
-    if row is None:
-        raise EnvironmentSelectionError(f"org {org_id!r} has no environment named {name!r}")
-    # REQ-1523: the deadline is the instant the expiry names, not the instant the sweep next runs.
-    # ``provisa.core.env_reaper`` drops the schemas on a schedule, so between two ticks an expired
-    # environment is still physically there and would still serve -- which would make the expiry a
-    # suggestion. Refusing here is what makes it the deadline it was promised to be.
-    expires_at = row["expires_at"]
-    if expires_at is not None and expires_at <= utcnow():
-        raise EnvironmentSelectionError(
-            f"environment {name!r} expired at {expires_at.isoformat()} and is being deleted"
-        )
-    # REQ-1600: and being served is what a sliding expiry is measured from. An environment carrying
-    # an idle TTL is promised to survive as long as it is used, so the request that reaches it here
-    # -- the last point at which the routing knows the environment was actually reached -- restates
-    # the deadline. A no-op for REQ-1523's fixed expiry, which being used is no argument against.
-    from provisa.core.env_store import renew_idle_expiry
-
-    await renew_idle_expiry(admin_db, org_id, name)
+    await _open_env_row(admin_db, org_id, name)
     return name
