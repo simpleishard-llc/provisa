@@ -158,9 +158,10 @@ def _oracle() -> Source:
             conn.close()
 
     drop = (
-        "BEGIN EXECUTE IMMEDIATE 'DROP TABLE KEPT_PARCELS'; EXCEPTION WHEN OTHERS THEN "
+        "BEGIN EXECUTE IMMEDIATE 'DROP TABLE \"kept_parcels\"'; EXCEPTION WHEN OTHERS THEN "
         "IF SQLCODE != -942 THEN RAISE; END IF; END;"
     )
+    insert = 'INSERT INTO "kept_parcels" VALUES '
     return Source(
         {
             "type": "oracle",
@@ -171,18 +172,19 @@ def _oracle() -> Source:
             "password": "provisa",
         },
         "SYSTEM",
-        # Named as Oracle stored it (unquoted at CREATE: upper case); Provisa quotes every
+        # Created with quoted names, in the case the model names them: Provisa quotes every
         # Oracle identifier (REQ-1730).
-        "KEPT_PARCELS",
+        "kept_parcels",
         [
             drop,
-            "CREATE TABLE KEPT_PARCELS (ID NUMBER(10) PRIMARY KEY, LABEL VARCHAR2(40), "
-            "WEIGHT NUMBER(10,2), RATIO BINARY_DOUBLE, SENT TIMESTAMP(3), SEEN DATE)",
-            "INSERT INTO KEPT_PARCELS VALUES (1, 'Ün\"it\\', 17.70, 1.72, "
+            'CREATE TABLE "kept_parcels" ("id" NUMBER(10) PRIMARY KEY, "label" VARCHAR2(40), '
+            '"weight" NUMBER(10,2), "ratio" BINARY_DOUBLE, "sent" TIMESTAMP(3), "seen" DATE)',
+            insert + "(1, 'Ün\"it\\', 17.70, 1.72, "
             "TIMESTAMP '2024-01-01 01:17:43.500', DATE '2024-01-01')",
-            "INSERT INTO KEPT_PARCELS VALUES (2, NULL, NULL, NULL, NULL, NULL)",
-            "INSERT INTO KEPT_PARCELS VALUES (3, NULL, -0.50, 1e-7, "
-            "TIMESTAMP '1999-12-31 23:59:59.000', DATE '1999-12-31')",
+            insert + "(2, NULL, NULL, NULL, NULL, NULL)",
+            # Oracle stores an empty text as NULL.
+            insert
+            + "(3, NULL, -0.50, 1e-7, TIMESTAMP '1999-12-31 23:59:59.000', DATE '1999-12-31')",
         ],
         drop,
         run,
