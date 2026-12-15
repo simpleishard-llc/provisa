@@ -500,6 +500,12 @@ describe("the Search page while its databases answer (REQ-2282)", () => {
     }),
   ];
   let open_: Search;
+  /** Writes to the answer, then lets the page read what was written. */
+  const streaming = (write: () => void) =>
+    act(async () => {
+      write();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
   beforeEach(() => {
     streamed = (search) => {
       open_ = search;
@@ -510,7 +516,7 @@ describe("the Search page while its databases answer (REQ-2282)", () => {
     source: string | null,
     rows: Record<string, unknown>[],
     remaining: (string | null)[],
-  ) => act(() => open_.send({ type: "source", source, rows, remaining }));
+  ) => streaming(() => open_.send({ type: "source", source, rows, remaining }));
 
   it("names the databases still running, and shows the first to answer at once", async () => {
     open("/context/search?q=late");
@@ -523,7 +529,7 @@ describe("the Search page while its databases answer (REQ-2282)", () => {
     expect(screen.getByTestId("search-running")).toHaveTextContent(
       "Still running: pg2, Document library",
     );
-    await act(async () => {
+    await streaming(() => {
       open_.send({ type: "source", source: null, rows: [], remaining: [] });
       open_.send({ type: "done" });
       open_.end();
@@ -599,7 +605,7 @@ describe("the Search page while its databases answer (REQ-2282)", () => {
     open("/context/search?q=late");
     await screen.findByTestId("search-running");
     await answer("pg1", [ROWS[0]], ["pg2", null]);
-    await act(async () => {
+    await streaming(() => {
       open_.send({ type: "error", detail: "the engine went away", code: null, params: {} });
       open_.end();
     });
@@ -616,7 +622,7 @@ describe("the Search page while its databases answer (REQ-2282)", () => {
     open("/context/search?q=late");
     await screen.findByTestId("search-running");
     await answer("pg1", [ROWS[0]], ["pg2"]);
-    await act(async () => open_.end());
+    await streaming(() => open_.end());
     expect(await screen.findByTestId("search-error")).toHaveTextContent(
       "The search's answer ended before every database had answered.",
     );

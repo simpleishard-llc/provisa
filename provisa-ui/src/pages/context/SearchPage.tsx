@@ -324,7 +324,8 @@ export function SearchPage() {
               </Text>
             )}
             {found !== null && <SearchProgress search={found} />}
-            {found !== null && (found.state !== "searching" || found.hits.length > 0) && (
+            {/* "Nothing matches" only from a search every database answered. */}
+            {found !== null && (found.state === "done" || found.hits.length > 0) && (
               <SearchResults
                 hits={found.hits}
                 question={question}
