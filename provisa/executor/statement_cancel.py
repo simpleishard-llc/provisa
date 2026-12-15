@@ -49,35 +49,70 @@ NO_CANCEL: dict[str, str] = {
 #: The drivers cancelled by ``KILL QUERY`` on a second connection (MySQL has no in-band cancel).
 KILL_QUERY_DRIVERS = ("pymysql", "MySQLdb", "singlestoredb")
 
-#: SingleStore connection ids, by connection: each is asked of the server once.
-_singlestore_ids: weakref.WeakKeyDictionary[Any, int] = weakref.WeakKeyDictionary()
+#: SingleStore connection ids and the aggregators that hold them, by connection: each is asked of
+#: the server once.
+_singlestore_threads: weakref.WeakKeyDictionary[Any, tuple[int, int]] = weakref.WeakKeyDictionary()
+
+#: How many second connections a SingleStore kill opens to reach the statement's aggregator. A
+#: workspace spreads new connections over its aggregators (four on the warehouse lane's, about one
+#: in four reaching each): 32 tries miss one aggregator about once in ten thousand kills.
+SINGLESTORE_SIDE_ATTEMPTS = 32
 
 
-def _server_thread_id(dbapi_conn: Any) -> int:
-    """The id ``KILL QUERY`` names the statement on ``dbapi_conn`` by, read while the connection is
-    idle. MySQL's handshake carries it, as the driver's ``thread_id()``. SingleStore's handshake
-    carries an id its ``KILL`` does not know (warehouse run 49464642310: ``KILL QUERY 2147491099``
-    answered 1094 "Unknown thread id"), so SingleStore's is its ``CONNECTION_ID()``."""
+def _server_thread(dbapi_conn: Any) -> tuple[int, int | None]:
+    """The id ``KILL QUERY`` names the statement on ``dbapi_conn`` by, and for SingleStore the
+    aggregator that holds it, read while the connection is idle. MySQL's handshake carries the id,
+    as the driver's ``thread_id()``, and one server holds every thread. A SingleStore workspace
+    serves one address from several aggregators, and each one's ``KILL`` knows only its own threads
+    (warehouse runs 49464642310 and 49561420268: ``KILL QUERY`` answered 1094 "Unknown thread id"
+    from another aggregator), so SingleStore's are its ``CONNECTION_ID()`` and
+    ``@@aggregator_id``."""
     if driver_of(dbapi_conn) != "singlestoredb":
-        return dbapi_conn.thread_id()
-    if dbapi_conn not in _singlestore_ids:
+        return dbapi_conn.thread_id(), None
+    if dbapi_conn not in _singlestore_threads:
         cur = dbapi_conn.cursor()
         try:
-            cur.execute("SELECT CONNECTION_ID()")
-            ((_singlestore_ids[dbapi_conn],),) = cur.fetchall()
+            cur.execute("SELECT CONNECTION_ID(), @@aggregator_id")
+            ((thread_id, aggregator),) = cur.fetchall()
         finally:
             cur.close()
-    return _singlestore_ids[dbapi_conn]
+        _singlestore_threads[dbapi_conn] = (int(thread_id), int(aggregator))
+    return _singlestore_threads[dbapi_conn]
+
+
+def _on_aggregator(aggregator: int, open_side_conn: Callable[[], Any]) -> Any:
+    """A second SingleStore connection served by ``aggregator``. Each one opened that another
+    aggregator serves is closed unused."""
+    for _ in range(SINGLESTORE_SIDE_ATTEMPTS):
+        side = open_side_conn()
+        try:
+            cur = side.cursor()
+            cur.execute("SELECT @@aggregator_id")
+            ((serving,),) = cur.fetchall()
+            cur.close()
+        except BaseException:
+            side.close()
+            raise
+        if int(serving) == aggregator:
+            return side
+        side.close()
+    raise RuntimeError(
+        f"none of {SINGLESTORE_SIDE_ATTEMPTS} connections reached SingleStore aggregator "
+        f"{aggregator}, the only one whose KILL QUERY knows the statement"
+    )
 
 
 def _kill_query(dbapi_conn: Any, open_side_conn: Callable[[], Any]) -> Callable[[], None]:
     """The MySQL protocol's cancel: the statement's own connection is busy, so ``KILL QUERY`` for
-    its server thread goes over a short-lived second connection with the same credentials. The
-    thread is read here, so this is made before the statement starts."""
-    thread_id = _server_thread_id(dbapi_conn)
+    its server thread goes over a short-lived second connection with the same credentials, on
+    SingleStore one its aggregator serves. The thread is read here, so this is made before the
+    statement starts."""
+    thread_id, aggregator = _server_thread(dbapi_conn)
 
     def kill() -> None:
-        side = open_side_conn()
+        side = (
+            open_side_conn() if aggregator is None else _on_aggregator(aggregator, open_side_conn)
+        )
         try:
             cur = side.cursor()
             cur.execute(f"KILL QUERY {int(thread_id)}")

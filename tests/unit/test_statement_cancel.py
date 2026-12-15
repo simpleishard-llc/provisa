@@ -230,34 +230,58 @@ def test_a_kill_goes_over_a_connection_outside_the_pool():
 
 
 @pytest.mark.parametrize("read", ["execute", "open_stream", "engine"])
-def test_a_singlestore_statement_is_killed_by_its_connection_id(read):
-    """SingleStore's handshake carries an id its KILL does not know (warehouse run 49464642310:
-    KILL QUERY 2147491099 answered 1094 "Unknown thread id"): the kill names the statement's
-    CONNECTION_ID(), read before the statement starts. As a source read through SQLAlchemy, and
-    as the SingleStore engine."""
+def test_a_singlestore_statement_is_killed_on_its_own_aggregator(read):
+    """A SingleStore workspace serves its connections from several aggregators behind one address,
+    and ``KILL QUERY`` knows only the threads of the aggregator it runs on (warehouse run
+    49561420268: ``KILL QUERY 2147497510`` answered 1094 "Unknown thread id" from another one). The
+    kill names the statement's CONNECTION_ID() and goes over a second connection that reached the
+    statement's aggregator; each that reached another is closed unused. Both are read before the
+    statement starts. As a source read through SQLAlchemy, and as the SingleStore engine."""
+    import itertools
+
     from sqlalchemy import create_engine
 
     from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
     from provisa.federation.sqlalchemy_runtime import SqlAlchemyFederationRuntime
 
     statement = _Statement()
-    said: list[str] = []
+    said: list[tuple[str, int]] = []
+    aggregators = itertools.cycle([175, 176, 177, 174])
+    opened: list[Connection] = []
 
     class Connection(_Connection):
+        def __init__(self, statement: _Statement) -> None:
+            super().__init__(statement)
+            self.aggregator = next(aggregators)
+            self.closed = False
+            opened.append(self)
+
         def thread_id(self) -> int:
             return 2147491099
 
         def cursor(self) -> Any:
-            return Cursor(self._real.cursor(), self._statement)
+            return Cursor(self._real.cursor(), self._statement, self)
+
+        def close(self) -> None:
+            self.closed = True
+            self._real.close()
 
     class Cursor(_Cursor):
+        def __init__(self, real: sqlite3.Cursor, statement: _Statement, conn: Connection) -> None:
+            super().__init__(real, statement)
+            self._conn = conn
+
         def execute(self, sql: str, *args: Any) -> None:
             if sql.startswith("KILL"):
-                said.append(sql)
+                said.append((sql, self._conn.aggregator))
+                if self._conn.aggregator != opened[0].aggregator:
+                    raise RuntimeError(f"1094: Unknown thread id: {sql.split()[-1]}")
                 self._statement.cancel("kill")
-            elif sql == "SELECT CONNECTION_ID()":
+            elif sql == "SELECT CONNECTION_ID(), @@aggregator_id":
                 assert not statement.cancelled.is_set()  # asked while the connection is idle
-                self._real.execute("SELECT 7451")
+                self._real.execute(f"SELECT 7451, {self._conn.aggregator}")
+            elif sql == "SELECT @@aggregator_id":
+                self._real.execute(f"SELECT {self._conn.aggregator}")
             else:
                 super().execute(sql, *args)
 
@@ -280,7 +304,10 @@ def test_a_singlestore_statement_is_killed_by_its_connection_id(read):
         await getattr(driver, read)(authored("SELECT * FROM held"))
 
     _ends_early(run_engine if read == "engine" else run_driver)
-    assert said == ["KILL QUERY 7451"]
+    assert said == [("KILL QUERY 7451", 175)]
+    side = opened[1:]
+    assert [c.aggregator for c in side] == [176, 177, 174, 175]
+    assert all(c.closed for c in side)
 
 
 # -- JDBC --------------------------------------------------------------------------------------
