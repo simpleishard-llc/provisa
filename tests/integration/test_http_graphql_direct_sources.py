@@ -226,10 +226,13 @@ def postgres() -> Iterator[Any]:
 
 
 @contextmanager
-def _launched(postgres: Any, source: Source, database: str) -> Iterator[WorkerBoot]:
+def _launched(
+    postgres: Any, source: Source, database: str, roles: tuple[dict[str, Any], ...] = ()
+) -> Iterator[WorkerBoot]:
+    """``roles``: more roles, each seeing every column, beside the test's own."""
     config = _config("127.0.0.1", postgres.port, database)
     far = {**source.config, "id": "far", "gql_naming_convention": "hasura-default"}
-    seen = ["org_admin", "analyst", "restricted"]
+    seen = ["org_admin", "analyst", "restricted", *(role["id"] for role in roles)]
     parcels = {
         "source_id": "far",
         "domain_id": "sales",
@@ -273,7 +276,8 @@ def _launched(postgres: Any, source: Source, database: str) -> Iterator[WorkerBo
                     "description": "Test role.",
                     "capabilities": ["query_development"],
                     "domain_access": ["*"],
-                }
+                },
+                *roles,
             ],
             "rls_rules": [
                 {
@@ -566,3 +570,61 @@ def test_a_kept_read_that_waits_for_a_connection_waits_as_long_as_pythons_does(p
             assert kept == pythons
         finally:
             _set(server, limits__request_timeout=None)
+
+
+#: A role whose reads have less time than the source's pool has a borrower wait for a connection
+#: (``MySQLDriver._ACQUIRE_TIMEOUT``): its wait for one ends with its deadline.
+_HURRIED = {
+    "id": "hurried",
+    "description": "Test role whose reads end before the pool's wait does.",
+    "capabilities": ["query_development"],
+    "domain_access": ["*"],
+    "rate_limit": {"max_query_time_ms": 2000},
+}
+
+
+@pytest.mark.requires_mariadb
+@pytest.mark.parametrize("holders", ["pythons", "kept"])
+def test_a_kept_read_whose_deadline_ends_its_wait_for_a_connection_is_answered_as_pythons_is(
+    postgres, holders
+):
+    """Every connection of the source's pool is held by a read with time to spare, and a read of
+    a role with less time than the pool's wait asks for one. On Python's own path the pool waits
+    for one as long as the read has (``BlockingPool.getconn``) and says none was returned. A kept
+    read is answered the same, whether the holders are Python's (its run is taken, and waits for
+    a connection) or kept themselves (its run waits to be taken)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tests.unit.test_http_graphql_adapter import _until
+
+    source = _mariadb()
+    source = source._replace(config={**source.config, "pool_max": _POOL_MAX, "pool_min": 1})
+    query, variables = _READS["rows"]
+    held = _PYTHONS if holders == "pythons" else {}
+    with _launched(postgres, source, f"provisa_kept_hurried_{holders}", (_HURRIED,)) as server:
+        _kept(server, query, variables, role="hurried")
+        if not held:
+            _kept(server, query, variables)
+
+        def hurried(**headers: str) -> tuple[Any, float]:
+            """The hurried read's answer while the holders hold every connection, and how long it
+            took. The holders are answered once the table is let go."""
+            with ThreadPoolExecutor(_POOL_MAX) as pool:
+                with _mariadb_locked() as waiting:
+                    holding = [
+                        pool.submit(_ask, server, query, variables, **held)
+                        for _ in range(_POOL_MAX)
+                    ]
+                    _until(lambda: waiting() == _POOL_MAX)
+                    start = time.monotonic()
+                    answer = _ask(server, query, variables, role="hurried", **headers)
+                    took = time.monotonic() - start
+                assert [h.result().status for h in holding] == [200] * _POOL_MAX
+            return answer, took
+
+        pythons, pythons_took = hurried(**_PYTHONS)
+        kept, kept_took = hurried()
+        # Each ends with its role's time, not the pool's wait.
+        assert pythons_took < 6, pythons_took
+        assert kept_took < 6, kept_took
+        assert kept == pythons, (kept, pythons)
