@@ -17,7 +17,7 @@
 import re
 from datetime import date, datetime
 from enum import Enum
-from typing import Any, Literal
+from typing import Any, Callable, Literal, TypeVar
 
 from pydantic import (
     AliasChoices,
@@ -724,6 +724,18 @@ class Domain(BaseModel):  # REQ-471, REQ-609
 DATA_PRODUCT_STATUSES = ("draft", "live", "deprecated", "retired")
 
 
+_Named = TypeVar("_Named")
+
+
+def named_in_domain(
+    named: list[_Named], domain_id: str, domain_of: Callable[[_Named], str | None]
+) -> list[_Named]:  # REQ-1634
+    """Of the tables a data product's member name answers to, the ones it means: table names are
+    per domain (REQ-433), so those of the product's own domain. Where its domain has none, every
+    table of the name, for the caller to refuse by the domain it is in."""
+    return [t for t in named if domain_of(t) == domain_id] or named
+
+
 class DataProduct(BaseModel):  # REQ-1634
     id: str
     domain_id: str  # required FK — a data product has exactly one owning domain
@@ -754,9 +766,9 @@ class DataProduct(BaseModel):  # REQ-1634
     # REQ-2180: the freshness every contract of the product promises: a read trails its source
     # by at most this many seconds. None: each dataset's own (its cache_ttl).
     freshness: int | None = Field(default=None, gt=0)
-    # REQ-1634: the product's members, many-to-many: the tables and views it holds, each named as a
-    # relationship names a table (its alias, else its table name) or as source.schema.table where
-    # that is not unique, and the commands, by name. A
+    # REQ-1634: the product's members, many-to-many: the tables and views it holds, each named by
+    # the name it has in the product's domain (its alias, else its table name) or as
+    # source.schema.table where that is not unique there, and the commands, by name. A
     # member joins only products of its own domain. The product owns its membership: these lists
     # are the one place it is declared.
     tables: list[str] = Field(default_factory=list)
@@ -4892,10 +4904,10 @@ class ProvisaConfig(BaseModel):
 
     @model_validator(mode="after")
     def _products_list_members_of_their_domain(self) -> "ProvisaConfig":
-        # REQ-1634: a member joins only products of its own domain. A product listing a table or
-        # command this configuration declares in another domain is refused as it is read; one the
-        # configuration does not declare is held to the same rule where the members are stored
-        # (data_product.set_members).
+        # REQ-1634: a member joins only products of its own domain, and its name is read there. A
+        # product listing a table or command this configuration declares only in another domain is
+        # refused as it is read; one the configuration does not declare is held to the same rule
+        # where the members are stored (data_product.set_members).
         tables: dict[str, list[Table]] = {}
         for t in self.tables:
             tables.setdefault(t.alias or t.table_name, []).append(t)
@@ -4903,7 +4915,8 @@ class ProvisaConfig(BaseModel):
         commands = {f.name: f for f in self.functions}
         for product in self.data_products:
             for name in product.tables:
-                for t in tables.get(name, []):
+                named = tables.get(name, [])
+                for t in named_in_domain(named, product.domain_id, lambda t: t.domain_id):
                     if t.domain_id and t.domain_id != product.domain_id:
                         raise ValueError(
                             f"data product {product.id!r} lists table {name!r}, which is in domain "

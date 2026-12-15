@@ -215,19 +215,20 @@ class AuditRecord:
         row_count: int | None,
         region: str | None,
         cache_age: int | None,
-        cache_replicas: str | None,
+        cache_reads: str | None,
     ) -> "AuditRecord":
         """This record, made before its request's outcome was known, with that outcome. Called by
         the queue on the writer's thread. ``region`` None: the region this record names.
         ``cache_age``: how old the rows are, in seconds, when the response cache answered it
-        (``provenance.data_age``); None: what this record says. ``cache_replicas``: the replicas
-        that answer was built from, the JSON its entry keeps (``cache.store.CachedResult``)."""
+        (``provenance.data_age``); None: what this record says. ``cache_reads``: what each
+        statement the record is of was read from for that answer, a list, as the JSON its entry
+        keeps (``cache.store.CachedResult.reads``)."""
         from provisa.audit.provenance import cached_age
 
         data_age = self.data_age
         if cache_age is not None:
-            assert cache_replicas is not None  # the adapter gives both, or neither (hit.rs)
-            data_age = cached_age(cache_age, json.loads(cache_replicas))
+            assert cache_reads is not None  # the adapter gives both, or neither (hit.rs)
+            data_age = cached_age(cache_age, json.loads(cache_reads))
         return replace(
             self,
             user_id=user_id,

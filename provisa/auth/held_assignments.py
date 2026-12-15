@@ -30,6 +30,8 @@ only as a scope its owner still holds, on every transport, and a scope the owner
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from provisa.auth.models import AuthIdentity, RoleAssignment
@@ -185,7 +187,7 @@ async def is_bootstrap_claimant(state: Any, user_id: str) -> bool:  # REQ-1266, 
     return row is not None and row[0] == user_id
 
 
-def _root_org_id(state: Any) -> str:  # REQ-1286
+def root_org_id(state: Any) -> str:  # REQ-1286
     """The deployment's own org: ``config.default_org_id`` when set, else the control plane's
     ``org_id`` (as auth.wiring resolves it for the HTTP middleware)."""
     config = getattr(state, "config", None)
@@ -257,7 +259,7 @@ async def held_assignments(
             claimant=await is_bootstrap_claimant(state, identity.user_id),
             org_id=org_id,
             # A single-tenant deployment has no tenant org (as the HTTP middleware reads it).
-            root_org_id=_root_org_id(state) if getattr(state, "multitenancy", False) else None,
+            root_org_id=root_org_id(state) if getattr(state, "multitenancy", False) else None,
             # The roles are judged by the state the sign-in is served by, the one every other
             # read here takes.
             roles_now=lambda: state.roles,
@@ -267,9 +269,27 @@ async def held_assignments(
             reset_current_org(token)
 
 
+@dataclass(frozen=True)
+class SignIn:
+    """What a sign-in holds."""
+
+    acts_as: str
+    may_name: list[str]
+    ends: datetime | None  # REQ-2077: when the first of the grants read for it ends
+
+
 async def sign_in_roles(
     state: Any, identity: AuthIdentity, org_id: str | None
 ) -> tuple[str, list[str]]:  # REQ-273, REQ-1263, REQ-120
+    """What a sign-in acts as and the roles it may name (:func:`sign_in`), for a transport that
+    signs in on each call."""
+    holds = await sign_in(state, identity, org_id)
+    return holds.acts_as, holds.may_name
+
+
+async def sign_in(
+    state: Any, identity: AuthIdentity, org_id: str | None
+) -> SignIn:  # REQ-273, REQ-1263, REQ-120
     """What a sign-in holds on a transport that is not the HTTP API: its first role, and the roles
     it may name (that role first), read on every sign-in. One that names none acts as the union of
     the roles it may name (:func:`default_request`, REQ-2155).
@@ -291,20 +311,22 @@ async def sign_in_roles(
         raise PermissionError("identity matched no role and no default_role is configured")
     mapped = resolve_role(identity, auth.get("role_mapping", []), default_role)
     provisa_held = auth.get("assignments_source", CLAIMS) == PROVISA
-    held = list(dict.fromkeys(a.role_id for a in await held_assignments(state, identity, org_id)))
+    assignments = await held_assignments(state, identity, org_id)
+    ends = min((a.expires_at for a in assignments if a.expires_at is not None), default=None)
+    held = list(dict.fromkeys(a.role_id for a in assignments))
     live = live_scopes(identity, held)
     if live is not None:
         if not live:
             from provisa.security.role_probe import NOT_PERMITTED
 
             raise PermissionError(NOT_PERMITTED)
-        return live[0], live
+        return SignIn(live[0], live, ends)
     if provisa_held:
         if not held:
             raise NoRoleHeld(identity.user_id)
         if mapped not in held:
             mapped = held[0]
-    return mapped, [mapped, *[r for r in held if r != mapped]]
+    return SignIn(mapped, [mapped, *[r for r in held if r != mapped]], ends)
 
 
 def default_request(
@@ -337,7 +359,7 @@ async def may_act_cross_org(state: Any, identity: AuthIdentity) -> bool:  # REQ-
     REQ-1327)."""
     from provisa.security.rights import can_act_cross_org, capabilities_for_claims
 
-    held = await held_assignments(state, identity, _root_org_id(state))
+    held = await held_assignments(state, identity, root_org_id(state))
     return can_act_cross_org(
         capabilities_for_claims({a.role_id for a in held}, state.platform_roles)
     )

@@ -13,7 +13,7 @@ use ops_bind::Template;
 use ops_pgexec::{After, Failure, RawResult, Session};
 use ops_plans::{Digest, Digester, Epochs, Kept, KeptPlans, Key, Registry, Room, Stage};
 use ops_redis::Store;
-use ops_token::Principals;
+use ops_token::{Principals, Watch};
 use tokio::sync::Notify;
 
 use crate::http::{Ask, FAILURE_HEADER};
@@ -112,8 +112,8 @@ pub struct Pending {
     pub rows: Option<u64>,
     /// How old the rows are, in seconds, when the response cache answered the statement.
     pub cache_age: Option<u64>,
-    /// With it, the replicas that answer was built from, as the JSON its entry keeps.
-    pub cache_replicas: Option<Box<str>>,
+    /// With it, what each statement of that answer was read from: a list, as the JSON its entry keeps.
+    pub cache_reads: Option<Box<str>>,
 }
 
 /// Takes the records of one plan, each already complete but for its `Pending`.
@@ -148,6 +148,19 @@ pub struct Seen {
     pub took: Duration,
     /// How long each root field's read took.
     pub reads: Vec<Duration>,
+    /// The rows the request's audit record counts.
+    pub rows: u64,
+    /// None for an answer its statements gave.
+    pub cached: Option<CachedTimes>,
+}
+
+/// How long an answer of the response cache took, without the time it was being sent.
+#[derive(Debug, Clone, Copy)]
+pub struct CachedTimes {
+    /// Finding it in the store, whole.
+    pub read: Duration,
+    /// Writing its document, its lists read from the store as they are written.
+    pub written: Duration,
 }
 
 /// Takes what the server's span and the metrics of each of a plan's requests are written from.
@@ -300,8 +313,8 @@ fn shape(ask: &Ask<'_>, bound: &[Box<str>]) -> Option<Digest> {
 /// How a secured deployment's callers are known.
 pub struct Secured {
     pub principals: Arc<Principals>,
-    /// The control plane's own, for the read of the access stamps.
-    pub connections: Arc<dyn Connections>,
+    /// The access stamps as this worker's watcher last read them.
+    pub watch: Arc<Watch>,
     /// The authentication configuration's generation.
     pub rules: u64,
 }

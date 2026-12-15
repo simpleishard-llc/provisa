@@ -114,9 +114,10 @@ _READERS: dict[str, tuple[str, str]] = {
     "clickhouse": ("provisa.executor.drivers.clickhouse", "typed_rows"),
 }
 _READER_OF = {function: name for name, function in _READERS.items()}
-# The engines whose rows are read from another Arrow form than their Arrow clients are streamed:
+# The engines and sources whose rows are read from another Arrow form than their Arrow clients are streamed:
 # what gives the batches the rows are read from in that form.
 _STREAMED_AS: dict[str, tuple[str, str]] = {
+    "duckdb": ("provisa.executor.drivers.duckdb_arrow", "client_export"),
     "duckdb-engine": ("provisa.executor.drivers.duckdb_arrow", "client_export"),
 }
 
@@ -533,8 +534,8 @@ class _Target:
     org_id: str | None
     ttl: int
     table_ids: set[int]
-    # The replicas the statement's rows were read from, asked once the stream has drained.
-    replicas: Callable[[], list[dict[str, str]]]
+    # What the statement's rows were read from, asked once the stream has drained.
+    read: Callable[[], dict[str, Any]]
 
 
 class ResponseCacheTee:
@@ -689,7 +690,7 @@ class ResponseCacheTee:
             ttl=t.ttl,
             table_ids=t.table_ids,
             org_id=t.org_id,
-            replicas=[t.replicas()],
+            reads=[t.read()],
         )
 
 
@@ -701,9 +702,9 @@ def new_tee(
     table_ids: set[int],
     bound: int,
     run: Callable[[Coroutine[Any, Any, Any]], Any] | None,
-    replicas: Callable[[], list[dict[str, str]]],
+    read: Callable[[], dict[str, Any]],
 ) -> ResponseCacheTee:
-    return ResponseCacheTee(_Target(store, key, org_id, ttl, table_ids, replicas), bound, run)
+    return ResponseCacheTee(_Target(store, key, org_id, ttl, table_ids, read), bound, run)
 
 
 __all__ = [

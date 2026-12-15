@@ -59,6 +59,13 @@ class DuckStore:
     async def read(self, statement: exp.Expr) -> list[tuple]:
         return self.db.cursor().execute(transpile(statement, "duckdb", generated=False)).fetchall()
 
+    async def exists(self, schema_name: str, table_name: str) -> bool:
+        found = self.db.cursor().execute(
+            "SELECT 1 FROM information_schema.tables WHERE table_schema = ? AND table_name = ?",
+            [schema_name, table_name],
+        )
+        return found.fetchone() is not None
+
 
 async def sections_of(conn: Any, allowed: AbstractSet[str] | None) -> list[tuple]:
     """The sections of the kept, ready documents a role whose domains are ``allowed`` (None: every
@@ -102,12 +109,13 @@ async def caller_library(
     hidden: Collection[str] = (),
     domains: Sequence[str] = ("d",),
     reads: list[str] | None = None,
+    not_ready: Collection[str] = (),
 ) -> retrieve.Library:
     """The sections a role whose domains are ``allowed`` reads, each domain of ``domains`` holding
     a copy of them in its own sections table and companion, as a document related to several
     domains is held. ``hidden`` are section ids the caller's row rules hide: their rows are not in
     the caller's read, while their embeddings are in the companion. ``reads`` collects every
-    statement the caller ran."""
+    statement the caller ran. The domains of ``not_ready`` have no embeddings table yet."""
     rows = await sections_of(conn, allowed)
     # One thread each: a test builds many of these, and DuckDB's default is a thread per core.
     db = duckdb.connect(config={"threads": 1})
@@ -127,15 +135,17 @@ async def caller_library(
                     [key, heading, page, path, parent, body],
                 )
         companion = Companion(n, domain, "library_sections", "body")
-        await declare(companions, companion)
+        if domain not in not_ready:
+            await declare(companions, companion)
         texts = [
             KeyedText(key, body, hashlib.sha256(body.encode()).hexdigest())
             for key, _document_id, _ordinal, _heading, _page, body, _path, _parent in rows
         ]
         dimensions = len((await embedder.embed([texts[0].text]))[0]) if texts else 1
-        await refresh_rows(
-            companions, companion, texts, embedder.model, dimensions, embedder.embed, now=NOW
-        )
+        if domain not in not_ready:
+            await refresh_rows(
+                companions, companion, texts, embedder.model, dimensions, embedder.embed, now=NOW
+            )
         tables.append(
             retrieve.SectionTable(
                 column=SearchColumn(

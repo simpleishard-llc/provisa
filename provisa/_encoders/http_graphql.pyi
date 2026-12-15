@@ -17,7 +17,7 @@ from provisa._encoders.bind import Template
 from provisa._encoders.pgexec import Lender
 from provisa._encoders.plans import Epochs
 from provisa._encoders.redis import Store
-from provisa._encoders.token import Principals
+from provisa._encoders.token import Principals, Watch
 
 _Address = tuple[str, int]
 _Headers = list[tuple[str, str]]
@@ -109,8 +109,8 @@ class Org:
 @final
 class Front:
     """Everything a request is served with, published whole. ``orgs``: each org served here, with
-    the model stamp its runtime was loaded at. ``secured``: the kept principals, the control
-    plane's connections and the authentication settings' generation; None when every caller is
+    the model stamp its runtime was loaded at. ``secured``: the kept principals, the access stamps
+    this worker reads and the authentication settings' generation; None when every caller is
     ``anonymous`` in ``home``. ``batch_rows``: the rows Python reads of a statement before it
     answers; nothing of an answer is sent before they are read. ``headers`` are an answer's after its Date, as they are sent, and
     ``origin_headers`` those for a page of another origin, before and after
@@ -122,7 +122,7 @@ class Front:
         orgs: list[tuple[Org, int]],
         *,
         home: str,
-        secured: tuple[Principals, Lender[Any], int] | None,
+        secured: tuple[Principals, Watch, int] | None,
         anonymous: str,
         timeout_s: float,
         batch_rows: int,
@@ -164,10 +164,25 @@ class Adapter:
 
     def take_traces(
         self,
-    ) -> list[tuple[Any, _Address, _Address, str | None, str | None, int, int, list[int]]]:
+    ) -> list[
+        tuple[
+            Any,
+            _Address,
+            _Address,
+            str | None,
+            str | None,
+            int,
+            int,
+            list[int],
+            int,
+            tuple[int, int] | None,
+        ]
+    ]:
         """Each request answered since the last call whose read was kept with a ``trace``: that,
         the client's and the server's addresses, the Host and User-Agent sent, when it began and
-        how long it took in nanoseconds, and how long each root field's read did."""
+        how long it took in nanoseconds, how long each root field's read did, the rows its audit
+        record counts, and for an answer the response cache gave how long finding it and writing
+        it took, without the time it was being sent."""
 
     def take_cut(self) -> list[tuple[str, str]]:
         """Each root field whose rows failed part way since the last call, and why."""

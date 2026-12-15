@@ -21,16 +21,18 @@ Adding a branded source registers no tables. Every table the schema offers is av
 the steward registers the ones wanted, as for any source.
 """
 
-# Requirements: REQ-1923, REQ-1875
+# Requirements: REQ-1923, REQ-1875, REQ-2282
 from __future__ import annotations
 
 import gzip
 import json
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
+from provisa.compiler.naming import apply_sql_name
 from provisa.graphql_remote.executor import NO_POLICY, ErrorPolicy
 from provisa.graphql_remote.mapper import map_schema
 
@@ -75,15 +77,15 @@ def check_setup(
     if unknown:
         raise SetupInvalid(label, unknown[0], f"setup takes no {unknown[0]!r}")
     values = {}
-    for field in fields:
-        value = given.get(field.name) or field.default
+    for asked in fields:
+        value = given.get(asked.name) or asked.default
         if not value:
-            raise SetupInvalid(label, field.name, f"setup needs {field.name!r}")
-        if not re.fullmatch(field.pattern, value):
+            raise SetupInvalid(label, asked.name, f"setup needs {asked.name!r}")
+        if not re.fullmatch(asked.pattern, value):
             raise SetupInvalid(
-                label, field.name, f"{field.name} {value!r} is not of the form {field.pattern}"
+                label, asked.name, f"{asked.name} {value!r} is not of the form {asked.pattern}"
             )
-        values[field.name] = value
+        values[asked.name] = value
     return values
 
 
@@ -124,6 +126,12 @@ class Brand:
     # Where scripts/bake_graphql_brand_schema.py introspects the shipped schema, for a brand
     # whose ``url`` is a template; empty for one whose ``url`` is the endpoint itself.
     schema_url: str = ""
+    # REQ-2282: the fields that are prose, as the schema spells them, by the GraphQL type of a
+    # table's rows; "*" names those of every type that has them. Registering a table tags their
+    # columns natural_language. A text the system also serves as HTML or as Markdown is named by
+    # its plain form alone. Empty for a system with no prose, which says so in
+    # provisa.sources.applications.
+    prose: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     def auth(self, token: str) -> dict:
         if self.auth_header is not None:
@@ -150,6 +158,13 @@ class Brand:
 
     def table_index(self, namespace: str) -> dict[str, dict]:
         return _table_index(self.id, namespace)
+
+    def row_type(self, namespace: str, table_name: str) -> str | None:
+        """The GraphQL type of the rows of ``table_name`` (its registered name, or the remote
+        field's as the remote spells it); None for a table the schema does not offer."""
+        index = self.table_index(namespace)
+        offered = index.get(table_name) or index.get(apply_sql_name(table_name))
+        return None if offered is None else offered["gql_type_name"]
 
 
 @dataclass(frozen=True, eq=False)
@@ -208,6 +223,23 @@ BRANDS: dict[str, Brand] = {
             overload_messages=("Something went wrong while executing your query",),
         ),
         max_object_depth=0,
+        prose={
+            "*": ("description", "bodyText"),
+            "CodeOfConduct": ("body",),
+            "Discussion": ("title",),
+            "Enterprise": ("readme",),
+            "Issue": ("title",),
+            "License": ("body",),
+            "MarketplaceListing": ("shortDescription", "fullDescription", "extendedDescription"),
+            "ProjectV2": ("shortDescription", "readme"),
+            "PullRequest": ("title",),
+            "RepositoryVulnerabilityAlert": ("dismissComment",),
+            "SavedReply": ("body",),
+            "SecurityAdvisory": ("summary",),
+            "SponsorshipNewsletter": ("subject", "body"),
+            "User": ("bio",),
+            "UserStatus": ("message",),
+        },
     ),
     "gitlab": Brand(
         id="gitlab",
@@ -224,6 +256,34 @@ BRANDS: dict[str, Brand] = {
         # GitLab prices every query (200 points for an anonymous caller, 250 with a token) and
         # refuses one over 10,000 characters.
         too_complex_messages=("Query has complexity of", "Query too large"),
+        # A commit's message is its title and its description, each a field of its own.
+        prose={
+            "*": ("description", "bio"),
+            "AiMessage": ("content",),
+            "AiSuggestedReviewer": ("reason",),
+            "AlertManagementAlert": ("title",),
+            "CiCatalogResourceVersion": ("readme",),
+            "CiRunner": ("maintenanceNote",),
+            "Commit": ("title",),
+            "DuoWorkflow": ("summary",),
+            "Epic": ("title",),
+            "GroupSavedReply": ("content",),
+            "Issue": ("title",),
+            "MergeRequest": ("title",),
+            "Note": ("body",),
+            "PackageMetadataAdvisory": ("title",),
+            "ProjectSavedReply": ("content",),
+            "Requirement": ("title",),
+            "SavedReply": ("content",),
+            "Timelog": ("summary",),
+            "Todo": ("body",),
+            "UserAchievement": ("awardMessage",),
+            "Vulnerability": ("title", "stateComment"),
+            "VulnerabilityStateTransitionType": ("comment",),
+            "WikiPage": ("content",),
+            "WorkItem": ("title",),
+            "WorkItemDescriptionTemplate": ("content",),
+        },
     ),
     "shopify": Brand(
         id="shopify",
@@ -254,6 +314,29 @@ BRANDS: dict[str, Brand] = {
         # Shopify prices every query and refuses one priced over 1,000 points: "Query cost is
         # 1850, which exceeds the single query max cost limit (1000)."
         too_complex_messages=("Query cost is",),
+        # An article's and a page's body are served as HTML alone; a page's bodySummary is the
+        # start of it.
+        prose={
+            "*": ("description", "note"),
+            "Article": ("summary", "body"),
+            "CashTrackingSession": ("openingNote", "closingNote"),
+            "Comment": ("body",),
+            "DraftOrder": ("note2",),
+            "Event": ("message",),
+            "FulfillmentEvent": ("message",),
+            "FulfillmentOrderMerchantRequest": ("message",),
+            "Page": ("body",),
+            "PointOfSaleDevicePaymentSession": ("openingNote", "closingNote"),
+            "ReturnLineItemType": ("customerNote", "returnReasonNote"),
+            "ShopifyPaymentsDisputeEvidence": (
+                "cancellationPolicyDisclosure",
+                "cancellationRebuttal",
+                "productDescription",
+                "refundPolicyDisclosure",
+                "refundRefusalExplanation",
+                "uncategorizedText",
+            ),
+        },
     ),
 }
 

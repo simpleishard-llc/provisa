@@ -280,7 +280,11 @@ class _Serving:
             principals = kept_principals.opened()
             if principals is None:
                 return None
-            secured = (principals.store, principals.lender, state.auth_reconfig_generation)
+            secured = (
+                principals.store,
+                principals.stamps,
+                state.auth_reconfig_generation,
+            )
         orgs = []
         for org_id, org in self._orgs.items():
             runtime = state.org_registry.get(org_id)
@@ -444,7 +448,7 @@ async def _begin(state: Any) -> None:
     if state.admin_db is not None and state.admin_db.engine.dialect.name == "postgresql":
         from provisa.auth import kept_principals
 
-        await kept_principals.open_store(state)
+        kept_principals.open_store(state)
     _serving.start(state)
 
 
@@ -457,7 +461,7 @@ async def stop() -> None:
     await _serving.stop()
     from provisa.auth import kept_principals
 
-    await kept_principals.close_store()
+    kept_principals.close_store()
 
 
 def served() -> int:
@@ -777,6 +781,8 @@ _MORE_THAN_A_READ = (
     "warnings",
     "cache_zone",
     "replicas_read",
+    "stored_views",
+    "views_read",
     "answered_in",
     "pk_bounds",
     "optimizations",
@@ -792,14 +798,16 @@ _MORE_THAN_A_READ = (
 #: refuse it. ``warnings``, ``no_rows_yet``: Python gives no such answer from the cache.
 #: ``reads_session``: the answer is the one caller's whose values the statement reads.
 #: ``cache_zone``: part of the cache's key that the session says and the request does not.
-#: ``replicas_read``, ``answered_in``, ``limit_outcome``: set by running the statement, so the
-#: answer was not the cache's. The others are a write, a delivery, or a read of several steps.
+#: ``replicas_read``, ``views_read``, ``answered_in``, ``limit_outcome``: set by running the
+#: statement, so the answer was not the cache's. The others are a write, a delivery, or a read of
+#: several steps.
 _OF_THE_RUN = frozenset(
     {
         "pk_bounds",  # the rows a table replicated by key is asked for
         "live_caps",  # the sources whose connections the run waits for (REQ-1909)
         "session_hints",  # the engine's settings: the request's own are refused by _check_request
         "scratch",  # what was landed for the statement to read, and nothing else reads (REQ-1986)
+        "stored_views",  # the views it would read the stored rows of
         "optimizations",  # what the statement reads in a table's place; a view: _check_answer
     }
 )

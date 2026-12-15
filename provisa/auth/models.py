@@ -75,6 +75,12 @@ class AuthIdentity:  # REQ-120
     # when each request must ask again (a directory is read every time, an unknown end): the
     # identity is then never kept for the compiled request path.
     proven_until: int | None = None
+    # REQ-2404: the second (Unix time) the presented credential itself ends, as its issuer wrote it:
+    # a token's ``exp``, a personal access token's expiry. None for a password and for a token
+    # without one. Not ``proven_until``, which may be sooner (the signing keys' own lifetime) and is
+    # None where each request asks a directory again. An open pgwire or Bolt connection ends at it
+    # (provisa.auth.standing).
+    credential_ends: int | None = None
 
 
 #: REQ-2404: ``proven_until`` of a credential with no end of its own.

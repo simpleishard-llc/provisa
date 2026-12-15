@@ -266,6 +266,15 @@ where
     Reader::Int(Arc::new(move |i| v[i].into()))
 }
 
+/// A REAL as PostgreSQL's JSON writes it: the double its shortest text names (0.1, not the
+/// 0.10000000149011612 it widens to).
+fn real_as_written(x: f32) -> f64 {
+    if !x.is_finite() {
+        return x as f64;
+    }
+    x.to_string().parse().expect("a finite f32's text is a number")
+}
+
 fn unit_ns(unit: &TimeUnit) -> i64 {
     match unit {
         TimeUnit::Second => 1_000_000_000,
@@ -280,6 +289,17 @@ fn offsets<O: OffsetSizeTrait>(o: &OffsetBuffer<O>) -> Vec<usize> {
 }
 
 impl Reader {
+    /// The reader of `a`, what a list, a struct or a map holds: a REAL as a row holds it there
+    /// (ir_arrow.reals_as_written), the double its shortest text names, as PostgreSQL's JSON
+    /// writes it; any other as [`Reader::read`] reads it.
+    fn member(f: &Field, a: &ArrayRef) -> Reader {
+        if *a.data_type() == DataType::Float32 && duckdb::Kind::of(f).is_none() {
+            let v = a.as_primitive::<Float32Type>().values().clone();
+            return Reader::Float(Arc::new(move |i| real_as_written(v[i])));
+        }
+        Reader::read(f, a)
+    }
+
     /// The reader of `a`, a column or child the field `f` declares.
     fn read(f: &Field, a: &ArrayRef) -> Reader {
         use DataType as D;
@@ -296,6 +316,13 @@ impl Reader {
             };
             let held = a.as_fixed_size_binary();
             return Reader::Py((0..a.len()).map(|i| if a.is_null(i) { Pv::Null } else { Pv::Str(uuid_text(held.value(i))) }).collect());
+        }
+        if f.metadata().get("ARROW:extension:name").is_some_and(|n| n == "arrow.bool8") {
+            let D::Int8 = a.data_type() else {
+                return Reader::Refused(format!("a boolean held as {}", a.data_type()));
+            };
+            let held = a.as_primitive::<Int8Type>();
+            return Reader::Bool(held.iter().map(|b| b.map(|b| b != 0)).collect());
         }
         match a.data_type() {
             D::Null => Reader::Null,
@@ -380,7 +407,7 @@ impl Reader {
                     .fields()
                     .iter()
                     .zip(s.columns())
-                    .map(|(f, c)| (f.name().clone(), Reader::read(f, c), c.logical_nulls()))
+                    .map(|(f, c)| (f.name().clone(), Reader::member(f, c), c.logical_nulls()))
                     .collect();
                 let mut names: Vec<&str> = children.iter().map(|c| c.0.as_str()).collect();
                 names.sort_unstable();
@@ -389,26 +416,26 @@ impl Reader {
             }
             D::List(f) => {
                 let l = a.as_list::<i32>();
-                Reader::List(offsets(l.offsets()), Box::new(Reader::read(f, l.values())), l.values().logical_nulls())
+                Reader::List(offsets(l.offsets()), Box::new(Reader::member(f, l.values())), l.values().logical_nulls())
             }
             D::LargeList(f) => {
                 let l = a.as_list::<i64>();
-                Reader::List(offsets(l.offsets()), Box::new(Reader::read(f, l.values())), l.values().logical_nulls())
+                Reader::List(offsets(l.offsets()), Box::new(Reader::member(f, l.values())), l.values().logical_nulls())
             }
             D::FixedSizeList(f, size) => {
                 let l = a.as_fixed_size_list();
                 let size = *size as usize;
                 let start = l.offset();
                 let offs = (0..=l.len()).map(|i| (start + i) * size).collect();
-                Reader::List(offs, Box::new(Reader::read(f, l.values())), l.values().logical_nulls())
+                Reader::List(offs, Box::new(Reader::member(f, l.values())), l.values().logical_nulls())
             }
             D::Map(entry, _) => {
                 let m = a.as_map();
                 let D::Struct(kv) = entry.data_type() else { return Reader::Refused("a map whose entries are no struct".into()) };
                 Reader::Map(
                     offsets(m.offsets()),
-                    Box::new(Reader::read(&kv[0], m.keys())),
-                    Box::new(Reader::read(&kv[1], m.values())),
+                    Box::new(Reader::member(&kv[0], m.keys())),
+                    Box::new(Reader::member(&kv[1], m.values())),
                     m.values().logical_nulls(),
                 )
             }
@@ -487,7 +514,9 @@ impl Reader {
             }
             Reader::Time(f) => {
                 let us = f(i);
-                if !(0..DAY_US).contains(&us) {
+                // 24:00:00 is a time PostgreSQL holds, and a row holds as its text
+                // (duckdb_arrow._time).
+                if !(0..=DAY_US).contains(&us) {
                     return Err(EncErr::Value(format!("time {us}us is out of range")));
                 }
                 V::Time(Clock { us, sub_ns: 0 })
@@ -625,7 +654,7 @@ fn py_type(v: &V) -> &'static str {
         V::Nested(..) => "list",
         V::Json(J::Obj(_)) => "dict",
         V::Json(_) => "list",
-        V::Py(Pv::Dict(_)) => "dict",
+        V::Py(Pv::Dict(_) | Pv::Map(_)) => "dict",
         V::Py(_) => "list",
     }
 }
@@ -744,6 +773,7 @@ fn to_bool(v: &V) -> bool {
         V::Json(_) => unreachable!(),
         V::Py(Pv::List(items)) => !items.is_empty(),
         V::Py(Pv::Dict(entries)) => !entries.is_empty(),
+        V::Py(Pv::Map(entries)) => !entries.is_empty(),
         V::Py(_) => unreachable!(),
     }
 }
@@ -794,6 +824,22 @@ fn write_str(v: &V, out: &mut Vec<u8>) -> R<()> {
     Ok(())
 }
 
+/// A map's key as the name its JSON object gives it: a scalar's text, a date past Python's
+/// calendar the text PostgreSQL's JSON writes of it, a list or a struct its compact JSON.
+fn key_name(f: &FieldDesc, key: &V) -> R<String> {
+    let mut k = Vec::new();
+    match key {
+        V::Past(p) => p.json_str(&mut k),
+        V::PastText(_, iso) => k.extend_from_slice(iso.as_bytes()),
+        V::Str(_) | V::Int(_) | V::BigInt(_) | V::Float(_) | V::Bool(_) | V::Dec(_) | V::Date(..) | V::Ts(_) | V::Time(_) => {
+            write_str(key, &mut k)?
+        }
+        V::Nested(..) | V::Py(_) => write_json(f, key, None, &mut k)?,
+        _ => return type_err("a map key of type", key),
+    }
+    Ok(String::from_utf8(k).unwrap())
+}
+
 /// grpc/server._json_value, written as json.dumps(..., ensure_ascii=False, separators=(",", ":"))
 /// writes it: an array, struct or map with what it holds, a decimal as its exact text, a date or
 /// time as PostgreSQL's json writes it, an interval and bytes as their text. `mask` is a read
@@ -835,8 +881,10 @@ fn write_json(f: &FieldDesc, v: &V, mask: Option<&Mask>, out: &mut Vec<u8>) -> R
             pyfmt::date_str(*d, o);
             Ok(())
         })?,
+        // at microseconds, truncated, as PostgreSQL's JSON writes a timestamp and REST and pgwire
+        // write a nested one: a nanosecond's digits past it are no row's
         V::Ts(t) => string(out, &|o| {
-            pyfmt::datetime_str(t.local, t.offset, b'T', true, o);
+            pyfmt::datetime_str(pyfmt::Clock { sub_ns: 0, ..t.local }, t.offset, b'T', true, o);
             Ok(())
         })?,
         V::Past(p) => string(out, &|o| {
@@ -917,26 +965,21 @@ fn write_json(f: &FieldDesc, v: &V, mask: Option<&Mask>, out: &mut Vec<u8>) -> R
             out.push(b']');
         }
         V::Nested(Reader::Map(o, keys, values, nulls), i) => {
-            // a list of (key, value) tuples: a dict keyed by str(key), or [] when empty; a read
-            // mask selects nothing inside one (_restrict_decoded keeps a tuple as it is)
-            if o[*i] == o[*i + 1] {
-                out.extend_from_slice(b"[]");
-                return Ok(());
-            }
+            // an object keyed by str(key), as a row's dict is; a read mask selects its keys
             let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
             for j in o[*i]..o[*i + 1] {
-                let key = keys.get(j)?;
-                let mut k = Vec::new();
-                match key {
-                    V::Past(p) => p.json_str(&mut k),
-                    V::Str(_) | V::Int(_) | V::BigInt(_) | V::Float(_) | V::Bool(_) | V::Dec(_) | V::Date(..) | V::Ts(_) | V::Time(_) => {
-                        write_str(&key, &mut k)?
+                let name = key_name(f, &keys.get(j)?)?;
+                let below = match mask.map(|m| m.get(&name)) {
+                    None => None,
+                    Some(Some(below)) => below.as_ref(),
+                    Some(None) => {
+                        values.check_if(nulls, j)?;
+                        continue;
                     }
-                    _ => return type_err("a map key of type", &key),
-                }
+                };
                 let mut item = Vec::new();
-                write_item(f, values, nulls, j, None, &mut item)?;
-                json::put(&mut entries, String::from_utf8(k).unwrap(), item);
+                write_item(f, values, nulls, j, below, &mut item)?;
+                json::put(&mut entries, name, item);
             }
             out.push(b'{');
             for (n, (k, item)) in entries.iter().enumerate() {
@@ -960,6 +1003,33 @@ fn write_json(f: &FieldDesc, v: &V, mask: Option<&Mask>, out: &mut Vec<u8>) -> R
                 write_cell(f, item, mask, out)?;
             }
             out.push(b']');
+        }
+        V::Py(Pv::Map(entries)) => {
+            // a dict keyed by what is no str: an object keyed by each key's name, as from Arrow
+            let mut named: Vec<(String, Vec<u8>)> = Vec::new();
+            for (key, item) in entries {
+                let name = key_name(f, &pv_value(key))?;
+                let below = match mask {
+                    None => None,
+                    Some(m) => match m.get(&name) {
+                        Some(below) => below.as_ref(),
+                        None => continue,
+                    },
+                };
+                let mut written = Vec::new();
+                write_cell(f, item, below, &mut written)?;
+                json::put(&mut named, name, written);
+            }
+            out.push(b'{');
+            for (n, (k, item)) in named.iter().enumerate() {
+                if n > 0 {
+                    out.push(b',');
+                }
+                json::write_str(k, false, out);
+                out.push(b':');
+                out.extend_from_slice(item);
+            }
+            out.push(b'}');
         }
         V::Py(Pv::Dict(entries)) => {
             out.push(b'{');
@@ -1003,7 +1073,7 @@ fn pv_value(p: &Pv) -> V<'_> {
         Pv::Ts(t) => V::Ts(*t),
         Pv::Time(c) => V::Time(*c),
         Pv::Interval(m, d, us) => V::Interval(*m, *d, *us),
-        Pv::List(_) | Pv::Dict(_) => V::Py(p),
+        Pv::List(_) | Pv::Dict(_) | Pv::Map(_) => V::Py(p),
     }
 }
 
