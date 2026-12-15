@@ -148,3 +148,45 @@ def test_profile_write(control_plane):
     out = io.StringIO()
     pstats.Stats(prof, stream=out).sort_stats("cumulative").print_stats(45)
     raise AssertionError(f"PROFILE {per:.0f}us/record\n{out.getvalue()}")
+
+
+@pytest.mark.parametrize("burners", [0, 4])
+@pytest.mark.parametrize("rep", range(3))
+def test_ratio(control_plane, rep, burners):
+    import asyncio
+    import subprocess
+    import sys
+
+    from provisa.core.env_store import get_env
+
+    procs = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(burners)]
+    db = control_plane.org()
+    platform = control_plane.platform
+    writer = AuditWriter(interval_s=0.002, retry_s=0.05).start()
+    loop = asyncio.new_event_loop()
+    try:
+        writer.enqueue(_record(0, db, platform))
+        assert writer.flush(10.0), writer.status()
+        assert loop.run_until_complete(get_env(platform, "default", "prod")) is not None
+        write_s = read_s = 0.0
+        with heap_frozen_as_a_ready_worker_freezes_it():
+            for start in range(0, RECORDS, PER_BATCH):
+                cpu = time.process_time()
+                for n in range(start, start + PER_BATCH):
+                    writer.enqueue(_record(n + 1, db, platform))
+                assert writer.flush(10.0), writer.status()
+                mid = time.process_time()
+                loop.run_until_complete(get_env(platform, "default", "prod"))
+                write_s += mid - cpu
+                read_s += time.process_time() - mid
+    finally:
+        writer.close(10.0)
+        loop.close()
+        for p in procs:
+            p.kill()
+    per_record = write_s / RECORDS * 1e6
+    per_read = read_s / (RECORDS // PER_BATCH) * 1e6
+    raise AssertionError(
+        f"RATIO burners={burners} rep={rep} record={per_record:.0f}us read={per_read:.0f}us "
+        f"ratio={per_record / per_read:.2f} load={os.getloadavg()}"
+    )

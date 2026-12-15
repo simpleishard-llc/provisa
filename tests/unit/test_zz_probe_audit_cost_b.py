@@ -10,4 +10,4 @@
 
 """Probe copy (temporary, job audit-cost-bound)."""
 
-from tests.unit.test_zz_probe_audit_cost import test_probe  # noqa: F401
+from tests.unit.test_zz_probe_audit_cost import test_probe, test_ratio  # noqa: F401
