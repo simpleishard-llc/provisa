@@ -780,7 +780,10 @@ def _sql_type_to_bvtype(type_str: str) -> BVType:
     # A parameterized type name (DuckDB's "DECIMAL(18,2)", "NUMERIC(10,2)", "VARCHAR(20)",
     # "TIMESTAMP(3)") names the same wire type as its bare base: an exact lookup missed it and fell
     # to TEXT, whose binary converter then crashed on a Decimal. Array suffixes ("[]") are kept.
-    type_str = re.sub(r"\s*\([^)]*\)", "", type_str).strip()
+    # A struct's members have parameters of their own (STRUCT(a DECIMAL(18,2))): from within out.
+    while (bare := re.sub(r"\s*\([^()]*\)", "", type_str)) != type_str:
+        type_str = bare
+    type_str = type_str.strip()
     if type_str in _TYPE_TO_BVTYPE:
         return _TYPE_TO_BVTYPE[type_str]
     # A 4-byte integer is advertised as int4 (OID 23), not widened to int8: a REQ-1863 passthrough
