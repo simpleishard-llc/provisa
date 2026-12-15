@@ -3605,7 +3605,6 @@ def _carry_by_source(statement: Any, marked: Any = None) -> Any:
             exp.Star(), exp.alias_(exp.true(), _ident(_MERGE_READ)), copy=False
         ).from_(using.copy(), copy=False)
         marked = _aliased(exp.Subquery(this=wrapped), alias)
-    from provisa.compiler.sql_rewrite import RULE_FREE
 
     target = statement.this
     own = {target.alias_or_name, target.name}
