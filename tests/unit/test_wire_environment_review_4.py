@@ -316,7 +316,9 @@ async def test_an_mcp_environment_owner_is_offered_and_may_call_what_owning_conf
     monkeypatch.setattr("provisa.api.env_routing._existing_env", _existing)
     monkeypatch.setattr("provisa.core.env_authority.owns_environment", _owns)
     state = _state()
-    state.admin_db = object()
+    # grace is pinned to nothing: a token's environment serves only once the pin is read
+    # (REQ-1596, a pin outranks a token).
+    state.admin_db = _Memberships(pin=None)
     async with _serving(state) as (_mcp, connect):
         async with connect("?tools=full", token="grace") as session:
             names = {t.name for t in (await session.list_tools()).tools}
