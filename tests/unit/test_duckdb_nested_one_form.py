@@ -201,7 +201,7 @@ async def test_grpc_answers_a_nested_value_alike_from_arrow_and_rows(type_name, 
 @pytest.mark.parametrize("held", ["arrow", "rows"])
 @pytest.mark.parametrize("value", ["TIME '24:00:00'", "{'f': TIME '24:00:00'}"])
 def test_rest_answers_the_end_of_the_day_as_postgresql_holds_it(value, held):
-    result = _read(f"{value}")
+    result = _read(value)
     sent = _rest(result if held == "arrow" else _rows_of(result))
     assert sent in ("24:00:00", {"f": "24:00:00"})
 

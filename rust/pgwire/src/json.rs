@@ -52,6 +52,16 @@ fn check_field(f: &Field) -> Result<(), ()> {
     check_dumpable(f.data_type())
 }
 
+/// A REAL as PostgreSQL's JSON writes it: the double its shortest text names (0.1, not the
+/// 0.10000000149011612 it widens to), as a row holds a REAL a list, struct or map holds
+/// (ir_arrow.reals_as_written).
+pub fn real_as_written(x: f32) -> f64 {
+    if !x.is_finite() {
+        return x as f64;
+    }
+    x.to_string().parse().expect("a finite f32's text is a number")
+}
+
 /// A float as JSON holds it: one that is not finite is no JSON number, but its text.
 pub fn float(x: f64, out: &mut Vec<u8>) {
     if x.is_finite() {
@@ -136,10 +146,7 @@ pub fn dumps(arr: &dyn Array, i: usize, out: &mut Vec<u8>) -> R<()> {
         DataType::UInt16 => int!(UInt16Array),
         DataType::UInt32 => int!(UInt32Array),
         DataType::UInt64 => int!(UInt64Array),
-        DataType::Float32 => float(
-            arr.as_any().downcast_ref::<Float32Array>().unwrap().value(i) as f64,
-            out,
-        ),
+        DataType::Float32 => float(real_as_written(arr.as_any().downcast_ref::<Float32Array>().unwrap().value(i)), out),
         DataType::Float64 => float(arr.as_any().downcast_ref::<Float64Array>().unwrap().value(i), out),
         DataType::Utf8 => string(arr.as_any().downcast_ref::<StringArray>().unwrap().value(i), out),
         DataType::LargeUtf8 => string(arr.as_any().downcast_ref::<LargeStringArray>().unwrap().value(i), out),
