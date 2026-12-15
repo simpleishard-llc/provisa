@@ -14,6 +14,8 @@ pgbench script, pgbench's log read over a window, the rows of both sides, and th
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -202,3 +204,19 @@ def test_the_table_names_queueing_under_load_and_shows_every_part_s_cpu() -> Non
     assert "queueing included" in lines[3]
     assert "| 0.100, 0.200 | 0.100, 0.300, 0.200 |" in lines[2]
     assert lines[3].endswith("| -; provisa |")
+
+
+def test_the_raw_comparison_is_a_stage_of_the_timed_run(tmp_path: Path) -> None:
+    """``timing.sh --stages raw``: one VM whose job smokes the comparison, then runs it whole."""
+    out, home = tmp_path / "out", tmp_path / "home"
+    home.mkdir()
+    asked = ["--ref", "abc", "--stages", "raw"]
+    env = os.environ | {"SPOT_BENCH": "true", "OUT": str(out)}
+    subprocess.run(["bash", str(BENCH / "timing.sh"), *asked], check=True, env=env)
+    (home / "step.sh").write_text('step() { echo "$*" >> ~/steps; }; finish() { :; }\n')
+    job = ["bash", str(out / "timing-job.sh")]
+    subprocess.run(job, check=True, env=os.environ | {"HOME": str(home), "REF": "abc"})
+    steps = (home / "steps").read_text().splitlines()
+    assert [s.split()[0] for s in steps] == ["setup", "smoke-raw", "raw"]
+    assert steps[1].startswith("smoke-raw bench raw_bench.py smoke-raw ")
+    assert steps[2] == "raw bench raw_bench.py raw"
