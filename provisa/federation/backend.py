@@ -945,6 +945,7 @@ class EngineBackend:
             file_glob_tables=getattr(source, "file_glob_tables", []) or [],
             # REQ-1909: read directly by DuckDBPostgresConnector.details.
             max_live_concurrency=source.max_live_concurrency,
+            pool_max=source.pool_max,  # REQ-1909: read directly by DuckDBPostgresConnector.details
             # REQ-1997: read by the sandbox check every attach passes (engine.resolve).
             download_from=source.download_from,
             schema_name=schema_name,
