@@ -257,11 +257,44 @@ def _read_until_open(sql: str) -> tuple[list[str], str]:
     return [], sql
 
 
+def _opens_where_a_credential_stands(read: list[str], before: str, rest: str) -> bool:
+    """Whether the quote or comment never closed that ``rest`` begins with (``before`` is written
+    before it, and says ``read`` outside its literals) opens where a credential stands: after a
+    credential's field and a join (in the parentheses that may wrap the value), or after the
+    field with nothing between. A literal between is no field's value position."""
+    from sqlglot.dialects.postgres import Postgres
+
+    from provisa.security.credential_positions import names_a_credential
+
+    tokens = Postgres().tokenize(before)
+    if tokens and tokens[-1].token_type in _STRING_TYPES:
+        # A literal right before the quote is continued by it ('' inside a literal): the
+        # quote that never closes is that literal's own.
+        if not (rest.startswith("'") and tokens[-1].end + 1 == len(before)):
+            return False
+        tokens = tokens[:-1]
+    if not read or not tokens:
+        return False
+    end = len(read)
+    while end > 0 and read[end - 1] == "(":
+        end -= 1
+    field = end - 1
+    while field >= 0 and read[field] and set(read[field]) <= set("=:<>!"):
+        field -= 1
+    if field < 0 or not names_a_credential(read[field].lower()):
+        return False
+    joined = "".join(read[field + 1 : end])
+    return joined in _JOINED or (not joined and end == len(read))
+
+
 def test_no_written_comment_or_quote_hides_a_table():
     """A generated family: every field name, join and opener before a read, every closer after.
     What the statement says outside its literals is kept token for token; where the tokenizer
     reads no statement, so up to the quote or comment it never closes, and what follows that is
-    kept as written (REQ-2087, amended 2026-12-15: a literal closed before it is a literal)."""
+    kept as written (REQ-2087, amended 2026-12-15: a literal closed before it is a literal),
+    unless it opens where a credential stands: then everything from it to the end is hidden
+    (REQ-2087, amended 2026-12-15: an unclosed literal hides to the end everywhere)."""
+    marker = "[REDACTED:credential_field]"
     r = random.Random(11)
     for _ in range(3000):
         before = (
@@ -275,7 +308,13 @@ def test_no_written_comment_or_quote_hides_a_table():
             read, rest = _read_until_open(sql)
             # A name the never-closed quote's "" continues is part of that quote, not a name read.
             continued = bool(read) and rest.startswith('"') and read[-1].startswith('"')
-            hidden = _credential_names_hidden(read[:-1] if continued else read)
+            opened = read[:-1] if continued else read
+            hidden = _credential_names_hidden(opened)
+            before = sql[: len(sql) - len(rest) - (len(read[-1]) if continued else 0)]
+            if _opens_where_a_credential_stands(opened, before, rest):
+                assert out.endswith(marker), (sql, out)
+                assert _code(out[: -len(marker)]) == hidden, (sql, out)
+                continue
             expected = (hidden + read[-1:] if continued else hidden), rest
             assert _read_until_open(out) == expected, (sql, out)
         else:
@@ -641,9 +680,13 @@ def test_a_statement_of_another_language_keeps_what_it_read(language, statement)
             "SELECT /* /* */ password = ' */ ssn FROM hr.payroll /* ' */",
             "SELECT /* /* */ password = ' */ ssn FROM hr.payroll /* ' */",
         ),
+        # The quote after password= never closes inside the dollar-quoted body, which is read
+        # as SQL: the rest of the body is hidden, and nothing outside it (REQ-2087, amended
+        # 2026-12-15: an unclosed literal hides to the end everywhere).
         (
             "SELECT ssn FROM hr.payroll WHERE note = $q$ password=' $q$ AND x = '\\'",
-            "SELECT ssn FROM hr.payroll WHERE note = $q$ password=' $q$ AND x = '\\'",
+            "SELECT ssn FROM hr.payroll WHERE note = $q$ password=[REDACTED:credential_field]$q$"
+            " AND x = '\\'",
         ),
     ],
 )

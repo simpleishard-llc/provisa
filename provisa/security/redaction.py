@@ -711,10 +711,11 @@ def _in_literals(
 #: dollar signs.
 _BARE_NAME = re.compile(r"[^\W\d][\w$]*+")
 #: A word that may name a credential's field or begin where one is written: one holding a mark of a
-#: credential's name (:func:`credential_positions.names_a_credential` decides), or IDENTIFIED.
+#: credential's name (:func:`credential_positions.names_a_credential` decides), or IDENTIFIED; with
+#: the dotted parts of a setting's name after it (Spark's ``spark.hadoop.fs.s3a.secret.key``).
 _TRIGGER = re.compile(
     r"(?i)(?<![\w$])(?=[^\W\d])[\w$]*?(?:pass|pw|secret|token|key|credential|authoriz|identified)"
-    r"[\w$]*+"
+    r"[\w$]*+(?:\.(?=[^\W\d])[\w$]++)*+"
 )
 #: What a statement holds in lower case wherever a credential may be written in it.
 _TRIGGER_MARKS = (
@@ -741,6 +742,8 @@ _STATEMENT_START = re.compile(r"(?i)(?<![\w$.\"])(?:alter|create)(?![\w$\"])")
 #: What stands unquoted after a credential's field and a join that is no name: it begins with a
 #: digit (``12345678``, SQL Server's hashed ``0x0100...``).
 _NUMBER_VALUE = re.compile(r"\d[^\s;,()'\"]*+")
+#: MySQL's character set introducer before a string: ``_utf8mb4'x'``, ``_binary 'x'``.
+_INTRODUCER = re.compile(r"_[A-Za-z0-9]++(?=\s*+['\"])")
 #: A plain literal as MySQL reads one: a backslash escapes the character after it.
 _MYSQL_LITERAL = re.compile(r"'(?:[^'\\]|\\.|'')*+'", re.DOTALL)
 #: How deep a dollar-quoted body inside another is read as SQL. A deeper one that holds a mark of a
@@ -917,13 +920,17 @@ def _sql_credential_positions(text: str, parts: _Parts, depth: int = 0) -> list[
       whatever the value (amended 2026-12-15: a three-character password is still one), or the
       quoted name there in every statement kind (not the first part of a qualified name), or,
       after a join, an unquoted value that begins with a digit (SQL Server's ``0x... HASHED``);
+      after a join the value may be wrapped in parentheses or a cast (``= ('x')``,
+      ``= CAST('x' AS text)``), and each literal concatenated to it (``'a' || 'b'``) is part of
+      it; a literal never closed there hides everything after it, in every statement kind;
     - in an OPTIONS list, the literal after any key that names a credential (``api_key``,
       ``token``, ``client_secret``, quoted or not);
     - in Postgres's SET, the value after ``=`` or TO of a setting that names a credential,
-      quoted or bare;
+      quoted or bare, its dotted name read whole (``spark.hadoop.fs.s3a.secret.key``);
     - in a role statement (CREATE [OR REPLACE] or ALTER ROLE, USER or GROUP), the password
       whatever its value looks like: the literal or quoted name after PASSWORD, or the bare word
-      there (NULL and MySQL's password options aside); where that word is broken by a parenthesis,
+      there, after a join or not and whatever its length (NULL and MySQL's password options
+      aside); where that word is broken by a parenthesis,
       everything after PASSWORD to the statement's end, and where the literal never closes,
       everything after PASSWORD. The name the statement creates or alters is
       no keyword, though it be password;
@@ -932,7 +939,8 @@ def _sql_credential_positions(text: str, parts: _Parts, depth: int = 0) -> list[
     - Oracle's and MySQL's IDENTIFIED BY [VALUES] (and IDENTIFIED WITH plugin BY or AS) value,
       a literal, a quoted name or a bare word, MySQL's SET PASSWORD [FOR user] = value, a
       literal read with MySQL's backslash escapes, and the current password a REPLACE after
-      either names;
+      either names; a character set introducer before it (``_utf8mb4'x'``) is skipped, and each
+      literal written next to it is part of it, as MySQL joins them;
     - all of these inside a dollar-quoted body (a DO block, a function's body), and in the SQL a
       log line carries after its own words: ALTER and CREATE begin a statement wherever they
       are code.
@@ -977,29 +985,38 @@ def _sql_credential_positions(text: str, parts: _Parts, depth: int = 0) -> list[
             at = sql.past_space(join.end())
             if kind == "set_password":
                 at = _unwrapped(sql, at)
-        elif not (is_password or kind == "secret") and (kind == "set" or at not in sql.literal_at):
+        elif not (is_password or kind == "secret") and (
+            kind == "set" or (at not in sql.literal_at and not sql.unclosed(at))
+        ):
             # Any other key that names a credential takes a literal with nothing between only in
             # an OPTIONS list (a wrapper's api_key, token or client_secret).
             continue
+        mysql = kind == "set_password"
+        # After a join the value may be wrapped: ``= ('x')``, ``= CAST('x' AS text)``.
+        inner = _opened(sql, at) if join is not None and not mysql else at
         # A double-quoted value is a string where a credential stands, in every statement kind:
         # MySQL reads "..." as one, DuckDB's CREATE SECRET an option written as a name, and a
-        # name there would be read as the credential (REQ-2087, amended 2026-12-15).
+        # name there would be read as the credential (REQ-2087, amended 2026-12-15). Inside a
+        # parenthesis or a cast it is a column's name.
         value = _value(
             sql,
-            at,
-            names=True,
-            bare=kind in ("secret", "set") or (kind == "set_password" and is_password),
-            mysql=kind == "set_password",
-            unclosed=kind == "role" or (is_password and kind == "set_password"),
+            inner,
+            names=inner == at,
+            bare=kind in ("secret", "set") or (mysql and is_password),
+            mysql=mysql,
             qualified=kind in ("other", "set"),
         )
+        if value is None and kind == "role" and is_password and bare:
+            # A role statement's password whatever the value looks like, after a join or not
+            # (Snowflake's and Redshift's PASSWORD = value), its length whatever it is.
+            broken = _bare_password(sql, at)
+            value = None if broken is None else ([broken], broken[1])
         if value is None and join is not None:
             number = _NUMBER_VALUE.match(text, at)
             value = None if number is None else ([number.span()], number.end())
-        if value is None and kind == "role" and is_password and bare and join is None:
-            broken = _bare_password(sql, at)
-            value = None if broken is None else ([broken], broken[1])
         if value is not None:
+            if join is not None and not mysql:
+                value = _concatenated(sql, value)
             read_to = _with_replaced(sql, value, found)
     if depth < _BODY_DEPTH:
         for literal in parts.literals:
@@ -1024,6 +1041,43 @@ _Read = tuple[list[tuple[int, int]], int]
 
 
 def _value(
+    sql: _Statements,
+    at: int,
+    *,
+    names: bool,
+    bare: bool,
+    mysql: bool,
+    unclosed: bool = True,
+    qualified: bool = False,
+) -> _Read | None:
+    """The value that begins at ``at`` where a credential stands, as :func:`_one_value` reads it.
+    Where ``mysql`` the statement is MySQL's: a character set introducer before the value
+    (``_utf8mb4'x'``, ``_binary 'x'``) is skipped, and each literal or double-quoted string written
+    next to it after only white space is part of it, as MySQL joins them into one."""
+    text = sql.text
+    if mysql:
+        introducer = _INTRODUCER.match(text, at)
+        if introducer is not None:
+            at = sql.past_space(introducer.end())
+    value = _one_value(
+        sql, at, names=names, bare=bare, mysql=mysql, unclosed=unclosed, qualified=qualified
+    )
+    if not mysql or value is None:
+        return value
+    spans, read_to = value
+    while read_to < len(text):
+        after = sql.past_space(read_to)
+        if after not in sql.literal_at and after not in sql.name_at and not sql.unclosed(after):
+            break
+        more = _one_value(sql, after, names=True, bare=False, mysql=True)
+        if more is None:
+            break
+        spans = spans + more[0]
+        read_to = more[1]
+    return spans, read_to
+
+
+def _one_value(
     sql: _Statements,
     at: int,
     *,
@@ -1062,6 +1116,61 @@ def _value(
         if word is not None and word.group().lower() not in _NO_PASSWORD:
             return [word.span()], word.end()
     return None
+
+
+def _opened(sql: _Statements, at: int) -> int:
+    """Where the value at ``at`` after a credential's field and a join begins inside the
+    parentheses and the casts that wrap it: ``('x')``, ``CAST('x' AS text)``."""
+    text = sql.text
+    while at < len(text):
+        if text[at] == "(":
+            at = sql.past_space(at + 1)
+            continue
+        word = _BARE_NAME.match(text, at)
+        if word is None or word.group().lower() not in ("cast", "try_cast"):
+            return at
+        bracket = sql.past_space(word.end())
+        if not text.startswith("(", bracket):
+            return at
+        at = sql.past_space(bracket + 1)
+    return at
+
+
+def _past_operand(sql: _Statements, at: int) -> int:
+    """Where what follows a value read at ``at`` goes on after the closing parentheses and the casts
+    around it: ``)``, ``::text``, a cast's ``AS text``."""
+    text = sql.text
+    while True:
+        at = sql.past_space(at)
+        if text.startswith(")", at):
+            at += 1
+        elif text.startswith("::", at) and (name := _BARE_NAME.match(text, at + 2)) is not None:
+            at = name.end()
+        elif (word := _BARE_NAME.match(text, at)) is not None and word.group().lower() == "as":
+            name = _BARE_NAME.match(text, sql.past_space(word.end()))
+            if name is None:
+                return at
+            at = name.end()
+        else:
+            return at
+
+
+def _concatenated(sql: _Statements, value: _Read) -> _Read:
+    """``value`` with each literal concatenated to it after it (``'a' || 'b'``): the whole is the
+    value of the field it follows."""
+    spans, read_to = value
+    text = sql.text
+    while True:
+        after = _past_operand(sql, read_to)
+        if not text.startswith("||", after):
+            return spans, read_to
+        more = _value(
+            sql, _opened(sql, sql.past_space(after + 2)), names=False, bare=False, mysql=False
+        )
+        if more is None:
+            return spans, read_to
+        spans = spans + more[0]
+        read_to = more[1]
 
 
 def _with_replaced(sql: _Statements, value: _Read, found: list[tuple[int, int]]) -> int:
