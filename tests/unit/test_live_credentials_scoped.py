@@ -217,10 +217,23 @@ def _code(sql: str) -> list[str] | None:
     return [sql[t.start : t.end + 1] for t in tokens if t.token_type not in strings]
 
 
+def _read_until_open(sql: str) -> tuple[list[str], str]:
+    """For a statement the tokenizer does not read: what it says outside its literals up to the
+    quote or comment it never closes (the last place before a quote, a comment or a dollar sign
+    where what precedes is read), and the text from there on."""
+    for at in range(len(sql) - 1, -1, -1):
+        if sql[at] in "'\"$" or sql.startswith("/*", at):
+            code = _code(sql[:at])
+            if code is not None:
+                return code, sql[at:]
+    return [], sql
+
+
 def test_no_written_comment_or_quote_hides_a_table():
     """A generated family: every field name, join and opener before a read, every closer after.
     What the statement says outside its literals is kept token for token; where the tokenizer
-    reads no statement, every name is kept."""
+    reads no statement, so up to the quote or comment it never closes, and what follows that is
+    kept as written (REQ-2087, amended 2026-12-15: a literal closed before it is a literal)."""
     r = random.Random(11)
     for _ in range(3000):
         before = (
@@ -231,7 +244,7 @@ def test_no_written_comment_or_quote_hides_a_table():
         out = redaction.redact_statement(sql, "acme", "sql")
         code = _code(sql)
         if code is None:
-            assert "hr.payroll_tab" in out and "ssn_col" in out, (sql, out)
+            assert _read_until_open(out) == _read_until_open(sql), (sql, out)
         else:
             assert _code(out) == code, (sql, out)
 
