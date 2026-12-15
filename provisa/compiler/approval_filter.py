@@ -144,7 +144,8 @@ def _as_rule_of(conjunct: Rule, gov: "GovernanceContext", table_id: int) -> Rule
 def _tables_named(column: exp.Column, gov: "GovernanceContext") -> set[int]:
     """The tables registered under the name ``column`` is qualified with. What the statement
     calls a table is the caller's word and names none here."""
-    return registered_under(".".join(p for p in (column.db, column.table) if p), gov.table_map)
+    said = ".".join(p for p in (column.db, column.table) if p)
+    return registered_under(said, gov.table_map, gov.domain_names)
 
 
 def _name_tables_as_registered(condition: Rule, gov: "GovernanceContext") -> None:
@@ -152,7 +153,7 @@ def _name_tables_as_registered(condition: Rule, gov: "GovernanceContext") -> Non
     by the resolver every administrator's rule is named by (rls.name_tables_as_registered): an
     unqualified name resolved where the filter stands would be the caller's CTE or temporary table
     of that name. A name no registered table has, or more than one has, is refused."""
-    problems = name_tables_as_registered(condition, gov.table_map)
+    problems = name_tables_as_registered(condition, gov.table_map, gov.domain_names)
     if problems:
         raise FilterNotApplicable(f"its filter {problems[0]}")
 

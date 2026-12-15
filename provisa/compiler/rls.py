@@ -19,6 +19,7 @@ pipeline (compiler/stage2) ANDs each table's filter into every SELECT that reads
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -57,8 +58,15 @@ class RuleTableUnresolved(RuleNameUnanswered):  # REQ-039
 UNRESOLVED = "provisa_rule_table_unresolved"
 
 
-def registered_under(said: str, table_map: Mapping[str, int]) -> set[int]:
-    """The tables registered under the name ``said``, whole or without what qualifies it."""
+def registered_under(
+    said: str, table_map: Mapping[str, int], domain_names: AbstractSet[str]
+) -> set[int]:
+    """The tables registered under the name ``said``, whole or without what qualifies it. A
+    domain-qualified name (one of ``domain_names``, lower case) is the domain's table alone
+    (REQ-1366): another table whose physical schema.table it also is, in another catalog, is
+    named by its own domain's name or its catalog-physical one."""
+    if said.lower() in domain_names:
+        return {table_map[name] for name in table_map if name.lower() == said.lower()}
     return {
         table_id
         for name, table_id in table_map.items()
@@ -66,18 +74,35 @@ def registered_under(said: str, table_map: Mapping[str, int]) -> set[int]:
     }
 
 
-def _full_name(table_id: int, table_map: Mapping[str, int]) -> tuple[str, str] | None:
+def _full_name(
+    table_id: int, table_map: Mapping[str, int], domain_names: AbstractSet[str]
+) -> tuple[str, str] | None:
     """The qualified name ``table_id`` alone is registered under, its domain's first; None when it
     has none of its own."""
-    for name, named in table_map.items():  # each table's domain-qualified name is put in first
+    qualified = sorted(table_map, key=lambda name: name.lower() not in domain_names)
+    for name in qualified:
         domain, _, table = name.partition(".")
-        if named == table_id and domain and table and "." not in table:
-            if registered_under(name, table_map) == {table_id}:
+        if table_map[name] == table_id and domain and table and "." not in table:
+            if registered_under(name, table_map, domain_names) == {table_id}:
                 return domain, table
     return None
 
 
-def name_tables_as_registered(rule: Rule, table_map: Mapping[str, int]) -> list[str]:  # REQ-039
+def _unnameable(table: exp.Table) -> str | None:
+    """Why ``table`` can name no registered table, or None: a function in FROM (read_csv,
+    generate_series) reads none (REQ-1366), and a single quoted identifier holding a dot
+    (``"sales.payments"``) is one name, no qualified one."""
+    if not isinstance(table.this, exp.Identifier):
+        return f"reads {table.this.sql(dialect='postgres')!r}, a function, no registered table"
+    if any("." in part for part in (table.catalog, table.db, table.name)):
+        said = ".".join(part for part in (table.catalog, table.db, table.name) if part)
+        return f"reads {said!r}, one quoted name, which is no registered table"
+    return None
+
+
+def name_tables_as_registered(
+    rule: Rule, table_map: Mapping[str, int], domain_names: AbstractSet[str]
+) -> list[str]:  # REQ-039
     """Give each table ``rule`` reads its registered, domain-qualified name, in place, by
     ``table_map`` (the model's names). A name is resolved here, once, against the model: where a
     rule stands is the caller's statement, in which an unqualified name is the caller's CTE or
@@ -88,21 +113,21 @@ def name_tables_as_registered(rule: Rule, table_map: Mapping[str, int]) -> list[
     from provisa.compiler.ontology_classes import is_class_table_id
 
     # Which are the rule's own CTEs is read before any name changes.
-    tables = [
-        table
-        for table in rule.find_all(exp.Table)
-        if isinstance(table.this, exp.Identifier)  # a function in FROM names no table
-        and not names_a_cte_in_scope(table)
-    ]
+    tables = [table for table in rule.find_all(exp.Table) if not names_a_cte_in_scope(table)]
     problems: list[str] = []
     for table in tables:
+        unnameable = _unnameable(table)
+        if unnameable is not None:
+            table.meta[UNRESOLVED] = unnameable
+            problems.append(unnameable)
+            continue
         said = ".".join(part for part in (table.catalog, table.db, table.name) if part)
-        ids = registered_under(said, table_map)
+        ids = registered_under(said, table_map, domain_names)
         if not table.db:
             # REQ-2163: a Class is named only under the ontology schema; the bare name is the
             # table's that is grounded in it.
             ids = {table_id for table_id in ids if not is_class_table_id(table_id)}
-        full = _full_name(next(iter(ids)), table_map) if len(ids) == 1 else None
+        full = _full_name(next(iter(ids)), table_map, domain_names) if len(ids) == 1 else None
         if full is None:
             problem = (
                 f"reads {said!r}, which is no registered table"

@@ -20,7 +20,10 @@ subquery reads must be one the model registers, and the expression must be boole
 A column is named by its exposed SQL name (its alias when one is set, else the SQL-convention
 form of the physical name) or by its physical name: both are names the pipeline binds today
 (``CompilationContext.physical_to_sql``), and :mod:`provisa.api.admin.column_dependents` scans
-for both. A table is named the same way, bare or qualified by its domain's SQL schema name.
+for both. A table is named the same way, bare or qualified by its domain's SQL schema name, and
+by its physical ``schema.table`` and ``catalog.schema.table``: every form the query path resolves
+(compiler.rls.name_tables_as_registered), compared without case as it compares them. Where a
+name is one table's domain name and another's physical one, it is the domain's table (REQ-1366).
 
 Session-variable references (``current_setting('provisa.<var>')``) carry no column and are not
 resolved here; they are resolved per request by the pipeline.
@@ -38,7 +41,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from provisa.compiler.cte_utils import names_a_cte_in_scope
-from provisa.compiler.naming import apply_sql_name, domain_to_sql_name
+from provisa.compiler.naming import apply_sql_name, domain_to_sql_name, source_to_catalog
 from provisa.compiler.rls import unanswered
 from provisa.core.domain_policy import ReservedPrefixName, refuse_reserved_names_of
 
@@ -48,17 +51,20 @@ class _Table:
     """A registered table as the validator sees it: its accepted names and its columns."""
 
     label: str  # the name reported in an error message
-    names: frozenset[str]  # bare names this table answers to
-    schemas: frozenset[str]  # qualifiers this table answers to (domain SQL schema, domain id)
+    names: frozenset[str]  # bare names this table answers to, lower case
+    schemas: frozenset[str]  # its domain's qualifiers (domain SQL schema, domain id), lower case
+    physical: tuple[str, str] = ("", "")  # its catalog and physical schema, lower case
     columns: dict[str, str] = field(default_factory=dict)  # accepted column name → data_type
     boolean_columns: frozenset[str] = frozenset()
 
 
 def _table_from_row(row: dict) -> _Table:
     exposed = row.get("alias") or row["table_name"]
-    names = {exposed, row["table_name"], apply_sql_name(exposed)}
+    names = {name.lower() for name in (exposed, row["table_name"], apply_sql_name(exposed))}
     domain_id = row.get("domain_id") or ""
-    schemas = {domain_id, domain_to_sql_name(domain_id)} if domain_id else set()
+    schemas = {domain_id.lower(), domain_to_sql_name(domain_id).lower()} if domain_id else set()
+    source_id = row.get("source_id") or ""
+    catalog = source_to_catalog(source_id).lower() if source_id else ""
     columns: dict[str, str] = {}
     booleans: set[str] = set()
     for col in row.get("columns") or []:
@@ -72,21 +78,39 @@ def _table_from_row(row: dict) -> _Table:
         label=exposed,
         names=frozenset(names),
         schemas=frozenset(schemas),
+        physical=(catalog, (row.get("schema_name") or "").lower()),
         columns=columns,
         boolean_columns=frozenset(booleans),
     )
 
 
 def _names(ref: exp.Table, table: _Table) -> bool:
-    """Whether ``ref`` names ``table``."""
-    return ref.name in table.names and (not ref.db or ref.db in table.schemas)
+    """Whether ``ref`` names ``table``: bare, by its domain, by its physical schema, or by its
+    catalog and physical schema."""
+    catalog, schema = table.physical
+    if ref.name.lower() not in table.names:
+        return False
+    if ref.catalog:
+        return (ref.catalog.lower(), ref.db.lower()) == (catalog, schema) and bool(schema)
+    return (
+        not ref.db or ref.db.lower() in table.schemas or (bool(schema) and ref.db.lower() == schema)
+    )
+
+
+def _named_by(ref: exp.Table, registry: list[_Table]) -> list[_Table]:
+    """The tables ``ref`` names. A domain-qualified name is the domain's table alone, whatever
+    table's physical schema.table it also is (REQ-1366)."""
+    named = [t for t in registry if _names(ref, t)]
+    if ref.db and not ref.catalog:
+        by_domain = [t for t in named if ref.db.lower() in t.schemas]
+        if by_domain:
+            return by_domain
+    return named
 
 
 def _resolve_table(ref: exp.Table, registry: list[_Table]) -> _Table | None:
-    for t in registry:
-        if _names(ref, t):
-            return t
-    return None
+    named = _named_by(ref, registry)
+    return named[0] if len(named) == 1 else None
 
 
 def _unwrap(node: exp.Expression) -> exp.Expression:
@@ -133,7 +157,7 @@ def _scope_of(select: exp.Select, registry: list[_Table]) -> dict[str, _Table]:
 
 def _target_for_qualifier(qualifier: str, targets: list[_Table]) -> _Table | None:
     for t in targets:
-        if qualifier in t.names:
+        if qualifier.lower() in t.names:
             return t
     return None
 
@@ -207,8 +231,8 @@ def validate_rls_predicate(  # REQ-1676
     for ref in tree.find_all(exp.Table):
         if names_a_cte_in_scope(ref):
             continue
-        shown = f"{ref.db}.{ref.name}" if ref.db else ref.name
-        named = [t for t in registry_tables if _names(ref, t)]
+        shown = ".".join(part for part in (ref.catalog, ref.db, ref.name) if part)
+        named = _named_by(ref, registry_tables)
         if not named:
             return f"RLS predicate reads table {shown!r}, which the model does not register"
         if len(named) > 1:
@@ -228,6 +252,10 @@ def validate_rls_predicate(  # REQ-1676
         table = _resolve_table(ref, registry_tables)
         return None if table is None else {name.lower() for name in table.columns}
 
-    own = frozenset(name for table in target_tables for name in table.names)
+    names = {name for table in target_tables for name in table.names}
+    # The names the rule's table goes by, as the rule spells them: compared without case.
+    own = frozenset(
+        names | {c.table for c in tree.find_all(exp.Column) if c.table and c.table.lower() in names}
+    )
     problem = unanswered(tree, own, columns_of)
     return None if problem is None else f"RLS predicate: {problem}"

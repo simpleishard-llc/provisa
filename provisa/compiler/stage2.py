@@ -78,6 +78,9 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     public_tables: frozenset[int] = frozenset()
     # "schema.table" or "table" → table_id
     table_map: dict[str, int] = field(default_factory=dict)
+    # REQ-1366: the names of table_map that are a table's domain-qualified name. Such a name is
+    # the domain's table, never another table whose physical schema.table it also is.
+    domain_names: frozenset[str] = frozenset()
     # table_id → the schema and the name a statement names it in full by (its domain's, and its
     # semantic name): what governance writes for a table it names itself where a CTE of the
     # statement could take its bare name (_name_in_full, REQ-039).
@@ -341,23 +344,23 @@ def _and_rule(gov: GovernanceContext, tid: int, rule: exp.Expr) -> None:  # pyri
     gov.rls_rules[tid] = held
 
 
-def _named_rule(rule: Rule, table_map: dict[str, int]) -> Rule:
+def _named_rule(rule: Rule, gov: GovernanceContext) -> Rule:
     """A copy of ``rule`` with each table it reads by its registered name
     (rls.name_tables_as_registered); ``rule`` itself when it reads none."""
     if rule.find(exp.Table) is None:
         return rule
     named = rule.copy()
-    name_tables_as_registered(named, table_map)
+    name_tables_as_registered(named, gov.table_map, gov.domain_names)
     return named
 
 
-def _named_grant(grant: dict, table_map: dict[str, int]) -> dict:
+def _named_grant(grant: dict, gov: GovernanceContext) -> dict:
     named = dict(grant)
     for stated in ("rows", "check"):
         if named.get(stated) is not None:  # None stands for every row
-            named[stated] = _named_rule(named[stated], table_map)
+            named[stated] = _named_rule(named[stated], gov)
     if named.get("holders"):
-        named["holders"] = [_named_grant(holder, table_map) for holder in named["holders"]]
+        named["holders"] = [_named_grant(holder, gov) for holder in named["holders"]]
     return named
 
 
@@ -368,57 +371,72 @@ def _name_rule_tables(gov: GovernanceContext) -> None:  # REQ-039
     name is the caller's CTE or temporary table of that name. A rule naming a table no registered
     table is named, or more than one is, refuses wherever it is put, by that name
     (rls.refuse_unresolved_tables)."""
-    table_map = gov.table_map
-    gov.rls_rules = {tid: _named_rule(rule, table_map) for tid, rule in gov.rls_rules.items()}
+    gov.rls_rules = {tid: _named_rule(rule, gov) for tid, rule in gov.rls_rules.items()}
     gov.write_rules = {
-        operation: {tid: _named_rule(rule, table_map) for tid, rule in rules.items()}
+        operation: {tid: _named_rule(rule, gov) for tid, rule in rules.items()}
         for operation, rules in gov.write_rules.items()
     }
     gov.write_grants = {
-        tid: {operation: _named_grant(grant, table_map) for operation, grant in grants.items()}
+        tid: {operation: _named_grant(grant, gov) for operation, grant in grants.items()}
         for tid, grants in gov.write_grants.items()
     }
     gov.member_reads = {
-        tid: dataclasses.replace(
-            reads, flags=tuple(_named_rule(flag, table_map) for flag in reads.flags)
-        )
+        tid: dataclasses.replace(reads, flags=tuple(_named_rule(flag, gov) for flag in reads.flags))
         for tid, reads in gov.member_reads.items()
     }
 
 
-def context_table_map(ctx: Any) -> dict[str, int]:
-    """Every name a statement gives a table of ``ctx``, to its id: what governance reads a
-    statement's references by, and so what anything else reading one must read it by."""
+def _context_names(ctx: Any) -> tuple[dict[str, int], dict[str, int]]:
+    """The names a statement gives the tables of ``ctx``, to their ids: those a table's domain
+    gives it (``domain.table`` and bare), and its physical ones (``catalog.schema.table`` and
+    ``schema.table``)."""
     from provisa.compiler.naming import physical_relation_name, semantic_relation_names
     from provisa.compiler.ontology_classes import is_class_table_id
     from provisa.compiler.sql_rewrite import semantic_table_name
 
-    table_map: dict[str, int] = {}
+    domain_named: dict[str, int] = {}
+    physical: dict[str, int] = {}
     for meta in ctx.tables.values():
         for said in semantic_relation_names(meta.domain_id, semantic_table_name(meta)):
             # REQ-2163: a Class is named only under the ontology schema. A table is grounded in
             # a Class named for it (REQ-2141), so the bare name stays the table's.
             if is_class_table_id(meta.table_id) and "." not in said:
                 continue
-            table_map[said] = meta.table_id
+            domain_named[said] = meta.table_id
         # And its catalog-physical name: a view's body is read into a statement lowered to it,
         # and two sources may hold tables of one schema.table (naming.table_id_of).
-        table_map[physical_relation_name(meta.catalog_name, meta.schema_name, meta.table_name)] = (
+        physical[physical_relation_name(meta.catalog_name, meta.schema_name, meta.table_name)] = (
             meta.table_id
         )
         # And its physical schema.table, which a statement lowered without a catalog names it by.
         # For most tables that is also the stored name below; for one read through a physical
         # alias (a meta view, an ops log view, a Kafka topic's table) it is not, and without it
         # such a read is refused as unregistered.
-        table_map[f"{meta.schema_name}.{meta.table_name}"] = meta.table_id
+        physical[f"{meta.schema_name}.{meta.table_name}"] = meta.table_id
     # And, unqualified, its field name: the domain-prefixed ``sa__orders`` a domain_prefix schema
     # exposes, which the validator admits as naming the table (sql_validator). Unresolved, it was
     # read ungoverned under that name wherever the route happened to find one. A semantic name
     # another table holds stays that table's; a Class is named only under the ontology schema.
     for meta in ctx.tables.values():
         if not is_class_table_id(meta.table_id):
-            table_map.setdefault(meta.field_name, meta.table_id)
+            domain_named.setdefault(meta.field_name, meta.table_id)
+    return domain_named, physical
+
+
+def _domain_names_first(domain_named: dict[str, int], physical: dict[str, int]) -> dict[str, int]:
+    """One table map of both: a name a domain gives one table and is another's physical
+    schema.table is the domain's table (REQ-1366), whichever was registered last. The other is
+    reached by its own domain's name and its catalog-physical one."""
+    table_map = dict(domain_named)
+    for said, table_id in physical.items():
+        table_map.setdefault(said, table_id)
     return table_map
+
+
+def context_table_map(ctx: Any) -> dict[str, int]:
+    """Every name a statement gives a table of ``ctx``, to its id: what governance reads a
+    statement's references by, and so what anything else reading one must read it by."""
+    return _domain_names_first(*_context_names(ctx))
 
 
 def context_full_names(ctx: Any) -> dict[int, tuple[str, str]]:  # REQ-039
@@ -693,17 +711,22 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
     # table_map from compilation context — semantic refs only
     from provisa.compiler.naming import stored_relation_names
 
-    gov.table_map.update(context_table_map(ctx))
+    domain_named, physical = _context_names(ctx)
     gov.full_names = context_full_names(ctx)
 
     # Also allow domain.original_table_name and schema.original_table_name refs
     # (e.g. "meta.registered_tables", "public.registered_tables")
     # ctx.tables have aliased names; raw tables have the original pre-alias names.
     for tbl in tables:
-        for said in stored_relation_names(
-            tbl.get("domain_id") or "", tbl.get("schema_name") or "", tbl.get("table_name") or ""
-        ):
-            gov.table_map[said] = tbl["id"]
+        domain_id = tbl.get("domain_id") or ""
+        names = stored_relation_names(
+            domain_id, tbl.get("schema_name") or "", tbl.get("table_name") or ""
+        )
+        for said in names:
+            # stored_relation_names gives the domain's name first where the table has a domain.
+            (domain_named if domain_id and said == names[0] else physical)[said] = tbl["id"]
+    gov.table_map.update(_domain_names_first(domain_named, physical))
+    gov.domain_names = frozenset(name.lower() for name in domain_named if "." in name)
     _name_rule_tables(gov)  # REQ-039: before any rule of governance's own is added
 
     # REQ-1132: row-level meta scoping. A DEFAULT-tier role sees meta ROWS only for its reachable

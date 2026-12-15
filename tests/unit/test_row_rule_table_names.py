@@ -107,7 +107,8 @@ async def test_a_graphql_read_under_a_temporary_table_reads_the_rules_table(
 
     _ruled(two, rule)
     monkeypatch.setattr(temp_tables, "names", lambda: frozenset({"payments"}))
-    (compiled,) = compile_query(parse("{ orders { id } }"), two.state.contexts["analyst"])
+    # The pipeline fixture serves sales.orders under its domain-prefixed root field.
+    (compiled,) = compile_query(parse("{ sa__orders { id } }"), two.state.contexts["analyst"])
     plan = await two.mod._govern_and_route_compiled(
         compiled.pipeline_statement(),
         "analyst",
@@ -240,6 +241,10 @@ def _table_map() -> dict[str, int]:
     return {"sales.orders": 1, "sales.payments": 2, "pg.public.payments": 2, "public.payments": 2}
 
 
+#: The names of :func:`_table_map` a domain gives its table.
+_DOMAIN_NAMES = frozenset({"sales.orders", "sales.payments"})
+
+
 @pytest.mark.parametrize(
     "rule",
     [
@@ -254,7 +259,7 @@ def test_every_name_a_table_is_registered_under_reads_its_domain_name(rule):
     from provisa.compiler.rls import name_tables_as_registered
 
     parsed = read_rule(rule)
-    assert name_tables_as_registered(parsed, _table_map()) == []
+    assert name_tables_as_registered(parsed, _table_map(), _DOMAIN_NAMES) == []
     (table,) = parsed.find_all(exp.Table)
     assert (table.db, table.name) == ("sales", "payments")
 
@@ -266,7 +271,7 @@ def test_the_rules_own_cte_stays_the_rules():
         "id IN (WITH payments AS (SELECT id FROM payments WHERE amount > 5) "
         "SELECT id FROM payments)"
     )
-    assert name_tables_as_registered(parsed, _table_map()) == []
+    assert name_tables_as_registered(parsed, _table_map(), _DOMAIN_NAMES) == []
     db = [t.db for t in parsed.find_all(exp.Table)]
     assert sorted(db) == ["", "sales"]
 
