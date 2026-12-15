@@ -789,3 +789,122 @@ def test_an_idle_request_thread_keeps_nothing_of_the_request_it_served():
         time.sleep(0.02)  # the thread ends its turn just after the outcome is delivered
         gc.collect()
     assert gone() is None
+
+
+# A waiter that stops waiting in the same loop step in which it is given a thread or room, or that
+# is cancelled while it waits, must not cost the pool a slot: what it was given and did not take
+# goes to the next one waiting. Each race below is driven on a loop the test steps itself, and the
+# slots are counted after it.
+
+
+class _Stepped:
+    """An accepting loop driven by the test, holding the pool's only thread."""
+
+    def __init__(self, *, wait_s: float, report_after_s: float = 100.0) -> None:
+        self.loop = asyncio.new_event_loop()
+        self.pool = RequestThreadPool(max_threads=1, wait_s=wait_s, report_after_s=report_after_s)
+        self.held = self.loop.run_until_complete(self.pool.acquire())
+        self.releasing: threading.Thread | None = None
+
+    def wait_in_line(self) -> asyncio.Task:
+        task = self.loop.create_task(self.pool.acquire())
+        while not self.pool._waiting:  # noqa: SLF001 -- the race needs it queued
+            self.loop.run_until_complete(asyncio.sleep(0))
+        return task
+
+    def release_from_its_thread(self) -> None:
+        """The held request ends: its thread is handed to the waiter, posted to this loop."""
+        self.releasing = threading.Thread(target=self.pool.release, args=(self.held,), daemon=True)
+        self.releasing.start()
+        _until(lambda: not self.pool._waiting)  # noqa: SLF001 -- popped: the hand is posted next
+        time.sleep(0.05)
+
+    def finish(self, task: asyncio.Task) -> BaseException | None:
+        self.loop.run_until_complete(asyncio.wait([task]))
+        if self.releasing is not None:
+            self.releasing.join(5)
+        return None if task.cancelled() else task.exception()
+
+    def slot_is_free(self) -> bool:
+        """The one slot serves a new request within a second."""
+
+        async def _take() -> bool:
+            try:
+                await asyncio.wait_for(self.pool.acquire(), 1.0)
+            except TimeoutError:
+                return False
+            return True
+
+        return self.loop.run_until_complete(_take())
+
+    def close(self) -> None:
+        self.loop.close()
+
+
+@pytest.fixture
+def stepped():
+    made: list[_Stepped] = []
+
+    def make(**kw) -> _Stepped:
+        s = _Stepped(**kw)
+        made.append(s)
+        return s
+
+    yield make
+    for s in made:
+        s.close()
+
+
+def test_a_thread_handed_in_the_step_the_wait_times_out_goes_to_the_next_request(stepped):
+    s = stepped(wait_s=0.05)
+    task = s.wait_in_line()
+
+    def _block() -> None:
+        s.release_from_its_thread()  # the hand is queued ahead of the timeout
+        time.sleep(0.1)  # past the waiter's budget: its timeout fires in the same step
+
+    s.loop.call_soon(_block)
+    assert isinstance(s.finish(task), request_thread.RequestThreadsExhausted)
+    assert s.pool.counts() == {"request_threads": 1, "streams": 0}
+    assert s.slot_is_free()
+
+
+def test_a_thread_handed_in_the_step_the_request_is_cancelled_goes_to_the_next_request(stepped):
+    s = stepped(wait_s=30.0)
+    task = s.wait_in_line()
+
+    def _block() -> None:
+        s.release_from_its_thread()
+        s.loop.call_soon(task.cancel)  # after the hand, in the same step
+
+    s.loop.call_soon(_block)
+    s.finish(task)
+    assert task.cancelled()
+    assert s.pool.counts() == {"request_threads": 1, "streams": 0}
+    assert s.slot_is_free()
+
+
+def test_room_given_in_the_step_the_wait_times_out_goes_to_the_next_request(stepped):
+    s = stepped(wait_s=0.05)
+    task = s.wait_in_line()
+
+    def _block() -> None:
+        time.sleep(0.1)  # past the waiter's budget
+        s.pool.resize(max_threads=2)  # room for it, queued ahead of the timeout
+
+    s.loop.call_soon(_block)
+    assert isinstance(s.finish(task), request_thread.RequestThreadsExhausted)
+    assert s.pool.counts() == {"request_threads": 1, "streams": 0}  # only the held thread
+    assert s.slot_is_free()
+
+
+def test_a_request_cancelled_in_the_first_wait_is_given_nothing_later(stepped):
+    s = stepped(wait_s=30.0, report_after_s=10.0)  # the first, shielded wait
+    task = s.wait_in_line()
+    task.cancel()
+    s.finish(task)
+    assert task.cancelled()
+    assert s.pool.occupancy().endswith("; 0 waiting")
+    s.loop.run_until_complete(s.loop.run_in_executor(None, s.pool.release, s.held))
+    assert s.pool.counts() == {"request_threads": 1, "streams": 0}
+    assert s.slot_is_free()
