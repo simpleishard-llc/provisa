@@ -114,9 +114,10 @@ _READERS: dict[str, tuple[str, str]] = {
     "clickhouse": ("provisa.executor.drivers.clickhouse", "typed_rows"),
 }
 _READER_OF = {function: name for name, function in _READERS.items()}
-# The engines whose rows are read from another Arrow form than their Arrow clients are streamed:
+# The engines and sources whose rows are read from another Arrow form than their Arrow clients are streamed:
 # what gives the batches the rows are read from in that form.
 _STREAMED_AS: dict[str, tuple[str, str]] = {
+    "duckdb": ("provisa.executor.drivers.duckdb_arrow", "client_export"),
     "duckdb-engine": ("provisa.executor.drivers.duckdb_arrow", "client_export"),
 }
 

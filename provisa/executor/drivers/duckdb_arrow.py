@@ -27,11 +27,12 @@ infinite date or timestamp is the IR infinity, not the last date Python holds
 ``TIMETZ`` at ``24:00:00``, which PostgreSQL holds and Python's ``time`` does not, is the text
 DuckDB's rows hold for it.
 
-An Arrow client of the DuckDB engine (Flight SQL) is streamed the read in Arrow's own types
-(``client_export``): what DuckDB's default export gives, but for the two values that one gets wrong.
-A ``TIMETZ`` is its text, as Arrow has no time with an offset, and a ``UHUGEINT`` a decimal wide
-enough for every value it holds. The engine reads losslessly for it too, so the response cache keeps
-the read every other protocol answers from.
+An Arrow client (Flight SQL) of the DuckDB engine, or of a DuckDB source read directly, is streamed
+the read in Arrow's own types (``client_export``): what DuckDB's default export gives, but for the
+values that one gets wrong or leaves in DuckDB's bytes. A ``TIMETZ``, a ``VARINT`` and a ``BIT`` are
+their text, and a ``HUGEINT`` and a ``UHUGEINT`` a decimal wide enough for every value they hold. The
+read itself is lossless for it too, so the response cache keeps the read every other protocol
+answers from.
 
 An error the engine meets while its reader produces a later batch is raised then, past the point
 where the statement was run, as an ``OSError``; ``answered_batches`` raises it there as PostgreSQL's
@@ -342,16 +343,18 @@ def _plain(column: pa.Array | pa.ChunkedArray) -> list[Any]:
     return column.to_pylist()
 
 
-def _any_union(t: pa.DataType) -> bool:
-    """Whether ``t`` is a UNION, or nests one at any depth."""
+def _by_parts(t: pa.DataType) -> bool:
+    """Whether ``t`` is, or nests at any depth, what pyarrow does not read whole: a UNION, or a MAP
+    whose keys are read from their storage, as its cast of a map's keys ends the process."""
     if pa.types.is_union(t):
         return True
     if pa.types.is_struct(t):
-        return any(_any_union(f.type) for f in t)
+        return any(_by_parts(f.type) for f in t)
     if pa.types.is_map(t):
-        return _any_union(t.key_type) or _any_union(t.item_type)
+        stored = _retyped(_retyped(t.key_type, _read_leaf), _storage_leaf)
+        return stored != t.key_type or _by_parts(t.key_type) or _by_parts(t.item_type)
     if pa.types.is_list(t) or pa.types.is_large_list(t) or pa.types.is_fixed_size_list(t):
-        return _any_union(t.value_type)
+        return _by_parts(t.value_type)
     return False
 
 
@@ -363,10 +366,10 @@ def _union_codes(column: pa.Array) -> pa.Array:
     )
 
 
-def _union_values(column: pa.Array) -> list[Any]:
-    """A column that is a UNION or nests one. A value of one is of the type of the member it
-    holds, which only its type code tells, so each member is read as a column of its own type and
-    each value taken from its member's; what nests a union is built from its parts read so."""
+def _part_values(column: pa.Array) -> list[Any]:
+    """A column read by its parts (:func:`_by_parts`). A value of a UNION is of the type of the
+    member it holds, which only its type code tells, so each member is read as a column of its own
+    type and each value taken from its member's; what nests one is built from its parts read so."""
     t = column.type
     if pa.types.is_union(t):  # DuckDB's is sparse: each member is as long as the column
         members = {code: _column(column.field(i)) for i, code in enumerate(t.type_codes)}
@@ -397,8 +400,8 @@ def _union_values(column: pa.Array) -> list[Any]:
 
 
 def _column(column: pa.Array | pa.ChunkedArray) -> list[Any]:
-    if _any_union(column.type):
-        return [v for chunk in _chunks(column) for v in _union_values(chunk)]
+    if _by_parts(column.type):
+        return [v for chunk in _chunks(column) for v in _part_values(chunk)]
     read = _retyped(column.type, _read_leaf)
     if read != column.type:
         column = column.cast(read, safe=False)
@@ -420,27 +423,30 @@ def arrow_rows(data: pa.RecordBatch | pa.Table) -> list[tuple]:
 
 
 def engine_rows(data: pa.RecordBatch | pa.Table) -> list[tuple]:
-    """:func:`arrow_rows` of a read of the DuckDB engine, whose Arrow clients are streamed its
-    :func:`client_export`: the response cache keeps this reader's name beside the engine's batches,
-    and gives such a client that form of them. (A DuckDB source read directly streams its Arrow
-    clients the lossless batches themselves.)"""
+    """:func:`arrow_rows` of a read of the DuckDB engine: the response cache keeps this reader's
+    name beside the engine's batches."""
     return arrow_rows(data)
 
 
 # -- a lossless read as an Arrow client is streamed it ------------------------------------------
 
+#: The types an Arrow client is given as their text, and what writes it. Arrow's time has no offset,
+#: and it has no integer of any size and no bit string.
+_TEXTS: dict[str | None, Callable[[bytes], str]] = {
+    "time_tz": _timetz_text,
+    "bignum": _varint,
+    "varint": _varint,
+    "bit": _bit,
+}
+
 
 def _client_leaf(t: pa.DataType) -> pa.DataType:
     """The type an Arrow client is given a value the lossless export carries as ``t`` in."""
     named = _duckdb_name(t)
-    if named == "time_tz":
-        return pa.string()  # Arrow's time has no offset
-    if named == "hugeint":
-        return pa.decimal128(38, 0)
-    if named == "uhugeint":
-        return pa.decimal256(39, 0)  # past 2**127 its values do not fit a decimal128
-    if named == "bit":
-        return pa.binary()
+    if named in _TEXTS:
+        return pa.string()
+    if named in ("hugeint", "uhugeint"):
+        return pa.decimal256(39, 0)  # a decimal128 holds 38 digits, and 2**127 has 39
     if isinstance(t, pa.UuidType):
         return pa.string()
     if isinstance(t, pa.JsonType):
@@ -500,19 +506,22 @@ def _client_values(stored: pa.Array, t: pa.DataType, want: pa.DataType) -> pa.Ar
         from provisa.executor.drivers.clickhouse_arrow import uuid_text
 
         return uuid_text(stored)
-    if stored.type == want:  # a BIT's own bytes, a JSON value's text
+    if stored.type == want:  # a JSON value's text
         return stored
     if pa.types.is_boolean(want):
         return stored.cast(want)
     if pa.types.is_string(want):
-        return pa.array([None if v is None else _timetz_text(v) for v in stored.to_pylist()], want)
+        text = _TEXTS[_duckdb_name(t)]
+        return pa.array([None if v is None else text(v) for v in stored.to_pylist()], want)
+    # A HUGEINT's or UHUGEINT's bytes are the low half of a decimal256's, little-endian two's
+    # complement; the high half repeats a HUGEINT's sign, and is zero for a UHUGEINT.
     valid, data = stored.buffers()
-    if pa.types.is_decimal256(want):
-        # A UHUGEINT's bytes are the low half of a decimal256's, little-endian, the high half zero.
-        low = np.frombuffer(data, "<u8", 2 * (stored.offset + len(stored))).reshape(-1, 2)
-        data = pa.py_buffer(np.hstack([low, np.zeros_like(low)]).tobytes())
-    # A HUGEINT's bytes are a decimal128's, little-endian two's complement.
-    return pa.Array.from_buffers(want, len(stored), [valid, data], stored.null_count, stored.offset)
+    low = np.frombuffer(data, "<u8", 2 * (stored.offset + len(stored))).reshape(-1, 2)
+    high = np.zeros_like(low)
+    if _duckdb_name(t) == "hugeint":
+        high[(low[:, 1] >> 63) == 1] = 2**64 - 1
+    wide = pa.py_buffer(np.hstack([low, high]).tobytes())
+    return pa.Array.from_buffers(want, len(stored), [valid, wide], stored.null_count, stored.offset)
 
 
 def client_export(
@@ -520,9 +529,9 @@ def client_export(
 ) -> tuple[pa.Schema, Callable[[pa.RecordBatch], pa.RecordBatch] | None]:
     """The schema an Arrow client is given a lossless read in, and what gives each batch in it;
     None where the read holds nothing that differs. A ``TIMETZ`` is its text with its offset, a
-    ``HUGEINT`` a ``decimal128(38, 0)``, a ``UHUGEINT`` a ``decimal256(39, 0)``, a ``BIT`` its
-    bytes, a UUID and a JSON value their text, a ``BOOLEAN`` a bit rather than a byte, at every
-    depth. Every other type is the lossless read's own."""
+    ``HUGEINT`` and a ``UHUGEINT`` a ``decimal256(39, 0)``, a ``VARINT``, a ``BIT``, a UUID and a
+    JSON value their text, a ``BOOLEAN`` a bit rather than a byte, at every depth. Every other type
+    is the lossless read's own."""
     exported = pa.schema(
         [f.with_type(_retyped(f.type, _client_leaf)) for f in schema], metadata=schema.metadata
     )
