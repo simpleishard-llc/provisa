@@ -464,7 +464,7 @@ async def test_the_admin_summary_names_a_measured_numeric_and_never_a_parameter(
 def test_the_special_value_test_finds_nan_and_both_infinities_and_no_finite_float():
     import duckdb
 
-    from provisa.federation.replica_hot import _special
+    from provisa.federation.replica_hot import special_value
 
     with duckdb.connect() as conn:
         conn.execute("CREATE TABLE t (n INTEGER, v DOUBLE)")
@@ -472,7 +472,7 @@ def test_the_special_value_test_finds_nan_and_both_infinities_and_no_finite_floa
             "INSERT INTO t VALUES (1, 'NaN'), (2, 'Infinity'), (3, '-Infinity'), (4, 0), "
             "(5, -0.0), (6, 1.7976931348623157e308), (7, 5e-324), (8, NULL)"
         )
-        test = _special("v").sql(dialect="duckdb")
+        test = special_value("v").sql(dialect="duckdb")
         found = conn.execute(f"SELECT n FROM t WHERE {test} = 1 ORDER BY n").fetchall()
     assert found == [(1,), (2,), (3,)]
 

@@ -850,6 +850,28 @@ message ApprovalResponse {
 
 The gRPC channel is persistent, with one channel per Provisa instance reused across all calls to that hook endpoint.
 
+#### Keeping the connection open
+
+Each question sent over `webhook` or `unix_socket` carries a new random id in the header `X-Provisa-Question-Id`. Return it in the same header of the answer, and Provisa keeps the connection for later questions instead of opening one each time. For a Flask service, where `is_allowed` is your policy:
+
+```python
+@app.post("/evaluate")
+def evaluate():
+    return {"approved": is_allowed(request.json)}, {"X-Provisa-Question-Id": request.headers["X-Provisa-Question-Id"]}
+```
+
+Returning the header is optional:
+
+| The answer's `X-Provisa-Question-Id` | Effect |
+| -------- | -------- |
+| The id of the question | The answer is used, and the connection is kept |
+| Absent | The answer is used, and the connection is closed |
+| Any other id | The answer is not used, and the `fallback` policy applies |
+
+Return the id on every answer or on none. An answer without it on a kept connection is not used, and Provisa asks the question again on a new connection. It also asks again when the service closed a kept connection before answering, so your service may see the same question twice.
+
+A kept connection is not used again after 30 seconds without a question, or once it is 60 seconds old. A change of the service's address or certificate is noticed within that time. The certificate authorities Provisa trusts are read once, so restart Provisa after you change them.
+
 ### Request / Response
 
 All three transports carry the same payload:
@@ -947,6 +969,8 @@ auth:
 ```
 
 On timeout or transport error, the `fallback` policy applies. The default timeout is 500 ms, so a hook that takes longer to answer has not answered. With `fallback: allow`, such a request then runs as if the hook had approved it, with no added filter, even if the hook would have denied it. Set `timeout_ms` above the slowest answer you expect, or keep `fallback: deny`.
+
+A request also has its own time limit, set for the protocol it came on. If that passes before the hook has answered, the request ends with its timeout: the late answer is not used, and neither is the `fallback` policy.
 
 A circuit breaker keeps a slow hook endpoint from holding up every request. It opens after 5 consecutive failures, and the `fallback` policy answers while it is open. After 30 seconds one call is let through as a trial: if it succeeds the breaker closes, and if it fails the breaker opens for another 30 seconds.
 
