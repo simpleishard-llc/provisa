@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from typing import TypeVar
 
 from dataclasses import dataclass, field
@@ -144,17 +145,23 @@ def _columns(columns: str) -> list[str]:
     return [name.strip() for name in columns.split(",") if name.strip()]
 
 
-def _dataset_name(table: Table) -> str:
-    # The VIRTUAL name config relationships reference: alias when set, else table_name
-    # (matches table_repo.find_by_table_name, the loader's resolver).
-    return table.alias or table.table_name
+def _qualified(table: Table) -> str:
+    return f"{table.source_id}.{table.schema_name}.{table.table_name}"
+
+
+def _dataset_name(table: Table, shared: frozenset[str]) -> str:
+    # The name config relationships reference (REQ-014, table_repo.find_by_table_name, the
+    # loader's resolver): the VIRTUAL name, alias when set, else table_name, or source.schema.table
+    # where another table has that virtual name (``shared``).
+    virtual = table.alias or table.table_name
+    return _qualified(table) if virtual in shared else virtual
 
 
 def _expression(sql: str) -> dict:
     return {"dialects": [{"dialect": _ANSI, "expression": sql}]}
 
 
-def _table_to_dataset(table: Table) -> dict:
+def _table_to_dataset(table: Table, shared: frozenset[str]) -> dict:
     fields: list[dict] = []
     for col in table.columns:
         f: dict = {"name": col.name, "expression": _expression(col.name)}
@@ -168,8 +175,8 @@ def _table_to_dataset(table: Table) -> dict:
         fields.append(f)
 
     dataset: dict = {
-        "name": _dataset_name(table),
-        "source": f"{table.source_id}.{table.schema_name}.{table.table_name}",
+        "name": _dataset_name(table, shared),
+        "source": _qualified(table),
     }
     primary_key = [c.name for c in table.columns if c.is_primary_key]
     if primary_key:
@@ -211,14 +218,20 @@ def build_ossie_model(config: ProvisaConfig, name: str | None = None) -> dict:
         )
     model_name = name or (config.domains[0].id if config.domains else "provisa")
 
-    datasets = [_table_to_dataset(t) for t in config.tables]
+    virtual = Counter(t.alias or t.table_name for t in config.tables)
+    shared = frozenset(name for name, tables in virtual.items() if tables > 1)
+    datasets = [_table_to_dataset(t, shared) for t in config.tables]
 
-    # Config relationships reference tables by VIRTUAL name (alias or table_name);
-    # datasets are named the same way, plus accept the raw table_name for aliased tables.
+    # Config relationships reference tables by VIRTUAL name (alias or table_name), or as
+    # source.schema.table; datasets are named the same way, plus accept the raw table_name for
+    # aliased tables. A virtual name two tables have reads as neither.
     name_to_dataset: dict[str, str] = {}
     for t in config.tables:
-        name_to_dataset[_dataset_name(t)] = _dataset_name(t)
-        name_to_dataset.setdefault(t.table_name, _dataset_name(t))
+        dataset = _dataset_name(t, shared)
+        name_to_dataset[dataset] = dataset
+        name_to_dataset[_qualified(t)] = dataset
+        if t.table_name not in shared:
+            name_to_dataset.setdefault(t.table_name, dataset)
 
     relationships: list[dict] = []
     for rel in config.relationships:

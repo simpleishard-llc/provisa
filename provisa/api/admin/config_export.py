@@ -91,11 +91,23 @@ async def build_live_config(sections: list[str] | None = None) -> dict:
     async with pool.acquire() as conn:
         model = await store_model(conn)
         own_naming = await stored_org_naming(conn)
-    cfg = with_store_model(read_config(), model)
+    cfg = with_store_model(deployment_file(), model)
     cfg["naming"] = exported_naming(cfg["naming"], own_naming)
     if sections is not None:
         cfg = only_sections(cfg, sections)
     return _plain(cfg)
+
+
+def deployment_file() -> dict:  # REQ-1669, REQ-1919
+    """The deployment's file as the start reads it, its ``includes:`` fragments spliced in. The
+    written model states every section a fragment contributed, so what it writes names no
+    fragment: carried over, a fragment would add its sections a second time as the file is read."""
+    from provisa.core.config_loader import read_config_spliced
+
+    path = config_path()
+    if not path.exists():  # REQ-120: a first-run install starts with no file; it states nothing
+        return {}
+    return read_config_spliced(path)
 
 
 def _as_file(cfg: dict) -> dict:  # REQ-474
@@ -196,11 +208,18 @@ class _Addresses:
         # table name), bare or schema-qualified, or ``source.schema.table`` (a command's returns).
         self._tables: dict[str, list[int]] = {}
         self._columns: dict[int, dict[str, int]] = {}
+        # REQ-1634: a data product names a member by its virtual name in the product's own domain,
+        # or by its physical source.schema.table.
+        self._members: dict[tuple[str, str], list[int]] = {}
         for i, table in enumerate(cfg.get("tables") or []):
             schema, source = table.get("schema"), table.get("source_id")
             for name in {table.get("table"), table.get("alias")} - {None}:
                 for key in {name, f"{schema}.{name}", f"{source}.{schema}.{name}"}:
                     self._tables.setdefault(key, []).append(i)
+            domain = table.get("domain_id")
+            virtual = table.get("alias") or table.get("table")
+            for key in {virtual, f"{source}.{schema}.{table.get('table')}"}:
+                self._members.setdefault((domain, key), []).append(i)
             self._columns[i] = {c["name"]: j for j, c in enumerate(table.get("columns") or [])}
 
     @staticmethod
@@ -217,10 +236,18 @@ class _Addresses:
         REQ-1634, or a section the admin did not choose, REQ-1919): it is not an internal
         reference and gets no pointer. A name two tables answer addresses neither, and the export
         refuses rather than pointing at one (the rule ``metadata_export.refs.TableIndex`` keeps)."""
-        found = sorted(set(self._tables.get(name, [])))
+        return self._only(sorted(set(self._tables.get(name, []))), name, context)
+
+    @staticmethod
+    def _only(found: list[int], name: str, context: str) -> int | None:
         if len(found) > 1:
             raise ValueError(f"{context} names table {name!r}, which matches tables {found}")
         return found[0] if found else None
+
+    def member(self, name: str, domain_id: str, context: str) -> str | None:
+        """The pointer of the table a product of ``domain_id`` names as a member (REQ-1634)."""
+        index = self._only(self._members.get((domain_id, name), []), name, context)
+        return None if index is None else _pointer("tables", index)
 
     def table(self, name: str, context: str) -> str | None:
         index = self.table_index(name, context)
@@ -354,7 +381,8 @@ def _address_commands_and_products(cfg: dict, addr: _Addresses) -> None:
     for product in cfg.get("data_products") or []:
         context = f"data product {product.get('id')!r}"
         _set_ref(product, "domain_id", addr.domains.get(product.get("domain_id") or ""))
-        tables = [addr.table(name, context) for name in product.get("tables") or []]
+        domain = product["domain_id"]
+        tables = [addr.member(name, domain, context) for name in product.get("tables") or []]
         _set_ref(product, "tables", [p for p in tables if p])
 
 
