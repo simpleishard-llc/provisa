@@ -11,7 +11,6 @@
     "prompt": "輸入問題並按 Enter 鍵。",
     "searching": "正在搜尋…",
     "running": "正在搜尋。仍在執行：{{sources}}",
-    "cancel": "取消",
     "cancelled": "已取消搜尋。已顯示的結果會保留。",
     "ended": "在所有資料庫回應之前，搜尋的回應已結束。",
     "library": "文件庫",

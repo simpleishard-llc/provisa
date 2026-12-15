@@ -7497,7 +7497,6 @@
   "de/schemaSidebar.json::schemaSidebar.insertTableReference": "Insert table reference in SQL editor",
   "de/schemaSidebar.json::schemaSidebar.title": "Schema",
   "de/searchPage.json::searchPage.all": "All",
-  "de/searchPage.json::searchPage.cancel": "Cancel",
   "de/searchPage.json::searchPage.cancelled": "Search cancelled. The results shown are kept.",
   "de/searchPage.json::searchPage.columnColumn": "Column or database",
   "de/searchPage.json::searchPage.columnEntities": "Mentions",

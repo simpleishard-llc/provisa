@@ -11,7 +11,6 @@
     "prompt": "Saisissez une question et appuyez sur Entrée.",
     "searching": "Recherche en cours…",
     "running": "Recherche en cours. Encore actives : {{sources}}",
-    "cancel": "Annuler",
     "cancelled": "Recherche annulée. Les résultats affichés sont conservés.",
     "ended": "La réponse de la recherche s'est terminée avant que toutes les bases de données aient répondu.",
     "library": "Bibliothèque de documents",

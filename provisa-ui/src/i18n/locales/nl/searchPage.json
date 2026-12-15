@@ -11,7 +11,6 @@
     "prompt": "Typ een vraag en druk op Enter.",
     "searching": "Bezig met zoeken…",
     "running": "Bezig met zoeken. Nog actief: {{sources}}",
-    "cancel": "Annuleren",
     "cancelled": "Zoekopdracht geannuleerd. De getoonde resultaten blijven staan.",
     "ended": "Het antwoord van de zoekopdracht eindigde voordat alle databases hadden geantwoord.",
     "library": "Documentbibliotheek",

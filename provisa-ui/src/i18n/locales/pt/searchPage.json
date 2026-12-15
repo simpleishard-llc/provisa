@@ -11,7 +11,6 @@
     "prompt": "Digite uma pergunta e pressione Enter.",
     "searching": "Pesquisando…",
     "running": "Pesquisando. Ainda em execução: {{sources}}",
-    "cancel": "Cancelar",
     "cancelled": "Pesquisa cancelada. Os resultados exibidos são mantidos.",
     "ended": "A resposta da pesquisa terminou antes que todos os bancos de dados respondessem.",
     "library": "Biblioteca de documentos",

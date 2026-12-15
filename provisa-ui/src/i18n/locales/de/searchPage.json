@@ -11,7 +11,6 @@
     "prompt": "Geben Sie eine Frage ein und drücken Sie die Eingabetaste.",
     "searching": "Suche läuft…",
     "running": "Suche läuft. Noch aktiv: {{sources}}",
-    "cancel": "Abbrechen",
     "cancelled": "Suche abgebrochen. Die angezeigten Ergebnisse bleiben erhalten.",
     "ended": "Die Antwort der Suche endete, bevor alle Datenbanken geantwortet hatten.",
     "library": "Dokumentbibliothek",

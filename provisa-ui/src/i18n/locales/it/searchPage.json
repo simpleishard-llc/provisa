@@ -11,7 +11,6 @@
     "prompt": "Scrivi una domanda e premi Invio.",
     "searching": "Ricerca in corso…",
     "running": "Ricerca in corso. Ancora attive: {{sources}}",
-    "cancel": "Annulla",
     "cancelled": "Ricerca annullata. I risultati mostrati vengono mantenuti.",
     "ended": "La risposta della ricerca è terminata prima che tutti i database rispondessero.",
     "library": "Libreria documenti",

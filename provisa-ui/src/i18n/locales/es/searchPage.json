@@ -11,7 +11,6 @@
     "prompt": "Escriba una pregunta y pulse Intro.",
     "searching": "Buscando…",
     "running": "Buscando. Aún en curso: {{sources}}",
-    "cancel": "Cancelar",
     "cancelled": "Búsqueda cancelada. Se conservan los resultados mostrados.",
     "ended": "La respuesta de la búsqueda terminó antes de que respondieran todas las bases de datos.",
     "library": "Biblioteca de documentos",

@@ -25,6 +25,7 @@ import {
   type SearchSource,
 } from "../../api/searchText";
 import { EntityLink, EntityPageLink } from "../../components/EntityLink";
+import { CancelButton } from "../../components/form/CancelButton";
 import { entityRowHref } from "../../components/graph3d/nodeHref";
 import { ListCell } from "../../components/list/ListCell";
 import { ListRow } from "../../components/list/ListTable";
@@ -52,9 +53,7 @@ export function SearchProgress({ search }: { search: StreamedSearch }) {
               ? t("searchPage.searching")
               : t("searchPage.running", { sources: search.running.map(name).join(", ") })}
           </Text>
-          <Button size="xs" variant="default" onClick={search.cancel} data-testid="search-cancel">
-            {t("searchPage.cancel")}
-          </Button>
+          <CancelButton onClick={search.cancel} testId="search-cancel" />
         </Group>
       )}
       {search.state === "cancelled" && (

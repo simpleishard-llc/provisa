@@ -11,7 +11,6 @@
     "prompt": "输入问题并按 Enter 键。",
     "searching": "正在搜索…",
     "running": "正在搜索。仍在运行：{{sources}}",
-    "cancel": "取消",
     "cancelled": "已取消搜索。已显示的结果会保留。",
     "ended": "在所有数据库响应之前，搜索的响应已结束。",
     "library": "文档库",

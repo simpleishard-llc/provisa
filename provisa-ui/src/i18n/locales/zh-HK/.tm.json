@@ -7497,7 +7497,6 @@
   "zh-HK/schemaSidebar.json::schemaSidebar.insertTableReference": "Insert table reference in SQL editor",
   "zh-HK/schemaSidebar.json::schemaSidebar.title": "Schema",
   "zh-HK/searchPage.json::searchPage.all": "All",
-  "zh-HK/searchPage.json::searchPage.cancel": "Cancel",
   "zh-HK/searchPage.json::searchPage.cancelled": "Search cancelled. The results shown are kept.",
   "zh-HK/searchPage.json::searchPage.columnColumn": "Column or database",
   "zh-HK/searchPage.json::searchPage.columnEntities": "Mentions",
