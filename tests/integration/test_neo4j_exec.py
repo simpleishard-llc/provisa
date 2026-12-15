@@ -347,15 +347,20 @@ def test_a_request_that_ends_early_leaves_no_statement_running_in_neo4j():
     endpoint = build_endpoint(cfg, "held", long, [])
 
     def running() -> int:
-        show = "SHOW TRANSACTIONS YIELD currentQuery WHERE currentQuery CONTAINS 'AS held' RETURN 1"
+        show = (
+            "SHOW TRANSACTIONS YIELD transactionId, status, parameters, currentQuery "
+            "WHERE currentQuery CONTAINS 'AS held' RETURN transactionId, status, parameters"
+        )
         answer = httpx.post(
             f"{source.base_url}/db/neo4j/tx/commit",
             json={"statements": [{"statement": show}]},
             timeout=10,
         ).json()
         assert answer["errors"] == []
+        listed = [entry["row"] for entry in answer["results"][0]["data"]]
+        print(f"[neo4j] {listed}")
         # The listing's own transaction names the statement it looks for.
-        return len(answer["results"][0]["data"]) - 1
+        return len(listed) - 1
 
     seen: list[int] = []
 

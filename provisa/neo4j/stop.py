@@ -71,7 +71,8 @@ def terminate(
     ) as client:
         running = _answer(client, url, _FIND, {"of": mark})
         if running:
-            _answer(client, url, _END, {"ids": running})
+            ended = _answer(client, url, _END, {"ids": running})
+            log.info("neo4j transactions of an ended request terminated: %s", ended)
 
 
 @contextlib.contextmanager
