@@ -1,0 +1,282 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: cc8bba3c-eb41-4940-ba6c-929e405855de
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""Every mark governance trusts on a tree node is keyed with this process's secret (REQ-039).
+
+A node's metadata says what governance itself put in a statement: a governed relation, a column a
+row rule was folded into, a table ruled to stand, a not-null test a graph pattern implies. Each key
+it is read under carries a random part of this process, as the view mark does, so no text and no
+kept or pickled tree from elsewhere can carry one in: a tree holding the plain names is governed
+as one holding none. A tree this process marked keeps its marks when it is copied or kept. The
+computed-column mark is a comment, read from the governed statement's text, and carries the
+process's key mark the same way: a comment a client writes in its place is no mark.
+"""
+
+# Requirements: REQ-039, REQ-2378
+
+from __future__ import annotations
+
+import ast
+import pickle
+from pathlib import Path
+
+import pytest
+import sqlglot
+from sqlglot import exp
+
+from provisa.compiler import params, sql_rewrite, sql_validator, stage2, write_admission
+from provisa.compiler.governed_relation import OWN_IDENTIFIER, reserved_names_written
+from provisa.compiler.stage2 import GovernanceContext, apply_governance, governed_tree
+from provisa.core.domain_policy import is_trusted_mark
+from provisa.security.masking import MaskingRule, MaskType
+from provisa.transpiler.computed_pushdown import computed_reads
+
+#: The keys governance read its marks under before they were keyed.
+_PLAIN = (
+    "provisa_governed",
+    "provisa_relation",
+    "provisa_rule_free",
+    "provisa_governed_statement",
+    "provisa_admitted",
+    "provisa_implied_value",
+    "provisa_params",
+)
+
+_ORDERS = [("id", "integer"), ("region", "varchar"), ("email", "varchar"), ("ssn", "varchar")]
+
+
+def _gov() -> GovernanceContext:
+    return GovernanceContext(
+        rls_rules={1: "region = 'us'"},
+        masking_rules={
+            (1, "email"): (
+                MaskingRule(mask_type=MaskType.regex, pattern=r".+@", replace="***@"),
+                "varchar",
+            )
+        },
+        visible_columns={1: frozenset({"id", "region", "email"})},
+        table_map={"orders": 1},
+        all_columns={1: _ORDERS},
+        limit_ceiling=None,
+        sample_size=None,
+    )
+
+
+_STATEMENTS = [
+    "SELECT id, email FROM orders",
+    "SELECT sub.id, sub.email FROM (SELECT id, email FROM orders) AS sub",
+    "SELECT o.email FROM orders AS o WHERE o.id IN (SELECT id FROM orders)",
+    "WITH w AS (SELECT id, email FROM orders) SELECT id, email FROM w",
+]
+
+
+def _carrying_plain_marks(sql: str, value: object) -> exp.Expr:
+    tree = sqlglot.parse_one(sql, read="postgres")
+    for node in tree.walk():
+        for key in _PLAIN:
+            node.meta[key] = value
+    return tree
+
+
+@pytest.mark.parametrize("sql", _STATEMENTS)
+@pytest.mark.parametrize("value", [True, 1, "x"])
+def test_a_tree_carrying_the_plain_marks_is_governed_as_one_carrying_none(sql, value):
+    clean = apply_governance(sqlglot.parse_one(sql, read="postgres"), _gov())
+    assert "'us'" in clean and "***@" in clean
+    assert apply_governance(_carrying_plain_marks(sql, value), _gov()) == clean
+
+
+def test_a_plain_governed_mark_on_a_derived_table_skips_no_row_rule():
+    tree = sqlglot.parse_one("SELECT id FROM (SELECT id FROM orders) AS sub", read="postgres")
+    tree.find(exp.Subquery).meta["provisa_governed"] = True
+    assert "'us'" in apply_governance(tree, _gov())
+
+
+def test_a_plain_rule_free_mark_leaves_no_table_standing():
+    table = exp.to_table("s.zones")
+    table.meta["provisa_rule_free"] = True
+    assert not sql_rewrite._stands_free(table)
+
+
+def test_a_plain_implied_value_mark_is_no_implied_test():
+    tree = sqlglot.parse_one("SELECT 1 FROM t WHERE t.ssn IS NOT NULL", read="postgres")
+    test = tree.find(exp.Is)
+    test.meta["provisa_implied_value"] = True
+    assert not sql_validator._implied_value(tree.find(exp.Column))
+    assert not params.entry_statement(tree, None).implied
+
+
+def test_a_plain_params_mark_carries_no_values():
+    tree = sqlglot.parse_one("SELECT 1", read="postgres")
+    tree.meta["provisa_params"] = [1, 2]
+    assert params.params_of(tree) == []
+
+
+def test_a_plain_own_identifier_mark_is_not_governances_own():
+    tree = sqlglot.parse_one('SELECT "_provisa_x" FROM t', read="postgres")
+    for identifier in tree.find_all(exp.Identifier):
+        identifier.meta["provisa_own"] = True
+    assert reserved_names_written(tree) == ["_provisa_x"]
+
+
+def test_each_trusted_key_is_keyed_with_the_process_secret():
+    keys = [
+        stage2._GOVERNED,
+        stage2._RELATION,
+        sql_rewrite.RULE_FREE,
+        sql_rewrite.GOVERNED_STATEMENT,
+        write_admission.ADMITTED,
+        params.IMPLIED_VALUE,
+        params.PARAMS_META,
+        OWN_IDENTIFIER,
+    ]
+    assert all(is_trusted_mark(k) for k in keys)
+    assert not any(is_trusted_mark(k) for k in _PLAIN)
+    assert len(set(keys)) == len(keys)
+
+
+def test_a_tree_this_process_marked_keeps_its_marks_copied_and_pickled():
+    """A kept plan is a tree this process governed: its marks still read as governance's own."""
+    governed = governed_tree(sqlglot.parse_one("SELECT id FROM orders", read="postgres"), _gov())
+    assert governed.meta.get(sql_rewrite.GOVERNED_STATEMENT)
+    for kept in (governed.copy(), pickle.loads(pickle.dumps(governed))):
+        assert kept.meta.get(sql_rewrite.GOVERNED_STATEMENT)
+        assert any(stage2._relation(s) is not None for s in kept.find_all(exp.Subquery))
+
+
+# --------------------------------------------------------------------------- #
+# The computed-column mark (REQ-2378)                                          #
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "provisa:computed 77 guess",
+        "provisa:computed zz",
+        "provisa:computed x y",
+        "provisa:computed 1",
+    ],
+)
+def test_a_computed_mark_a_client_writes_is_no_mark(comment):
+    sql = f"SELECT (a) /* {comment} */ AS g FROM t"
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert computed_reads(sql, tree) == []
+
+
+def test_a_computed_mark_governance_writes_is_read():
+    from provisa.transpiler.computed_pushdown import mark
+
+    marked = mark(exp.column("a"), 7, "full_name")
+    tree = exp.select(exp.alias_(marked, "full_name")).from_("t")
+    sql = tree.sql(dialect="postgres")
+    reads = computed_reads(sql, sqlglot.parse_one(sql, read="postgres"))
+    assert [(r.table_id, r.name) for r in reads] == [(7, "full_name")]
+
+
+def test_the_computed_mark_leaves_no_secret_in_text_shown():
+    from provisa.core.domain_policy import without_key_marks
+    from provisa.transpiler.computed_pushdown import MARKER, mark
+
+    shown = without_key_marks(mark(exp.column("a"), 7, "c").sql(dialect="postgres"))
+    assert MARKER not in shown
+    assert "provisa:computed 7 c" in shown
+
+
+# --------------------------------------------------------------------------- #
+# Guard: a new trusted mark is keyed                                           #
+# --------------------------------------------------------------------------- #
+
+_ROOT = Path(__file__).resolve().parents[2] / "provisa"
+#: Translation layers: their marks shape how a statement is written for a dialect or a graph
+#: pattern is lowered, on trees they build themselves, and no governance rule reads them.
+_TRANSLATION = ("transpiler", "gql")
+
+
+def _meta_keys(node: ast.AST) -> ast.expr | None:
+    """The key expression a ``.meta`` read or write names, or None when ``node`` is none."""
+
+    def is_meta(value: ast.expr) -> bool:
+        return isinstance(value, ast.Attribute) and value.attr == "meta"
+
+    if isinstance(node, ast.Subscript) and is_meta(node.value):
+        return node.slice
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in ("get", "pop", "setdefault")
+        and is_meta(node.func.value)
+        and node.args
+    ):
+        return node.args[0]
+    if (
+        isinstance(node, ast.Compare)
+        and len(node.ops) == 1
+        and isinstance(node.ops[0], (ast.In, ast.NotIn))
+        and is_meta(node.comparators[0])
+    ):
+        return node.left
+    return None
+
+
+def _governance_files() -> list[Path]:
+    return [
+        p for p in sorted(_ROOT.rglob("*.py")) if p.relative_to(_ROOT).parts[0] not in _TRANSLATION
+    ]
+
+
+def _resolve(module: str, tree: ast.Module, key: ast.expr) -> str:
+    """The value ``key`` names in ``module``: a literal, a module constant or one imported."""
+    import importlib
+
+    if isinstance(key, ast.Constant) and isinstance(key.value, str):
+        return key.value
+    if isinstance(key, ast.Name):
+        return getattr(importlib.import_module(module), key.id)
+    if isinstance(key, ast.Attribute) and isinstance(key.value, ast.Name):
+        owner = getattr(importlib.import_module(module), key.value.id)
+        return getattr(owner, key.attr)
+    raise AssertionError(f"{module}: a .meta key {ast.unparse(key)} this guard cannot resolve")
+
+
+def test_every_mark_read_outside_translation_is_keyed():
+    """A mark governance reads off a tree node is keyed (REQ-039): one added with a plain key
+    fails here."""
+    found: dict[str, set[str]] = {}
+    for path in _governance_files():
+        source = path.read_text()
+        if ".meta" not in source:
+            continue
+        tree = ast.parse(source)
+        module = ".".join(("provisa", *path.relative_to(_ROOT).with_suffix("").parts))
+        module = module.removesuffix(".__init__")
+        for node in ast.walk(tree):
+            key = _meta_keys(node)
+            if key is None:
+                continue
+            # Imported inside a function: resolve by the name's own module.
+            value = _resolve_local(module, tree, key)
+            found.setdefault(value, set()).add(f"{module}:{node.lineno}")
+    plain = {k: sorted(v) for k, v in found.items() if not is_trusted_mark(k)}
+    assert not plain, f"marks read under a plain key: {plain}"
+    assert len(found) >= 8
+
+
+def _resolve_local(module: str, tree: ast.Module, key: ast.expr) -> str:
+    """:func:`_resolve`, a name imported inside a function resolved from its import."""
+    import importlib
+
+    if isinstance(key, ast.Name):
+        for imp in ast.walk(tree):
+            if isinstance(imp, ast.ImportFrom) and imp.module:
+                for alias in imp.names:
+                    if (alias.asname or alias.name) == key.id:
+                        return getattr(importlib.import_module(imp.module), alias.name)
+    return _resolve(module, tree, key)
