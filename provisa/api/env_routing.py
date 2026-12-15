@@ -223,8 +223,9 @@ async def serve_session_env(state, org_id: str, identity) -> str:
         env = await resolve_selected_env(state.admin_db, org_id, identity, None, None)
         await ensure_serving_runtime(org_id, env)
     # REQ-1528: the environment is settled, so what owning it confers is settled with it, as on
-    # HTTP. An unsecured session has no principal to own anything.
-    if identity is not None:
+    # HTTP. An unsecured session has no principal to own anything, and prod confers nothing by
+    # being owned (a session's identity holds no owner right until one is settled here).
+    if identity is not None and env != PROD:
         await bind_owner_capabilities(state.admin_db, org_id, env, identity)
     return env
 
