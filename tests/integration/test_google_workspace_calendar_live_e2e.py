@@ -18,9 +18,11 @@ another cancelled, an attendee added and removed telling nobody, a task due on a
 removed -- is what the source's tables read back, row for row; and the change token of the
 source's calendars and task lists moves when they are written.
 
-It writes to the first test mailbox's primary calendar and to a task list it makes, and removes
-everything it made when it ends, whether it passed or not. An event or task list it made in an
-earlier run that did not end (its title carries the run marker) is removed first. No server,
+The domain has one test mailbox. The test writes to its primary calendar and to a task list it
+makes. Every event, task and task list it makes is titled with the run's marker, and it changes
+and removes nothing whose title does not start with it. Everything is removed when the module
+ends, whether it passed or not, and read back as gone; what a run that was killed left behind is
+removed by its marker at the start of the next (so two runs are not made at once). No server,
 engine or container is used: the loader and the write driver are driven directly, so run it with
 the stack switched off:
 
@@ -36,10 +38,16 @@ domain-wide delegation also authorised for:
     https://www.googleapis.com/auth/calendar.events
     https://www.googleapis.com/auth/tasks
 
-  GWS_SERVICE_ACCOUNT_KEY_FILE, GWS_ADMIN_ADDRESS, GWS_TEST_MAILBOXES (the first is written to;
-  a second, when named, is the attendee added and removed -- with nobody told).
+Google matches each scope exactly: a broader one that is authorised does not cover a narrower
+one that is asked for.
 
-In no CI lane, like the mail test; a credential that is not set fails it by name.
+  GWS_SERVICE_ACCOUNT_KEY_FILE, GWS_ADMIN_ADDRESS, GWS_TEST_MAILBOXES (the first is written to).
+
+The attendee added and removed is that same mailbox, so there is nobody else to tell; and every
+write to the calendar is checked, as it is sent, to ask Google to tell nobody.
+
+In CI it runs in the google_workspace lane, when a dispatch asks for it
+(include_google_workspace); a credential that is not set fails it by name.
 """
 
 # Requirements: REQ-1994
@@ -58,6 +66,7 @@ import pytest
 
 from provisa.transpiler.bind_style import TREE
 from tests.bound_statements import bound
+from tests.conftest import as_deployment_org
 from tests.env_creds import unset
 
 pytestmark = [
@@ -95,7 +104,6 @@ def _mailboxes() -> tuple[str, ...]:
 
 
 ADA = _mailboxes()[0] if _HAVE_CREDS else ""
-OTHER = _mailboxes()[1] if _HAVE_CREDS and len(_mailboxes()) > 1 else None
 
 
 @pytest.fixture(scope="module")
@@ -111,6 +119,11 @@ def _reading(account: directory.ServiceAccount) -> loader.Reading:
     return loader.Reading((ADA,), None, as_user, organisation=True, at_once=1)
 
 
+async def _tells_nobody(request: httpx.Request) -> None:
+    if request.method != "GET" and str(request.url).startswith(CALENDAR_URL):
+        assert request.url.params.get("sendUpdates") == "none", "a write would tell attendees"
+
+
 @asynccontextmanager
 async def _api(account: directory.ServiceAccount):
     reading = _reading(account)
@@ -118,7 +131,7 @@ async def _api(account: directory.ServiceAccount):
     async def token() -> str:
         return await reading.token(ADA)
 
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(event_hooks={"request": [_tells_nobody]}) as client:
         yield WorkspaceApi(ADA, token, client, quota_user=True)
 
 
@@ -135,7 +148,7 @@ def _driver(account: directory.ServiceAccount) -> MailWriteDriver:
 
 
 def _rows(account: directory.ServiceAccount, table: str) -> list[dict]:
-    """The table as the source reads it now, this run's rows only."""
+    """The table as the source reads it now."""
 
     async def connect(_source):
         return _reading(account)
@@ -155,37 +168,54 @@ def _run(sql: str, account: directory.ServiceAccount, params: list | None = None
     return result.rowcount
 
 
-async def _sweep(account: directory.ServiceAccount, everything: bool) -> None:
-    """Remove what this run made, and what an earlier run that did not end left behind."""
+async def _marked(api: WorkspaceApi) -> tuple[list[dict], list[dict]]:
+    """The events and series of the primary calendar, and the task lists, that this test made.
+    An occurrence goes with its series."""
+    events = [
+        item
+        async for page in api.events("primary")
+        for item in page
+        if (item.get("summary") or "").startswith(_MARK)
+        and item.get("status") != "cancelled"
+        and not item.get("recurringEventId")
+    ]
+    lists = [t for t in await api.task_lists() if (t.get("title") or "").startswith(_MARK)]
+    return events, lists
+
+
+async def _sweep(account: directory.ServiceAccount) -> None:
+    """Remove everything that carries the test's marker, and read back that it is gone."""
     async with _api(account) as api:
-        async for page in api.events("primary"):
-            for item in page:
-                title = item.get("summary") or ""
-                if not title.startswith(_MARK) or item.get("recurringEventId"):
-                    continue
-                if not everything and title.startswith(_RUN):
-                    continue
-                await api.call(
-                    "DELETE",
-                    CALENDAR_URL + f"calendars/primary/events/{item['id']}",
-                    params={"sendUpdates": "none"},
-                    call="events.delete",
-                )
-        for task_list in await api.task_lists():
-            title = task_list.get("title") or ""
-            if title.startswith(_MARK) and (everything or not title.startswith(_RUN)):
-                await api.call(
-                    "DELETE",
-                    TASKS_URL + f"users/@me/lists/{task_list['id']}",
-                    call="tasklists.delete",
-                )
+        events, lists = await _marked(api)
+        for item in events:
+            await api.call(
+                "DELETE",
+                CALENDAR_URL + f"calendars/primary/events/{item['id']}",
+                params={"sendUpdates": "none"},
+                call="events.delete",
+            )
+        for task_list in lists:
+            await api.call(
+                "DELETE",
+                TASKS_URL + f"users/@me/lists/{task_list['id']}",
+                call="tasklists.delete",
+            )
+        events, lists = await _marked(api)
+    left = [e["summary"] for e in events] + [t["title"] for t in lists]
+    assert not left, f"test residue left in the mailbox: {left}"
+
+
+# A module's fixtures are set up before the fixture that binds the org for each test
+# (tests/integration/conftest.py), and a token is held for an org: each binds it for itself.
 
 
 @pytest.fixture(scope="module", autouse=True)
 def cleaned(account):
-    asyncio.run(_sweep(account, everything=False))
+    with as_deployment_org():
+        asyncio.run(_sweep(account))
     yield
-    asyncio.run(_sweep(account, everything=True))
+    with as_deployment_org():
+        asyncio.run(_sweep(account))
 
 
 @pytest.fixture(scope="module")
@@ -200,7 +230,8 @@ def task_list(account, cleaned) -> str:
             )
             return made["id"]
 
-    return asyncio.run(make())
+    with as_deployment_org():
+        return asyncio.run(make())
 
 
 def _at(hours: int) -> str:
@@ -282,26 +313,34 @@ def test_one_occurrence_of_a_series_is_moved_and_another_cancelled(account):
     assert exceptions[second]["title"] == f"{_RUN} series moved"
     assert exceptions[second]["kind"] == "exception"
     assert exceptions[third]["is_cancelled"] is True
+    # The series deleted takes both with it: neither is on the calendar any more.
+    assert _run("DELETE FROM events WHERE id = $1", account, [series["id"]]) == 1
+    left = [r for r in _rows(account, "events") if series["id"] in (r["id"], r["series_id"])]
+    assert left == []
 
 
-@pytest.mark.skipif(OTHER is None, reason="GWS_TEST_MAILBOXES names no second mailbox")
 def test_an_attendee_is_added_and_removed_telling_nobody(account):
-    (event,) = [r for r in _ours(_rows(account, "events")) if r["title"].endswith("renamed")]
+    _run(
+        "INSERT INTO events (calendar_id, title, start_at, end_at) VALUES ('primary', $1, $2, $3)",
+        account,
+        [f"{_RUN} meeting", _at(14), _at(15)],
+    )
+    (event,) = [r for r in _ours(_rows(account, "events")) if r["title"].endswith("meeting")]
     assert (
         _run(
             "INSERT INTO event_attendees (event_id, address, kind) VALUES ($1, $2, 'optional')",
             account,
-            [event["id"], OTHER],
+            [event["id"], ADA],
         )
         == 1
     )
     people = [r for r in _rows(account, "event_attendees") if r["event_id"] == event["id"]]
-    assert [(p["address"], p["kind"]) for p in people] == [(OTHER, "optional")]
+    assert [(p["address"], p["kind"]) for p in people] == [(ADA, "optional")]
     assert (
         _run(
             "DELETE FROM event_attendees WHERE event_id = $1 AND address = $2",
             account,
-            [event["id"], OTHER],
+            [event["id"], ADA],
         )
         == 1
     )

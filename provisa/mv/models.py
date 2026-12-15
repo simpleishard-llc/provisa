@@ -318,6 +318,9 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
     # REQ-2131: the kept input columns its stored table holds, as read from the table, with the
     # (last_refresh_at, rules generation) they were read for (transform_view_rules).
     stored_rule_inputs: tuple[tuple[float | None, int], frozenset[str]] | None = None
+    # REQ-826: whether each float column asked about of its stored rows holds NaN or an infinity,
+    # with the ``last_refresh_at`` of the rows that were read (``mv.exactness``).
+    special_floats: tuple[float | None, dict[str, bool]] | None = None
     # REQ-913: ``sql`` as a tree (:attr:`tree`): the physical plan schema rebuild lowers the view
     # to, kept as it was built (:meth:`lower`). Cleared whenever ``sql`` is set.
     _tree: exp.Expr | None = field(default=None, init=False, repr=False, compare=False)

@@ -226,6 +226,12 @@ class Library:
             question_vector=query,
             read=self._read,
         )
+        if found["not_searched"]:
+            # The library is one source: an answer missing a domain's sections would read as if
+            # the library held none on the question.
+            raise RuntimeError(
+                f"the reference library was not searched: {found['not_searched'][0]['reason']}"
+            )
         best: dict[str, float] = {}
         for hit in found["hits"]:
             key, score = str(hit["row_key"]), float(hit["score"])

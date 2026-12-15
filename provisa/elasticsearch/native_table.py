@@ -83,11 +83,10 @@ def _outputs(columns: list[dict]) -> list[Any]:
 
 async def read(state: Any, table: dict, given: dict | None) -> Any:
     """Run ``table``'s search with the arguments ``given`` and return its checked rows."""
-    from provisa.core.ir_types import to_ir
     from provisa.elasticsearch.fetch import ESConnection
     from provisa.federation.registry_view import registered_sources
     from provisa.mongodb.pipeline_rows import project
-    from provisa.mongodb.pipeline_table import PipelineRead
+    from provisa.mongodb.pipeline_table import PipelineRead, landed_columns
 
     name = table["table_name"]
     values = _arguments(table, given)
@@ -106,7 +105,7 @@ async def read(state: Any, table: dict, given: dict | None) -> Any:
         ]
 
     rows = await asyncio.to_thread(_run)
-    return PipelineRead(rows=rows, columns=[(c.name, to_ir(c.data_type)) for c in outputs])
+    return PipelineRead(rows=rows, columns=landed_columns(state, table["columns"]))
 
 
 def whole_batches(conn: Any, table: Any, batch_rows: int) -> Iterator[list[dict]]:

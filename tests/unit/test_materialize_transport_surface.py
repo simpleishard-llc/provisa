@@ -89,18 +89,18 @@ class TestBoltPullSurfacesRedirect:
         from provisa.bolt.session import BoltSession, State
 
         session = BoltSession(_FakeWriter(), (5, 4))  # type: ignore[arg-type]
-        session.roles = ["analyst"]
-        session.role_id = "analyst"
+        session._sign_in.roles = ["analyst"]
+        session._sign_in.role_id = "analyst"
         session.state = State.STREAMING
         return session
 
     def test_redirect_in_trailing_success_metadata(self):
         handle = {"sink": "object-store", "redirect_url": "http://x/f.parquet", "row_count": 9}
         session = self._session()
-        session._result_columns = []
-        session._result_rows = []
-        session._result_redirect = handle
-        session._pull_offset = 0
+        session._sign_in.columns = []
+        session._sign_in.rows = []
+        session._sign_in.redirect = handle
+        session._sign_in.offset = 0
 
         sent: list[dict] = []
         session.send_success = lambda meta=None: sent.append(meta or {})  # type: ignore[method-assign]
@@ -117,10 +117,10 @@ class TestBoltPullSurfacesRedirect:
 
     def test_no_redirect_key_when_not_materialized(self):
         session = self._session()
-        session._result_columns = ["x"]
-        session._result_rows = [[1]]
-        session._result_redirect = None
-        session._pull_offset = 0
+        session._sign_in.columns = ["x"]
+        session._sign_in.rows = [[1]]
+        session._sign_in.redirect = None
+        session._sign_in.offset = 0
 
         sent: list[dict] = []
         session.send_success = lambda meta=None: sent.append(meta or {})  # type: ignore[method-assign]

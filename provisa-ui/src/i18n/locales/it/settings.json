@@ -913,6 +913,12 @@
         "help": "Quanti sink Kafka una persona può avere in esecuzione contemporaneamente. Una richiesta di avviarne un altro viene rifiutata finché uno dei suoi non si ferma."
       }
     },
+    "search": {
+      "text_time_limit": {
+        "label": "Limite di tempo della ricerca di testo",
+        "help": "Quanto può durare una ricerca di testo via SQL o MCP per dare la sua unica risposta ordinata per rilevanza. Un database che non ha risposto entro quel tempo viene indicato come non consultato. La pagina di ricerca mostra i risultati di ogni database appena ha finito e non usa questo limite."
+      }
+    },
     "sparql": {
       "query_timeout": {
         "label": "Timeout delle query SPARQL",

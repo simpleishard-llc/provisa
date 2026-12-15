@@ -183,12 +183,12 @@ def _bolt(state: Any) -> str:
         resolved = asyncio.run(session._resolve_user("bearer", "", _SESSION))
         if resolved is None:
             raise _Refused("bolt refused the sign-in")
-        session.user_id, session.roles = resolved
-        session.org_id = _ORG
+        session._sign_in.user_id, session._sign_in.roles = resolved
+        session._sign_in.org_id = _ORG
         home = session._resolve_db(None)
         assert home is not None
         role_id = home[0]
-        if "," in role_id or role_id not in session.roles:
+        if "," in role_id or role_id not in session._sign_in.roles:
             return session._meta_role(state, role_id)
         return role_id
 
@@ -268,7 +268,7 @@ def test_naming_one_held_role_narrows_to_it(holdings, built, monkeypatch):
     with patch("provisa.api.app.state", state):
         resolved = asyncio.run(session._resolve_user("bearer", "", _SESSION))
     assert resolved is not None
-    session.user_id, session.roles = resolved
+    session._sign_in.user_id, session._sign_in.roles = resolved
     assert session._resolve_db("provisa_steward") == ("steward", False)
     assert built == []
 
