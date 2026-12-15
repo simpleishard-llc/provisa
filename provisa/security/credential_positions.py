@@ -71,6 +71,32 @@ _TABLE_FUNCTION = re.compile(
     rf"(?:{_LITERAL}\s{{0,4}},\s{{0,4}}){{4}}"
 )
 _TABLE_FUNCTION_MARKS = ("postgresql", "mysql", "mongodb", "remote")
+#: A name as SQL writes one, bare or quoted.
+_IDENT = r"(?:[A-Za-z_][\w$]{0,127}|\"(?:[^\"\n]|\"\"){0,128}\"|`[^`\n]{0,128}`)"
+_ARGUMENT = rf"(?:{_LITERAL}|{_IDENT})"
+#: ClickHouse's ``remote(address, db, table, user, password)`` and
+#: ``remote(address, db.table, user, password)``, its database and table written as names.
+_REMOTE = re.compile(
+    rf"(?i)\bremote(?:secure)?\s{{0,4}}\(\s{{0,4}}{_LITERAL}\s{{0,4}},\s{{0,4}}"
+    rf"(?:{_IDENT}\s{{0,4}}\.\s{{0,4}}{_IDENT}|{_ARGUMENT}\s{{0,4}},\s{{0,4}}{_ARGUMENT})"
+    rf"\s{{0,4}},\s{{0,4}}{_ARGUMENT}\s{{0,4}},\s{{0,4}}"
+)
+#: ClickHouse's ``s3(path, access_key_id, secret_access_key, ...)``: its third argument is the
+#: secret unless its second is a format (``s3(path, 'CSV', 'structure')``).
+_S3 = re.compile(
+    rf"(?i)\bs3\s{{0,4}}\(\s{{0,4}}{_LITERAL}\s{{0,4}},\s{{0,4}}[A-Za-z]{{0,2}}'(?P<second>[^'\n]{{0,256}})'"
+    rf"\s{{0,4}},\s{{0,4}}"
+)
+#: The formats ClickHouse names in the second argument of ``s3(path, format, structure)``.
+_FORMATS = frozenset(
+    {"csv", "tsv", "tabseparated", "csvwithnames", "csvwithnamesandtypes", "tsvwithnames",
+     "tsvwithnamesandtypes", "tabseparatedwithnames", "tabseparatedwithnamesandtypes",
+     "tabseparatedraw", "tsvraw", "parquet", "orc", "avro", "arrow", "arrowstream", "json",
+     "jsoneachrow", "jsonlines", "ndjson", "jsoncompacteachrow", "jsonstringseachrow",
+     "jsonasstring", "jsonasobject", "native", "rowbinary", "values", "template", "regexp",
+     "protobuf", "capnproto", "msgpack", "lineasstring", "rawblob", "npy", "bson", "auto",
+     "customseparated", "xml", "markdown", "one", "form", "hive", "mysqldump", "sqlinsert"}
+)  # fmt: skip
 #: A value in braces, as ODBC writes one with a ``;`` in it: ``PWD={a;b}``.
 _BRACED = re.compile(r"\{(?P<value>(?:[^}\n]|\}\}){1,256}+)\}")
 #: A command's option: ``--password x``.
@@ -136,6 +162,8 @@ _SASL = re.compile(r"(?:\A|(?<=['\"\s]))\0[^\0\s]{1,256}\0(?P<value>[^\0\s'\"]+)
 _SASL_BASE64 = re.compile(r"(?P<value>A(?<![A-Za-z0-9+/]A)[C-H][A-Za-z0-9+/]{6,}={0,2})")
 
 _Span = tuple[int, int]
+#: A span, and whether what stands there is a credential whatever its length.
+_Found = tuple[int, int, bool]
 
 
 def is_value(text: str) -> bool:
@@ -169,7 +197,7 @@ def _quoted(text: str, at: int) -> _Span | None:
     return found.span(found.lastgroup)
 
 
-def _bare(text: str, at: int) -> _Span | None:
+def _bare(text: str, at: int, least: int = MIN_LENGTH) -> _Span | None:
     if _STRUCTURE.match(text, at) is not None:
         return None
     found = _BARE.match(text, at)
@@ -179,7 +207,7 @@ def _bare(text: str, at: int) -> _Span | None:
     if _STAND_IN.match(text[start:end]) is not None:
         return start, end
     inner = len(text[start:end].rstrip(_CLOSERS))
-    return start, start + inner if inner >= MIN_LENGTH else end
+    return start, start + inner if inner >= least else end
 
 
 def _is_field(text: str, found: re.Match[str], quoted: bool) -> bool:
@@ -204,22 +232,25 @@ def _braced(text: str, at: int) -> _Span | None:
     return None if found is None else found.span("value")
 
 
-def _fields(text: str) -> Iterator[_Span]:
+def _fields(text: str) -> Iterator[_Found]:
+    """A field's value; one joined by ``=`` (a connection string's ``password=x``) whatever its
+    length (REQ-2087, amended 2026-12-15), one after a colon only as long as :data:`MIN_LENGTH`,
+    as a colon also ends a phrase of prose."""
     at = 0
     while (found := _FIELD.search(text, at)) is not None:
         at = found.end()
+        assigned = found["joined"] != ":"
         span = _quoted(text, at) or _braced(text, at)
         quoted = span is not None
         if span is None:
-            span = _bare(text, at)
+            span = _bare(text, at, 1 if assigned else MIN_LENGTH)
         if span is not None and _is_field(text, found, quoted):
-            yield span
+            yield (*span, assigned)
             at = max(at, span[1])
 
 
 def _named(text: str) -> Iterator[_Span]:
-    """What follows the name of a credential's field in ``text``."""
-    yield from _fields(text)
+    """What follows the name of a credential's field in ``text``, other than a field's value."""
     for option in _OPTION.finditer(text):
         span = _quoted(text, option.end()) or _bare(text, option.end())
         if span is not None:
@@ -240,16 +271,33 @@ def _logins(text: str) -> Iterator[_Span]:
             yield span
 
 
-def _in_addresses(text: str) -> Iterator[_Span]:
-    """An address's password, or its user where it gives none: a token stands there alone."""
+def _in_addresses(text: str) -> Iterator[_Found]:
+    """An address's password whatever its length, or its user where it gives none: a token stands
+    there alone."""
     if "://" in text:
         for address in _ADDRESS.finditer(text):
-            password = address["password"] or ""
-            yield address.span("user" if len(password) < MIN_LENGTH else "password")
+            if address["password"]:
+                yield (*address.span("password"), True)
+            else:
+                yield (*address.span("user"), False)
     if "/" in text:  # each of the two writes one between its user and its password
         for pattern in (_ORACLE, _EASY_CONNECT):
             for login in pattern.finditer(text):
-                yield login.span("value")
+                yield (*login.span("value"), False)
+
+
+def _clickhouse(text: str) -> Iterator[_Span]:
+    """The password of ClickHouse's ``remote`` and the secret of its ``s3``, where each stands
+    in the function's documented signature (REQ-2087, amended 2026-12-15)."""
+    for call in _REMOTE.finditer(text):
+        span = _quoted(text, call.end())
+        if span is not None:
+            yield span
+    for call in _S3.finditer(text):
+        if call["second"].strip().lower() not in _FORMATS:
+            span = _quoted(text, call.end())
+            if span is not None:
+                yield span
 
 
 def _in_base64(text: str, lowered: str) -> Iterator[_Span]:
@@ -265,9 +313,19 @@ def _in_base64(text: str, lowered: str) -> Iterator[_Span]:
                 yield token.span("value")
 
 
-def _standing(text: str) -> Iterator[_Span]:
-    """Where a credential stands in ``text`` as it is written."""
+def _standing(text: str) -> Iterator[_Found]:
+    """Where a credential stands in ``text`` as it is written, and whether what stands there is
+    one whatever its length."""
     lowered = text.lower()
+    yield from ((*span, False) for span in _spans(text, lowered))
+    if any(mark in lowered for mark in _FIELD_MARKS):
+        yield from _fields(text)
+    if "@" in text:
+        yield from _in_addresses(text)
+
+
+def _spans(text: str, lowered: str) -> Iterator[_Span]:
+    """Where a credential at least :data:`MIN_LENGTH` long stands in ``text``."""
     if any(mark in lowered for mark in _FIELD_MARKS):
         yield from _named(text)
     if any(mark in lowered for mark in ("pass", "pwd", "secret", "token", "_key", "identified")):
@@ -292,8 +350,8 @@ def _standing(text: str) -> Iterator[_Span]:
             span = _quoted(text, call.end())
             if span is not None:
                 yield span
-    if "@" in text:
-        yield from _in_addresses(text)
+    if "(" in text and ("remote" in lowered or "s3" in lowered):
+        yield from _clickhouse(text)
     if "A" in text or "basic" in lowered:
         yield from _in_base64(text, lowered)
     if "\0" in text:
@@ -307,6 +365,15 @@ def standing_in(readings: Sequence[held_values.Reading]) -> list[_Span]:
     return [
         (reading.origin(start), reading.origin(end))
         for reading in readings
-        for start, end in _standing(reading.text)
-        if is_value(reading.text[start:end])
+        for start, end, any_length in _standing(reading.text)
+        if (
+            is_value(reading.text[start:end])
+            if not any_length
+            else _is_any_value(reading.text[start:end])
+        )
     ]
+
+
+def _is_any_value(text: str) -> bool:
+    """Whether ``text``, standing where a credential does whatever its length, may be one."""
+    return bool(text) and _STAND_IN.match(text) is None and _NO_VALUE.match(text) is None
