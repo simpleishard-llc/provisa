@@ -281,6 +281,7 @@ def ran(monkeypatch) -> list[tuple[str, str]]:
     )
     state = _state("provisa", multitenancy=True)
     state.config = None
+    state.org_registry = {}  # no org's model is built: a failure's text names no table
     _serve(monkeypatch, state)
     return reached
 
@@ -498,3 +499,155 @@ def test_a_connection_keeps_only_its_wire_outside_the_sign_in():
     the connection's own."""
     session = BoltSession(None, (5, 4))  # type: ignore[arg-type]
     assert set(vars(session)) == {"writer", "bolt_version", "state", "_sign_in"}
+
+
+# --- through the message loop ---------------------------------------------------------------------
+
+
+class _Socket:
+    """The connection's write side: what the server put on the wire."""
+
+    def __init__(self) -> None:
+        self.sent = bytearray()
+
+    def write(self, data: bytes) -> None:
+        self.sent += data
+
+    async def drain(self) -> None:
+        pass
+
+    def tags(self) -> list[int]:
+        """The tag of each message written, in order."""
+        import struct
+
+        tags: list[int] = []
+        message = b""
+        at = 0
+        while at < len(self.sent):
+            (size,) = struct.unpack("!H", bytes(self.sent[at : at + 2]))
+            at += 2
+            if size == 0:
+                tags.append(message[1])
+                message = b""
+                continue
+            message += bytes(self.sent[at : at + size])
+            at += size
+        return tags
+
+
+async def _served(version: tuple[int, int], *sent: bytes) -> _Socket:
+    """Each message sent, in order, through the server's own message loop on one connection."""
+    from provisa.bolt import server
+    from provisa.bolt.framing import write_message
+
+    socket = _Socket()
+    wire = _Socket()
+    for message in sent:
+        write_message(wire, message)
+    wire.write(b"\x00\x00")  # an empty message: the loop ends
+    reader = asyncio.StreamReader()
+    reader.feed_data(bytes(wire.sent))
+    reader.feed_eof()
+    session = BoltSession(socket, version)  # type: ignore[arg-type]
+    try:
+        await server._serve(session, reader, socket)  # type: ignore[arg-type]
+    finally:
+        session.close()
+    return socket
+
+
+def _message(tag: int, *fields: Any) -> bytes:
+    from provisa.bolt.packstream import pack_message
+
+    return pack_message(tag, *fields)
+
+
+def _undecodable(tag: int) -> bytes:
+    """A message of the tag given whose one field is no PackStream value."""
+    return bytes([0xB1, tag, 0xEF])
+
+
+_RUN_IN_ACME = ["MATCH (n) RETURN 1", {}, {"db": "acme.provisa_steward"}]
+
+
+@pytest.mark.parametrize("version", [(5, 4), (4, 4)])
+async def test_an_undecodable_sign_in_leaves_nobody_signed_in(version, members):
+    """A HELLO or LOGON that cannot be read is a sign-in: whoever was signed in is not, and
+    nothing more is answered until RESET."""
+    from provisa.bolt import messages as msg
+
+    if version == (5, 4):
+        first = [_message(msg.HELLO, {}), _message(msg.LOGON, dict(_BEARER, credentials="grace"))]
+        again = _undecodable(msg.LOGON)
+    else:
+        first = [_message(msg.HELLO, dict(_BEARER, credentials="grace"))]
+        again = _undecodable(msg.HELLO)
+    socket = await _served(
+        version,
+        *first,
+        _message(msg.RUN, *_RUN_IN_ACME),
+        _message(msg.PULL, {"n": -1}),
+        again,
+        _message(msg.RUN, *_RUN_IN_ACME),
+        _message(msg.PULL, {"n": -1}),
+        _message(msg.RESET),
+        _message(msg.RUN, *_RUN_IN_ACME),
+    )
+    assert members == [("acme", "steward")]
+    sign_in = [msg.SUCCESS] * len(first)
+    assert socket.tags() == [
+        *sign_in,
+        msg.SUCCESS,  # RUN
+        msg.RECORD,
+        msg.SUCCESS,  # PULL
+        msg.FAILURE,  # the sign-in that could not be read
+        msg.IGNORED,
+        msg.IGNORED,
+        msg.SUCCESS,  # RESET
+        msg.FAILURE,  # nobody is signed in
+    ]
+
+
+async def test_an_undecodable_message_is_answered_as_any_failure(members):
+    """A message that cannot be read fails the session: what follows is ignored until RESET."""
+    from provisa.bolt import messages as msg
+
+    socket = await _served(
+        (5, 4),
+        _message(msg.HELLO, {}),
+        _message(msg.LOGON, dict(_BEARER, credentials="grace")),
+        _undecodable(msg.RUN),
+        _message(msg.RUN, *_RUN_IN_ACME),
+        _message(msg.RESET),
+        _message(msg.RUN, *_RUN_IN_ACME),
+        _message(msg.PULL, {"n": -1}),
+    )
+    assert members == [("acme", "steward")]
+    assert socket.tags() == [
+        msg.SUCCESS,
+        msg.SUCCESS,
+        msg.FAILURE,  # the RUN that could not be read
+        msg.IGNORED,
+        msg.SUCCESS,  # RESET
+        msg.SUCCESS,  # RUN
+        msg.RECORD,
+        msg.SUCCESS,  # PULL
+    ]
+
+
+async def test_a_reset_ends_the_transactions_database(members):
+    """RESET ends the transaction, and with it the database its BEGIN named: a later RUN that names
+    none does not run there."""
+    from provisa.bolt import messages as msg
+
+    socket = await _served(
+        (5, 4),
+        _message(msg.HELLO, {}),
+        _message(msg.LOGON, dict(_BEARER, credentials="grace")),
+        _message(msg.BEGIN, {"db": "acme.provisa_steward"}),
+        _message(msg.RESET),
+        _message(msg.RUN, "MATCH (n) RETURN 1", {}, {}),
+        _message(msg.PULL, {"n": -1}),
+    )
+    assert members == []
+    assert socket.tags()[-2:] == [msg.FAILURE, msg.IGNORED]

@@ -39,8 +39,9 @@ Where the paths DISAGREE today (the findings; the one rule's answer is the regis
    values on the row stream, and ``double`` whatever the driver said on the other two).
 2. A 32-bit integer column: the row stream and the materialised path give ``int64`` (inferred
    from Python ints); Airport gives ``int32`` (from the driver's type).
-3. A result with no rows: the row stream and the materialised path give every column the
-   ``null`` type; Airport gives the same types as a result with rows.
+3. A result with no rows: the materialised path gives every column the ``null`` type; Airport
+   gives the same types as a result with rows. The row stream types each column from the type
+   its driver described (``null`` only for a column with no described type).
 """
 
 # Requirements: REQ-1961
@@ -355,9 +356,42 @@ def test_the_row_stream_without_a_shape(reported, money):
     }
 
 
-@pytest.mark.parametrize("reported", ["postgres", "duckdb", "none"])
-def test_the_row_stream_of_a_result_with_no_rows_without_a_shape(reported):
-    schema, _batches = arrow_batches_from_rows(_Stream([], _DRIVER_TYPES[reported]))
+@pytest.mark.parametrize(
+    "reported, money",
+    [("postgres", pa.float64()), ("duckdb", pa.decimal128(18, 2))],
+)
+def test_the_row_stream_of_a_result_with_no_rows_is_typed_from_its_described_columns(
+    reported, money
+):
+    """A result with no rows is typed from the column types its driver described, by the one
+    rule (``core.catalog_types.column_arrow_type``), as an uncached read of it is: never Arrow
+    null for a column the driver typed."""
+    schema, batches = arrow_batches_from_rows(_Stream([], _DRIVER_TYPES[reported]))
+    assert _types(schema) == {
+        **_AGREED,
+        "i": pa.int32(),
+        "money": money,
+        "ratio": pa.float64(),
+    }
+    assert list(batches) == []
+
+
+def test_a_kept_postgres_read_with_no_rows_types_the_columns_the_shape_does_not():
+    """A governed read whose shape types only some columns: the rest are typed from the
+    column types Postgres described, not Arrow null."""
+
+    class _Kept(_Stream):
+        def __init__(self) -> None:
+            super().__init__([], ["int4", "numeric", "text"])
+            self.column_names = ["id", "total", "label"]
+
+    schema, _batches = arrow_batches_from_rows(_Kept(), shape=[("id", RegisteredType("bigint"))])
+    assert _types(schema) == {"id": pa.int64(), "total": pa.float64(), "label": pa.string()}
+
+
+def test_the_row_stream_of_a_result_with_no_rows_and_no_described_types():
+    """With no rows and no type described for a column, nothing says what it is: Arrow null."""
+    schema, _batches = arrow_batches_from_rows(_Stream([], None))
     assert _types(schema) == _NULLS  # finding 3
 
 

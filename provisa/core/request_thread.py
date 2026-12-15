@@ -223,6 +223,12 @@ class _RequestThread:
     ) -> None:
         self._jobs.put((make_coro, ctx, fut))
 
+    def pass_on(self) -> None:
+        """It was handed to a request that stopped waiting before it took it: it goes back through
+        ``release`` to the next waiting request, or parks. Sent through its own queue because
+        ``release`` blocks on the hand, so the waiter's own loop cannot run it."""
+        self._jobs.put(None)
+
     def _main(self) -> None:
         _current_thread.thread = self
         shield = request_deadline.shielded()
@@ -233,21 +239,23 @@ class _RequestThread:
                 if self._pool.retire(self):
                     return
                 continue  # it was handed a request as it timed out: the job is on its way
-            make_coro, ctx, fut = job
-            if fut.set_running_or_notify_cancel():
-                try:
-                    fut.set_result(_serve(make_coro, ctx))
-                except BaseException as exc:  # handed to the awaiting caller, which re-raises it
-                    fut.set_exception(exc)
-                finally:
-                    # REQ-1905: the request is over; nothing of its deadline follows this thread
-                    # to the next one (see request_deadline._ThreadShield.quiesce).
-                    with shield.lock:
-                        shield.settle()
-                        shield.quiesce()
-            # Nor does anything the request held, while the thread is idle: its context can hold a
-            # deleted org's whole runtime (REQ-2149).
-            del job, make_coro, ctx, fut
+            if job is not None:  # None: handed to a request that had gone (pass_on)
+                make_coro, ctx, fut = job
+                if fut.set_running_or_notify_cancel():
+                    try:
+                        fut.set_result(_serve(make_coro, ctx))
+                    except BaseException as exc:  # handed to the awaiting caller, which re-raises
+                        fut.set_exception(exc)
+                    finally:
+                        # REQ-1905: the request is over; nothing of its deadline follows this
+                        # thread to the next one (see request_deadline._ThreadShield.quiesce).
+                        with shield.lock:
+                            shield.settle()
+                            shield.quiesce()
+                # Nor does anything the request held, while the thread is idle: its context can
+                # hold a deleted org's whole runtime (REQ-2149).
+                del make_coro, ctx, fut
+            del job
             if not self._pool.release(self):
                 return  # the pool has no place for it any more
 
@@ -366,10 +374,27 @@ class RequestThreadPool:
                     )
             return await asyncio.wait_for(waiter, budget - (time.monotonic() - started))
         except TimeoutError:
+            self._stop_waiting(waiter)
             raise RequestThreadsExhausted(
                 f"no request thread became free within {budget:g}s: all {self._max} request "
                 "threads of this worker are serving requests (PROVISA_REQUEST_THREADS)"
             ) from None
+        except BaseException:  # cancelled: the client went, or the server is shutting down
+            self._stop_waiting(waiter)
+            raise
+
+    def _stop_waiting(self, waiter: "asyncio.Future[_RequestThread | None]") -> None:
+        """On the waiter's own loop, as it stops waiting in either wait: nothing is given to it
+        later, and whatever it was given and did not take -- in the same loop step its budget ran
+        out or it was cancelled -- goes to the next one waiting."""
+        if not waiter.done():
+            waiter.cancel()  # a freed thread or room offered later passes it over
+        elif not waiter.cancelled():
+            given = waiter.result()
+            if given is None:
+                self._room_back()
+            else:
+                given.pass_on()
 
     def acquire_stream(self) -> _RequestThread:
         """A thread for a WebSocket: a stream from its first message, never a request slot."""
@@ -421,7 +446,11 @@ class RequestThreadPool:
         if not waiter.done():
             waiter.set_result(None)
             return
-        with self._lock:  # it gave up waiting (its budget ran out)
+        self._room_back()  # it gave up waiting (its budget ran out, or it was cancelled)
+
+    def _room_back(self) -> None:
+        """Room a waiter was given and will not use goes to the next one waiting."""
+        with self._lock:
             self._threads -= 1
         self._serve_waiters()
 
@@ -430,7 +459,7 @@ class RequestThreadPool:
         handed: concurrent.futures.Future[bool] = concurrent.futures.Future()
 
         def _give() -> None:
-            if waiter.done():  # it gave up waiting (its budget ran out)
+            if waiter.done():  # it gave up waiting (its budget ran out, or it was cancelled)
                 handed.set_result(False)
             else:
                 waiter.set_result(thread)

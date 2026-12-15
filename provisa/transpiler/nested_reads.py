@@ -32,7 +32,9 @@ rows alone::
         WHERE "t1"."zone" IN (SELECT "t0"."id" FROM _provisa_rows_t0 AS "t0") GROUP BY ...) ...
 
 The parents are the rows the statement itself reads, under their own rules, filter and limit, and
-they are chosen once. Which columns are indexed is told beforehand (:func:`mark_indexes`, from
+they are chosen once. Where a parent's value may equal two keys that differ (a double, two bigints
+it rounds; ``TableIndexes.exact``), the read is grouped by the parents' values instead of its keys,
+each row of every value it equals, and joined back by them: each parent is answered once. Which columns are indexed is told beforehand (:func:`mark_indexes`, from
 ``core.source_indexes``); a table nothing is told of has none.
 
 A PostgreSQL source writes no JSON of such a read: it answers the text of the rows themselves, one
@@ -730,16 +732,79 @@ def _looked_up_by_none(
     held: TableIndexes, names: list[str], read: _Read, select: exp.Select
 ) -> bool:
     """Whether the types of the parent's columns are such that PostgreSQL looks them up in none of
-    the table's indexes: a numeric in one of bigints. Not where a type is not known, nor where the
-    two compare inexactly: the grouped read joined back by such a key would answer the parent once
-    for each key it equals."""
+    the table's indexes: a numeric in one of bigints, a double. Not where a type is not known."""
+    keys = _typed_keys(names, read, select)
+    return keys is not None and not held.finds(keys)
+
+
+def _typed_keys(
+    names: list[str], read: _Read, select: exp.Select
+) -> list[tuple[str, ColumnType]] | None:
+    """Each key of ``read`` named in its table, with the type of the parent's column it equals;
+    None where a type is not known."""
     keys = []
     for name, (_, outer) in zip(names, read.keys, strict=True):
         typed = _column_type(outer, select) if isinstance(outer, exp.Column) else None
         if typed is None:
-            return False
+            return None
         keys.append((name, typed))
-    return held.exact(keys) and not held.finds(keys)
+    return keys
+
+
+def _compared_inexactly(read: _Read, select: exp.Select) -> bool:
+    """Whether a value of the parents of ``read``, rows of ``select``, may equal two of its keys
+    that differ, as a double equals every bigint it rounds to (``TableIndexes.exact``): grouped by
+    its key, the read would answer such a parent once for each. Not where a type is not known, nor
+    where the parent's columns are of two relations."""
+    found = _key_table(read)
+    held = None if found is None else found[0].meta.get(_INDEXES, ())
+    if found is None or isinstance(held, tuple) or held is None:
+        return False
+    if len({outer.table for _, outer in read.keys if isinstance(outer, exp.Column)}) != 1:
+        return False
+    keys = _typed_keys(found[1], read, select)
+    return keys is not None and not held.exact(keys)
+
+
+#: The alias of the parents' values a read matched once is grouped by.
+_VALUES_OF_PARENTS = "_provisa_parent_keys"
+
+
+def _matched_once(read: _Read, select: exp.Select) -> None:
+    """``read``, a grouped one, grouped by the values of its parents, rows of ``select``, and not
+    by its own keys, in place: each of its rows is of each value it equals, as PostgreSQL compares
+    them, and each parent's value is one group, joined back by its own type. A parent is answered
+    once, with every row it equals, as it would be read per row."""
+    outer = [value for _, value in read.keys]
+    (alias,) = {value.table for value in outer if isinstance(value, exp.Column)}
+    relation = _relation(select, alias)
+    assert relation is not None, alias  # the parent's column is of a relation it reads
+    names = [f"{READ_KEY}{i}" for i in range(len(outer))]
+    values = exp.Select(
+        expressions=[as_(v.copy(), name) for v, name in zip(outer, names, strict=True)],
+        from_=exp.From(this=relation.copy()),
+        distinct=exp.Distinct(),
+    )
+    by = {key.sql(): col(name, _VALUES_OF_PARENTS) for (key, _), name in zip(read.keys, names)}
+    on = [exp.EQ(this=key.copy(), expression=by[key.sql()].copy()) for key, _ in read.keys]
+
+    def by_parents(node: exp.Expr) -> exp.Expr:
+        held = by.get(node.sql())
+        return node if held is None else held.copy()
+
+    rows = read.rows
+    for place in rows.expressions:
+        if place.alias.startswith(READ_KEY):
+            place.set("this", by_parents(place.this))
+        for window in _of_own(place, rows, exp.Window):
+            numbered = window.args.get("partition_by") or []
+            window.set("partition_by", [by_parents(part) for part in numbered])
+    group = rows.args.get("group")
+    if group is not None:
+        group.set("expressions", [by_parents(part) for part in group.expressions])
+    joined = exp.Join(this=subquery(values, _VALUES_OF_PARENTS), on=all_of(on))
+    rows.set("joins", [*(rows.args.get("joins") or []), joined])
+    read.keys = [(col(name, _VALUES_OF_PARENTS), v) for name, v in zip(names, outer)]
 
 
 def _of_own(node: exp.Expr, select: exp.Select, kinds: type[exp.Expr]) -> Iterable[exp.Expr]:
@@ -932,6 +997,11 @@ def _restate(
         if join.this.alias not in per_row and (not rows_as_objects or _told_of(read))
     }
     # Before the sources below are changed: a column's type is read through them.
+    once = {
+        join.this.alias
+        for join, read in found
+        if join.this.alias in keyed and _compared_inexactly(read, select)
+    }
     read_at = [_read_in(place.unalias()) for place in places or []]
     answered = _answered(select, found, read_at)
     unique = (
@@ -943,7 +1013,9 @@ def _restate(
         alias = _source(select).alias
         parents = _parents_first(select, {join.this.alias for join, _ in found}, keyed=bool(keyed))
         for join, read in found:
-            if parents is not None and join.this.alias in keyed:
+            if join.this.alias in once:
+                _matched_once(read, select)
+            elif parents is not None and join.this.alias in keyed:
                 _of_parents(read, parents, alias)
     shapes: dict[str, tuple[Any, ...]] = {}
     packed: dict[str, _Packed] = {}

@@ -1766,6 +1766,37 @@ def _plan_span_attrs(
     return span_attrs_from_semantic_sql(semantic_sql, role_id, query_text, no_table_label="sql")
 
 
+def drop_scratch_later(scratch: Any, state: Any) -> None:  # REQ-1986
+    """Drop the scratch tables ``scratch`` a statement landed and no terminal will drop: its
+    routing failed once they were landed, or its plan was never run. On a background worker: no
+    answer waits for it, and it runs under no request deadline, since a statement under one that
+    has passed is refused."""
+    if not scratch:
+        return
+    from provisa.api.data.materialization import drop_scratch
+    from provisa.core.connection_loop import spawn_background
+
+    spawn_background(drop_scratch(tuple(scratch), state), name="scratch-drop")
+
+
+@contextlib.contextmanager
+def _dropped_if_failed(landed: Callable[[], Any], state: Any) -> Iterator[None]:  # REQ-1986
+    """The scratch tables ``landed()`` names dropped (:func:`drop_scratch_later`) when the block
+    fails or is cancelled: no plan carries them to a terminal then."""
+    try:
+        yield
+    except BaseException:
+        drop_scratch_later(landed(), state)
+        raise
+
+
+async def _capped(plan: _Plan, state: Any) -> _Plan:
+    """``plan`` with the org's tier ceilings (:func:`_attach_tier_caps`) and the capped sources it
+    reads live (:func:`_attach_live_caps`) bound; its scratch tables dropped where that fails."""
+    with _dropped_if_failed(lambda: plan.scratch, state):
+        return await _attach_live_caps(await _attach_tier_caps(plan, state), state)
+
+
 async def _attach_tier_caps(plan: _Plan, state: Any) -> _Plan:
     """Bind the org's REQ-1044 ceilings to ``plan`` and hand the scan-side ones to the engine.
 
@@ -2051,7 +2082,7 @@ async def _govern_and_route(
             refuse_named_outside_window(state, sql)
             plan = await _pre_keyed_plan(pending, state, role_id)
             if plan is not None:
-                return await _attach_live_caps(await _attach_tier_caps(plan, state), state)
+                return await _capped(plan, state)
 
     from provisa.pgwire import request_prekey
 
@@ -2076,7 +2107,7 @@ async def _govern_and_route(
             approved=approved,
         )
     plan.warnings = list(found)
-    return await _attach_live_caps(await _attach_tier_caps(plan, state), state)
+    return await _capped(plan, state)
 
 
 def _sql_opts_in(sql: str) -> bool:
@@ -3241,6 +3272,7 @@ async def _route_bounded(governed: "_Governed", *, approved: bool = False, **how
     with (
         statement_scratch() as scratch,
         governed_on(state, governed.surface, governed.role_id, governed.sql),
+        _dropped_if_failed(lambda: scratch, state),  # REQ-1986: landed, then routing failed
     ):
         # REQ-203: the approval hook is asked here, once per execution of the statement: before
         # its cached answer is looked up, its route is chosen or any of its steps is planned.
@@ -6400,7 +6432,7 @@ async def route_held(plan: _Plan, state: Any) -> _Plan:  # REQ-1897, REQ-2399
         return plan
     routed = await plan.route_when_missed()
     routed.answer_parts = True
-    return await _attach_live_caps(await _attach_tier_caps(routed, state), state)
+    return await _capped(routed, state)
 
 
 def graphql_part_keep(plan: _Plan, state: Any) -> Any:  # REQ-2399
@@ -7256,7 +7288,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
         refuse_named_outside_window(state, sql)
         plan = await _pre_keyed_plan(pending, state, role_id)
         if plan is not None:
-            return await _attach_live_caps(await _attach_tier_caps(plan, state), state)
+            return await _capped(plan, state)
 
     await _wake_before_governing(state)
     with collecting() as found, request_prekey.recording(pending):
@@ -7292,13 +7324,14 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
                 explain=explain,
             )
             if plan.route_when_missed is None:
-                plan.refuse_moved()  # a kept route is decided without reading the sources again
+                with _dropped_if_failed(lambda: plan.scratch, state):  # REQ-1986
+                    plan.refuse_moved()  # a kept route is decided without reading the sources again
     plan.warnings = list(found)
     if plan.route_when_missed is not None:
         plan.route_when_missed = functools.partial(
             _routed_when_missed, plan.route_when_missed, view, plan.warnings
         )
-    return await _attach_live_caps(await _attach_tier_caps(plan, state), state)
+    return await _capped(plan, state)
 
 
 async def _routed_when_missed(
@@ -7311,7 +7344,8 @@ async def _routed_when_missed(
 
     with collecting() as found, view.reading():
         plan = await route()
-        plan.refuse_moved()
+        with _dropped_if_failed(lambda: plan.scratch, view.state):  # REQ-1986
+            plan.refuse_moved()
     plan.warnings = [*governed, *(w for w in found if w not in governed)]
     return plan
 
@@ -7529,7 +7563,10 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     async def _routed() -> _Plan:
         from provisa.api.data.materialization import statement_scratch
 
-        with statement_scratch() as _scratch:
+        with (
+            statement_scratch() as _scratch,
+            _dropped_if_failed(lambda: _scratch, state),  # REQ-1986: landed, then routing failed
+        ):
             plan = await _route_compiled(
                 sql,
                 role_id,
@@ -9070,8 +9107,9 @@ async def plan_pgwire_statement(  # REQ-589
         deliver=deliver,
         as_of=governed.as_of,
     )
-    plan = await _attach_live_caps(await _attach_tier_caps(plan, state), state)
-    return await reporting_generated(plan, state)  # REQ-2167
+    plan = await _capped(plan, state)
+    with _dropped_if_failed(lambda: plan.scratch, state):  # REQ-1986
+        return await reporting_generated(plan, state)  # REQ-2167
 
 
 async def execute_pgwire_sql(sql: str, role_id: str) -> QueryResult:  # REQ-266, REQ-267, REQ-272
