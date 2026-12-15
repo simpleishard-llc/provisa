@@ -182,6 +182,7 @@ async def test_created_view_appears_in_tables():
         "schema_name": "org_x_mv_cache",
         "table_name": "test",
         "source_tags": None,
+        "withdrawn": False,  # NOT NULL in the store
         "view_sql": "SELECT * FROM pet_store.users",
         "materialize": True,
         "domain_id": "pet-store",
@@ -282,6 +283,7 @@ async def test_relationships_project_to_schema_and_resolve_table_ids():
             "schema_name": "public",
             "table_name": "pets",
             "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "d",
             "columns": [],
         },
@@ -291,6 +293,7 @@ async def test_relationships_project_to_schema_and_resolve_table_ids():
             "schema_name": "public",
             "table_name": "orders",
             "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "d",
             "columns": [],
         },
@@ -335,6 +338,7 @@ async def test_table_id_resolves_to_alias_when_set():
             "schema_name": "public",
             "table_name": "find_pets_by_status",
             "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "alias": "pet_by_status",
             "domain_id": "pet-store",
             "columns": [],
@@ -367,6 +371,7 @@ async def test_seeded_tables_are_not_exported_but_the_relationships_to_them_are(
             "schema_name": "public",
             "table_name": "pets",
             "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "pet-store",
             "columns": [],
         },
@@ -376,6 +381,7 @@ async def test_seeded_tables_are_not_exported_but_the_relationships_to_them_are(
             "schema_name": "org_x",
             "table_name": "meta_v",
             "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "meta",
             "columns": [],
         },
@@ -416,6 +422,7 @@ async def test_a_data_product_keeps_its_seeded_members():  # REQ-1634
             "schema_name": "public",
             "table_name": "pets",
             "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "pet-store",
             "columns": [],
         },
@@ -425,6 +432,7 @@ async def test_a_data_product_keeps_its_seeded_members():  # REQ-1634
             "schema_name": "graphql",
             "table_name": "assignments",
             "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "shelter",
             "columns": [],
         },
@@ -455,6 +463,7 @@ async def test_internal_meta_ops_excluded():
             "schema_name": "public",
             "table_name": "pets",
             "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "pet-store",
             "columns": [],
         },
@@ -464,6 +473,7 @@ async def test_internal_meta_ops_excluded():
             "schema_name": "org_x_meta",
             "table_name": "m",
             "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "meta",
             "columns": [],
         },
@@ -584,6 +594,7 @@ async def test_column_primary_key_flag_rides_the_projection():  # REQ-1652
         "schema_name": "public",
         "table_name": "pets",
         "source_tags": None,
+        "withdrawn": False,  # NOT NULL in the store
         "domain_id": "pet-store",
         "columns": [
             {
@@ -618,6 +629,7 @@ async def test_junction_relationship_projects_its_via_declaration():  # REQ-1586
             "schema_name": "public",
             "table_name": "pets",
             "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "d",
             "columns": [],
         },
@@ -627,6 +639,7 @@ async def test_junction_relationship_projects_its_via_declaration():  # REQ-1586
             "schema_name": "public",
             "table_name": "pet_companions",
             "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "d",
             "columns": [],
         },
