@@ -513,22 +513,33 @@ def test_malformed_text_raises_nothing():
 
 
 def test_hostile_text_costs_time_in_proportion():
+    """What the text costs, and nothing of what the process held before: the objects alive when
+    it begins are frozen out of the collector, so a full collection that the call's own objects
+    set off walks those alone, and not a heap the tests run before it in this worker left. Such a
+    walk costs as the heap is large, once, whatever the text."""
+    import gc
+
     redaction.note_secret_value("credential", PW)
     size = 100_000
     units = ["password \"", "password=", "password='", "basic AAAA", "://a:b", "--password ",
              "\\", "('password','", "password={", "PWD={a;", "/* password=' */", "IDENTIFIED BY ",
              "postgresql('a','", "'a'||", "-- x\n"]  # fmt: skip
     slow = {}
-    for unit in units:
-        took = []
-        for n in (size, 2 * size):
-            text = (unit * (n // len(unit) + 1))[:n]
-            start = time.perf_counter()
-            redaction.client_redact(text, "acme")
-            redaction.redact_statement(text, "acme", "sql")
-            took.append(time.perf_counter() - start)
-        if took[1] > 3 * took[0] and took[1] > 0.3 or took[1] > 2:
-            slow[unit] = took
+    gc.collect()
+    gc.freeze()
+    try:
+        for unit in units:
+            took = []
+            for n in (size, 2 * size):
+                text = (unit * (n // len(unit) + 1))[:n]
+                start = time.perf_counter()
+                redaction.client_redact(text, "acme")
+                redaction.redact_statement(text, "acme", "sql")
+                took.append(time.perf_counter() - start)
+            if took[1] > 3 * took[0] and took[1] > 0.3 or took[1] > 2:
+                slow[unit] = took
+    finally:
+        gc.unfreeze()
     assert not slow, slow
 
 
