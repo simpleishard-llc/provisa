@@ -15,7 +15,8 @@ Each ``natural_language`` column the caller may read is searched two ways:
 * by meaning: the question's vector against the column's companion embeddings
   (:mod:`provisa.vector.text_embedding`), nearest row keys first, ranked by the store
   (:func:`_ranked`): no vector is read into Provisa;
-* by keyword: a governed read of the rows whose text holds the question's words.
+* by keyword: a governed read of the rows whose text holds the question's words, less the
+  words common in any UI language (:func:`words`).
 
 The rows either way finds are read as the caller through the governed pipeline, by their keys, so
 a row the caller's row rules hide drops out, and the snippet is the text as the caller reads it.
@@ -53,7 +54,7 @@ import functools
 import heapq
 import logging
 import math
-import re
+import unicodedata
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Iterable, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -75,6 +76,7 @@ from provisa.entities.sql_tree import (
     paren,
     select,
 )
+from provisa.vector.common_words import COMMON_WORDS
 from provisa.vector.by_source import Piece, SourceAnswer, as_sources_finish
 from provisa.vector.similarity import distance_to
 from provisa.vector.text_embedding import Companion, Store, key_values, row_key
@@ -202,13 +204,33 @@ class _Question:
     limit: int
 
 
-def words(question: str) -> list[str]:
-    """The question's words a keyword search looks for: lowercased, distinct, in order."""
+def _tokens(text: str) -> list[str]:
+    """The runs of letters, marks, digits and underscores of ``text``: a word is not cut at a
+    combining mark (a Devanagari vowel sign, for one)."""
     out: list[str] = []
-    for w in re.findall(r"\w+", question.lower()):
-        if len(w) >= MIN_WORD and w not in out:
-            out.append(w)
+    run: list[str] = []
+    for ch in text:
+        if ch == "_" or unicodedata.category(ch)[0] in "LMN":
+            run.append(ch)
+        elif run:
+            out.append("".join(run))
+            run = []
+    if run:
+        out.append("".join(run))
     return out
+
+
+def words(question: str) -> list[str]:  # REQ-2282
+    """The question's words a keyword search looks for: lowercased, distinct, in order, without
+    the common words of any UI language (:data:`provisa.vector.common_words.COMMON_WORDS`). A
+    question made only of common words is searched by them."""
+    found: list[str] = []
+    for w in _tokens(question.lower()):
+        if len(w) >= MIN_WORD and w not in found:
+            found.append(w)
+    plain = [w for w in found if w not in COMMON_WORDS]
+    # REQ-2282: a search made only of common words still searches by them.
+    return plain if plain else found
 
 
 def cosine(a: Sequence[float], b: Sequence[float]) -> float:
