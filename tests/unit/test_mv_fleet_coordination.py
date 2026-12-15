@@ -167,9 +167,16 @@ async def test_rows_of_another_definition_are_claimed_though_their_inputs_are_un
         definition_version="d1",
         snapshot_id=None,
     )
+    # Another definition's build is replaced by a claim that names it: one whose model is the
+    # one stored (refresh_mv asks coordination.model_current first).
     for definition, claimed in (("d1", False), ("d2", True)):
         won = await claim_refresh(
-            store, MV_ID, INST_B, target_input_version="v9", definition_version=definition
+            store,
+            MV_ID,
+            INST_B,
+            target_input_version="v9",
+            definition_version=definition,
+            replaces="d1",
         )
         assert won is claimed
 

@@ -468,7 +468,11 @@ async def read_home_views(state: Any, backend: Any, table_ids: Iterable[int]) ->
 
 
 async def read_home_view(state: Any, backend: Any, mv: Any, view: str) -> None:
-    """The copy of ``mv`` (view ``view``) its region keeps is built there, and attached here."""
+    """The copy of ``mv`` (view ``view``) its region keeps is built there, of the view as it is
+    defined now, and attached here. A copy whose rows that region's record says are of another
+    definition, or of none while a build replaces them, is refused by name until it is rebuilt:
+    the reader's rules are judged on the definition of now. Rows copied in with a record that names
+    none are of the definition the model gives the view (``view_rebuild.settle``)."""
     import asyncio
 
     from sqlalchemy import select
@@ -485,13 +489,20 @@ async def read_home_view(state: Any, backend: Any, mv: Any, view: str) -> None:
         async with region.state_db.acquire() as conn:
             row = (
                 await conn.execute_core(
-                    select(mv_build_state.c.last_refresh_at).where(mv_build_state.c.mv_id == mv.id)
+                    select(
+                        mv_build_state.c.last_refresh_at,
+                        mv_build_state.c.materialized_definition_version,
+                    ).where(mv_build_state.c.mv_id == mv.id)
                 )
             ).fetchone()
     except (SQLAlchemyError, OSError) as exc:
         raise HomeRegionUnavailable(view, home, "cannot be reached", kept_as="copy") from exc
     if row is None or row[0] is None:
         raise HomeRegionUnavailable(view, home, "is not built", kept_as="copy")
+    if row[1] is not None and row[1] != mv.definition.version:
+        raise HomeRegionUnavailable(
+            view, home, "holds rows of another definition until it is rebuilt", kept_as="copy"
+        )
     try:
         await asyncio.to_thread(
             backend.attach_region_read,
