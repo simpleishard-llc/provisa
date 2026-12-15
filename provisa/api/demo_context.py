@@ -147,7 +147,6 @@ async def _scan_text(log: logging.Logger) -> None:
 
 async def load(log: logging.Logger) -> None:
     """Fill the default demo's Context pages; nothing to do on any other deployment."""
-    from provisa.api._entity_tables import refresh_all
     from provisa.api.app import state
     from provisa.entities.text.scope import load_targets
     from provisa.vector import text_runtime
@@ -163,7 +162,8 @@ async def load(log: logging.Logger) -> None:
     await text_runtime.refresh_all(state, only=nothing)
     log.warning("demo context: %d documents loaded", await load_documents(state, directory))
     await text_runtime.refresh_all(state, only=nothing)
-    await refresh_all()
+    # The entities are not built here: the scheduler's first build does that once as the demo
+    # starts (provisa/events/app_wiring.py, _register_entity_refresh).
     # Each on its own: a column whose source is down does not hold back the others.
     async with state.model_db.acquire() as conn:
         tables = sorted({t.table_id for t in await load_targets(conn)})

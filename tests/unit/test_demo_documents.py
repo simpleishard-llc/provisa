@@ -125,3 +125,43 @@ def test_every_build_that_ships_the_demo_ships_its_documents():
         ("scripts/deploy-cloud.sh", "demo/files/inquiries.sqlite demo/files/documents"),
     ):
         assert named in (_REPO / path).read_text(), path
+
+
+async def test_the_context_step_leaves_the_entities_to_the_first_build(demo, monkeypatch, tmp_path):
+    """The demo's entities are built once at start, by the scheduler's first build
+    (provisa/events/app_wiring.py _register_entity_refresh); the context step builds none itself."""
+    from provisa.api import _entity_tables, app
+    from provisa.entities.text import scope
+    from provisa.vector import text_runtime
+
+    built: list[str] = []
+    refreshed: list[frozenset] = []
+
+    async def build_entities():
+        built.append("entities")
+
+    async def refresh_text(state, *, only):
+        refreshed.append(only)
+
+    async def no_targets(conn):
+        return []
+
+    async def no_scan(log):
+        return None
+
+    async def no_documents(state, directory):
+        return 0
+
+    monkeypatch.setattr(_entity_tables, "refresh_all", build_entities)
+    monkeypatch.setattr(text_runtime, "refresh_all", refresh_text)
+    monkeypatch.setattr(scope, "load_targets", no_targets)
+    monkeypatch.setattr(demo_context, "_scan_text", no_scan)
+    monkeypatch.setattr(demo_context, "load_documents", no_documents)
+    monkeypatch.setattr(demo_context, "documents_directory", lambda config: tmp_path)
+    monkeypatch.setattr(app, "state", SimpleNamespace(config=None, model_db=demo.model_db))
+
+    import logging
+
+    await demo_context.load(logging.getLogger(__name__))
+    assert refreshed == [frozenset(), frozenset()]
+    assert built == []
