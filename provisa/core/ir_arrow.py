@@ -147,11 +147,12 @@ _TIMESTAMP_INFINITY = 2**63 - 1
 
 
 def column_values(column: pa.Array | pa.ChunkedArray) -> list[Any]:
-    """An Arrow column's values as row values: ``to_pylist``, an interval column's each the IR
+    """An Arrow column's values as row values: ``to_pylist``, an interval, at any depth, the IR
     interval it is (ir_types.interval_value) rather than Arrow's own ``MonthDayNano``, an
     infinite date or timestamp the IR infinity it is (ir_types.infinite_date,
     infinite_timestamp), which ``to_pylist`` cannot hold, and a timestamp in a zone in that zone
-    as zoneinfo and PostgreSQL write it (``_zoned_values``). A date or timestamp Python's calendar
+    as zoneinfo and PostgreSQL write it (``_zoned_values``). A map, at any depth, is a dict, as a
+    driver's own rows hold one. A date or timestamp Python's calendar
     cannot hold (BC, past year 9999), at any depth, is PostgreSQL's text of it
     (ir_types.CalendarText), as the PostgreSQL driver reads one (REQ-1908, REQ-2171)."""
     try:
@@ -167,11 +168,6 @@ def column_values(column: pa.Array | pa.ChunkedArray) -> list[Any]:
 def _calendar_values(column: pa.Array | pa.ChunkedArray) -> list[Any]:
     """:func:`column_values` of a column whose dates and timestamps Python's calendar holds;
     OverflowError where it holds one it does not."""
-    if pa.types.is_interval(column.type):
-        return [
-            None if v is None else interval_value(v.months, v.days, v.nanoseconds // 1000)
-            for v in column.to_pylist()
-        ]
     if pa.types.is_date32(column.type):
         return _with_infinities(column, pa.int32(), _DATE_INFINITY, infinite_date)
     if pa.types.is_timestamp(column.type) and column.type.tz is not None:
@@ -183,11 +179,45 @@ def _calendar_values(column: pa.Array | pa.ChunkedArray) -> list[Any]:
             _TIMESTAMP_INFINITY,
             lambda sign: infinite_timestamp(sign, aware=False),
         )
-    return column.to_pylist()
+    mapped = _nested_reader(column.type)
+    values = column.to_pylist()
+    return values if mapped is None else [None if v is None else mapped(v) for v in values]
 
 
 def _is_list(t: pa.DataType) -> bool:
     return pa.types.is_list(t) or pa.types.is_large_list(t) or pa.types.is_fixed_size_list(t)
+
+
+def _ir_interval(v: Any) -> Any:  # noqa: ANN401 — pyarrow.MonthDayNano
+    return interval_value(v.months, v.days, v.nanoseconds // 1000)
+
+
+def _nested_reader(t: pa.DataType) -> Callable[[Any], Any] | None:
+    """What makes of ``to_pylist``'s value of ``t`` the one a row holds: each map (which it gives as
+    pairs) a dict, each interval the IR interval; None when ``t`` holds neither."""
+    if pa.types.is_interval(t):
+        return _ir_interval
+    if pa.types.is_dictionary(t):
+        return _nested_reader(t.value_type)
+    if _is_list(t):
+        item = _nested_reader(t.value_type)
+        return None if item is None else lambda v: [None if x is None else item(x) for x in v]
+    if pa.types.is_struct(t):
+        # By name, as to_pylist's dict holds a struct: a repeated name is its last field.
+        fields = {f.name: read for f in t if (read := _nested_reader(f.type)) is not None}
+        return (
+            (
+                lambda v: {
+                    n: fields[n](x) if n in fields and x is not None else x for n, x in v.items()
+                }
+            )
+            if fields
+            else None
+        )
+    if pa.types.is_map(t):
+        value = _nested_reader(t.item_type)
+        return lambda v: {k: x if value is None or x is None else value(x) for k, x in v}
+    return None
 
 
 def _holds_dates(t: pa.DataType) -> bool:
@@ -212,7 +242,7 @@ def _past_calendar(column: pa.Array | pa.ChunkedArray) -> list[Any]:
         # A map is stored as a list of its entries, each a key and a value.
         entry = pa.struct([t.key_field, t.item_field])
         maps = _past_calendar(column.cast(pa.list_(entry)))
-        return [None if m is None else [tuple(e.values()) for e in m] for m in maps]
+        return [None if m is None else dict(e.values() for e in m) for m in maps]
     if _is_list(t):
         import pyarrow.compute as pc
 
