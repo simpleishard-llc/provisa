@@ -33,6 +33,7 @@ from provisa.compiler.cte_utils import is_write_target, lead_with, names_a_cte_i
 from provisa.compiler.governed_relation import RULE_NAME, ReadThrough, read_name, read_through
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
+from provisa.core.domain_policy import trusted_mark
 from provisa.core.ir_types import EPOCH_UNITS
 
 
@@ -712,12 +713,12 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
 
 #: The meta key governance marks the statement it governed with, at its root (``stage2.govern``):
 #: that statement's lowering checks every table it reads (:func:`refuse_ungoverned_reads`).
-GOVERNED_STATEMENT = "provisa_governed_statement"
+GOVERNED_STATEMENT = trusted_mark("provisa_governed_statement")  # REQ-039: keyed
 #: The meta key of a table reference left standing in the governed statement as it is: governance
 #: ruled it has no rule to apply, or its rules are in the statement itself
 #: (:func:`answered_reads_stand`; a write's target, read for the rows the write writes). Of a
 #: view's derived table, that the reference it replaced was one.
-RULE_FREE = "provisa_rule_free"
+RULE_FREE = trusted_mark("provisa_rule_free")  # REQ-039: keyed
 
 
 def _registered_relations(ctx: CompilationContext) -> frozenset[tuple[str, str]]:

@@ -71,6 +71,7 @@ from provisa.compiler.rls import (
     cast_session_terms,
     every_row,
 )
+from provisa.core.domain_policy import trusted_mark
 from provisa.core.pg_data_type import pg_data_type
 from provisa.core.session_terms import resolve_session_terms
 from provisa.security.mutation_authz import ColumnNotWritable
@@ -638,7 +639,7 @@ def _merge_deletes(tree: exp.Merge) -> bool:
 
 #: The mark on a column admission adds to a MERGE's WHEN: the target's own, read by the rule the
 #: role deletes under, which governance does not refuse as a WHEN reading the target row.
-ADMITTED = "provisa_admitted"
+ADMITTED = trusted_mark("provisa_admitted")  # REQ-039: keyed, as every trusted mark is
 
 
 def _narrow_merge_deletes(

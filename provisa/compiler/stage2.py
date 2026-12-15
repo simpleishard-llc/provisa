@@ -38,7 +38,7 @@ from provisa.compiler.rls import Rule, all_of, every_row, qualified_filter
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import extracts_paths, stored_path
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
-from provisa.core.domain_policy import KEY_MARK, reserved_name_message
+from provisa.core.domain_policy import KEY_MARK, reserved_name_message, trusted_mark
 from provisa.security.masking import mask_expression
 
 if TYPE_CHECKING:
@@ -1112,10 +1112,10 @@ def _alias_for(table_node: exp.Table) -> str:
 
 #: Marks an expression governance put in a column's place (a mask, or NULL for a hidden column),
 #: so a later pass over the same statement does not govern what is inside it again.
-_GOVERNED = "provisa_governed"
+_GOVERNED = trusted_mark("provisa_governed")  # REQ-039: keyed, as every trusted mark is
 
 #: The meta key a governed relation's derived table carries its :class:`_Relation` under.
-_RELATION = "provisa_relation"
+_RELATION = trusted_mark("provisa_relation")  # REQ-039
 
 
 @dataclass
