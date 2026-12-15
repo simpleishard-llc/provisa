@@ -852,6 +852,14 @@ class BoltSession:
         self._signed_in(resolved)
         self.send_success({})
 
+    def handle_undecodable(self, tag: int | None, reason: str) -> None:
+        """A message that could not be decoded fails the session like any other failure, so what
+        follows is ignored until RESET. One whose tag is HELLO or LOGON was a sign-in: whoever was
+        signed in no longer is, as for a sign-in that is refused (REQ-2404)."""
+        if tag in (msg.HELLO, msg.LOGON):
+            self._forget_sign_in()
+        self.send_failure("Neo.ClientError.Request.Invalid", f"Decode error: {reason}")
+
     def handle_logoff(self) -> None:
         self._forget_sign_in()
         self.send_success({})
@@ -894,6 +902,8 @@ class BoltSession:
 
     def handle_reset(self) -> None:
         self._end_all_requests()
+        # The transaction ends, and with it the database its BEGIN named.
+        self._sign_in.tx_db = None
         self._sign_in.columns = []
         self._sign_in.rows = []
         self._sign_in.redirect = None
