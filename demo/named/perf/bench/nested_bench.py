@@ -142,6 +142,9 @@ POOLED = (
     nf.Cell("zones_few", 2_500),
 )
 POOL_CLIENTS = (16, 64)
+# The saturating warm-up that proves every CPU is used (cores.py): the forms up to this size, this
+# many draws of each.
+CORES_SIZE, CORES_DRAWS = 100, 64
 READ_AS_READER = (
     nf.Cell("zone_trips", 100),
     nf.Cell("two_lists", 100),
@@ -670,8 +673,10 @@ class Run:
     binary: Path
 
     def write(self, part: str, body: Mapping[str, Any]) -> None:
+        """The part's table, with the cores each product was proven on (``cores``)."""
         path = self.stack.out / f"nested-{part}.json"
-        path.write_text(json.dumps({"part": part, **body}, indent=1))
+        held = {"part": part, "cores": dict(self.stack.cores), **body}
+        path.write_text(json.dumps(held, indent=1))
 
     def setup(self, name: str) -> Setup:
         return setup(name, self.stack.products)
@@ -683,9 +688,42 @@ class Run:
         return nf.cells(self.args.forms or nf.KINDS, self.args.largest)
 
     def up(self, how: Setup) -> None:
+        """Every product of ``how`` started, then each alone proven to use every CPU it is given."""
         self.stack.thaw()
         for conf in how.confs.values():
             self.stack.bring_up(conf)
+        keys = self.keys(how.restricted)
+        for product in how.products:
+            self.stack.run_alone(product)
+            self.stack.settle(product)
+            self.prove(how, product, keys)
+        self.stack.thaw()
+
+    def prove(self, how: Setup, product: str, keys: nf.Keys) -> None:
+        """A saturating warm-up of ``product``: the forms of the run up to ``CORES_SIZE`` rows (or
+        its smallest, when every one is larger) over eight connections a CPU, 64 at least, while
+        its tasks are read (``Stack.prove_cores``)."""
+        smallest = min(c.size for c in self.cells())
+        cells = [c for c in self.cells() if c.size <= max(CORES_SIZE, smallest)]
+        asked = [a for c in cells for a in nf.alone(c, keys, "cores", CORES_DRAWS)]
+        url, headers = self.stack.url(product), how.headers(product)
+        sent = [
+            loadgen.Sent(
+                loadgen.request_bytes(
+                    url, nf.spelled(product, nf.FORMS[a.cell.kind], a.values, False), headers
+                ),
+                0,
+                nf.marker(product, nf.FORMS[a.cell.kind]),
+            )
+            for a in asked
+        ]
+        limited = self.stack.limit_s < loadgen.LIMIT_S
+        grace_s = GRACE_S if limited else loadgen.LIMIT_S
+        self.stack.saturate(
+            product, self.binary, sent, self.args.cores_s, self.stack.limit_s, grace_s
+        )
+        if limited:
+            self.stack.quiet()
 
     def alone_steps(
         self, player: Player, keys: nf.Keys, cell: nf.Cell, clients: Sequence[int]
@@ -1094,7 +1132,8 @@ class Run:
         how = self.setup("lean")
         keys = self.keys(False)
         whole, workers = self.stack.plan, self.stack.workers
-        steps = []
+        steps: list[dict[str, Any]] = []
+        proven: dict[str, dict[str, Any]] = {}  # the cores of each CPU count, by product
         try:
             for n in self.args.cpus:
                 for product in how.products:
@@ -1114,7 +1153,11 @@ class Run:
                                 f"{step['rps']:.0f}/s",
                                 flush=True,
                             )
-                    self.write("scaling", {"cpus": self.stack.cpus(), "steps": steps})
+                    proven.setdefault(str(n), dict(self.stack.cores))
+                    self.write(
+                        "scaling",
+                        {"cpus": self.stack.cpus(), "steps": steps, "cores_by_cpus": proven},
+                    )
         finally:
             for product in how.products:
                 with suppress(KeyError):
@@ -1233,6 +1276,7 @@ class Run:
                 stack.provisa_source = {"pool_max": size}
                 stack.bring_up(how.confs["provisa"])
                 stack.settle("provisa")
+                self.prove(how, "provisa", keys)
                 player = Player(stack, how, "provisa", self.binary)
                 for again in range(self.args.pool_rounds):
                     for cell in POOLED:
@@ -1337,6 +1381,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--trace-s", type=float, default=3.0)
     run.add_argument("--earlier", nargs="*", default=[], help="runs of competitor_timing.py")
     run.add_argument("--statement-s", type=float, default=1.0)
+    run.add_argument(
+        "--cores-s",
+        type=float,
+        default=5.0,
+        help="the saturating warm-up that proves every product uses every CPU it is given",
+    )
     run.set_defaults(func=run_all)
     args = parser.parse_args(argv)
     return args.func(args)

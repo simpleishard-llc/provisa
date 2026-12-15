@@ -9,10 +9,11 @@
 # permission from the copyright holder.
 #
 # PostGraphile at container start: with OpenTelemetry (otel.mjs) when BENCH_OTEL is on (REQ-2403;
-# unset is off, as in switches.mjs), plain otherwise.
+# unset is off, as in switches.mjs), plain otherwise. One PostGraphile process a CPU of the
+# container's cpuset, by Node's cluster module (cluster.mjs; REQ-2396, every core it is given).
 set -eu
 case "${BENCH_OTEL:-off}" in
-  on) exec node --import ./otel.mjs node_modules/.bin/postgraphile -C graphile.config.mjs ;;
-  off) exec node node_modules/.bin/postgraphile -C graphile.config.mjs ;;
+  on) exec node cluster.mjs --import ./otel.mjs -- node_modules/.bin/postgraphile -C graphile.config.mjs ;;
+  off) exec node cluster.mjs -- node_modules/.bin/postgraphile -C graphile.config.mjs ;;
   *) echo "BENCH_OTEL is \"$BENCH_OTEL\": expected on or off" >&2; exit 2 ;;
 esac

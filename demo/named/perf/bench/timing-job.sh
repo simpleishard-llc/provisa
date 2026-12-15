@@ -10,6 +10,8 @@
 #   nested: the nested reads against Hasura; nested-detail: over the tables of that stage, the
 #   slower cases taken apart, 1 to 8 CPUs, the check and the report
 #   raw: Provisa against the statement it sent, run straight against PostgreSQL by pgbench
+#   cores: every product proven to use every CPU of its cpuset (cores.py), in the flat timing's
+#   smoke and in the nested forms two_lists and parents_children at 16 clients
 set -uo pipefail
 source ~/step.sh
 SRC=~/src
@@ -150,6 +152,14 @@ for stage in $STAGES; do
     scaled scaling-3
     # The VM ends at 230 minutes; a round without the indexes takes about 45.
     if up_for 180; then no_index no-index-2 --parts lean --gate-draws 1; fi;;
+  cores)
+    step cores-timing bench competitor_timing.py cores-timing --configuration lean \
+      --sizes 1 10 --concurrency 1 4 --restarts 1 --warmup-s 0.5 --window-s 1 --compile-shapes 20
+    # the nested comparison has Provisa beside Hasura and PostGraphile alone
+    NESTED=$(printf '%s' "$PRODUCTS" | sed -e 's/--product provisa//' -e 's/--product apollo//')
+    # shellcheck disable=SC2086
+    PRODUCTS=$NESTED indexed cores-nested --parts lean wide --forms two_lists --largest 100 \
+      --clients 16 --gate-draws 1;;
   raw)
     step smoke-raw bench raw_bench.py smoke-raw --sizes 1 100 --clients 1 64 --rounds 1 \
       --warmup-s 0.5 --window-s 1

@@ -1,0 +1,301 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+"""Every product uses every core it is given (REQ-2396, amended 2026-12-15): the per-task reading
+of /proc during the saturating warm-up, the check that stops a run on a CPU left idle, how Hasura's
+runtime is set, the Node servers' cluster, and the cores line under every table."""
+
+# Requirements: REQ-2396
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+BENCH = Path(__file__).resolve().parents[3] / "demo" / "named" / "perf" / "bench"
+sys.path.insert(0, str(BENCH))
+
+import competitor_check as cc  # noqa: E402
+import cores  # noqa: E402
+
+HZ = 100
+
+
+def _stat(tid: int, comm: str, state: str, ticks: int, cpu: int) -> str:
+    """A /proc/TID/stat line: utime is field 14, stime 15, processor 39."""
+    fields = [state, "1", "1", "1", "0", "-1", "0", "0", "0", "0", "0", str(ticks), "0"]
+    fields += ["0"] * 23 + [str(cpu)] + ["0"] * 13
+    return f"{tid} ({comm}) " + " ".join(fields) + "\n"
+
+
+class FakeProc:
+    """A cgroup's cgroup.threads and the /proc entries of its tasks, changed between samples."""
+
+    def __init__(self, root: Path) -> None:
+        self.cgroup = root / "cgroup"
+        self.proc = root / "proc"
+        self.cgroup.mkdir()
+        self.proc.mkdir()
+
+    def tasks(self, *tasks: tuple[int, int, str, str, int, int]) -> None:
+        """Each task as (tid, tgid, comm, state, ticks, cpu)."""
+        (self.cgroup / "cgroup.threads").write_text("".join(f"{t[0]}\n" for t in tasks))
+        for tid, tgid, comm, state, ticks, cpu in tasks:
+            d = self.proc / str(tid)
+            d.mkdir(exist_ok=True)
+            (d / "stat").write_text(_stat(tid, comm, state, ticks, cpu))
+            (d / "status").write_text(f"Name:\t{comm}\nTgid:\t{tgid}\nPid:\t{tid}\n")
+
+
+def test_a_stat_line_is_read_past_a_command_name_with_spaces_and_parentheses() -> None:
+    stat = cores.parse_stat(_stat(7, "node (worker) 2", "R", 41, 5))
+    assert stat == cores.Stat("node (worker) 2", "R", 41, 5)
+
+
+def _watched(
+    fake: FakeProc, rounds: list[list[tuple[int, int, str, str, int, int]]]
+) -> cores.Watch:
+    watch = cores.Watch(fake.cgroup, proc=fake.proc)
+    for tasks in rounds:
+        fake.tasks(*tasks)
+        watch.sample()
+    return watch
+
+
+def test_a_task_is_seen_on_the_cpu_it_ran_on_only_while_it_used_cpu(tmp_path: Path) -> None:
+    fake = FakeProc(tmp_path)
+    watch = _watched(
+        fake,
+        [
+            [(10, 10, "node", "S", 100, 0), (11, 10, "node", "S", 5, 1)],
+            [(10, 10, "node", "S", 150, 2), (11, 10, "node", "S", 5, 3)],
+            [(10, 10, "node", "S", 200, 3), (11, 10, "node", "S", 5, 3)],
+        ],
+    )
+    seen = {t.tid: t for t in watch.tasks()}
+    assert seen[10].cpus == frozenset({2, 3})
+    assert seen[10].ticks == 100
+    assert seen[10].tgid == 10
+    # it used no CPU in the window: the CPU it last ran on before it says nothing
+    assert seen[11].cpus == frozenset()
+    assert seen[11].ticks == 0
+
+
+def _record(
+    tmp_path: Path,
+    rounds: list[list[tuple[int, int, str, str, int, int]]],
+    cpuset: tuple[int, ...],
+    profile: cores.Profile,
+    window_s: float = 1.0,
+) -> dict:
+    watch = _watched(FakeProc(tmp_path), rounds)
+    return cores.examine("postgraphile", cpuset, watch.tasks(), window_s, profile, HZ)
+
+
+NODE = cores.Profile("configured", "Node cluster module (cluster.mjs)", "process")
+
+
+def test_one_node_process_a_cpu_uses_every_cpu_and_passes(tmp_path: Path) -> None:
+    first = [(100 + c, 100 + c, "node", "R", 0, c) for c in range(4)]
+    then = [(100 + c, 100 + c, "node", "R", 60, c) for c in range(4)]
+    record = _record(tmp_path, [first, then], (0, 1, 2, 3), NODE)
+    assert record["idle"] == []
+    assert record["busy"] == 4
+    assert record["mode"] == "configured"
+    cores.require(record)  # does not raise
+
+
+def test_one_node_process_moved_over_every_cpu_still_stops_the_run(tmp_path: Path) -> None:
+    """A single event loop the scheduler moved across all four CPUs is seen on each of them, yet it
+    uses one at a time: fewer busy processes than CPUs stops the run, by the product's name."""
+    rounds = [
+        [(100, 100, "node", "R", 60 * i, i % 4), (101, 100, "node", "S", 0, 0)] for i in range(5)
+    ]
+    record = _record(tmp_path, rounds, (0, 1, 2, 3), NODE)
+    assert record["busy"] == 1
+    with pytest.raises(cores.CoresIdle, match=r"postgraphile .*1 busy process.* 4 CPUs"):
+        cores.require(record)
+
+
+def test_a_cpu_no_busy_task_ran_on_stops_the_run_by_name(tmp_path: Path) -> None:
+    first = [(200 + c, 200 + c, "node", "R", 0, c) for c in range(4)]
+    then = [(200 + c, 200 + c, "node", "R", 60, c if c != 3 else 2) for c in range(4)]
+    record = _record(tmp_path, [first, then], (0, 1, 2, 3), NODE)
+    assert record["idle"] == [3]
+    with pytest.raises(cores.CoresIdle, match=r"postgraphile left CPU 3 .*idle"):
+        cores.require(record)
+
+
+def test_a_threaded_runtime_is_counted_by_its_threads(tmp_path: Path) -> None:
+    """Hasura's one process runs a thread a capability: its threads are what is counted."""
+    profile = cores.Profile("automatic", "GHC RTS -N (built in)", "thread")
+    first = [(300 + c, 300, "ghc_worker", "R", 0, c) for c in range(4)]
+    then = [(300 + c, 300, "ghc_worker", "R", 30, c) for c in range(4)]
+    record = _record(tmp_path, [first, then], (0, 1, 2, 3), profile)
+    assert record["busy"] == 4
+    assert {u["name"] for u in record["units"]} == {"ghc_worker"}
+    cores.require(record)
+
+
+def test_a_task_under_the_busy_share_is_not_a_worker(tmp_path: Path) -> None:
+    """A helper that ran a little on every CPU does not make up for the workers missing."""
+    first = [(400, 400, "node", "R", 0, 0), (401, 401, "node", "R", 0, 1)]
+    then = [(400, 400, "node", "R", 60, 0), (401, 401, "node", "R", 2, 1)]
+    record = _record(tmp_path, [first, then], (0, 1), NODE)
+    assert record["busy"] == 1
+    assert record["idle"] == [1]
+
+
+GHC_INFO = """ [("GHC RTS", "YES")
+ ,("GHC version", "9.10.1")
+ ,("RTS way", "rts_thr")
+ ,("Flag -with-rtsopts", "%s")
+ ]
+"""
+
+
+def test_hasura_with_a_bare_n_in_its_built_in_options_is_automatic() -> None:
+    info = cores.ghc_info(GHC_INFO % "-N -I2 -T -qn2 --nonmoving-gc")
+    profile, env = cores.hasura_profile(info, 8)
+    assert profile.mode == "automatic"
+    assert "-N" in profile.setting and "built in" in profile.setting
+    assert profile.unit == "thread"
+    assert env == {}
+
+
+@pytest.mark.parametrize("opts", ["-N2 -I2", "-I2 -T"])
+def test_hasura_without_n_for_its_cpus_is_set_by_ghcrts(opts: str) -> None:
+    profile, env = cores.hasura_profile(cores.ghc_info(GHC_INFO % opts), 8)
+    assert env == {"GHCRTS": "-N8"}
+    assert profile.mode == "configured"
+    assert profile.setting.startswith("GHCRTS=-N8")
+
+
+def test_hasura_on_a_runtime_that_is_not_threaded_stops_the_run() -> None:
+    info = cores.ghc_info((GHC_INFO % "-N").replace("rts_thr", "rts_v"))
+    with pytest.raises(cores.CoresIdle, match="not threaded"):
+        cores.hasura_profile(info, 8)
+
+
+def _passed(product: str, cpuset: tuple[int, ...], profile: cores.Profile) -> dict:
+    return {
+        "product": product,
+        "cpuset": ",".join(map(str, cpuset)),
+        "cpus": len(cpuset),
+        "mode": profile.mode,
+        "setting": profile.setting,
+        "unit": profile.unit,
+        "busy": len(cpuset),
+        "idle": [],
+        "units": [],
+        "window_s": 5.0,
+    }
+
+
+def test_the_cores_line_names_the_cpuset_how_it_is_used_and_the_setting() -> None:
+    line = cores.line(_passed("postgraphile", (4, 5, 20, 21), NODE))
+    assert line == (
+        "- Cores, PostGraphile v5: CPUs 4,5,20,21 (4); configured: Node cluster module "
+        "(cluster.mjs); 4 busy processes in the warm-up"
+    )
+
+
+def test_every_table_gets_the_cores_lines_once_and_a_table_with_its_own_keeps_them() -> None:
+    lines = ["- Cores, Provisa: x"]
+    out = ["## A", "", "| a |", "|---|", "| 1 |", "## B", "", "| b |", "|---|"]
+    out += ["", "- Cores, Provisa: own", "## C", "text"]
+    said = cores.under_tables(out, lines)
+    assert said == [
+        "## A",
+        "",
+        "| a |",
+        "|---|",
+        "| 1 |",
+        "",
+        "- Cores, Provisa: x",
+        "## B",
+        "",
+        "| b |",
+        "|---|",
+        "",
+        "- Cores, Provisa: own",
+        "## C",
+        "text",
+    ]
+
+
+def test_the_lines_of_several_parts_are_one_line_a_product_and_cpuset() -> None:
+    hasura = cores.Profile("automatic", "GHC RTS -N (built in)", "thread")
+    records = [
+        {"provisa": _passed("provisa", (4, 5), NODE), "hasura": _passed("hasura", (4, 5), hasura)},
+        {"provisa": _passed("provisa", (4, 5), NODE)},
+    ]
+    lines = cores.lines(records)
+    assert [line.split(":")[0] for line in lines] == [
+        "- Cores, Provisa",
+        "- Cores, Hasura v2 Community Edition",
+    ]
+
+
+def test_a_part_without_its_cores_stops_the_report() -> None:
+    with pytest.raises(KeyError):
+        cores.lines([cores.of_part({"steps": []})])
+
+
+def test_the_node_servers_start_one_worker_a_cpu_by_the_cluster_module() -> None:
+    cluster = {
+        name: (cc.COMPETITORS / name / "cluster.mjs").read_text()
+        for name in ("postgraphile", "apollo")
+    }
+    assert cluster["postgraphile"] == cluster["apollo"]
+    script = cluster["apollo"]
+    assert 'from "node:cluster"' in script
+    assert "availableParallelism()" in script
+    assert "cluster.fork(" in script
+    for name in ("postgraphile", "apollo"):
+        start = (cc.COMPETITORS / name / "start.sh").read_text()
+        assert "node cluster.mjs" in start, name
+        assert "cluster.mjs" in (cc.COMPETITORS / name / "Dockerfile").read_text(), name
+
+
+def test_the_record_round_trips_as_json(tmp_path: Path) -> None:
+    first = [(500 + c, 500 + c, "node", "R", 0, c) for c in range(2)]
+    then = [(500 + c, 500 + c, "node", "R", 60, c) for c in range(2)]
+    record = _record(tmp_path, [first, then], (0, 1), NODE)
+    assert json.loads(json.dumps(record)) == record
+
+
+def test_the_cores_stage_smokes_every_product_then_the_two_nested_forms(tmp_path: Path) -> None:
+    """``timing.sh --stages cores``: one VM, the flat timing's smoke over the four products, each
+    proven before it is timed, then two_lists and parents_children at 16 clients against the
+    products the nested comparison has."""
+    out, home = tmp_path / "out", tmp_path / "home"
+    home.mkdir()
+    products = [
+        a for p in ("provisa", "hasura", "postgraphile", "apollo") for a in ("--product", p)
+    ]
+    asked = ["--ref", "abc", "--stages", "cores", *products]
+    env = os.environ | {"SPOT_BENCH": "true", "OUT": str(out)}
+    subprocess.run(["bash", str(BENCH / "timing.sh"), *asked], check=True, env=env)
+    (home / "step.sh").write_text('step() { echo "$* |$PRODUCTS" >> ~/steps; }; finish() { :; }\n')
+    job = ["bash", str(out / "timing-job.sh")]
+    subprocess.run(job, check=True, env=os.environ | {"HOME": str(home), "REF": "abc"})
+    steps = (home / "steps").read_text().splitlines()
+    assert [s.split()[0] for s in steps] == ["setup", "cores-timing", "cores-nested"]
+    timing, nested = steps[1].split(" |"), steps[2].split(" |")
+    assert timing[0].startswith("cores-timing bench competitor_timing.py cores-timing ")
+    assert timing[1].split() == products
+    assert nested[0].startswith("cores-nested bench nested_bench.py cores-nested ")
+    assert "--parts lean wide --forms two_lists" in nested[0]
+    assert "--clients 16" in nested[0]
+    assert nested[1].split() == ["--product", "hasura", "--product", "postgraphile"]

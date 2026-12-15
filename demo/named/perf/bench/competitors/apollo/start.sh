@@ -13,14 +13,15 @@
 # relate.mjs), generate the Prisma client, serve. The tables must exist first, as for PostGraphile.
 # Any step that fails stops the container; an unset BENCH_DATASETS fails it (set -u). The server
 # runs with OpenTelemetry (otel.mjs) when BENCH_OTEL is on (REQ-2403; unset is off, as in
-# switches.mjs).
+# switches.mjs). The server runs as one process a CPU of the container's cpuset, by Node's cluster
+# module (cluster.mjs; REQ-2396, every core it is given), after the client is generated once.
 set -eu
 cp schema.base.prisma schema.prisma
 node_modules/.bin/prisma db pull
 node relate.mjs schema.prisma "$BENCH_DATASETS"
 node_modules/.bin/prisma generate
 case "${BENCH_OTEL:-off}" in
-  on) exec node --import ./otel.mjs server.mjs ;;
-  off) exec node server.mjs ;;
+  on) exec node cluster.mjs --import ./otel.mjs -- server.mjs ;;
+  off) exec node cluster.mjs -- server.mjs ;;
   *) echo "BENCH_OTEL is \"$BENCH_OTEL\": expected on or off" >&2; exit 2 ;;
 esac

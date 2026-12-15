@@ -26,6 +26,40 @@ sys.path.insert(0, str(BENCH))
 import nested_report as nr  # noqa: E402
 
 
+CORES = {
+    "provisa": {
+        "product": "provisa",
+        "cpuset": "2,3,18,19",
+        "cpus": 4,
+        "mode": "configured",
+        "setting": "PROVISA_WORKERS=4: one uvicorn worker process a CPU",
+        "unit": "process",
+        "busy": 4,
+        "idle": [],
+        "units": [],
+        "window_s": 5.0,
+    },
+    "hasura": {
+        "product": "hasura",
+        "cpuset": "2,3,18,19",
+        "cpus": 4,
+        "mode": "automatic",
+        "setting": "GHC RTS -N, built in (-N -I2)",
+        "unit": "thread",
+        "busy": 4,
+        "idle": [],
+        "units": [],
+        "window_s": 5.0,
+    },
+}
+CORES_LINES = (
+    "- Cores, Provisa: CPUs 2,3,18,19 (4); configured: PROVISA_WORKERS=4: one uvicorn worker "
+    "process a CPU; 4 busy processes in the warm-up",
+    "- Cores, Hasura v2 Community Edition: CPUs 2,3,18,19 (4); automatic: GHC RTS -N, built in "
+    "(-N -I2); 4 busy threads in the warm-up",
+)
+
+
 def _step(product: str, form: str, p50: float, cpu: tuple[float, float], **more: object) -> dict:
     served = {"rust": 10, "python_kept": 0, "compiled": 0, "compiled_for": {}, "not_kept": {}}
     memory = {"product": {"all": 2**21, "anonymous": 2**20}}
@@ -51,6 +85,7 @@ def _step(product: str, form: str, p50: float, cpu: tuple[float, float], **more:
 
 def _written(tmp: Path, *steps: dict) -> str:
     body = {"steps": list(steps), "not_expressible": {"provisa/zone_aggregate": "no field"}}
+    body["cores"] = CORES
     (tmp / "nested-lean.json").write_text(json.dumps(body))
     return nr.report(tmp)
 
@@ -68,6 +103,19 @@ def test_the_slower_cases_come_first_with_what_costs_more(tmp_path: Path) -> Non
     assert "trip_zone_1" in first and "zone_trips_1" not in first
     assert "SQL: +1.50 ms of PostgreSQL's CPU" in first and "MISSING" in first
     assert "- provisa, zone_aggregate: no field" in said
+
+
+def test_every_table_of_the_nested_run_states_each_products_cores(tmp_path: Path) -> None:
+    """REQ-2396 (amended 2026-12-15): the cores line under every table of the report."""
+    said = _written(
+        tmp_path,
+        _step("provisa", "zone_trips_1", 1.0, (0.2, 0.1)),
+        _step("hasura", "zone_trips_1", 2.0, (0.7, 0.1)),
+    )
+    tables = said.count("\n|---")
+    assert tables >= 5
+    for line in CORES_LINES:
+        assert said.count(line) == tables
 
 
 def test_the_cause_names_requests_that_compiled() -> None:

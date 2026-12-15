@@ -348,10 +348,44 @@ def _measured(p50: float) -> dict[str, Any]:
     return {"status": "measured", "n": 10, "p50_ms": p50, "p95_ms": p50 * 2, "p99_ms": p50 * 3}
 
 
+CORES = {
+    "provisa": {
+        "product": "provisa",
+        "cpuset": "2,3,18,19",
+        "cpus": 4,
+        "mode": "configured",
+        "setting": "PROVISA_WORKERS=4: one uvicorn worker process a CPU",
+        "unit": "process",
+        "busy": 4,
+        "idle": [],
+        "units": [],
+        "window_s": 5.0,
+    },
+    "hasura": {
+        "product": "hasura",
+        "cpuset": "2,3,18,19",
+        "cpus": 4,
+        "mode": "automatic",
+        "setting": "GHC RTS -N, built in (-N -I2)",
+        "unit": "thread",
+        "busy": 4,
+        "idle": [],
+        "units": [],
+        "window_s": 5.0,
+    },
+}
+CORES_LINES = (
+    "- Cores, Provisa: CPUs 2,3,18,19 (4); configured: PROVISA_WORKERS=4: one uvicorn worker "
+    "process a CPU; 4 busy processes in the warm-up",
+    "- Cores, Hasura v2 Community Edition: CPUs 2,3,18,19 (4); automatic: GHC RTS -N, built in "
+    "(-N -I2); 4 busy threads in the warm-up",
+)
+
+
 RESULT = {
     "configuration": "observed",
     "missing": {"hasura": {"otel": "not in its Community Edition"}},
-    "facts": {"commit": "abc"},
+    "facts": {"commit": "abc", "cores": CORES},
     "latency": [
         {
             "form": "trips_1",
@@ -500,3 +534,16 @@ def test_every_competitor_is_pinned_to_the_product_cores_and_postgresql_to_its_o
     for p in ("hasura", "postgraphile", "constellation", "apollo"):
         assert services[p]["cpuset"] == "3,4,11,12"
         assert services[p]["mem_limit"] == "16g"
+
+
+def test_every_table_states_each_products_cores(tmp_path, capsys) -> None:
+    """REQ-2396 (amended 2026-12-15): under each table, each product's cpuset, whether it used it
+    automatically or as configured, and the setting."""
+    path = tmp_path / "timing.json"
+    path.write_text(json.dumps(RESULT))
+    assert ct.main(["tables", str(path)]) == 0
+    out = capsys.readouterr().out
+    tables = out.count("\n|---")
+    assert tables >= 7
+    for said in CORES_LINES:
+        assert out.count(said) == tables

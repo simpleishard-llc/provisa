@@ -15,7 +15,9 @@ project, and Provisa on the host in a cgroup of its own, each on a whole-core se
 the split (``CpuPlan``). A candidate is started in a configuration (configurations.py), which names
 what is on in it: ``Stack.bring_up`` starts it, or starts it again from nothing in another one.
 Where OpenTelemetry is on, a no-op OTLP receiver (noop_otlp_receiver.py) runs on the system's core,
-so a candidate pays for its export and for nothing past the wire.
+so a candidate pays for its export and for nothing past the wire. ``Stack.prove_cores`` proves, in a
+saturating warm-up before anything is timed, that a candidate uses every CPU of its cpuset
+(cores.py): a CPU left idle stops the run.
 """
 
 # Requirements: REQ-2396, REQ-2403
@@ -42,6 +44,7 @@ import competitor_check as cc
 import competitor_limits as cl
 import competitor_volume as cv
 import configurations as cf
+import cores
 
 PROJECT = "provisa-benchtiming"
 # The OTLP receiver's service: the stock Python image runs the bench's own script.
@@ -319,6 +322,9 @@ class Stack:
         self.provisa_starts: list[float] = []
         self.hung_stops = 0  # of the Provisa servers already taken down or restarted
         self._server: Any = None
+        # each candidate's cores as its last saturating warm-up proved them (cores.py)
+        self.cores: dict[str, dict[str, Any]] = {}
+        self._hasura_info: dict[str, str] | None = None
 
     # ---- up and down
     def __enter__(self) -> Stack:
@@ -373,16 +379,93 @@ class Stack:
             services["services"]["constellation"]["volumes"] = [
                 f"{self._constellation_metadata(conf)}:/metadata:ro"
             ]
-        text = yaml.safe_dump(
-            configured_services(services, self.confs.values(), self.extra_env), sort_keys=False
-        )
-        self._compose_path.write_text(text)
+        configured = configured_services(services, self.confs.values(), self.extra_env)
+        hasura = configured["services"].get("hasura")
+        if hasura is not None:
+            _, env = self.hasura_cores(hasura["image"])
+            hasura["environment"].update(env)
+        self._compose_path.write_text(yaml.safe_dump(configured, sort_keys=False))
 
     def _up(self, *services: str, recreate: bool = False) -> None:
         import local_proof as lp
 
         again = ["--force-recreate", "--no-deps"] if recreate else []
         lp.run([*self._compose, "up", "-d", "--build", "--wait", *again, *services])
+
+    # ---- every core it is given (REQ-2396, amended 2026-12-15)
+    def hasura_cores(self, image: str | None = None) -> tuple[cores.Profile, dict[str, str]]:
+        """How Hasura's runtime is given the product's CPUs, from its image's ``+RTS --info``
+        (read once): automatic when its built-in options hold a bare ``-N``, else ``GHCRTS``."""
+        if self._hasura_info is None:
+            if image is None:
+                raise RuntimeError(
+                    "Hasura's runtime has not been read: its compose file is unwritten"
+                )
+            said = subprocess.run(
+                ["docker", "run", "--rm", "--entrypoint", "graphql-engine", image]
+                + ["+RTS", "--info", "-RTS"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self._hasura_info = cores.ghc_info(said.stdout)
+            (self.out / "hasura-rts-info.json").write_text(json.dumps(self._hasura_info, indent=1))
+        return cores.hasura_profile(self._hasura_info, len(self.plan.product))
+
+    def core_profile(self, product: str) -> cores.Profile:
+        if product == "provisa":
+            return cores.provisa_profile(self.workers)
+        if product == "hasura":
+            return self.hasura_cores()[0]
+        if product == "constellation":
+            return cores.CONSTELLATION
+        return cores.NODE_CLUSTER
+
+    def prove_cores(self, product: str, load: Callable[[], Mapping[str, Any]]) -> dict[str, Any]:
+        """Run ``load``, a saturating warm-up of ``product`` alone that says what it sent, while
+        every task of its cgroup is read; stop the run when it left a CPU of its cpuset idle. The
+        record is kept in ``cores``, written to ``cores.json`` before the check, and returned."""
+        with cores.Watch(self.cgroups[product]) as watch:
+            sent = load()
+        record = cores.examine(
+            product, self.plan.product, watch.tasks(), watch.window_s, self.core_profile(product)
+        ) | {"warm_up": dict(sent)}
+        self.cores[product] = record
+        path = self.out / "cores.json"
+        held = json.loads(path.read_text()) if path.exists() else []
+        path.write_text(json.dumps([*held, record], indent=1))
+        print(cores.line(record), flush=True)
+        cores.require(record)
+        return record
+
+    def saturate(
+        self,
+        product: str,
+        binary: Path,
+        sent: Sequence[Any],
+        seconds: float,
+        limit_s: float | None = None,
+        grace_s: float | None = None,
+    ) -> dict[str, Any]:
+        """``prove_cores`` over a warm-up of ``sent`` (``loadgen.Sent``) played in a loop for
+        ``seconds`` by the load generator ``binary`` over eight connections a CPU of the product,
+        64 at least; ``limit_s`` and ``grace_s`` as ``loadgen.play`` takes them (its own when
+        None)."""
+        import loadgen
+
+        connections = max(64, 8 * len(self.plan.product))
+        url = self.url(product)
+        timing = {
+            "limit_s": loadgen.LIMIT_S if limit_s is None else limit_s,
+            "grace_s": loadgen.LIMIT_S if grace_s is None else grace_s,
+        }
+
+        def load() -> dict[str, Any]:
+            row, _ = loadgen.play(binary, url, sent, connections, 0.0, seconds, {}, **timing)
+            said = {k: row[k] for k in ("requests", "errors", "error_samples")}
+            return said | {"connections": connections, "seconds": seconds}
+
+        return self.prove_cores(product, load)
 
     # ---- the candidates
     def bring_up(self, conf: cf.Configuration) -> None:
@@ -410,6 +493,7 @@ class Stack:
         if product not in self.confs:
             return
         del self.confs[product], self.urls[product]
+        self.cores.pop(product, None)  # a product brought up again is proven again; one never was
         if product == "provisa":
             self._stop_provisa()
         else:
@@ -631,6 +715,7 @@ class Stack:
 
     def facts(self) -> dict[str, Any]:
         return host_facts(self.plan) | {
+            "cores": dict(self.cores),
             "placement": self.placement(),
             "trip_rows": cv.trip_rows(self.dsn),
             "load": self.loaded,

@@ -27,6 +27,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import cores
 import nested_bench as nb
 import nested_forms as nf
 import nested_slower as sl
@@ -387,6 +388,7 @@ def report(
         cpus = sorted({s["cpus"] for s in wide["steps"]})
         head = ["Form", "Clients", "", *(f"{n} CPUs" for n in cpus), "First to last", "Also full"]
         out += table(head, scaling_rows(wide))
+        out += ["", *cores.lines(wide["cores_by_cpus"].values())]
     out += ["## Bytes of the answer", ""]
     out += table(["Form", "Rows", "Provisa bytes", "Hasura bytes"], size_rows(lean))
     out += ["## Memory at the largest size of each form", ""]
@@ -406,6 +408,7 @@ def report(
     out += ["## What a product cannot express", ""]
     out += [f"- {k.replace('/', ', ')}: {v}" for k, v in lean["not_expressible"].items()]
     out += [f"- {k}: {v}" for k, v in nf.NOT_COMPARED.items()]
+    out = cores.under_tables(out, cores.lines(cores.of_part(p) for p in parts.values()))
     return "\n".join(out) + "\n"
 
 

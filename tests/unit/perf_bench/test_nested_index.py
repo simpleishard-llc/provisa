@@ -184,9 +184,43 @@ def _step(product: str, p50: float | None, rps: float, form: str = "zone_trips_1
     return held | {"cpu_ms_per_request": {"product": 0.1, "postgresql": 0.2}} | more
 
 
+CORES = {
+    "provisa": {
+        "product": "provisa",
+        "cpuset": "2,3,18,19",
+        "cpus": 4,
+        "mode": "configured",
+        "setting": "PROVISA_WORKERS=4: one uvicorn worker process a CPU",
+        "unit": "process",
+        "busy": 4,
+        "idle": [],
+        "units": [],
+        "window_s": 5.0,
+    },
+    "hasura": {
+        "product": "hasura",
+        "cpuset": "2,3,18,19",
+        "cpus": 4,
+        "mode": "automatic",
+        "setting": "GHC RTS -N, built in (-N -I2)",
+        "unit": "thread",
+        "busy": 4,
+        "idle": [],
+        "units": [],
+        "window_s": 5.0,
+    },
+}
+CORES_LINES = (
+    "- Cores, Provisa: CPUs 2,3,18,19 (4); configured: PROVISA_WORKERS=4: one uvicorn worker "
+    "process a CPU; 4 busy processes in the warm-up",
+    "- Cores, Hasura v2 Community Edition: CPUs 2,3,18,19 (4); automatic: GHC RTS -N, built in "
+    "(-N -I2); 4 busy threads in the warm-up",
+)
+
+
 def _round(at: Path, steps: list[dict[str, Any]], gate: list[dict[str, Any]] | None = None) -> Path:
     at.mkdir()
-    part = {"part": "lean", "steps": steps, "gate": gate or []}
+    part = {"part": "lean", "steps": steps, "gate": gate or [], "cores": CORES}
     (at / "nested-lean.json").write_text(json.dumps(part))
     return at
 
@@ -286,3 +320,24 @@ def test_the_cases_that_were_slower_are_found_by_their_rate() -> None:
     before = {"steps": [_step("provisa", 1.0, 100), _step("provisa", 1.0, 100, "mix")]}
     after = {"steps": [_step("provisa", 1.0, 89), _step("provisa", 1.0, 95, "mix")]}
     assert nr.slower_then(before, after) == {("zone_trips_1", "variables", 1): (100, 89)}
+
+
+def test_every_table_of_the_rounds_states_each_products_cores(tmp_path: Path) -> None:
+    """REQ-2396 (amended 2026-12-15): the cores line under every table of the rounds."""
+    indexed = [_round(tmp_path / "i1", [_step("provisa", 1.0, 100), _step("hasura", 3.0, 90)])]
+    without = [_round(tmp_path / "n1", [_step("provisa", 2.0, 50), _step("hasura", 4.0, 40)])]
+    said = nr.report({"indexed": indexed, "no index": without})
+    tables = said.count("\n|---")
+    assert tables >= 5
+    for line in CORES_LINES:
+        assert said.count(line) == tables
+
+
+def test_a_round_without_its_cores_stops_the_report(tmp_path: Path) -> None:
+    held = _round(tmp_path / "i1", [_step("provisa", 1.0, 100), _step("hasura", 3.0, 90)])
+    part = json.loads((held / "nested-lean.json").read_text())
+    del part["cores"]
+    (held / "nested-lean.json").write_text(json.dumps(part))
+    other = _round(tmp_path / "n1", [_step("provisa", 2.0, 50), _step("hasura", 4.0, 40)])
+    with pytest.raises(KeyError, match="cores"):
+        nr.report({"indexed": [held], "no index": [other]})
