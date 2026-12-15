@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import secrets
 import threading
@@ -117,6 +118,11 @@ class ApprovalResponse:  # REQ-555
     approved: bool
     reason: str = ""
     additional_filter: str | None = None
+    # Not the service's answer: the fallback's, for a service that gave none (down, slow, circuit
+    # open). Never remembered.
+    fallback: bool = field(default=False, compare=False)
+    # Answered from the hook's remembered answers, not by asking the service (REQ-203).
+    remembered: bool = field(default=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.approved, bool):
@@ -154,6 +160,110 @@ class ApprovalHookConfig:  # REQ-247
     scope: str = ""
     circuit_breaker_threshold: int = 5
     circuit_breaker_cooldown_s: float = 30.0
+    # REQ-203: how long a service's answer to a query is remembered, in seconds; 0 is off, the
+    # default. On, a change at the service takes up to this long to hold, and the service no
+    # longer sees every query.
+    remember_s: float = 0.0
+
+
+# REQ-203: the time an operator turns remembering on with; the most it may be set to.
+REMEMBER_ON_S = 5.0
+REMEMBER_MAX_S = 60.0
+
+
+def remember_seconds(value: Any) -> float:
+    """``value`` as a time to remember approvals for: a number of seconds from 0 (off) to
+    :data:`REMEMBER_MAX_S`. Anything else is refused, naming it."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"remember_s takes a number of seconds, not {value!r}")
+    seconds = float(value)
+    if not 0 <= seconds <= REMEMBER_MAX_S:
+        raise ValueError(f"remember_s is from 0 (off) to {REMEMBER_MAX_S:g} seconds, not {value!r}")
+    return seconds
+
+
+class RememberedApprovals:  # REQ-203
+    """The answers an approval service gave to queries, each held for ``seconds``.
+
+    Laid out for a compiled adapter to read without the GIL, as plain values only:
+
+    - the key is the SHA-256 digest of the question exactly as the service is sent it
+      (:func:`question_bytes`): who asks, the roles, the tables, the columns, the operation and
+      the session values, so two questions that differ in any of them are two entries;
+    - an entry is ``(expires_ns, approved, reason, additional_filter)``, ``expires_ns`` on the
+      monotonic clock in nanoseconds (``CLOCK_MONOTONIC``, which Rust's ``Instant`` reads too).
+
+    A filter is held with its approval and comes back with it, so it is applied each time the
+    approval is used. Only a service's answer is held: a fallback (service down or slow, circuit
+    open) never is. Commands, writes and builds are asked every time (:func:`remembers`). The
+    store lives in memory, in the hook that made it: a hook made for a changed configuration
+    starts with none. It holds at most :attr:`MAX_ENTRIES`; past that the oldest go first."""
+
+    MAX_ENTRIES = 65536
+
+    def __init__(self, seconds: float) -> None:
+        self._ttl_ns = int(seconds * 1_000_000_000)
+        self._entries: dict[bytes, tuple[int, bool, str, str | None]] = {}
+        self._lock = threading.Lock()
+
+    def get(self, key: bytes) -> ApprovalResponse | None:
+        """The answer held for ``key`` while it is fresh; None when there is none."""
+        now = time.monotonic_ns()
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None:
+                return None
+            if entry[0] <= now:
+                del self._entries[key]
+                return None
+        _expires, approved, reason, additional_filter = entry
+        return ApprovalResponse(approved, reason, additional_filter, remembered=True)
+
+    def put(self, key: bytes, answer: ApprovalResponse) -> None:
+        """Hold ``answer``, the service's own, for ``key``."""
+        assert not answer.fallback, "a fallback is not the service's answer"
+        entry = (
+            time.monotonic_ns() + self._ttl_ns,
+            answer.approved,
+            answer.reason,
+            answer.additional_filter,
+        )
+        with self._lock:
+            self._entries.pop(key, None)  # last, as the newest
+            self._entries[key] = entry
+            if len(self._entries) > self.MAX_ENTRIES:
+                now = entry[0] - self._ttl_ns
+                for old in [k for k, held in self._entries.items() if held[0] <= now]:
+                    del self._entries[old]
+                while len(self._entries) > self.MAX_ENTRIES:
+                    del self._entries[next(iter(self._entries))]
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._entries)
+
+
+def question_bytes(request: "ApprovalRequest") -> bytes:
+    """The question as the service is sent it, in one canonical form: JSON with its keys sorted,
+    no spaces, UTF-8. What the store's key is the digest of."""
+    return json.dumps(
+        _request_to_dict(request),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        default=str,
+    ).encode()
+
+
+def question_key(request: "ApprovalRequest") -> bytes:
+    """The store's key for ``request``: the SHA-256 digest of :func:`question_bytes`."""
+    return hashlib.sha256(question_bytes(request)).digest()
+
+
+def remembers(request: "ApprovalRequest") -> bool:
+    """Whether an answer to ``request`` may be remembered: a query's. A command, a write and a
+    build are asked every time (REQ-203)."""
+    return request.operation == "query" and not request.command
 
 
 class CircuitBreaker:  # REQ-556
@@ -217,6 +327,42 @@ class ApprovalHook(ABC):  # REQ-203
     async def evaluate(self, request: ApprovalRequest) -> ApprovalResponse: ...
 
 
+class _ServiceHook(ApprovalHook):  # REQ-203
+    """A hook that asks an approval service, and remembers its answers to queries for the
+    configured time when that is on (:class:`RememberedApprovals`)."""
+
+    def __init__(self, config: ApprovalHookConfig) -> None:
+        self._fallback = config.fallback
+        self._breaker = CircuitBreaker(
+            config.circuit_breaker_threshold, config.circuit_breaker_cooldown_s
+        )
+        self.remembered = RememberedApprovals(config.remember_s) if config.remember_s else None
+
+    async def evaluate(self, request: ApprovalRequest) -> ApprovalResponse:
+        request_deadline.check()
+        store = self.remembered
+        if store is None or not remembers(request):
+            return await self._ask_service(request)
+        key = question_key(request)
+        held = store.get(key)
+        if held is not None:
+            return held
+        answer = await self._ask_service(request)
+        if not answer.fallback:
+            store.put(key, answer)
+        return answer
+
+    @abstractmethod
+    async def _ask_service(self, request: ApprovalRequest) -> ApprovalResponse: ...
+
+    def _fallback_response(self, reason: str) -> ApprovalResponse:
+        if self._fallback == FallbackPolicy.ALLOW:
+            return ApprovalResponse(
+                approved=True, reason=f"fallback allow: {reason}", fallback=True
+            )
+        return ApprovalResponse(approved=False, reason=f"fallback deny: {reason}", fallback=True)
+
+
 @dataclass
 class _Connection:
     """One client, which holds one connection, between the calls it serves."""
@@ -226,7 +372,7 @@ class _Connection:
     idle_since: float = 0.0
 
 
-class _HttpApprovalHook(ApprovalHook):  # REQ-246, REQ-2404
+class _HttpApprovalHook(_ServiceHook):  # REQ-246, REQ-2404
     """HTTP POST approval hook that keeps its connections between calls.
 
     Each request runs on its own thread's event loop (REQ-1882, provisa.core.connection_loop), and
@@ -242,12 +388,9 @@ class _HttpApprovalHook(ApprovalHook):  # REQ-246, REQ-2404
     _failed: str  # what the fallback's reason says of a call that got no answer
 
     def __init__(self, config: ApprovalHookConfig, url: str) -> None:
+        super().__init__(config)
         self._url = url
         self._timeout = config.timeout_ms / 1000.0
-        self._fallback = config.fallback
-        self._breaker = CircuitBreaker(
-            config.circuit_breaker_threshold, config.circuit_breaker_cooldown_s
-        )
         # Reading the trusted certificates is most of the cost of a client: read once.
         self._ssl = httpx.create_ssl_context()
         self._idle: list[_Connection] = []  # most recently used last
@@ -348,8 +491,7 @@ class _HttpApprovalHook(ApprovalHook):  # REQ-246, REQ-2404
             self._give_back(connection)
         return answer
 
-    async def evaluate(self, request: ApprovalRequest) -> ApprovalResponse:
-        request_deadline.check()
+    async def _ask_service(self, request: ApprovalRequest) -> ApprovalResponse:
         if not self._breaker.admits():
             return self._fallback_response("circuit breaker open")
 
@@ -368,11 +510,6 @@ class _HttpApprovalHook(ApprovalHook):  # REQ-246, REQ-2404
         request_deadline.check()
         return _answered(resp)
 
-    def _fallback_response(self, reason: str) -> ApprovalResponse:
-        if self._fallback == FallbackPolicy.ALLOW:
-            return ApprovalResponse(approved=True, reason=f"fallback allow: {reason}")
-        return ApprovalResponse(approved=False, reason=f"fallback deny: {reason}")
-
 
 class WebhookApprovalHook(_HttpApprovalHook):  # REQ-246
     """HTTP POST approval hook via httpx."""
@@ -383,7 +520,7 @@ class WebhookApprovalHook(_HttpApprovalHook):  # REQ-246
         super().__init__(config, config.url)
 
 
-class GrpcApprovalHook(ApprovalHook):  # REQ-246, REQ-555
+class GrpcApprovalHook(_ServiceHook):  # REQ-246, REQ-555
     """gRPC approval hook with one persistent channel per instance (REQ-555).
 
     The channel is grpc's synchronous one, which any thread may call. Each request runs on its own
@@ -392,15 +529,12 @@ class GrpcApprovalHook(ApprovalHook):  # REQ-246, REQ-555
     request's loop failed and was refused by the fallback (run 45940557737, call 3 of 5)."""
 
     def __init__(self, config: ApprovalHookConfig) -> None:
+        super().__init__(config)
         self._url = config.url
         self._timeout = config.timeout_ms / 1000.0
-        self._fallback = config.fallback
         self._channel: Any = None
         self._stub: Any = None
         self._channel_lock = threading.Lock()
-        self._breaker = CircuitBreaker(
-            config.circuit_breaker_threshold, config.circuit_breaker_cooldown_s
-        )
 
     def _ensure_channel(self) -> None:
         with self._channel_lock:
@@ -415,8 +549,7 @@ class GrpcApprovalHook(ApprovalHook):  # REQ-246, REQ-555
             except ImportError:
                 raise RuntimeError("grpcio required for gRPC approval hook")
 
-    async def evaluate(self, request: ApprovalRequest) -> ApprovalResponse:
-        request_deadline.check()
+    async def _ask_service(self, request: ApprovalRequest) -> ApprovalResponse:
         if not self._breaker.admits():
             return self._fallback_response("circuit breaker open")
 
@@ -451,11 +584,6 @@ class GrpcApprovalHook(ApprovalHook):  # REQ-246, REQ-555
             # proto3 has no unset string: an empty one is no filter.
             additional_filter=proto_resp.additional_filter or None,
         )
-
-    def _fallback_response(self, reason: str) -> ApprovalResponse:
-        if self._fallback == FallbackPolicy.ALLOW:
-            return ApprovalResponse(approved=True, reason=f"fallback allow: {reason}")
-        return ApprovalResponse(approved=False, reason=f"fallback deny: {reason}")
 
 
 class UnixSocketApprovalHook(_HttpApprovalHook):  # REQ-246
@@ -498,6 +626,8 @@ def load_approval_hook_config(block: dict | None) -> ApprovalHookConfig | None: 
         scope=block.get("scope", ""),
         circuit_breaker_threshold=int(block.get("circuit_breaker_threshold", 5)),
         circuit_breaker_cooldown_s=float(block.get("circuit_breaker_cooldown_s", 30.0)),
+        # REQ-203: off unless the operator turns it on.
+        remember_s=remember_seconds(block.get("remember_s", 0)),
     )
 
 

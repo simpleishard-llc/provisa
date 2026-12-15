@@ -116,6 +116,9 @@ class PendingAudit:
     # stamp in force, and what was enforced — or a resolver the writer thread calls.
     model_stamp: int | None
     enforced: "dict[str, Any] | Callable[[], dict[str, Any]]"
+    # REQ-203: the request was approved by a remembered answer of the approval service (a GraphQL
+    # request's fields, noted on its RequestAudit).
+    approval_remembered: bool = False
 
 
 def resolve_table_ids(tree: "exp.Expr", gov_ctx: "GovernanceContext") -> list[int]:
@@ -305,6 +308,18 @@ def _with_acting_roles(pending: PendingAudit, state: Any) -> Any:
     return {**enforced, "acting_roles": members}
 
 
+def _with_approval(
+    enforced: "dict[str, Any] | Callable[[], dict[str, Any]]", remembered: bool
+) -> "dict[str, Any] | Callable[[], dict[str, Any]]":
+    """``enforced``, saying the approval was a remembered one when it was (REQ-203)."""
+    if not remembered:
+        return enforced
+    if callable(enforced):
+        resolve = enforced
+        return lambda: {**resolve(), "approval": "remembered"}
+    return {**enforced, "approval": "remembered"}
+
+
 def build_audit_record(
     pending: PendingAudit | None,
     status_code: int,
@@ -331,6 +346,7 @@ def build_audit_record(
 
     from datetime import datetime, timezone
 
+    from provisa.audit.context import take_approval_remembered
     from provisa.audit.writer import AuditRecord
     from provisa.auth.role_grants import used_roles_of
     from provisa.core import process_region
@@ -376,7 +392,10 @@ def build_audit_record(
         route=route,
         row_count=row_count,
         model_stamp=pending.model_stamp,
-        enforced=_with_acting_roles(pending, state),
+        enforced=_with_approval(
+            _with_acting_roles(pending, state),
+            take_approval_remembered() or pending.approval_remembered,
+        ),
         route_reason=route_reason,
         sources=tuple(sources),
         data_age=data_age,

@@ -211,6 +211,9 @@ class RequestAudit:
     reads: list["StatementRead"] = field(default_factory=list)
     # Rows already written for statements this request ran (an action field's governed statement).
     statements_audited: int = 0
+    # REQ-203: a statement of the request was approved by a remembered answer of the approval
+    # service, not by asking it.
+    approval_remembered: bool = False
 
     def route(self) -> str | None:
         """The route the request was answered by; several, when its fields took different ones."""
@@ -271,3 +274,27 @@ def note_statement_audited() -> None:
     outcome = _current_request_audit.get()
     if outcome is not None:
         outcome.statements_audited += 1
+
+
+# REQ-203: whether the statement now running was let through by a remembered answer of the
+# approval service. Set by the approval stage, read once by the statement's audit row.
+_approval_remembered: ContextVar[bool] = ContextVar("provisa_approval_remembered", default=False)
+
+
+def note_approval(remembered: bool) -> None:
+    """The approval stage's answer for the statement now running: ``remembered``, or asked of the
+    service. Every stage that asks says which, so no statement's row says another's."""
+    _approval_remembered.set(remembered)
+    if remembered:
+        outcome = _current_request_audit.get()
+        if outcome is not None:
+            outcome.approval_remembered = True
+
+
+def take_approval_remembered() -> bool:
+    """Whether the statement whose audit row is being made was approved by a remembered answer;
+    cleared, so the next statement of the same task starts from asked."""
+    remembered = _approval_remembered.get()
+    if remembered:
+        _approval_remembered.set(False)
+    return remembered

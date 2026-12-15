@@ -7503,6 +7503,9 @@ async def _approval_stage(
     ``columns`` are given too. ``memo``: the governed statement's own, where which tables it reads is
     kept.
     ``building``: the view whose stored rows the statement makes."""
+    from provisa.audit.context import note_approval
+
+    note_approval(False)  # until the hook answers from what it remembers
     if not _asks_approval(state):
         return None
     from provisa.audit.context import asking_user
@@ -7561,6 +7564,7 @@ async def _approval_stage(
             else session_vars_for(state.roles.get(role_id)),  # REQ-1682
         )
     )
+    note_approval(resp.remembered)  # REQ-203: the audit row says so
     refused = None if resp.approved else str(resp.reason)
     rules: dict[int, Any] | None = None
     if resp.approved and resp.additional_filter is not None:
