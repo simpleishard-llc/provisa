@@ -33,7 +33,7 @@ Alias naming follows Hasura convention:
 
 from __future__ import annotations
 
-from provisa.discovery.declared_keys import READERS, declared_keys
+from provisa.discovery.declared_keys import READERS, ForeignKey, declared_keys
 from provisa.transpiler.catalog_read import catalog_statement
 
 # complexity-gate: allow-ble=3 reason="best-effort constraint introspection over a pluggable set of RDB drivers whose failure taxonomy is unbounded (unreachable source, missing information_schema/PRAGMA, transient driver error): govdata FK fetch, UNIQUE-constraint introspection (REQ-1093), and per-table FK auto-registration each log and return an empty/zero result so one source's metadata read never fails registration or the introspection of other tables"
@@ -247,6 +247,35 @@ async def introspect_fk_constraints(  # REQ-018, REQ-413
             await close()
 
 
+class ForeignKeyReads:
+    """The foreign keys each table of a source declares, read from the source once and kept for
+    the rest of one pass (issue #428). Tracking a table's keys reads every other registered
+    table's keys too (``_declared_fks``), so a pass over n tables without this read n*n of them:
+    one start over 300 SQLite tables made about 90,000 catalog reads. A pass is one start
+    (``_track_config_foreign_keys``) or one table's save; the next pass reads afresh."""
+
+    def __init__(self) -> None:
+        self._read: dict[tuple[str, str, str], tuple[ForeignKey, ...]] = {}
+
+    async def of(
+        self,
+        source_pools,
+        source_type_lower: str,
+        source_id: str,
+        schema_name: str,
+        table_name: str,
+    ) -> tuple[ForeignKey, ...]:
+        key = (source_id, schema_name, table_name)
+        if key not in self._read:
+            declared = await declared_keys(
+                source_pools, source_type_lower, source_id, schema_name, table_name
+            )
+            # The caller reads only a kind READERS holds, on a source with a driver in the pool.
+            assert declared is not None
+            self._read[key] = declared.foreign
+        return self._read[key]
+
+
 async def _declared_fks(  # REQ-2170, REQ-2400
     source_pools,
     source_type_lower: str,
@@ -254,11 +283,13 @@ async def _declared_fks(  # REQ-2170, REQ-2400
     schema_name: str,
     table_name: str,
     config_conn: "Connection",
+    foreign_keys: ForeignKeyReads,
 ) -> list[dict]:
     """The foreign keys between ``table_name`` and the other registered tables of its source,
     either way round, read by the source kind's own catalog reader (``declared_keys``): the keys
     declared on the table, and those declared on each other registered table that reference it,
-    so a key is found whichever of its two tables is registered second."""
+    so a key is found whichever of its two tables is registered second. Each table's keys are
+    read once a pass (``foreign_keys``)."""
     rows = [
         {
             "fk_table": table_name,
@@ -266,7 +297,7 @@ async def _declared_fks(  # REQ-2170, REQ-2400
             "ref_table": fk.referenced_table,
             "ref_column": fk.referenced_column,
         }
-        for fk in await _foreign_of(
+        for fk in await foreign_keys.of(
             source_pools, source_type_lower, source_id, schema_name, table_name
         )
     ]
@@ -277,7 +308,7 @@ async def _declared_fks(  # REQ-2170, REQ-2400
         table_name,
     )
     for other in others:
-        for fk in await _foreign_of(
+        for fk in await foreign_keys.of(
             source_pools, source_type_lower, source_id, other["schema_name"], other["table_name"]
         ):
             if fk.referenced_table == table_name:
@@ -290,15 +321,6 @@ async def _declared_fks(  # REQ-2170, REQ-2400
                     }
                 )
     return rows
-
-
-async def _foreign_of(source_pools, source_type_lower, source_id, schema_name, table_name):
-    declared = await declared_keys(
-        source_pools, source_type_lower, source_id, schema_name, table_name
-    )
-    # The caller reads only a kind READERS holds, on a source with a driver in the pool.
-    assert declared is not None
-    return declared.foreign
 
 
 def _m2o_alias(ref_table: str, hasura_v2_style: bool = False) -> str:  # REQ-415
@@ -349,10 +371,36 @@ async def auto_register_fk_relationships(  # REQ-018, REQ-399, REQ-413, REQ-415,
     config_conn: "Connection",
     hasura_v2_relationship_style: bool = False,
 ) -> int:
-    """Introspect FK constraints and insert BOTH relationship directions.
+    """Introspect FK constraints and insert BOTH relationship directions, for one table's save:
+    its pass reads each table's keys once (:class:`ForeignKeyReads`).
 
     Uses ON CONFLICT DO NOTHING — never overwrites manually configured rels.
     Returns count of newly inserted relationships.
+    """
+    return await register_fk_relationships(
+        source_pools,
+        source_type,
+        source_id,
+        schema_name,
+        table_name,
+        config_conn,
+        ForeignKeyReads(),
+        hasura_v2_relationship_style=hasura_v2_relationship_style,
+    )
+
+
+async def register_fk_relationships(  # REQ-018, REQ-399, REQ-413, REQ-415, REQ-2400
+    source_pools,
+    source_type: str,
+    source_id: str,
+    schema_name: str,
+    table_name: str,
+    config_conn: "Connection",
+    foreign_keys: ForeignKeyReads,
+    hasura_v2_relationship_style: bool = False,
+) -> int:
+    """:func:`auto_register_fk_relationships` within a pass over many tables (one start), whose
+    tables' keys ``foreign_keys`` keeps once read. Returns count of newly inserted relationships.
     """
     from provisa.federation.pgwire_replica import SourceStillStartingError
 
@@ -372,7 +420,13 @@ async def auto_register_fk_relationships(  # REQ-018, REQ-399, REQ-413, REQ-415,
                 await close()
     elif source_type_lower in READERS and source_pools.has(source_id):
         fk_rows = await _declared_fks(
-            source_pools, source_type_lower, source_id, schema_name, table_name, config_conn
+            source_pools,
+            source_type_lower,
+            source_id,
+            schema_name,
+            table_name,
+            config_conn,
+            foreign_keys,
         )
     else:
         return 0
