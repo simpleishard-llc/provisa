@@ -315,9 +315,16 @@ def call_may_name(state: Any, acting: str) -> set[str]:  # REQ-2082
 
 
 def principal_rights(state: Any) -> set[str]:  # REQ-2246
-    """The rights the roles a tool call may name carry (:func:`switchable_roles`): what decides
-    which built-in tools the session's principal is offered."""
-    return capabilities_for_claims(sorted(switchable_roles(state)), state.roles)
+    """The rights the roles a tool call may name carry (:func:`switchable_roles`), and what owning
+    the environment the session is served by confers on its principal (REQ-1528), as every HTTP
+    gate reads them (``provisa.api.admin.capabilities``): what decides which built-in tools the
+    session's principal is offered, and may call."""
+    held = capabilities_for_claims(sorted(switchable_roles(state)), state.roles)
+    identity = _request_identity.get()
+    if identity is not None:
+        # Settled on the identity where its environment was bound (env_routing.serve_session_env).
+        held |= identity.env_capabilities
+    return held
 
 
 def _may_name() -> set[str]:

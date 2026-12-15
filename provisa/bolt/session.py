@@ -629,17 +629,21 @@ class BoltSession:
         # REQ-1602: roles read are read in the environment the session is served by; none read,
         # none is bound.
         env = PROD if roles_in is None else self._served_env()
+        # REQ-1523, REQ-1596: the environment it is served, once it is served one -- a single-tenant
+        # session from its HELLO, in the deployment's one org, before its first RUN resolves it.
+        served_in = signed_in.org_id if signed_in.org_resolved else None
+        if served_in is None and signed_in.env is not None:
+            served_in = app_state.org_id
         # The session's own org and environment; before it has opened an org, none is bound.
         token = None if bound is None else set_serving(bound, env)
         try:
             now = await standing.again(
                 app_state,
                 signed_in.identity,
-                org_id=signed_in.org_id,
+                org_id=served_in,
                 roles_in=roles_in,
                 transport="bolt",
-                # REQ-1523: and the environment it is served, once it is served one.
-                env=signed_in.env if signed_in.org_resolved else None,
+                env=signed_in.env,
             )
         finally:
             if token is not None:
@@ -747,6 +751,7 @@ class BoltSession:
         ends, and the client is told nothing about the role."""
         from provisa.api.env_routing import EnvironmentRefused
         from provisa.api.org_resolve import OrgResolutionError
+        from provisa.auth.standing import EnvironmentEnded
         from provisa.security import role_probe
 
         if (
@@ -756,7 +761,7 @@ class BoltSession:
             return
         try:
             await self._ensure_org(database_org)
-        except (OrgResolutionError, EnvironmentRefused):
+        except (OrgResolutionError, EnvironmentRefused, EnvironmentEnded):
             pass  # no org could be bound: the event is still recorded, in the operator's log
         get_extra_info = getattr(self.writer, "get_extra_info", None)
         peer = get_extra_info("peername") if get_extra_info is not None else None
@@ -1055,8 +1060,9 @@ class BoltSession:
                 )
             return
         from provisa.api.app import state as app_state
-        from provisa.api.env_routing import env_expiry, serve_session_env
+        from provisa.api.env_routing import EnvironmentRefused, env_expiry, serve_session_env
         from provisa.api.org_resolve import org_named_by_host_or_database, resolve_session_org
+        from provisa.auth.standing import EnvironmentEnded
 
         if not app_state.multitenancy:
             # A single-tenant deployment has one org, and nothing names it or opens another
@@ -1083,8 +1089,21 @@ class BoltSession:
                 "hostname (<org>.<domain>)"
             ),
         )
-        # REQ-1503, REQ-1596: and the environment of it the session is served by.
-        env = await serve_session_env(app_state, org_id, self._sign_in.identity)
+        # REQ-1503, REQ-1596: and the environment of it the session is served by. A single-tenant
+        # session was served one at its HELLO and read its roles there: served another now, or
+        # that one no more, it ends rather than act in this one as those roles (REQ-1523).
+        chosen = self._sign_in.env
+        try:
+            env = await serve_session_env(app_state, org_id, self._sign_in.identity)
+        except EnvironmentRefused as gone:
+            if chosen is None:
+                raise
+            raise EnvironmentEnded(str(gone)) from gone
+        if chosen is not None and env != chosen:
+            raise EnvironmentEnded(
+                f"this session was served environment {chosen!r}, and its principal is now "
+                f"served {env!r}; sign in again"
+            )
         if self._sign_in.standing is not None:
             # REQ-1523: its expiry, which no write announces: past it, the next RUN resolves the
             # environment again (_admitted).
@@ -1107,6 +1126,7 @@ class BoltSession:
         from provisa.api.app import state as _app_state
         from provisa.api.env_routing import EnvironmentRefused
         from provisa.api.org_resolve import OrgResolutionError
+        from provisa.auth.standing import EnvironmentEnded
         from provisa.bolt import databases
 
         multitenant = bool(getattr(_app_state, "multitenancy", False))
@@ -1126,6 +1146,9 @@ class BoltSession:
                 await self._ensure_org(database_org)
             except (OrgResolutionError, EnvironmentRefused) as exc:
                 self.send_failure("Neo.ClientError.Security.Forbidden", str(exc))
+                return
+            except EnvironmentEnded as ended:
+                self._end_session(_AUTHORIZATION_EXPIRED, str(ended))
                 return
             if self._sign_in.roles_unread:
                 try:
@@ -1185,6 +1208,9 @@ class BoltSession:
             member_orgs = await self._member_orgs() if multitenant else None
         except (OrgResolutionError, EnvironmentRefused) as exc:
             self.send_failure("Neo.ClientError.Security.Forbidden", str(exc))
+            return
+        except EnvironmentEnded as ended:
+            self._end_session(_AUTHORIZATION_EXPIRED, str(ended))
             return
         # REQ-2076: an IdP-signed principal whose token access to the org is suspended.
         if await role_probe.suspended(self._sign_in.identity, self._sign_in.org_id, "bolt"):
