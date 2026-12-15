@@ -641,6 +641,47 @@ async def test_stdio_capability_tool_refuses_when_the_pinned_role_lacks_the_capa
         await mcp.call_tool("list_data_products", {})
 
 
+async def test_a_remote_callers_environment_owner_rights_reach_a_capability_tool(monkeypatch):
+    # REQ-1528: owning the environment a remote MCP session is served by confers rights, settled
+    # on its identity where the environment is bound (env_routing.bind_owner_capabilities). A tool
+    # carrying its own capability gate reads them as an HTTP request's gate does: the role alone
+    # lacks data_product_read, the owner's rights hold it.
+    from unittest.mock import AsyncMock, patch
+
+    from provisa.api.mcp import server
+    from provisa.api.mcp.server import build_mcp_server
+    from provisa.auth.models import AuthIdentity
+
+    fake_state = _make_state()
+    fake_state.contexts["viewer"] = fake_state.contexts["analyst"]
+    fake_state.roles = {"viewer": {"capabilities": []}}
+    fake_state.tenant_db = _FakePool()
+    fake_state.model_db = fake_state.tenant_db
+    monkeypatch.setattr("provisa.api.app.state", fake_state)
+    act_for(monkeypatch, fake_state)
+    mcp = build_mcp_server(fake_state)
+    owner = AuthIdentity(
+        user_id="alice",
+        email=None,
+        display_name=None,
+        roles=["viewer"],
+        env_capabilities=frozenset({"data_product_read"}),
+    )
+    tokens = (
+        (server._request_identity, server._request_identity.set(owner)),
+        (server._request_role, server._request_role.set("viewer")),
+        (server._request_may_name, server._request_may_name.set(["viewer"])),
+        (server._request_org_id, server._request_org_id.set("acme")),
+    )
+    try:
+        with patch("provisa.core.repositories.data_product.list_all", AsyncMock(return_value=[])):
+            _content, structured = await mcp.call_tool("list_data_products", {})
+    finally:
+        for var, token in tokens:
+            var.reset(token)
+    assert structured == {"result": []}
+
+
 async def test_a_decision_through_mcp_applies_with_no_idempotency_key(monkeypatch):
     # REQ-2216: a decide call reads its Idempotency-Key header; the request a tool hands its
     # router is the server's shim, which carries no key, so the decision is simply carried out.
