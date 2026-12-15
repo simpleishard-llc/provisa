@@ -1152,10 +1152,11 @@ def _sql_credential_positions(
             if kind == "set_password":
                 at = _unwrapped(sql, at)
         elif not (is_password or kind == "secret") and (
-            setting or (at not in sql.literal_at and not sql.unclosed(at))
+            kind == "set" or (at not in sql.literal_at and not sql.unclosed(at))
         ):
             # Any other key that names a credential takes a literal with nothing between only in
-            # an OPTIONS list (a wrapper's api_key, token or client_secret).
+            # an OPTIONS list (a wrapper's api_key, token or client_secret; ALTER SERVER's
+            # ``OPTIONS (SET api_key 'x')``).
             continue
         mysql = kind == "set_password"
         # After a join the value may be wrapped: ``= ('x')``, ``= CAST('x' AS text)``.
