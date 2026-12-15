@@ -671,6 +671,16 @@ data_products:
   name: Pet Health
   support_contact: support@provisa.dev
 glossary_terms:
+- name: customer
+  approve: true
+  definition: "A person who has asked the store about a pet, to adopt it or to learn about it."
+  domains:
+  - pet-store
+  entity:
+    groundings:
+    - {table: users, column: name, role: name}
+    canonical:
+    - {table: users, column: name}
 - name: referral
   approve: true
   definition: The act of sending a pet to an outside veterinary practice for care beyond in-house capability.
