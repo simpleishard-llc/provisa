@@ -17,7 +17,7 @@ mod here {
     use std::collections::{HashMap, VecDeque};
     use std::future::poll_fn;
     use std::mem;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Condvar, Mutex, PoisonError};
     use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -180,7 +180,8 @@ mod here {
     /// The request's hold on its run.
     struct Asked {
         begun: Arc<Mutex<Begun>>,
-        cancels: Arc<Cancels>,
+        /// The line it waits in.
+        line: Arc<Runs>,
         /// What runs the statement: http_graphql._DriverRead, which says what its source's pool
         /// raises at a borrower that waited `wait_s` for a connection.
         reader: Arc<Py<PyAny>>,
@@ -193,7 +194,7 @@ mod here {
             let mut begun = self.begun.lock().unwrap_or_else(PoisonError::into_inner);
             begun.left = true;
             if let Some(deadline) = begun.deadline.take() {
-                self.cancels.put(deadline);
+                self.line.cancels.put(deadline);
             }
         }
     }
@@ -209,8 +210,19 @@ mod here {
 
         fn untaken(&self) -> Option<(String, Thrown)> {
             {
+                let jobs = self.line.held();
                 let mut begun = self.begun.lock().unwrap_or_else(PoisonError::into_inner);
                 if begun.taken {
+                    return None;
+                }
+                // A thread of the line is free for it, and takes it now: its wait ended only
+                // because the request's deadline came before any thread could, the request having
+                // begun with its deadline passed or nearly passed. No connection was waited for:
+                // Python runs it under that deadline and says how it ended, as its own path does
+                // with a connection free (`Deadline._registered`: the request's timeout).
+                let free = self.line.free.load(Ordering::Relaxed);
+                let at = jobs.iter().position(|job| Arc::ptr_eq(&job.begun, &self.begun));
+                if at.is_some_and(|at| at < free) {
                     return None;
                 }
                 begun.left = true;
@@ -247,6 +259,8 @@ mod here {
         cancels: Arc<Cancels>,
         /// How long the source's pool has a borrower wait for a connection.
         wait: Duration,
+        /// How many of its threads wait for a run: changed only while `jobs` is held.
+        free: AtomicUsize,
     }
 
     impl Runs {
@@ -281,7 +295,7 @@ mod here {
             }
             line.any.notify_one();
             let wait_s = taken_by.saturating_duration_since(Instant::now()).as_secs_f64();
-            let asked = Asked { begun, cancels: line.cancels.clone(), reader: self.reader.clone(), wait_s };
+            let asked = Asked { begun, line: line.clone(), reader: self.reader.clone(), wait_s };
             Some(Started { parts: given, run: Box::new(asked), taken_by })
         }
 
@@ -307,6 +321,7 @@ mod here {
                 closed: AtomicBool::new(false),
                 cancels: adapter.3.clone(),
                 wait: seconds("wait_s", wait_s)?,
+                free: AtomicUsize::new(0),
             })))
         }
 
@@ -318,10 +333,12 @@ mod here {
             let waiting = self.0.clone();
             let job = py.allow_threads(move || {
                 let held = waiting.held();
+                waiting.free.fetch_add(1, Ordering::Relaxed);
                 let (mut held, _) = waiting
                     .any
                     .wait_timeout_while(held, timeout, |jobs| jobs.is_empty() && !waiting.closed())
                     .unwrap_or_else(PoisonError::into_inner);
+                waiting.free.fetch_sub(1, Ordering::Relaxed);
                 while let Some(job) = held.pop_front() {
                     if job.parts.is_closed() {
                         continue;
@@ -997,14 +1014,27 @@ mod here {
         /// A run as its source's line holds it, the request's hold on it, and where the deadlines
         /// of the runs to end go. `parts`: what the request reads, kept open while it waits.
         fn asked(py: Python<'_>) -> (PyJob, Asked, Arc<Cancels>, mpsc::Receiver<Part>) {
-            let cancels = Arc::new(Cancels::default());
+            let line = runs();
+            let cancels = line.cancels.clone();
             let (parts, given) = mpsc::channel(1);
             let begun = Arc::new(Mutex::new(Begun { left: false, taken: false, deadline: None }));
             let until = Instant::now() + Duration::from_secs(30);
             let reader = Arc::new(py.None());
             let job = Job { reader: reader.clone(), values: Vec::new(), until, parts, begun: begun.clone() };
-            let asked = Asked { begun, cancels: cancels.clone(), reader, wait_s: 10.0 };
+            let asked = Asked { begun, line, reader, wait_s: 10.0 };
             (PyJob(Mutex::new(Some(job))), asked, cancels, given)
+        }
+
+        /// A source's line, with no thread of its own.
+        fn runs() -> Arc<Runs> {
+            Arc::new(Runs {
+                jobs: Mutex::default(),
+                any: Condvar::new(),
+                closed: AtomicBool::new(false),
+                cancels: Arc::new(Cancels::default()),
+                wait: Duration::from_secs(10),
+                free: AtomicUsize::new(0),
+            })
         }
 
         #[test]
@@ -1064,6 +1094,44 @@ mod here {
                 job.held().as_ref().expect("held").begun.lock().expect("begun").taken = true;
                 assert!(py.allow_threads(|| asked.untaken()).is_none());
                 assert!(job.begin(py.None()));
+            });
+        }
+
+        #[test]
+        fn a_run_begun_past_its_deadline_with_a_thread_free_is_taken_and_not_told_no_connection() {
+            // Python's own path, a connection free: the request's timeout (`_registered`), never
+            // a pool's "no connection returned within 0.0s" with nothing checked out.
+            pyo3::prepare_freethreaded_python();
+            Python::with_gil(|py| {
+                let line = runs();
+                let lined = Lined { line: line.clone(), reader: Arc::new(py.None()) };
+                // One of the line's threads waits in `take`, not yet woken to the run.
+                line.free.fetch_add(1, Ordering::Relaxed);
+                let started = lined.start(Vec::new(), Instant::now()).expect("the line is open");
+                assert!(started.taken_by <= Instant::now(), "its wait ends at its deadline");
+                let run = started.run;
+                let (untaken, run) = py.allow_threads(move || (run.untaken(), run));
+                assert!(untaken.is_none(), "told no connection");
+                line.free.fetch_sub(1, Ordering::Relaxed);
+                let taken = PyLine(line).take(py, 0.0).expect("take").expect("the run is still given");
+                assert!(taken.begin(py.None()));
+                drop(run);
+            });
+        }
+
+        #[test]
+        fn a_run_begun_past_its_deadline_with_every_thread_busy_is_told_no_connection() {
+            pyo3::prepare_freethreaded_python();
+            Python::with_gil(|py| {
+                let line = runs();
+                let lined = Lined { line: line.clone(), reader: Arc::new(py.None()) };
+                let started = lined.start(Vec::new(), Instant::now()).expect("the line is open");
+                let run = started.run;
+                let (untaken, run) = py.allow_threads(move || (run.untaken(), run));
+                let (said, _) = untaken.expect("never taken");
+                assert!(said.contains("no_connection"), "{said}");
+                assert!(PyLine(line).take(py, 0.0).expect("take").is_none());
+                drop(run);
             });
         }
 

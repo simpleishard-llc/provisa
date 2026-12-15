@@ -1290,8 +1290,11 @@ def _timed_out(deadline: Any, exc: Exception) -> bool:  # noqa: ANN401 -- reques
     """Whether a run's failure is its request's timeout, as Python's own path tells
     (``endpoint._answer_error``): its client left, or a timeout once its deadline has passed. Any
     other failure is the read's, however late: a pool whose wait for a connection the deadline
-    bounds says none was returned as it passes (``BlockingPool.getconn``)."""
-    return deadline.client_left or (isinstance(exc, TimeoutError) and deadline.fired)
+    bounds says none was returned as it passes (``BlockingPool.getconn``). A failure to write the
+    rows read is told by what failed: the deadline's own raise while a batch is written
+    (``Deadline._at_expiry``) is the request's timeout there too (``_StreamedField.rows``)."""
+    failed = exc.__cause__ if isinstance(exc, _Unwritten) else exc
+    return deadline.client_left or (isinstance(failed, TimeoutError) and deadline.fired)
 
 
 def _run(job: Any) -> None:  # noqa: ANN401 -- http_graphql.Job
