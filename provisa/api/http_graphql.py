@@ -334,7 +334,7 @@ class _Serving:
                         # Lost to its pool, which opens another; the rest go back.
                         log.exception("a connection could not be given back to its pool")
                 self._settle()
-                self.lines.close_gone(state)
+                self.lines.close_gone()
                 if last:
                     return
                 await self._look(state)
@@ -1339,17 +1339,11 @@ class _Lines:
                 held = self._lines[id(driver)] = _Line(self._adapter, driver, source_id)
             return held.line
 
-    def close_gone(self, state: Any) -> None:
-        """Closes the line of each driver closed, or no longer its source's."""
-        pools = state.source_pools
+    def close_gone(self) -> None:
+        """Closes the line of each driver closed: its source was removed, or opened again (a
+        driver is closed before its source's next one opens, ``SourcePool``)."""
         with self._lock:
-            gone = [
-                key
-                for key, held in self._lines.items()
-                if not held.driver.is_connected
-                or not pools.has(held.source_id)
-                or pools.get(held.source_id) is not held.driver
-            ]
+            gone = [key for key, held in self._lines.items() if not held.driver.is_connected]
             closed = [self._lines.pop(key) for key in gone]
         for held in closed:
             held.close()
