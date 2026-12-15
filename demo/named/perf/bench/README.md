@@ -71,15 +71,17 @@ Hasura v2 Community Edition has no OpenTelemetry export, so that part of its `ob
 
 `lean` runs twice, first and near the end. A cost no larger than the difference between those two runs is marked `~`. These figures come from the mixed workload and are internal.
 
-## Nested reads against Hasura
+## Nested reads against Hasura and PostGraphile
 
 ```bash
-demo/named/perf/bench/timing.sh --ref SHA --stages nested --machine n2-standard-32
+demo/named/perf/bench/timing.sh --ref SHA --stages nested --product hasura --machine n2-standard-32
 ```
+
+Every nested stage takes `--product hasura`, `--product postgraphile`, or both, to name the products Provisa is compared with. The stages `nested` and `nested-detail` are of Hasura alone, because their restricted role, flags, carried cases and breakdowns are read against Hasura.
 
 This is the whole nested comparison in one command. It uses two Spot VMs, one after the other, and deletes each: the first makes the tables, the second takes the slower cases apart and varies the CPUs. `TABLES=DIR ... --stages nested-detail` runs the second half alone over fetched tables. `--stages 'nested nested-detail' --parts 'lean statements'` does both halves on one VM for the unrestricted caller, without the earlier run's cases. `--stages nested-scaling` makes only the table by CPUs. Add `--product-ref OTHER` to time the product of another commit with the same bench, for the figures before a change.
 
-`nested_forms.py` holds the eight forms and draws every request's values from the keys in the data. Both products get the same sequence. `nested_bench.py` compares the answers of sampled draws before it times anything, and afterwards the row count of every timed request. Provisa's workers report who answered each request: the compiled path, a plan kept in Python, or a compile.
+`nested_forms.py` holds the eight forms and draws every request's values from the keys in the data. Every product gets the same sequence. PostGraphile is sent each form as a connection (`nodes`), with the filter of `postgraphile-plugin-connection-filter`. Its core `condition` argument tests equality only, and the forms ask for ranges. `nested_bench.py` compares the answers of sampled draws before it times anything, and afterwards the row count of every timed request. Provisa's workers report whether the compiled path, a plan kept in Python, or a compile answered each request.
 
 | Command | What it gives |
 |---|---|
@@ -91,10 +93,10 @@ A breakdown (`nested_paths.py`) shares out a request's time to the steps from th
 ### With and without an index on the child keys
 
 ```bash
-demo/named/perf/bench/timing.sh --ref SHA --stages nested-index --machine n2-standard-32
+demo/named/perf/bench/timing.sh --ref SHA --stages nested-index --product postgraphile --machine n2-standard-32
 ```
 
-This plays the comparison in rounds on one VM: three with an index on the columns each relationship reads its children by, and one without (two if the VM has time left). `nested_index.py` drops those indexes after the load and before either product starts, and tells neither. The same VM also times one, twenty, one in a hundred and all of 200,000 parents with their 600,000 children, reads every statement's plan, tries three pool sizes, and makes the table by CPUs three times.
+This plays the comparison in rounds on one VM: three with an index on the columns each relationship reads its children by, and one without (two if the VM has time left). `nested_index.py` drops those indexes after the load and before any product starts, and tells none of them. PostGraphile leaves the order and the filter of a column that no index holds out of its schema. One such column, `pickup_datetime`, is held only by a dropped index. Its smart tag in `postgraphile.tags.json5` keeps the same schema on both databases, so the same requests are sent. The tag does not change the SQL PostGraphile writes. The same VM also times one, twenty, one in a hundred and all of 200,000 parents with their 600,000 children, reads every statement's plan, tries three pool sizes, and makes the table by CPUs three times.
 
 A request has 30 seconds. One that takes longer is a timeout, counted in its step. A percentile that falls among the timeouts is printed as over the limit. PostgreSQL is told to stop what was given up before the next step starts.
 
