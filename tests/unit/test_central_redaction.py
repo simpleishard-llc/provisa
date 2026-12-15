@@ -329,6 +329,7 @@ def test_audit_text_is_redacted_before_it_is_hashed_and_encrypted():
         user_id="alice",
         role_id="analyst",
         query_text=f"SELECT '{SECRET}'",
+        language="sql",
         table_ids=(),
         source="pgwire",
         status_code=200,

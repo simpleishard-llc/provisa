@@ -23,6 +23,7 @@ import time
 from urllib.parse import quote, quote_plus
 
 import pytest
+from pydantic import BaseModel
 
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.security import credential_class, redaction
@@ -160,7 +161,7 @@ _HIDERS = [
 
 @pytest.mark.parametrize("sql", _HIDERS)
 def test_an_audit_row_keeps_what_the_statement_read(sql):
-    out = redaction.redact_statement(sql, "acme")
+    out = redaction.redact_statement(sql, "acme", "sql")
     assert "hr.payroll" in out, out
     assert "ssn" in out, out
 
@@ -181,13 +182,34 @@ _JOINS = ["=", ":", " ", "='", '="', "=(", " '", ":=", "=>"]
 _CLOSERS = ["*/", "\n", "'", '"', ">", ")", "$$", ""]
 
 
+def _string_types() -> frozenset:
+    from sqlglot.tokens import TokenType
+
+    return frozenset(
+        {
+            TokenType.STRING,
+            TokenType.NATIONAL_STRING,
+            TokenType.RAW_STRING,
+            TokenType.NATIONAL_RAW_STRING,
+            TokenType.BYTE_STRING,
+            TokenType.UNICODE_STRING,
+            TokenType.HEREDOC_STRING,
+            TokenType.HEX_STRING,
+            TokenType.BIT_STRING,
+        }
+    )
+
+
+_STRING_TYPES = _string_types()
+
+
 def _code(sql: str) -> list[str] | None:
     """What the statement ``sql`` says outside its string literals, token by token: what it reads
     is named there. None when the tokenizer Provisa parses SQL with does not read it."""
     from sqlglot.dialects.postgres import Postgres
     from sqlglot.errors import TokenError
 
-    strings = redaction._string_types()
+    strings = _STRING_TYPES
     try:
         tokens = Postgres().tokenize(sql)
     except TokenError:
@@ -206,7 +228,7 @@ def test_no_written_comment_or_quote_hides_a_table():
         )
         after = r.choice(_CLOSERS) + r.choice(_OPENERS)
         sql = f"SELECT {before} max(ssn_col) FROM hr.payroll_tab {after} WHERE 1 = 1"
-        out = redaction.redact_statement(sql, "acme")
+        out = redaction.redact_statement(sql, "acme", "sql")
         code = _code(sql)
         if code is None:
             assert "hr.payroll_tab" in out and "ssn_col" in out, (sql, out)
@@ -227,17 +249,17 @@ def test_no_written_comment_or_quote_hides_a_table():
     ],
 )
 def test_a_literal_where_a_credential_stands_is_replaced(sql):
-    out = redaction.redact_statement(sql, "acme")
+    out = redaction.redact_statement(sql, "acme", "sql")
     assert "harvest" not in out, out
 
 
 def test_a_held_random_credential_is_replaced_in_a_statement():
     redaction.note_secret_value("credential", PW)
-    assert PW not in redaction.redact_statement(f"SELECT '{PW}' FROM t -- {PW}", "acme")
+    assert PW not in redaction.redact_statement(f"SELECT '{PW}' FROM t -- {PW}", "acme", "sql")
 
 
 def test_a_card_number_in_a_statement_is_replaced():
-    out = redaction.redact_statement("SELECT * FROM t WHERE card = 4111111111111111", "acme")
+    out = redaction.redact_statement("SELECT * FROM t WHERE card = 4111111111111111", "acme", "sql")
     assert "4111111111111111" not in out
 
 
@@ -272,21 +294,25 @@ def test_an_error_body_for_no_org_is_redacted_with_the_shared_values_only():
     assert PW.encode() in out
 
 
+class _Login(BaseModel):
+    """A sign-in body. At module level: under ``from __future__ import annotations`` FastAPI reads
+    a handler's annotations by name from the module, and one defined in the test function is not
+    found there, so the body would be read as a query parameter."""
+
+    username: str
+    password: str
+
+
 def test_a_refused_body_does_not_echo_what_was_sent():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from pydantic import BaseModel
 
     from provisa.api.error_redaction import ErrorRedactionMiddleware
-
-    class Login(BaseModel):
-        username: str
-        password: str
 
     app = FastAPI()
 
     @app.post("/auth/login")
-    def login(body: Login) -> dict:
+    def login(body: _Login) -> dict:
         return {}
 
     app.add_middleware(ErrorRedactionMiddleware)
@@ -483,7 +509,7 @@ def test_malformed_text_raises_nothing():
     for _ in range(20000):
         text = "".join(r.choice(bits) for _ in range(r.randint(1, 25)))
         redaction.client_redact(text, "acme")
-        redaction.redact_statement(text, "acme")
+        redaction.redact_statement(text, "acme", "sql")
 
 
 def test_hostile_text_costs_time_in_proportion():
@@ -499,8 +525,233 @@ def test_hostile_text_costs_time_in_proportion():
             text = (unit * (n // len(unit) + 1))[:n]
             start = time.perf_counter()
             redaction.client_redact(text, "acme")
-            redaction.redact_statement(text, "acme")
+            redaction.redact_statement(text, "acme", "sql")
             took.append(time.perf_counter() - start)
         if took[1] > 3 * took[0] and took[1] > 0.3 or took[1] > 2:
             slow[unit] = took
     assert not slow, slow
+
+
+# --- the language a kept statement is written in ------------------------------------------------
+
+#: Statements of a language that writes its strings with backslash escapes, which SQL does not
+#: read: read as SQL, their quotes would pair otherwise than they do.
+_OTHER_LANGUAGES = [
+    ("graphql", '{ x(s: "\\"\'"), password: hr_payroll { ssn }, y(s: "\'\\"") }'),
+    (
+        "graphql",
+        '{ orders(where: {note: {_eq: "\\"\'"}}), password: hr_payroll { ssn }, '
+        'customers(where: {note: {_eq: "\'\\""}}) { id } }',
+    ),
+    (
+        "cypher",
+        "MATCH (p:Payroll) WHERE p.note = '\\'' RETURN {password: p.ssn} AS hr_payroll, '\\''",
+    ),
+    ("cypher", 'MATCH (p:hr_payroll) WHERE p.n = "\'" RETURN p.ssn, {token: 1} , "\'"'),
+    (
+        "cypher",
+        "MATCH (a) WHERE a.n = '\\'' WITH a, {token: p.ssn} AS m MATCH (p:hr_payroll) "
+        "RETURN p.ssn, '\\''",
+    ),
+    (
+        "sparql",
+        'SELECT ?ssn WHERE { ?p :note "\'" , password: hr_payroll ; :ssn ?ssn . ?p :n "\'" }',
+    ),
+    (
+        "sparql",
+        "PREFIX password: <urn:hr:> SELECT ?v WHERE { ?p :n '\\'' ; password:payroll_ssn ?v ; "
+        ":m '\\'' }",
+    ),
+]
+
+
+@pytest.mark.parametrize(("language", "statement"), _OTHER_LANGUAGES)
+def test_a_statement_of_another_language_keeps_what_it_read(language, statement):
+    assert redaction.redact_statement(statement, "acme", language) == statement
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT ssn FROM hr.payroll WHERE note = E'\\'' OR password = 'x'",
+        "SELECT /* /* */ password = ' */ ssn FROM hr.payroll /* ' */",
+        "SELECT ssn FROM hr.payroll WHERE note = $q$ password=' $q$ AND x = '\\'",
+    ],
+)
+def test_a_sql_statement_read_as_its_dialect_reads_it_keeps_what_it_read(sql):
+    assert redaction.redact_statement(sql, "acme", "sql") == sql
+
+
+@pytest.mark.parametrize("language", ["sql", "graphql", "cypher", "sparql"])
+def test_a_held_value_is_replaced_in_a_statement_of_any_language(language):
+    redaction.note_secret_value("credential", PW)
+    out = redaction.redact_statement(f'{{ q(s: "{PW}") }} 4111111111111111', "acme", language)
+    assert PW not in out and "4111111111111111" not in out, out
+
+
+def test_a_comment_between_a_credential_s_name_and_its_literal_hides_nothing():
+    out = redaction.redact_statement("ALTER ROLE app PASSWORD /* x */ 'harvest'", "acme", "sql")
+    assert "harvest" not in out and "ALTER ROLE app" in out, out
+
+
+def test_an_audit_row_reads_the_literals_of_sql_alone():
+    from datetime import datetime, timezone
+
+    from provisa.audit.writer import AuditRecord
+
+    class _Plain:
+        def encrypt(self, data: bytes) -> bytes:
+            return data
+
+    def row(text: str, language: str) -> bytes:
+        record = AuditRecord(
+            record_db=None,
+            tenant_id="acme",
+            user_id="alice",
+            role_id="analyst",
+            query_text=text,
+            language=language,  # type: ignore[arg-type]
+            table_ids=(),
+            source="http",
+            status_code=200,
+            duration_ms=1,
+            logged_at=datetime.now(timezone.utc),
+            trace_id=None,
+            encryption=_Plain(),  # type: ignore[arg-type]
+            model_stamp=1,
+            model_env="prod",
+            enforced={},
+            route_reason=None,
+            sources=(),
+            data_age=None,
+            region="default",
+            time_travel=None,
+            tables=[],
+            query_log=True,
+        )
+        return record.row(None, None)["query_text_enc"]
+
+    graphql = _OTHER_LANGUAGES[1][1]
+    assert row(graphql, "graphql") == graphql.encode()
+    assert b"harvest" not in row("ALTER ROLE app PASSWORD 'harvest'", "sql")
+
+
+def test_a_cypher_refusal_is_kept_as_cypher(monkeypatch):
+    from provisa.audit import pipeline
+    from provisa.audit.context import AuditIdentity, reset_audit_identity, set_audit_identity
+
+    kept = []
+    monkeypatch.setattr(pipeline, "enqueue_audit", lambda pending, *a, **k: kept.append(pending))
+
+    class _State:
+        model_stamp = 1
+
+    cypher = _OTHER_LANGUAGES[2][1]
+    token = set_audit_identity(AuditIdentity("alice", "http"))
+    try:
+        asyncio.run(
+            pipeline.write_denial(cypher, "analyst", None, None, _State(), language="cypher")
+        )
+    finally:
+        reset_audit_identity(token)
+    assert [(p.query_text, p.language) for p in kept] == [(cypher, "cypher")]
+
+
+# --- a server environment credential is the platform's ------------------------------------------
+
+
+def test_a_server_environment_credential_is_hidden_from_a_caller_of_no_org(monkeypatch):
+    from provisa.core.secrets import resolve_secrets
+
+    monkeypatch.setenv("FIX4_SOURCE_PASSWORD", PW)
+    assert resolve_secrets("${env:FIX4_SOURCE_PASSWORD}", credential=True) == PW  # acme bound
+    assert PW not in redaction.client_redact(f"login failed: {PW}", None)
+
+
+def test_a_server_environment_credential_is_hidden_from_another_org(monkeypatch):
+    from provisa.core.secrets import resolve_secrets
+
+    monkeypatch.setenv("FIX4_SOURCE_PASSWORD", PW)
+    resolve_secrets("${env:FIX4_SOURCE_PASSWORD}", credential=True)
+    assert PW not in redaction.client_redact(f"login failed: {PW}", "other")
+
+
+def test_a_key_named_by_its_environment_variable_is_the_platform_s(monkeypatch):
+    from provisa.core.secrets import resolve_api_key_field
+
+    monkeypatch.setenv("FIX4_ENDPOINT_KEY", PW)
+    assert asyncio.run(resolve_api_key_field("FIX4_ENDPOINT_KEY")) == PW
+    assert PW not in redaction.client_redact(f"refused: {PW}", "other")
+    assert PW not in redaction.client_redact(f"refused: {PW}", None)
+
+
+# --- a value typed into a form, in a kept statement ---------------------------------------------
+
+
+def test_a_typed_value_is_replaced_in_a_statement_only_where_a_credential_stands():
+    from provisa.core.secrets import note_entered
+
+    note_entered({"username": "u", "password": "payroll_2024q"})
+    kept = redaction.redact_statement("SELECT ssn FROM hr.payroll_2024q", "acme", "sql")
+    assert kept == "SELECT ssn FROM hr.payroll_2024q"
+    out = redaction.redact_statement("ALTER ROLE u PASSWORD 'payroll_2024q'", "acme", "sql")
+    assert "payroll_2024q" not in out, out
+    # The text a client is sent still never carries it.
+    assert "payroll_2024q" not in redaction.client_redact("refused payroll_2024q", "acme")
+
+
+def test_a_typed_value_also_resolved_is_replaced_wherever_it_is():
+    from provisa.core.secrets import note_entered
+
+    note_entered({"username": "u", "password": PW})
+    redaction.note_secret_value("credential", PW)
+    assert PW not in redaction.redact_statement(f"SELECT ssn FROM hr.{PW}", "acme", "sql")
+
+
+# --- a login written as a client library writes one ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "auth=('u', 'harvest')",
+        'auth = ("u", "harvest")',
+        "HTTPBasicAuth('u', 'harvest')",
+        "password is 'harvest'",
+        'Password is "harvest"',
+    ],
+)
+def test_a_login_pair_or_a_quoted_password_is_replaced(text):
+    assert "harvest" not in redaction.client_redact(text, "acme")
+
+
+@pytest.mark.parametrize("text", ["password is required", "auth=(user, word)"])
+def test_prose_and_names_around_a_login_stay(text):
+    assert redaction.client_redact(text, "acme") == text
+
+
+# --- what a kept statement costs ----------------------------------------------------------------
+
+
+def test_a_kept_statement_costs_about_one_pass_over_its_text():
+    """The audit writer redacts every statement before it writes the row, and a request waits on
+    an enqueue while the writer's queue is full: a statement's redaction costs a few passes of the
+    regular expression engine over its text, and no reading of it token by token in Python."""
+    import re
+
+    redaction.note_secret_value("credential", PW)
+    rows = ",".join(f"({i}, 'name {i}', 'x@y.z')" for i in range(10000))
+    statement = f"INSERT INTO t VALUES {rows}"
+
+    def best(run) -> float:
+        took = []
+        for _ in range(5):
+            start = time.perf_counter()
+            run()
+            took.append(time.perf_counter() - start)
+        return min(took)
+
+    words = re.compile(r"\w+")
+    one_pass = best(lambda: words.findall(statement))
+    kept = best(lambda: redaction.redact_statement(statement, "acme", "sql"))
+    assert kept < 12 * one_pass, (kept, one_pass)

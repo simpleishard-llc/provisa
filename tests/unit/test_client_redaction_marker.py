@@ -273,6 +273,7 @@ def _audit_text() -> str:
         user_id="alice",
         role_id="analyst",
         query_text=EVENT,
+        language="sql",
         table_ids=(),
         source="pgwire",
         status_code=500,

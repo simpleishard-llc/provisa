@@ -229,8 +229,14 @@ def _decoded(reading: Reading, form: _Form) -> Reading:
 
 def readings(text: str) -> list[Reading]:
     """``text`` as written, then as each form it carries decodes to, each text once."""
-    found = [Reading(text, [0], [0], None)]
-    seen = {text}
+    return readings_of(Reading(text, [0], [0], None))
+
+
+def readings_of(read: Reading) -> list[Reading]:
+    """``read``, then as each form its text carries decodes to, each text once: as
+    :func:`readings`, of a text already read from another."""
+    found = [read]
+    seen = {read.text}
     level = found
     for _ in range(_DEPTH):
         deeper: list[Reading] = []

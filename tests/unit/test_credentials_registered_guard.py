@@ -80,6 +80,7 @@ EXEMPT: dict[str, str] = {
     "provisa/api_source/router_integration.py::handle_api_query": "no credential: a random name",
     "provisa/api/sandbox_tier.py::new_sandbox_org_id": "no credential: a random name",
     "provisa/core/domain_policy.py::<module>": "no credential: it marks governance's own identifiers",
+    "provisa/compiler/governed_relation.py::<module>": "never leaves the process: a key of nodes' metadata, written into no text",
     "provisa/compiler/view_expand.py::<module>": "no credential: a random name",
     "provisa/federation/replica_spool.py::SpoolFile.__enter__": "no credential: a random name",
     "provisa/federation/replica_target.py::SqlAlchemyStoreTarget._core_table": "no credential: a random name",

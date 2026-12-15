@@ -52,10 +52,11 @@ _FIELD = re.compile(
     rf"(?i)(?<!\$\{{){_NAME}(?P<closed>['\"`\]]{{0,2}})(?:::\w{{1,32}})?[ \t]{{0,8}}"
     r"(?P<joined>=>|:=|={1,2}|!=|<>|:(?![:\-]))[ \t]{0,8}"
 )
-#: A field its quoted value follows with nothing between: SQL's ``PASSWORD 'x'``. In lower case
-#: only a password's, as prose quotes the name of a secret and a parser the token it read.
+#: A field its quoted value follows with nothing between: SQL's ``PASSWORD 'x'``, and prose's
+#: ``password is 'x'``. In lower case only a password's, as prose quotes the name of a secret and a
+#: parser the token it read.
 _SPACED = re.compile(
-    r"(?:(?i:(?:\b|_)(?:password|passwd|pwd)|\bidentified\s{1,4}by)"
+    r"(?:(?i:(?:\b|_)(?:password|passwd|pwd)(?:\s{1,4}is)?|\bidentified\s{1,4}by)"
     r"|(?:\b|_)(?:SECRET|TOKEN|(?:API|ACCESS|PRIVATE|ACCOUNT|SECRET|MASTER|SIGNING)_KEY))"
     r"\s{1,8}(?=[A-Za-z]{0,2}['\"])"
 )
@@ -77,6 +78,12 @@ _OPTION = re.compile(rf"(?i)(?<![\w\-])--[\w\-]{{0,64}}?{_NAME}\s{{1,8}}(?![\s\-
 #: A pair: ``('password', 'x')``.
 _PAIR = re.compile(
     rf"(?i)\(\s{{0,4}}[bu]?(?P<q>['\"])[\w.\-]{{0,64}}?{_NAME}(?P=q)\s{{0,4}},\s{{0,4}}(?=[bu]?['\"])"
+)
+#: An HTTP client's login, its user and then its password: ``auth=('u', 'x')``,
+#: ``HTTPBasicAuth('u', 'x')``.
+_LOGIN_PAIR = re.compile(
+    r"(?i)(?:\bauth\s{0,4}=\s{0,4}|\bhttp(?:basic|digest)auth)\(\s{0,4}[bu]?(?P<q>['\"])"
+    r"[^'\"\n]{0,256}(?P=q)\s{0,4},\s{0,4}(?=[bu]?['\"])"
 )
 _ELEMENT = re.compile(rf"(?i)<[\w:.\-]{{0,64}}?{_NAME}>(?P<value>[^<]+)<")
 
@@ -125,7 +132,8 @@ _BASIC = re.compile(r"(?i)\bbasic\s{1,4}(?P<value>[A-Za-z0-9+/_\-]{4,}={0,2})")
 _BASIC_SAYS = re.compile(r"[^\s:\ufffd]*:")
 #: A SASL PLAIN answer, as written and in base64, which its first NUL begins with these letters.
 _SASL = re.compile(r"(?:\A|(?<=['\"\s]))\0[^\0\s]{1,256}\0(?P<value>[^\0\s'\"]+)")
-_SASL_BASE64 = re.compile(r"(?<![A-Za-z0-9+/])(?P<value>A[C-H][A-Za-z0-9+/]{6,}={0,2})")
+#: Written with its first letter ahead of the look behind it, so a search skips to each "A".
+_SASL_BASE64 = re.compile(r"(?P<value>A(?<![A-Za-z0-9+/]A)[C-H][A-Za-z0-9+/]{6,}={0,2})")
 
 _Span = tuple[int, int]
 
@@ -218,19 +226,34 @@ def _named(text: str) -> Iterator[_Span]:
         yield element.span("value")
 
 
+def _logins(text: str) -> Iterator[_Span]:
+    """The password of an HTTP client's login pair."""
+    for pair in _LOGIN_PAIR.finditer(text):
+        span = _quoted(text, pair.end())
+        if span is not None:
+            yield span
+
+
 def _in_addresses(text: str) -> Iterator[_Span]:
     """An address's password, or its user where it gives none: a token stands there alone."""
-    for address in _ADDRESS.finditer(text):
-        password = address["password"] or ""
-        yield address.span("user" if len(password) < MIN_LENGTH else "password")
-    for pattern in (_ORACLE, _EASY_CONNECT):
-        for login in pattern.finditer(text):
-            yield login.span("value")
+    if "://" in text:
+        for address in _ADDRESS.finditer(text):
+            password = address["password"] or ""
+            yield address.span("user" if len(password) < MIN_LENGTH else "password")
+    if "/" in text:  # each of the two writes one between its user and its password
+        for pattern in (_ORACLE, _EASY_CONNECT):
+            for login in pattern.finditer(text):
+                yield login.span("value")
 
 
-def _in_base64(text: str) -> Iterator[_Span]:
+def _in_base64(text: str, lowered: str) -> Iterator[_Span]:
     """A Basic value and a SASL answer, each whole: no part of one is the password's alone."""
-    for pattern, says in ((_BASIC, _BASIC_SAYS), (_SASL_BASE64, _SASL)):
+    for pattern, says, mark in (
+        (_BASIC, _BASIC_SAYS, "basic" in lowered),
+        (_SASL_BASE64, _SASL, "A" in text),
+    ):
+        if not mark:
+            continue
         for token in pattern.finditer(text):
             if says.match(held_values.from_base64(token["value"].rstrip("="))) is not None:
                 yield token.span("value")
@@ -246,6 +269,8 @@ def _standing(text: str) -> Iterator[_Span]:
             span = _quoted(text, named.end())
             if span is not None:
                 yield span
+    if "auth" in lowered:
+        yield from _logins(text)
     if "secret" in lowered:
         for call in _SECRET_CALL.finditer(text):
             span = _quoted(text, call.end())
@@ -264,7 +289,7 @@ def _standing(text: str) -> Iterator[_Span]:
     if "@" in text:
         yield from _in_addresses(text)
     if "A" in text or "basic" in lowered:
-        yield from _in_base64(text)
+        yield from _in_base64(text, lowered)
     if "\0" in text:
         for answer in _SASL.finditer(text):
             yield answer.span("value")
@@ -279,18 +304,3 @@ def standing_in(readings: Sequence[held_values.Reading]) -> list[_Span]:
         for start, end in _standing(reading.text)
         if is_value(reading.text[start:end])
     ]
-
-
-#: How many of a statement's tokens before a literal can say it stands where a credential does:
-#: a table function's call and its four arguments before the password.
-TOKENS_BEFORE = 12
-
-
-def literal_stands(before: Sequence[str], literal: str, opened: int) -> bool:
-    """Whether a statement's literal, written ``literal`` (its delimiters included, its value from
-    ``opened`` on), stands where a credential does after ``before``, the statement's tokens before
-    it as they are written (at most :data:`TOKENS_BEFORE`). Read from tokens, a comment between them
-    has no say, and what is replaced is that literal's value alone (REQ-2087, amended 2026-12-14)."""
-    lead = " ".join(before) + " "
-    text = lead + literal
-    return any(len(lead) <= start <= len(lead) + opened for start, _ in _standing(text))

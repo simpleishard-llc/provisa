@@ -85,6 +85,7 @@ def _record(time_travel: str | None) -> AuditRecord:
         user_id="alice",
         role_id="regulator",
         query_text="SELECT 1",
+        language="sql",
         table_ids=(),
         source="http",
         status_code=200,

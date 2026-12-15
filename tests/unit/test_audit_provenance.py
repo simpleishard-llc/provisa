@@ -181,6 +181,7 @@ def _audit_record(stamp: int | None, enforced: dict):
         user_id="alice",
         role_id="analyst",
         query_text="SELECT 1",
+        language="sql",
         table_ids=(1,),
         source="http",
         status_code=200,

@@ -180,7 +180,7 @@ def _note_env_values(written: str, resolved: str) -> None:  # REQ-1557, REQ-2087
         name = reference.partition(":-")[0]
         held = os.environ.get(name)
         if held and held in resolved:
-            note_secret_value(f"env:{name}", held)
+            note_secret_value(f"env:{name}", held, platform=True)  # the server's, no org's
 
 
 def resolve_secrets(  # REQ-125, REQ-251, REQ-320, REQ-1557
@@ -360,7 +360,8 @@ async def resolve_api_key_field(value: str | None) -> str | None:  # REQ-1827
         return await _resolve_reference(raw)
     from provisa.security.redaction import note_secret_value
 
-    note_secret_value(f"env:{value}", raw)  # REQ-1557: an API key is a credential
+    # REQ-1557: an API key is a credential; the server's environment gave it, so no org owns it.
+    note_secret_value(f"env:{value}", raw, platform=True)
     return raw
 
 

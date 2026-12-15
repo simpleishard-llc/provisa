@@ -64,12 +64,13 @@ import logging
 import re
 import threading
 import time
+from bisect import bisect_right
 from collections.abc import Callable, Hashable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from itertools import count
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 from urllib.parse import unquote
 
 from provisa.security import credential_positions, held_values
@@ -361,6 +362,20 @@ class _Scope:
         entry = self.noted.get(value)
         return self.holds(value) and not (entry is not None and entry.is_user_name)
 
+    def matches_anywhere(self, value: str) -> bool:
+        """Whether ``value`` is replaced wherever a statement the audit trail keeps writes it: as
+        :meth:`matches`, unless only a form it was typed into holds it. Whoever may fill the form
+        chooses that value, so it is replaced only where a credential stands, and no one blanks a
+        name every statement of the org reads by typing it there (REQ-2087)."""
+        entry = self.noted.get(value)
+        typed_only = (
+            entry is not None
+            and entry.claims.keys() == {_TYPED}
+            and value not in self.secrets
+            and value not in self.references
+        )
+        return self.matches(value) and not typed_only
+
     def secret_name(self, value: str) -> str | None:
         entry = self.noted.get(value)
         return self.secrets.get(value) if entry is None else entry.name
@@ -522,109 +537,183 @@ _DIGIT_SHAPES = frozenset({"card_number", "us_ssn"})
 _STATEMENT_PATTERNS = tuple(
     (name, rewrite) for name, rewrite in _BUILTIN_PATTERNS if name in _DIGIT_SHAPES
 )
+#: What a statement holds in lower case wherever a built-in shape is in it: one holding none of a
+#: shape's is not searched for that shape, so a statement costs no pass of each over its text.
+_SHAPE_MARKS: dict[str, tuple[str, ...]] = {
+    "bearer_token": ("bearer",),
+    "provisa_access_token": ("provisa_",),
+    "json_web_token": ("eyj",),
+    "signed_address": ("sig", "x-amz-security-token"),
+    "gcp_access_token": ("ya29.",),
+    "aws_access_key_id": ("akia", "asia"),
+    "aws_secret_access_key": ("aws_secret_access_key",),
+    "gcp_api_key": ("aiza",),
+    "azure_storage_key": ("accountkey=",),
+    "github_token": ("gh",),
+    "slack_token": ("xox",),
+    "private_key": ("private key",),
+}
 _LITERAL_PATTERNS = tuple(
-    (rule.name, re.compile(rule.pattern), _VALIDATORS.get(rule.name))
+    (rule.name, re.compile(rule.pattern), _VALIDATORS.get(rule.name), _SHAPE_MARKS[rule.name])
     for rule in BUILTINS
     if rule.pattern is not None and rule.name not in _DIGIT_SHAPES
 )
-#: The shortest literal a shape other than a digit shape is found in.
-_SHORTEST_SHAPE = 16
+
+#: The language a statement the audit trail keeps is written in. Only SQL's literals are read:
+#: GraphQL, Cypher and SPARQL write their strings with escapes SQL does not read, so a reading of
+#: them as SQL would pair their quotes otherwise than they do (REQ-2087, amended 2026-12-14).
+StatementLanguage = Literal["sql", "graphql", "cypher", "sparql"]
 
 
 class _Literal(NamedTuple):
-    """A string literal of a statement: where it is written, where its value is, and the tokens
-    written before it (:data:`credential_positions.TOKENS_BEFORE` at most)."""
+    """A string literal of a SQL statement: where it is written, and where its value is."""
 
     start: int
     opened: int
     closed: int
     end: int
-    before: tuple[str, ...]
 
 
-def _string_types() -> frozenset[Any]:
-    from sqlglot.tokens import TokenType
-
-    return frozenset(
-        {
-            TokenType.STRING,
-            TokenType.NATIONAL_STRING,
-            TokenType.RAW_STRING,
-            TokenType.NATIONAL_RAW_STRING,
-            TokenType.BYTE_STRING,
-            TokenType.UNICODE_STRING,
-            TokenType.HEREDOC_STRING,
-        }
-    )
-
-
-def _value_of(written: str) -> tuple[int, int] | None:
-    """Where the value of a literal ``written`` begins and how long its closing delimiter is."""
-    if written.endswith("'"):
-        return written.index("'") + 1, 1
-    if written.startswith("$"):
-        tag = written[: written.index("$", 1) + 1]
-        return len(tag), len(tag)
-    return None
+#: A literal, a quoted name or a comment of SQL, as the dialect Provisa parses SQL with (Postgres)
+#: reads it: ``E'...'`` alone reads backslash escapes. A block comment nests and a dollar quote ends
+#: at its own tag, so of each of those only the opening is matched here; an opening quote never
+#: closed is matched alone.
+_SQL_PART = re.compile(
+    r"(?P<line>--[^\n]*+)"
+    r"|(?P<escaped>(?<![\w$])[Ee]'(?:[^'\\]|\\.|'')*+')"
+    r"|(?P<quote>(?:(?<![\w$])(?:[XxBbNn]|[Uu]&))?'(?:[^']|'')*+')"
+    r'|(?P<name>"(?:[^"]|"")*+")'
+    r"|(?P<block>/\*)"
+    r"|(?P<dollar>(?<![\w$])\$(?:[^\W\d]\w*+)?\$)"
+    r"|(?P<open>['\"])",
+    re.DOTALL,
+)
+_BLOCK_EDGE = re.compile(r"/\*|\*/")
 
 
-def _statement_literals(text: str) -> list[_Literal]:
-    """Each string literal of the statement ``text`` that lies on one line, read by the tokenizer
-    Provisa parses SQL with; none when that tokenizer does not read the text. A literal over lines
-    is left out, so a text of another language (a Cypher or SPARQL line comment holding a quote)
-    cannot pass its code off as one."""
-    from sqlglot.dialects.postgres import Postgres
-    from sqlglot.errors import TokenError
+def _block_end(text: str, at: int) -> int:
+    """Where the block comment opened before ``at`` ends, its nested ones read; -1 if never, as
+    :meth:`str.find` says it."""
+    depth = 1
+    for edge in _BLOCK_EDGE.finditer(text, at):
+        depth += 1 if edge.group() == "/*" else -1
+        if depth == 0:
+            return edge.end()
+    return -1
 
-    try:
-        tokens = Postgres().tokenize(text)
-    except TokenError:
-        return []
-    strings = _string_types()
-    written = [text[token.start : token.end + 1] for token in tokens]
+
+def _sql_parts(text: str) -> tuple[list[_Literal], list[tuple[int, int]]] | None:
+    """The string literals and the comments of the SQL statement ``text``, each in order; None when
+    a quote or a comment of it is never closed, as the statement is then no SQL the dialect reads.
+    One scan, so a statement costs in proportion to its length."""
+    literals: list[_Literal] = []
+    comments: list[tuple[int, int]] = []
+    at = 0
+    while at < len(text):
+        for part in _SQL_PART.finditer(text, at):
+            kind, start, end = part.lastgroup, part.start(), part.end()
+            if kind == "escaped" or kind == "quote":
+                literals.append(_Literal(start, text.index("'", start) + 1, end - 1, end))
+            elif kind == "line":
+                comments.append((start, end))
+            elif kind == "block":
+                at = _block_end(text, end)
+                if at < 0:
+                    return None
+                comments.append((start, at))
+                break  # the scan goes on after the comment, read by hand
+            elif kind == "dollar":
+                closed = text.find(part.group(), end)
+                if closed < 0:
+                    return None
+                at = closed + end - start
+                literals.append(_Literal(start, end, closed, at))
+                break  # the scan goes on after the literal, read by hand
+            elif kind == "open":
+                return None
+        else:
+            break
+    return literals, comments
+
+
+def _without_comments(
+    read: held_values.Reading, comments: list[tuple[int, int]]
+) -> held_values.Reading:
+    """The statement ``read`` holds with each comment one space, mapped back to where its text
+    was written: what stands before a literal is read from the code alone, so no comment between a
+    name and its value hides the value, and none says a literal stands where it does not."""
+    text = read.text
+    parts: list[str] = []
+    here, there = [0], [0]
+    at = written = 0
+    for start, end in comments:
+        parts += [text[at:start], " "]
+        written += start - at
+        here += [written, written + 1]
+        there += [start, end]
+        written += 1
+        at = end
+    parts.append(text[at:])
+    return held_values.Reading("".join(parts), here, there, read)
+
+
+def _in_literals(
+    literals: list[_Literal], spans: Iterable[tuple[tuple[int, int], str]]
+) -> list[tuple[int, int, str]]:
+    """What of ``spans`` (each with its rule's name) is replaced: a literal's whole value where one
+    begins at its opening (the literal stands where a credential does), and the part inside a
+    literal's value of one that begins in it. Nothing outside a literal: what the statement names
+    is never replaced."""
+    starts = [literal.start for literal in literals]
     found = []
-    for i, token in enumerate(tokens):
-        if token.token_type not in strings or "\n" in written[i]:
+    for (start, end), name in spans:
+        i = bisect_right(starts, start) - 1
+        if i < 0:
             continue
-        value = _value_of(written[i])
-        if value is None:
-            continue
-        before = tuple(written[max(0, i - credential_positions.TOKENS_BEFORE) : i])
-        end = token.end + 1
-        found.append(_Literal(token.start, token.start + value[0], end - value[1], end, before))
+        literal = literals[i]
+        if start <= literal.opened and literal.opened < literal.closed:
+            found.append((literal.opened, literal.closed, name))
+        elif start < literal.closed:
+            found.append((start, min(end, literal.closed), name))
     return found
 
 
-def _in_literal(text: str, literal: _Literal) -> list[tuple[int, int, str]]:
-    """What is replaced in ``literal`` of the statement ``text``: its whole value where it stands
-    where a credential does; else what stands where one does inside it, and the built-in shapes."""
-    value = text[literal.opened : literal.closed]
-    if credential_positions.is_value(value) and credential_positions.literal_stands(
-        literal.before, text[literal.start : literal.end], literal.opened - literal.start
-    ):
-        return [(literal.opened, literal.closed, CREDENTIAL_FIELD.name)]
-    found = [
-        (literal.opened + start, literal.opened + end, CREDENTIAL_FIELD.name)
-        for start, end in credential_positions.standing_in(held_values.readings(value))
-    ]
-    if len(value) >= _SHORTEST_SHAPE:
-        for name, pattern, check in _LITERAL_PATTERNS:
-            found += [
-                (literal.opened + m.start(), literal.opened + m.end(), name)
-                for m in pattern.finditer(value)
-                if check is None or check(m)
-            ]
-    return found
+def _in_sql(text: str, read: list[held_values.Reading]) -> list[tuple[int, int, str]]:
+    """What a SQL statement's literals hold that is replaced: a literal that stands where a
+    credential does, what stands where one does inside a literal, and the built-in shapes there.
+    The statement is read for its literals only once something is found that one may hold: most
+    hold nothing to replace, and are not read so."""
+    parts = None
+    code = read
+    if "--" in text or "/*" in text:
+        parts = _sql_parts(text)
+        if parts is None:
+            return []
+        if parts[1]:
+            code = held_values.readings_of(_without_comments(read[0], parts[1]))
+    spans = [(span, CREDENTIAL_FIELD.name) for span in credential_positions.standing_in(code)]
+    lowered = text.lower()
+    for name, pattern, check, marks in _LITERAL_PATTERNS:
+        if any(mark in lowered for mark in marks):
+            spans += [(m.span(), name) for m in pattern.finditer(text) if check is None or check(m)]
+    if not spans:
+        return []
+    if parts is None:
+        parts = _sql_parts(text)
+        if parts is None:
+            return []
+    return _in_literals(parts[0], spans)
 
 
-def redact_statement(text: str, org_id: str | None = None) -> str:
-    """A statement as the audit trail keeps it (REQ-2087, amended 2026-12-14): redacted as
-    :func:`redact` redacts a record, except that nothing a comment, a name or a quote of it can
-    be taken for is replaced, so no statement hides what it read. A held value no one could
-    guess, a digit shape and an org's or the deployment's own rules are replaced where they
-    appear. A credential position and every other built-in shape only in a string literal the
-    statement's tokenizer finds (:func:`_statement_literals`): a literal that stands where a
-    credential does is replaced whole, and inside a literal what stands where one does there."""
+def redact_statement(text: str, org_id: str | None, language: StatementLanguage) -> str:
+    """A statement written in ``language`` as the audit trail keeps it (REQ-2087, amended
+    2026-12-14): redacted as :func:`redact` redacts a record, except that nothing a comment, a name
+    or a quote of it can be taken for is replaced, so no statement hides what it read. A held value
+    no one could guess, a digit shape and an org's or the deployment's own rules are replaced where
+    they appear; a value typed into a form only where a credential stands, as anyone with the form
+    chooses it. A credential position and every other built-in shape only inside a string literal
+    of a SQL statement: a literal that stands where a credential does is replaced whole, and inside
+    a literal what stands where one does there. The literals of another language are not read."""
     if not text:
         return text
     from provisa.core.domain_policy import without_key_marks
@@ -634,23 +723,27 @@ def redact_statement(text: str, org_id: str | None = None) -> str:
     shared = state.scopes[""]
     patterns = (*_STATEMENT_PATTERNS, *shared.patterns)
     if org_id is None:
+        scopes: tuple[_Scope, ...] = tuple(state.scopes.values())
         indexes: tuple[held_values.Index, ...] = (state.every,)
         name_of = state.name_in_any
     else:
         own = state.scopes.get(org_id, _Scope())
+        scopes = (own, shared)
         patterns = (*patterns, *own.patterns)
         indexes = (shared.index, own.index)
 
         def name_of(value: str) -> str | None:
             return own.name_of(value) or shared.name_of(value)
 
+    read = held_values.readings(text)
     found = [
         (start, end, name)
-        for start, end, value in held_values.found_in(held_values.readings(text), indexes)
-        if (name := name_of(value)) is not None
+        for start, end, value in held_values.found_in(read, indexes)
+        if any(scope.matches_anywhere(value) for scope in scopes)
+        and (name := name_of(value)) is not None
     ]
-    for literal in _statement_literals(text):
-        found += _in_literal(text, literal)
+    if language == "sql":
+        found += _in_sql(text, read)
     text = _marked(text, found, True)
     for name, rewrite in patterns:
         marker = _marker(name, True)
@@ -723,10 +816,14 @@ def note_user_value(reference: str, value: str) -> None:
     _note(value, f"{AUTO}:user:{reference}")
 
 
-def note_secret_value(reference: str, value: str, *, is_user_name: bool = False) -> None:
+def note_secret_value(
+    reference: str, value: str, *, is_user_name: bool = False, platform: bool = False
+) -> None:
     """A ``${secret:...}`` value as it resolves anywhere: matched from now on, in the bound org's
-    text and in records of no org. ``is_user_name``: it is also the user name it signs in."""
-    _note(value, f"{AUTO}:{reference}", is_user_name=is_user_name)
+    text and in records of no org. ``is_user_name``: it is also the user name it signs in.
+    ``platform``: it is the server's own, as what its environment gives a ``${env:...}`` is, and
+    not the bound org's: matched in every org's text and in text sent to a caller of none."""
+    _note(value, f"{AUTO}:{reference}", is_user_name=is_user_name, platform=platform)
 
 
 def note_typed_value(reference: str, value: str, *, is_user_name: bool = False) -> None:
@@ -797,13 +894,21 @@ def _user_names(value: str) -> frozenset[str]:
     return frozenset(part for part in credential_parts(value) if unquote(part) in named)
 
 
-def _note(value: str, name: str, claim: _Claim = _RESOLVED, is_user_name: bool = False) -> None:
+def _note(
+    value: str,
+    name: str,
+    claim: _Claim = _RESOLVED,
+    is_user_name: bool = False,
+    *,
+    platform: bool = False,
+) -> None:
     from provisa.core.request_context import current_org
 
     if value and len(value) >= MIN_SECRET_LENGTH:
         own = _user_names(value) | ({value} if is_user_name else set())
         values = [value, *credential_parts(value)]
-        _keep(current_org.get() or "", values, name, claim, user_names=own)
+        org = "" if platform else current_org.get() or ""
+        _keep(org, values, name, claim, user_names=own)
 
 
 def note_credential_parts(reference: str, value: str) -> None:

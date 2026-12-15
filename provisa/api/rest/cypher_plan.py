@@ -56,7 +56,9 @@ async def record_unserved_hop(  # REQ-442, REQ-1386
     translated it calls this before it answers."""
     from provisa.audit.pipeline import write_denial
 
-    await write_denial(cypher, role_id, None, None, state, named=refused.table_ids)
+    await write_denial(
+        cypher, role_id, None, None, state, named=refused.table_ids, language="cypher"
+    )
 
 
 def _registry_anchors(state: Any) -> tuple[Any, ...]:
