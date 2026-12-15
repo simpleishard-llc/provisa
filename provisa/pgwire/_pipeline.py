@@ -598,6 +598,11 @@ async def _optimize_and_route(
     # governance: the role's row filters and masks are part of what it answers.
     _view = _view_answering(exec_tree, ctx, state, is_mutation=is_mutation, building=building)
     if _view is not None:
+        from provisa.mv.exactness import holds_special
+
+        if await holds_special(_view, state):
+            _view = None  # REQ-826: its copy does not hold a float the statement reads exactly
+    if _view is not None:
         from provisa.compiler.sql_rewrite import answered_reads_stand
 
         exec_tree = _view.tree
@@ -768,12 +773,17 @@ def _view_answering(
     a view, nor a view's build (``building``, its id) from that view."""
     if is_mutation:
         return None
+    from provisa.mv.exactness import held_on
     from provisa.mv.load_window import readable_now
     from provisa.mv.view_reinject import reinject
 
     # REQ-2066: a view outside its load management window answers none of a user's reads.
     return reinject(
-        exec_tree, readable_now(state.mv_registry.get_fresh(), state), ctx, exclude=building
+        exec_tree,
+        readable_now(state.mv_registry.get_fresh(), state),
+        ctx,
+        held=held_on(state, ctx),
+        exclude=building,
     )
 
 
