@@ -1,0 +1,12 @@
+{
+  "approvalHookTab": {
+    "intro": "L'hook di approvazione interpella il vostro servizio di approvazione prima di ogni query sulle tabelle e sulle origini che richiedono approvazione.",
+    "notConfigured": "Nessun hook di approvazione è configurato (auth.approval_hook nella configurazione), quindi non ci sono approvazioni da ricordare.",
+    "rememberLabel": "Ricorda le approvazioni per un breve tempo",
+    "secondsLabel": "Secondi da ricordare",
+    "rememberWarning": "Con questa opzione attiva, il servizio di approvazione non vede più ogni query: la stessa query della stessa persona riceve la sua ultima risposta per {{seconds}} secondi, e una modifica al servizio impiega fino a {{seconds}} secondi per avere effetto. Comandi e scritture vengono comunque sottoposti ogni volta, e una risposta data mentre il servizio era irraggiungibile non viene mai ricordata.",
+    "loading": "Caricamento...",
+    "saved": "Salvato.",
+    "savedRestartRequired": "Salvato. Riavviare Provisa perché la modifica abbia effetto."
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "approvalHookTab": {
+    "intro": "Le hook d'approbation interroge votre service d'approbation avant chaque requête sur les tables et sources qui nécessitent une approbation.",
+    "notConfigured": "Aucun hook d'approbation n'est configuré (auth.approval_hook dans la configuration) : il n'y a donc aucune approbation à mémoriser.",
+    "rememberLabel": "Mémoriser les approbations pendant un court instant",
+    "secondsLabel": "Secondes de mémorisation",
+    "rememberWarning": "Lorsque cette option est activée, le service d'approbation ne voit plus chaque requête : la même requête de la même personne reçoit sa dernière réponse pendant {{seconds}} secondes, et une modification du service peut mettre jusqu'à {{seconds}} secondes à s'appliquer. Les commandes et les écritures sont toujours soumises à chaque fois, et une réponse donnée pendant une indisponibilité du service n'est jamais mémorisée.",
+    "loading": "Chargement...",
+    "saved": "Enregistré.",
+    "savedRestartRequired": "Enregistré. Redémarrez Provisa pour que la modification prenne effet."
+  }
+}

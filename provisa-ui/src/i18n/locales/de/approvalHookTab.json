@@ -1,0 +1,12 @@
+{
+  "approvalHookTab": {
+    "intro": "Der Genehmigungs-Hook fragt Ihren Genehmigungsdienst vor jeder Abfrage auf den Tabellen und Quellen, die eine Genehmigung erfordern.",
+    "notConfigured": "Es ist kein Genehmigungs-Hook konfiguriert (auth.approval_hook in der Konfiguration), daher gibt es keine Genehmigungen zu merken.",
+    "rememberLabel": "Genehmigungen kurzzeitig merken",
+    "secondsLabel": "Sekunden merken",
+    "rememberWarning": "Ist dies aktiviert, sieht der Genehmigungsdienst nicht mehr jede Abfrage: Dieselbe Abfrage derselben Person wird {{seconds}} Sekunden lang mit der letzten Antwort beantwortet, und eine Änderung am Dienst wird erst nach bis zu {{seconds}} Sekunden wirksam. Befehle und Schreibvorgänge werden weiterhin jedes Mal gefragt, und eine Antwort, die gegeben wurde, während der Dienst nicht erreichbar war, wird nie gemerkt.",
+    "loading": "Wird geladen...",
+    "saved": "Gespeichert.",
+    "savedRestartRequired": "Gespeichert. Starten Sie Provisa neu, damit die Änderung wirksam wird."
+  }
+}

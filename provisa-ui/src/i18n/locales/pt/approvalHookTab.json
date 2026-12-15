@@ -1,0 +1,12 @@
+{
+  "approvalHookTab": {
+    "intro": "O hook de aprovação consulta o seu serviço de aprovação antes de cada consulta nas tabelas e fontes que requerem aprovação.",
+    "notConfigured": "Nenhum hook de aprovação está configurado (auth.approval_hook na configuração), portanto não há aprovações a lembrar.",
+    "rememberLabel": "Lembrar aprovações por pouco tempo",
+    "secondsLabel": "Segundos a lembrar",
+    "rememberWarning": "Com isto ativado, o serviço de aprovação deixa de ver cada consulta: a mesma consulta da mesma pessoa recebe a última resposta durante {{seconds}} segundos, e uma alteração no serviço leva até {{seconds}} segundos para ter efeito. Comandos e gravações continuam a ser consultados todas as vezes, e uma resposta dada enquanto o serviço estava indisponível nunca é lembrada.",
+    "loading": "Carregando...",
+    "saved": "Salvo.",
+    "savedRestartRequired": "Salvo. Reinicie o Provisa para que a alteração tenha efeito."
+  }
+}

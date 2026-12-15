@@ -12504,5 +12504,14 @@
   "zh-HK/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh-HK/yourData.json::yourData.rest": "REST",
   "zh-HK/yourData.json::yourData.sql": "SQL",
-  "zh-HK/yourData.json::yourData.title": "Your data"
+  "zh-HK/yourData.json::yourData.title": "Your data",
+  "zh-HK/approvalHookTab.json::approvalHookTab.intro": "The approval hook asks your approval service before each query on the tables and sources that require approval.",
+  "zh-HK/approvalHookTab.json::approvalHookTab.notConfigured": "No approval hook is configured (auth.approval_hook in the configuration), so there are no approvals to remember.",
+  "zh-HK/approvalHookTab.json::approvalHookTab.rememberLabel": "Remember approvals for a short time",
+  "zh-HK/approvalHookTab.json::approvalHookTab.secondsLabel": "Seconds to remember",
+  "zh-HK/approvalHookTab.json::approvalHookTab.rememberWarning": "With this on, the approval service no longer sees every query: the same person's same query is answered from its last answer for {{seconds}} seconds, and a change at the service takes up to {{seconds}} seconds to take effect. Commands and writes are still asked every time, and an answer given while the service was down is never remembered.",
+  "zh-HK/approvalHookTab.json::approvalHookTab.loading": "Loading...",
+  "zh-HK/approvalHookTab.json::approvalHookTab.saved": "Saved.",
+  "zh-HK/approvalHookTab.json::approvalHookTab.savedRestartRequired": "Saved. Restart Provisa for the change to take effect.",
+  "zh-HK/securityManager.json::securityManager.tabs.approvalHook": "Approval Hook"
 }
