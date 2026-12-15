@@ -449,6 +449,9 @@ def test_a_cached_answers_span_and_metrics_are_pythons(postgres, store):  # noqa
         differ = {k for k in facts.keys() | pythons.keys() if facts.get(k) != pythons.get(k)}
         differ.discard("net.peer.port")
         assert all(k.startswith("stage.") or k == "graphql.field" for k in differ), differ
+        for attrs in (facts, pythons):
+            assert attrs["db.row_count"] > 0, attrs
+            assert attrs["stage.cache.ms"] >= 0 and attrs["stage.encode.ms"] >= 0, attrs
 
 
 def _certified(where: Path) -> ssl.SSLContext:

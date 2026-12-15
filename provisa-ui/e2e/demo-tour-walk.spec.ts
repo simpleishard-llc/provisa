@@ -8,8 +8,9 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2010: the retail demo's whole tour, walked as a visitor walks it: Next on every card, in a
-// sandbox of the demo on a two-region tier of this spec's own (tests/integration/demo_tour_tier.py).
+// REQ-2010: a demo's whole tour, walked as a visitor walks it: Next on every card, in a sandbox of
+// the demo on a tier of this spec's own (tests/integration/demo_tour_tier.py): retail's two-region
+// tier, and the plain sandbox tier for realcustomers, whose steps open entities and graphs.
 // A step that stalls, shows an error or answers no rows fails by its key. The browser loads this
 // lane's UI, its requests sent to that tier.
 
@@ -21,7 +22,6 @@ import type { Page, Response } from "playwright/test";
 import { test, expect, UI_URL } from "./coverage";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const DEMO = "retail";
 
 interface Visit {
   url: string;
@@ -35,26 +35,48 @@ const COPY = (
   ) as { tour: { steps: Record<string, { title: string }> } }
 ).tour.steps;
 
-/** The tour's steps in order: each one's key, and whether it runs a statement. */
-const STEPS = fs
-  .readFileSync(path.join(REPO, "demo/named", DEMO, "tour.yaml"), "utf8")
-  .split(/^- key: /m)
-  .slice(1)
-  .map((step) => ({
-    key: step.slice(0, step.indexOf("\n")).trim(),
-    sql: /^ {2}sql:/m.test(step),
-    graphql: /^ {2}example:/m.test(step),
-  }));
+interface Step {
+  key: string;
+  sql: boolean;
+  cypher: boolean;
+  /** The operation its example query names, for a step that runs one. */
+  graphql: string | null;
+}
+
+/** The tour's steps in order: each one's key, and the statement it runs. */
+function stepsOf(demo: string): Step[] {
+  const home = path.join(REPO, "demo/named", demo);
+  return fs
+    .readFileSync(path.join(home, "tour.yaml"), "utf8")
+    .split(/^- key: /m)
+    .slice(1)
+    .map((step) => {
+      const example = step.match(/^ {2}example: (\S+)/m);
+      return {
+        key: step.slice(0, step.indexOf("\n")).trim(),
+        sql: /^ {2}sql:/m.test(step),
+        cypher: /^ {2}cypher:/m.test(step),
+        graphql: example === null ? null : operationOf(home, example[1]),
+      };
+    });
+}
+
+function operationOf(home: string, example: string): string {
+  const query = fs.readFileSync(path.join(home, "queries", `${example}.graphql`), "utf8");
+  const named = query.match(/^query (\w+)/m);
+  if (named === null) throw new Error(`${example}.graphql names no query`);
+  return named[1];
+}
 
 let tier: ChildProcess | null = null;
 let visit: Visit;
 
-test.beforeAll(async () => {
-  // The bundle's build (its stores, its seed, its template) and the tier's start.
+/** The demo's bundle (its stores, its seed, its template) built and served, a sandbox opened on it. */
+async function serve(demo: string): Promise<void> {
   test.setTimeout(45 * 60_000);
   tier = spawn(
     path.join(REPO, ".venv/bin/python"),
-    ["-m", "tests.integration.demo_tour_tier", DEMO],
+    ["-m", "tests.integration.demo_tour_tier", demo],
     { cwd: REPO, stdio: ["ignore", "pipe", "inherit"] },
   );
   const started = tier;
@@ -69,16 +91,16 @@ test.beforeAll(async () => {
       reject(new Error(`the demo's tier exited (${code}):\n${said.slice(-6000)}`)),
     );
   });
-});
+}
 
-test.afterAll(async () => {
+async function stopServing(): Promise<void> {
   test.setTimeout(5 * 60_000);
   const started = tier;
   if (started === null || started.exitCode !== null) return;
   const gone = new Promise((resolve) => started.on("exit", resolve));
   started.kill("SIGTERM");
   await gone;
-});
+}
 
 /** Send every request the page makes of the API to the tier; the UI's own files stay the lane's. */
 async function servedByTheTier(page: Page): Promise<void> {
@@ -95,12 +117,12 @@ async function servedByTheTier(page: Page): Promise<void> {
 }
 
 /** The card of step `at`, waited for; a step that stops instead fails with what it says. */
-async function cardOf(page: Page, at: number): Promise<void> {
-  const { key } = STEPS[at];
-  const counter = `(${at + 1}/${STEPS.length})`;
+async function cardOf(page: Page, steps: Step[], at: number): Promise<void> {
+  const { key } = steps[at];
+  const counter = `(${at + 1}/${steps.length})`;
   const card = page.locator(".driver-popover");
   const stuck = page.locator(".tour-status-overlay .tour-status-btn.primary");
-  const last = at === STEPS.length - 1;
+  const last = at === steps.length - 1;
   const shown = last
     ? card.getByTestId("tour-where-next-own")
     : card.locator(".driver-popover-next-btn", { hasText: counter });
@@ -109,7 +131,7 @@ async function cardOf(page: Page, at: number): Promise<void> {
   });
   if (await stuck.isVisible()) {
     const said = await page.locator(".tour-status-message").innerText();
-    throw new Error(`${key} (${at + 1}/${STEPS.length}) stopped at ${page.url()}: ${said}`);
+    throw new Error(`${key} (${at + 1}/${steps.length}) stopped at ${page.url()}: ${said}`);
   }
   await expect(card.locator(".driver-popover-title"), key).toHaveText(COPY[key].title);
 }
@@ -127,18 +149,33 @@ async function errorsShown(page: Page): Promise<string[]> {
   );
 }
 
-test("the retail tour runs through, Next on every card", async ({ page }) => {
-  test.setTimeout(25 * 60_000);
+/** Walk `demo`'s tour, Next on every card. `arrived`: what the demo asserts of a step of its own,
+ * given the step before it. */
+async function walk(
+  page: Page,
+  demo: string,
+  arrived: (before: string | undefined) => Promise<void>,
+): Promise<void> {
+  const steps = stepsOf(demo);
   await servedByTheTier(page);
 
-  // The answer to the last query the GraphQL explorer sent.
-  let answered: Promise<{ errors?: unknown; data?: Record<string, unknown> }> | null = null;
+  // The answer to the last query each explorer sent, by the GraphQL operation or the Cypher text.
+  type GraphqlAnswer = { errors?: unknown; data?: Record<string, unknown> };
+  const graphql = new Map<string, Promise<GraphqlAnswer>>();
+  // One result a statement ("results": "each"); a step's Cypher is one statement.
+  type CypherAnswers = { results: { status: number; body: { rows?: unknown[] } }[] };
+  let cypher: Promise<CypherAnswers> | null = null;
   page.on("response", (response: Response) => {
     const sent = response.request();
-    if (!sent.url().endsWith("/data/graphql") || !sent.postData()?.includes("GroupCustomers")) {
-      return;
+    if (new URL(sent.url()).pathname === "/data/cypher" && sent.method() === "POST") {
+      cypher = response.json();
     }
-    answered = response.json();
+    if (!sent.url().endsWith("/data/graphql")) return;
+    for (const { graphql: operation } of steps) {
+      if (operation !== null && sent.postData()?.includes(operation)) {
+        graphql.set(operation, response.json());
+      }
+    }
   });
 
   const fragment = new URLSearchParams({
@@ -147,10 +184,9 @@ test("the retail tour runs through, Next on every card", async ({ page }) => {
   });
   await page.goto(`${UI_URL}/?tour=1#${fragment.toString()}`);
 
-  const header = page.getByTestId("role-selector-trigger");
-  for (const [at, step] of STEPS.entries()) {
-    await test.step(`${at + 1}/${STEPS.length} ${step.key}`, async () => {
-      await cardOf(page, at);
+  for (const [at, step] of steps.entries()) {
+    await test.step(`${at + 1}/${steps.length} ${step.key}`, async () => {
+      await cardOf(page, steps, at);
       expect(await errorsShown(page), `${step.key} shows an error`).toEqual([]);
       if (step.sql) {
         const rows = page.locator(
@@ -158,15 +194,38 @@ test("the retail tour runs through, Next on every card", async ({ page }) => {
         );
         expect(await rows.count(), `${step.key} answers no rows`).toBeGreaterThan(0);
       }
-      if (step.graphql) {
-        expect(answered, `${step.key} shows its card before its query answered`).not.toBeNull();
+      if (step.graphql !== null) {
+        const answered = graphql.get(step.graphql);
+        expect(answered, `${step.key} shows its card before its query answered`).toBeDefined();
         const answer = (await answered)!;
         expect(answer.errors, step.key).toBeUndefined();
         const rows = Object.values(answer.data!)[0] as unknown[];
         expect(rows.length, `${step.key} answers no rows`).toBeGreaterThan(0);
       }
-      // The role a step picked is what the steps after it run as.
-      const before = STEPS[at - 1]?.key;
+      if (step.cypher) {
+        await expect
+          .poll(() => cypher !== null, { message: `${step.key} sends no query`, timeout: 60_000 })
+          .toBe(true);
+        const [answer] = (await cypher)!.results;
+        expect(answer.status, step.key).toBe(200);
+        expect(answer.body.rows!.length, `${step.key} answers no rows`).toBeGreaterThan(0);
+        cypher = null;
+      }
+      await arrived(steps[at - 1]?.key);
+      if (at < steps.length - 1) await page.locator(".driver-popover-next-btn").click();
+    });
+  }
+}
+
+test.describe("retail", () => {
+  test.beforeAll(() => serve("retail"));
+  test.afterAll(stopServing);
+
+  test("the retail tour runs through, Next on every card", async ({ page }) => {
+    test.setTimeout(25 * 60_000);
+    const header = page.getByTestId("role-selector-trigger");
+    // The role a step picked is what the steps after it run as.
+    await walk(page, "retail", async (before) => {
       if (before === "retailAsAnalyst") await expect(header).toContainText("group_analyst");
       if (before === "retailEveryRole") await expect(header).not.toContainText("group_analyst");
       if (before === "retailAsEuReviewer") {
@@ -175,15 +234,26 @@ test("the retail tour runs through, Next on every card", async ({ page }) => {
       if (before === "retailAsAdmin") {
         await expect(page.getByTestId("sql-role")).toHaveValue("All");
       }
-      if (at < STEPS.length - 1) await page.locator(".driver-popover-next-btn").click();
     });
-  }
 
-  // The tour over, the lists are the visitor's own again: the region they are connected to, whose
-  // selection hides the EU's source.
-  await page.getByTestId("tour-where-next-own").click();
-  await expect(page.locator(".driver-popover")).toHaveCount(0);
-  await page.goto(`${UI_URL}/sources`);
-  await expect(page.getByTestId("sources-row-us-shop")).toBeVisible();
-  await expect(page.getByTestId("sources-row-eu-shop")).toHaveCount(0);
+    // The tour over, the lists are the visitor's own again: the region they are connected to, whose
+    // selection hides the EU's source.
+    await page.getByTestId("tour-where-next-own").click();
+    await expect(page.locator(".driver-popover")).toHaveCount(0);
+    await page.goto(`${UI_URL}/sources`);
+    await expect(page.getByTestId("sources-row-us-shop")).toBeVisible();
+    await expect(page.getByTestId("sources-row-eu-shop")).toHaveCount(0);
+  });
+});
+
+test.describe("realcustomers", () => {
+  test.beforeAll(() => serve("realcustomers"));
+  test.afterAll(stopServing);
+
+  test("the realcustomers tour runs through, Next on every card", async ({ page }) => {
+    test.setTimeout(25 * 60_000);
+    await walk(page, "realcustomers", async () => {});
+    await page.getByTestId("tour-where-next-own").click();
+    await expect(page.locator(".driver-popover")).toHaveCount(0);
+  });
 });

@@ -403,7 +403,7 @@ Fields run one after another, as they do now.
 | Rate limit per org and role, 429 and `Retry-After` | A role with `requests_per_second` goes to Python, which holds the one shared counter. A role without one has no counter to update. |
 | `X-Provisa-Cache`, `Cache-Control`, `Date`, `Server`, content type with charset | Written as Python writes them. A served answer is `MISS`, as a request with no cache opt-in is now, or `HIT` with its age. |
 | Access log line | The same line, logged in batches by the drain thread. |
-| Server span, request facts | With tracing off nothing is recorded (REQ-2403). With it on, the drain thread emits the same span with the request's own start and end, without the times of the pipeline's stages, which it does not run, and counts each statement with its own time. A request in a debug-trace window goes to Python. |
+| Server span, request facts | With tracing off nothing is recorded (REQ-2403). With it on, the drain thread emits the same span with the request's own start and end, with the rows it answered, without the times of the pipeline's stages, which it does not run, and counts each statement with its own time. An answer of the response cache has the times of its two stages: finding it (`stage.cache.ms`) and writing it (`stage.encode.ms`). A request in a debug-trace window goes to Python. |
 
 `tests/unit/test_http_graphql_adapter.py` sends each request to both paths and compares status, headers other than `Date`, body and audit records, with callers anonymous and signed in. It answers kept reads while a thread holds the GIL for four seconds, and measures the processor's time.
 

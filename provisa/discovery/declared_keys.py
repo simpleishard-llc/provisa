@@ -304,6 +304,51 @@ async def _mysql(pool: Any, source_id: str, schema: str, table: str) -> Declared
     )
 
 
+# --- Oracle: its ALL_ dictionary views -------------------------------------------------------------
+
+# Oracle has no information_schema. A constraint's type is P (primary), U (unique) or R (foreign),
+# and a foreign key names the key it references, whose columns pair with its own by position.
+_ORACLE_KEYS = """
+SELECT c.constraint_type, c.constraint_name, k.column_name
+FROM all_constraints AS c
+JOIN all_cons_columns AS k
+  ON k.owner = c.owner AND k.constraint_name = c.constraint_name
+WHERE c.owner = $1 AND c.table_name = $2 AND c.constraint_type IN ('P', 'U')
+ORDER BY c.constraint_name, k.position
+"""
+
+_ORACLE_FOREIGN = """
+SELECT k.column_name, r.table_name, r.column_name
+FROM all_constraints AS c
+JOIN all_cons_columns AS k
+  ON k.owner = c.owner AND k.constraint_name = c.constraint_name
+JOIN all_cons_columns AS r
+  ON r.owner = c.r_owner AND r.constraint_name = c.r_constraint_name AND r.position = k.position
+WHERE c.owner = $1 AND c.table_name = $2 AND c.constraint_type = 'R'
+ORDER BY c.constraint_name, k.position
+"""
+
+_ORACLE_NOT_NULL = """
+SELECT column_name FROM all_tab_columns
+WHERE owner = $1 AND table_name = $2 AND nullable = 'N'
+"""
+
+
+async def _oracle(pool: Any, source_id: str, schema: str, table: str) -> DeclaredKeys:
+    values = (schema, table)
+    keys = await pool.execute(source_id, catalog_read(pool, source_id, _ORACLE_KEYS, values))
+    foreign = await pool.execute(source_id, catalog_read(pool, source_id, _ORACLE_FOREIGN, values))
+    required = await pool.execute(
+        source_id, catalog_read(pool, source_id, _ORACLE_NOT_NULL, values)
+    )
+    return DeclaredKeys(
+        primary_key=tuple(col for kind, _name, col in keys.rows if kind == "P"),
+        unique=_grouped([(name, col) for kind, name, col in keys.rows if kind == "U"]),
+        foreign=tuple(ForeignKey(*row) for row in foreign.rows),
+        not_null=frozenset(row[0] for row in required.rows),
+    )
+
+
 # --- SQLite: its PRAGMAs ---------------------------------------------------------------------------
 
 
@@ -393,6 +438,7 @@ READERS: dict[str, Reader] = {
     "cockroachdb": _info_schema_reader(_POSITION_IN_KEY),
     "sqlserver": _info_schema_reader("ordinal_position"),
     **{kind: _mysql for kind in ("mysql", "mariadb", "singlestore", "tidb")},
+    "oracle": _oracle,
     "sqlite": _sqlite,
     "duckdb": _duckdb,
 }

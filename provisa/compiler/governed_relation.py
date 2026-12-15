@@ -46,6 +46,11 @@ _OWN_NAMES = "_provisa_"
 #: client's comment, under the names the comment gives.
 OWN_IDENTIFIER = f"provisa_own_{secrets.token_hex(16)}"
 
+#: The meta key of a table an administrator's rule reads by a bare name the role's model does not
+#: hold: what a source answers it with is its own relation, so a CTE or a temporary table the role
+#: gives that name is refused (``sql_rewrite.refuse_ungoverned_reads``, REQ-039).
+RULE_NAME = "provisa_rule_name"
+
 
 def mark_own_names(tree: exp.Expr) -> None:
     """Mark each reserved name in ``tree``, a statement Provisa wrote, as its own, in place."""

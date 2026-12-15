@@ -60,6 +60,7 @@ from provisa.compiler.sql_gen import compile_query
 from provisa.executor import stats as _qs_mod
 from provisa.observability.request_facts import DocumentResponse
 from provisa.observability.request_facts import TimedJSONResponse as JSONResponse  # REQ-1910
+from provisa.otel_compat import annotate_request
 from provisa.api import http_graphql
 from provisa.audit.context import note_request_route, note_request_rows
 from provisa.security.rights import Capability
@@ -1230,6 +1231,7 @@ async def _answer_of_parts(  # REQ-2399
                 f.plan, 200, state, cache_hit=True, cache_entry=kept.cached, cache_statement=n
             )
         note_request_rows(kept.rows)  # REQ-074: the rows the kept answer holds
+        annotate_request(db__row_count=kept.rows)  # REQ-1910
         # Answered under this request's root names: an alias reads the same answer (REQ-544).
         named = kept.named([c.root_field for c in prepared])
         if observed is not None:
@@ -1254,6 +1256,8 @@ async def _answer_of_parts(  # REQ-2399
         keep = None
 
     async def _after(sent: bool) -> None:  # noqa: ARG001 -- Landing.finish reads its own sent
+        # REQ-1910: every root's rows are written by now, those streamed straight through included.
+        annotate_request(db__row_count=sum(f.rows_written for f in fields))
         try:
             await landing.finish(keep)
         finally:

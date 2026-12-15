@@ -28,6 +28,7 @@ import types
 from pathlib import Path
 from typing import Any, cast
 
+import duckdb
 import pytest
 import sqlalchemy as sa
 import yaml
@@ -418,6 +419,49 @@ async def test_graph_candidates_come_after_the_question_s_passages_and_before_ne
         assert _keys(short) == _keys(found)[:2]
         same = await _with_neighbours(conn, question, None, EMBEDDER, k=1, budget=1)
         assert same == hits
+
+
+async def test_a_domain_whose_embeddings_are_not_set_up_yet_is_answered_without(db, named_only):
+    """Its sections table stands and its embeddings table does not: the question's passages, the
+    citations of its terms and the passages near them come from the domains that are ready."""
+    async with db.acquire() as conn:
+        await _library(conn)
+        question = "Who is a client?"
+        domains = ("sales", "finance")
+        ready = await caller_library(conn, None, EMBEDDER, domains=("sales",))
+        waiting = await caller_library(conn, None, EMBEDDER, domains=domains, not_ready=domains[1:])
+        held = await waiting.vectors()
+        assert held and held == await ready.vectors()
+        expected, found = [
+            await retrieve.retrieve_with_neighbours(conn, question, lib, None, EMBEDDER, k=1)
+            for lib in (ready, waiting)
+        ]
+        assert found == expected and any(c.term == "account" for c in found)
+
+
+async def test_a_library_with_no_embeddings_set_up_yet_offers_no_passage(db):
+    async with db.acquire() as conn:
+        await _library(conn)
+        held = await caller_library(conn, None, EMBEDDER, not_ready=("d",))
+        assert await held.vectors() == {}
+        assert (
+            await retrieve.retrieve_with_neighbours(
+                conn, "Who is a client?", held, None, EMBEDDER, k=1
+            )
+            == []
+        )
+
+
+async def test_an_embeddings_table_that_stands_and_cannot_be_read_is_still_an_error(db):
+    async with db.acquire() as conn:
+        await _library(conn)
+        held = await caller_library(conn, None, EMBEDDER)
+        companion = held.tables[0].column.companion
+        name = f'"{companion.schema_name}"."{companion.name}"'
+        held._store.db.execute(f"DROP TABLE {name}")
+        held._store.db.execute(f"CREATE TABLE {name} (other TEXT)")
+        with pytest.raises(duckdb.Error):
+            await held.vectors()
 
 
 async def test_a_question_the_glossary_reaches_nothing_for_is_answered_by_nearness_alone(db):

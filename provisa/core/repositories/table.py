@@ -43,6 +43,7 @@ from provisa.core.registration_tags import (
     apply_supplied,
     keeping,
     removed_by,
+    supplied_by_source,
 )
 from provisa.core.repositories import data_product as data_product_repo
 from provisa.core.repositories import glossary as glossary_repo
@@ -391,19 +392,15 @@ async def _source_supplied(
     conn: "Connection", table: Table, manifest: "Manifest | None"
 ) -> tuple[SuppliedTags | None, bool]:
     """REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): the tags ``table``'s source supplies
-    for it, asked of its type's descriptor (``supplied_tags``) with the code ``manifest`` this
-    registration read, and whether they are settled. (None, True): the type supplies none.
-    (None, False), amended 2026-12-09: a code table registered without its code read (the seed, a
-    rebuild); the first read of its code applies them (``provisa.codesource.table``)."""
-    from provisa.core.source_type_descriptor import descriptor
-
+    for it, asked of its type's descriptor (``supplied_tags``, or ``brand_tags`` for a branded
+    source) with the code ``manifest`` this registration read, and whether they are settled: a
+    type or brand that supplies none is. (None, False), amended 2026-12-09: a code table
+    registered without its code read (the seed, a rebuild); the first read of its code applies
+    them (``provisa.codesource.table``)."""
     source_type = (
         await conn.execute_core(select(sources.c.type).where(sources.c.id == table.source_id))
     ).scalar_one()
-    hook = descriptor(source_type).supplied_tags
-    if hook is None:
-        return None, True
-    supplied = hook(table, manifest)
+    supplied = await supplied_by_source(conn, source_type, table, manifest)
     return supplied, supplied is not None
 
 
