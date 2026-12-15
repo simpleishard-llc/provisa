@@ -602,12 +602,23 @@ def _block_end(text: str, at: int) -> int:
     return -1
 
 
-def _sql_parts(text: str) -> tuple[list[_Literal], list[tuple[int, int]]] | None:
-    """The string literals and the comments of the SQL statement ``text``, each in order; None when
-    a quote or a comment of it is never closed, as the statement is then no SQL the dialect reads.
-    One scan, so a statement costs in proportion to its length."""
+class _Parts(NamedTuple):
+    """The string literals, the comments and the quoted names of a SQL statement, each in order,
+    and where a quote or a comment of it opens that is never closed (None when each is): the
+    statement is then no SQL the dialect reads, and what follows there is no name it read."""
+
+    literals: list[_Literal]
+    comments: list[tuple[int, int]]
+    names: list[tuple[int, int]]
+    open_from: int | None
+
+
+def _sql_parts(text: str) -> _Parts:
+    """The string literals and the comments of the SQL statement ``text``, up to a quote or a
+    comment of it never closed. One scan, so a statement costs in proportion to its length."""
     literals: list[_Literal] = []
     comments: list[tuple[int, int]] = []
+    names: list[tuple[int, int]] = []
     at = 0
     while at < len(text):
         for part in _SQL_PART.finditer(text, at):
@@ -616,24 +627,26 @@ def _sql_parts(text: str) -> tuple[list[_Literal], list[tuple[int, int]]] | None
                 literals.append(_Literal(start, text.index("'", start) + 1, end - 1, end))
             elif kind == "line":
                 comments.append((start, end))
+            elif kind == "name":
+                names.append((start, end))
             elif kind == "block":
                 at = _block_end(text, end)
                 if at < 0:
-                    return None
+                    return _Parts(literals, comments, names, start)
                 comments.append((start, at))
                 break  # the scan goes on after the comment, read by hand
             elif kind == "dollar":
                 closed = text.find(part.group(), end)
                 if closed < 0:
-                    return None
+                    return _Parts(literals, comments, names, start)
                 at = closed + end - start
                 literals.append(_Literal(start, end, closed, at))
                 break  # the scan goes on after the literal, read by hand
             elif kind == "open":
-                return None
+                return _Parts(literals, comments, names, start)
         else:
             break
-    return literals, comments
+    return _Parts(literals, comments, names, None)
 
 
 def _without_comments(
@@ -678,42 +691,81 @@ def _in_literals(
     return found
 
 
-def _in_sql(text: str, read: list[held_values.Reading]) -> list[tuple[int, int, str]]:
-    """What a SQL statement's literals hold that is replaced: a literal that stands where a
-    credential does, what stands where one does inside a literal, and the built-in shapes there.
-    The statement is read for its literals only once something is found that one may hold: most
-    hold nothing to replace, and are not read so."""
+#: A name as SQL writes one unquoted (Postgres): a letter or an underscore, then those, digits and
+#: dollar signs.
+_BARE_NAME = re.compile(r"[^\W\d][\w$]*+")
+
+
+def _held_in_sql(
+    text: str, parts: _Parts, positions: list[tuple[int, int]], held: list[tuple[int, int, str]]
+) -> list[tuple[int, int, str]]:
+    """What of ``held`` (held values found in the SQL statement ``text``) is replaced: one inside a
+    literal's value or a comment, one where a credential stands, one past a quote or a comment
+    never closed, and one written bare that no name can be written as. A held value the statement
+    writes as a name, quoted or not, is a name it read, and stays (REQ-2087, amended 2026-12-15)."""
+    regions = sorted(
+        [(literal.opened, literal.closed) for literal in parts.literals] + parts.comments
+    )
+    starts = [start for start, _ in regions]
+    name_starts = [start for start, _ in parts.names]
+    found = []
+    for start, end, name in held:
+        i = bisect_right(starts, start) - 1
+        j = bisect_right(name_starts, start) - 1
+        if (
+            (i >= 0 and end <= regions[i][1])
+            or (parts.open_from is not None and start >= parts.open_from)
+            or any(at <= start and end <= until for at, until in positions)
+            or not (
+                (j >= 0 and end <= parts.names[j][1])
+                or _BARE_NAME.fullmatch(text, start, end) is not None
+            )
+        ):
+            found.append((start, end, name))
+    return found
+
+
+def _in_sql(
+    text: str, read: list[held_values.Reading], held: list[tuple[int, int, str]]
+) -> list[tuple[int, int, str]]:
+    """What a SQL statement holds that is replaced: of ``held`` what :func:`_held_in_sql` keeps; a
+    literal that stands where a credential does, what stands where one does inside a literal, and
+    the built-in shapes there. The statement is read for its literals only once something is found
+    that one may hold: most hold nothing to replace, and are not read so."""
     parts = None
     code = read
     if "--" in text or "/*" in text:
         parts = _sql_parts(text)
-        if parts is None:
-            return []
-        if parts[1]:
-            code = held_values.readings_of(_without_comments(read[0], parts[1]))
-    spans = [(span, CREDENTIAL_FIELD.name) for span in credential_positions.standing_in(code)]
+        if parts.open_from is None and parts.comments:
+            code = held_values.readings_of(_without_comments(read[0], parts.comments))
+    readable = parts is None or parts.open_from is None
+    positions = credential_positions.standing_in(code) if readable else []
+    spans = [(span, CREDENTIAL_FIELD.name) for span in positions]
     lowered = text.lower()
-    for name, pattern, check, marks in _LITERAL_PATTERNS:
+    for name, pattern, check, marks in _LITERAL_PATTERNS if readable else ():
         if any(mark in lowered for mark in marks):
             spans += [(m.span(), name) for m in pattern.finditer(text) if check is None or check(m)]
-    if not spans:
+    if not spans and not held:
         return []
     if parts is None:
         parts = _sql_parts(text)
-        if parts is None:
-            return []
-    return _in_literals(parts[0], spans)
+    found = _held_in_sql(text, parts, positions, held) if held else []
+    if parts.open_from is None:  # the built-in shapes only in a statement the dialect reads
+        found += _in_literals(parts.literals, spans)
+    return found
 
 
 def redact_statement(text: str, org_id: str | None, language: StatementLanguage) -> str:
     """A statement written in ``language`` as the audit trail keeps it (REQ-2087, amended
-    2026-12-14): redacted as :func:`redact` redacts a record, except that nothing a comment, a name
+    2026-12-15): redacted as :func:`redact` redacts a record, except that nothing a comment, a name
     or a quote of it can be taken for is replaced, so no statement hides what it read. A held value
     no one could guess, a digit shape and an org's or the deployment's own rules are replaced where
     they appear; a value typed into a form only where a credential stands, as anyone with the form
-    chooses it. A credential position and every other built-in shape only inside a string literal
-    of a SQL statement: a literal that stands where a credential does is replaced whole, and inside
-    a literal what stands where one does there. The literals of another language are not read."""
+    chooses it. In a SQL statement a held value is replaced only inside a literal or a comment, or
+    where a credential stands: written as a name, it is a name the statement read. A credential
+    position and every other built-in shape only inside a string literal of a SQL statement: a
+    literal that stands where a credential does is replaced whole, and inside a literal what stands
+    where one does there. The literals of another language are not read."""
     if not text:
         return text
     from provisa.core.domain_policy import without_key_marks
@@ -743,7 +795,7 @@ def redact_statement(text: str, org_id: str | None, language: StatementLanguage)
         and (name := name_of(value)) is not None
     ]
     if language == "sql":
-        found += _in_sql(text, read)
+        found = _in_sql(text, read, found)
     text = _marked(text, found, True)
     for name, rewrite in patterns:
         marker = _marker(name, True)

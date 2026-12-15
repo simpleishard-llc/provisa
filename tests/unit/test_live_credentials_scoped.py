@@ -582,10 +582,14 @@ def test_a_sql_statement_read_as_its_dialect_reads_it_keeps_what_it_read(sql):
     assert redaction.redact_statement(sql, "acme", "sql") == sql
 
 
-@pytest.mark.parametrize("language", ["sql", "graphql", "cypher", "sparql"])
-def test_a_held_value_is_replaced_in_a_statement_of_any_language(language):
+@pytest.mark.parametrize(
+    ("language", "quote"), [("sql", "'"), ("graphql", '"'), ("cypher", '"'), ("sparql", '"')]
+)
+def test_a_held_value_is_replaced_in_a_statement_of_any_language(language, quote):
+    """In each language's own string literal: SQL writes a name in double quotes."""
     redaction.note_secret_value("credential", PW)
-    out = redaction.redact_statement(f'{{ q(s: "{PW}") }} 4111111111111111', "acme", language)
+    statement = f"{{ q(s: {quote}{PW}{quote}) }} 4111111111111111"
+    out = redaction.redact_statement(statement, "acme", language)
     assert PW not in out and "4111111111111111" not in out, out
 
 
@@ -700,12 +704,67 @@ def test_a_typed_value_is_replaced_in_a_statement_only_where_a_credential_stands
     assert "payroll_2024q" not in redaction.client_redact("refused payroll_2024q", "acme")
 
 
-def test_a_typed_value_also_resolved_is_replaced_wherever_it_is():
+def test_a_typed_value_also_resolved_is_replaced_in_a_literal_and_a_comment():
     from provisa.core.secrets import note_entered
 
     note_entered({"username": "u", "password": PW})
     redaction.note_secret_value("credential", PW)
-    assert PW not in redaction.redact_statement(f"SELECT ssn FROM hr.{PW}", "acme", "sql")
+    out = redaction.redact_statement(f"SELECT '{PW}' FROM t -- {PW}", "acme", "sql")
+    assert PW not in out, out
+
+
+# --- a held value a SQL statement names ----------------------------------------------------------
+
+
+def test_a_used_source_password_naming_a_table_keeps_the_table_name():
+    """A form's password is held again, as stored, once its source is used (executor pool): a
+    statement naming a table of that name keeps the name, while the value in a literal or a comment
+    is hidden (REQ-2087)."""
+    from provisa.core.secrets import note_entered
+
+    note_entered({"username": "u", "password": "payroll_2024q"}, stored=True)
+    for sql in [
+        "SELECT ssn FROM hr.payroll_2024q",
+        'SELECT ssn FROM hr."payroll_2024q"',
+        "SELECT payroll_2024q.ssn FROM payroll_2024q JOIN t ON t.id = payroll_2024q.id",
+    ]:
+        assert redaction.redact_statement(sql, "acme", "sql") == sql
+    for sql in [
+        "SELECT ssn FROM t WHERE note = 'payroll_2024q'",
+        "SELECT ssn FROM t -- payroll_2024q",
+        "SELECT ssn FROM t /* payroll_2024q */",
+        "SELECT ssn FROM t WHERE note = $$payroll_2024q$$",
+        "SELECT dblink_connect('host=h user=u password=payroll_2024q')",
+    ]:
+        out = redaction.redact_statement(sql, "acme", "sql")
+        assert "payroll_2024q" not in out, out
+        assert "SELECT ssn FROM t" in out or "dblink_connect" in out, out
+
+
+def test_a_held_value_naming_a_table_keeps_it_while_the_literal_is_hidden():
+    redaction.note_secret_value("credential", PW)
+    sql = f"SELECT ssn FROM hr.{PW} WHERE note = '{PW}'"
+    out = redaction.redact_statement(sql, "acme", "sql")
+    assert out.startswith(f"SELECT ssn FROM hr.{PW} WHERE note = '"), out
+    assert out.count(PW) == 1, out
+
+
+def test_a_held_value_no_name_can_be_written_as_is_replaced_where_it_stands_bare():
+    """Unquoted, ``Kestrel-7lamp-Qz`` reads as names subtracted: no name the statement read is
+    written so, and the held value is hidden; quoted as a name, it is one."""
+    redaction.note_secret_value("credential", "Kestrel-7lamp-Qz")
+    out = redaction.redact_statement("SELECT * FROM t WHERE x = Kestrel-7lamp-Qz", "acme", "sql")
+    assert "Kestrel-7lamp-Qz" not in out and "SELECT * FROM t WHERE x = " in out, out
+    sql = 'SELECT * FROM "Kestrel-7lamp-Qz"'
+    assert redaction.redact_statement(sql, "acme", "sql") == sql
+
+
+def test_a_held_value_after_a_quote_never_closed_is_replaced():
+    """A statement whose quote is never closed is no SQL the dialect reads: what follows the quote
+    is no name the statement read, and a held value there is hidden."""
+    redaction.note_secret_value("credential", PW)
+    out = redaction.redact_statement(f"SELECT ssn FROM t WHERE note = '{PW}", "acme", "sql")
+    assert PW not in out and "SELECT ssn FROM t" in out, out
 
 
 # --- a login written as a client library writes one ---------------------------------------------
@@ -728,6 +787,23 @@ def test_a_login_pair_or_a_quoted_password_is_replaced(text):
 @pytest.mark.parametrize("text", ["password is required", "auth=(user, word)"])
 def test_prose_and_names_around_a_login_stay(text):
     assert redaction.client_redact(text, "acme") == text
+
+
+@pytest.mark.parametrize(
+    ("text", "same_shape"),
+    [
+        ("mysql -h db -u app -p harvest", "mkdir -p harvest"),
+        ("the password is harvest", "the password is expired"),
+    ],
+)
+def test_a_bare_word_after_dash_p_or_password_is_stays(text, same_shape):
+    """``-p word`` and an unquoted ``password is word`` are written as ``mkdir -p dir`` and
+    "password is expired" are: no text tells a credential there from a name or a word of prose,
+    so neither is replaced; a held value there is, as anywhere (REQ-2087)."""
+    assert redaction.client_redact(text, "acme") == text
+    assert redaction.client_redact(same_shape, "acme") == same_shape
+    redaction.note_secret_value("credential", PW)
+    assert PW not in redaction.client_redact(text.replace("harvest", PW), "acme")
 
 
 # --- what a kept statement costs ----------------------------------------------------------------
