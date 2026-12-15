@@ -233,6 +233,21 @@ def test_a_plan_says_how_often_a_table_is_read_whole() -> None:
     assert nr.plan_said(given_up) == ("Not finished in 30 s: the plan alone", "bench_children")
 
 
+def test_only_the_statements_that_read_a_table_have_their_plan_shown() -> None:
+    row = {
+        "sql": [
+            "BEGIN",
+            "SELECT 1",
+            "SELECT * FROM taxi_trips",
+            "COMMIT",
+            "SELECT pg_cancel_backend(7)",
+        ],
+        "parameters": [[], [], ["5"], [], []],
+        "plans": ["Result", "Seq Scan on taxi_trips", "Result"],
+    }
+    assert nr.read_plans(row) == [("SELECT * FROM taxi_trips", ["5"], "Seq Scan on taxi_trips")]
+
+
 def test_the_cases_that_were_slower_are_found_by_their_rate() -> None:
     before = {"steps": [_step("provisa", 1.0, 100), _step("provisa", 1.0, 100, "mix")]}
     after = {"steps": [_step("provisa", 1.0, 89), _step("provisa", 1.0, 95, "mix")]}

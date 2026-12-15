@@ -37,6 +37,7 @@ from typing import Any
 
 import nested_forms as nf
 from nested_report import table
+from statements import bounds_only
 
 Step = Mapping[str, Any]
 Rows = list[Sequence[Any]]
@@ -262,12 +263,27 @@ def plan_said(plan: str) -> tuple[str, str]:
     return time, ", ".join(f"{t} x{n:,}" for t, n in sorted(times.items())) or "none"
 
 
+# A statement of a request reads one of the bench's tables. What else the log holds beside a
+# request (a product's own checks of its connection, the harness cancelling what was given up) is
+# no part of it.
+_READS = re.compile(r"\b(taxi_|bench_)")
+
+
+def read_plans(row: Mapping[str, Any]) -> list[tuple[str, Any, str]]:
+    """Each statement of a request that reads a table, with its values and its plan."""
+    planned = [
+        (q, v) for q, v in zip(row["sql"], row["parameters"], strict=True) if not bounds_only(q)
+    ]
+    held = ((q, v, plan) for (q, v), plan in zip(planned, row["plans"], strict=True))
+    return [(sql, values, plan) for sql, values, plan in held if _READS.search(sql)]
+
+
 def plan_rows(parts: Mapping[str, Sequence[Mapping[str, Any]]]) -> Rows:
     out: Rows = []
     for database, held in parts.items():
         for part in held:
             for r in part["rows"]:
-                said = [plan_said(p) for p in r["plans"]]
+                said = [plan_said(plan) for _, _, plan in read_plans(r)]
                 head = [r["form"], database, NAMED[r["product"]]]
                 out.append([*head, "; ".join(t for t, _ in said), "; ".join(w for _, w in said)])
     return sorted(out, key=lambda r: (r[0].rpartition("_")[0], int(r[0].rpartition("_")[2])))
@@ -278,9 +294,8 @@ def plan_texts(part: Mapping[str, Any]) -> str:
     out = []
     for r in part["rows"]:
         out += [f"== {r['form']}, {NAMED[r['product']]}, {json.dumps(r['values'])}", ""]
-        for sql, values in zip(r["sql"], r["parameters"], strict=True):
-            out += [sql, f"-- values: {json.dumps(values)}", ""]
-        out += [line for plan in r["plans"] for line in (plan, "")]
+        for sql, values, plan in read_plans(r):
+            out += [sql, f"-- values: {json.dumps(values)}", "", plan, ""]
     return "\n".join(out) + "\n"
 
 
@@ -358,8 +373,14 @@ def report(
         out += ["## Provisa's connections a worker", ""]
         out += table(["Form", "Clients", "Pool", "req/s", "p50 ms", "p95 ms"], pool_rows(pools))
     plans = {d: read(directories[d], "plans") for d in DATABASES}
-    out += ["## What each statement reads whole, and its time alone", ""]
-    head = ["Form", "Database", "Product", "Time of one run", "Tables read whole, and times"]
+    out += ["## Each statement run once alone: its time and its sequential scans", ""]
+    head = [
+        "Form",
+        "Database",
+        "Product",
+        "Time of one run",
+        "Sequential scans, by loops (a parallel scan counts each process)",
+    ]
     out += table(head, plan_rows(plans))
     out += ["## The SQL Provisa sends as the tables' owner and as a role that may only read", ""]
     readers = {d: read(directories[d], "reader") for d in DATABASES}
