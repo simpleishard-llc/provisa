@@ -18,7 +18,7 @@ pipeline (compiler/stage2) ANDs each table's filter into every SELECT that reads
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,6 +30,7 @@ from provisa.compiler.cte_utils import (
     relation_gives,
     relation_name,
     relation_named,
+    names_a_cte_in_scope,
     relations_around,
     unregistered,
 )
@@ -43,6 +44,91 @@ class RuleNameUnanswered(ValueError):  # REQ-039, REQ-1676
     """A row rule reads a name that nothing in the rule, nor the row it judges, answers to."""
 
     code = "schema.rls_rule_invalid"
+
+
+class RuleTableUnresolved(RuleNameUnanswered):  # REQ-039
+    """A table a rule reads names no registered table, or more than one: where the rule stands,
+    the name would be resolved in the caller's statement, whose CTEs and temporary tables are the
+    caller's to name."""
+
+
+#: The mark on a table of a rule that names no one registered table (:func:`name_tables_as_registered`):
+#: the rule refuses whatever it is put into, by that name (:func:`refuse_unresolved_tables`).
+UNRESOLVED = "provisa_rule_table_unresolved"
+
+
+def registered_under(said: str, table_map: Mapping[str, int]) -> set[int]:
+    """The tables registered under the name ``said``, whole or without what qualifies it."""
+    return {
+        table_id
+        for name, table_id in table_map.items()
+        if f".{name.lower()}".endswith(f".{said.lower()}")
+    }
+
+
+def _full_name(table_id: int, table_map: Mapping[str, int]) -> tuple[str, str] | None:
+    """The qualified name ``table_id`` alone is registered under, its domain's first; None when it
+    has none of its own."""
+    for name, named in table_map.items():  # each table's domain-qualified name is put in first
+        domain, _, table = name.partition(".")
+        if named == table_id and domain and table and "." not in table:
+            if registered_under(name, table_map) == {table_id}:
+                return domain, table
+    return None
+
+
+def name_tables_as_registered(rule: Rule, table_map: Mapping[str, int]) -> list[str]:  # REQ-039
+    """Give each table ``rule`` reads its registered, domain-qualified name, in place, by
+    ``table_map`` (the model's names). A name is resolved here, once, against the model: where a
+    rule stands is the caller's statement, in which an unqualified name is the caller's CTE or
+    temporary table of that name. One of the rule's own CTEs is the rule's. A table no registered
+    table is named, or more than one is, is left as written and marked (:data:`UNRESOLVED`);
+    returned is why, for each such table. The one resolver of every rule an administrator writes
+    and of an approval hook's filter (compiler.approval_filter)."""
+    from provisa.compiler.ontology_classes import is_class_table_id
+
+    # Which are the rule's own CTEs is read before any name changes.
+    tables = [
+        table
+        for table in rule.find_all(exp.Table)
+        if isinstance(table.this, exp.Identifier)  # a function in FROM names no table
+        and not names_a_cte_in_scope(table)
+    ]
+    problems: list[str] = []
+    for table in tables:
+        said = ".".join(part for part in (table.catalog, table.db, table.name) if part)
+        ids = registered_under(said, table_map)
+        if not table.db:
+            # REQ-2163: a Class is named only under the ontology schema; the bare name is the
+            # table's that is grounded in it.
+            ids = {table_id for table_id in ids if not is_class_table_id(table_id)}
+        full = _full_name(next(iter(ids)), table_map) if len(ids) == 1 else None
+        if full is None:
+            problem = (
+                f"reads {said!r}, which is no registered table"
+                if not ids
+                else f"reads {said!r}, a name more than one registered table has"
+            )
+            table.meta[UNRESOLVED] = problem
+            problems.append(problem)
+            continue
+        if not table.alias:
+            # What its columns are qualified by, whatever the table is registered as.
+            table.set("alias", exp.TableAlias(this=table.this.copy()))
+        domain, name = full
+        table.set("this", exp.to_identifier(name, quoted=True))
+        table.set("db", exp.to_identifier(domain, quoted=True))
+        table.set("catalog", None)
+    return problems
+
+
+def refuse_unresolved_tables(rule: Rule) -> None:  # REQ-039
+    """Refuse (:class:`RuleTableUnresolved`) ``rule`` where it reads a table it names no one
+    registered table by (:func:`name_tables_as_registered`)."""
+    for table in rule.find_all(exp.Table):
+        problem = table.meta.get(UNRESOLVED)
+        if problem is not None:
+            raise RuleTableUnresolved(f"Row rule {problem}")
 
 
 def _said(column: exp.Column) -> str:
@@ -387,6 +473,7 @@ def _qualified_predicate(
     A column inside a subquery of the rule is the subquery's to resolve: qualified to ``alias``,
     ``region IN (SELECT region FROM allowed)`` would compare each row's region with itself.
     """
+    refuse_unresolved_tables(rule)
     pred = rule.copy()
     if alias:
         for col in pred.find_all(exp.Column):
@@ -422,6 +509,7 @@ def qualified_filter(
     stands in to answer (:func:`unanswered`, ``columns_of`` the model; :func:`_refuse_open_names`,
     ``whole_row`` the names its table goes by that are no column of it).
     """
+    refuse_unresolved_tables(rule)
     problem = unanswered(rule, names, columns_of)
     if problem is not None:
         raise RuleNameUnanswered(f"Row rule: {problem}")

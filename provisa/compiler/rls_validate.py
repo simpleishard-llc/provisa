@@ -77,9 +77,14 @@ def _table_from_row(row: dict) -> _Table:
     )
 
 
+def _names(ref: exp.Table, table: _Table) -> bool:
+    """Whether ``ref`` names ``table``."""
+    return ref.name in table.names and (not ref.db or ref.db in table.schemas)
+
+
 def _resolve_table(ref: exp.Table, registry: list[_Table]) -> _Table | None:
     for t in registry:
-        if ref.name in t.names and (not ref.db or ref.db in t.schemas):
+        if _names(ref, t):
             return t
     return None
 
@@ -202,9 +207,17 @@ def validate_rls_predicate(  # REQ-1676
     for ref in tree.find_all(exp.Table):
         if names_a_cte_in_scope(ref):
             continue
-        if _resolve_table(ref, registry_tables) is None:
-            shown = f"{ref.db}.{ref.name}" if ref.db else ref.name
+        shown = f"{ref.db}.{ref.name}" if ref.db else ref.name
+        named = [t for t in registry_tables if _names(ref, t)]
+        if not named:
             return f"RLS predicate reads table {shown!r}, which the model does not register"
+        if len(named) > 1:
+            # REQ-039: the rule is named against the model when it is read, and a name more than
+            # one table has names none of them (compiler.rls.name_tables_as_registered).
+            return (
+                f"RLS predicate reads table {shown!r}, a name more than one registered table "
+                "has; name it with its domain"
+            )
 
     for col in tree.find_all(exp.Column):
         problem = _check_column(col, tree, target_tables, registry_tables)

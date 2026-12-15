@@ -30,7 +30,16 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from provisa.compiler.governed_relation import SOURCE_NAME
-from provisa.compiler.rls import Grant, Rule, RuleNameUnanswered, all_of, every_row, read_rule
+from provisa.compiler.rls import (
+    Grant,
+    Rule,
+    RuleNameUnanswered,
+    registered_under,
+    all_of,
+    every_row,
+    name_tables_as_registered,
+    read_rule,
+)
 from provisa.core.domain_policy import ReservedPrefixName
 
 if TYPE_CHECKING:
@@ -132,69 +141,20 @@ def _as_rule_of(conjunct: Rule, gov: "GovernanceContext", table_id: int) -> Rule
     return rule
 
 
-def _registered_under(said: str, gov: "GovernanceContext") -> set[int]:
-    """The tables registered under the name ``said``, whole or without what qualifies it. What the
-    statement calls a table is the caller's word and names none here."""
-    return {
-        table_id
-        for name, table_id in gov.table_map.items()
-        if f".{name.lower()}".endswith(f".{said.lower()}")
-    }
-
-
 def _tables_named(column: exp.Column, gov: "GovernanceContext") -> set[int]:
-    """The tables registered under the name ``column`` is qualified with."""
-    return _registered_under(".".join(p for p in (column.db, column.table) if p), gov)
-
-
-def _full_name(table_id: int, gov: "GovernanceContext") -> tuple[str, str] | None:
-    """The qualified name ``table_id`` alone is registered under, its domain's first; None when it
-    has none of its own."""
-    for name, named in gov.table_map.items():  # each table's domain-qualified name is put in first
-        domain, _, table = name.partition(".")
-        if named == table_id and domain and table and "." not in table:
-            if _registered_under(name, gov) == {table_id}:
-                return domain, table
-    return None
+    """The tables registered under the name ``column`` is qualified with. What the statement
+    calls a table is the caller's word and names none here."""
+    return registered_under(".".join(p for p in (column.db, column.table) if p), gov.table_map)
 
 
 def _name_tables_as_registered(condition: Rule, gov: "GovernanceContext") -> None:
-    """Give each table a subquery of ``condition`` reads its registered, qualified name, in place.
-    An unqualified name is resolved where it stands, and where a row rule stands is the caller's
-    statement: a CTE or a temporary table of the caller's, named so, would be read for the table.
-    One of the filter's own CTEs is the filter's. A name no registered table has, or more than one
-    has, is refused."""
-    from provisa.compiler.cte_utils import names_a_cte_in_scope
-    from provisa.compiler.ontology_classes import is_class_table_id
-
-    # Which are the filter's own CTEs is read before any name changes.
-    tables = [
-        table
-        for table in condition.find_all(exp.Table)
-        if isinstance(table.this, exp.Identifier)  # a function in FROM names no table
-        and not names_a_cte_in_scope(table)
-    ]
-    for table in tables:
-        said = ".".join(part for part in (table.catalog, table.db, table.name) if part)
-        ids = _registered_under(said, gov)
-        if not table.db:
-            # REQ-2163: a Class is named only under the ontology schema; the bare name is the
-            # table's that is grounded in it.
-            ids = {table_id for table_id in ids if not is_class_table_id(table_id)}
-        if not ids:
-            raise FilterNotApplicable(f"its filter reads {said!r}, which is no registered table")
-        full = _full_name(next(iter(ids)), gov) if len(ids) == 1 else None
-        if full is None:
-            raise FilterNotApplicable(
-                f"its filter reads {said!r}, a name more than one registered table has"
-            )
-        if not table.alias:
-            # What its columns are qualified by, whatever the table is registered as.
-            table.set("alias", exp.TableAlias(this=table.this.copy()))
-        domain, name = full
-        table.set("this", exp.to_identifier(name, quoted=True))
-        table.set("db", exp.to_identifier(domain, quoted=True))
-        table.set("catalog", None)
+    """Give each table a subquery of ``condition`` reads its registered, qualified name, in place,
+    by the resolver every administrator's rule is named by (rls.name_tables_as_registered): an
+    unqualified name resolved where the filter stands would be the caller's CTE or temporary table
+    of that name. A name no registered table has, or more than one has, is refused."""
+    problems = name_tables_as_registered(condition, gov.table_map)
+    if problems:
+        raise FilterNotApplicable(f"its filter {problems[0]}")
 
 
 def _gives(source: Rule, column: exp.Column, gov: "GovernanceContext") -> bool:

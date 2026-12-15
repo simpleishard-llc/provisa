@@ -13,6 +13,7 @@ using SQLGlot. Input: plain SQL string. Output: governed SQL string.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+import dataclasses
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -20,7 +21,13 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import is_write_target, names_a_cte_in_scope, physical_tables
 from provisa.compiler.governed_relation import OWN_IDENTIFIER, SOURCE_NAME, keep_each_read
-from provisa.compiler.rls import Rule, all_of, every_row, qualified_filter
+from provisa.compiler.rls import (
+    Rule,
+    all_of,
+    every_row,
+    name_tables_as_registered,
+    qualified_filter,
+)
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import extracts_paths, stored_path
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
@@ -314,6 +321,51 @@ def _and_rule(gov: GovernanceContext, tid: int, rule: exp.Expr) -> None:  # pyri
     held = all_of([gov.rls_rules.get(tid), rule])
     assert held is not None  # ``rule`` is one of them
     gov.rls_rules[tid] = held
+
+
+def _named_rule(rule: Rule, table_map: dict[str, int]) -> Rule:
+    """A copy of ``rule`` with each table it reads by its registered name
+    (rls.name_tables_as_registered); ``rule`` itself when it reads none."""
+    if rule.find(exp.Table) is None:
+        return rule
+    named = rule.copy()
+    name_tables_as_registered(named, table_map)
+    return named
+
+
+def _named_grant(grant: dict, table_map: dict[str, int]) -> dict:
+    named = dict(grant)
+    for stated in ("rows", "check"):
+        if named.get(stated) is not None:  # None stands for every row
+            named[stated] = _named_rule(named[stated], table_map)
+    if named.get("holders"):
+        named["holders"] = [_named_grant(holder, table_map) for holder in named["holders"]]
+    return named
+
+
+def _name_rule_tables(gov: GovernanceContext) -> None:  # REQ-039
+    """Each table an administrator's rule reads -- a row rule, a U or D rule, a write grant's rows
+    and check, a meta-role member's filter -- by its registered, domain-qualified name, resolved
+    here against the model once, never where the rule stands in a statement: there an unqualified
+    name is the caller's CTE or temporary table of that name. A rule naming a table no registered
+    table is named, or more than one is, refuses wherever it is put, by that name
+    (rls.refuse_unresolved_tables)."""
+    table_map = gov.table_map
+    gov.rls_rules = {tid: _named_rule(rule, table_map) for tid, rule in gov.rls_rules.items()}
+    gov.write_rules = {
+        operation: {tid: _named_rule(rule, table_map) for tid, rule in rules.items()}
+        for operation, rules in gov.write_rules.items()
+    }
+    gov.write_grants = {
+        tid: {operation: _named_grant(grant, table_map) for operation, grant in grants.items()}
+        for tid, grants in gov.write_grants.items()
+    }
+    gov.member_reads = {
+        tid: dataclasses.replace(
+            reads, flags=tuple(_named_rule(flag, table_map) for flag in reads.flags)
+        )
+        for tid, reads in gov.member_reads.items()
+    }
 
 
 def context_table_map(ctx: Any) -> dict[str, int]:
@@ -622,6 +674,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             tbl.get("domain_id") or "", tbl.get("schema_name") or "", tbl.get("table_name") or ""
         ):
             gov.table_map[said] = tbl["id"]
+    _name_rule_tables(gov)  # REQ-039: before any rule of governance's own is added
 
     # REQ-1132: row-level meta scoping. A DEFAULT-tier role sees meta ROWS only for its reachable
     # neighbourhood (directly-accessible tables + 1-hop semantic neighbours); admins and meta-grant
