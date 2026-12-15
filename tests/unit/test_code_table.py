@@ -49,6 +49,7 @@ from provisa.codesource.manifest import (
 )
 from provisa.codesource.table import CodeTableRefused, check_table
 from provisa.python.source import HOST, READER
+from tests.helpers import engine_state
 
 pytestmark = pytest.mark.unit
 
@@ -306,14 +307,14 @@ def prepared(tmp_path, manifest, monkeypatch):
 async def test_a_read_calls_the_function_and_checks_its_rows(prepared):
     since = datetime(2025, 12, 1, tzinfo=UTC)
     answer = await code_table.read(
-        None, _orders_table(), {"customer_id": "acme", "since": since.isoformat()}
+        engine_state(), _orders_table(), {"customer_id": "acme", "since": since.isoformat()}
     )
     [row] = answer.rows
     assert row["id"] == 2**60 and row["total"] == Decimal("12.50") and row["tier"] == "gold"
     assert row["placed"] == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
     assert row["note"] == since.isoformat()
     assert row["lines"] == [{"sku": "acme", "qty": 2}]
-    assert ("total", "numeric") in answer.columns
+    assert ("total", "double") in answer.columns
 
 
 async def test_a_read_answers_while_its_sources_declared_code_is_pinned(prepared, monkeypatch):
@@ -336,14 +337,16 @@ async def test_a_read_answers_while_its_sources_declared_code_is_pinned(prepared
         return await in_thread(call, *args, **kwargs)
 
     monkeypatch.setattr(asyncio, "to_thread", _pin_first)
-    answer = await code_table.read(None, _orders_table(), {"customer_id": "acme"})
+    answer = await code_table.read(engine_state(), _orders_table(), {"customer_id": "acme"})
     assert pinned == [None]  # pinned, not refused
     assert [row["id"] for row in answer.rows] == [2**60]
 
 
 async def test_a_function_the_code_no_longer_offers_is_refused_at_read(prepared):
     with pytest.raises(CodeTableRefused, match="no @table function 'gone'"):
-        await code_table.read(None, _orders_table(table_name="gone"), {"customer_id": "acme"})
+        await code_table.read(
+            engine_state(), _orders_table(table_name="gone"), {"customer_id": "acme"}
+        )
 
 
 # -- saving the source --------------------------------------------------------------------------

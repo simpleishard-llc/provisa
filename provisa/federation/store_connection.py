@@ -33,6 +33,8 @@ text on insert).
 from __future__ import annotations
 
 import json
+import math
+from collections.abc import Iterable
 from decimal import Decimal
 from typing import Any
 
@@ -65,17 +67,37 @@ def _duckdb_dialect() -> Any:
     return duckdb_engine.Dialect()
 
 
+#: The landing types that hold a float's values: a NaN in one is a value, not a missing one.
+_FLOATS = frozenset({"float", "double"})
+
+
 def _cell(value: Any, ir_type: str) -> Any:
-    """A row value as the registered DataFrame must carry it for a column of ``ir_type``. A dict or
-    list is a JSON value: it goes in as JSON text, because DuckDB reads a Python object cell through
-    its repr (``{'k': 7}``), which is not JSON and fails the JSON column's cast. A Decimal in a
-    double column (a decimal with no declared size, REQ-826) goes in as its float: DuckDB reads a
-    column of Decimals at one scale, which drops the digits of the finest beside a wide one."""
+    """A row value as it is given to DuckDB for a column of ``ir_type``. A dict or list is a JSON
+    value: it goes in as JSON text, because DuckDB reads a Python object cell through its repr
+    (``{'k': 7}``), which is not JSON and fails the JSON column's cast. A Decimal in a double
+    column (a decimal with no declared size, REQ-826) goes in as its float."""
     if isinstance(value, (dict, list)):
         return json.dumps(value)
     if ir_type == "double" and isinstance(value, Decimal):
         return float(value)
     return value
+
+
+def _cells(values: Iterable[Any], ir_type: str) -> list[Any]:
+    """A column's values (:func:`_cell`) as the registered DataFrame must carry them for a column
+    of ``ir_type``. A column that still holds a Decimal goes in as text, which the insert casts to
+    the column's own type: DuckDB reads a column of Decimals at the one scale it finds in a sample
+    of them, and rounds a value outside the sample to it without saying so. So does a float or
+    decimal column that holds NaN, which DuckDB reads from a DataFrame as NULL (a decimal, which
+    holds no NaN, then refuses it)."""
+    cells = [_cell(v, ir_type) for v in values]
+    numbers = ir_type in _FLOATS or ir_type.startswith("numeric")
+    if not any(
+        isinstance(v, Decimal) or (numbers and isinstance(v, float) and math.isnan(v))
+        for v in cells
+    ):
+        return cells
+    return [v if v is None else format(v, "f") if isinstance(v, Decimal) else str(v) for v in cells]
 
 
 def _bulk_insert_rows(
@@ -106,7 +128,7 @@ def _bulk_insert_rows(
     view_name = f"_bulk_insert_{uuid.uuid4().hex}"
     colnames = [name for name, _ in columns]
     df = pd.DataFrame(
-        [{name: _cell(r.get(name), ir_type) for name, ir_type in columns} for r in rows],
+        {name: _cells((r.get(name) for r in rows), ir_type) for name, ir_type in columns},
         columns=pd.Index(colnames),
     )
     cur.register(view_name, df)

@@ -171,6 +171,22 @@ def _probe(server) -> dict:
     return answer.json()
 
 
+def _objects(server, step: str) -> dict:
+    """``mark`` the objects there are now, or answer the ones ``grown`` since: by type, and what
+    holds a sample of them (leak_probe._grown)."""
+    answer = httpx.get(f"{server.base_url}/debug/leak-probe", params={"objects": step}, timeout=600)
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+def _maps(server) -> dict:
+    """Each process-wide and org-kept map's size (leak_probe, without ``runtimes``)."""
+    answer = httpx.get(f"{server.base_url}/debug/leak-probe", timeout=600)
+    assert answer.status_code == 200, answer.text
+    said = answer.json()
+    return {"org_maps": said["org_maps"], "maps": said["maps"]}
+
+
 def _settled(server) -> dict:
     """The process once the work after the last change is done with the model before it, or what it
     still holds when that takes too long."""
@@ -192,6 +208,8 @@ def test_thirty_rebuilds_leave_no_old_model_and_no_growth(server, capsys):
     _read(server, 0)
     first = _settled(server)
     say(f"before: {process.memory_info().rss // 2**20} MiB, {first['objects']} objects")
+    maps_before = _maps(server)
+    _objects(server, "mark")
     for change in range(1, _REBUILDS + 1):
         began = time.monotonic()
         _change(server, change)
@@ -204,8 +222,39 @@ def test_thirty_rebuilds_leave_no_old_model_and_no_growth(server, capsys):
             f"a collection {held['collection_s']:.2f}s, the save {rebuilt:.2f}s, "
             f"a new statement {took[len(took) // 2]:.3f}s, the slowest {took[-1]:.3f}s"
         )
+        if change == 5:  # DIAGNOSTIC (rebuild-growth-found): growth from rebuild 5 to 10
+            maps_before = _maps(server)
+            _objects(server, "mark")
+        if change == 10:
+            grown = _objects(server, "grown")
+            say("new 5..10, by type:", *(f"{n} {t}" for t, n in grown["types"].items()))
+            say("new 5..10, held by:", *(f"{n} {h}" for h, n in grown["held_by"].items()))
+            maps_after = _maps(server)
+            say(
+                "maps that grew 5..10:",
+                *(
+                    f"{group}.{name}: {maps_before[group].get(name)} -> {size}"
+                    for group in ("org_maps", "maps")
+                    for name, size in maps_after[group].items()
+                    if size != maps_before[group].get(name)
+                ),
+            )
+            _objects(server, "mark")
     last = _settled(server)
     say(f"after: {process.memory_info().rss // 2**20} MiB, {last['objects']} objects")
     say("the oldest model is held by:", *last["oldest_model_held_by"])
+    grown = _objects(server, "grown")
+    say("new since before, by type:", *(f"{n} {t}" for t, n in grown["types"].items()))
+    say("new since before, held by:", *(f"{n} {h}" for h, n in grown["held_by"].items()))
+    maps_after = _maps(server)
+    say(
+        "maps that grew:",
+        *(
+            f"{group}.{name}: {maps_before[group].get(name)} -> {size}"
+            for group in ("org_maps", "maps")
+            for name, size in maps_after[group].items()
+            if size != maps_before[group].get(name)
+        ),
+    )
     assert last["old_models"] == 0, last["oldest_model_held_by"]
     assert last["objects"] < first["objects"] * 1.10, (first["objects"], last["objects"])

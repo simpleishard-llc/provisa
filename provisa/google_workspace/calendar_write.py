@@ -37,7 +37,7 @@ from provisa.federation.mail_write import (
     rfc3339,
 )
 from provisa.google_workspace import calendar_rows as rows
-from provisa.google_workspace.gmail import GmailNotFound
+from provisa.google_workspace.gmail import GmailNotFound, GmailRefused
 from provisa.google_workspace.workspace_api import CALENDAR_URL, TASKS_URL, WorkspaceApi
 
 _SHOW_AS = {"free": "transparent", "busy": "opaque"}
@@ -81,16 +81,16 @@ class GoogleWriter:
         """The occurrence of ``series_id`` that originally starts at ``start``: an exception
         already made of it, or the occurrence as the series gives it."""
         try:
-            page = await self.api.call(
-                "GET",
+            async for page in self.api.pages(
                 CALENDAR_URL + f"calendars/{_q(calendar_id)}/events/{_q(series_id)}/instances",
-                params={"originalStart": rfc3339(as_instant(start)), "showDeleted": "true"},
+                {"originalStart": rfc3339(as_instant(start)), "showDeleted": "true"},
                 call="events.instances",
-            )
+            ):
+                for item in page.get("items", []):
+                    return item
         except GmailNotFound:
             return None
-        items = page.get("items", [])
-        return items[0] if items else None
+        return None
 
     async def find_events(self, pins: dict[str, Any]) -> list[Found]:
         found: list[Found] = []
@@ -130,6 +130,12 @@ class GoogleWriter:
             return [pins["task_list_id"]]
         return [t["id"] for t in await self.api.task_lists()]
 
+    async def _holds_task(self, list_id: str, task_id: str) -> bool:
+        async for page in self.api.tasks(list_id):
+            if any(item["id"] == task_id for item in page):
+                return True
+        return False
+
     async def find_tasks(self, pins: dict[str, Any]) -> list[Found]:
         if pins.get("id") is None:
             raise WriteRefused("a write to tasks names its task by id")
@@ -141,6 +147,13 @@ class GoogleWriter:
                     call="tasks.get",
                 )
             except GmailNotFound:
+                continue
+            except GmailRefused as refused:
+                # Google does not say how it refuses a task asked for in a list that does not
+                # hold it, and a 400 is also what a malformed request gets: the list itself says
+                # which of the two this is.
+                if refused.status != 400 or await self._holds_task(list_id, pins["id"]):
+                    raise
                 continue
             if item.get("deleted"):
                 continue
@@ -175,6 +188,8 @@ class GoogleWriter:
             body["recurrence"] = (
                 [] if text is None else [line for line in text.splitlines() if line]
             )
+            if body["recurrence"]:
+                body.update(_expanded_in(body, current))
         if "reminders" in values:
             reminders = values["reminders"]
             body["reminders"] = json.loads(reminders) if isinstance(reminders, str) else reminders
@@ -325,6 +340,22 @@ def _attendee(attendee: dict, values: dict[str, Any]) -> dict:
             )
         out["optional"] = kind == "optional"
     return out
+
+
+def _expanded_in(body: dict[str, Any], current: dict | None) -> dict[str, Any]:
+    """The start and end of an event that becomes a series, each with the time zone Google
+    requires of a recurring event and expands it in: the one the event has or, where none is
+    stated, UTC, the zone every instant of a write is in (``rfc3339``). An all-day event has
+    none."""
+    start = body.get("start") or (current or {}).get("start") or {}
+    end = body.get("end") or (current or {}).get("end") or {}
+    if "dateTime" not in start or "dateTime" not in end:
+        return {}
+    zone = start.get("timeZone") or "UTC"
+    return {
+        "start": {**start, "timeZone": zone},
+        "end": {**end, "timeZone": end.get("timeZone") or zone},
+    }
 
 
 def _times(values: dict[str, Any], current: dict | None) -> dict[str, Any]:
