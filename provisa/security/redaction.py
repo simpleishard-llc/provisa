@@ -694,28 +694,99 @@ def _in_literals(
 #: A name as SQL writes one unquoted (Postgres): a letter or an underscore, then those, digits and
 #: dollar signs.
 _BARE_NAME = re.compile(r"[^\W\d][\w$]*+")
+#: The keyword a role statement writes its password after, and the head of a role statement
+#: (Postgres: CREATE or ALTER ROLE, USER or GROUP). The grammar takes only a string or NULL after
+#: PASSWORD there, so a bare word written there is no name the statement read (REQ-2087, amended
+#: 2026-12-15).
+_PASSWORD_KEYWORD = re.compile(r"(?i)(?<![\w$])password(?![\w$])")
+_ROLE_STATEMENT = re.compile(r"(?i)(?:alter|create)\s++(?:role|user|group)(?![\w$])")
+
+
+def _bare_passwords(text: str, parts: _Parts) -> set[tuple[int, int]]:
+    """Each bare word a role statement of the SQL statement ``text`` (read into ``parts``) writes
+    after PASSWORD, as its span, a comment between them skipped: a keyword or a semicolon inside a
+    literal, a comment or a quoted name is none. One pass over the text, so the cost is in
+    proportion to it."""
+    regions = sorted(
+        [(literal.start, literal.end) for literal in parts.literals] + parts.comments + parts.names
+    )
+    starts = [start for start, _ in regions]
+
+    def region_at(at: int) -> tuple[int, int] | None:
+        i = bisect_right(starts, at) - 1
+        return regions[i] if i >= 0 and at < regions[i][1] else None
+
+    comment_at = dict(parts.comments)
+
+    def past_space(at: int) -> int:
+        """Where the next word after ``at`` begins, white space and comments skipped."""
+        while True:
+            while at < len(text) and text[at].isspace():
+                at += 1
+            end = comment_at.get(at)
+            if end is None:
+                return at
+            at = end
+
+    statement_heads = [0] + [
+        m.end() for m in re.finditer(";", text) if region_at(m.start()) is None
+    ]
+    found: set[tuple[int, int]] = set()
+    for keyword in _PASSWORD_KEYWORD.finditer(text):
+        if region_at(keyword.start()) is not None:
+            continue
+        word = _BARE_NAME.match(text, past_space(keyword.end()))
+        if word is None or word.group().lower() == "null":
+            continue
+        head = statement_heads[bisect_right(statement_heads, keyword.start()) - 1]
+        if _ROLE_STATEMENT.match(text, past_space(head)) is not None:
+            found.add(word.span())
+    return found
+
+
+def _within(positions: list[tuple[int, int]]) -> Callable[[int, int], bool]:
+    """Whether a span lies inside one of ``positions``: the positions sorted once, each span then
+    found by bisection, so the check costs in proportion to the statement, not to the number of
+    held values times the number of positions."""
+    ordered = sorted(positions)
+    ats = [at for at, _ in ordered]
+    reach: list[int] = []
+    for _, until in ordered:
+        reach.append(max(until, reach[-1]) if reach else until)
+
+    def within(start: int, end: int) -> bool:
+        i = bisect_right(ats, start) - 1
+        return i >= 0 and end <= reach[i]
+
+    return within
 
 
 def _held_in_sql(
     text: str, parts: _Parts, positions: list[tuple[int, int]], held: list[tuple[int, int, str]]
 ) -> list[tuple[int, int, str]]:
     """What of ``held`` (held values found in the SQL statement ``text``) is replaced: one inside a
-    literal's value or a comment, one where a credential stands, one past a quote or a comment
-    never closed, and one written bare that no name can be written as. A held value the statement
-    writes as a name, quoted or not, is a name it read, and stays (REQ-2087, amended 2026-12-15)."""
+    literal's value or a comment, one where a credential stands, one written bare where a role
+    statement takes a password, and one written bare that no name can be written as. A held value
+    the statement writes as a name, quoted or not, is a name it read, and stays. A statement with a
+    quote or a comment never closed is no SQL the dialect reads and names nothing: every held value
+    in it is replaced, quoted names included (REQ-2087, amended 2026-12-15)."""
+    if parts.open_from is not None:
+        return list(held)
     regions = sorted(
         [(literal.opened, literal.closed) for literal in parts.literals] + parts.comments
     )
     starts = [start for start, _ in regions]
     name_starts = [start for start, _ in parts.names]
+    within = _within(positions)
+    passwords = _bare_passwords(text, parts)
     found = []
     for start, end, name in held:
         i = bisect_right(starts, start) - 1
         j = bisect_right(name_starts, start) - 1
         if (
             (i >= 0 and end <= regions[i][1])
-            or (parts.open_from is not None and start >= parts.open_from)
-            or any(at <= start and end <= until for at, until in positions)
+            or within(start, end)
+            or (start, end) in passwords
             or not (
                 (j >= 0 and end <= parts.names[j][1])
                 or _BARE_NAME.fullmatch(text, start, end) is not None
