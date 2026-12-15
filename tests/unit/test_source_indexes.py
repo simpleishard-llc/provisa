@@ -364,6 +364,89 @@ async def test_they_are_read_again_every_five_minutes_in_every_worker(worker, mo
     assert source_indexes.of_source(worker.state, "a") == _TRIPS
 
 
+# --- Only a source in use is read again ----------------------------------------------------------
+
+
+@pytest.fixture
+def ticks(worker, monkeypatch):
+    """The scheduled read, as each worker runs it every five minutes."""
+    worker.runtime.model_db = object()
+    worker.state.org_registry = SimpleNamespace(runtimes=lambda: [worker.runtime])
+    monkeypatch.setattr("provisa.api.app.state", worker.state)
+    return source_indexes.read_every_runtime
+
+
+async def test_a_source_nobody_queries_is_read_once_and_never_again(worker, ticks):
+    """One that pauses when idle and bills while awake is not woken by Provisa alone."""
+    worker.register("a", _TRIPS)
+    warehouse = worker.drivers["w"] = _Answers([("s", "trips", "id")])
+    worker.runtime.source_types["w"] = worker.runtime.source_dialects["w"] = "tsql"
+    await source_indexes.read_sources(worker.state)  # the build's read
+    assert worker.drivers["a"].reads == 1 and len(warehouse.asked) == 1
+    a, w = (worker.runtime.source_indexes.turns[sid] for sid in ("a", "w"))
+
+    for _ in range(3):
+        await ticks()
+    assert worker.drivers["a"].reads == 1 and len(warehouse.asked) == 1
+    # Quiet: what was read of it is dropped, and its plans are made again without it.
+    assert source_indexes.of_source(worker.state, "a") == {}
+    assert source_indexes.required_of(worker.state, "w") == {}
+    held = worker.runtime.source_indexes
+    assert (held.turns["a"], held.turns["w"]) == (a + 1, w + 1)
+
+    # A build of the model wakes no quiet source.
+    await source_indexes.read_sources(worker.state)
+    assert worker.drivers["a"].reads == 1 and len(warehouse.asked) == 1
+
+
+async def test_a_source_in_use_is_read_on_its_five_minutes(worker, ticks):
+    worker.register("a", _TRIPS)
+    await ticks()  # one never read is read
+    assert worker.drivers["a"].reads == 1
+    for reads in (2, 3):
+        source_indexes.turn(worker.state, "a")  # a query of it
+        await ticks()
+        assert worker.drivers["a"].reads == reads
+        assert source_indexes.of_source(worker.state, "a") == _TRIPS
+    await ticks()
+    assert worker.drivers["a"].reads == 3
+
+
+async def test_the_first_query_after_a_quiet_time_reads_beside_it(worker, ticks, monkeypatch):
+    worker.register("a", _TRIPS)
+    worker.register("b", _TRIPS)
+    await ticks()
+    source_indexes.turn(worker.state, "b")
+    await ticks()  # ``a`` was not queried: it is quiet now
+    assert source_indexes.of_source(worker.state, "a") == {}
+    answered = asyncio.Event()
+    read = worker.drivers["a"].fetch_indexes
+
+    async def slow() -> dict:
+        await answered.wait()
+        return await read()
+
+    worker.drivers["a"].fetch_indexes = slow
+    started: list[asyncio.Task] = []
+    monkeypatch.setattr(
+        source_indexes,
+        "spawn_background",
+        lambda work, *, name: started.append(asyncio.create_task(work, name=name)),
+    )
+    before = source_indexes.turn(worker.state, "a")
+    # The query is not held up: its plan is made without the facts, in the form that needs none.
+    assert len(started) == 1 and source_indexes.of_source(worker.state, "a") == {}
+    assert source_indexes.turn(worker.state, "a") == before and len(started) == 1
+    answered.set()
+    await asyncio.gather(*started)
+    assert source_indexes.of_source(worker.state, "a") == _TRIPS
+    assert source_indexes.turn(worker.state, "a") == before + 1
+    assert worker.drivers["a"].reads == 2 and worker.drivers["b"].reads == 2
+    # In use again: the next five minutes read it again.
+    await ticks()
+    assert worker.drivers["a"].reads == 3
+
+
 def test_the_reason_is_shown_with_the_source_to_who_may_see_its_connection(monkeypatch, worker):
     from provisa.api.admin._row_mappers import _source_from_row
 
