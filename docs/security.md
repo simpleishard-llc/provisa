@@ -851,9 +851,10 @@ Returning the header is optional:
 | -------- | -------- |
 | The id of the question | The answer is used, and the connection is kept |
 | Absent | The answer is used, and the connection is closed |
-| Any other id | The answer is not used, and the `fallback` policy applies |
+| Any other id, on a kept connection | The answer is not used, the connection is closed, and Provisa asks the question again on a new connection |
+| Any other id, on a new connection | The answer is not used, and the `fallback` policy applies |
 
-Return the id on every answer or on none. An answer without it on a kept connection is not used, and Provisa asks the question again on a new connection. It also asks again when the service closed a kept connection before answering, so your service may see the same question twice.
+Return the id on every answer or on none, once and unchanged: an answer that repeats it, or changes its case, does not name the question. An answer without it on a kept connection is not used, and Provisa asks the question again on a new connection. It also asks again when the service closed a kept connection before answering, so your service may see the same question twice.
 
 A kept connection is not used again after 30 seconds without a question, or once it is 60 seconds old. A change of the service's address or certificate is noticed within that time. The certificate authorities Provisa trusts are read once, so restart Provisa after you change them.
 
