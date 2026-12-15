@@ -40,7 +40,7 @@ def _tasks() -> dict[int, tuple[str, int]]:
 @pytest.mark.skipif(not os.path.isdir("/proc/self/task"), reason="probe reads Linux /proc")
 @pytest.mark.parametrize("instrumented", [None])
 @pytest.mark.parametrize("burners", [0])
-@pytest.mark.parametrize("rep", range(3))
+@pytest.mark.parametrize("rep", range(2))
 def test_probe(control_plane, rep, burners, instrumented):
     import subprocess
     import sys
@@ -110,7 +110,12 @@ def test_probe(control_plane, rep, burners, instrumented):
             tag = "MAIN" if tid == main_tid else comm
             per.append((d / RECORDS / 1e3, tag, tid))
     per.sort(reverse=True)
-    detail = ", ".join(f"{tag}={us:.0f}" for us, tag, _ in per[:8])
+    others = sum(us for us, tag, _ in per if tag != "MAIN") - max(
+        (us for us, tag, _ in per if tag != "MAIN"), default=0
+    )
+    detail = f"others_sum={others:.0f} load={os.getloadavg()} " + ", ".join(
+        f"{tag}={us:.0f}" for us, tag, _ in per[:8]
+    )
     raise AssertionError(
         f"PROBE inst={instrumented} burners={burners} rep={rep} cpus={os.cpu_count()} proc={proc_us:.0f}us wall={wall_us:.0f}us "
         f"batches={batches} sizes={sorted(set(sizes))} threads={len(after)} py={names} | {detail} || {env}"
