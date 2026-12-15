@@ -171,6 +171,15 @@ def _probe(server) -> dict:
     return answer.json()
 
 
+def _counted(server) -> dict[str, int]:
+    """How many objects of each of the most numerous types the process holds (leak_probe)."""
+    answer = httpx.get(
+        f"{server.base_url}/debug/leak-probe", params={"objects": "count"}, timeout=600
+    )
+    assert answer.status_code == 200, answer.text
+    return answer.json()["types"]
+
+
 def _settled(server) -> dict:
     """The process once the work after the last change is done with the model before it, or what it
     still holds when that takes too long."""
@@ -192,6 +201,7 @@ def test_thirty_rebuilds_leave_no_old_model_and_no_growth(server, capsys):
     _read(server, 0)
     first = _settled(server)
     say(f"before: {process.memory_info().rss // 2**20} MiB, {first['objects']} objects")
+    counted = _counted(server)
     for change in range(1, _REBUILDS + 1):
         began = time.monotonic()
         _change(server, change)
@@ -208,4 +218,7 @@ def test_thirty_rebuilds_leave_no_old_model_and_no_growth(server, capsys):
     say(f"after: {process.memory_info().rss // 2**20} MiB, {last['objects']} objects")
     say("the oldest model is held by:", *last["oldest_model_held_by"])
     assert last["old_models"] == 0, last["oldest_model_held_by"]
-    assert last["objects"] < first["objects"] * 1.10, (first["objects"], last["objects"])
+    grew = {t: n - counted.get(t, 0) for t, n in _counted(server).items()}
+    grown = sorted(((n, t) for t, n in grew.items() if n > 0), reverse=True)[:20]
+    say("grew since before, by type:", *(f"{n} {t}" for n, t in grown))
+    assert last["objects"] < first["objects"] * 1.10, (first["objects"], last["objects"], grown)

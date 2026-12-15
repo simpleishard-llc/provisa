@@ -231,6 +231,21 @@ def _grown(marked: set[int]) -> dict[str, Any]:
     return {"types": dict(by_type.most_common(12)), "held_by": dict(ends.most_common())}
 
 
+#: How many types :func:`_counted` answers, the most numerous first.
+_COUNTED = 60
+
+
+def _counted(_marked: set[int]) -> dict[str, Any]:
+    """How many objects of each type there are now, the most numerous :data:`_COUNTED`: two counts
+    taken apart say what grew between them, with no walk to the holders, which a long process
+    takes minutes over (:func:`_grown`)."""
+    gc.collect()
+    by_type = collections.Counter(
+        f"{type(o).__module__}.{type(o).__qualname__}" for o in gc.get_objects()
+    )
+    return {"types": dict(by_type.most_common(_COUNTED))}
+
+
 def _runtimes() -> dict[str, Any]:
     """The org runtimes this process serves, and the ones it keeps though it serves them no more,
     each with the objects that keep it (:func:`holders`); how many governed models it keeps that
@@ -288,14 +303,14 @@ def mount(app: Any) -> None:
         stacks: bool = False,
         hold: bool = False,
         runtimes: bool = False,
-        objects: Literal["mark", "grown"] | None = None,
+        objects: Literal["mark", "grown", "count"] | None = None,
     ) -> dict[str, Any]:
         if stacks:
             # What each thread is doing, without a snapshot: the next growth reading still
             # compares against the last one.
             return {"stacks": _thread_stacks()}
         if objects is not None:
-            read = _mark if objects == "mark" else _grown
+            read = {"mark": _mark, "grown": _grown, "count": _counted}[objects]
             return await asyncio.get_running_loop().run_in_executor(worker, read, marked)
         if runtimes:
             return await asyncio.get_running_loop().run_in_executor(worker, _runtimes)

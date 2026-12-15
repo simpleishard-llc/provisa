@@ -372,3 +372,26 @@ def test_a_returned_functions_frame_is_walked_past_to_what_keeps_it():
         del held_sizes.__dict__["_refusals_of_test"]
     assert not chain[-1].startswith("frame "), chain
     assert "held_sizes['_refusals_of_test']" in chain[-1], chain
+
+
+def test_a_count_answers_each_types_objects_with_no_walk_to_their_holders(monkeypatch):
+    """Two counts taken apart say what grew between them, in the time one pass over the heap takes:
+    a walk to the holders of what grew took minutes of a 30-rebuild test (run 49436095425)."""
+    from provisa.core import held_sizes
+
+    class Entry:
+        pass
+
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    client = TestClient(_app())
+    walked: list[int] = []
+    referrers = leak_probe.gc.get_referrers
+    monkeypatch.setattr(
+        leak_probe.gc, "get_referrers", lambda *o: walked.append(len(o)) or referrers(*o)
+    )
+    before = client.get("/debug/leak-probe?objects=count").json()["types"]
+    monkeypatch.setitem(held_sizes.__dict__, "_entries_of_test", [Entry() for _ in range(5000)])
+    after = client.get("/debug/leak-probe?objects=count").json()["types"]
+    named = next(t for t in after if t.endswith("Entry"))
+    assert after[named] - before.get(named, 0) == 5000
+    assert not walked
