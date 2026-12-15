@@ -660,10 +660,10 @@ def _without_comments(
 def _in_literals(
     literals: list[_Literal], spans: Iterable[tuple[tuple[int, int], str]]
 ) -> list[tuple[int, int, str]]:
-    """What of ``spans`` (each with its rule's name) is replaced: a literal's whole value where one
-    begins at its opening (the literal stands where a credential does), and the part inside a
-    literal's value of one that begins in it. Nothing outside a literal: what the statement names
-    is never replaced."""
+    """What of ``spans`` (each with its rule's name) is replaced: a literal's whole value where a
+    credential's position begins at its opening (the literal stands where a credential does), and
+    one that lies inside a literal's value. Nothing outside a literal: what the statement names is never replaced, and
+    one read past a literal's end was read across what the statement says."""
     starts = [literal.start for literal in literals]
     found = []
     for (start, end), name in spans:
@@ -671,10 +671,10 @@ def _in_literals(
         if i < 0:
             continue
         literal = literals[i]
-        if start <= literal.opened and literal.opened < literal.closed:
+        if name == CREDENTIAL_FIELD.name and start <= literal.opened < literal.closed:
             found.append((literal.opened, literal.closed, name))
-        elif start < literal.closed:
-            found.append((start, min(end, literal.closed), name))
+        elif literal.opened <= start and end <= literal.closed:
+            found.append((start, end, name))
     return found
 
 
