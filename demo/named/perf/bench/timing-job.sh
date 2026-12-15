@@ -163,7 +163,8 @@ for stage in $STAGES; do
     # The VM ends at 230 minutes: the timed rounds stop starting at 200 from now, less the setup.
     BUDGET=$(( 200 * 60 - $(cut -d. -f1 /proc/uptime) ))
     step smoke-engines engine smoke-engines --scale 0.1 --rounds 1 --clients 1 2 --timeout-s 60
-    step engines engine "engines-sf$SCALE" --scale "$SCALE" --budget-s "$BUDGET";;
+    # the step is named as its results directory: the sync fetches out/STEP
+    step "engines-sf$SCALE" engine "engines-sf$SCALE" --scale "$SCALE" --budget-s "$BUDGET";;
   raw)
     step smoke-raw bench raw_bench.py smoke-raw --sizes 1 100 --clients 1 64 --rounds 1 \
       --warmup-s 0.5 --window-s 1

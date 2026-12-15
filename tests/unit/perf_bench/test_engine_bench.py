@@ -403,7 +403,8 @@ def test_the_engine_comparison_is_a_stage_of_the_timed_run(tmp_path: Path) -> No
     job = ["bash", str(out / "timing-job.sh")]
     subprocess.run(job, check=True, env=os.environ | {"HOME": str(home), "REF": "abc"})
     steps = (home / "steps").read_text().splitlines()
-    assert [s.split()[0] for s in steps] == ["setup", "smoke-engines", "engines"]
+    # A step's results are fetched from the directory named as the step: each writes to its own.
+    assert [s.split()[0] for s in steps] == ["setup", "smoke-engines", "engines-sf10"]
     assert steps[1].startswith("smoke-engines engine smoke-engines --scale 0.1 ")
-    assert steps[2].startswith("engines engine engines-sf10 --scale 10 --budget-s ")
+    assert steps[2].startswith("engines-sf10 engine engines-sf10 --scale 10 --budget-s ")
     assert int(steps[2].split()[-1]) <= 200 * 60
