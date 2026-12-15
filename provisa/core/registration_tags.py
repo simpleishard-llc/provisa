@@ -40,7 +40,9 @@ REQ-2282, REQ-1923 (amended 2026-12-12): a connector that reads an application s
 ``natural_language`` for its prose columns (:func:`on_columns`), so its text is embedded, scanned
 for entities and found by text search with no further step. What a source supplies is shown before
 the table is registered (:func:`offered`), and a registration may keep only some of it
-(:func:`keeping`). A branded source's are its brand's (``SourceDescriptor.brand_tags``). Which
+(:func:`keeping`). A branded source's are its brand's (``SourceDescriptor.brand_tags``). An
+application whose tables are the customer's own tags by the field type its connector gives
+(:func:`prose_by_field_type`). Which
 source types and brands are applications is listed in ``provisa.sources.applications``.
 
 What the source supplied is recorded on the table (``registered_tables.source_tags``), so a
@@ -287,6 +289,40 @@ def declared_prose(
         PROSE_TAG,
         [c.name for c in table.columns if apply_sql_name(c.name) in wanted],
     )
+
+
+class FieldTypeNotGiven(ValueError):
+    """A column of a table whose prose is told by field type has no field type given for it."""
+
+    code = "tag.field_type_not_given"
+
+    def __init__(self, table_name: str, columns: "list[str]") -> None:
+        super().__init__(
+            f"table {table_name!r}: no field type is given for columns {columns}, so whether they "
+            "are prose cannot be told"
+        )
+        self.params = {"table": table_name, "columns": columns}
+
+
+def prose_by_field_type(
+    table: Any, field_types: Mapping[str, str], prose_types: "Iterable[str]"
+) -> SuppliedTags:
+    """REQ-2282: ``natural_language`` on each column of ``table`` (a Table being registered) whose
+    field type, as its application names it and its connector gives it (``field_types``, by
+    column name), is one of ``prose_types`` (``provisa.sources.applications.PROSE_FIELD_TYPES``):
+    for an application whose tables are the customer's own. The type is compared as the
+    application spells it. A column with no field type given is refused by name; a table's
+    parameter (``_nf_<name>``) needs none and takes no tag."""
+    prose = frozenset(prose_types)
+    columns = [
+        c.name
+        for c in table.columns
+        if getattr(c, "native_filter_type", None) is None and not c.name.startswith("_nf_")
+    ]
+    untyped = [name for name in columns if name not in field_types]
+    if untyped:
+        raise FieldTypeNotGiven(table.table_name, untyped)
+    return on_columns(table, PROSE_TAG, [name for name in columns if field_types[name] in prose])
 
 
 async def supplied_by_source(
