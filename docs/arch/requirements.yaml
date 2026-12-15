@@ -99052,6 +99052,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - tests/unit/test_access_review.py
   - tests/integration/test_access_review_api.py
   - provisa-ui/src/__tests__/AccessReviews.test.tsx
+  - tests/unit/test_revocation_wording_translated.py
   since: 2026-11
   target: 2026-Q4
   group: 1. Access Governance & Security

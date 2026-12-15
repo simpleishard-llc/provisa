@@ -27302,7 +27302,7 @@ Maintainer 2026-11-20. Access review. Provisa produces an access review, on dema
 
 **Code:** —
 
-**Tests:** `tests/unit/test_access_review.py`, `tests/integration/test_access_review_api.py`, `provisa-ui/src/__tests__/AccessReviews.test.tsx`
+**Tests:** `tests/unit/test_access_review.py`, `tests/integration/test_access_review_api.py`, `provisa-ui/src/__tests__/AccessReviews.test.tsx`, `tests/unit/test_revocation_wording_translated.py`
 
 ## 4. Source Connectors
 
