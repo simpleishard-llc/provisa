@@ -91,11 +91,23 @@ async def build_live_config(sections: list[str] | None = None) -> dict:
     async with pool.acquire() as conn:
         model = await store_model(conn)
         own_naming = await stored_org_naming(conn)
-    cfg = with_store_model(read_config(), model)
+    cfg = with_store_model(deployment_file(), model)
     cfg["naming"] = exported_naming(cfg["naming"], own_naming)
     if sections is not None:
         cfg = only_sections(cfg, sections)
     return _plain(cfg)
+
+
+def deployment_file() -> dict:  # REQ-1669, REQ-1919
+    """The deployment's file as the start reads it, its ``includes:`` fragments spliced in. The
+    written model states every section a fragment contributed, so what it writes names no
+    fragment: carried over, a fragment would add its sections a second time as the file is read."""
+    from provisa.core.config_loader import read_config_spliced
+
+    path = config_path()
+    if not path.exists():  # REQ-120: a first-run install starts with no file; it states nothing
+        return {}
+    return read_config_spliced(path)
 
 
 def _as_file(cfg: dict) -> dict:  # REQ-474

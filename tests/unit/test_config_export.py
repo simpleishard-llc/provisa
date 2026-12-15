@@ -50,7 +50,7 @@ async def _run(
     # (SIGSEGV) on a with-statement of this many context managers in an async function.
     with contextlib.ExitStack() as stack:
         if base is not None:  # else the deployment's file, as config_path names it
-            stack.enter_context(patch.object(config_export, "read_config", lambda: base))
+            stack.enter_context(patch.object(config_export, "deployment_file", lambda: base))
         stack.enter_context(
             patch(
                 "provisa.api.admin.schema_helpers._get_pool",

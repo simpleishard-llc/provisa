@@ -94,10 +94,9 @@ def _merge_fragment(base: dict, fragment: dict, fragment_path: Path) -> None:  #
             )
 
 
-def read_config_with_includes(
-    path: str | Path, _seen: frozenset[Path] = frozenset()
-) -> dict:  # REQ-1669
-    """Read a YAML config and splice in its ``includes:`` fragments, recursively.
+def read_config_spliced(path: str | Path, _seen: frozenset[Path] = frozenset()) -> dict:  # REQ-1669
+    """Read a YAML config and splice in its ``includes:`` fragments, recursively: the file as the
+    start reads it, with nothing else done to it.
 
     Paths resolve relative to the including file. A file that includes itself (directly or through
     another fragment) is refused. The ``includes`` key never survives into the returned dict.
@@ -105,12 +104,6 @@ def read_config_with_includes(
     file_path = Path(path).resolve()
     if file_path in _seen:
         raise ValueError(f"config include cycle at {file_path}")
-    if not _seen:
-        from provisa.core.config_location import note_config_changed
-
-        # A config file is being (re)loaded — startup, a rebuild: parsed copies held in memory
-        # (the request path's platform config) are replaced at their next use.
-        note_config_changed()
     with open(file_path, encoding="utf-8") as f:
         raw = yaml.safe_load(f) or {}
     if not isinstance(raw, dict):
@@ -122,10 +115,21 @@ def read_config_with_includes(
         inc_path = Path(inc)
         if not inc_path.is_absolute():
             inc_path = file_path.parent / inc_path
-        fragment = read_config_with_includes(inc_path, _seen | {file_path})
+        fragment = read_config_spliced(inc_path, _seen | {file_path})
         _merge_fragment(raw, fragment, inc_path)
-    if not _seen:
-        commit_time_columns(views_as_tables(raw))
+    return raw
+
+
+def read_config_with_includes(path: str | Path) -> dict:  # REQ-1669
+    """Load a config file (:func:`read_config_spliced`): parsed copies held in memory are
+    replaced at their next use, and its ``views:`` become tables."""
+    from provisa.core.config_location import note_config_changed
+
+    # A config file is being (re)loaded — startup, a rebuild: parsed copies held in memory
+    # (the request path's platform config) are replaced at their next use.
+    note_config_changed()
+    raw = read_config_spliced(path)
+    commit_time_columns(views_as_tables(raw))
     return raw
 
 
