@@ -105,7 +105,7 @@ def server(tmp_path_factory):
             "PROVISA_DATA_DIR": str(work / "data"),
             "PROVISA_LEAK_PROBE": "1",
             # The tables declare no foreign key, and looking for one reads every table of the
-            # source once for each of them: 90,000 reads, which outlast the start's limit.
+            # source once for each of them (#428): 90,000 reads, which outlast the start's limit.
             "PROVISA_AUTO_TRACK_FK": "false",
         },
     )
