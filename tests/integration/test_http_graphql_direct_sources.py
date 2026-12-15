@@ -526,3 +526,43 @@ def test_a_kept_read_ends_at_its_deadline_and_with_its_client_and_gives_back_its
             answer = _ask(server, query, variables)
             assert answer.status == 200, answer
         assert _state(server)["served"] == served + _POOL_MAX + 1
+
+
+@pytest.mark.requires_mariadb
+def test_a_kept_read_that_waits_for_a_connection_waits_as_long_as_pythons_does(postgres):
+    """More reads at once than the source's pool holds: on Python's own path the one left over
+    waits for a connection as long as the pool waits (``BlockingPool.getconn``, its driver's
+    ``_ACQUIRE_TIMEOUT``) and is answered that none was returned (500), the others at the
+    request's deadline (504). A kept read's run waits in its source's line for one of as many
+    threads as the pool holds, and is answered as Python answers it."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from provisa.executor.drivers.mysql import MySQLDriver
+    from tests.unit.test_http_graphql_adapter import _set, _until
+
+    timeout = MySQLDriver._ACQUIRE_TIMEOUT + 6
+    source = _mariadb()
+    source = source._replace(config={**source.config, "pool_max": _POOL_MAX, "pool_min": 1})
+    query, variables = _READS["rows"]
+    with _launched(postgres, source, "provisa_kept_pool_wait") as server:
+        _set(server, limits__request_timeout=timeout)
+        try:
+            _kept(server, query, variables)
+
+            def at_once(**headers: str) -> list[tuple[int, bytes]]:
+                def one(_: int) -> tuple[int, bytes]:
+                    answer = _ask(server, query, variables, **headers)
+                    return answer.status, answer.body
+
+                with _mariadb_locked() as waiting:
+                    with ThreadPoolExecutor(_POOL_MAX + 1) as pool:
+                        answers = list(pool.map(one, range(_POOL_MAX + 1)))
+                    _until(lambda: waiting() == 0)
+                return sorted(answers)
+
+            pythons = at_once(**_PYTHONS)
+            assert [status for status, *_ in pythons] == [500] + [504] * _POOL_MAX, pythons
+            kept = at_once()
+            assert kept == pythons
+        finally:
+            _set(server, limits__request_timeout=None)

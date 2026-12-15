@@ -116,10 +116,7 @@ class BlockingPool(Generic[C]):
                     break
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or not self._cond.wait(remaining):
-                    raise PoolTimeout(
-                        f"{self._name}: no connection returned within {wait_s:.1f}s "
-                        f"(all {self._maxsize} checked out)"
-                    )
+                    raise self.timed_out(wait_s)
         try:
             return self._create()
         except BaseException:
@@ -127,6 +124,13 @@ class BlockingPool(Generic[C]):
                 self._created -= 1
                 self._cond.notify()
             raise
+
+    def timed_out(self, wait_s: float) -> PoolTimeout:
+        """What a borrower that waited ``wait_s`` for a connection is told when none was returned."""
+        return PoolTimeout(
+            f"{self._name}: no connection returned within {wait_s:.1f}s "
+            f"(all {self._maxsize} checked out)"
+        )
 
     def putconn(self, conn: C) -> None:
         with self._cond:

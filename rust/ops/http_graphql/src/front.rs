@@ -173,12 +173,19 @@ pub type Thrown = Box<dyn std::any::Any + Send>;
 pub struct Started {
     pub parts: mpsc::Receiver<Part>,
     pub run: Box<dyn Cancel>,
+    /// By when a thread of Python's must have taken it: as long as the source's pool has a
+    /// borrower wait for a connection, or the request's deadline if sooner (REQ-2404).
+    pub taken_by: Instant,
 }
 
 /// Ends a run the request no longer waits for.
 pub trait Cancel: Send {
     /// Its statement is cancelled through its driver, as Python cancels one whose client left.
     fn cancel(&self, why: Cancelled);
+    /// When no thread of Python's has taken it, none ever will: the exception the source's pool
+    /// raises at a borrower that waited as long for a connection, and what it says. None once
+    /// taken: Python's own wait for a connection bounds the rest.
+    fn untaken(&self) -> Option<(String, Thrown)>;
 }
 
 /// A source's statements run by its Python driver, on threads of Python's, through its own pool.

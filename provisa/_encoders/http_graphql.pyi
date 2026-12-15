@@ -103,10 +103,14 @@ class Line:
     """A source's statements as its Python driver runs them: the line the threads of Python's
     that run them take each run from."""
 
-    def __new__(cls, adapter: Adapter) -> Line: ...
+    def __new__(cls, adapter: Adapter, wait_s: float) -> Line:
+        """``wait_s``: how long the source's pool has a borrower wait for a connection, which is
+        as long as a run waits to be taken: one not taken by then is answered as that borrower
+        is (``reader.no_connection(wait_s)``)."""
+
     def take(self, timeout_s: float) -> Job | None:
         """The next run, waiting at most ``timeout_s`` for one; None when there is none, or the
-        line is closed."""
+        line is closed. A run whose request no longer waits for it to be taken is not given."""
 
     def close(self) -> None:
         """Runs nothing more: each run still waiting is Python's, as its request is."""

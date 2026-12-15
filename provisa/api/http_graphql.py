@@ -1211,7 +1211,7 @@ class _DriverRead:
                     text = _encoded(lambda: writer.push(row_batches([batch], kinds)))
                     if text and not job.send(text, read):
                         return
-                tail, rows, _joined, truncated = _encoded(writer.finish)
+                tail, rows, _joined, truncated = _after_read(lambda: _encoded(writer.finish))
                 job.done(tail, read, rows, _warnings(truncated))
                 return
             batches = []
@@ -1219,18 +1219,47 @@ class _DriverRead:
                 read += len(batch)
                 batches.append(batch)
             if self.kind == "aggregate":
-                assert self.alias is not None  # _kept_field
-                body = graphql_aggregate(
-                    row_batches(batches, kinds), self.columns, self.alias, self.written_by
+                alias = self.alias
+                assert alias is not None  # _kept_field
+                body = _after_read(
+                    lambda: graphql_aggregate(
+                        row_batches(batches, kinds), self.columns, alias, self.written_by
+                    )
                 )
                 job.done(body, read, 0, [])
                 return
-            answer = graphql_field(
-                row_batches(batches, kinds), self.columns, self.limit, self.written_by
+            answer = _after_read(
+                lambda: graphql_field(
+                    row_batches(batches, kinds), self.columns, self.limit, self.written_by
+                )
             )
-            job.done(single_row_body(answer), read, answer.rows or 0, _warnings(answer.truncated))
+            body = _after_read(lambda: single_row_body(answer))
+            job.done(body, read, answer.rows or 0, _warnings(answer.truncated))
         finally:
             _now(stream.close())
+
+    def no_connection(self, wait_s: float) -> BaseException:
+        """What the source's pool tells a borrower that waited ``wait_s`` for a connection: a
+        run no thread took in as long is answered so (REQ-2404), as Python's own path is."""
+        return self.driver.no_connection(wait_s)
+
+
+class _Unwritten(Exception):  # noqa: N818 -- what it says, not an error's name
+    """The rows were read whole, and writing their answer failed: on Python's own path that
+    failure is the request's, after its read (the audit row says the read succeeded), never the
+    read's own."""
+
+
+def _after_read(write: Any) -> Any:  # noqa: ANN401 -- what ``write`` returns
+    """``write()``, an answer written from rows read whole; its failure, :class:`_Unwritten`."""
+    from provisa.core.json_refusal import JsonRefused
+
+    try:
+        return write()
+    except JsonRefused:
+        raise
+    except Exception as exc:
+        raise _Unwritten(str(exc)) from exc
 
 
 def _warnings(truncated: list[str]) -> list[str]:
@@ -1273,6 +1302,9 @@ def _run(job: Any) -> None:  # noqa: ANN401 -- http_graphql.Job
     except Exception as exc:
         if deadline is not None and deadline.fired:
             job.expired()
+        elif isinstance(exc, _Unwritten):
+            # The request is Python's own, which reads the rows and fails writing them there.
+            job.refused(str(exc))
         else:
             job.raised(str(exc), exc)
     finally:
@@ -1288,7 +1320,8 @@ class _Line:
     def __init__(self, adapter: http_graphql.Adapter, driver: Any, source_id: str) -> None:
         self.driver = driver
         self.source_id = source_id
-        self.line = http_graphql.Line(adapter)
+        # A run waits to be taken as long as the pool has a borrower wait for a connection.
+        self.line = http_graphql.Line(adapter, driver._ACQUIRE_TIMEOUT)
         self.threads = [
             threading.Thread(target=self._serve, name=f"http-graphql-{source_id}-{n}", daemon=True)
             for n in range(driver.pool_max)

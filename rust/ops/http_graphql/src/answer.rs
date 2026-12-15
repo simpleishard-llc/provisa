@@ -470,10 +470,11 @@ impl Source {
         limits: &mut Limits<'_, C>,
         sending: &mut Sending<'_>,
     ) -> Result<(Said, u64), Stopped> {
-        let Some(Started { mut parts, run }) = statements.start(values, limits.until) else {
+        let Some(Started { mut parts, run, taken_by }) = statements.start(values, limits.until) else {
             return Err(Stopped::Python);
         };
         let until = limits.until;
+        let mut waiting = true;
         loop {
             let over = limits.over;
             let part = tokio::select! {
@@ -486,6 +487,15 @@ impl Source {
                         Cancelled::ClientGone => Failure::ClientGone,
                         Cancelled::Deadline => Failure::Deadline,
                     }));
+                }
+                // It waited for a connection as long as Python's pool has a borrower wait: it is
+                // answered as Python's own path answers that borrower.
+                () = sleep_until(taken_by.into()), if waiting => {
+                    waiting = false;
+                    match run.untaken() {
+                        Some((said, error)) => return Err(Stopped::Raised(said, error)),
+                        None => continue,
+                    }
                 }
                 // Python's own deadline is the same: its statement is cancelled there.
                 () = sleep_until(until.into()) => return Err(Stopped::Source(Failure::Deadline)),

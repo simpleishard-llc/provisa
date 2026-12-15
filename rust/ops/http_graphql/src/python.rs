@@ -40,8 +40,8 @@ mod here {
 
     use crate::{
         json, Adapter, Ask, Cached, Cancel, Connection, Connections, Encoder, Fault, Field, Front, HitHeaders, Org,
-        Part, Pending, Reads, Recorder, Run, Said, Secured, Seen, Served, Started, Statements, Tracer, Unwritten,
-        Writing,
+        Part, Pending, Reads, Recorder, Run, Said, Secured, Seen, Served, Started, Statements, Thrown, Tracer,
+        Unwritten, Writing,
     };
 
     /// What a kept plan costs beside its texts: its slots, its encoder's plan, its records.
@@ -158,9 +158,11 @@ mod here {
         }
     }
 
-    /// Whether a run's client has left, and the deadline Python runs it under once it has begun.
+    /// Whether a run's client has left, whether a thread of Python's has taken it, and the
+    /// deadline Python runs it under once it has begun.
     struct Begun {
         left: bool,
+        taken: bool,
         deadline: Option<Py<PyAny>>,
     }
 
@@ -179,6 +181,10 @@ mod here {
     struct Asked {
         begun: Arc<Mutex<Begun>>,
         cancels: Arc<Cancels>,
+        /// What runs the statement: http_graphql._DriverRead, which says what its source's pool
+        /// raises at a borrower that waited `wait_s` for a connection.
+        reader: Arc<Py<PyAny>>,
+        wait_s: f64,
     }
 
     impl Asked {
@@ -200,6 +206,28 @@ mod here {
                 self.leave();
             }
         }
+
+        fn untaken(&self) -> Option<(String, Thrown)> {
+            {
+                let mut begun = self.begun.lock().unwrap_or_else(PoisonError::into_inner);
+                if begun.taken {
+                    return None;
+                }
+                begun.left = true;
+            }
+            Python::with_gil(|py| {
+                let error = match self.reader.call_method1(py, "no_connection", (self.wait_s,)) {
+                    Ok(error) => error,
+                    // What failed in saying it is what the request raises.
+                    Err(failed) => failed.into_value(py).into_any(),
+                };
+                let said = match error.bind(py).str() {
+                    Ok(said) => said.to_string(),
+                    Err(failed) => failed.to_string(),
+                };
+                Some((said, Box::new(error) as Thrown))
+            })
+        }
     }
 
     impl Drop for Asked {
@@ -217,6 +245,8 @@ mod here {
         any: Condvar,
         closed: AtomicBool,
         cancels: Arc<Cancels>,
+        /// How long the source's pool has a borrower wait for a connection.
+        wait: Duration,
     }
 
     impl Runs {
@@ -238,8 +268,9 @@ mod here {
     impl Statements for Lined {
         fn start(&self, values: Vec<Value>, until: Instant) -> Option<Started> {
             let (parts, given) = mpsc::channel(1);
-            let begun = Arc::new(Mutex::new(Begun { left: false, deadline: None }));
+            let begun = Arc::new(Mutex::new(Begun { left: false, taken: false, deadline: None }));
             let line = &self.line;
+            let taken_by = until.min(Instant::now() + line.wait);
             {
                 let mut jobs = line.held();
                 // Looked at under the lock `close` empties the line with.
@@ -249,7 +280,9 @@ mod here {
                 jobs.push_back(Job { reader: self.reader.clone(), values, until, parts, begun: begun.clone() });
             }
             line.any.notify_one();
-            Some(Started { parts: given, run: Box::new(Asked { begun, cancels: line.cancels.clone() }) })
+            let wait_s = taken_by.saturating_duration_since(Instant::now()).as_secs_f64();
+            let asked = Asked { begun, cancels: line.cancels.clone(), reader: self.reader.clone(), wait_s };
+            Some(Started { parts: given, run: Box::new(asked), taken_by })
         }
 
         fn closed(&self) -> bool {
@@ -264,18 +297,22 @@ mod here {
 
     #[pymethods]
     impl PyLine {
+        /// `wait_s`: how long the source's pool has a borrower wait for a connection, which is as
+        /// long as a run waits here to be taken.
         #[new]
-        fn new(adapter: &PyAdapter) -> Self {
-            Self(Arc::new(Runs {
+        fn new(adapter: &PyAdapter, wait_s: f64) -> PyResult<Self> {
+            Ok(Self(Arc::new(Runs {
                 jobs: Mutex::default(),
                 any: Condvar::new(),
                 closed: AtomicBool::new(false),
                 cancels: adapter.3.clone(),
-            }))
+                wait: seconds("wait_s", wait_s)?,
+            })))
         }
 
         /// The next run, waiting at most `timeout_s` for one; None when there is none, or the line
-        /// is closed. A run whose request has stopped waiting is not given.
+        /// is closed. A run whose request has stopped waiting, or no longer waits for it to be
+        /// taken, is not given.
         fn take(&self, py: Python<'_>, timeout_s: f64) -> PyResult<Option<PyJob>> {
             let timeout = seconds("timeout_s", timeout_s)?;
             let waiting = self.0.clone();
@@ -286,9 +323,16 @@ mod here {
                     .wait_timeout_while(held, timeout, |jobs| jobs.is_empty() && !waiting.closed())
                     .unwrap_or_else(PoisonError::into_inner);
                 while let Some(job) = held.pop_front() {
-                    if !job.parts.is_closed() {
-                        return Some(job);
+                    if job.parts.is_closed() {
+                        continue;
                     }
+                    let mut begun = job.begun.lock().unwrap_or_else(PoisonError::into_inner);
+                    if begun.left {
+                        continue;
+                    }
+                    begun.taken = true;
+                    drop(begun);
+                    return Some(job);
                 }
                 None
             });
@@ -955,10 +999,12 @@ mod here {
         fn asked(py: Python<'_>) -> (PyJob, Asked, Arc<Cancels>, mpsc::Receiver<Part>) {
             let cancels = Arc::new(Cancels::default());
             let (parts, given) = mpsc::channel(1);
-            let begun = Arc::new(Mutex::new(Begun { left: false, deadline: None }));
+            let begun = Arc::new(Mutex::new(Begun { left: false, taken: false, deadline: None }));
             let until = Instant::now() + Duration::from_secs(30);
-            let job = Job { reader: Arc::new(py.None()), values: Vec::new(), until, parts, begun: begun.clone() };
-            (PyJob(Mutex::new(Some(job))), Asked { begun, cancels: cancels.clone() }, cancels, given)
+            let reader = Arc::new(py.None());
+            let job = Job { reader: reader.clone(), values: Vec::new(), until, parts, begun: begun.clone() };
+            let asked = Asked { begun, cancels: cancels.clone(), reader, wait_s: 10.0 };
+            (PyJob(Mutex::new(Some(job))), asked, cancels, given)
         }
 
         #[test]
@@ -994,6 +1040,30 @@ mod here {
                 assert!(matches!(given.try_recv(), Ok(Part::Deadline)));
                 drop(asked);
                 assert!(cancels.take(Duration::ZERO).is_empty());
+            });
+        }
+
+        #[test]
+        fn a_run_no_thread_took_in_time_runs_nothing_and_its_request_is_given_an_exception() {
+            pyo3::prepare_freethreaded_python();
+            Python::with_gil(|py| {
+                let (job, asked, _cancels, _given) = asked(py);
+                // The reader here says nothing of a pool: what failed in asking it is given.
+                let (said, thrown) = py.allow_threads(|| asked.untaken()).expect("never taken");
+                assert!(said.contains("no_connection"), "{said}");
+                assert!(thrown.downcast::<Py<PyAny>>().is_ok());
+                assert!(!job.begin(py.None()));
+            });
+        }
+
+        #[test]
+        fn a_run_a_thread_took_waits_on_for_its_parts() {
+            pyo3::prepare_freethreaded_python();
+            Python::with_gil(|py| {
+                let (job, asked, _cancels, _given) = asked(py);
+                job.held().as_ref().expect("held").begun.lock().expect("begun").taken = true;
+                assert!(py.allow_threads(|| asked.untaken()).is_none());
+                assert!(job.begin(py.None()));
             });
         }
 
