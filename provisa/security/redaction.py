@@ -881,12 +881,12 @@ def _sql_credential_positions(text: str, parts: _Parts, depth: int = 0) -> list[
     - after PASSWORD, sslpassword or a quoted name of either, and after a credential's field name
       and ``=`` (or another join), the value of the literal that follows in any form Postgres reads
       (plain, ``E``, ``U&``, dollar-quoted), with each literal continued from it after a line break,
-      whatever the value (amended 2026-12-15: a three-character password is still one), and
-      everything to the text's end where that literal never closes;
+      whatever the value (amended 2026-12-15: a three-character password is still one);
     - in a role statement (CREATE [OR REPLACE] or ALTER ROLE, USER or GROUP), the password
       whatever its value looks like: the literal or quoted name after PASSWORD, or the bare word
       there (NULL and MySQL's password options aside); where that word is broken by a parenthesis,
-      everything after PASSWORD to the statement's end. The name the statement creates or alters is
+      everything after PASSWORD to the statement's end, and where the literal never closes,
+      everything after PASSWORD. The name the statement creates or alters is
       no keyword, though it be password;
     - in DuckDB's CREATE SECRET, the value after any key that names a credential, in any case:
       a literal, a quoted name or a bare word, each read as its text;
@@ -943,6 +943,7 @@ def _sql_credential_positions(text: str, parts: _Parts, depth: int = 0) -> list[
             names=taken_whole,
             bare=kind == "secret" or (kind == "set_password" and is_password),
             mysql=kind == "set_password",
+            unclosed=kind == "role" or (is_password and kind == "set_password"),
         )
         if value is None and kind == "role" and is_password and bare and join is None:
             broken = _bare_password(sql, at)
@@ -971,11 +972,13 @@ def _sql_credential_positions(text: str, parts: _Parts, depth: int = 0) -> list[
 _Read = tuple[list[tuple[int, int]], int]
 
 
-def _value(sql: _Statements, at: int, *, names: bool, bare: bool, mysql: bool) -> _Read | None:
+def _value(
+    sql: _Statements, at: int, *, names: bool, bare: bool, mysql: bool, unclosed: bool = True
+) -> _Read | None:
     """The value that begins at ``at`` where a credential stands, whatever it holds, and where
     reading it ended: a literal in any form with each literal continued from it, a quoted name
-    where ``names`` (a string there), a quote never closed (everything to the text's end), or a
-    bare word where ``bare``. Where ``mysql`` the statement is MySQL's, which reads a backslash
+    where ``names`` (a string there), a quote never closed where ``unclosed`` (everything to the
+    text's end: the grammar takes only a password there), or a bare word where ``bare``. Where ``mysql`` the statement is MySQL's, which reads a backslash
     inside a plain literal as an escape: the literal runs to MySQL's closing quote."""
     text = sql.text
     literal = sql.literal_at.get(at)
@@ -990,7 +993,7 @@ def _value(sql: _Statements, at: int, *, names: bool, bare: bool, mysql: bool) -
     name_end = sql.name_at.get(at)
     if names and name_end is not None:
         return [(at + 1, name_end - 1)], name_end
-    if sql.unclosed(at):
+    if unclosed and sql.unclosed(at):
         return [(at, len(text))], len(text)
     if bare and name_end is None:
         word = _BARE_VALUE.match(text, at)

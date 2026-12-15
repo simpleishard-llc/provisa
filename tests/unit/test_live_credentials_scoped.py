@@ -595,15 +595,27 @@ def test_a_statement_of_another_language_keeps_what_it_read(language, statement)
 
 
 @pytest.mark.parametrize(
-    "sql",
+    ("sql", "kept"),
     [
-        "SELECT ssn FROM hr.payroll WHERE note = E'\\'' OR password = 'x'",
-        "SELECT /* /* */ password = ' */ ssn FROM hr.payroll /* ' */",
-        "SELECT ssn FROM hr.payroll WHERE note = $q$ password=' $q$ AND x = '\\'",
+        # The literal after password = is hidden whatever its length (REQ-2087, amended
+        # 2026-12-15); read as the dialect reads E'\\'', it is the only literal there.
+        (
+            "SELECT ssn FROM hr.payroll WHERE note = E'\\'' OR password = 'x'",
+            "SELECT ssn FROM hr.payroll WHERE note = E'\\'' OR password = "
+            "'[REDACTED:credential_field]'",
+        ),
+        (
+            "SELECT /* /* */ password = ' */ ssn FROM hr.payroll /* ' */",
+            "SELECT /* /* */ password = ' */ ssn FROM hr.payroll /* ' */",
+        ),
+        (
+            "SELECT ssn FROM hr.payroll WHERE note = $q$ password=' $q$ AND x = '\\'",
+            "SELECT ssn FROM hr.payroll WHERE note = $q$ password=' $q$ AND x = '\\'",
+        ),
     ],
 )
-def test_a_sql_statement_read_as_its_dialect_reads_it_keeps_what_it_read(sql):
-    assert redaction.redact_statement(sql, "acme", "sql") == sql
+def test_a_sql_statement_read_as_its_dialect_reads_it_keeps_what_it_read(sql, kept):
+    assert redaction.redact_statement(sql, "acme", "sql") == kept
 
 
 @pytest.mark.parametrize(
