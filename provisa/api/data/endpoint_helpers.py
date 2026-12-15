@@ -17,8 +17,8 @@ injection. No dependency on the endpoint route handlers or source executors.
 
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -30,6 +30,7 @@ from provisa.compiler.directives import (
 )
 from provisa.compiler.sql_types import answer_columns
 from provisa.observability.request_facts import DocumentResponse
+from provisa.otel_compat import add_stage_time
 from provisa.executor import stats as _qs_mod
 from provisa.executor.mermaid_label import label as _label
 from provisa.executor.mermaid_label import node_id as _node_id
@@ -132,9 +133,19 @@ class StreamedDocument(StreamingResponse):  # REQ-2399
         from provisa.api.json_response import dumps
 
         sent = False
+        # REQ-1910: what writing the document takes is the request's ``encode`` stage, without the
+        # time the client takes to be sent each chunk.
+        spent, spent_cpu = 0.0, 0.0
+        chunks = aiter(self._chunks)
         try:
             held: bytes | None = None
-            async for chunk in self._chunks:
+            while True:
+                began, began_cpu = time.perf_counter(), time.thread_time()
+                chunk = await anext(chunks, None)
+                spent += time.perf_counter() - began
+                spent_cpu += time.thread_time() - began_cpu
+                if chunk is None:
+                    break
                 if not chunk:
                     continue
                 if held is not None:
@@ -147,6 +158,7 @@ class StreamedDocument(StreamingResponse):  # REQ-2399
             yield held
             sent = True
         finally:
+            add_stage_time("encode", spent, spent_cpu)
             if self._after is not None:
                 await self._after(sent)
 

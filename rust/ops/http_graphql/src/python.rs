@@ -491,8 +491,20 @@ mod here {
     }
 
     /// A template, the client's and the server's addresses, the Host and User-Agent sent, when it
-    /// began in nanoseconds since 1970, how many it took, and how many each root field's read did.
-    type TraceParts = (Py<PyAny>, (String, u16), (String, u16), Option<String>, Option<String>, u64, u64, Vec<u64>);
+    /// began in nanoseconds since 1970, how many it took, how many each root field's read did, the
+    /// rows answered, and for an answer of the response cache how many finding and writing it did.
+    type TraceParts = (
+        Py<PyAny>,
+        (String, u16),
+        (String, u16),
+        Option<String>,
+        Option<String>,
+        u64,
+        u64,
+        Vec<u64>,
+        u64,
+        Option<(u64, u64)>,
+    );
 
     type FailureParts<'py> = (usize, &'static str, String, String, Vec<(u8, Bound<'py, PyBytes>)>);
 
@@ -591,6 +603,8 @@ mod here {
                         began,
                         seen.took.as_nanos() as u64,
                         seen.reads.iter().map(|d| d.as_nanos() as u64).collect(),
+                        seen.rows,
+                        seen.cached.map(|times| (times.read.as_nanos() as u64, times.written.as_nanos() as u64)),
                     )
                 })
                 .collect()

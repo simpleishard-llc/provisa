@@ -1076,11 +1076,15 @@ async def _upsert_single_table(
     # repository refuses it rather than persisting a hole the catalog renders as "unknown".
     # REQ-1965: a column declared natively nested registers as json with its hidden attributes,
     # as admin registration records it.
-    settle_declared_columns(tbl.columns, await _source_kind(conn, tbl, src))
+    kind = await _source_kind(conn, tbl, src)
+    settle_declared_columns(tbl.columns, kind)
+    from provisa.discovery.declared_keys import canonical_keys
+
     # REQ-1921: a configuration carries a withdrawn table as withdrawn.
     await table_repo.upsert(
         conn,
         tbl,
+        declared=canonical_keys(kind, tbl),  # REQ-1923, REQ-2282
         withdrawn=tbl.withdrawn,
         config_foreign_keys=foreign_keys,
     )
@@ -1333,6 +1337,32 @@ async def _place_in_control_plane(conn: "Connection", config: ProvisaConfig) -> 
         tbl.schema_name = active_org_schema(require_current_org(), "")
         if is_checker_source_type(stype):
             await ensure_relation(conn, tbl.table_name)
+
+
+async def registered_identities(  # REQ-2282
+    conn: "Connection", config: ProvisaConfig
+) -> frozenset[tuple[str, str, str]]:
+    """The tables the store holds of the sources ``config``'s tables name, each as (source,
+    schema, table). Read before an apply, it says which of the configuration's tables the apply
+    registers for the first time (:func:`first_registered`)."""
+    if not config.tables:
+        return frozenset()
+    t = registered_tables.c
+    rows = await conn.execute_core(
+        select(t.source_id, t.schema_name, t.table_name).where(
+            t.source_id.in_({tbl.source_id for tbl in config.tables})
+        )
+    )
+    return frozenset((r.source_id, r.schema_name, r.table_name) for r in rows.fetchall())
+
+
+def first_registered(  # REQ-2282
+    config: ProvisaConfig, held: frozenset[tuple[str, str, str]]
+) -> list[Table]:
+    """The tables an apply of ``config`` registered for the first time, in its order. ``held`` is
+    :func:`registered_identities` from before the apply; ``config`` is the one applied, whose
+    tables the apply has given the names they are registered under."""
+    return [t for t in config.tables if (t.source_id, t.schema_name, t.table_name) not in held]
 
 
 async def _rename_replaced_registrations(  # REQ-1919: DEMO ORGANISATIONS ARE THEIR CONFIG

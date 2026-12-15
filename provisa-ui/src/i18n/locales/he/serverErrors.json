@@ -141,7 +141,6 @@
       "unknown_command": "פקודה לא מוכרת '{{name}}'",
       "write_not_admitted": "התפקיד '{{role}}' אינו רשאי לבצע כתיבה זו: כתיבה דורשת את הרשאת הכתיבה, גישת כתיבה לכל עמודה שנכתבת, ושורות שמסנן השורות של התפקיד מתיר.",
       "write_not_supported": "'{{table}}' אינה מקבלת {{operation}}: המקור שלה אינו יכול לבצע זאת",
-      "source_being_rebuilt": "המקור '{{source}}' השתנה והמודל נבנה מחדש איתו: יש לנסות שוב בעוד רגע",
       "source_unbound": "למקור '{{source}}' אין חיבור בסביבה '{{env}}': יש לקשר אותו או להעתיק אותו מחדש מסביבת האב",
       "system_catalog_unavailable": "הקטלוג '{{catalog}}' של המנוע נמצא בתהליך רישום. יש לנסות שוב בעוד רגע.",
       "domain_not_accessible": "לתפקיד '{{role_id}}' אין גישה לתחום '{{domain}}'",
@@ -171,10 +170,11 @@
       "parameter_not_written": "הקשר {{relationship}} מצטרף לפי הפרמטר {{parameter}}, שהצהרה קושרת לערך ולעולם אינה כותבת. כתיבה אינה יוצרת את {{relationship}}.",
       "table_is_withdrawn": "{{table}} הוסרה מהייצור: מחוץ לייצור עד שתוחזר",
       "view_awaits_rule_rebuild": "התצוגה {{view}} נבנית מחדש בעקבות שינוי בכללי השורות של הקלטים שלה. תפקיד זה יוכל לקרוא אותה לאחר שהבנייה תפורסם.",
-      "view_being_rebuilt": "התצוגה {{view}} נבנית מחדש: היא, או תצוגה שהיא קוראת, הוגדרה מחדש מאז שנבנו השורות שלה. ניתן יהיה לקרוא אותה לאחר שהבנייה תסתיים.",
       "parameter_required": "הטבלה '{{table}}' דורשת את הפרמטר או הפרמטרים {{parameters}}: תנו לכל אחד ערך (תנאי WHERE על העמודה שלו ב-SQL, ארגומנט ב-GraphQL).",
       "parameter_wrong_type": "הפרמטר {{parameter}} מקבל ערך מסוג {{type}}; '{{value}}' אינו כזה.",
-      "statement_failed": "ההצהרה נכשלה בתוך השרת ({{kind}}): {{error}}"
+      "statement_failed": "ההצהרה נכשלה בתוך השרת ({{kind}}): {{error}}",
+      "source_being_rebuilt": "המקור '{{source}}' השתנה והמודל נבנה מחדש איתו: יש לנסות שוב בעוד רגע",
+      "view_being_rebuilt": "התצוגה {{view}} נבנית מחדש: היא, או תצוגה שהיא קוראת, הוגדרה מחדש מאז שנבנו השורות שלה. ניתן יהיה לקרוא אותה לאחר שהבנייה תסתיים."
     },
     "discovery": {
       "adapter_missing_discover_schema": "המתאם עבור '{{source_type}}' אינו מממש discover_schema",
@@ -365,8 +365,6 @@
       "rights_not_held": "התפקיד {{role}} כולל את {{rights}}, שאינם בידיך"
     },
     "schema": {
-      "registration_tag": "עמודה {{column}}: רישום מצמיד לעמודה רק את natural_language ואת nl_timestamp. רשמו את הטבלה ואז הצמידו לה את '{{tag}}'.",
-      "tags_at_registration": "עמודה {{column}}: תגים מוצמדים בעת רישום טבלה. בטבלה רשומה, הצמידו או הסירו את התג עצמו.",
       "allowed_domains_updated": "הדומיינים המותרים עודכנו עבור המקור '{{source}}'",
       "analyze_completed": "ANALYZE הושלם עבור {{count}} טבלאות במקור '{{source}}'",
       "analyze_errors": "ANALYZE הושלם עם שגיאות. OK={{ok}} errors={{errors}}",
@@ -588,6 +586,8 @@
       "version_stale_unread": "הטבלה '{{table}}' לא נשמרה: מישהו שינה אותה לאחר שפתחתם אותה, בהגדרות שאינכם יכולים לקרוא. בצעו שוב את השינוי על הטבלה כפי שהיא כעת.",
       "table_state_from_function": "הטבלה '{{table}}' נגזרת מהפונקציה '{{name}}' ומצב השחרור שלה הוא של הפונקציה: היא אינה נמשכת או מוחזרת בפני עצמה",
       "table_region_from_function": "הטבלה '{{table}}' נגזרת מהפונקציה '{{name}}' ויש לה את האזור שלה: היא אינה מועברת לאזור אחר בפני עצמה",
+      "name_reserved_prefix": "השם '{{table}}' שמור: שמות המתחילים ב-_provisa_ שייכים ל-Provisa. השתמשו בשם אחר.",
+      "source_column_reserved_prefix": "השם '{{table}}' שמור: שמות המתחילים ב-_provisa_ שייכים ל-Provisa. כדי לרשום עמודת מקור בשם זה, תנו לעמודה כינוי.",
       "table_name_reserved": "שם הטבלה '{{table}}' שמור: פקודות של דומיין מוגשות תחת 'commands'. רשמו את הטבלה בשם או בכינוי אחר.",
       "domain_stewards_saved": "ה-Stewards של התחום '{{domain}}' נשמרו",
       "table_has_dependents": "הטבלה '{{name}}' עדיין נקראת או מוזכרת על ידי אובייקטים אחרים: יש להוציא אותם משימוש או לשנות אותם תחילה",
@@ -595,12 +595,14 @@
       "table_not_in_graphql": "{{table}} אינה חשופה בסכמת GraphQL המהודרת של אף תפקיד",
       "table_not_in_cypher": "{{table}} אינה חשופה בסכמת הגרף Cypher המהודרת",
       "relationship_column_not_registered": "הקשר '{{relationship}}' מצטרף על עמודה שאינה רשומה בטבלה '{{table}}': {{columns}}. יש לרשום תחילה את העמודה בטבלה.",
-      "key_column_unsized": "לטבלה '{{table}}' יש מפתח על עמודה מספרית ללא דיוק וקנה מידה: {{columns}}. יש להגדיר גודל לעמודה.",
-      "numeric_size_invalid": "העמודה {{table}}.{{column}} מוצהרת כ-'{{declared}}', גודל שעמודה מספרית אינה יכולה לקבל: הדיוק הוא בין 1 ל-76, וקנה המידה הוא בין 0 לדיוק.",
       "role_request_approved": "התפקיד {{role}} אושר עבור {{user}}",
       "column_request_approved": "קריאה הוענקה ל-{{roles}} ב-{{domain}}",
       "relationship_same_entity_unpaired": "לא ניתן לסמן את הקשר '{{relationship}}' כאותה ישות: העמודות מותאמות לפי הסדר, ומספר העמודות {{source_columns}} של {{source}} שונה ממספר העמודות {{target_columns}} של {{target}}",
-      "declared_size_missing": "עמודה '{{column}}': כדי להצהיר על הגודל שלה נדרש טיפוס מספרי עם דיוק ומספר ספרות אחרי הנקודה"
+      "key_column_unsized": "לטבלה '{{table}}' יש מפתח על עמודה מספרית ללא דיוק וקנה מידה: {{columns}}. יש להגדיר גודל לעמודה.",
+      "numeric_size_invalid": "העמודה {{table}}.{{column}} מוצהרת כ-'{{declared}}', גודל שעמודה מספרית אינה יכולה לקבל: הדיוק הוא בין 1 ל-76, וקנה המידה הוא בין 0 לדיוק.",
+      "declared_size_missing": "עמודה '{{column}}': כדי להצהיר על הגודל שלה נדרש טיפוס מספרי עם דיוק ומספר ספרות אחרי הנקודה",
+      "registration_tag": "עמודה {{column}}: רישום מצמיד לעמודה רק את natural_language ואת nl_timestamp. רשמו את הטבלה ואז הצמידו לה את '{{tag}}'.",
+      "tags_at_registration": "עמודה {{column}}: תגים מוצמדים בעת רישום טבלה. בטבלה רשומה, הצמידו או הסירו את התג עצמו."
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",

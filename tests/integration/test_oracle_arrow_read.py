@@ -162,6 +162,25 @@ async def test_a_stream_reads_the_same_rows_from_arrow_batches(driver):
     assert rows == _EXPECTED_ROWS
 
 
+# No column of it is cast in the database, so the statement fetched is, to the letter, the one
+# that was described.
+_LOB_SELECT = _ora(f"SELECT ID, NOTE, NNOTE, PHOTO, LABEL, BORN FROM {_TABLE.upper()} ORDER BY ID")
+_LOB_ROWS = [
+    (Decimal(1), "a long text", "texte", b"\x89PNG", "x", datetime(2026, 1, 2)),
+    (Decimal(2), None, None, None, None, None),
+]
+
+
+async def test_lobs_are_read_by_the_statement_as_it_was_described(driver):
+    for _ in range(3):  # a first read, and one that finds the statement cached
+        assert (await driver.execute(_LOB_SELECT)).rows == _LOB_ROWS
+        stream = await driver.open_stream(_LOB_SELECT)
+        try:
+            assert list(await stream.fetch(10)) == _LOB_ROWS
+        finally:
+            await stream.close()
+
+
 async def test_a_column_null_by_describe_is_read(driver):
     result = await driver.execute(_ora("SELECT NULL AS nothing, 1 AS one FROM DUAL"))
     assert result.column_names == ["nothing", "one"]

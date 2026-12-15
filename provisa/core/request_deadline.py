@@ -460,9 +460,13 @@ class Deadline:
         self.setting = setting
         # The deadline this one sits inside: a stopped clock stops both (``clock_stopped``).
         self.outer = _current.get()
+        # The deadlines that sit inside this one, which end early with it (``expire``).
+        self._inner: set[Deadline] = set()
         self._lock = threading.Lock()
         self._cancels: dict[int, Callable[[], None]] = {}
         self._next = 0
+        # The statements of ``_cancels`` already cancelled: none is cancelled again.
+        self._sent: set[int] = set()
         self._stopped = False
         # Why the budget ended early, when it was not the clock (the process is stopping).
         self._ended: str | None = None
@@ -477,6 +481,11 @@ class Deadline:
         self._raise_due = math.inf
         # What follows this deadline's expiry and has to hear when it moves (``follows``).
         self._followers: list[Callable[[], None]] = []
+        if self.outer is not None:
+            with self.outer._lock:
+                self.outer._inner.add(self)
+                if self.outer._ended is not None:  # it was ended while this one was made
+                    self._ended, self.expires = self.outer._ended, time.monotonic()
         with _live_lock:
             _live.add(self)
         # Watched from creation: expiry is acted on whatever the request is doing at that moment.
@@ -490,9 +499,17 @@ class Deadline:
     def remaining(self) -> float:
         return max(0.0, self.expires - time.monotonic())
 
-    def _fire(self) -> None:
-        with self._lock:
-            cancels = list(self._cancels.values())
+    def _take_cancels(self) -> list[Callable[[], None]]:
+        """The cancels of the statements in flight not cancelled yet, each given once: a driver's
+        cancel names the connection, and a second one can reach what runs there next. Called with
+        the lock held, as the budget is found to have ended: a statement begun after the clock
+        restarts (``_restart_clock``) is not among them."""
+        due = [cancel for key, cancel in self._cancels.items() if key not in self._sent]
+        self._sent.update(self._cancels)
+        return due
+
+    @staticmethod
+    def _fire(cancels: list[Callable[[], None]]) -> None:
         for cancel in cancels:
             try:
                 cancel()
@@ -512,12 +529,13 @@ class Deadline:
             first = not self._cancelled
             self._cancelled = True
             in_statement = bool(self._cancels)
+            cancels = self._take_cancels()
         # 1. The blocking statement in flight, through its driver's cancel — and then time for
         # that to end the request the clean way: the driver raises its own error, the connection
         # stays usable, and whatever was waiting on exactly this deadline (a pool, a queue, a
         # slot) reports its own timeout. The raise below is for what none of that reaches.
         if first:
-            self._fire()
+            self._fire(cancels)
             return _CANCEL_GRACE_S if in_statement else _EXPIRY_GRACE_S
         # 2. Inline work, by raising the timeout in the request's own thread.
         shield = self._working
@@ -578,11 +596,14 @@ class Deadline:
 
     def _restart_clock(self, left: float) -> None:
         """Charge this budget again, with ``left`` seconds of it to go. A request ended meanwhile
-        (:meth:`expire`) stays ended."""
+        (:meth:`expire`) stays ended. One whose stopped clock ran out meanwhile carries on: its
+        next expiry or early end cancels the statement then in flight, as the first would have."""
         with self._lock:
             if self._stopped or self._ended is not None:
                 return
             self.expires = time.monotonic() + left
+            self._cancelled = False
+            self._raise_due = math.inf
             followers = list(self._followers)
         _watchdog.watch(self)
         for follower in followers:
@@ -593,6 +614,9 @@ class Deadline:
             if self._stopped:
                 return
             self._stopped = True
+        if self.outer is not None:
+            with self.outer._lock:
+                self.outer._inner.discard(self)
         _watchdog.forget()
 
     def expired_error(self) -> TimeoutError:
@@ -629,8 +653,12 @@ class Deadline:
 
     def expire(self, reason: str) -> bool:
         """End this budget NOW for ``reason``: the statement in flight is cancelled through its
-        driver and every later statement of the request is refused with ``reason``. False when
-        the request already finished."""
+        driver and every later statement of the request is refused with ``reason``. A tighter
+        budget inside this one (:func:`within`, a role's ``max_query_time_ms``) ends with it: the
+        statement in flight is registered there. A budget that has cancelled its statement, by its
+        clock or by an earlier call, does not cancel it again: a driver's cancel names the
+        connection, and a second one can reach what runs there next. False when the request
+        already finished."""
         with self._lock:
             if self._stopped:
                 return False
@@ -638,7 +666,12 @@ class Deadline:
             self.expires = time.monotonic()
             self._cancelled = True
             in_statement = bool(self._cancels)
-        self._fire()
+            cancels = self._take_cancels()
+            inner = list(self._inner)
+        self._fire(cancels)
+        for tighter in inner:
+            in_statement = in_statement or bool(tighter._cancels)
+            tighter.expire(reason)
         # ... and the request's own thread is raised in, by the watchdog, after the same grace an
         # expiry gives (_at_expiry): a statement in flight ends through its driver's cancel and
         # the request answers it the clean way. Raised at once, the raise landed while that
@@ -669,6 +702,7 @@ class Deadline:
         finally:
             with self._lock:
                 self._cancels.pop(key, None)
+                self._sent.discard(key)
 
 
 class _Watchdog:

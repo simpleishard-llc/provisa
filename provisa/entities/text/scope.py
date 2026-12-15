@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from provisa.core.models import split_tag_id
+from provisa.entities.reading import once
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -132,6 +133,7 @@ def targets(assignments: Iterable[dict], tables: dict[int, dict]) -> list[ScanTa
     return out
 
 
+@once
 async def load_targets(conn: "Connection") -> list[ScanTarget]:
     """Every scan target: each column the model's ``natural_language`` tags name."""
     from sqlalchemy import select

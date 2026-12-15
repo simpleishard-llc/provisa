@@ -146,6 +146,19 @@ pub struct Seen {
     pub took: Duration,
     /// How long each root field's read took.
     pub reads: Vec<Duration>,
+    /// The rows the request's audit record counts.
+    pub rows: u64,
+    /// None for an answer its statements gave.
+    pub cached: Option<CachedTimes>,
+}
+
+/// How long an answer of the response cache took, without the time it was being sent.
+#[derive(Debug, Clone, Copy)]
+pub struct CachedTimes {
+    /// Finding it in the store, whole.
+    pub read: Duration,
+    /// Writing its document, its lists read from the store as they are written.
+    pub written: Duration,
 }
 
 /// Takes what the server's span and the metrics of each of a plan's requests are written from.

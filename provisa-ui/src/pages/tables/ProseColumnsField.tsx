@@ -8,37 +8,217 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { Checkbox, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { FormField } from "../../components/form/FormLayout";
-import { MultiSelect, type MultiSelectOption } from "../../components/MultiSelect";
+import type { TextColumnProposal } from "../../api/admin";
+import { FormChecks, FormField, LabelWithHelp } from "../../components/form/FormLayout";
+import { MultiSelect } from "../../components/MultiSelect";
+import {
+  isProse,
+  isTimestamp,
+  lacksKey,
+  listedColumns,
+  pickedColumns,
+  showsText,
+  type TextChange,
+  type TextTable,
+} from "./proseColumns";
 
-/** REQ-1923 (amended 2026-12-12): the columns the registration tags natural_language, as their
- * source supplies them; one removed here is registered without the tag. */
+const DOCS = "ontology/#text-scanning";
+
+/** A column among every listed table's. */
+const columnId = (table: string, column: string) => JSON.stringify([table, column]);
+
+interface ProseColumnsFieldProps {
+  /** The tables being registered. */
+  tables: TextTable[];
+  onChange: (table: string, change: TextChange) => void;
+  /** Whether the samples of some tables are still being read. */
+  reading?: boolean;
+  /** One table's own form: its columns are not named with it. */
+  single?: boolean;
+}
+
+/** REQ-1923, REQ-2282 (amended 2026-12-12): the columns the registration tags natural_language. A
+ * sampled table lists those its sample proposes, ticked, and those that just missed, each with
+ * its reason; the columns a source supplies, and those of a table no sample was read of, are
+ * picked. */
 export function ProseColumnsField({
-  options,
-  value,
+  tables,
   onChange,
-}: {
-  options: MultiSelectOption[];
-  value: string[];
-  onChange: (columns: string[]) => void;
-}) {
+  reading = false,
+  single = false,
+}: ProseColumnsFieldProps) {
   const { t } = useTranslation();
-  if (options.length === 0) return null; // the sources of these tables supply none
-  return (
-    <FormField
-      size="long"
-      hint={t("proseColumns.hint")}
-      docs="ontology/#text-scanning"
-      data-testid="register-prose-columns"
-    >
-      <MultiSelect
-        label={t("proseColumns.label")}
-        options={options}
-        value={value}
-        onChange={onChange}
-        placeholder={value.length === 0 ? t("proseColumns.none") : undefined}
-      />
-    </FormField>
+  const shown = tables.filter(showsText);
+  const picked = shown.flatMap((table) =>
+    pickedColumns(table).map((c) => ({
+      table: table.table,
+      column: c.name,
+      prose: isProse(c),
+      id: columnId(table.table, c.name),
+      label: single ? c.name : `${table.table}.${c.name}`,
+    })),
   );
+  const value = picked.filter((p) => p.prose).map((p) => p.id);
+  const unread = shown.filter((x) => x.proposal?.status === "not_read").map((x) => x.table);
+  const pick = (kept: string[]) => {
+    for (const { table } of shown) {
+      const changed = picked.filter((p) => p.table === table && p.prose !== kept.includes(p.id));
+      if (changed.length > 0)
+        onChange(table, {
+          prose: Object.fromEntries(changed.map((p) => [p.column, !p.prose])),
+        });
+    }
+  };
+  return (
+    <>
+      {reading && (
+        <FormField size="full" role="status" data-testid="register-prose-reading">
+          <Text size="sm" c="dimmed">
+            {t("proseColumns.reading")}
+          </Text>
+        </FormField>
+      )}
+      {unread.length > 0 && (
+        <FormField size="full" data-testid="register-prose-not-read">
+          <Text size="sm">{t("proseColumns.notRead", { tables: unread.join(", ") })}</Text>
+        </FormField>
+      )}
+      {shown
+        .filter((x) => x.proposal?.status === "failed")
+        .map((x) => (
+          <FormField key={x.table} size="full" data-testid={`register-prose-failed-${x.table}`}>
+            <Text size="sm" c="orange">
+              {t("proseColumns.failed", { table: x.table, error: x.proposal?.error })}
+            </Text>
+          </FormField>
+        ))}
+      {picked.length > 0 && (
+        <FormField
+          size="long"
+          hint={t("proseColumns.hint")}
+          docs={DOCS}
+          data-testid="register-prose-columns"
+        >
+          <MultiSelect
+            label={t("proseColumns.label")}
+            options={picked.map(({ id, label }) => ({ id, label }))}
+            value={value}
+            onChange={pick}
+            placeholder={value.length === 0 ? t("proseColumns.none") : undefined}
+          />
+        </FormField>
+      )}
+      {shown
+        .filter((x) => listedColumns(x.proposal).length > 0)
+        .map((x) => (
+          <SampledColumns key={x.table} {...x} onChange={(change) => onChange(x.table, change)} />
+        ))}
+    </>
+  );
+}
+
+/** A sampled table's columns, ticked or not, each with its reason; the key it lacks; and how an
+ * edited text is found. */
+function SampledColumns({
+  table,
+  columns,
+  proposal,
+  onChange,
+}: TextTable & { onChange: (change: TextChange) => void }) {
+  const { t } = useTranslation();
+  const reasonOf = useReason();
+  if (proposal === null) return null;
+  const { suggestedKey, suggestedTimestamp, updatesFollowed } = proposal;
+  const keyless = lacksKey(columns, proposal);
+  const keyUsed = columns.some((c) => c.name === suggestedKey && c.isPrimaryKey);
+  const timestampUsed = columns.some(isTimestamp);
+  const ticked = (name: string) => !keyless && columns.some((c) => c.name === name && isProse(c));
+  const listed = listedColumns(proposal);
+  const anyTicked = listed.some((c) => ticked(c.name));
+  return (
+    <>
+      <FormField size="full" data-testid={`register-prose-table-${table}`}>
+        <Text component="div" size="sm" fw={500}>
+          <LabelWithHelp
+            label={t("proseColumns.tableLabel", { table })}
+            help={t("proseColumns.help")}
+            docs={DOCS}
+          />
+        </Text>
+        {keyless && (
+          <Text size="sm" c="orange">
+            {t("proseColumns.noKey")}
+            {suggestedKey === null && ` ${t("proseColumns.noKeySuggested")}`}
+          </Text>
+        )}
+      </FormField>
+      <FormChecks
+        column
+        role="group"
+        aria-label={t("proseColumns.tableLabel", { table })}
+        data-testid={`register-prose-ticks-${table}`}
+      >
+        {suggestedKey !== null && (keyless || keyUsed) && (
+          <Checkbox
+            label={t("proseColumns.useKey", { column: suggestedKey })}
+            checked={keyUsed}
+            onChange={(e) => onChange({ key: e.currentTarget.checked })}
+          />
+        )}
+        {listed.map((c) => (
+          <Checkbox
+            key={c.name}
+            label={
+              <Text span size="sm" fw={500}>
+                {c.name}:{" "}
+                <Text span size="sm" fw={400} c="dimmed">
+                  {reasonOf(c)}
+                </Text>
+              </Text>
+            }
+            checked={ticked(c.name)}
+            // A sensitive column's text never goes to the embedding service.
+            disabled={keyless || c.reason === "sensitive"}
+            onChange={(e) => onChange({ prose: { [c.name]: e.currentTarget.checked } })}
+          />
+        ))}
+      </FormChecks>
+      {anyTicked && !updatesFollowed && (
+        <>
+          {!timestampUsed && (
+            <FormField size="full" data-testid={`register-prose-updates-${table}`}>
+              <Text size="sm" c="orange">
+                {t("proseColumns.updates")}
+              </Text>
+            </FormField>
+          )}
+          {suggestedTimestamp !== null && (
+            <FormChecks>
+              <Checkbox
+                label={t("proseColumns.useTimestamp", { column: suggestedTimestamp })}
+                checked={timestampUsed}
+                onChange={(e) => onChange({ timestamp: e.currentTarget.checked })}
+              />
+            </FormChecks>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+/** Why a column is ticked or not, in words. */
+function useReason(): (c: TextColumnProposal) => string {
+  const { t, i18n } = useTranslation();
+  const number = (n: number | null, options: Intl.NumberFormatOptions = {}) =>
+    n?.toLocaleString(i18n.language, { maximumFractionDigits: 1, ...options });
+  return (c) =>
+    t(`proseColumns.reason.${c.reason}`, {
+      words: number(c.words),
+      different: number(c.different, { style: "percent" }),
+      values: number(c.values),
+      found: c.found,
+    });
 }

@@ -21,7 +21,7 @@ import type {
   WriteGrant,
 } from "../../types/admin";
 import type { Role } from "../../types/auth";
-import type { PlatformSettings } from "../../api/admin";
+import type { PlatformSettings, TextProposal } from "../../api/admin";
 import { useLivePolicyPreview } from "./useLivePolicyPreview";
 import { roleTtlRowError, tableTtlSignalError } from "./roleTtl";
 import { FormChecks, FormFooter, FormLayout } from "../../components/form/FormLayout";
@@ -43,7 +43,7 @@ import { TableQualitySection } from "./TableQualitySection";
 import { TableColumnsSection } from "./TableColumnsSection";
 import { DeclaredDraftColumns } from "./DeclaredDraftColumns";
 import { ProseColumnsField } from "./ProseColumnsField";
-import { keptTags, PROSE_TAG, suppliedAsProse, withProse } from "./proseColumns";
+import { changedText, showsText, type TextTable } from "./proseColumns";
 import type { CacheTtlEdit, UpdateEditCol } from "./tableEditTypes";
 import {
   useDescribeUnregistered,
@@ -92,6 +92,8 @@ interface TableEditFormProps {
   /** REQ-1924: the table being created is an OpenAPI table whose operation declares no response
    * schema: its columns are declared in the Columns section before it is registered. */
   declaresColumns?: boolean;
+  /** REQ-2282: what a sample of the table being created proposed for its text, if one was read. */
+  textProposal?: TextProposal | null;
 }
 
 export function TableEditForm({
@@ -120,12 +122,18 @@ export function TableEditForm({
   section: sectionIn,
   onSectionChange,
   declaresColumns = false,
+  textProposal = null,
 }: TableEditFormProps) {
   const { t } = useTranslation();
   const [section, setSection] = useTableSection(sectionIn, onSectionChange);
   const roleOptions = roles.map((r) => ({ id: r.id, label: r.id }));
   const { setTableWriteGrants } = useSetTableWriteGrants();
   const creating = savedTable === null;
+  const textTable: TextTable = {
+    table: editingTable.tableName,
+    columns: editingTable.columns.map((c) => ({ ...c, name: c.columnName })),
+    proposal: textProposal,
+  };
 
   // REQ-1143: live-previewed refresh-policy summary; logic extracted to useLivePolicyPreview.
   const stagedTtl = cacheTtlEdits[editingTable.id]?.value;
@@ -298,19 +306,20 @@ export function TableEditForm({
       )}
       {/* REQ-1923 (amended 2026-12-12): of a table being registered; a saved table's tags are its
           assignments, edited where every column's are. */}
-      {section === "columns" && creating && editingTable.columns.some(suppliedAsProse) && (
+      {section === "columns" && creating && showsText(textTable) && (
         <FormLayout>
           <ProseColumnsField
-            options={editingTable.columns
-              .filter(suppliedAsProse)
-              .map((c) => ({ id: c.columnName, label: c.columnName }))}
-            value={editingTable.columns
-              .filter((c) => keptTags(c)?.includes(PROSE_TAG))
-              .map((c) => c.columnName)}
-            onChange={(kept) =>
+            single
+            tables={[textTable]}
+            onChange={(_table, change) =>
               setEditingTable({
                 ...editingTable,
-                columns: editingTable.columns.map((c) => withProse(c, kept.includes(c.columnName))),
+                columns: changedText(
+                  editingTable.columns,
+                  (c) => c.columnName,
+                  textProposal,
+                  change,
+                ),
               })
             }
           />

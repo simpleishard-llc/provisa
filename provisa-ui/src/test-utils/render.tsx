@@ -19,7 +19,7 @@ import { theme } from "../theme/theme";
 import i18n from "../i18n";
 import { PollyProvider } from "../context/PollyContext";
 import { FormLayout } from "../components/form/FormLayout";
-import { SuggestColumnAliases } from "../hooks/admin.graphql";
+import { SuggestColumnAliases, TextProposal } from "../hooks/admin.graphql";
 import { toSnakeCase } from "../naming";
 
 // REQ-2361: the admin's column alias suggestion (naming.suggest_column_alias: a column's snake-case
@@ -40,6 +40,26 @@ const COLUMN_ALIAS_SUGGESTIONS: MockedResponse<
       }),
     },
   }),
+};
+
+// REQ-2282: what registering a table proposes for its text, answered as for an application source,
+// whose tables are never sampled. A test of the proposal passes its own mock first.
+const NO_TEXT_PROPOSAL: MockedResponse = {
+  request: { query: TextProposal, variables: () => true },
+  maxUsageCount: Number.POSITIVE_INFINITY,
+  result: {
+    data: {
+      textProposal: {
+        status: "source_declares",
+        error: null,
+        columns: [],
+        key: [],
+        suggestedKey: null,
+        updatesFollowed: false,
+        suggestedTimestamp: null,
+      },
+    },
+  },
 };
 
 // Wraps components in the same MantineProvider + i18n runtime the app uses so
@@ -63,7 +83,7 @@ function makeWrapper(
       <PollyProvider>{inForm ? <FormLayout>{children}</FormLayout> : children}</PollyProvider>
     );
     return (
-      <MockedProvider mocks={[...mocks, COLUMN_ALIAS_SUGGESTIONS]}>
+      <MockedProvider mocks={[...mocks, COLUMN_ALIAS_SUGGESTIONS, NO_TEXT_PROPOSAL]}>
         <MantineProvider theme={theme} defaultColorScheme="dark">
           <I18nextProvider i18n={i18n}>
             {browserRouter ? (

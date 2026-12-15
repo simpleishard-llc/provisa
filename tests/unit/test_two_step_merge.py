@@ -444,3 +444,75 @@ def test_a_by_source_clause_it_cannot_carry_is_refused_by_name_when_sent_whole(c
     )
     with pytest.raises(ValueError, match=refused):
         _sent(raw)
+
+
+# --- lowered to its source's names, the statement reads nothing governance did not rule on ------
+
+
+def _meta(table_id: int, schema: str, name: str, source_id: str):
+    from provisa.compiler.sql_gen import TableMeta
+
+    return TableMeta(
+        table_id=table_id,
+        field_name=name,
+        type_name=name.title(),
+        source_id=source_id,
+        catalog_name=source_id,
+        schema_name=schema,
+        table_name=name,
+        domain_id=schema,
+    )
+
+
+def _tree_governed(raw: str, table_ids):
+    """``raw`` as the pipeline holds it between governance and lowering: the governed tree."""
+    import dataclasses
+
+    from provisa.compiler.sql_gen import CompilationContext
+    from provisa.compiler.stage2 import govern
+
+    tree = govern(sqlglot.parse_one(raw, read="postgres"), _whole_gov())
+    ctx = CompilationContext()
+    ctx.tables = {
+        "bridge": _meta(1, "er", "bridge", "er-pg"),
+        "matches": _meta(2, "code", "matches", "er-code"),
+        "staged": _meta(3, "er", "staged", "er-pg"),
+    }
+    held = _governed(tree.sql(dialect="postgres"), table_ids=table_ids)
+    return dataclasses.replace(held, tree=tree, ctx=ctx)
+
+
+def _carried_whole():
+    raw = f"MERGE INTO er.bridge AS t USING er.staged AS s ON t.id = s.id {_WHENS}"
+    governed = _tree_governed(raw, (1, 3))
+    return _pipeline._carried_merge(governed, 1, _PG).tree, governed.ctx
+
+
+def _carried_rows():
+    governed = _tree_governed(_RAW, (1, 2))
+    two = _pipeline._two_step_write(governed, 1, None)
+    assert two is not None
+    statement, _values = _pipeline._merged_rows(two, ["id", "org"], _TYPES, [(1, "acme")])
+    return statement, governed.ctx
+
+
+@pytest.mark.parametrize("carried", [_carried_whole, _carried_rows])
+def test_a_carried_by_source_delete_lowers_with_its_target_read_for_its_row_ids(carried):
+    from provisa.compiler.sql_rewrite import lowered_to_physical
+
+    lowered = lowered_to_physical(*carried()).sql(dialect="postgres")
+    assert 'FULL JOIN "er"."bridge" AS "provisa_target" ON "provisa_target".id' in lowered
+
+
+@pytest.mark.parametrize("carried", [_carried_whole, _carried_rows])
+@pytest.mark.parametrize("brought", ["er.staged", "code.matches", "er.bridge"])
+def test_any_other_table_brought_into_a_carried_merge_is_refused(carried, brought):
+    """The rule that lets the carried target stand is that reference's alone (REQ-039): a table
+    brought in beside it, the target once more included, is still refused."""
+    from provisa.compiler.sql_rewrite import lowered_to_physical
+
+    tree, ctx = carried()
+    again = sqlglot.exp.to_table(brought, alias="x")
+    tree.args["using"].this.append("joins", sqlglot.exp.Join(this=again, kind="CROSS"))
+    with pytest.raises(PermissionError, match="V006"):
+        lowered_to_physical(tree, ctx)

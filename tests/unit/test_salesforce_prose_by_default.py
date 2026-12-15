@@ -36,7 +36,7 @@ from provisa.core.models import Column, Table, TagAssignment
 from provisa.core.registration_tags import SOURCE, offered
 from provisa.core.repositories import table as table_repo
 from provisa.core.repositories import tag as tag_repo
-from provisa.core.schema_org import domains, roles, sources, tag_assignments
+from provisa.core.schema_org import domains, roles, sources, table_columns, tag_assignments
 from tests.salesforce_double import PROSE, SOBJECTS
 
 TAG = "natural_language"
@@ -122,7 +122,13 @@ def _model(org: Any, sobject: str) -> Table:
     )
 
 
-async def _register(org: Any, sobject: str, kept: dict[str, list[str]] | None = None) -> Any:
+async def _register(
+    org: Any,
+    sobject: str,
+    kept: dict[str, list[str]] | None = None,
+    key: str | None = None,
+) -> Any:
+    """``sobject`` registered by an admin, who marks ``key`` as its primary key when given."""
     table = org.spell(sobject)
     return await schema_mutation_ops.register_table(
         _info(),
@@ -137,6 +143,7 @@ async def _register(org: Any, sobject: str, kept: dict[str, list[str]] | None = 
                     data_type="text",
                     visible_to=["agent"],
                     supplied_tags=(kept or {}).get(name),
+                    is_primary_key=name == key,
                 )
                 for name in org.fields[table]
             ],
@@ -198,10 +205,12 @@ async def test_a_tag_removed_later_is_not_put_back_by_a_sync(org):
     assert await _tagged(org, "Case") == {description: SOURCE}
 
 
-async def test_a_configuration_tags_them_once_and_a_reapply_never_returns_a_removed_one(org):
+async def _apply(org: Any, sobject: str, key: str | None = None) -> None:
+    """``sobject`` loaded from a configuration, which states ``key`` as its primary key or, with
+    none given, states no key."""
     from provisa.core.config_loader import apply_config, parse_config_dict
 
-    case = org.spell("Case")
+    table = org.spell(sobject)
     config = {
         "sources": [
             {
@@ -226,30 +235,85 @@ async def test_a_configuration_tags_them_once_and_a_reapply_never_returns_a_remo
                 "source_id": "sf",
                 "domain_id": "sales",
                 "schema": SCHEMA,
-                "table": case,
+                "table": table,
                 "columns": [
-                    {"name": name, "data_type": "text", "visible_to": ["agent"]}
-                    for name in org.fields[case]
+                    {
+                        "name": name,
+                        "data_type": "text",
+                        "visible_to": ["agent"],
+                        **({"is_primary_key": True} if name == key else {}),
+                    }
+                    for name in org.fields[table]
                 ],
             }
         ],
     }
 
-    async def apply() -> None:
-        async with org.db.acquire() as conn:
-            await apply_config(parse_config_dict(config), conn)
+    async with org.db.acquire() as conn:
+        await apply_config(parse_config_dict(config), conn)
 
-    await apply()
+
+async def test_a_configuration_tags_them_once_and_a_reapply_never_returns_a_removed_one(org):
+    await _apply(org, "Case")
     subject, description = org.spell("Subject"), org.spell("Description")
     assert await _tagged(org, "Case") == {subject: SOURCE, description: SOURCE}
     async with org.db.acquire() as conn:
-        table_id = await tag_repo.resolve_table_id(conn, "sf", SCHEMA, case)
+        table_id = await tag_repo.resolve_table_id(conn, "sf", SCHEMA, org.spell("Case"))
         key = TagAssignment(
             tag_id=TAG, object_type="column", table_id=table_id, column_name=subject
         ).object_key()
         assert await tag_repo.unassign(conn, TAG, key, "column")
-    await apply()
+    await _apply(org, "Case")
     assert await _tagged(org, "Case") == {description: SOURCE}
+
+
+async def _key(org: Any, sobject: str) -> list[str]:
+    """The registered object's primary key columns."""
+    async with org.db.acquire() as conn:
+        table_id = await tag_repo.resolve_table_id(conn, "sf", SCHEMA, org.spell(sobject))
+        assert table_id is not None
+        rows = await conn.execute_core(
+            select(table_columns.c.column_name)
+            .where(table_columns.c.table_id == table_id, table_columns.c.is_primary_key)
+            .order_by(table_columns.c.id)
+        )
+        return [row.column_name for row in rows.fetchall()]
+
+
+@pytest.mark.parametrize("sobject", sorted(SOBJECTS))
+async def test_an_admin_who_marks_no_key_registers_the_object_keyed_by_its_id(org, sobject):
+    result = await _register(org, sobject)
+    assert result.success, result.message
+    assert await _key(org, sobject) == [org.spell("Id")]
+
+
+@pytest.mark.parametrize("sobject", sorted(SOBJECTS))
+async def test_a_configuration_that_states_no_key_registers_the_object_keyed_by_its_id(
+    org, sobject
+):
+    await _apply(org, sobject)
+    assert await _key(org, sobject) == [org.spell("Id")]
+
+
+async def test_a_key_the_registration_states_stays_the_only_one(org):
+    number = org.spell("CaseNumber")
+    result = await _register(org, "Case", key=number)
+    assert result.success, result.message
+    assert await _key(org, "Case") == [number]
+
+
+async def test_a_key_the_configuration_states_stays_the_only_one(org):
+    number = org.spell("CaseNumber")
+    for _ in range(2):  # applied, and applied again over the registered table
+        await _apply(org, "Case", key=number)
+        assert await _key(org, "Case") == [number]
+
+
+async def test_an_object_registered_without_its_id_has_no_key(org):
+    del org.fields[org.spell("Case")][0]
+    result = await _register(org, "Case")
+    assert result.success, result.message
+    assert await _key(org, "Case") == []
 
 
 @pytest.mark.parametrize("name", ["Visit__c", "acme__Visit__c", "visit__c", "Visit__x"])

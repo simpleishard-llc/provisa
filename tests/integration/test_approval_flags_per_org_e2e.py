@@ -12,7 +12,11 @@
 REQ-247), on a started multi-tenant server.
 
 The policy, a webhook this test serves, denies whatever it is asked, so a covered read is refused
-and every other returns the source's rows.
+and every other returns the source's rows. Each read is made over every protocol that serves a
+multi-tenant deployment, each naming the org as docs/security.md ("Naming the org") has it, and the
+policy is asked as the person who reads ("Who is asked as"). Airport and the standard Flight
+SQL commands name no org and are refused on a multi-tenant deployment; Arrow Flight reads by a
+ticket that names one (REQ-1266).
 
 Two orgs: the deployment's own flags nothing, and ``acme`` is given a configuration flagging a table
 and a source of its own. The orgs of one deployment share its engine, which a native one is for a
@@ -28,11 +32,14 @@ A configuration is applied by the deployment's configured superuser, who acts in
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -57,11 +64,14 @@ _ROLE = "org_admin"
 #: table -> its source.
 _TABLES = {"orders": "sales-pg", "notes": "sales-pg", "visits": "web-pg"}
 _ROWS = {1, 2}
+_REASON = "not under this policy"
 #: The configuration of the sales-pg the other Trino tests read.
 _SHARED_CONFIG = Path(__file__).parents[1] / "fixtures" / "two_org_trino_config.yaml"
 #: No store of its own, as the harness gives a native engine: Trino reads replicas from the control
 #: plane's database.
 _NO_STORE = {"PROVISA_MATERIALIZE_URL": ""}
+#: What a SPARQL subject's IRI starts with.
+_PUBLIC_URL = {"PROVISA_PUBLIC_URL": "http://policy.test"}
 
 
 class _Policy:
@@ -74,7 +84,7 @@ class _Policy:
                 policy.asked.append(
                     json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 )
-                answer = json.dumps({"approved": False, "reason": "not under this policy"}).encode()
+                answer = json.dumps({"approved": False, "reason": _REASON}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(answer)))
@@ -93,6 +103,10 @@ class _Policy:
         self._httpd.server_close()
 
 
+class _Refused(Exception):
+    """A read that was not answered with rows: what the client was told."""
+
+
 class _Deployment:
     """A started server whose own org holds ``_TABLES``, none flagged, and the policy."""
 
@@ -100,11 +114,13 @@ class _Deployment:
         self.boot = boot
         self.policy = policy
         self.operator = tenancy.operator_token(boot)
-        tenancy.register(boot, self.operator, "founder", "founder@hq.test")
-        tenancy.register(boot, self.operator, "carol", "carol@acme.test")
+        founder = tenancy.register(boot, self.operator, "founder", "founder@hq.test")
+        carol = tenancy.register(boot, self.operator, "carol", "carol@acme.test")
         self.founder = tenancy.sign_in(boot, "founder")
         tenancy.claim_platform_admin(boot, self.founder)
         self.carol = tenancy.sign_in(boot, "carol")
+        #: session token -> the username it signed in, and the user id the policy is asked as.
+        self.people = {self.founder: ("founder", founder), self.carol: ("carol", carol)}
         self.configure(set(), boot.org_id)
 
     def create_acme(self) -> None:
@@ -131,13 +147,23 @@ class _Deployment:
         assert record["provisioning_state"] == "ready", record
 
     def http(
-        self, method: str, path: str, *, token: str, org: str, body: Any, env=None, role=None
+        self,
+        method: str,
+        path: str,
+        *,
+        token: str,
+        org: str,
+        body: Any = None,
+        env=None,
+        role=None,
+        headers: dict[str, str] | None = None,
     ) -> tuple[int, str]:
-        raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+        raw = body if body is None or isinstance(body, bytes) else json.dumps(body).encode()
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {token}",
             "X-Org-Provisa": org,
+            **(headers or {}),
         }
         if env is not None:
             headers["X-Provisa-Env"] = env
@@ -210,39 +236,228 @@ class _Deployment:
         """The tables whose read the policy was asked for and refused; every other one's rows are
         the source's, and the policy was not asked."""
         token = self.carol if org == _ORG else self.founder
+        _, person = self.people[token]
         out = set()
         for table in _TABLES:
             self.policy.asked.clear()
-            rows = read(self, table, token, org, env)
-            if self.policy.asked:
-                assert rows is None, (table, rows)
+            rows, told = None, ""
+            try:
+                rows = read(self, table, token, org, env)
+            except Exception as exc:  # noqa: BLE001 -- each client's own error type
+                told = f"{exc!s} {exc!r}"
+            # The server's own reads, asked for as a system reader, are not this one.
+            asked = [a for a in self.policy.asked if not a["user"].startswith("system:")]
+            said = tenancy.said(self.boot, f"read {table} in {org}", 0, (rows, told, asked))
+            if asked:
+                assert rows is None and _REASON in told, said
+                assert {(a["user"], a["operation"]) for a in asked} == {(person, "query")}, said
                 out.add(table)
             else:
-                assert rows == _ROWS, (table, rows)
+                assert rows == _ROWS, said
         return out
 
 
-def _graphql(at: _Deployment, table: str, token: str, org: str, env: str | None) -> set | None:
-    status, text = at.http(
-        "POST",
-        "/data/graphql",
-        token=token,
-        org=org,
-        env=env,
-        role=_ROLE,
-        body={"query": f"{{ s__{table} {{ id }} }}"},
-    )
-    if "not under this policy" in text:
-        return None
-    assert status == 200, tenancy.said(at.boot, f"read {table}", status, text)
+def _answer(status: int, text: str) -> Any:
+    if status != 200:
+        raise _Refused(f"{status} {text}")
     answer = json.loads(text)
-    assert "errors" not in answer, tenancy.said(at.boot, f"read {table}", status, text)
-    return {r["id"] for r in answer["data"][f"s__{table}"]}
+    if answer.get("errors"):
+        raise _Refused(text)
+    return answer
 
 
-_READS = {"graphql": _graphql}
-#: What serves an environment other than production.
-_ENV_READS = ("graphql",)
+def _graphql(at: _Deployment, table: str, token: str, org: str, env: str | None) -> set:
+    body = {"query": f"{{ s__{table} {{ id }} }}"}
+    out = _answer(
+        *at.http("POST", "/data/graphql", token=token, org=org, env=env, role=_ROLE, body=body)
+    )
+    return {r["id"] for r in out["data"][f"s__{table}"]}
+
+
+def _sql_http(at: _Deployment, table: str, token: str, org: str, env: str | None) -> set:
+    body = {"sql": f"SELECT id FROM sales.{table}"}
+    out = _answer(
+        *at.http("POST", "/data/sql", token=token, org=org, env=env, role=_ROLE, body=body)
+    )
+    return {r["id"] for r in out["data"]["sql"]}
+
+
+def _cypher_http(at: _Deployment, table: str, token: str, org: str, env: str | None) -> set:
+    body = {"query": f"MATCH (n:{table.capitalize()}) RETURN n.id AS id"}
+    out = _answer(
+        *at.http("POST", "/data/cypher", token=token, org=org, env=env, role=_ROLE, body=body)
+    )
+    return {r["id"] for r in out["rows"]}
+
+
+def _rest(at: _Deployment, table: str, token: str, org: str, env: str | None) -> set:
+    path = f"/data/rest/sales/{table}"
+    out = _answer(*at.http("GET", path, token=token, org=org, env=env, role=_ROLE))
+    return {r["id"] for r in out["data"]}
+
+
+def _jsonapi(at: _Deployment, table: str, token: str, org: str, env: str | None) -> set:
+    path = f"/data/jsonapi/sales/{table}"
+    out = _answer(*at.http("GET", path, token=token, org=org, env=env, role=_ROLE))
+    return {int(r["id"]) for r in out["data"]}  # a resource's id is its own member
+
+
+def _odata(at: _Deployment, table: str, token: str, org: str, env: str | None) -> set:
+    path = f"/data/odata/s__{table}"
+    out = _answer(*at.http("GET", path, token=token, org=org, env=env, role=_ROLE))
+    return {r["id"] for r in out["value"]}
+
+
+def _sparql(at: _Deployment, table: str, token: str, org: str, env: str | None) -> set:
+    vocabulary = _answer(
+        *at.http("GET", "/data/sparql/vocabulary", token=token, org=org, env=env, role=_ROLE)
+    )
+    (predicate,) = (p["iri"] for p in vocabulary["predicates"] if p["iri"].endswith(f"{table}#id"))
+    one = predicate.rpartition("#")[0]
+    query = f"SELECT ?id WHERE {{ ?o a <{one}> . ?o <{predicate}> ?id }}"
+    out = _answer(
+        *at.http(
+            "POST",
+            "/data/sparql",
+            token=token,
+            org=org,
+            env=env,
+            role=_ROLE,
+            body=urllib.parse.urlencode({"query": query}).encode(),
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Accept": "application/sparql-results+json, application/json",
+            },
+        )
+    )
+    return {int(b["id"]["value"]) for b in out["results"]["bindings"]}
+
+
+# The readers below serve production: their protocols name no environment.
+
+
+def _pgwire(at: _Deployment, table: str, token: str, org: str, env: str | None) -> set:
+    """As the same person, by password; the database name is the org's."""
+    import psycopg
+
+    del env
+    with psycopg.connect(
+        host="127.0.0.1",
+        port=at.boot.ports["pgwire"],
+        user=at.people[token][0],
+        password=tenancy.PASSWORD,
+        dbname=org,
+        autocommit=True,
+        connect_timeout=30,
+    ) as conn:
+        return {r[0] for r in conn.execute(f"SELECT id FROM sales.{table}").fetchall()}
+
+
+def _bolt(at: _Deployment, table: str, token: str, org: str, env: str | None) -> set:
+    """As the same person, by password; the database name is the org's and the role's."""
+    from neo4j import GraphDatabase
+
+    del env
+    address = f"bolt://127.0.0.1:{at.boot.ports['bolt']}"
+    with (
+        GraphDatabase.driver(address, auth=(at.people[token][0], tenancy.PASSWORD)) as driver,
+        driver.session(database=f"{org}.provisa_{_ROLE}") as session,
+    ):
+        read = f"MATCH (n:{table.capitalize()}) RETURN n.id AS id"
+        return {record["id"] for record in session.run(read)}  # pyright: ignore[reportArgumentType]
+
+
+def _flight(at: _Deployment, table: str, token: str, org: str, env: str | None) -> set:
+    import pyarrow.flight as fl
+
+    del env
+    request = {
+        "query": f"SELECT id FROM sales.{table}",
+        "role": _ROLE,
+        "token": token,
+        "org": org,
+    }
+    client = fl.connect(f"grpc://127.0.0.1:{at.boot.ports['flight']}")
+    try:
+        answer = client.do_get(fl.Ticket(json.dumps(request).encode())).read_all()
+        return set(answer.column("id").to_pylist())
+    finally:
+        client.close()
+
+
+def _grpc(at: _Deployment, table: str, token: str, org: str, env: str | None) -> set:
+    import grpc
+    from google.protobuf.message_factory import GetMessageClass
+
+    from tests.grpc_proto_client import data_service
+
+    del env
+    status, proto = at.http("GET", f"/data/proto/{_ROLE}", token=token, org=org, role=_ROLE)
+    assert status == 200, tenancy.said(at.boot, "read the .proto", status, proto)
+    _pool, service = data_service(proto)
+    (method,) = (
+        m
+        for m in service.methods
+        if m.name.startswith("Query")
+        and table in m.name.lower()
+        and not m.name.endswith(("Aggregate", "GroupBy", "Batch"))
+    )
+    request = GetMessageClass(method.input_type)
+    with grpc.insecure_channel(f"127.0.0.1:{at.boot.ports['grpc']}") as channel:
+        rpc = channel.unary_stream(
+            f"/{service.full_name}/{method.name}",
+            request_serializer=request.SerializeToString,
+            response_deserializer=GetMessageClass(method.output_type).FromString,
+        )
+        sent = (
+            ("authorization", f"Bearer {token}"),
+            ("x-provisa-org", org),
+            ("x-provisa-role", _ROLE),
+        )
+        return {m.id for m in rpc(request(), metadata=sent, timeout=120)}
+
+
+def _mcp(at: _Deployment, table: str, token: str, org: str, env: str | None) -> set:
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamablehttp_client
+
+    del env
+    sent = {"Authorization": f"Bearer {token}", "X-Org-Provisa": org}
+
+    async def _call():
+        url = f"http://127.0.0.1:{at.boot.ports['mcp']}/mcp"
+        async with streamablehttp_client(url, headers=sent) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                return await session.call_tool(
+                    "run_sql", {"sql": f"SELECT id FROM sales.{table}", "role": _ROLE, "limit": 50}
+                )
+
+    result = asyncio.run(_call())
+    text = "".join(getattr(c, "text", "") for c in result.content)
+    if result.isError:
+        raise _Refused(text)
+    return {int(n) for n in re.findall(r'"id":\s*(\d+)', text)}
+
+
+#: What serves an environment other than production: HTTP names one, in a header.
+_ENV_READS = {
+    "graphql": _graphql,
+    "sql": _sql_http,
+    "cypher": _cypher_http,
+    "rest": _rest,
+    "jsonapi": _jsonapi,
+    "odata": _odata,
+    "sparql": _sparql,
+}
+_READS = {
+    **_ENV_READS,
+    "pgwire": _pgwire,
+    "bolt": _bolt,
+    "flight": _flight,
+    "grpc": _grpc,
+    "mcp": _mcp,
+}
 
 
 def _catalogs(conn) -> set[str]:
@@ -284,9 +499,9 @@ def coordinator():
 
 
 @contextmanager
-def _deployment(**launch) -> Iterator[_Deployment]:
+def _deployment(engine: str = "duckdb", env: dict[str, str] | None = None) -> Iterator[_Deployment]:
     policy = _Policy()
-    boot = tenancy.boot_server(**launch)
+    boot = tenancy.boot_server(engine=engine, env={**_PUBLIC_URL, **(env or {})})
     try:
         engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
         with engine.connect() as conn:
@@ -327,17 +542,21 @@ def test_another_orgs_unflagged_tables_of_the_same_names_are_not(two_orgs, read)
     assert two_orgs.refused(_READS[read], two_orgs.boot.org_id) == set()
 
 
-@pytest.mark.parametrize("read", list(_READS))
-def test_a_changed_flag_is_in_force_when_its_configuration_is_applied(two_orgs, read):
+def test_a_changed_flag_is_in_force_when_its_configuration_is_applied(two_orgs):
+    """On every protocol, from the first read after it."""
+
+    def refused() -> dict[str, set]:
+        return {name: two_orgs.refused(read, _ORG) for name, read in _READS.items()}
+
     two_orgs.configure({"notes"}, _ORG)
     try:
-        assert two_orgs.refused(_READS[read], _ORG) == {"notes"}
+        assert refused() == {name: {"notes"} for name in _READS}
     finally:
         two_orgs.configure({"orders", "web-pg"}, _ORG)
-    assert two_orgs.refused(_READS[read], _ORG) == {"orders", "visits"}
+    assert refused() == {name: {"orders", "visits"} for name in _READS}
 
 
-@pytest.mark.parametrize("read", _ENV_READS)
+@pytest.mark.parametrize("read", list(_ENV_READS))
 def test_an_environment_is_asked_for_by_its_own_flags(two_environments, read):
     org = two_environments.boot.org_id
     assert two_environments.refused(_READS[read], org, _ENV) == {"notes"}

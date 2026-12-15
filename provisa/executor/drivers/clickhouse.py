@@ -41,7 +41,7 @@ from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 from provisa.core import request_deadline
-from provisa.core.sync_pool import BlockingPool
+from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool
 from provisa.transpiler.bind_style import CLICKHOUSE_CONNECT, BindStyle, BoundStatement
 from provisa.executor.drivers.arrow_result import arrow_table_rows, source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
@@ -187,7 +187,7 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
         user: str,
         password: str,
         min_pool: int = 1,
-        max_pool: int = 5,
+        max_pool: int = SOURCE_POOL_MAX,
     ) -> None:
         import clickhouse_connect
 
@@ -253,6 +253,10 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
                     res = client.query(
                         exec_sql, parameters=ch_params, settings={"query_id": query_id}
                     )
+                    if context.is_insert:
+                        # REQ-586: it answers no columns, and ClickHouse describes no INSERT: asked
+                        # to, it refused one whose rows it had just written.
+                        return QueryResult(rows=[], column_names=[])
                     names = result_names(client, exec_sql, ch_params, res.column_names)
                     return QueryResult(rows=[tuple(r) for r in res.result_rows], column_names=names)
                 # The result as Arrow (REQ-2194), its values those the row read gives.

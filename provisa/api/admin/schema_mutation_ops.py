@@ -356,12 +356,13 @@ async def _embeddings_follow_registration(
     supplied and those the registration ``stated``."""
     from provisa.api.admin.schema_mutation import _embedding_follows_tag
     from provisa.core.models import TagAssignment
-    from provisa.core.registration_tags import offered
+    from provisa.core.registration_tags import offered_by
     from provisa.core.schema_org import tag_assignments
 
     if source_type is None:  # a derived view: no source supplies tags for it
         return
-    supplied = offered(source_type, model).columns
+    async with pool.acquire() as conn:
+        supplied = (await offered_by(conn, source_type, model)).columns
     prose = [*(c for c, tags in supplied.items() if PROSE_TAG in tags), *stated]
     if not prose:
         return
@@ -438,7 +439,7 @@ async def register_table(
     if _stated_refusal is not None:
         return _stated_refusal
     # REQ-1531/REQ-433: a registration names its domain, on every path; refused before anything else.
-    _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias)
+    _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias, input.columns)
     if _no_domain is not None:
         return _no_domain
     from provisa.api.admin._dbt_table_registration import read_through_warehouse

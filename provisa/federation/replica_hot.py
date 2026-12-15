@@ -664,19 +664,19 @@ async def evaluation_loop(state: Any, *, should_run: Callable[[], bool], workers
         return {key: rt for key, rt in found.items() if rt is not None and rt.tenant_db is not None}
 
     last_run: dict[str, float] = {}
-    while True:
-        started = time.monotonic()
+
+    # Each pass reads the runtimes in a call of its own, so the loop holds none while it waits: a
+    # runtime it held through its wait was kept whole after its org was deleted (REQ-2149).
+    def next_pass_in(started: float) -> float:
         running = built()
         for key in running:
             last_run.setdefault(key, started)
-        await asyncio.sleep(
-            min(
-                (interval_of(rt) for rt in running.values()),
-                default=settings_registry.value("replication.hot_interval"),
-            )
+        return min(
+            (interval_of(rt) for rt in running.values()),
+            default=settings_registry.value("replication.hot_interval"),
         )
-        if not should_run():
-            continue
+
+    async def evaluate_due(started: float) -> None:
         for key, rt in built().items():
             if time.monotonic() - last_run.get(key, started) < interval_of(rt):
                 continue
@@ -690,3 +690,9 @@ async def evaluation_loop(state: Any, *, should_run: Callable[[], bool], workers
             finally:
                 reset_current_env(env_token)
                 reset_current_org(org_token)
+
+    while True:
+        started = time.monotonic()
+        await asyncio.sleep(next_pass_in(started))
+        if should_run():
+            await evaluate_due(started)

@@ -56,7 +56,7 @@ from pathlib import Path
 import httpx
 import yaml
 
-from provisa.api.demo_tier_watch import TierWatch
+from provisa.api.demo_tier_watch import FROZE, TierWatch
 from provisa.core.demo_image import TEMPLATES_ENV, StagedDemos
 from provisa.core.fake_redis_server import FakeRedisServer
 
@@ -364,7 +364,7 @@ def _open_and_read(
             bundles = work / "data" / "demo-bundles"
             versions = StagedDemos.read(bundles).demos
             directories = {name: bundles / name / versions[name] for name in demos}
-            with TierWatch(base, tier), tier_client(base) as client:
+            with TierWatch(base, tier, work / FROZE), tier_client(base) as client:
                 try:
                     failed = open_each(
                         client,

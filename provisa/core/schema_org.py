@@ -62,6 +62,7 @@ from sqlalchemy import (
 )
 
 from provisa.core.pgvector import Vector
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 
 metadata = MetaData()
 
@@ -192,7 +193,7 @@ sources = Table(
     # REQ-1919: the rest of a source's settings, held here so the store alone owns the model.
     Column("base_url", Text),
     Column("pool_min", Integer, nullable=False, server_default="1"),
-    Column("pool_max", Integer, nullable=False, server_default="5"),
+    Column("pool_max", Integer, nullable=False, server_default=str(SOURCE_POOL_MAX)),
     Column("use_pgbouncer", Boolean, nullable=False, server_default=false()),
     Column("pgbouncer_port", Integer, nullable=False, server_default="6432"),
     Column("producer_command", JSON(none_as_null=True)),
@@ -334,6 +335,9 @@ registered_tables = Table(
     # REQ-1375 (amended 2026-12-09): the tags the table's source supplies are applied; a code
     # table registered from config waits for its code's first read (schema.sql).
     Column("source_tags_applied", Boolean, nullable=False, server_default=false()),
+    # REQ-1375, REQ-2282: the tags the source supplied, {table: [...], columns: {name: [...]}}:
+    # one no longer held was removed. NULL: none recorded (schema.sql).
+    Column("source_tags", JSON(none_as_null=True)),
     Column("materialize", Boolean, nullable=False, server_default=false()),
     Column("row_materialize", Boolean, nullable=False, server_default=false()),  # REQ-1865
     # REQ-413: when the table was registered; a discovery form names the tables registered since

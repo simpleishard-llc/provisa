@@ -103,6 +103,7 @@ COLUMNS = {
         column_sql=_q("body"),
         key_sql=(_q("id"),),
         state="plain",
+        source="s",
         link=LINK,
     ),
     # A quote in a column name, a space in a table name, a two-column key.
@@ -115,6 +116,7 @@ COLUMNS = {
         column_sql=_q('o"k'),
         key_sql=(_q("region"), _q("id")),
         state="plain",
+        source="s",
     ),
     # A faked column is searched by keyword only.
     "faked": SearchColumn(
@@ -126,6 +128,7 @@ COLUMNS = {
         column_sql=_q("body"),
         key_sql=(_q("id"),),
         state="faked",
+        source="s",
     ),
 }
 #: Each case's row keys, nearest the question first; a quote in a key value.

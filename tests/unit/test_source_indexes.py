@@ -266,6 +266,59 @@ async def test_a_source_s_plans_are_made_again_only_when_its_own_indexes_changed
     assert source_indexes.values_of(worker.state, "a") == {}
 
 
+class _Answers:
+    """A driver of a dialect told by its NOT NULL columns: it answers the one query they are
+    read in."""
+
+    def __init__(self, rows: list[tuple[str, str, str]] | Exception) -> None:
+        self.rows = rows
+        self.asked: list[str] = []
+
+    async def execute(self, statement) -> SimpleNamespace:
+        self.asked.append(statement.text)
+        if isinstance(self.rows, Exception):
+            raise self.rows
+        return SimpleNamespace(rows=self.rows)
+
+
+@pytest.mark.parametrize(
+    "dialect, catalog", [("tsql", "sys.columns"), ("mysql", "information_schema.columns")]
+)
+async def test_the_not_null_columns_of_a_source_move_its_own_plans(
+    worker, dialect, catalog, caplog
+):
+    for source_id, said in (("a", dialect), ("b", "oracle"), ("d", dialect)):
+        worker.runtime.source_types[source_id] = worker.runtime.source_dialects[source_id] = said
+    # ``d`` has no connection of its own: the engine reads it, in the engine's dialect.
+    source = worker.drivers["a"] = _Answers([("s", "trips", "id"), ("s", "trips", "zone")])
+    other = worker.drivers["b"] = _Answers([("s", "trips", "id")])
+    await source_indexes.read_sources(worker.state)
+    assert source_indexes.required_of(worker.state, "a") == {("s", "trips"): {"id", "zone"}}
+    assert len(source.asked) == 1 and catalog in source.asked[0]
+    assert source_indexes.required_of(worker.state, "b") == {} and not other.asked
+    assert source_indexes.required_of(worker.state, "d") == {}
+    a, b = _turns(worker.state)
+
+    held = worker.runtime.source_indexes
+    await source_indexes.read_sources(worker.state)
+    assert worker.runtime.source_indexes is held
+
+    # One may be null now: the statements that ordered by it alone are made again.
+    source.rows = [("s", "trips", "id")]
+    await source_indexes.read_sources(worker.state)
+    assert source_indexes.required_of(worker.state, "a") == {("s", "trips"): {"id"}}
+    assert _turns(worker.state) == (a + 1, b)
+
+    # Unread, none is known not to be null, and the log says why, once.
+    source.rows = PermissionError("the catalog was denied")
+    caplog.clear()
+    await source_indexes.read_sources(worker.state)
+    await source_indexes.read_sources(worker.state)
+    assert source_indexes.required_of(worker.state, "a") == {}
+    assert _turns(worker.state) == (a + 2, b)
+    assert caplog.text.count("the catalog was denied") == 1
+
+
 def _turns(state: Any) -> tuple[int, int]:
     return source_indexes.turn(state, "a"), source_indexes.turn(state, "b")
 

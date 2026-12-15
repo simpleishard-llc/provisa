@@ -72,6 +72,7 @@ from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.cte_utils import one_with
 from provisa.compiler.sql_nodes import all_of, as_, col, ident, left_join, subquery, table_alias
 from provisa.compiler.sql_selection import READ_FIRST, READ_KEY, READ_ROW, READ_ROWS, READ_VALUE
 
@@ -758,7 +759,7 @@ def _parents_first(select: exp.Select, reads: set[str], *, keyed: bool) -> str |
     # Read twice, so PostgreSQL computes it once: its rows are the answer's and the keys' alike.
     parents = exp.CTE(this=base, alias=exp.TableAlias(this=ident(name)))
     held = select.args.get("with_")
-    select.set("with_", exp.With(expressions=[*(held.expressions if held else []), parents]))
+    select.set("with_", one_with([*(held.expressions if held else []), parents], held))
     select.set("from_", exp.From(this=exp.Table(this=ident(name), alias=table_alias(alias))))
     return name
 
