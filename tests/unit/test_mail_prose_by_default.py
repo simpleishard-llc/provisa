@@ -196,7 +196,10 @@ def _info() -> Any:
     return types.SimpleNamespace(context={"request": request})
 
 
-def _input(table: str = "messages", kept: dict[str, list[str]] | None = None) -> TableInput:
+def _input(
+    table: str = "messages", kept: dict[str, list[str]] | None = None, key: str | None = None
+) -> TableInput:
+    """``table`` as an admin registers it, marking ``key`` as its primary key when given."""
     return TableInput(
         source_id="mail",
         domain_id="support",
@@ -208,6 +211,7 @@ def _input(table: str = "messages", kept: dict[str, list[str]] | None = None) ->
                 data_type=ir_type,
                 visible_to=["agent"],
                 supplied_tags=(kept or {}).get(name),
+                is_primary_key=name == key,
             )
             for name, ir_type in cm.landing_columns(table)
         ],
@@ -326,8 +330,9 @@ async def test_only_the_columns_registered_are_tagged(org):
     assert await _prose(org.db) == {("subject", PROSE): SOURCE}
 
 
-def _config(source_type: str) -> dict:
-    """A configuration of the mail source and its messages table, which states no key."""
+def _config(source_type: str, key: str | None = None) -> dict:
+    """A configuration of the mail source and its messages table, which states ``key`` as its
+    primary key or, with none given, states no key."""
     return {
         "sources": [{"id": "mail", "type": source_type, "mapping": _MAPPING[source_type]}],
         "domains": [{"id": "support"}],
@@ -347,7 +352,12 @@ def _config(source_type: str) -> dict:
                 "table": "messages",
                 "cache_ttl": 300,
                 "columns": [
-                    {"name": name, "data_type": ir_type, "visible_to": ["agent"]}
+                    {
+                        "name": name,
+                        "data_type": ir_type,
+                        "visible_to": ["agent"],
+                        **({"is_primary_key": True} if name == key else {}),
+                    }
                     for name, ir_type in cm.landing_columns("messages")
                 ],
             }
@@ -371,13 +381,35 @@ async def test_a_configuration_tags_them_once_and_a_reapply_never_returns_a_remo
     assert await _prose(org.db) == {("body_text", PROSE): SOURCE}
 
 
-async def test_a_configuration_that_states_no_key_registers_the_canonical_one(org):
-    await _apply(org.db, _config(org.type))
-    async with org.db.acquire() as conn:
+async def _key(db) -> list[str]:
+    """The registered messages table's primary key columns."""
+    async with db.acquire() as conn:
         row = await table_repo.get_by_name(conn, "mail", "default", "messages")
     assert row is not None
-    keys = [c["column_name"] for c in row["columns"] if c["is_primary_key"]]
-    assert sorted(keys) == ["account", "id", "provider"]
+    return sorted(c["column_name"] for c in row["columns"] if c["is_primary_key"])
+
+
+async def test_a_configuration_that_states_no_key_registers_the_canonical_one(org):
+    await _apply(org.db, _config(org.type))
+    assert await _key(org.db) == ["account", "id", "provider"]
+
+
+async def test_an_admin_who_marks_no_key_registers_the_canonical_one(org):
+    result = await _register()
+    assert result.success, result.message
+    assert await _key(org.db) == ["account", "id", "provider"]
+
+
+async def test_a_key_the_registration_states_stays_the_only_one(org):
+    result = await _register(key="internet_message_id")
+    assert result.success, result.message
+    assert await _key(org.db) == ["internet_message_id"]
+
+
+async def test_a_key_the_configuration_states_stays_the_only_one(org):
+    for _ in range(2):  # applied, and applied again over the registered table
+        await _apply(org.db, _config(org.type, key="internet_message_id"))
+        assert await _key(org.db) == ["internet_message_id"]
 
 
 async def _exported(db) -> dict:

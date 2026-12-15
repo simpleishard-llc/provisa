@@ -913,6 +913,12 @@
         "help": "How many Kafka sinks one person may have running at once. A request to start another is refused until one of theirs stops."
       }
     },
+    "search": {
+      "text_time_limit": {
+        "label": "Text search time limit",
+        "help": "How long a text search over SQL or MCP may take to give its one ranked answer. A database that has not answered by then is named as not searched. The Search page shows each database's results as it finishes and does not use this limit."
+      }
+    },
     "sparql": {
       "query_timeout": {
         "label": "SPARQL query timeout",

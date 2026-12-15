@@ -18,6 +18,7 @@ and a moved occurrence an exception row naming its series and original start.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 from urllib.parse import parse_qsl
 
@@ -248,9 +249,24 @@ def test_a_google_task_keeps_the_day_it_is_due():
 
 def test_only_a_cancelled_occurrence_of_a_live_series_is_a_google_row():
     """Google answers ``cancelled`` for an event deleted outright too; that is not a row."""
-    assert calendar_read._live({"status": "cancelled", "recurringEventId": "s"})
-    assert not calendar_read._live({"status": "cancelled"})
-    assert calendar_read._live({"status": "confirmed"})
+    cancelled = {"id": "c", "status": "cancelled", "recurringEventId": "s"}
+    gone = {"id": "gone", "status": "cancelled"}
+    single = {"id": "single", "status": "confirmed"}
+    series = {"id": "s", "status": "confirmed", "recurrence": ["RRULE:FREQ=DAILY"]}
+
+    class Api:
+        def __init__(self, *page: dict) -> None:
+            self.page = list(page)
+
+        async def events(self, _calendar_id: str):
+            yield self.page
+
+    async def live(*page: dict) -> set[str]:
+        batches = calendar_read._live_events(Api(*page), "primary")  # type: ignore[arg-type]
+        return {item["id"] async for batch in batches for item in batch}
+
+    assert asyncio.run(live(cancelled, gone, single, series)) == {"c", "single", "s"}
+    assert asyncio.run(live(cancelled, gone, single)) == {"single"}
 
 
 def test_a_microsoft_series_renders_its_pattern_as_one_rrule():
