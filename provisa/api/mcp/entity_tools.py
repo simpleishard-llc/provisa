@@ -285,12 +285,15 @@ async def _explanations(
         return {}
     allowed = allowed_domains_request(request)
     reads = await kept_reads(conn, role)
-    domains = sorted(
+    # A name's weight is counted over every domain feeding the entity.
+    domains: list[str] = sorted(
         {
             s["domain_id"]
             for s in await groundings.entity_sources(conn, entity)
-            if _readable(allowed, s["domain_id"]) and reads.domain(entity, s["domain_id"], WEIGHED)
+            if _readable(allowed, s["domain_id"])
         }
+        if reads.entity(entity, WEIGHED)
+        else []
     )
     await reads.approved("ENTITY NAME WEIGHTS")
     held = await _entity_tables.name_weights(entity, domains, matched)

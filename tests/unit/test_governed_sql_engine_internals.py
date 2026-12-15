@@ -77,7 +77,7 @@ def _state(domain_access: list[str]) -> SimpleNamespace:
         relationships=[],
         metrics={},
         federation_engine=None,
-        view_sql_map=None,
+        view_sql_map={},  # as the real state: a model with no view
         security_high=False,
         schema_boot_id="test-boot",
         schema_version=1,

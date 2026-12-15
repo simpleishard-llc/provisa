@@ -228,17 +228,19 @@ async def register_entity_tables(
     # REQ-2281 GOVERNANCE: the inputs each served link and edge table draws on, which its row
     # rules and masks are derived from once the build's own are resolved. REQ-2282: each scanned
     # text column is an input of its domain's link table, so its mentions are governed by the text.
-    from provisa.entities.governance import edge_inputs, link_inputs, value_inputs
+    from provisa.entities.governance import edge_inputs, link_inputs, value_inputs, views_behind
     from provisa.entities.text.builtin import served_rows
     from provisa.entities.text.scope import link_input_rows, load_targets
 
     targets = await load_targets(conn)
+    behind = views_behind(tables)
     state.entity_link_inputs = [
         *link_inputs(
             [*found.declared, *link_input_rows(targets)],
             [t.domain_id for t in found.links],
+            behind,
         ),
-        *edge_inputs(found.declarations, [t.domain_id for t in found.edges]),
+        *edge_inputs(found.declarations, [t.domain_id for t in found.edges], behind),
     ]
     # REQ-203: what the approval hook is asked for with each of them, and with each hub and
     # values table.

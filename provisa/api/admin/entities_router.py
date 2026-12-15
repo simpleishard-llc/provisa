@@ -438,6 +438,11 @@ async def vetoed_pairs(
         return all(reads.table(*place, row["source_table"], VETOED) for row in pair["rows"])
 
     out = _reached(rows, allowed, selection(domains), "vetoes", admits)
+    # The node a pair would have joined by is the least of its whole merged group, which may be
+    # another domain's value: shown only to a reader of every value of the entity.
+    for pair in out["vetoes"]:
+        if not reads.entity(pair["entity"], VETOED):
+            pair["joined_by"] = None
     await reads.approved("ENTITY VETOES")
     return out
 
@@ -467,7 +472,8 @@ async def oversized_blocks(
         rows.extend(await _entity_tables.blocks(name, sorted(fed)))
 
     def admits(block: dict) -> bool:
-        return reads.domain(block["entity"], block["domain_id"], BLOCKED)
+        # A block's size is counted over every domain feeding the entity.
+        return reads.entity(block["entity"], BLOCKED)
 
     out = _reached(rows, allowed, selection(domains), "blocks", admits)
     await reads.approved("ENTITY BLOCKS")
@@ -1110,13 +1116,15 @@ async def name_explanation(request: Request, name: str, a: str, b: str) -> dict:
         except EntityRefused as exc:
             raise _refused(exc) from exc
         reads = await kept_reads(c, request.state.role)
-        domains = sorted(
+        # A name's weight is counted over every domain feeding the entity.
+        domains: list[str] = sorted(
             {
                 s["domain_id"]
                 for s in await groundings.entity_sources(c, name)
                 if (allowed is None or s["domain_id"] in allowed)
-                and reads.domain(name, s["domain_id"], WEIGHED)
             }
+            if reads.entity(name, WEIGHED)
+            else []
         )
     # Asked before the weights are read: whether a name is among them is an answer too.
     await reads.approved("ENTITY NAME WEIGHTS")

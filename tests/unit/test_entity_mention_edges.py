@@ -278,7 +278,7 @@ def test_mentions_are_served_from_the_document_hub_to_each_entity_found_in_its_t
 def test_a_mask_on_the_text_masks_the_mention_s_spelling():
     documents = documents_of([TARGET], [_source(9, "memos")])
     inputs = edge_inputs(
-        mention_rows(documents, {(9, "body"): {"company", "text_person"}}), ["crm"]
+        mention_rows(documents, {(9, "body"): {"company", "text_person"}}), ["crm"], {}
     )
     assert [i.source_ref for i in inputs] == ["memos#body"]
     rule = MaskingRule(mask_type=MaskType.constant, value="x")

@@ -19,7 +19,13 @@ from __future__ import annotations
 import sqlglot
 from sqlglot import exp
 
-from provisa.entities.governance import LinkInput, link_inputs, with_link_masks, with_link_rules
+from provisa.entities.governance import (
+    LinkInput,
+    link_inputs,
+    views_behind,
+    with_link_masks,
+    with_link_rules,
+)
 from provisa.entities.served import link_table_id
 from provisa.security.masking import MaskingRule, MaskType, mask_expression
 
@@ -61,7 +67,7 @@ def test_the_inputs_are_each_served_link_tables_tagged_columns():
         {"entity": "party", "table_id": 9, "domain_id": "billing", "table_name": "accounts",
          "column_name": "email"},
     ]  # fmt: skip
-    assert link_inputs(declared, {"crm"}) == [LinkInput(_LINK, 7, "crm", "customers", "email")]
+    assert link_inputs(declared, {"crm"}, {}) == [LinkInput(_LINK, 7, "crm", "customers", "email")]
     assert LinkInput(_LINK, 7, "crm", "customers", "email").source_ref == "customers.email"
 
 
@@ -150,3 +156,78 @@ def test_a_faked_input_column_reads_as_the_complete_mask_in_its_links():
         dialect="postgres"
     )
     assert "'customers.email' THEN '****'" in sql
+
+
+def test_a_mask_on_an_input_column_masks_its_normalized_values_too():
+    stars = MaskingRule(mask_type=MaskType.constant, value="***")
+    out = with_link_masks({(_CUSTOMERS, "a"): {"email": (stars, "varchar")}}, _INPUTS)
+    rule, _ = out[(_LINK, "a")]["norm_value"]
+    sql = mask_expression(rule, exp.column("norm_value", quoted=True), "varchar").sql(
+        dialect="postgres"
+    )
+    assert sql == "CASE WHEN \"source_ref\" = 'customers.email' THEN '***' ELSE \"norm_value\" END"
+
+
+# --- an input that is a view ----------------------------------------------------------------------
+
+_ORDERS, _V = 11, 12
+#: ``crm.v``, a view of ``crm.customers``, grounded as a link input of its own.
+_VIEW = LinkInput(_LINK, _V, "crm", "v", "email", frozenset({_CUSTOMERS}))
+
+
+def _registered(tid: int, name: str, view_sql: str | None = None) -> dict:
+    return {
+        "id": tid,
+        "source_id": "pg" if view_sql is None else "__derived__",
+        "domain_id": "crm",
+        "schema_name": "public",
+        "table_name": name,
+        "view_sql": view_sql,
+    }
+
+
+def test_the_tables_behind_a_view_are_told_at_any_depth():
+    tables = [
+        _registered(_CUSTOMERS, "customers"),
+        _registered(_ORDERS, "orders"),
+        _registered(_V, "v", "SELECT email FROM crm.customers"),
+        _registered(13, "w", "SELECT v.email FROM crm.v v JOIN crm.orders o ON o.id = v.id"),
+        _registered(14, "x", "SELECT email FROM crm.nowhere"),
+    ]
+    assert views_behind(tables) == {
+        _V: frozenset({_CUSTOMERS}),
+        13: frozenset({_V, _CUSTOMERS, _ORDERS}),
+        14: None,
+    }
+
+
+def test_a_row_rule_behind_a_view_input_withholds_its_links():
+    tables = [_table(_CUSTOMERS, "customers", ["a"]), _table(_V, "v", ["a"])]
+    resolved = [
+        {"role_id": "a", "table_id": _CUSTOMERS, "right": "R",
+         "filter_expr": sqlglot.parse_one("id > 1", read="postgres")},
+    ]  # fmt: skip
+    assert _rule_of(with_link_rules(resolved, tables, [_VIEW], ["a"]), "a") == (
+        "source_ref <> 'v.email'"
+    )
+    assert _rule_of(with_link_rules([], tables, [_VIEW], ["a"]), "a") is None
+
+
+def test_a_view_input_whose_tables_cannot_be_told_reads_no_links():
+    tables = [_table(_V, "v", ["a"])]
+    unknown = LinkInput(_LINK, _V, "crm", "v", "email", None)
+    assert _rule_of(with_link_rules([], tables, [unknown], ["a"]), "a") == (
+        "source_ref <> 'v.email'"
+    )
+
+
+def test_a_mask_behind_a_view_input_masks_its_links_whole():
+    partial = MaskingRule(mask_type=MaskType.regex, pattern="^.*$", replace="...")
+    rules = {(_CUSTOMERS, "a"): {"id": (partial, "integer")}, (_V, "a"): {}}
+    out = with_link_masks(rules, [_VIEW])
+    for column in ("raw_value", "norm_value"):
+        rule, _ = out[(_LINK, "a")][column]
+        sql = mask_expression(rule, exp.column(column, quoted=True), "varchar").sql(
+            dialect="postgres"
+        )
+        assert "'v.email' THEN '****'" in sql

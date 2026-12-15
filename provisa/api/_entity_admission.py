@@ -16,9 +16,10 @@ store as the system, so no statement of the reader's is governed on the way.
 They are shown as a read of the reader's own would show them, or not at all:
 
 * a value is shown only where the reader's role reads the columns it was copied from whole: no row
-  of the table withheld, each column served and unmasked (``entities.governance.reads_whole``). A
-  number counted over a domain's values (a block, a weight) asks this of every column counted. What
-  is not shown is counted by the caller;
+  of the table withheld, each column served and unmasked (``entities.governance.reads_whole``),
+  and, of a table that is a view, nothing of any table behind it narrowed. A number counted over
+  an entity's values (a block's size, a name's weight, a node it would have joined by) asks this
+  of every column counted, in every domain feeding it. What is not shown is counted by the caller;
 * the approval hook is asked for those tables as the person (:meth:`KeptReads.approved`), and its
   denial, or a filter, refuses the read.
 """
@@ -67,17 +68,19 @@ class KeptReads:
         self._served = {t["id"]: t for t in state.tables}
         self._asked: dict[int, set[str]] = {}
 
-    def _columns(self, entity: str, domain_id: str, roles: Collection[str]) -> dict[int, set[str]]:
-        """The columns of ``domain_id`` feeding ``entity`` in ``roles``, by table: its groundings,
-        and its alias lists for the alias role."""
+    def _columns(
+        self, entity: str, domain_id: str | None, roles: Collection[str]
+    ) -> dict[int, set[str]]:
+        """The columns of ``domain_id`` (None: of every domain) feeding ``entity`` in ``roles``, by
+        table: its groundings, and its alias lists for the alias role."""
         out: dict[int, set[str]] = {}
         for s in self._sources:
-            if (s["entity"], s["domain_id"]) == (entity, domain_id) and s["role"] in roles:
+            if s["entity"] == entity and domain_id in (None, s["domain_id"]) and s["role"] in roles:
                 out.setdefault(s["table_id"], set()).add(s["column_name"])
         for a in self._alias_lists[entity] if "alias" in roles else ():
             table = self._served.get(a["table_id"])
             # A list whose table is out of service has no domain here: it is asked of each.
-            if table is None or table["domain_id"] == domain_id:
+            if table is None or domain_id in (None, table["domain_id"]):
                 out.setdefault(a["table_id"], set()).update(
                     (a["canonical_column"], a["alias_column"])
                 )
@@ -90,11 +93,28 @@ class KeptReads:
             not columns
             or self._gov is None
             or not all(reads_whole(t, named, self._gov) for t, named in columns.items())
+            or not all(self._whole_behind(t) for t in columns)
         ):
             return False
         for table_id, named in columns.items():
             self._asked.setdefault(table_id, set()).update(named)
         return True
+
+    def _whole_behind(self, table_id: int) -> bool:
+        """Whether, if ``table_id`` is a view, the role reads every table behind it whole: which of
+        their columns a value of the view came from is not known here, so a rule on any of them
+        narrows it (``mv.view_read.views_behind``)."""
+        from provisa.mv.view_read import narrowed, views_behind
+
+        assert self._gov is not None  # judged only for a role served data
+        behind = views_behind({table_id}, self._state.view_sql_map, self._state, self._gov)
+        behind.discard(table_id)
+        return all(t in self._gov.all_columns and not narrowed(t, self._gov) for t in behind)
+
+    def entity(self, entity: str, roles: Collection[str]) -> bool:
+        """Whether a number counted over every value of ``entity`` in ``roles``, whichever domain
+        holds it, may be shown."""
+        return self._whole(self._columns(entity, None, roles))
 
     def domain(self, entity: str, domain_id: str, roles: Collection[str]) -> bool:
         """Whether a value drawn from every column of ``domain_id`` feeding ``entity`` in

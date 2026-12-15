@@ -97,7 +97,8 @@ async def review(request: Request) -> dict:
         evidence = await _entity_tables.alias_evidence(
             entity, term_id, sorted(fed.get(entity.name, set())), texts
         )
-        reached = [e for e in evidence if admits(e, entity.name, term_id)]
+        # A column alias's agreement is a share of the statements shown, never of those withheld.
+        reached = alias_review.agreed([e for e in evidence if admits(e, entity.name, term_id)])
         shown = alias_review.suggestions(entity, reached)
         hidden += len(alias_review.suggestions(entity, evidence)) - len(shown)
         out.extend(shown)

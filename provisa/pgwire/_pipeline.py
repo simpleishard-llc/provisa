@@ -7349,6 +7349,11 @@ async def _approval_stage(
             from provisa.mv.view_read import tables_behind
 
             tables |= tables_behind(tree, view_map, state, gov_ctx)
+        elif view_map:
+            # No statement: the views among the tables named are read as a statement reads them.
+            from provisa.mv.view_read import views_behind
+
+            tables |= views_behind(tables, view_map, state, gov_ctx)
         from provisa.mv.view_read import tables_copied_behind
 
         tables |= tables_copied_behind(tables, view_map or {}, state, gov_ctx)

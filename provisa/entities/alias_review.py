@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from sqlglot import exp
@@ -162,26 +162,46 @@ def conflicting(rows: Iterable[Mapping]) -> list[Evidence]:
     """The evidence of an entity's column aliases that map to two names (``column_aliases``
     rows). Every one is listed, whatever it scores: it resolves to neither until a steward's
     alias decides it."""
-    listed = [r for r in rows if r["conflict"]]
+    return agreed(
+        [
+            Evidence(
+                COLUMN,
+                r["raw_value"],
+                r["alias"],
+                r["canonical"],
+                r["canonical"],
+                (),
+                r["domain_id"],
+                r["table_name"],
+                r["column_name"],
+            )
+            for r in rows
+            if r["conflict"]
+        ]
+    )
+
+
+def agreed(evidence: Iterable[Evidence]) -> list[Evidence]:
+    """``evidence`` with each conflicting column alias's ``agreement``: the share of the column
+    aliases among ``evidence`` stating its alias that give its canonical name."""
+    listed = list(evidence)
     stated: dict[str, int] = {}
     given: dict[tuple[str, str], int] = {}
-    for r in listed:
-        stated[r["alias"]] = stated.get(r["alias"], 0) + 1
-        pair = (r["alias"], r["canonical"])
-        given[pair] = given.get(pair, 0) + 1
+    for e in listed:
+        if e.kind == COLUMN:
+            stated[e.alias_norm] = stated.get(e.alias_norm, 0) + 1
+            pair = (e.alias_norm, e.canonical_norm)
+            given[pair] = given.get(pair, 0) + 1
     return [
-        Evidence(
-            COLUMN,
-            r["raw_value"],
-            r["alias"],
-            r["canonical"],
-            r["canonical"],
-            (("agreement", given[(r["alias"], r["canonical"])] / stated[r["alias"]]),),
-            r["domain_id"],
-            r["table_name"],
-            r["column_name"],
+        replace(
+            e,
+            signals=(
+                ("agreement", given[(e.alias_norm, e.canonical_norm)] / stated[e.alias_norm]),
+            ),
         )
-        for r in listed
+        if e.kind == COLUMN
+        else e
+        for e in listed
     ]
 
 

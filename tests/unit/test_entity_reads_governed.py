@@ -24,7 +24,7 @@ import pytest
 
 import provisa.api.app as appmod
 from provisa.api import _entity_tables
-from provisa.api._entity_admission import ALIASED, BLOCKED, VETOED, KeptReads
+from provisa.api._entity_admission import ALIASED, BLOCKED, NAMED, VETOED, WEIGHED, KeptReads
 from provisa.api.admin import entities_router, entity_alias_review_router
 from provisa.api.errors import ApiError
 from provisa.compiler.stage2 import GovernanceContext
@@ -418,3 +418,104 @@ async def test_unmatched_rows_are_the_stewards_own_read(plane, monkeypatch):  # 
     assert (shown["domain_id"], shown["raw_value"], shown["score"]) == ("crm", "***", None)
     [(sql, role_id)] = asked
     assert role_id == "entity_steward" and "match = 'unmatched'" in sql and "crm" in sql
+
+
+# --- a source that is a view ----------------------------------------------------------------------
+
+
+def _of_view(state: Any, **rules: Any) -> KeptReads:
+    """A read as ``analyst`` of an entity whose names come from ``sales.v`` (3), a view of
+    ``sales.orders`` (1), held to ``rules`` on the tables behind it."""
+    from provisa.compiler.stage2 import context_table_map
+
+    gov = _gov(**rules)
+    gov.all_columns[3] = [("id", "integer")]
+    gov.visible_columns[3] = None
+    gov.table_map = context_table_map(state.contexts["analyst"])
+    sources = [{**_source(3, "crm", "name"), "column_name": "id"}]
+    return KeptReads(state, "analyst", gov, sources, {"party": []})
+
+
+async def test_kept_values_of_a_view_are_asked_for_with_the_tables_behind_it(viewed):  # noqa: F811
+    p = viewed("plain")
+    reads = _of_view(p.state)
+    assert reads.domain("party", "crm", NAMED)
+    hook = _install(p.state, _Hook(approved=False), (1,))
+    with pytest.raises(ApprovalDenied):
+        await reads.approved("a read")
+    [asked] = hook.asked
+    assert asked.tables == ["1", "3"]
+
+
+@pytest.mark.parametrize("case", list(_NOT_AS_IT_IS))
+async def test_a_rule_behind_a_view_withholds_its_kept_values(viewed, case):  # noqa: F811
+    p = viewed("plain")
+    assert not _of_view(p.state, **_NOT_AS_IT_IS[case]).domain("party", "crm", NAMED)
+
+
+async def test_a_view_over_a_table_the_role_is_not_served_withholds_its_kept_values(
+    viewed,  # noqa: F811
+):
+    p = viewed("plain")
+    reads = _of_view(p.state)
+    del reads._gov.all_columns[1]  # type: ignore[union-attr]
+    assert not reads.domain("party", "crm", NAMED)
+
+
+# --- numbers counted over every domain ------------------------------------------------------------
+
+
+async def test_a_number_counted_over_an_entity_needs_every_domain_feeding_it(two):  # noqa: F811
+    sources = [
+        {**_source(1, "crm", "name"), "column_name": "name"},
+        {**_source(2, "billing", "name"), "column_name": "name"},
+    ]
+    held = KeptReads(two.state, "analyst", _gov(**_NOT_AS_IT_IS["a mask"]), sources, {"party": []})
+    assert held.domain("party", "billing", WEIGHED)
+    assert not held.entity("party", WEIGHED)
+    assert KeptReads(two.state, "analyst", _gov(), sources, {"party": []}).entity("party", WEIGHED)
+
+
+@pytest.fixture
+async def two_domains(steward, plane):  # noqa: F811
+    """The entity fed by billing's accounts as well, which the steward reaches not."""
+    await ground_name(plane[1]["accounts"])
+    return SimpleNamespace(**vars(steward), accounts=plane[1]["accounts"])
+
+
+async def test_a_block_counted_over_a_domain_the_steward_does_not_read_is_counted(two_domains):
+    two_domains.serve(**_HELD_BACK["a mask"](two_domains.accounts))
+    out = await _blocks()
+    assert out["blocks"] == [] and out["hidden_count"] == 1
+
+
+async def test_a_name_weighed_over_a_domain_the_steward_does_not_read_is_not_explained(
+    two_domains,
+):
+    two_domains.serve(**_HELD_BACK["a row rule"](two_domains.accounts))
+    with pytest.raises(ApiError) as refused:
+        await _explanation()
+    assert refused.value.code == "entity.name_not_weighted"
+
+
+async def test_a_veto_names_no_node_of_a_domain_the_steward_does_not_read(two_domains):
+    shown = (await _vetoes())["vetoes"]
+    assert [p["joined_by"] for p in shown] == ["n||bob"]
+    two_domains.serve(**_HELD_BACK["a mask"](two_domains.accounts))
+    shown = (await _vetoes())["vetoes"]
+    assert [p["joined_by"] for p in shown] == [None]
+    assert shown[0]["rows"]
+
+
+async def test_an_alias_agreement_is_a_share_of_the_statements_shown(steward, monkeypatch):
+    async def alias_evidence(_entity, _term_id, _domains, _found):
+        return [
+            Evidence(COLUMN, "A1", "a1", "b", "b", (("agreement", 0.5),), "crm", "customers", "n"),
+            Evidence(
+                COLUMN, "A1", "a1", "c", "c", (("agreement", 0.5),), "billing", "accounts", "n"
+            ),
+        ]
+
+    monkeypatch.setattr(_entity_tables, "alias_evidence", alias_evidence)
+    [shown] = (await _review())["suggestions"]
+    assert [(o["canonical"], o["signals"]) for o in shown["options"]] == [("b", {"agreement": 1.0})]

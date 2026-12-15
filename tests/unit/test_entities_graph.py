@@ -497,7 +497,7 @@ _DECL = {
     "stated_columns": ("parent", "kind"),
     "kind_column": "kind",
 }
-_INPUT = edge_inputs([_DECL], ["gleif"])[0]
+_INPUT = edge_inputs([_DECL], ["gleif"], {})[0]
 
 
 def _tables(readers: list[str], hidden: str | None = None) -> list[dict]:

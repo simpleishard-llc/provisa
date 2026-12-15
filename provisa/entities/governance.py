@@ -18,8 +18,11 @@ role's rules on the link table are derived from its inputs (the grounded columns
   ``source_ref``;
 * a row rule on an input table admits a link of that ``source_ref`` only when its ``raw_value``
   is the column's value on a row the rule admits (a semi-join on the input);
-* a mask on an input column masks ``raw_value`` on the links with that ``source_ref``
-  (a ``by_source`` mask: one CASE branch per masked input).
+* a mask on an input column masks ``raw_value`` and ``norm_value`` on the links with that
+  ``source_ref`` (a ``by_source`` mask: one CASE branch per masked input);
+* an input that is a view is read through the tables behind it: a row rule on one of them
+  withholds its links, and a mask on one masks them whole, as which of its columns a link's value
+  came from is not known here. A view whose tables cannot be told withholds its links.
 
 The derived rules replace any resolved for the link table itself: a domain rule names the
 domain's tables' columns, which a link table does not carry. Every front door reads the link
@@ -50,6 +53,11 @@ if TYPE_CHECKING:
 #: The link table's columns the derived rules read.
 _SOURCE = "source_ref"
 _RAW = "raw_value"
+_NORM = "norm_value"
+
+#: The tables behind an input that is a view (:func:`views_behind`): none for a table that is no
+#: view, None for a view whose tables cannot be told.
+Behind = frozenset[int] | None
 
 
 @dataclass(frozen=True)
@@ -61,6 +69,7 @@ class LinkInput:
     domain_id: str
     table_name: str
     column_name: str
+    behind: Behind = frozenset()
 
     @property
     def source_ref(self) -> str:
@@ -74,8 +83,8 @@ class LinkInput:
 
     #: The link table's column that carries the input's value, masked as the input is.
     read_column = _RAW
-    #: The columns a mask on the input masks.
-    masked_columns = (_RAW,)
+    #: The columns a mask on the input masks: its value, and that value normalized.
+    masked_columns = (_RAW, _NORM)
 
     def row_expr(self) -> exp.Expr:
         """The input row's value a link's :attr:`read_column` holds, as its table names it."""
@@ -101,6 +110,7 @@ class EdgeInput:
     table_name: str
     source_ref: str
     columns: tuple[str, ...]
+    behind: Behind = frozenset()
 
     #: The edge table's column that carries the source row.
     read_column = "source_row"
@@ -119,9 +129,12 @@ class EdgeInput:
         return _FAKED_IN_LINKS
 
 
-def edge_inputs(declarations: Iterable[dict], served_domains: Iterable[str]) -> list[EdgeInput]:
+def edge_inputs(
+    declarations: Iterable[dict], served_domains: Iterable[str], behind: Mapping[int, Behind]
+) -> list[EdgeInput]:
     """The inputs of each served edge table: every stating relationship and document text
-    (``mention_edges.stating`` rows) of a domain in ``served_domains``, once each."""
+    (``mention_edges.stating`` rows) of a domain in ``served_domains``, once each. ``behind``: the
+    tables behind each view (:func:`views_behind`)."""
     from provisa.entities.served import edge_table_id
 
     domains = set(served_domains)
@@ -136,14 +149,18 @@ def edge_inputs(declarations: Iterable[dict], served_domains: Iterable[str]) -> 
             d["table_name"],
             f"{d['table_name']}#{d['id']}",
             tuple(d["stated_columns"]),
+            behind.get(d["table_id"], frozenset()),  # a table that is no view has none
         )
         out[read] = None  # a text mentioning several entities is one input
     return list(out)
 
 
-def link_inputs(declared: Iterable[dict], served_domains: Iterable[str]) -> list[LinkInput]:
+def link_inputs(
+    declared: Iterable[dict], served_domains: Iterable[str], behind: Mapping[int, Behind]
+) -> list[LinkInput]:
     """The inputs of each served link table: every ``declared`` grounding
-    (``groundings.entity_sources`` rows) of a domain in ``served_domains``, once."""
+    (``groundings.entity_sources`` rows) of a domain in ``served_domains``, once. ``behind``: the
+    tables behind each view (:func:`views_behind`)."""
     domains = set(served_domains)
     seen: dict[tuple[int, str], LinkInput] = {}
     for c in declared:
@@ -157,9 +174,44 @@ def link_inputs(declared: Iterable[dict], served_domains: Iterable[str]) -> list
                 c["domain_id"],
                 c["table_name"],
                 c["column_name"],
+                behind.get(c["table_id"], frozenset()),  # a table that is no view has none
             ),
         )
     return list(seen.values())
+
+
+def views_behind(tables: Iterable[dict]) -> dict[int, Behind]:
+    """The registered tables behind each view among the build's ``tables`` (a row with
+    ``view_sql``), at any depth, each named by exactly one registered table; None for a view one
+    of whose references names none or several, which cannot be judged."""
+    from provisa.mv.view_inputs import row_spellings, table_refs
+
+    rows = {int(t["id"]): t for t in tables}
+    named: dict[str, set[int]] = {}
+    for table_id, row in rows.items():
+        for parts in row_spellings(row, None):
+            named.setdefault(".".join(p.lower() for p in parts), set()).add(table_id)
+
+    def read(view_id: int, seen: frozenset[int]) -> Behind:
+        found: set[int] = set()
+        for parts in table_refs(rows[view_id]["view_sql"]):
+            ids = named.get(".".join(p.lower() for p in parts), set())
+            if len(ids) != 1:
+                return None
+            (table_id,) = ids
+            found.add(table_id)
+            if rows[table_id].get("view_sql") and table_id not in seen:
+                nested = read(table_id, seen | {table_id})
+                if nested is None:
+                    return None
+                found |= nested
+        return frozenset(found)
+
+    return {
+        table_id: read(table_id, frozenset({table_id}))
+        for table_id, row in rows.items()
+        if row.get("view_sql")
+    }
 
 
 def value_inputs(
@@ -265,7 +317,12 @@ def _role_rule(
 ) -> exp.Expr | None:
     terms: list[exp.Expr | None] = []
     for inp in inputs:
-        if not _served(tables, inp, role):
+        # A row rule on a table behind a view input cannot be applied to the view's values.
+        if (
+            not _served(tables, inp, role)
+            or inp.behind is None
+            or any((role, table_id) in rules for table_id in inp.behind)
+        ):
             terms.append(_not_from(inp))
             continue
         rule = rules.get((role, inp.table_id))
@@ -316,19 +373,32 @@ _FAKED_IN_LINKS = MaskingRule(mask_type=MaskType.constant, value=FULL_MASK_TEXT)
 
 def with_link_masks(rules: dict, inputs: Iterable[Any]) -> dict:
     """``rules`` (``state.masking_rules``: {(table id, reader): {column: (rule, data type)}}) with
-    each reader's mask of the columns holding the input's value (``raw_value`` of a link table,
-    ``source_row`` and ``spelling`` of an edge table) on every table one of its masked inputs feeds."""
+    each reader's mask of the columns holding the input's value (``raw_value`` and ``norm_value``
+    of a link table, ``source_row`` and ``spelling`` of an edge table) on every table one of its
+    masked inputs feeds; and, whole, of every input that is a view with a masked table behind it."""
     by_column: dict[tuple[int, str], list[Any]] = {}
+    by_behind: dict[int, list[Any]] = {}
     for inp in inputs:
         for column in inp.columns:
             by_column.setdefault((inp.table_id, column), []).append(inp)
+        for table_id in inp.behind or ():
+            by_behind.setdefault(table_id, []).append(inp)
     branches: dict[tuple[int, str, str], dict[str, MaskingRule]] = {}
+
     for (table_id, reader), columns in rules.items():
         for column, (rule, _dtype) in columns.items():
             for inp in by_column.get((table_id, column), ()):
                 for read in inp.masked_columns:
                     cases = branches.setdefault((inp.link_table_id, reader, read), {})
                     cases.setdefault(inp.source_ref, inp.masked_read(rule))
+    # A view input's value may be any masked column of a table behind it: it is masked whole,
+    # whatever mask of the view's own it also has.
+    for (table_id, reader), columns in rules.items():
+        for inp in by_behind.get(table_id, ()) if columns else ():
+            for read in inp.masked_columns:
+                branches.setdefault((inp.link_table_id, reader, read), {})[inp.source_ref] = (
+                    _FAKED_IN_LINKS
+                )
     out = dict(rules)
     for (table_id, reader, read_column), cases in branches.items():
         masked = MaskingRule(
