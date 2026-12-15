@@ -34,7 +34,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from provisa.api.env_routing import EnvironmentSelectionError
 from provisa.auth.models import AuthIdentity, RoleAssignment
 from provisa.core.request_context import current_env
 
@@ -91,10 +90,11 @@ def read_in(monkeypatch) -> list[Any]:
     """The environment bound each time a principal's role assignments were read."""
     seen: list[Any] = []
 
-    async def _exists(_admin_db, org_id, name):
+    async def _get_env(_admin_db, org_id, name):
+        # The org's environments table: dev and sbx, neither carrying an expiry.
         if name not in ("dev", "sbx"):
-            raise EnvironmentSelectionError(f"org {org_id!r} has no environment named {name!r}")
-        return name
+            return None
+        return {"org_id": org_id, "name": name, "expires_at": None, "idle_ttl_seconds": None}
 
     async def _build(_org_id, _env=None):
         return None
@@ -106,7 +106,8 @@ def read_in(monkeypatch) -> list[Any]:
         seen.append(current_env.get())
         return [RoleAssignment("analyst", "*")]
 
-    monkeypatch.setattr("provisa.api.env_routing._existing_env", _exists)
+    monkeypatch.setattr("provisa.core.env_store.get_env", _get_env)
+    monkeypatch.setattr("provisa.core.env_store.renew_idle_expiry", AsyncMock(return_value=None))
     monkeypatch.setattr("provisa.api.app.ensure_serving_runtime", _build)
     monkeypatch.setattr("provisa.api.org_resolve.resolve_session_org", _resolve)
     monkeypatch.setattr("provisa.auth.held_assignments.read_held", _read_held)
