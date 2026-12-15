@@ -347,3 +347,28 @@ def test_before_anything_is_marked_nothing_is_grown_however_many_objects_the_pro
     grown = TestClient(_app()).get("/debug/leak-probe?objects=grown").json()
     assert heap and grown == {"types": {}, "held_by": {}}, grown
     assert walked == []  # no holder is walked
+
+
+def test_a_returned_functions_frame_is_walked_past_to_what_keeps_it():
+    """A frame whose function has returned is no root: the walk ended at one, and told a returned
+    Cypher translation's frame as what held an old model, not what held the frame."""
+    from provisa.core import held_sizes
+
+    class Model:
+        pass
+
+    def _translate(model):
+        surface = model  # noqa: F841 - the frame's variable that holds it
+        try:
+            raise ValueError("refused")
+        except ValueError as refused:
+            return refused
+
+    kept = Model()
+    held_sizes.__dict__["_refusals_of_test"] = [_translate(kept)]
+    try:
+        chain = leak_probe.holders(kept)
+    finally:
+        del held_sizes.__dict__["_refusals_of_test"]
+    assert not chain[-1].startswith("frame "), chain
+    assert "held_sizes['_refusals_of_test']" in chain[-1], chain

@@ -113,7 +113,7 @@ def _link(holder: Any, held: Any) -> str:
 
 def holders(target: Any, depth: int = 16, ignore: tuple[Any, ...] = ()) -> list[str]:
     """The shortest chain of objects keeping ``target`` alive, nearest first: up to a module, a
-    frame, or the last one found, then what is held from where the collector does not see.
+    running frame, or the last one found, then what is held from where the collector does not see.
     ``ignore``: the caller's own containers of it."""
     walked, held_by, rooted = _walk(target, depth, ignore)
     chain, place = [], len(walked) - 1
@@ -133,7 +133,10 @@ def _walk(
     target: Any, depth: int, ignore: tuple[Any, ...]
 ) -> tuple[list[Any], dict[int, int], bool]:
     """What refers to ``target``, nearest first, each with the place of what it holds; and whether
-    the last of them is a module or a frame, where the walk ends."""
+    the last of them is a module or a running frame, where the walk ends. A frame whose function
+    has returned is held by something else, a traceback kept with its exception for one, and the
+    walk goes on to that: ended there, it told a returned request's frame as the holder."""
+    running = _running_frames()
     walked: list[Any] = [target]  # kept alive, so no id below is reused during the walk
     held_by: dict[int, int] = {}
     place = {id(target): 0}
@@ -153,14 +156,22 @@ def _walk(
             place[id(holder)] = len(walked)
             held_by[len(walked)] = of
             walked.append(holder)
-            if isinstance(holder, types.FrameType) or (
-                isinstance(holder, dict) and "__spec__" in holder
-            ):
+            if id(holder) in running or (isinstance(holder, dict) and "__spec__" in holder):
                 return walked, held_by, True
         front = walked[begun:]
         if not front:
             break
     return walked, held_by, False
+
+
+def _running_frames() -> set[int]:
+    """The ids of the frames some thread is running now, each thread's callers included."""
+    running: set[int] = set()
+    for frame in sys._current_frames().values():  # noqa: SLF001 - the interpreter's own frames
+        while frame is not None:
+            running.add(id(frame))
+            frame = frame.f_back
+    return running
 
 
 def _held_unseen(walked: list[Any], most: int = 12) -> list[str]:

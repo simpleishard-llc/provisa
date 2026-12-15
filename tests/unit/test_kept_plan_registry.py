@@ -656,3 +656,37 @@ def test_the_new_models_plans_stay_while_it_is_in_force():
         pass  # a build that ends without its model in force
     assert slot.cached() == "new plan"
     assert len(runtime.compiled_query_cache) == 1
+
+
+class _Tables(list):
+    """A table list a weak reference can watch."""
+
+
+def test_what_was_worked_out_from_a_replaced_models_tables_goes_with_them():
+    """REQ-2149: the caches kept by a list's identity (``identity_caches``) held each replaced
+    model's whole table list, about 39,000 objects a rebuild at 300 tables, until as many later
+    models had passed through as each cache has room for."""
+    from provisa.audit import query_log
+
+    runtime, _ = _served()
+    runtime.served_model.tables = _Tables(
+        [{"id": 1, "source_id": "s", "schema_name": "public", "table_name": "orders"}]
+    )
+    replaced = weakref.ref(runtime.served_model.tables)
+    assert query_log.qualified_table_names([1], runtime.served_model.tables) == ["s.public.orders"]
+    _rebuilt(runtime)
+    gc.collect()
+    assert replaced() is None
+
+
+def test_a_list_the_new_model_shares_keeps_what_was_worked_out_from_it():
+    from provisa.audit import query_log
+
+    runtime, _ = _served()
+    shared = [{"id": 1, "source_id": "s", "schema_name": "public", "table_name": "orders"}]
+    runtime.served_model.tables = shared
+    query_log.qualified_table_names([1], shared)
+    with runtime.building():
+        runtime.tables = shared
+        runtime.publish_model()
+    assert query_log._named[id(shared)][0] is shared

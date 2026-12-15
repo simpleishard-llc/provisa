@@ -677,6 +677,7 @@ class OrgRuntime:
         runtime from here on, it sets on the model in force."""
         build = self._build_here("publish_model")
         model = build.model
+        replaced = self.served_model
         with self._saving:
             for part, value in build.saved.items():
                 setattr(model, part, value)
@@ -697,6 +698,19 @@ class OrgRuntime:
         # After the model: whoever takes the new store's registry then sees which model is in force
         # (``governed_plan.PlanSlot.may_keep``), and none made from the old one is kept there.
         self.compiled_query_cache.renew()
+        # REQ-2149: what other modules worked out from the replaced model's own lists goes with
+        # the lists, as when a runtime is let go (:meth:`let_go`); a list the new model shares
+        # stays. Work still running on the replaced model makes its own.
+        identity_caches.forget(
+            *(
+                held
+                for held, now in (
+                    (replaced.tables, model.tables),
+                    (replaced.tracked_functions, model.tracked_functions),
+                )
+                if held is not now
+            )
+        )
 
     def take_approval_hook(self, hook: Any, config: Any) -> None:
         """Ask ``hook``, the deployment's, from here on, in the model in force. Which tables and
