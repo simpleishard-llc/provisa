@@ -21,6 +21,7 @@ import { render, screen, act, fireEvent } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { NamedDemoContext, type NamedDemo } from "../context/NamedDemoContext";
+import { useNavPayload } from "../hooks/useNavPayload";
 
 const t = (key: string) => key;
 vi.mock("../hooks/useOrgHas", () => {
@@ -84,6 +85,12 @@ function Launcher() {
   );
 }
 
+/** The SQL explorer: it takes the statement handed to it, then shows `children`. */
+function Explorer({ children }: { children: React.ReactNode }) {
+  useNavPayload(() => {});
+  return <>{children}</>;
+}
+
 async function onSecondStep(page: React.ReactNode) {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   render(
@@ -99,7 +106,7 @@ async function onSecondStep(page: React.ReactNode) {
             </table>
             {/* The SQL explorer's own, there once the statement is handed to it. */}
             <Routes>
-              <Route path="/sql" element={page} />
+              <Route path="/sql" element={<Explorer>{page}</Explorer>} />
               <Route path="*" element={null} />
             </Routes>
           </TourProvider>

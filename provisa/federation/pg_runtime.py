@@ -26,7 +26,7 @@ import logging
 import contextlib
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
 from typing import TYPE_CHECKING, Any
 
 import psycopg2
@@ -35,6 +35,7 @@ import psycopg2.extensions
 import psycopg2.pool
 
 from provisa.core import request_deadline
+from provisa.core.pg_range import RANGE_TYPES
 from provisa.core.schema_create import create_schema_on_cursor
 from provisa.core.session_time_zone import carrying_zone, told_as
 from provisa.federation.attach_connection import AttachedElsewhere, connection_mark, is_prods
@@ -74,7 +75,7 @@ from provisa.federation.psycopg2_reads import read_as_postgresql_writes
 from provisa.federation.replica_decimals import resized, sizes_checked
 from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 from provisa.transpiler.metadata_server_forms import RAISE_FUNCTIONS_SQL, SERVER_FORM_RAISE
-from provisa.transpiler.bind_style import PYFORMAT, Statement
+from provisa.transpiler.bind_style import PYFORMAT, Statement, factored_select
 from provisa.transpiler.transpile import Lowered, written
 
 if TYPE_CHECKING:
@@ -357,6 +358,105 @@ _PG_TYPE_NAMES: dict[int, str] = {
     3802: "jsonb",
 }
 _PG_TYPE_NAMES_LOCK = threading.Lock()
+
+
+# REQ-1867, REQ-1222: what an answer the response cache does not keep is read by ADBC as, for each
+# column type, so that its Arrow is what the rows every other read takes give (run_sync, read by
+# psycopg2). The ADBC read's statement is written again with each column's form, in the database
+# (bind_style.factored_select), and its batches stay ADBC's own.
+#: The types ADBC reads as the rows do: no form.
+_ADBC_AS_ROWS = frozenset(
+    {
+        16,  # bool
+        17,  # bytea
+        19,  # name
+        20,  # int8
+        25,  # text
+        114,  # json, its text (psycopg2_reads._JSON_AS_TEXT)
+        701,  # float8
+        1042,  # bpchar
+        1043,  # varchar
+        1082,  # date
+        1083,  # time
+        1114,  # timestamp
+        1184,  # timestamptz
+        1186,  # interval
+        3802,  # jsonb, its text
+        # numeric: ADBC's exact text of it. The rows' Decimal is read exact where the column is
+        # registered with a size and floating point where not, which only the plan knows
+        # (Flight's _as_declared_arrow): a cast to floating point here would change a registered
+        # decimal's digits past fifteen.
+        1700,
+    }
+)
+#: Types ADBC reads in a form of its own, each as the expression over ``{col}`` it reads as the
+#: rows do. psycopg2 reads an integer of any width as Python's, which Arrow types 64-bit, and a
+#: float4 by its shortest text.
+# REQ-913: template, a constant cast per type, read once with its column.
+_ADBC_FORMS: dict[int, str] = {
+    21: "CAST({col} AS BIGINT)",  # int2
+    23: "CAST({col} AS BIGINT)",  # int4
+    26: "CAST({col} AS BIGINT)",  # oid
+    700: "CAST(CAST({col} AS TEXT) AS DOUBLE PRECISION)",  # float4
+    # timetz, money and the ranges are read by psycopg2 as PostgreSQL's text of them; ADBC gives
+    # their wire bytes (a money its cents).
+    1266: "CAST({col} AS TEXT)",
+    790: "CAST({col} AS TEXT)",
+}
+#: Any type psycopg2 has no reader of is read by it as PostgreSQL's text: a uuid, an inet, an enum,
+#: a composite, an array of a type it does not read.
+# REQ-913: template, a constant cast read once with its column.
+_AS_TEXT = "CAST({col} AS TEXT)"
+#: The types psycopg2 reads into a value of their own beyond psycopg2's global readers
+#: (psycopg2_reads.read_as_postgresql_writes): the ranges as text, xml[], json[], jsonb[] and
+#: interval[] as lists.
+_RANGE_OIDS = frozenset(oid for r in RANGE_TYPES.values() for oid in (r.oid, r.multirange_oid))
+_LISTS_READ_HERE = frozenset({143, 199, 3807, 1187})
+#: The relation the ADBC read's cast select reads the statement from.
+_ADBC_READ = "provisa_read"
+
+
+class _AsRows:
+    """A column no cast in the database reads as ADBC as the rows do: an array, which psycopg2
+    reads as a list of as many dimensions as it has and ADBC as one, and any other type psycopg2
+    reads into a value of its own that no form here names. The statement is read as rows."""
+
+
+_ROWS = _AsRows()
+
+
+def _adbc_form(oid: int) -> str | None | _AsRows:
+    """What ADBC reads a column of type ``oid`` through: None (as it is), a form, or rows."""
+    if oid in _ADBC_AS_ROWS:
+        return None
+    form = _ADBC_FORMS.get(oid)
+    if form is not None:
+        return form
+    if oid in _RANGE_OIDS:
+        return _AS_TEXT
+    if oid in psycopg2.extensions.string_types or oid in _LISTS_READ_HERE:
+        return _ROWS
+    return _AS_TEXT
+
+
+def _named_as(
+    schema: Any, batches: Generator[Any, None, None], names: list[str]
+) -> tuple[Any, Iterator[Any]]:
+    """ADBC's ``(schema, batches)`` with its columns named ``names``, as the statement names them
+    (the cast select names them ``c0``, ``c1`` ...), and without ADBC's own field metadata (its
+    type name of a column), which no other read gives. The columns are ADBC's."""
+    import pyarrow as pa
+
+    named = pa.schema([pa.field(n, f.type, f.nullable) for n, f in zip(names, schema, strict=True)])
+
+    def _batches() -> Iterator[Any]:
+        try:
+            for batch in batches:
+                yield pa.RecordBatch.from_arrays(batch.columns, schema=named)
+        finally:
+            batches.close()
+
+    return named, _batches()
 
 
 def _pg_type_names(con: Any, oids: list[int]) -> list[str]:
@@ -1886,16 +1986,40 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         return schema, _batches()
 
     def run_arrow_read(self, statement: BoundStatement) -> ResultStream:
-        """:meth:`run_arrow_stream` as a result, for an answer the response cache does not keep.
-        One it keeps is read by :meth:`run_sync`: ADBC gives a numeric as text, a uuid, a timetz or
-        an inet as its wire bytes, an array of two dimensions as one, a money as its cents, and no
-        column's type name, so no other protocol could be answered from it (REQ-1867)."""
+        """:meth:`run_arrow_stream` as a result, for an answer the response cache does not keep,
+        typed as the rows every other read takes are (REQ-1867), its batches still ADBC's own
+        (REQ-1222). The statement is described first; each column of a type ADBC reads in a form
+        of its own (a numeric as text, a uuid, a timetz or an inet as its wire bytes, a money as
+        its cents, an int4 32-bit) is cast in the database to the one the rows give
+        (:func:`_adbc_form`), and the columns are named as the statement names them. One that no
+        cast reads so, an array, has the statement read as rows (:meth:`run_sync`). One the cache
+        keeps is read by :meth:`run_sync` too: its entry answers every other protocol."""
         from provisa.executor.drivers.arrow_result import arrow_table_rows
-        from provisa.federation.runtime_support import arrow_type_name
 
-        schema, batches = self.run_arrow_stream(statement)
-        types = [arrow_type_name(f.type) for f in schema]
-        return ArrowStreamResult(schema, batches, types, to_rows=arrow_table_rows)
+        described = self.describe_sync(statement)
+        if not isinstance(described, StreamingQueryResult):  # a statement that answers no rows
+            return self.run_sync(statement)
+        described.close()
+        names, types, oids = (
+            described.column_names,
+            described.column_types,
+            described.column_type_oids,
+        )
+        if oids is None:
+            raise TypeError("a described PostgreSQL result has every column's type OID (_stream)")
+        forms = [_adbc_form(oid) for oid in oids]
+        if any(isinstance(form, _AsRows) for form in forms):
+            return self.run_sync(statement)
+        cast = [form for form in forms if not isinstance(form, _AsRows)]
+        read = (
+            statement.wrapped(lambda tree: factored_select(tree, _ADBC_READ, cast))
+            if any(cast)
+            else statement
+        )
+        schema, batches = self.run_arrow_stream(read)
+        return ArrowStreamResult(
+            *_named_as(schema, batches, names), types, to_rows=arrow_table_rows
+        )
 
     async def run(self, statement: BoundStatement) -> QueryResult:
         """Async variant: MATERIALIZES on the executor (unlike ``run_sync``), because a lazy
