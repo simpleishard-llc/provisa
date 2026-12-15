@@ -21,6 +21,7 @@ tests/unit/test_http_graphql_adapter.py: one with a ``baggage`` header is always
 from __future__ import annotations
 
 import json
+import time
 import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -358,3 +359,170 @@ def test_a_read_of_the_source_is_kept_and_answered_as_python_answers_it(postgres
         pythons = _ask(server, query, variables, **_PYTHONS)
         assert pythons.status == 500, pythons
         assert _ask(server, query, variables) == pythons
+
+
+# -- review (REQ-2404): a NaN, the deadline, a client that leaves, the pool --------------------
+
+
+@pytest.mark.requires_oracle
+def test_a_nan_is_answered_as_python_answers_it(postgres):
+    """An Oracle BINARY_DOUBLE NaN is written as Python writes it, at a list root and at one row
+    by its key."""
+    source = _oracle()
+    reads = {
+        "rows": ("{ parcels(order_by: {id: asc}) { id ratio } }", None),
+        "one row by its key": (
+            "query($id: Int!) { parcels_by_pk(id: $id) { id ratio } }",
+            {"id": 1},
+        ),
+    }
+    with _launched(postgres, source, "provisa_kept_nan") as server:
+        for query, variables in reads.values():
+            _kept(server, query, variables)
+        source.run(['UPDATE "kept_parcels" SET "ratio" = BINARY_DOUBLE_NAN WHERE "id" = 1'])
+        for name, (query, variables) in reads.items():
+            pythons = _ask(server, query, variables, **_PYTHONS)
+            assert pythons.status == 200, (name, pythons)
+            assert _ask(server, query, variables) == pythons, name
+
+
+@contextmanager
+def _mariadb_locked() -> Iterator[Callable[[], int]]:
+    """Every read of the table waits. Gives the count of the statements that do."""
+    import pymysql
+
+    def connect() -> Any:
+        return pymysql.connect(
+            host="localhost",
+            port=int(os.environ["MARIADB_PORT"]),
+            user="root",
+            password="provisa",
+            database="provisa",
+            autocommit=True,
+        )
+
+    holder, watcher = connect(), connect()
+    try:
+        with holder.cursor() as cur:
+            cur.execute("LOCK TABLES kept_parcels WRITE")
+
+        def waiting() -> int:
+            with watcher.cursor() as cur:
+                cur.execute(
+                    "SELECT COUNT(*) FROM information_schema.PROCESSLIST "
+                    "WHERE STATE LIKE 'Waiting for table%' AND INFO LIKE '%kept_parcels%'"
+                )
+                return int(cur.fetchone()[0])
+
+        yield waiting
+    finally:
+        holder.close()
+        watcher.close()
+
+
+@contextmanager
+def _sqlserver_locked() -> Iterator[Callable[[], int]]:
+    """Every read of the table waits. Gives the count of the statements that do."""
+    import pyodbc
+
+    def connect(autocommit: bool) -> Any:
+        return pyodbc.connect(
+            "DRIVER={ODBC Driver 18 for SQL Server};"
+            f"SERVER=localhost,{os.environ['SQLSERVER_PORT']};DATABASE=master;UID=sa;"
+            "PWD=Provisa_2026!;TrustServerCertificate=yes",
+            autocommit=autocommit,
+        )
+
+    holder, watcher = connect(False), connect(True)
+    try:
+        holder.cursor().execute(
+            "SELECT COUNT(*) FROM kept_parcels WITH (TABLOCKX, HOLDLOCK)"
+        ).fetchall()
+
+        def waiting() -> int:
+            return int(
+                watcher.cursor()
+                .execute(
+                    "SELECT COUNT(*) FROM sys.dm_exec_requests r "
+                    "CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t "
+                    "WHERE r.blocking_session_id <> 0 AND t.text LIKE '%kept_parcels%'"
+                )
+                .fetchone()[0]
+            )
+
+        yield waiting
+    finally:
+        holder.rollback()
+        holder.close()
+        watcher.close()
+
+
+_LOCKED: dict[str, tuple[Callable[[], Source], Callable[[], Any], Any]] = {
+    "mysql": (_mariadb, _mariadb_locked, pytest.mark.requires_mariadb),
+    "sqlserver": (_sqlserver, _sqlserver_locked, pytest.mark.requires_sqlserver),
+}
+
+#: The source's pool, and so the threads that run its kept reads: each of the cases below runs
+#: more reads than it holds, so a connection one of them kept would leave the next waiting.
+_POOL_MAX = 2
+
+
+@pytest.mark.parametrize(
+    "kind", [pytest.param(name, marks=mark, id=name) for name, (*_, mark) in _LOCKED.items()]
+)
+def test_a_kept_read_ends_at_its_deadline_and_with_its_client_and_gives_back_its_connection(
+    postgres, kind
+):
+    from tests.unit.test_http_graphql_adapter import _connect, _set, _until
+
+    made, locked, _ = _LOCKED[kind]
+    source = made()
+    source = source._replace(config={**source.config, "pool_max": _POOL_MAX, "pool_min": 1})
+    query, variables = _READS["rows"]
+    with _launched(postgres, source, f"provisa_kept_ends_{kind}") as server:
+        records = Records(server)
+
+        # The request's deadline: answered as Python answers it, its statement cancelled.
+        _set(server, limits__request_timeout=2)
+        try:
+            _kept(server, query, variables)
+            records.settled()
+            with locked() as waiting:
+                lates = []
+                for _ in range(_POOL_MAX + 1):
+                    start = time.monotonic()
+                    lates.append(_ask(server, query, variables))
+                    assert 1.5 < time.monotonic() - start < 10
+                kept = records.rest()
+                records.settled()
+                pythons = _ask(server, query, variables, **_PYTHONS)
+                _until(lambda: waiting() == 0)
+            assert pythons.status == 504, pythons
+            assert lates == [pythons] * (_POOL_MAX + 1)
+            assert [r["status_code"] for r in kept] == [
+                r["status_code"] for r in records.rest()
+            ] * (_POOL_MAX + 1)
+        finally:
+            _set(server, limits__request_timeout=None)
+        assert _ask(server, query, variables).status == 200
+
+        # A client that leaves: its statement is cancelled at once, not at the deadline.
+        body = json.dumps({"query": query}).encode()
+        with locked() as waiting:
+            for _ in range(_POOL_MAX + 1):
+                with _connect(server) as sock:
+                    sock.sendall(
+                        b"POST /data/graphql HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                        b"X-Provisa-Role: analyst\r\nContent-Type: application/json\r\n"
+                        + f"Content-Length: {len(body)}\r\n\r\n".encode()
+                        + body
+                    )
+                    _until(lambda: waiting() == 1)
+                _until(lambda: waiting() == 0)
+
+        # Every connection went back: as many reads as the pool holds and more are answered.
+        served = _state(server)["served"]
+        for _ in range(_POOL_MAX + 1):
+            answer = _ask(server, query, variables)
+            assert answer.status == 200, answer
+        assert _state(server)["served"] == served + _POOL_MAX + 1
