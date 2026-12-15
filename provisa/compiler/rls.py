@@ -53,6 +53,11 @@ class RuleTableUnresolved(RuleNameUnanswered):  # REQ-039
     caller's to name."""
 
 
+class RuleReadsRowsFunction(RuleTableUnresolved):  # REQ-1366
+    """A rule reads a function that returns rows in a FROM (:func:`rows_functions`): it reads no
+    registered table, wherever the rule is applied."""
+
+
 #: The mark on a table of a rule that names no one registered table (:func:`name_tables_as_registered`):
 #: the rule refuses whatever it is put into, by that name (:func:`refuse_unresolved_tables`).
 UNRESOLVED = "provisa_rule_table_unresolved"
@@ -74,8 +79,10 @@ def _rows_function(node: exp.Expr) -> str | None:  # pyright: ignore[reportPriva
     elif isinstance(node, exp.Unnest):
         if not isinstance(node.parent, (exp.From, exp.Join, exp.Lateral)):
             return None  # an unnest in a select list returns no relation
-    elif not isinstance(node, exp.Table) or isinstance(node.this, exp.Identifier):
+    elif not isinstance(node, exp.Table):
         return None
+    elif not isinstance(node.this, exp.Func) and not node.args.get("rows_from"):
+        return None  # a table's name, or a literal VALUES list in a group
     return node.sql(dialect="postgres")
 
 
@@ -157,6 +164,8 @@ def name_tables_as_registered(
     ]
     for table in tables:
         table.meta.pop(AS_WRITTEN, None)
+        if not isinstance(table.this, exp.Identifier) and _rows_function(table) is None:
+            continue  # a literal VALUES list reads no table
         unnameable = _unnameable(table)
         if unnameable is not None:
             table.meta[UNRESOLVED] = unnameable
@@ -200,7 +209,7 @@ def refuse_unresolved_tables(rule: Rule) -> None:  # REQ-039, REQ-1366
     or not."""
     functions = rows_functions(rule)
     if functions:
-        raise RuleTableUnresolved(f"Row rule {_function_problem(functions[0])}")
+        raise RuleReadsRowsFunction(f"Row rule {_function_problem(functions[0])}")
     for table in rule.find_all(exp.Table):
         problem = table.meta.get(UNRESOLVED)
         if problem is not None:

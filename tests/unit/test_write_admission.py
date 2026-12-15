@@ -58,8 +58,10 @@ def _gov(
     gov = GovernanceContext()
     gov.role_id = "writer"
     gov.can_write = can_write
-    gov.table_map = {"sales.orders": 1, "public.orders": 1, "orders": 1}
-    gov.all_columns = {1: [("id", "integer"), ("region", "varchar")]}
+    # sales.allowed is registered: a rule reads only registered tables (REQ-1366).
+    gov.table_map = {"sales.orders": 1, "public.orders": 1, "orders": 1, "sales.allowed": 2}
+    gov.domain_names = frozenset({"sales.orders", "sales.allowed"})
+    gov.all_columns = {1: [("id", "integer"), ("region", "varchar")], 2: [("region", "varchar")]}
     gov.write_grants = {1: grants_over("writer", writable)}
     gov.rls_rules = rls or {}
     gov.write_ops = {1: frozenset({"insert", "update", "delete"})}  # a writable source

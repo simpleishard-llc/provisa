@@ -665,15 +665,21 @@ async def test_a_row_rule_reads_its_own_table_beside_a_temporary_one(model, rout
     ["SELECT people.id FROM people", "UPDATE s.near SET name = 'x' WHERE id = 1"],
 )
 async def test_a_name_only_a_rule_knows_is_not_the_roles_to_define(model, routed, sql):
+    """REQ-1366 (amended 2026-12-15): a rule reads only registered tables. A name the model does
+    not register is refused by name, never read as the source's own, nor as the caller's CTE or
+    temporary table of that name."""
+    from provisa.compiler.rls import RuleTableUnresolved
+
     for table in (_PEOPLE, _NEAR):
         model.rls_contexts["analyst"].rules[table] = "id IN (SELECT id FROM listed)"
-    assert _bare(await _read(sql, routed)) == {"listed"}  # the source's own
+    with pytest.raises(RuleTableUnresolved, match="'listed'"):
+        await _read(sql, routed)
     for rows in ("WITH listed AS (SELECT 2 AS id) ", "WITH RECURSIVE listed AS (SELECT 2 AS id) "):
-        with pytest.raises(PermissionError, match="V006"):
+        with pytest.raises(RuleTableUnresolved, match="'listed'"):
             await _pipeline._govern_and_route(rows + sql, "analyst")
     token = temp_tables.bind(_holding("listed"))
     try:
-        with pytest.raises(PermissionError, match="V006"):
+        with pytest.raises(RuleTableUnresolved, match="'listed'"):
             await _pipeline._govern_and_route(sql, "analyst")
     finally:
         temp_tables.unbind(token)
