@@ -628,3 +628,117 @@ def test_a_kept_read_whose_deadline_ends_its_wait_for_a_connection_is_answered_a
         assert pythons_took < 6, pythons_took
         assert kept_took < 6, kept_took
         assert kept == pythons, (kept, pythons)
+
+
+# -- review 5 (REQ-2404): a failure after the first batch of rows ---------------------------------
+
+
+def _mariadb_failing_late(
+    rows: int,
+    fails_past: int,
+    then: str = "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'kept late boom'",
+) -> Source:
+    """A MariaDB view of ``rows`` rows whose read fails once a row past ``fails_past`` is made, but
+    only while ``kept_late_flag`` holds a row: the read is kept first, then made to fail. Its
+    columns are the model's (``_COLUMNS``); its rows come in key order. ``then``: what the view's
+    function does with that row (``x`` is the row's key)."""
+    mariadb = _mariadb()
+    view = "kept_late_parcels"
+    digits = ", ".join(f"({d})" for d in range(10))
+    drop = (
+        "DROP VIEW IF EXISTS kept_late_parcels",
+        "DROP FUNCTION IF EXISTS kept_late_boom",
+        "DROP TABLE IF EXISTS kept_late_many",
+        "DROP TABLE IF EXISTS kept_late_digits",
+        "DROP TABLE IF EXISTS kept_late_flag",
+    )
+    seed = [
+        *drop,
+        "CREATE TABLE kept_late_flag (on_ INT)",
+        "CREATE TABLE kept_late_digits (d INT)",
+        f"INSERT INTO kept_late_digits VALUES {digits}",
+        "CREATE TABLE kept_late_many (id INT PRIMARY KEY)",
+        "INSERT INTO kept_late_many SELECT a.d + 10 * b.d + 100 * c.d + 1000 * e.d "
+        "+ 10000 * f.d + 1 FROM kept_late_digits a, kept_late_digits b, kept_late_digits c, "
+        f"kept_late_digits e, kept_late_digits f WHERE a.d + 10 * b.d + 100 * c.d + 1000 * e.d "
+        f"+ 10000 * f.d < {rows}",
+        "CREATE FUNCTION kept_late_boom(x INT) RETURNS INT NOT DETERMINISTIC READS SQL DATA "
+        f"BEGIN IF x > {fails_past} AND EXISTS (SELECT 1 FROM kept_late_flag) THEN "
+        f"{then}; END IF; RETURN x; END",
+        f"CREATE VIEW {view} AS SELECT kept_late_boom(id) AS id, CAST(NULL AS CHAR(40)) AS label, "
+        "CAST(NULL AS DECIMAL(10,2)) AS weight, CAST(NULL AS DOUBLE) AS ratio, "
+        "CAST(NULL AS DATETIME(3)) AS sent, CAST(NULL AS DATE) AS seen FROM kept_late_many",
+    ]
+    return mariadb._replace(table=view, seed=seed, drop=drop[0])
+
+
+#: A role that reads every row: no row limit bounds its reads, so its list is streamed.
+_WHOLE = {
+    "id": "whole",
+    "description": "Test role that reads every row.",
+    "capabilities": ["query_development", "full_results"],
+    "domain_access": ["*"],
+}
+
+
+@pytest.mark.requires_mariadb
+def test_a_kept_read_that_fails_after_its_first_batch_is_answered_as_pythons_is(postgres):
+    """A list read whose source fails after the first batch of its rows has been read. On
+    Python's own path that batch is the field's, and the failure is its error in the answer
+    (``cache.parts._guarded``: a 200 with the rows read and ``errors``). A kept read is answered
+    the same, not handed to Python as a read that failed before its first row (a 500)."""
+    from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
+
+    # Past the first batch, before the second ends: the rows of the first are read.
+    source = _mariadb_failing_late(_STREAM_BATCH_ROWS + 4_000, _STREAM_BATCH_ROWS + 400)
+    query = "{ parcels { id } }"
+    with _launched(postgres, source, "provisa_kept_late", (_WHOLE,)) as server:
+        _kept(server, query, None, role="whole")
+        source.run(["INSERT INTO kept_late_flag VALUES (1)"])
+
+        pythons = _ask(server, query, None, role="whole", **_PYTHONS)
+        assert pythons.status == 200, pythons
+        answered = json.loads(pythons.body)
+        assert len(answered["data"]["parcels"]) == _STREAM_BATCH_ROWS, answered.get("errors")
+        assert "kept late boom" in answered["errors"][0]["message"], answered["errors"]
+
+        kept = _ask(server, query, None, role="whole")
+        assert kept.status == pythons.status, kept
+        assert kept == pythons
+
+
+#: A role that reads every row, in less time than a row past the first batch takes to be made.
+_BRIEF = {
+    "id": "brief",
+    "description": "Test role that reads every row, briefly.",
+    "capabilities": ["query_development", "full_results"],
+    "domain_access": ["*"],
+    "rate_limit": {"max_query_time_ms": 6000},
+}
+
+
+@pytest.mark.requires_mariadb
+def test_a_kept_read_whose_deadline_passes_after_its_first_batch_is_answered_as_pythons_is(
+    postgres,
+):
+    """A list read whose role's time runs out after the first batch of its rows has been read,
+    and before anything of the answer was sent. A kept read is answered as Python's own path
+    answers it."""
+    from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
+
+    # Each row past the first batch waits longer than the role's time.
+    source = _mariadb_failing_late(
+        _STREAM_BATCH_ROWS + 4_000, _STREAM_BATCH_ROWS + 400, then="SET x = x + SLEEP(30)"
+    )
+    query = "{ parcels { id } }"
+    with _launched(postgres, source, "provisa_kept_late_deadline", (_BRIEF,)) as server:
+        _kept(server, query, None, role="brief")
+        source.run(["INSERT INTO kept_late_flag VALUES (1)"])
+
+        start = time.monotonic()
+        pythons = _ask(server, query, None, role="brief", **_PYTHONS)
+        assert time.monotonic() - start < 20, pythons
+        start = time.monotonic()
+        kept = _ask(server, query, None, role="brief")
+        assert time.monotonic() - start < 20, kept
+        assert kept == pythons, (kept, pythons)
