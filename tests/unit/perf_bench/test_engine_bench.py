@@ -331,7 +331,14 @@ def _step(engine: str, clients: int, round_: int, times: dict[int, float]) -> di
 def _result() -> dict[str, Any]:
     plan = eb.engine_plan(_cores(16), 3, 3, 6, 2, 1)
     gate = [
-        {"engine": e, "query": q, "seconds": 1.0, "verdict": "same", "crosses_sources": True}
+        {
+            "engine": e,
+            "query": q,
+            "seconds": 1.0,
+            "verdict": "same",
+            "crosses_sources": True,
+            "cpu_s": {"engine": 0.5 if e == "pg" else 1.5},
+        }
         for e in eb.ENGINES
         for q in tq.QUERIES
     ]
@@ -368,7 +375,8 @@ def test_tables_show_every_engine_client_count_and_query() -> None:
     lines = eb.tables(_result())
     assert sum(line.startswith("| pg |") or line.startswith("| trino |") for line in lines) == 4
     assert any(
-        line.startswith("| Q3 | yes | same | same | 1.000 | 3.000 | 3.00 |") for line in lines
+        line.startswith("| Q3 | yes | same | same | 0.500, 1.500 | 1.000 | 3.000 | 3.00 |")
+        for line in lines
     )
     assert any(line.startswith("| Q1 | no | timeout") for line in lines)
 

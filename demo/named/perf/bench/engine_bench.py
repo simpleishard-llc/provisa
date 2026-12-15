@@ -397,8 +397,10 @@ def cells(result: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def per_query(result: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Each query: whether it crosses sources, each engine's gate verdict, and at one client the
-    median of its times over the rounds on each engine and Trino's time over PostgreSQL's."""
+    """Each query: whether it crosses sources, each engine's gate verdict and the CPU the engine
+    used while it answered the gate (a query Provisa sends straight to its one source uses
+    none), and at one client the median of its times over the rounds on each engine and Trino's
+    time over PostgreSQL's."""
     gate = {(g["engine"], g["query"]): g for g in result["gate"]}
     alone: dict[tuple[str, int], list[float]] = {}
     for step in result["steps"]:
@@ -414,6 +416,7 @@ def per_query(result: Mapping[str, Any]) -> list[dict[str, Any]]:
             g = gate.get((engine, number))
             row[f"{engine}_gate"] = g["verdict"] if g else "not run"
             row[f"{engine}_gate_s"] = g["seconds"] if g else None
+            row[f"{engine}_gate_engine_cpu_s"] = g["cpu_s"]["engine"] if g else None
             times = alone.get((engine, number))
             row[f"{engine}_p50_s"] = statistics.median(times) if times else None
         if row["pg_p50_s"] and row["trino_p50_s"]:
@@ -483,15 +486,16 @@ def tables(result: Mapping[str, Any]) -> list[str]:
         )
     lines += [
         "",
-        "| Query | Crosses sources | pg answer | trino answer | pg p50 s | trino p50 s "
-        "| Trino time / pg time |",
-        "|---|---|---|---|---|---|---|",
+        "| Query | Crosses sources | pg answer | trino answer "
+        "| Engine CPU s at the gate: pg, trino | pg p50 s | trino p50 s | Trino time / pg time |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for r in per_query(result):
         ratio = r.get("trino_over_pg")
         lines.append(
             f"| Q{r['query']} | {'yes' if r['crosses_sources'] else 'no'} "
             f"| {r['pg_gate']} | {r['trino_gate']} "
+            f"| {_s(r['pg_gate_engine_cpu_s'])}, {_s(r['trino_gate_engine_cpu_s'])} "
             f"| {_s(r['pg_p50_s'])} | {_s(r['trino_p50_s'])} "
             f"| {'-' if ratio is None else f'{ratio:.2f}'} |"
         )
