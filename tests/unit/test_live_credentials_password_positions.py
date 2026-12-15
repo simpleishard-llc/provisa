@@ -101,3 +101,27 @@ def test_password_positions_cost_time_in_proportion():
     finally:
         gc.unfreeze()
     assert not (took[1] > 3 * took[0] and took[1] > 0.3 or took[1] > 2), took
+
+
+@pytest.mark.parametrize(
+    "unit", ["password=", "password={", "password+", "PASSWORD $$", "password\n"]
+)
+@pytest.mark.parametrize("head", ["", "ALTER ROLE app "])
+def test_password_keywords_run_together_cost_time_in_proportion(head, unit):
+    """Keywords written inside one long bare value, or one after another with nothing between:
+    the value is read once, not once for each keyword in it."""
+    import gc
+
+    size = 100_000
+    took = []
+    gc.collect()
+    gc.freeze()
+    try:
+        for n in (size, 2 * size):
+            text = head + (unit * (n // len(unit) + 1))[:n]
+            start = time.perf_counter()
+            redaction.redact_statement(text, "acme", "sql")
+            took.append(time.perf_counter() - start)
+    finally:
+        gc.unfreeze()
+    assert not (took[1] > 3 * took[0] and took[1] > 0.3 or took[1] > 2), took

@@ -754,8 +754,9 @@ def _password_positions(text: str, parts: _Parts) -> list[tuple[int, int]]:
         return roles[head]
 
     found: list[tuple[int, int]] = []
+    read_to = 0  # a keyword inside a bare value already read is part of that value
     for keyword in _PASSWORD_KEYWORD.finditer(text, 0, stop):
-        if region_at(keyword.start()) is not None:
+        if keyword.start() < read_to or region_at(keyword.start()) is not None:
             continue
         at = past_space(keyword.end())
         literal = literal_at.get(at)
@@ -778,13 +779,13 @@ def _password_positions(text: str, parts: _Parts) -> list[tuple[int, int]]:
             if credential_positions.is_value(value):
                 found += [(p.opened, p.closed) for p in pieces if p.opened < p.closed]
             continue
+        if not is_role(heads[bisect_right(heads, keyword.start()) - 1]):
+            continue
         word = _BARE_VALUE.match(text, at)
-        if (
-            word is not None
-            and credential_positions.is_value(word.group())
-            and is_role(heads[bisect_right(heads, keyword.start()) - 1])
-        ):
-            found.append(word.span())
+        if word is not None:
+            read_to = word.end()
+            if credential_positions.is_value(word.group()):
+                found.append(word.span())
     return found
 
 
