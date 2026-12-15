@@ -12,24 +12,41 @@
 
 A rule is a named regular expression, or a ``${secret:...}`` / ``${env:...}`` reference resolved
 when the rules are built and matched literally, as a whole token only (never inside a longer
-identifier). A match becomes ``[REDACTED:<rule>]`` in what
+identifier). A value that is short, a common word or words, or its own user name is not matched by
+its text: it is replaced where a credential stands, as whatever stands there is
+(:mod:`provisa.security.credential_class`, :mod:`provisa.security.credential_positions`). A match becomes ``[REDACTED:<rule>]`` in what
 Provisa records (logs, spans, the audit trail), and a bare ``[REDACTED]`` in text sent to a client
 (:func:`client_redact`): a client is never told which rule or which variable a word matched. The
 list:
 
 - the built-ins, a starter set of common shapes (card numbers checked by Luhn, US SSNs, bearer
-  tokens, Provisa's own access tokens, common cloud keys and private-key blocks);
+  tokens, Provisa's own access tokens, common cloud keys and private-key blocks), and what stands
+  where a credential does;
 - the deployment's rules (``deployment_settings`` row ``redaction.rules``) and each org's
   (its ``org_settings`` block ``redaction``), edited on the Redaction page;
 - the automatic rule: every secret the model can reach -- the names Provisa's own vault holds,
   every ``${secret:...}`` the org's stored model and settings reference (on any backend), and each
-  ``${user:...}`` value as it resolves -- matched by value, listed by name only.
+  ``${user:...}`` value as it resolves -- matched by value, listed by name only;
+- the credentials the server obtains or makes itself (an access token, a temporary key, a
+  generated password), each given to :func:`note_live_credential` where it is obtained, before
+  its first use.
+
+A value stays matched for as long as something uses it: what a connection pool, an engine or an
+engine's attach was opened with (:func:`held_for`) until that closes (:func:`release`); a token
+until the one after the one that replaced it; the server's own credentials for good. A value
+nothing holds -- typed into a form, resolved for one call, made for one sign-in -- stays until as
+many of its own kind as the limit have been used since, so none of them can push out one in use.
+
+Everything held is one value that is never changed, only replaced (:class:`_State`): the list and
+what matches it cannot disagree, whatever interrupts the change. How a value is found in text, in
+each form it is written in, is :mod:`provisa.security.held_values`'s.
 
 Patterns are best effort, and the built-ins are a start: an org adds rules for its own sensitive
 formats (account numbers, internal ids).
 
 An org's rules apply only to that org's text: a record (span, log record, audit row, admin trail)
-the org's request or task produced, and the text its clients and models are sent. A record no org
+the org's request or task produced, and the text its clients and models are sent; another org's
+secrets are never matched in it, whether or not its own rules have loaded yet. A record no org
 produced (start-up, a task bound to none) is redacted by the built-ins, the deployment's rules and
 every secret value Provisa holds, so a secret is never written out for want of an org. An org's
 pattern runs on :mod:`provisa.security.bounded_pattern`'s matcher, checked when saved and limited
@@ -42,19 +59,28 @@ environment (``${env:...}``): the redaction of a probe word would tell it the va
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
-from typing import Any
+import time
+from bisect import bisect_right
+from collections.abc import Callable, Hashable, Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
+from itertools import count
+from typing import Any, Literal, NamedTuple
+from urllib.parse import unquote
 
+from provisa.security import credential_positions, held_values
 from provisa.security.bounded_pattern import (
     BoundedPattern,
     PatternRefused,
     StepLimitExceeded,
     compile_bounded,
 )
+from provisa.security.credential_class import is_guessable
 
 _log = logging.getLogger(__name__)
 
@@ -67,24 +93,19 @@ AUTO = "auto"
 #: would rewrite every word holding those two letters in every log line and span, making the
 #: records unreadable without protecting a value that short (REQ-2087).
 MIN_SECRET_LENGTH = 4
+#: How many values nothing holds are matched for one org: so many typed into forms, and apart from
+#: them so many that resolved. Each use of a value notes it again, so what leaves past the limit is
+#: the value that has gone unused longest (REQ-2087).
+NOTED_LIMIT = 4096
+#: How many values made for one sign-in are matched for one org.
+LIVE_LIMIT = 4096
+#: How many values one live credential keeps matched: the one in use and the one it replaced, which
+#: a call begun before the replacement may still hold.
+LIVE_PER_HOLDER = 2
 #: The marker in text sent to a client: it names no rule and no variable (REQ-2087).
 CLIENT_MARKER = "[REDACTED]"
 #: A marker that names its rule, as the records carry it.
 _NAMED_MARKER = re.compile(r"\[REDACTED:[^\]\n]*\]")
-#: A character that can be part of an identifier: a secret edged by one is matched only
-#: where no identifier character stands beside that edge (REQ-2087, amended 2026-11-22).
-_IDENTIFIER_CHAR = re.compile(r"\w")
-
-
-def _whole_token(value: str) -> str:
-    """``value`` as a literal pattern matching only a whole token (REQ-2087, amended 2026-11-22):
-    an edge character that can be part of an identifier must not have an identifier character
-    beside it, so ``provisa`` inside ``provisa_cache`` is left as written. An edge that cannot be
-    part of an identifier needs no bound: no neighbour can make the value part of one. A quoted
-    value is bounded by its quotes."""
-    head = r"(?<!\w)" if _IDENTIFIER_CHAR.match(value[0]) else ""
-    tail = r"(?!\w)" if _IDENTIFIER_CHAR.match(value[-1]) else ""
-    return f"{head}{re.escape(value)}{tail}"
 
 
 def _marker(name: str, named: bool) -> str:
@@ -136,7 +157,23 @@ BUILTINS: tuple[Rule, ...] = (
     Rule("us_ssn", r"\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b", source="builtin"),
     # A token is 16 or more token characters, so prose ("a bearer credential") is not one.
     Rule("bearer_token", r"(?i)\bbearer\s+[A-Za-z0-9\-._~+/]{16,}=*", source="builtin"),
-    Rule("provisa_access_token", r"provisa_pat_[A-Za-z0-9_\-]{20,}", source="builtin"),
+    # Its own access tokens, and the token a code source's call signs in to pgwire with.
+    Rule("provisa_access_token", r"provisa_(?:pat|call)_[A-Za-z0-9_\-]{20,}", source="builtin"),
+    # A signed token (RFC 7519): a browser session's, an identity provider's, a cloud's.
+    Rule(
+        "json_web_token",
+        r"\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{16,}",
+        source="builtin",
+    ),
+    # A signed address's signature (S3, Google Cloud Storage, Azure storage): with it the address
+    # opens the object. The rest of the address stays readable.
+    Rule(
+        "signed_address",
+        r"(?i)(?<![A-Za-z0-9])(?:signature|x-amz-security-token|sig)"
+        r"=[A-Za-z0-9%+/_\-]{16,}=*",
+        source="builtin",
+    ),
+    Rule("gcp_access_token", r"\bya29\.[A-Za-z0-9_\-.]{20,}", source="builtin"),
     Rule("aws_access_key_id", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", source="builtin"),
     Rule(
         "aws_secret_access_key",
@@ -149,10 +186,17 @@ BUILTINS: tuple[Rule, ...] = (
     Rule("slack_token", r"\bxox[abprs]-[A-Za-z0-9\-]{10,}\b", source="builtin"),
     Rule(
         "private_key",
-        r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
+        # Only what a key is written in lies between the two lines (base64, and PEM's headers):
+        # a pair of them around other text hides none of it.
+        r"-----BEGIN [A-Z ]*PRIVATE KEY-----[A-Za-z0-9+/=\s:,\-]*?-----END [A-Z ]*PRIVATE KEY-----",
         source="builtin",
     ),
 )
+
+#: What stands where a credential does, replaced whatever it is
+#: (:mod:`provisa.security.credential_positions`). Last of the rules, so what another names keeps
+#: that name. It is no one pattern, so it has none to show.
+CREDENTIAL_FIELD = Rule("credential_field", source="builtin")
 
 _VALIDATORS: dict[str, Callable[[re.Match], bool]] = {"card_number": _card}
 
@@ -191,7 +235,7 @@ def parse_rules(raw: Iterable[dict], source: str, *, server_references: bool = T
     runs (:mod:`provisa.security.bounded_pattern`); with ``server_references`` False (a held
     org's rules) an ``${env:...}`` reference is refused by name."""
     rules: list[Rule] = []
-    seen = {r.name for r in BUILTINS}
+    seen = {r.name for r in (*BUILTINS, CREDENTIAL_FIELD)}
     for item in raw:
         name = str(item.get("name") or "").strip()
         pattern = item.get("pattern") or None
@@ -240,73 +284,133 @@ def _replacer(rule: Rule) -> Callable[[str, str], str]:
     return lambda text, said: compiled.sub(lambda m: said if check(m) else m.group(0), text)
 
 
-class Redactor:
-    """Compiled rules: patterns in order, then the literal values (longest first). ``org_id`` is
-    the org whose records it redacts (None: no org's)."""
+#: One pattern rule as it runs: its name, and ``(text, marker) -> text``.
+_Pattern = tuple[str, Callable[[str, str], str]]
+
+
+def _patterns(rules: Iterable[Rule]) -> tuple[_Pattern, ...]:
+    return tuple((rule.name, _replacer(rule)) for rule in rules if rule.pattern is not None)
+
+
+_BUILTIN_PATTERNS = _patterns(BUILTINS)
+
+# --- what is held --------------------------------------------------------------------------------
+
+#: What keeps a value matched. One of these three, for a value nothing holds; else the slot of a
+#: live credential (``("slot", kind, holder)``) or what uses it (``("user", owner)``).
+_Claim = tuple[Hashable, ...]
+_TYPED: _Claim = ("typed",)
+_RESOLVED: _Claim = ("resolved",)
+_ONE_TIME: _Claim = ("one time",)
+
+#: Counts uses, so the value unused longest is known.
+_uses = count()
+
+
+class _Entry:
+    """One value held: the name its marker says, what claims it -- each claim with when it lapses
+    on the monotonic clock, None for never -- whether it is a login's password and its user name
+    both, and its last use, the one field ever changed."""
+
+    __slots__ = ("claims", "is_user_name", "name", "used")
 
     def __init__(
-        self, rules: list[Rule], literals: dict[str, str], org_id: str | None = None
+        self, name: str, claims: dict[_Claim, float | None], is_user_name: bool = False
     ) -> None:
-        self._org = org_id
-        self._patterns = [(r.name, _replacer(r)) for r in rules if r.pattern is not None]
-        usable = {v: n for v, n in literals.items() if len(v) >= MIN_SECRET_LENGTH}
-        self._names = usable
-        self._literal = (
-            re.compile("|".join(_whole_token(v) for v in sorted(usable, key=len, reverse=True)))
-            if usable
-            else None
+        self.name = name
+        self.claims = claims
+        self.is_user_name = is_user_name
+        self.used = next(_uses)
+
+    def without(self, claim: _Claim) -> _Entry:
+        kept = _Entry(
+            self.name,
+            {c: lapses for c, lapses in self.claims.items() if c != claim},
+            self.is_user_name,
         )
-
-    def redact(self, text: str, *, named: bool = True) -> str:
-        """``text`` with each match replaced: by the marker naming its rule, or (``named`` False,
-        the client's form) by the bare marker, a marker already in the text losing its name too."""
-        if not text:
-            return text
-        from provisa.core.domain_policy import without_key_marks
-
-        text = without_key_marks(text)  # REQ-039: an internal name is in no record and no answer
-        if self._literal is not None:
-            text = self._literal.sub(lambda m: _marker(self._names[m.group(0)], named), text)
-        for name, replace in self._patterns:
-            marker = _marker(name, named)
-            try:
-                text = replace(text, marker)
-            except StepLimitExceeded as exc:
-                # The text is withheld whole: what the rule would have removed is not known, and
-                # a rule only ever removes text (REQ-2087). Said once per rule, by name.
-                _exceeded_once(self._org, name, exc)
-                return marker
-        return text if named else _NAMED_MARKER.sub(CLIENT_MARKER, text)
-
-    def redact_value(self, value: Any, *, named: bool = True) -> Any:
-        """``value`` with every string inside it redacted (dicts, lists and tuples walked)."""
-        if isinstance(value, str):
-            return self.redact(value, named=named)
-        if isinstance(value, dict):
-            return {k: self.redact_value(v, named=named) for k, v in value.items()}
-        if isinstance(value, (list, tuple)):
-            return type(value)(self.redact_value(v, named=named) for v in value)
-        return value
+        kept.used = self.used
+        return kept
 
 
-# --- the rule list, held by the process ---------------------------------------------------------
+@dataclass(frozen=True)
+class _Scope:
+    """What one org holds; under "" what the deployment does, with what was noted with no org
+    bound. No dict in it is changed once it is here."""
 
-_lock = threading.Lock()
-_deployment: list[Rule] = []
-_orgs: dict[str, list[Rule]] = {}
-#: Reference rules' resolved values (value -> rule name): per org, and "" for the deployment's.
-_references: dict[str, dict[str, str]] = {}
-#: The secrets each org's model can reach (value -> ``auto:<name>``).
-_secrets: dict[str, dict[str, str]] = {}
-#: ``auto:<name>`` names per org, for the page: names only, never values.
-_auto_names: dict[str, list[str]] = {}
-#: ``${secret:...}`` / ``${user:...}`` values as they resolve (value -> ``auto:...``), by the org
-#: bound when they resolved; "" when none was.
-_noted: dict[str, dict[str, str]] = {}
+    rules: tuple[Rule, ...] = ()
+    patterns: tuple[_Pattern, ...] = ()
+    loaded: bool = False
+    #: Reference rules' resolved values (value -> rule name).
+    references: dict[str, str] = field(default_factory=dict)
+    #: The secrets the org's model can reach (value -> ``auto:<name>``), and their names.
+    secrets: dict[str, str] = field(default_factory=dict)
+    secret_names: tuple[str, ...] = ()
+    #: The values noted: as they resolved, as they were typed, as the server obtained them.
+    noted: dict[str, _Entry] = field(default_factory=dict)
+    #: Each live credential's values, newest first: (kind, holder) -> values.
+    slots: dict[tuple[str, str], tuple[str, ...]] = field(default_factory=dict)
+    #: Which load of the rules this is of: one that began earlier never replaces it.
+    turn: int = -1
+    index: held_values.Index = held_values.NOTHING
+
+    def holds(self, value: str) -> bool:
+        return value in self.noted or value in self.secrets or value in self.references
+
+    def matches(self, value: str) -> bool:
+        """Whether ``value``, one that no one could guess, is replaced wherever its text appears:
+        held, and nowhere known to be its login's user name, which any text may name."""
+        entry = self.noted.get(value)
+        return self.holds(value) and not (entry is not None and entry.is_user_name)
+
+    def matches_anywhere(self, value: str) -> bool:
+        """Whether ``value`` is replaced wherever a statement the audit trail keeps writes it: as
+        :meth:`matches`, unless only a form it was typed into holds it. Whoever may fill the form
+        chooses that value, so it is replaced only where a credential stands, and no one blanks a
+        name every statement of the org reads by typing it there (REQ-2087)."""
+        entry = self.noted.get(value)
+        typed_only = (
+            entry is not None
+            and entry.claims.keys() == {_TYPED}
+            and value not in self.secrets
+            and value not in self.references
+        )
+        return self.matches(value) and not typed_only
+
+    def secret_name(self, value: str) -> str | None:
+        entry = self.noted.get(value)
+        return self.secrets.get(value) if entry is None else entry.name
+
+    def name_of(self, value: str) -> str | None:
+        return self.secret_name(value) or self.references.get(value)
+
+
+@dataclass(frozen=True)
+class _State:
+    """Everything held, and the values' table of each org and of all of them together."""
+
+    scopes: dict[str, _Scope]
+    every: held_values.Index = held_values.NOTHING
+
+    def name_in_any(self, value: str) -> str | None:
+        """The marker's name for ``value`` in a record of no org: the deployment's rules and every
+        secret, never another org's own reference rule."""
+        own = self.scopes[""].name_of(value)
+        if own is not None:
+            return own
+        names = (scope.secret_name(value) for scope in self.scopes.values())
+        return next((name for name in names if name is not None), None)
+
+
+#: Nothing but the built-ins.
+BUILTINS_ONLY = _State({"": _Scope()})
+_state = BUILTINS_ONLY
+#: Held while the next state is made from this one; never to read one, nor while a reference
+#: resolves. Re-entrant, so a note made by what interrupts one (a signal's handler) returns.
+_lock = threading.RLock()
+#: Which load of the rules began first (``_Scope.turn``).
+_turns = count()
 #: Pattern rules that exceeded the matcher's step limit, per org ("" for no org's records).
 _exceeded: dict[str, set[str]] = {}
-_process = Redactor(list(BUILTINS), {})
-_per_org: dict[str, Redactor] = {}
 
 
 def _exceeded_once(org_id: str | None, name: str, exc: StepLimitExceeded) -> None:
@@ -322,33 +426,407 @@ def _exceeded_once(org_id: str | None, name: str, exc: StepLimitExceeded) -> Non
     )
 
 
-def _rebuild() -> None:
-    """Swap in new redactors built from what is held now. Called under ``_lock``."""
-    global _process, _per_org
-    shared = {**_references.get("", {}), **_noted.get("", {})}
-    every_secret: dict[str, str] = {}
-    for values in [*_secrets.values(), *_noted.values()]:
-        every_secret.update(values)
-    _process = Redactor([*BUILTINS, *_deployment], {**shared, **every_secret})
-    _per_org = {
-        org: Redactor(
-            [*BUILTINS, *_deployment, *rules],
-            {
-                **shared,
-                **_references.get(org, {}),
-                **_secrets.get(org, {}),
-                **_noted.get(org, {}),
-            },
-            org,
-        )
-        for org, rules in _orgs.items()
+def _rebuild(state: _State, org: str, scope: _Scope, touched: Iterable[str]) -> _State:
+    """``state`` with ``org`` holding ``scope``; ``touched`` is every value that may have come or
+    gone. The tables are made with it, so there is no state whose tables miss a value of it. Here
+    a value is classed, as it is registered: the tables hold those replaced wherever they appear
+    (one no one could guess, or an explicit rule's) and no other."""
+    before = state.scopes.get(org, _Scope())
+    # An explicit rule's value is replaced wherever it appears, a guessable one included: the org
+    # named it to be (REQ-2087, amended 2026-12-14).
+    explicit = {*before.references, *scope.references}
+    values = {
+        v for v in touched if len(v) >= MIN_SECRET_LENGTH and (v in explicit or not is_guessable(v))
     }
+    added = [v for v in values if scope.matches(v) and not before.matches(v)]
+    removed = [v for v in values if before.matches(v) and not scope.matches(v)]
+    others = [held for name, held in state.scopes.items() if name != org]
+    index, every = before.index, state.every
+    if added or removed:
+        index = held_values.changed(index, added, removed)
+        every = held_values.changed(
+            every,
+            [v for v in added if not any(held.matches(v) for held in others)],
+            [v for v in removed if not any(held.matches(v) for held in others)],
+        )
+    return _State({**state.scopes, org: replace(scope, index=index)}, every)
 
 
-def _redactor(org_id: str | None) -> Redactor:
-    """The redactor for ``org_id``'s text: an org whose rules are not loaded holds none of its
-    own yet, so the deployment's apply, as to a record of no org."""
-    return _process if org_id is None else _per_org.get(org_id, _process)
+def _swap(org: str, scope: _Scope, touched: Iterable[str]) -> None:
+    """Put ``scope`` in force for ``org``. Called under ``_lock``."""
+    global _state
+    _state = _rebuild(_state, org, scope, touched)
+
+
+def _marked(text: str, found: list[tuple[int, int, str]], named: bool) -> str:
+    """``text`` with each (start, end, name) of ``found`` replaced by its marker. Where two
+    overlap, one marker, of the one that begins first (the longer of two that begin together),
+    stands for both."""
+    if not found:
+        return text
+    parts: list[str] = []
+    at = 0
+    for start, end, name in sorted(found, key=lambda span: (span[0], -span[1], span[2])):
+        if start >= at:
+            parts += [text[at:start], _marker(name, named)]
+        at = max(at, end)
+    return "".join([*parts, text[at:]])
+
+
+def _redacted(text: str, org_id: str | None, named: bool) -> str:
+    """``text`` with each match replaced: by the marker naming its rule, or (``named`` False, the
+    client's form) by the bare marker, a marker already in the text losing its name too. Text a
+    client of no org is sent is redacted with the shared values only. The text
+    of an org whose rules are not loaded yet is redacted by the deployment's and by what is held
+    for that org so far, never by another org's secrets."""
+    if not text:
+        return text
+    from provisa.core.domain_policy import without_key_marks
+
+    text = without_key_marks(text)  # REQ-039: an internal name is in no record and no answer
+    state = _state
+    shared = state.scopes[""]
+    patterns = (*_BUILTIN_PATTERNS, *shared.patterns)
+    if org_id is None and not named:
+        # A caller with no org is told no org's value: that it was replaced would confirm it.
+        indexes: tuple[held_values.Index, ...] = (shared.index,)
+        name_of = shared.name_of
+    elif org_id is None:
+        indexes = (state.every,)
+        name_of = state.name_in_any
+    else:
+        own = state.scopes.get(org_id, _Scope())
+        patterns = (*patterns, *own.patterns)
+        indexes = (shared.index, own.index)
+
+        def name_of(value: str) -> str | None:
+            return own.name_of(value) or shared.name_of(value)
+
+    read = held_values.readings(text)
+    given, text = (
+        text,
+        _marked(
+            text,
+            [
+                (start, end, name)
+                for start, end, value in held_values.found_in(read, indexes)
+                if (name := name_of(value)) is not None
+            ],
+            named,
+        ),
+    )
+    for name, rewrite in patterns:
+        marker = _marker(name, named)
+        try:
+            text = rewrite(text, marker)
+        except StepLimitExceeded as exc:
+            # The text is withheld whole: what the rule would have removed is not known, and
+            # a rule only ever removes text (REQ-2087). Said once per rule, by name.
+            _exceeded_once(org_id, name, exc)
+            return marker
+    if text != given:
+        read = held_values.readings(text)
+    standing = credential_positions.standing_in(read)
+    text = _marked(text, [(*span, CREDENTIAL_FIELD.name) for span in standing], named)
+    return text if named else _NAMED_MARKER.sub(CLIENT_MARKER, text)
+
+
+#: The built-ins whose matches are digits, spaces and dashes alone, matched anywhere in a
+#: statement: no name of what it reads is written so.
+_DIGIT_SHAPES = frozenset({"card_number", "us_ssn"})
+_STATEMENT_PATTERNS = tuple(
+    (name, rewrite) for name, rewrite in _BUILTIN_PATTERNS if name in _DIGIT_SHAPES
+)
+#: What a statement holds in lower case wherever a built-in shape is in it: one holding none of a
+#: shape's is not searched for that shape, so a statement costs no pass of each over its text.
+_SHAPE_MARKS: dict[str, tuple[str, ...]] = {
+    "bearer_token": ("bearer",),
+    "provisa_access_token": ("provisa_",),
+    "json_web_token": ("eyj",),
+    "signed_address": ("sig", "x-amz-security-token"),
+    "gcp_access_token": ("ya29.",),
+    "aws_access_key_id": ("akia", "asia"),
+    "aws_secret_access_key": ("aws_secret_access_key",),
+    "gcp_api_key": ("aiza",),
+    "azure_storage_key": ("accountkey=",),
+    "github_token": ("gh",),
+    "slack_token": ("xox",),
+    "private_key": ("private key",),
+}
+_LITERAL_PATTERNS = tuple(
+    (rule.name, re.compile(rule.pattern), _VALIDATORS.get(rule.name), _SHAPE_MARKS[rule.name])
+    for rule in BUILTINS
+    if rule.pattern is not None and rule.name not in _DIGIT_SHAPES
+)
+
+#: The language a statement the audit trail keeps is written in. Only SQL's literals are read:
+#: GraphQL, Cypher and SPARQL write their strings with escapes SQL does not read, so a reading of
+#: them as SQL would pair their quotes otherwise than they do (REQ-2087, amended 2026-12-14).
+StatementLanguage = Literal["sql", "graphql", "cypher", "sparql"]
+
+
+class _Literal(NamedTuple):
+    """A string literal of a SQL statement: where it is written, and where its value is."""
+
+    start: int
+    opened: int
+    closed: int
+    end: int
+
+
+#: A literal, a quoted name or a comment of SQL, as the dialect Provisa parses SQL with (Postgres)
+#: reads it: ``E'...'`` alone reads backslash escapes. A block comment nests and a dollar quote ends
+#: at its own tag, so of each of those only the opening is matched here; an opening quote never
+#: closed is matched alone.
+_SQL_PART = re.compile(
+    r"(?P<line>--[^\n]*+)"
+    r"|(?P<escaped>(?<![\w$])[Ee]'(?:[^'\\]|\\.|'')*+')"
+    r"|(?P<quote>(?:(?<![\w$])(?:[XxBbNn]|[Uu]&))?'(?:[^']|'')*+')"
+    r'|(?P<name>"(?:[^"]|"")*+")'
+    r"|(?P<block>/\*)"
+    r"|(?P<dollar>(?<![\w$])\$(?:[^\W\d]\w*+)?\$)"
+    r"|(?P<open>['\"])",
+    re.DOTALL,
+)
+_BLOCK_EDGE = re.compile(r"/\*|\*/")
+
+
+def _block_end(text: str, at: int) -> int:
+    """Where the block comment opened before ``at`` ends, its nested ones read; -1 if never, as
+    :meth:`str.find` says it."""
+    depth = 1
+    for edge in _BLOCK_EDGE.finditer(text, at):
+        depth += 1 if edge.group() == "/*" else -1
+        if depth == 0:
+            return edge.end()
+    return -1
+
+
+class _Parts(NamedTuple):
+    """The string literals, the comments and the quoted names of a SQL statement, each in order,
+    and where a quote or a comment of it opens that is never closed (None when each is): the
+    statement is then no SQL the dialect reads, and what follows there is no name it read."""
+
+    literals: list[_Literal]
+    comments: list[tuple[int, int]]
+    names: list[tuple[int, int]]
+    open_from: int | None
+
+
+def _sql_parts(text: str) -> _Parts:
+    """The string literals and the comments of the SQL statement ``text``, up to a quote or a
+    comment of it never closed. One scan, so a statement costs in proportion to its length."""
+    literals: list[_Literal] = []
+    comments: list[tuple[int, int]] = []
+    names: list[tuple[int, int]] = []
+    at = 0
+    while at < len(text):
+        for part in _SQL_PART.finditer(text, at):
+            kind, start, end = part.lastgroup, part.start(), part.end()
+            if kind == "escaped" or kind == "quote":
+                literals.append(_Literal(start, text.index("'", start) + 1, end - 1, end))
+            elif kind == "line":
+                comments.append((start, end))
+            elif kind == "name":
+                names.append((start, end))
+            elif kind == "block":
+                at = _block_end(text, end)
+                if at < 0:
+                    return _Parts(literals, comments, names, start)
+                comments.append((start, at))
+                break  # the scan goes on after the comment, read by hand
+            elif kind == "dollar":
+                closed = text.find(part.group(), end)
+                if closed < 0:
+                    return _Parts(literals, comments, names, start)
+                at = closed + end - start
+                literals.append(_Literal(start, end, closed, at))
+                break  # the scan goes on after the literal, read by hand
+            elif kind == "open":
+                return _Parts(literals, comments, names, start)
+        else:
+            break
+    return _Parts(literals, comments, names, None)
+
+
+def _without_comments(
+    read: held_values.Reading, comments: list[tuple[int, int]]
+) -> held_values.Reading:
+    """The statement ``read`` holds with each comment one space, mapped back to where its text
+    was written: what stands before a literal is read from the code alone, so no comment between a
+    name and its value hides the value, and none says a literal stands where it does not."""
+    text = read.text
+    parts: list[str] = []
+    here, there = [0], [0]
+    at = written = 0
+    for start, end in comments:
+        parts += [text[at:start], " "]
+        written += start - at
+        here += [written, written + 1]
+        there += [start, end]
+        written += 1
+        at = end
+    parts.append(text[at:])
+    return held_values.Reading("".join(parts), here, there, read)
+
+
+def _in_literals(
+    literals: list[_Literal], spans: Iterable[tuple[tuple[int, int], str]]
+) -> list[tuple[int, int, str]]:
+    """What of ``spans`` (each with its rule's name) is replaced: a literal's whole value where a
+    credential's position begins at its opening (the literal stands where a credential does), and
+    one that lies inside a literal's value. Nothing outside a literal: what the statement names is never replaced, and
+    one read past a literal's end was read across what the statement says."""
+    starts = [literal.start for literal in literals]
+    found = []
+    for (start, end), name in spans:
+        i = bisect_right(starts, start) - 1
+        if i < 0:
+            continue
+        literal = literals[i]
+        if name == CREDENTIAL_FIELD.name and start <= literal.opened < literal.closed:
+            found.append((literal.opened, literal.closed, name))
+        elif literal.opened <= start and end <= literal.closed:
+            found.append((start, end, name))
+    return found
+
+
+#: A name as SQL writes one unquoted (Postgres): a letter or an underscore, then those, digits and
+#: dollar signs.
+_BARE_NAME = re.compile(r"[^\W\d][\w$]*+")
+
+
+def _held_in_sql(
+    text: str, parts: _Parts, positions: list[tuple[int, int]], held: list[tuple[int, int, str]]
+) -> list[tuple[int, int, str]]:
+    """What of ``held`` (held values found in the SQL statement ``text``) is replaced: one inside a
+    literal's value or a comment, one where a credential stands, one past a quote or a comment
+    never closed, and one written bare that no name can be written as. A held value the statement
+    writes as a name, quoted or not, is a name it read, and stays (REQ-2087, amended 2026-12-15)."""
+    regions = sorted(
+        [(literal.opened, literal.closed) for literal in parts.literals] + parts.comments
+    )
+    starts = [start for start, _ in regions]
+    name_starts = [start for start, _ in parts.names]
+    found = []
+    for start, end, name in held:
+        i = bisect_right(starts, start) - 1
+        j = bisect_right(name_starts, start) - 1
+        if (
+            (i >= 0 and end <= regions[i][1])
+            or (parts.open_from is not None and start >= parts.open_from)
+            or any(at <= start and end <= until for at, until in positions)
+            or not (
+                (j >= 0 and end <= parts.names[j][1])
+                or _BARE_NAME.fullmatch(text, start, end) is not None
+            )
+        ):
+            found.append((start, end, name))
+    return found
+
+
+def _in_sql(
+    text: str, read: list[held_values.Reading], held: list[tuple[int, int, str]]
+) -> list[tuple[int, int, str]]:
+    """What a SQL statement holds that is replaced: of ``held`` what :func:`_held_in_sql` keeps; a
+    literal that stands where a credential does, what stands where one does inside a literal, and
+    the built-in shapes there. The statement is read for its literals only once something is found
+    that one may hold: most hold nothing to replace, and are not read so."""
+    parts = None
+    code = read
+    if "--" in text or "/*" in text:
+        parts = _sql_parts(text)
+        if parts.open_from is None and parts.comments:
+            code = held_values.readings_of(_without_comments(read[0], parts.comments))
+    readable = parts is None or parts.open_from is None
+    positions = credential_positions.standing_in(code) if readable else []
+    spans = [(span, CREDENTIAL_FIELD.name) for span in positions]
+    lowered = text.lower()
+    for name, pattern, check, marks in _LITERAL_PATTERNS if readable else ():
+        if any(mark in lowered for mark in marks):
+            spans += [(m.span(), name) for m in pattern.finditer(text) if check is None or check(m)]
+    if not spans and not held:
+        return []
+    if parts is None:
+        parts = _sql_parts(text)
+    found = _held_in_sql(text, parts, positions, held) if held else []
+    if parts.open_from is None:  # the built-in shapes only in a statement the dialect reads
+        found += _in_literals(parts.literals, spans)
+    return found
+
+
+def redact_statement(text: str, org_id: str | None, language: StatementLanguage) -> str:
+    """A statement written in ``language`` as the audit trail keeps it (REQ-2087, amended
+    2026-12-15): redacted as :func:`redact` redacts a record, except that nothing a comment, a name
+    or a quote of it can be taken for is replaced, so no statement hides what it read. A held value
+    no one could guess, a digit shape and an org's or the deployment's own rules are replaced where
+    they appear; a value typed into a form only where a credential stands, as anyone with the form
+    chooses it. In a SQL statement a held value is replaced only inside a literal or a comment, or
+    where a credential stands: written as a name, it is a name the statement read. A credential
+    position and every other built-in shape only inside a string literal of a SQL statement: a
+    literal that stands where a credential does is replaced whole, and inside a literal what stands
+    where one does there. The literals of another language are not read."""
+    if not text:
+        return text
+    from provisa.core.domain_policy import without_key_marks
+
+    text = without_key_marks(text)  # REQ-039: an internal name is in no record and no answer
+    state = _state
+    shared = state.scopes[""]
+    patterns = (*_STATEMENT_PATTERNS, *shared.patterns)
+    if org_id is None:
+        scopes: tuple[_Scope, ...] = tuple(state.scopes.values())
+        indexes: tuple[held_values.Index, ...] = (state.every,)
+        name_of = state.name_in_any
+    else:
+        own = state.scopes.get(org_id, _Scope())
+        scopes = (own, shared)
+        patterns = (*patterns, *own.patterns)
+        indexes = (shared.index, own.index)
+
+        def name_of(value: str) -> str | None:
+            return own.name_of(value) or shared.name_of(value)
+
+    read = held_values.readings(text)
+    found = [
+        (start, end, name)
+        for start, end, value in held_values.found_in(read, indexes)
+        if any(scope.matches_anywhere(value) for scope in scopes)
+        and (name := name_of(value)) is not None
+    ]
+    if language == "sql":
+        found = _in_sql(text, read, found)
+    text = _marked(text, found, True)
+    for name, rewrite in patterns:
+        marker = _marker(name, True)
+        try:
+            text = rewrite(text, marker)
+        except StepLimitExceeded as exc:
+            _exceeded_once(org_id, name, exc)  # withheld whole, as _redacted's
+            return marker
+    return text
+
+
+def _under(name: Any, value: Any, named: bool) -> Any:
+    """``value``, redacted, as the entry ``name`` of a mapping: a credential stands in a string
+    there, or in each of a list's, where ``name`` is a credential field's."""
+    if isinstance(value, str):
+        if credential_positions.names_a_credential(name) and credential_positions.is_value(value):
+            return _marker(CREDENTIAL_FIELD.name, named)
+    elif isinstance(value, (list, tuple)):
+        return type(value)(_under(name, item, named) for item in value)
+    return value
+
+
+def _redacted_value(value: Any, org_id: str | None, named: bool) -> Any:
+    """``value`` with every string inside it redacted (dicts, lists and tuples walked)."""
+    if isinstance(value, str):
+        return _redacted(value, org_id, named)
+    if isinstance(value, dict):
+        return {k: _under(k, _redacted_value(v, org_id, named), named) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(_redacted_value(v, org_id, named) for v in value)
+    return value
 
 
 def redact(text: str, org_id: str | None = None) -> str:
@@ -356,12 +834,12 @@ def redact(text: str, org_id: str | None = None) -> str:
     naming its rule: by the deployment's rules, ``org_id``'s and the secrets that org reaches;
     with ``org_id`` None (a record no org produced) by the deployment's rules and every secret
     value held. Never for text sent to a client: that is :func:`client_redact`."""
-    return _redactor(org_id).redact(text)
+    return _redacted(text, org_id, True)
 
 
 def redact_value(value: Any, org_id: str | None = None) -> Any:
     """:func:`redact` over every string inside ``value``: for the records only."""
-    return _redactor(org_id).redact_value(value)
+    return _redacted_value(value, org_id, True)
 
 
 def client_redact(text: str, org_id: str | None = None) -> str:
@@ -370,12 +848,18 @@ def client_redact(text: str, org_id: str | None = None) -> str:
     replaced by the bare marker, and a named marker the text already carries made bare. The marker
     names no rule and no variable, so a client cannot learn which secret a word it typed matches
     (REQ-2087)."""
-    return _redactor(org_id).redact(text, named=False)
+    return _redacted(text, org_id, False)
 
 
 def client_redact_value(value: Any, org_id: str | None = None) -> Any:
     """:func:`client_redact` over every string inside ``value``."""
-    return _redactor(org_id).redact_value(value, named=False)
+    return _redacted_value(value, org_id, False)
+
+
+def client_fields(fields: dict) -> dict:
+    """``fields``, whose strings are already as a client is told them, without what stands in a
+    credential's field: the strings alone do not say which those are."""
+    return {name: _under(name, value, False) for name, value in fields.items()}
 
 
 def note_user_value(reference: str, value: str) -> None:
@@ -384,25 +868,377 @@ def note_user_value(reference: str, value: str) -> None:
     _note(value, f"{AUTO}:user:{reference}")
 
 
-def note_secret_value(reference: str, value: str) -> None:
+def note_secret_value(
+    reference: str, value: str, *, is_user_name: bool = False, platform: bool = False
+) -> None:
     """A ``${secret:...}`` value as it resolves anywhere: matched from now on, in the bound org's
-    text and in records of no org."""
-    _note(value, f"{AUTO}:{reference}")
+    text and in records of no org. ``is_user_name``: it is also the user name it signs in.
+    ``platform``: it is the server's own, as what its environment gives a ``${env:...}`` is, and
+    not the bound org's: matched in every org's text and in text sent to a caller of none."""
+    _note(value, f"{AUTO}:{reference}", is_user_name=is_user_name, platform=platform)
 
 
-def _note(value: str, name: str) -> None:
+def note_typed_value(reference: str, value: str, *, is_user_name: bool = False) -> None:
+    """A secret typed into a form, matched from now on as :func:`note_secret_value`'s is, and
+    bounded apart from it: no number of them pushes out a value that resolved. Called once the
+    caller is known to hold the right the form needs: what is noted is replaced in the org's own
+    audit trail, which a refused caller has no say in."""
+    _note(value, f"{AUTO}:{reference}", _TYPED, is_user_name)
+
+
+#: A login in an address, as far as the last ``@`` before its path: a password may hold one.
+_ADDRESS_LOGIN = re.compile(r"://([^:/@\s]*):([^/?#\s]+)@")
+#: Text that may hold a credential in a part of it: an address, a connection string, a key file.
+_MAY_HOLD = re.compile(r"://|;|^\s*\{|(?i:password=)")
+#: A credential given by name in a connection string or an address's query.
+_NAMED_PART = re.compile(
+    r"(?i)(?:password|passwd|pwd|secret|token|accountkey|accesskey|access_key|api_key|apikey)"
+    r"\s*=\s*(?:\{(?P<braced>(?:[^}]|\}\}){0,256}+)\}|(?P<bare>[^;&\s'\"]+))"
+)
+
+
+#: The user name a connection string gives.
+_NAMED_USER = re.compile(r"(?i)(?<![a-z])(?:user|username|user id|uid)\s*=\s*([^;&\s'\"]+)")
+
+
+def _key_file_parts(value: str) -> Iterable[str]:
+    """The credentials of a JSON key file (a service account's, a client's)."""
+    from provisa.core.secrets import holds_secret
+
+    try:
+        held = json.loads(value)
+    except ValueError:
+        return  # not a key file: nothing inside it to match
+    pending = [held]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, list):
+            pending += item
+        elif isinstance(item, dict):
+            for key, inner in item.items():
+                if isinstance(inner, str) and holds_secret(key):
+                    yield inner
+                elif isinstance(inner, (dict, list)):
+                    pending.append(inner)
+
+
+def credential_parts(value: str) -> list[str]:
+    """The credentials inside ``value``: an address's password, as written and decoded; one a
+    connection string or a query gives by name; a key file's. A driver names the part, not the
+    whole, when it fails."""
+    found = [password for _, password in _ADDRESS_LOGIN.findall(value)]
+    # An ODBC value in braces is read whole, its ``}}`` a brace of its own.
+    found += [
+        part["bare"] or part["braced"].replace("}}", "}") for part in _NAMED_PART.finditer(value)
+    ]
+    if value.lstrip()[:1] == "{":
+        found += _key_file_parts(value)
+    # A reference left where its password goes is no password: what it names is, as it resolves.
+    found = [part for part in found if "${" not in part]
+    return [*found, *(unquote(part) for part in found if "%" in part)]
+
+
+def _user_names(value: str) -> frozenset[str]:
+    """The credentials of ``value``, an address or a connection string, that are the user names
+    it gives too."""
+    users = [user for user, _ in _ADDRESS_LOGIN.findall(value)] + _NAMED_USER.findall(value)
+    named = {unquote(user) for user in users}
+    return frozenset(part for part in credential_parts(value) if unquote(part) in named)
+
+
+def _note(
+    value: str,
+    name: str,
+    claim: _Claim = _RESOLVED,
+    is_user_name: bool = False,
+    *,
+    platform: bool = False,
+) -> None:
     from provisa.core.request_context import current_org
 
-    org = current_org.get() or ""
-    if not value or len(value) < MIN_SECRET_LENGTH or value in _noted.get(org, {}):
-        return
+    if value and len(value) >= MIN_SECRET_LENGTH:
+        own = _user_names(value) | ({value} if is_user_name else set())
+        values = [value, *credential_parts(value)]
+        org = "" if platform else current_org.get() or ""
+        _keep(org, values, name, claim, user_names=own)
+
+
+def note_credential_parts(reference: str, value: str) -> None:
+    """The credentials inside ``value`` (:func:`credential_parts`), where the whole is no secret:
+    an address or a connection string whose host and database stay readable."""
+    from provisa.core.request_context import current_org
+
+    if _MAY_HOLD.search(value) is not None:
+        _keep(
+            current_org.get() or "",
+            credential_parts(value),
+            f"{AUTO}:{reference}",
+            _RESOLVED,
+            user_names=_user_names(value),
+        )
+
+
+# --- what uses a value ---------------------------------------------------------------------------
+
+
+class _Opening:
+    """What ``owner`` is being opened with: the values noted meanwhile. Not ``open`` any more once
+    it is, or is not: a task begun meanwhile runs on in a copy of the context."""
+
+    def __init__(self, owner: Hashable) -> None:
+        self.claim: _Claim = ("user", owner)
+        self.open = True
+        self.taken: list[tuple[str, str]] = []
+
+
+_opening: ContextVar[_Opening | None] = ContextVar("provisa_redaction_opening", default=None)
+
+
+@contextmanager
+def held_for(owner: Hashable) -> Iterator[None]:
+    """``owner`` (a connection pool, an engine's runtime, a source's attach) is opened in this
+    block: every credential noted meanwhile stays matched until :func:`release`, whatever else is
+    noted. Where the block raises, nothing was opened: what it took is held as a value that
+    resolved is, so the error that says why is redacted too."""
+    opening = _Opening(owner)
+    token = _opening.set(opening)
+    try:
+        yield
+    except BaseException:
+        opening.open = False
+        for org, value in opening.taken:
+            _hand_back(org, value, opening.claim)
+        raise
+    finally:
+        opening.open = False
+        _opening.reset(token)
+
+
+def _hand_back(org: str, value: str, claim: _Claim) -> None:
     with _lock:
-        _noted.setdefault(org, {})[value] = name
-        _rebuild()
+        scope = _state.scopes[org]
+        entry = scope.noted.get(value)
+        if entry is None or claim not in entry.claims:
+            return
+        claims = {_RESOLVED if c == claim else c: lapses for c, lapses in entry.claims.items()}
+        noted = {**scope.noted, value: _Entry(entry.name, claims, entry.is_user_name)}
+        past = _bounded(noted, _RESOLVED)
+        _swap(org, replace(scope, noted=noted), past)
+
+
+def release(owner: Hashable) -> None:
+    """What ``owner`` was opened with is in use by it no longer: it has closed."""
+    claim: _Claim = ("user", owner)
+    with _lock:
+        for org, scope in _state.scopes.items():
+            held = [value for value, entry in scope.noted.items() if claim in entry.claims]
+            if held:
+                noted = dict(scope.noted)
+                for value in held:
+                    _drop_claim(noted, value, claim)
+                _swap(org, replace(scope, noted=noted), held)
+
+
+def _drop_claim(noted: dict[str, _Entry], value: str, claim: _Claim) -> None:
+    """``value`` without ``claim``; gone, when that was the last."""
+    kept = noted[value].without(claim)
+    if kept.claims:
+        noted[value] = kept
+    else:
+        del noted[value]
+
+
+def _bounded(noted: dict[str, _Entry], claim: _Claim) -> list[str]:
+    """Drop from ``noted`` what is past the limit on values that only ``claim`` keeps, the ones
+    unused longest; the values that lost it."""
+    limit = LIVE_LIMIT if claim == _ONE_TIME else NOTED_LIMIT
+    held = [(entry.used, value) for value, entry in noted.items() if claim in entry.claims]
+    past = [value for _, value in sorted(held)[: max(0, len(held) - limit)]]
+    for value in past:
+        _drop_claim(noted, value, claim)
+    return past
+
+
+def _lapsed(noted: dict[str, _Entry], slots: dict[tuple[str, str], tuple[str, ...]]) -> list[str]:
+    """Drop from ``noted`` and ``slots`` every claim whose time is over; the values that lost one."""
+    now = time.monotonic()
+    over = [
+        (value, claim)
+        for value, entry in noted.items()
+        for claim, lapses in entry.claims.items()
+        if lapses is not None and lapses <= now
+    ]
+    for value, claim in over:
+        _drop_claim(noted, value, claim)
+        if claim[0] == "slot":
+            slot = (str(claim[1]), str(claim[2]))
+            kept = tuple(held for held in slots[slot] if held != value)
+            if kept:
+                slots[slot] = kept
+            else:
+                del slots[slot]
+    return [value for value, _ in over]
+
+
+def _keep(
+    org: str,
+    values: list[str],
+    name: str,
+    claim: _Claim,
+    *,
+    lapses: float | None = None,
+    slot: tuple[str, str] | None = None,
+    user_names: frozenset[str] = frozenset(),
+) -> None:
+    """Hold ``values`` for ``org`` under ``claim``, and under what is being opened now
+    (:func:`held_for`). One that resolved while something is opened with it is held by that
+    alone. One held so already is marked used, without the lock. ``user_names``: those of
+    ``values`` that are the user names of their own logins."""
+    usable = [value for value in values if len(value) >= MIN_SECRET_LENGTH]
+    if not usable:
+        return
+    opening = _opening.get()
+    claims: dict[_Claim, float | None] = {claim: lapses}
+    if opening is not None and opening.open:
+        if claim == _RESOLVED:
+            claims = {}
+        claims[opening.claim] = None
+    else:
+        opening = None
+    scope = _state.scopes.get(org, _Scope())
+    held = [scope.noted.get(value) for value in usable]
+    if slot is None or scope.slots.get(slot, ("",))[0] == usable[0]:
+        if all(
+            entry is not None
+            and claims.items() <= entry.claims.items()
+            and (entry.is_user_name or value not in user_names)
+            for value, entry in zip(usable, held, strict=True)
+        ):
+            for entry in held:
+                assert entry is not None  # each was just found
+                entry.used = next(_uses)
+            return
+    with _lock:
+        scope = _state.scopes.get(org, _Scope())
+        noted, slots = dict(scope.noted), dict(scope.slots)
+        touched = [*usable, *_lapsed(noted, slots)]
+        taken = []
+        for value in usable:
+            before = noted.get(value)
+            if opening is not None and (before is None or opening.claim not in before.claims):
+                taken.append((org, value))
+            noted[value] = _Entry(
+                name if before is None else before.name,
+                {**({} if before is None else before.claims), **claims},
+                value in user_names or (before is not None and before.is_user_name),
+            )
+        if slot is not None:
+            others = [value for value in slots.get(slot, ()) if value != usable[0]]
+            slots[slot] = (usable[0], *others[: LIVE_PER_HOLDER - 1])
+            for value in others[LIVE_PER_HOLDER - 1 :]:
+                _drop_claim(noted, value, claim)
+                touched.append(value)
+        elif claim in claims:
+            touched += _bounded(noted, claim)
+        _swap(org, replace(scope, noted=noted, slots=slots), touched)
+        if opening is not None:
+            opening.taken += taken
+
+
+def note_live_credential(
+    kind: str,
+    value: str,
+    *,
+    holder: str = "",
+    expires_in: float | None = None,
+    platform: bool = False,
+    one_time: bool = False,
+    is_user_name: bool = False,
+) -> str:
+    """``value``, a credential this server obtained or made, matched from now on, and returned:
+    call it where the value is obtained, before anything else is done with it (REQ-2087).
+
+    ``kind`` names it in the records' marker (``oauth_access_token``). ``holder`` is what it is
+    for (a source and account, an issuer and client): the next value of the same kind and holder
+    replaces it, and it leaves with the one after that (:data:`LIVE_PER_HOLDER`), or once the
+    ``expires_in`` seconds its issuer gave it have passed; nothing else pushes it out.
+    ``platform``: it is the server's own and not the bound org's, so it is matched in every org's
+    text. ``one_time``: it is made for one exchange and nothing holds it, so it is one of
+    :data:`LIVE_LIMIT` of its org's. ``is_user_name``: it is also the user name it signs in."""
+    from provisa.core.request_context import current_org
+
+    lapses = None if expires_in is None else time.monotonic() + expires_in
+    org = "" if platform else current_org.get() or ""
+    own = frozenset({value} if is_user_name else ())
+    slot = None if one_time else (kind, holder)
+    claim = _ONE_TIME if slot is None else ("slot", *slot)
+    _keep(org, [value], f"{AUTO}:{kind}", claim, lapses=lapses, slot=slot, user_names=own)
+    return value
+
+
+def note_platform_address(kind: str, address: str) -> None:
+    """The credentials inside ``address``, where this server keeps its own state or runs its
+    queries: matched in every org's text, and for good, as the server may connect there again."""
+    own = _user_names(address)
+    for part in credential_parts(address):
+        note_live_credential(kind, part, holder=part, platform=True, is_user_name=part in own)
+
+
+#: The credentials a token endpoint's answer may carry (RFC 6749 section 5.1, OpenID Connect).
+_ANSWERED = ("access_token", "refresh_token", "id_token")
+
+
+def stated_life(body: dict) -> float | None:
+    """How many seconds a token endpoint's answer ``body`` says its access token lives, or None
+    where it states none: RFC 6749 only recommends ``expires_in``, and an issuer may leave it out
+    or send null, or text that is no number, or a life of zero or less. The token is one without a stated life then, which
+    its reader asks for again when it next needs one; the sign-in itself succeeded."""
+    life = body.get("expires_in")
+    if life is None:
+        return None
+    try:
+        seconds = float(life)
+    except (TypeError, ValueError):
+        return None
+    # A life of no seconds says nothing of how long the token is used: it is no stated life.
+    return seconds if seconds > 0 else None
+
+
+def note_token_answer(body: dict, holder: str) -> None:
+    """Have central redaction match every credential of a token endpoint's answer ``body``, as it
+    is read and before anything uses it (REQ-2087). ``holder`` is what they were issued for."""
+    life = stated_life(body)
+    for name in _ANSWERED:
+        if body.get(name):
+            note_live_credential(
+                f"oauth_{name}",
+                str(body[name]),
+                holder=holder,
+                # A refresh token outlives the access token it came with, by a life not stated.
+                expires_in=None if name == "refresh_token" else life,
+            )
+
+
+def forget_live_credential(kind: str, *, holder: str, platform: bool = False) -> None:
+    """A credential that was withdrawn and opens nothing now: no longer matched."""
+    from provisa.core.request_context import current_org
+
+    org = "" if platform else current_org.get() or ""
+    with _lock:
+        scope = _state.scopes.get(org, _Scope())
+        values = scope.slots.get((kind, holder))
+        if values is None:
+            return
+        noted = dict(scope.noted)
+        for value in values:
+            _drop_claim(noted, value, ("slot", kind, holder))
+        slots = {slot: held for slot, held in scope.slots.items() if slot != (kind, holder)}
+        _swap(org, replace(scope, noted=noted, slots=slots), values)
 
 
 def is_loaded(org_id: str) -> bool:
-    return org_id in _orgs
+    scope = _state.scopes.get(org_id)
+    return scope is not None and scope.loaded
 
 
 def _resolved(
@@ -426,11 +1262,36 @@ def _resolved(
     return out
 
 
-def set_deployment_rules(rules: list[Rule], resolve: Callable[[str], str]) -> None:
+def _load(
+    org: str,
+    rules: list[Rule],
+    references: dict[str, str],
+    secrets: dict[str, str],
+    names: Iterable[str],
+    turn: int,
+) -> None:
+    patterns = _patterns(rules)
     with _lock:
-        _deployment[:] = rules
-        _references[""] = _resolved(rules, resolve)
-        _rebuild()
+        before = _state.scopes.get(org, _Scope())
+        if before.turn > turn:
+            return  # a load that began after this one is in force: what this one read is older
+        scope = replace(
+            before,
+            rules=tuple(rules),
+            patterns=patterns,
+            loaded=org != "",
+            references=references,
+            secrets=secrets,
+            secret_names=tuple(sorted(names)),
+            turn=turn,
+        )
+        _swap(org, scope, {*before.references, *before.secrets, *references, *secrets})
+
+
+def set_deployment_rules(rules: list[Rule], resolve: Callable[[str], str]) -> None:
+    turn = next(_turns)
+    # Before the lock: a vault may be slow to answer, and every note of a value waits for it.
+    _load("", rules, _resolved(rules, resolve), {}, (), turn)
 
 
 def set_org(
@@ -443,46 +1304,47 @@ def set_org(
 ) -> None:
     """The org's own rules and the secrets its model can reach (name -> value). A held org
     (``server_references`` False) has no ``${env:...}`` reference resolved."""
-    with _lock:
-        _orgs[org_id] = rules
-        _references[org_id] = _resolved(rules, resolve, server_references=server_references)
-        _secrets[org_id] = {value: f"{AUTO}:{name}" for name, value in secrets.items()}
-        _auto_names[org_id] = sorted(secrets)
-        _exceeded.pop(org_id, None)
-        _rebuild()
+    turn = next(_turns)
+    # Before the lock, as set_deployment_rules'.
+    references = _resolved(rules, resolve, server_references=server_references)
+    values = {
+        part: f"{AUTO}:{name}"
+        for name, value in secrets.items()
+        for part in [*credential_parts(value), value]
+    }
+    _load(org_id, rules, references, values, secrets, turn)
+    _exceeded.pop(org_id, None)
 
 
 def described(org_id: str) -> dict:
     """What the Redaction page shows: every rule, by source; the automatic rule by name only."""
-    with _lock:
-        deployment_values = set(_references.get("", {}).values())
-        org_values = set(_references.get(org_id, {}).values())
-        unresolved = [
-            r.name
-            for r in [*_deployment, *_orgs.get(org_id, [])]
-            if r.reference is not None and r.name not in deployment_values | org_values
-        ]
-        return {
-            "builtins": [r.as_dict() for r in BUILTINS],
-            "deployment": [r.as_dict() for r in _deployment],
-            "org": [r.as_dict() for r in _orgs.get(org_id, [])],
-            "automatic": _auto_names.get(org_id, []),
-            "resolved_at_use": len(_noted.get(org_id, {})) + len(_noted.get("", {})),
-            "unresolved": unresolved,
-            "exceeded": sorted(_exceeded.get(org_id, set())),
-        }
+    state = _state
+    shared, own = state.scopes[""], state.scopes.get(org_id, _Scope())
+    resolved = {*shared.references.values(), *own.references.values()}
+    unresolved = [
+        r.name
+        for r in [*shared.rules, *own.rules]
+        if r.reference is not None and r.name not in resolved
+    ]
+    return {
+        "builtins": [r.as_dict() for r in (*BUILTINS, CREDENTIAL_FIELD)],
+        "deployment": [r.as_dict() for r in shared.rules],
+        "org": [r.as_dict() for r in own.rules],
+        "automatic": list(own.secret_names),
+        "resolved_at_use": _resolved_at_use(own) + _resolved_at_use(shared),
+        "unresolved": unresolved,
+        "exceeded": sorted(_exceeded.get(org_id, set())),
+    }
+
+
+def _resolved_at_use(scope: _Scope) -> int:
+    """How many values are held from their use, the server's own live credentials apart."""
+    return sum(any(claim[0] != "slot" for claim in entry.claims) for entry in scope.noted.values())
 
 
 def reset() -> None:
     """Forget every rule but the built-ins (test isolation)."""
-    global _process, _per_org
+    global _state
     with _lock:
-        _deployment.clear()
-        _orgs.clear()
-        _references.clear()
-        _secrets.clear()
-        _auto_names.clear()
-        _noted.clear()
+        _state = BUILTINS_ONLY
         _exceeded.clear()
-        _process = Redactor(list(BUILTINS), {})
-        _per_org = {}

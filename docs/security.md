@@ -456,12 +456,29 @@ What Provisa records about its own work, and every error text it sends a client,
 
 The list has four parts:
 
-- **Built-in patterns.** Card numbers that pass the Luhn check, US Social Security numbers, bearer tokens, Provisa access tokens, AWS, GCP, Azure, GitHub and Slack keys, and private keys. These are a starter set, not a guarantee.
+- **Built-in patterns.** Card numbers that pass the Luhn check, US Social Security numbers, bearer tokens, Provisa access tokens, AWS, GCP, Azure, GitHub and Slack keys, signed web tokens, signed storage addresses, private keys, and whatever stands where a credential does (below). These are a starter set, not a guarantee.
 - **The deployment's rules**, which apply in every organization. Changing them takes the `platform_settings` right.
 - **The organization's own rules.** Changing them takes the `org_settings` right.
 - **The automatic rule** over the organization's secrets: every value Provisa's own store holds for the organization, every `${secret:NAME}` the organization's model and settings name (on any secrets backend), and each `${secret:…}` or `${user:…}` value from the moment it is first resolved. No rule has to name these.
 
 A rule is either a named regular expression or a named `${secret:NAME}` / `${env:NAME}` reference, which matches the value the reference resolves to. A reference that does not resolve is logged at `ERROR` by name and shown as unresolved; the other rules still apply. Values shorter than four characters are not matched.
+
+How a credential is replaced depends on what it is. Provisa decides this once, when it first holds the value:
+
+- **A long random value** is replaced wherever its text appears as a whole word, in quoted and encoded forms too.
+- **A guessable value** is replaced only where a credential stands. A value is guessable when it has fewer than eight characters, is made only of common words (`harvest`, `postgres`, `correct-horse-battery`), is made only of digits, or equals its own user name. Elsewhere that word stays as it was typed, so a password of `postgres` does not blank every mention of the `postgres` user or database.
+
+A value Provisa can't be sure is guessable, such as a word with a number after it, is treated as random.
+
+A credential stands after the name of a password or secret field (`password=`, `"client_secret": "…"`, `PASSWORD '…'`), in the user part of an address (`postgresql://user:…@host`) and in a Basic authorization value. Whatever is there is replaced under the rule name `credential_field`, whether or not Provisa holds that value. An error message therefore can't be used to test a guess: `password=harvest` reads `password=[REDACTED]` in every case. A reference such as `${env:NAME}` stays readable there.
+
+Use long random passwords. A guessable one that a source's error repeats outside those positions is shown.
+
+A rule of your own that names a secret (`${secret:NAME}`) replaces that secret's value wherever it appears, a guessable one included.
+
+The audit log keeps each statement readable. In a SQL statement only a string literal that stands where a credential does is replaced, together with held random values and the built-in patterns inside literals, so no comment or quote in a statement can hide the tables and columns it read.
+
+A credential that your organization's own store or source signs in with is matched only in your organization's text. Only the logins Provisa opens its own control planes with are matched in every organization's text. A caller that has signed in to no organization has its errors redacted with the deployment's values only, and a request that fails validation (HTTP 422) is answered without the input it sent.
 
 In a sandbox, and on a server of many organizations, your organization's rules cannot use `${env:NAME}`. Saving one is refused with `redaction.server_reference`. Use `${secret:NAME}` from your organization's vault instead. The deployment's own organization keeps `${env:NAME}`.
 
@@ -481,7 +498,7 @@ The list applies at every exit Provisa writes:
 - the error messages a client receives over HTTP, pgwire, gRPC, Arrow Flight, MCP and Bolt. An error inside a successful answer, such as a GraphQL `errors` list in a 200 response or a subscription's last frame, is redacted the same way as one in a 400 response;
 - the text Provisa sends a model, such as a prompt or an embedding input, which carries the bare marker.
 
-Your organization's rules apply only to text your organization produced: its spans, log records, audit entries and administrative trail, and what its requests send to clients and models. Some records come from no organization, such as a line written at startup. Those get the built-in patterns, the deployment's rules and every secret value Provisa holds, so no secret is written out for lack of an organization. Two errors are passed through unredacted: an HTTP error body larger than 1 MiB, and the error of an Arrow Flight stream that fails after it has started sending.
+Your organization's rules apply only to text your organization produced: its spans, log records, audit entries and administrative trail, and what its requests send to clients and models. Some records come from no organization, such as a line written at startup. Those get the built-in patterns, the deployment's rules and every secret value Provisa holds, so no secret is written out for lack of an organization. Another organization's secrets are never matched in your organization's text, including while your own rules are still loading. Two errors are passed through unredacted: an HTTP error body larger than 1 MiB, and the error of an Arrow Flight stream that fails after it has started sending.
 
 A federated source keeps its own logs, which Provisa does not write and cannot reach. Records a source makes of the statements Provisa sends it are that source's to protect.
 

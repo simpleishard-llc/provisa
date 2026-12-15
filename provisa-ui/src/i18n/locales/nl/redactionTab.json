@@ -10,6 +10,7 @@
     "automaticTitle": "Automatisch weggelakte secrets",
     "automaticHelp": "Secrets in de kluis van deze organisatie en elk secret dat haar model noemt, alleen op naam. Waarden die voor afzonderlijke gebruikers worden opgelost, komen erbij zodra ze worden gebruikt ({{count}} tot nu toe).",
     "builtinTitle": "Ingebouwde patronen",
+    "credentialField": "Wat op de plaats van een inloggegeven staat: na de naam van een wachtwoord- of geheimveld, in het gebruikersdeel van een adres of in een Basic-autorisatiewaarde.",
     "none": "Geen",
     "name": "Naam",
     "value": "Patroon of verwijzing",

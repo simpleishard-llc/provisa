@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 from provisa.otel_compat import get_tracer, stage
+from provisa.security.redaction import forget_live_credential, note_live_credential
 
 if TYPE_CHECKING:
     from provisa.audit.context import Reader
@@ -170,6 +171,7 @@ def is_reference(value: str) -> bool:
 def issue(grant: ServiceGrant) -> str:
     """A new token for ``grant``, good until :func:`revoke`."""
     token = secrets.token_urlsafe(32)
+    note_live_credential("services_token", token, holder=token, platform=True)
     with _lock:
         _grants[token] = grant
     return token
@@ -178,6 +180,7 @@ def issue(grant: ServiceGrant) -> str:
 def revoke(token: str) -> None:
     with _lock:
         _grants.pop(token, None)
+    forget_live_credential("services_token", holder=token, platform=True)
 
 
 def address(token: str) -> str:
@@ -323,7 +326,7 @@ def _dispatch(
         if method != "GET":
             raise ServiceRefused(405, f"a secret is read with GET, not {method}")
         name = unquote(sub)
-        span.set_attribute("codesource.secret", name)  # the name, never the value
+        span.set_attribute("codesource.secret_name", name)  # the name, never the value
         return read_secret(grant, name).encode()
     if service == "settings":
         return service_ops.settings(grant, method, sub, span)

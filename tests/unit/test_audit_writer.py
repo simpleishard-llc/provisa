@@ -59,6 +59,7 @@ def _record(
         user_id="alice",
         role_id="analyst",
         query_text=f"SELECT {n}",
+        language="sql",
         table_ids=(7,),
         source="pgwire",
         status_code=status_code,
@@ -716,7 +717,15 @@ def test_write_audit_lands_one_row_in_the_tenant_database(
     # Started now, on the monotonic clock the duration is measured with: a start of 0.0 made the
     # duration the machine's uptime, past the INTEGER column after about 25 days up.
     pending = PendingAudit(
-        "alice", "graphql", "analyst", "{ orders { id } }", [7, 9], time.monotonic(), 1, {}
+        "alice",
+        "graphql",
+        "analyst",
+        "{ orders { id } }",
+        [7, 9],
+        time.monotonic(),
+        1,
+        {},
+        language="graphql",
     )
     with caplog.at_level(logging.DEBUG, logger="provisa.audit"):
         asyncio.run(write_audit(pending, 200, state, route="engine"))
@@ -760,7 +769,15 @@ def test_a_logged_query_names_its_tables_as_they_were_when_it_ran(
     )
     monkeypatch.setattr("provisa.encryption.runtime.encryption_service", NullEncryption)
     pending = PendingAudit(
-        "alice", "graphql", "analyst", "{ c { id } o { id } }", [9, 7], time.monotonic(), 1, {}
+        "alice",
+        "graphql",
+        "analyst",
+        "{ c { id } o { id } }",
+        [9, 7],
+        time.monotonic(),
+        1,
+        {},
+        language="graphql",
     )
     asyncio.run(write_audit(pending, 200, state, route="engine"))
     # The model changes (a rebuild publishes new tables) before the row is written.
@@ -800,6 +817,7 @@ def _worker(url: str, worker: int, count: int) -> None:
                 user_id=f"worker-{worker}",
                 role_id="analyst",
                 query_text=f"SELECT {n}",
+                language="sql",
                 table_ids=(),
                 source="pgwire",
                 status_code=200,

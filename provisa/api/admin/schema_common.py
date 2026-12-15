@@ -836,7 +836,7 @@ def sandbox_destination_refusal(input: SourceInput) -> "MutationResult | None":
 async def _add_source_pool(state, input: SourceInput) -> None:
     """Register a direct connection pool for the source if a driver exists."""
     from provisa.executor.drivers.registry import has_driver
-    from provisa.core.secrets import resolve_secrets
+    from provisa.core.secrets import resolve_secret_fields, resolve_secrets
 
     if not has_driver(input.type):
         return
@@ -865,7 +865,7 @@ async def _add_source_pool(state, input: SourceInput) -> None:
         database=file_path or input.database,
         user=input.username,
         password=resolve_secrets(input.password, credential=True),
-        extra={k: resolve_secrets(v) for k, v in hints.items()},
+        extra=resolve_secret_fields(hints),
     )
 
 

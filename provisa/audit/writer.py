@@ -77,6 +77,7 @@ from provisa.core import request_deadline
 if TYPE_CHECKING:
     from provisa.core.connection_loop import LongLived
     from provisa.encryption import EncryptionService
+    from provisa.security.redaction import StatementLanguage
 
 log = logging.getLogger(__name__)
 
@@ -146,6 +147,8 @@ class AuditRecord:
     # calls, like ``table_ids``.
     # Required, by keyword: every record says what it knows of these, None included.
     model_stamp: int | None = field(kw_only=True)
+    # The language ``query_text`` is written in: only SQL's literals are read when it is redacted.
+    language: StatementLanguage = field(kw_only=True)
     # The environment the statement ran in: with ``meter_pool`` (the control plane) and the org,
     # where the writer looks up the commit the model at ``model_stamp`` equals (see _model_commit).
     model_env: str = field(kw_only=True)
@@ -265,9 +268,9 @@ class AuditRecord:
             enforced = {k: v for k, v in enforced.items() if k != "visible_columns"}
         # REQ-2087: redacted by the deployment's and the org's rules before it is hashed or
         # encrypted, so neither the text nor its hash can disclose a matched value.
-        from provisa.security.redaction import redact
+        from provisa.security.redaction import redact_statement
 
-        text = redact(self.query_text, self.tenant_id)
+        text = redact_statement(self.query_text, self.tenant_id, self.language)
         return {
             "tenant_id": self.tenant_id,
             "user_id": self.user_id,

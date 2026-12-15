@@ -301,7 +301,7 @@ class TestWhatIsRefused:
         with pytest.raises(ApiError) as raised:
             await sr.delete_secret(_Request(), ORG, "GIT_TOKEN")
         assert (raised.value.status_code, raised.value.code) == (409, "secrets.still_referenced")
-        assert raised.value.params["secret"] == "GIT_TOKEN"
+        assert raised.value.params["name"] == "GIT_TOKEN"
         assert raised.value.params["count"] == 2
         assert raised.value.params["references"] == [
             {

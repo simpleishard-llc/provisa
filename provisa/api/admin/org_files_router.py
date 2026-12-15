@@ -33,6 +33,7 @@ from pydantic import BaseModel
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin._platform_guard import require_org_settings
 from provisa.api.errors import ApiError
+from provisa.security.redaction import note_live_credential
 
 router = APIRouter(tags=["admin"])
 
@@ -96,4 +97,5 @@ async def generate_key(request: Request, response: Response) -> dict:
     require_org_settings(request)
     require_active_org_id(request)
     response.headers["Cache-Control"] = "no-store"
-    return {"key": base64.b64encode(secrets.token_bytes(32)).decode()}
+    key = base64.b64encode(secrets.token_bytes(32)).decode()
+    return {"key": note_live_credential("org_files_key", key)}

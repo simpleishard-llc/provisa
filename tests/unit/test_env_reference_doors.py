@@ -375,7 +375,8 @@ async def test_what_the_environment_gives_any_other_field_stays_readable(server)
         "host": _VALUE,
         "mapping": {"region": _VALUE},
     }
-    assert _echo().count(_VALUE) == 2
+    # What stands after the word password is replaced whatever it is (REQ-2087).
+    assert _echo().startswith(f"connection to {_VALUE} failed for password ")
 
 
 @pytest.mark.parametrize("field", ["password", "api_key", "clientSecret", "refresh_token"])

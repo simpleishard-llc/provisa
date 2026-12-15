@@ -8,7 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The HTTP clients' request logs carry no login and no query string.
+"""The HTTP clients' request logs carry no login and no query string, and the AWS client's carry
+nothing it sent or was answered.
 
 httpx logs every request at INFO as ``HTTP Request: GET <url> ...``. urllib3, which requests uses,
 logs the target of each request at DEBUG (``http://host:80 "GET /path?query HTTP/1.1" 200 0``), both
@@ -22,6 +23,14 @@ address ends is known there; in the finished line it is not, as an address may h
 another argument quotes, such as an exception, is read from the line. Scheme, host, port and path
 stay.
 
+botocore logs at DEBUG what it exchanges with AWS: each request's headers and body, each answer's
+headers and body, and the text it signs. An answer holds what was asked for -- a role's temporary
+keys (STS), a secret's value (Secrets Manager), a decrypted data key (KMS) -- and is logged before
+the caller is given it, so no value can be matched yet. Those arguments are withheld whole; the
+line itself, and the operation it names, stay. The Azure and Google clients withhold their own:
+azure-core shows only the headers on its allowed list, msal drops the tokens from its cache events,
+google-auth writes a digest of each token.
+
 httpcore logs no URL (its trace lines show ``<Request [b'GET']>`` and host/port), so it needs none.
 Importing :mod:`provisa` installs the filter, so every Provisa process (server, workers, CLI) has it
 before its first request, whatever level is configured."""
@@ -30,6 +39,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 
 from provisa.core.url_redaction import shown_address, shown_text
 
@@ -80,11 +90,48 @@ _LOGGERS = (
     "urllib3.connectionpool",
     "urllib3.poolmanager",
     "urllib3.util.retry",
+    # The Snowflake client's own copy of urllib3, which fetches results from signed addresses.
+    "snowflake.connector.vendored.urllib3.connectionpool",
+    "snowflake.connector.vendored.urllib3.util.retry",
 )
 
 
+#: What stands in a log line for what an AWS request or answer held.
+WITHHELD = "[withheld]"
+
+
+def _withheld(arg: object) -> object:
+    """``arg``, when it is a number or the operation's own model (it shows the operation's name);
+    anything else may be what a request or an answer held."""
+    if isinstance(arg, (int, float)) or type(arg).__name__ == "OperationModel":
+        return arg
+    return WITHHELD
+
+
+class ExchangedContentFilter(logging.Filter):
+    """Withholds the arguments of a record that logs what the AWS client sent or was answered."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, Mapping):  # one dict argument: logging keeps it bare
+            record.args = (WITHHELD,)
+        elif record.args:
+            record.args = tuple(_withheld(arg) for arg in record.args)
+        return True
+
+
+EXCHANGED_CONTENT_FILTER = ExchangedContentFilter()
+
+#: botocore's modules that log a request, an answer, what is signed, or the metadata service's
+#: answer (the instance role's keys).
+_EXCHANGE_LOGGERS = ("botocore.endpoint", "botocore.parsers", "botocore.auth", "botocore.utils")
+
+
 def install() -> None:
-    """Put the filter on the HTTP clients' loggers. Idempotent."""
+    """Put the filters on the HTTP clients' loggers and the AWS client's. Idempotent."""
+    for name in _EXCHANGE_LOGGERS:
+        logger = logging.getLogger(name)
+        if EXCHANGED_CONTENT_FILTER not in logger.filters:
+            logger.addFilter(EXCHANGED_CONTENT_FILTER)
     for name in _LOGGERS:
         logger = logging.getLogger(name)
         if URL_QUERY_FILTER not in logger.filters:
