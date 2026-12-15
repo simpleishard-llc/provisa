@@ -720,6 +720,8 @@ _BARE_VALUE = re.compile(r"[^\s;,()'\"]++")
 #: MySQL's password options (PASSWORD EXPIRE, HISTORY, REUSE INTERVAL, REQUIRE CURRENT).
 _NO_PASSWORD = frozenset({"null", "expire", "history", "reuse", "require"})
 _SEMICOLON = re.compile(";")
+#: A plain literal as MySQL reads one: a backslash escapes the character after it.
+_MYSQL_LITERAL = re.compile(r"'(?:[^'\\]|\\.|'')*+'", re.DOTALL)
 #: How deep a dollar-quoted body inside another is read as SQL. A deeper one that holds a mark of a
 #: credential is replaced whole, so the cost stays in proportion to the statement's length.
 _BODY_DEPTH = 4
@@ -747,7 +749,8 @@ class _Statements:
             for m in _SEMICOLON.finditer(text, 0, self.stop)
             if self.region_at(m.start()) is None
         ]
-        self.kinds: dict[int, str] = {}
+        self.kinds: dict[int, tuple[str, frozenset[int]]] = {}
+        self.set_values: dict[int, int] = {}
 
     def region_at(self, at: int) -> tuple[int, int] | None:
         i = bisect_right(self.starts, at) - 1
@@ -776,20 +779,41 @@ class _Statements:
         i = bisect_right(self.heads, at)
         return self.heads[i] - 1 if i < len(self.heads) else len(self.text)
 
-    def kind(self, at: int) -> str:
-        """The kind of the statement ``at`` is in: role (CREATE or ALTER ROLE, USER or GROUP, a
-        user mapping not), secret (DuckDB's CREATE SECRET), set_password (MySQL's SET PASSWORD),
-        or other. A PL/pgSQL block's BEGIN before it is skipped."""
+    def kind(self, at: int) -> tuple[str, frozenset[int]]:
+        """The kind of the statement ``at`` is in: role (CREATE [OR REPLACE] or ALTER ROLE, USER
+        or GROUP, a user mapping not), secret (DuckDB's CREATE SECRET), set_password (MySQL's SET
+        PASSWORD), or other; and where its own words begin, which are no field: the name a role
+        statement creates or alters, and CREATE SECRET's SECRET and the secret's name (a role named
+        password is no PASSWORD keyword). A PL/pgSQL block's BEGIN before it is skipped."""
         head = self.head(at)
         if head not in self.kinds:
             words: list[str] = []
-            here = head
-            while len(words) < 6 and (found := self.word(here)) is not None:
-                if words or found.group().lower() != "begin":
-                    words.append(found.group().lower())
-                here = found.end()
-            self.kinds[head] = _statement_kind(words)
+            starts: list[int] = []
+            here = self.past_space(head)
+            while len(words) < 8:
+                name_end = self.name_at.get(here)
+                if name_end is not None:
+                    word, end = "", name_end  # a quoted name is no keyword
+                else:
+                    found = _BARE_NAME.match(self.text, here)
+                    if found is None:
+                        break
+                    word, end = found.group().lower(), found.end()
+                if words or word != "begin":
+                    words.append(word)
+                    starts.append(here)
+                here = self.past_space(end)
+            kind, own = _statement_kind(words)
+            self.kinds[head] = (kind, frozenset(starts[i] for i in own if i < len(starts)))
         return self.kinds[head]
+
+    def set_value(self, at: int) -> int:
+        """Where the value of MySQL's ``SET PASSWORD [FOR user] = value`` that ``at`` is in begins,
+        read once for the statement however many PASSWORD words it holds: -1 if it has none."""
+        head = self.head(at)
+        if head not in self.set_values:
+            self.set_values[head] = _past_equals(self, head)
+        return self.set_values[head]
 
     def chain(self, literal: _Literal) -> list[_Literal]:
         """``literal`` and each literal continued from it: two literals with only white space
@@ -819,19 +843,31 @@ class _Statements:
         )
 
 
-def _statement_kind(words: list[str]) -> str:
+def _past_if_exists(words: list[str], at: int) -> int:
+    for clause in (["if", "exists"], ["if", "not", "exists"]):
+        if words[at : at + len(clause)] == clause:
+            return at + len(clause)
+    return at
+
+
+def _statement_kind(words: list[str]) -> tuple[str, tuple[int, ...]]:
+    """The kind of a statement whose first words are ``words``, and which of them are its own
+    (:meth:`_Statements.kind`)."""
     if len(words) >= 2 and words[0] in ("alter", "create"):
-        if words[1] in ("role", "user", "group") and words[2:3] != ["mapping"]:
-            return "role"
+        i = 3 if words[0] == "create" and words[1:3] == ["or", "replace"] else 1
+        if words[i : i + 1] in (["role"], ["user"], ["group"]) and words[i + 1 : i + 2] != [
+            "mapping"
+        ]:
+            return "role", (_past_if_exists(words, i + 1),)
         if words[0] == "create":
-            for word in words[1:]:
+            for i, word in enumerate(words[1:], 1):
                 if word == "secret":
-                    return "secret"
+                    return "secret", (i, _past_if_exists(words, i + 1))
                 if word not in ("or", "replace", "persistent", "temporary"):
                     break
     if words[:2] == ["set", "password"]:
-        return "set_password"
-    return "other"
+        return "set_password", ()
+    return "other", ()
 
 
 def _values(pieces: list[_Literal]) -> list[tuple[int, int]]:
@@ -844,14 +880,19 @@ def _sql_credential_positions(text: str, parts: _Parts, depth: int = 0) -> list[
 
     - after PASSWORD, sslpassword or a quoted name of either, and after a credential's field name
       and ``=`` (or another join), the value of the literal that follows in any form Postgres reads
-      (plain, ``E``, ``U&``, dollar-quoted), with each literal continued from it after a line break;
-    - in a role statement, the password whatever its value looks like: the literal after PASSWORD,
-      or the bare word there (NULL and MySQL's password options aside); where that word is broken
-      by a parenthesis, or the literal never closes, everything after PASSWORD to the statement's
-      end;
-    - in DuckDB's CREATE SECRET, the literal after any key that names a credential, in any case;
-    - Oracle's and MySQL's IDENTIFIED BY (and IDENTIFIED WITH plugin BY) value, a literal, a quoted
-      name or a bare word, and MySQL's SET PASSWORD [FOR user] = value;
+      (plain, ``E``, ``U&``, dollar-quoted), with each literal continued from it after a line break,
+      whatever the value (amended 2026-12-15: a three-character password is still one), and
+      everything to the text's end where that literal never closes;
+    - in a role statement (CREATE [OR REPLACE] or ALTER ROLE, USER or GROUP), the password
+      whatever its value looks like: the literal or quoted name after PASSWORD, or the bare word
+      there (NULL and MySQL's password options aside); where that word is broken by a parenthesis,
+      everything after PASSWORD to the statement's end. The name the statement creates or alters is
+      no keyword, though it be password;
+    - in DuckDB's CREATE SECRET, the value after any key that names a credential, in any case:
+      a literal, a quoted name or a bare word, each read as its text;
+    - Oracle's and MySQL's IDENTIFIED BY (and IDENTIFIED WITH plugin BY or AS) value, a literal,
+      a quoted name or a bare word, MySQL's SET PASSWORD [FOR user] = value, a literal read with
+      MySQL's backslash escapes, and the current password a REPLACE after either names;
     - all of these inside a dollar-quoted body (a DO block, a function's body).
 
     White space and comments of any length may stand between. A word inside a literal, a comment or
@@ -877,39 +918,37 @@ def _sql_credential_positions(text: str, parts: _Parts, depth: int = 0) -> list[
             continue
         if not credential_positions.names_a_credential(name):
             continue
-        kind = sql.kind(start)
+        kind, own = sql.kind(start)
+        if start in own:
+            continue
         is_password = name in _PASSWORD_KEYS
-        always = is_password and kind in ("role", "set_password")
         at = sql.past_space(end)
         join = _JOIN.match(text, at)
-        if join is not None:
+        if kind == "set_password" and is_password:
+            at = sql.set_value(start)
+            if at < 0:
+                continue
+        elif join is not None:
             at = sql.past_space(join.end())
             if kind == "set_password":
                 at = _unwrapped(sql, at)
-        elif is_password and kind == "set_password":
-            at = _past_equals(sql, at)
-            if at < 0:
-                continue
         elif not (is_password or kind == "secret"):
             continue
-        literal = sql.literal_at.get(at)
-        if literal is not None:
-            pieces = sql.chain(literal)
-            read_to = pieces[-1].end
-            value = "".join(text[piece.opened : piece.closed] for piece in pieces)
-            if always or credential_positions.is_value(value):
-                found += _values(pieces)
-            continue
-        if sql.unclosed(at) and (always or kind == "role"):
-            found.append((at, len(text)))
-            read_to = len(text)
-            continue
-        if not (kind == "role" and is_password and bare and join is None):
-            continue
-        broken = _bare_password(sql, at)
-        if broken is not None:
-            found.append(broken)
-            read_to = broken[1]
+        # A double-quoted value is a string where the statement takes only a value there: MySQL
+        # reads "..." as one, and DuckDB's CREATE SECRET an option written as a name.
+        taken_whole = kind != "other"
+        value = _value(
+            sql,
+            at,
+            names=taken_whole,
+            bare=kind == "secret" or (kind == "set_password" and is_password),
+            mysql=kind == "set_password",
+        )
+        if value is None and kind == "role" and is_password and bare and join is None:
+            broken = _bare_password(sql, at)
+            value = None if broken is None else ([broken], broken[1])
+        if value is not None:
+            read_to = _with_replaced(sql, value, found)
     if depth < _BODY_DEPTH:
         for literal in parts.literals:
             if text[literal.start] == "$":
@@ -927,6 +966,52 @@ def _sql_credential_positions(text: str, parts: _Parts, depth: int = 0) -> list[
             )
         ]
     return found
+
+
+_Read = tuple[list[tuple[int, int]], int]
+
+
+def _value(sql: _Statements, at: int, *, names: bool, bare: bool, mysql: bool) -> _Read | None:
+    """The value that begins at ``at`` where a credential stands, whatever it holds, and where
+    reading it ended: a literal in any form with each literal continued from it, a quoted name
+    where ``names`` (a string there), a quote never closed (everything to the text's end), or a
+    bare word where ``bare``. Where ``mysql`` the statement is MySQL's, which reads a backslash
+    inside a plain literal as an escape: the literal runs to MySQL's closing quote."""
+    text = sql.text
+    literal = sql.literal_at.get(at)
+    if literal is not None:
+        if mysql and text[literal.start] == "'" and "\\" in text[literal.opened : literal.closed]:
+            read = _MYSQL_LITERAL.match(text, literal.start)
+            if read is None:
+                return [(literal.opened, len(text))], len(text)
+            return [(literal.opened, read.end() - 1)], read.end()
+        pieces = sql.chain(literal)
+        return _values(pieces), pieces[-1].end
+    name_end = sql.name_at.get(at)
+    if names and name_end is not None:
+        return [(at + 1, name_end - 1)], name_end
+    if sql.unclosed(at):
+        return [(at, len(text))], len(text)
+    if bare and name_end is None:
+        word = _BARE_VALUE.match(text, at)
+        if word is not None and word.group().lower() not in _NO_PASSWORD:
+            return [word.span()], word.end()
+    return None
+
+
+def _with_replaced(sql: _Statements, value: _Read, found: list[tuple[int, int]]) -> int:
+    """Add the spans of ``value`` to ``found``, and the current password MySQL's and Oracle's
+    ``REPLACE`` names after it (``IDENTIFIED BY 'new' REPLACE 'current'``). Returns where reading
+    ended."""
+    spans, read_to = value
+    found += spans
+    word = sql.word(read_to)
+    if word is not None and word.group().lower() == "replace":
+        current = _value(sql, sql.past_space(word.end()), names=True, bare=True, mysql=True)
+        if current is not None:
+            found += current[0]
+            read_to = current[1]
+    return read_to
 
 
 def _bare_password(sql: _Statements, at: int) -> tuple[int, int] | None:
@@ -967,11 +1052,13 @@ def _unwrapped(sql: _Statements, at: int) -> int:
 
 
 def _identified(sql: _Statements, at: int, found: list[tuple[int, int]]) -> int:
-    """Read Oracle's and MySQL's ``IDENTIFIED BY value`` or ``IDENTIFIED WITH plugin BY value``
-    after IDENTIFIED (which ends at ``at``) into ``found``: the value is a password whatever it is,
-    a literal, a quoted name or a bare word. Returns where reading ended."""
+    """Read Oracle's and MySQL's ``IDENTIFIED BY value``, ``IDENTIFIED WITH plugin BY value`` or
+    ``IDENTIFIED WITH plugin AS hash`` after IDENTIFIED (which ends at ``at``) into ``found``, with
+    the current password a ``REPLACE`` after it names: each is a password whatever it is, a
+    literal, a quoted name or a bare word. Returns where reading ended."""
     text = sql.text
     word = sql.word(at)
+    joins = ("by",)
     if word is not None and word.group().lower() == "with":
         at = sql.past_space(word.end())
         plugin = sql.literal_at.get(at)
@@ -982,27 +1069,15 @@ def _identified(sql: _Statements, at: int, found: list[tuple[int, int]]) -> int:
         if plugin_end is None:
             return at
         word = sql.word(plugin_end)
-    if word is None or word.group().lower() != "by":
+        joins = ("by", "as")
+    if word is None or word.group().lower() not in joins:
         return at
     at = sql.past_space(word.end())
-    literal = sql.literal_at.get(at)
-    if literal is not None:
-        pieces = sql.chain(literal)
-        found += _values(pieces)
-        return pieces[-1].end
-    name_end = sql.name_at.get(at)
-    if name_end is not None:
-        if at + 1 < name_end - 1:
-            found.append((at + 1, name_end - 1))
-        return name_end
-    if sql.unclosed(at):
-        found.append((at, len(text)))
-        return len(text)
-    value = _BARE_VALUE.match(text, at)
-    if value is None or value.group().lower() == "password":
-        return at
-    found.append(value.span())
-    return value.end()
+    bare = _BARE_VALUE.match(text, at)
+    if bare is not None and bare.group().lower() == "password":
+        return at  # MySQL's IDENTIFIED BY PASSWORD 'hash': PASSWORD's value is read after it
+    value = _value(sql, at, names=True, bare=True, mysql=True)
+    return at if value is None else _with_replaced(sql, value, found)
 
 
 def _within(positions: list[tuple[int, int]]) -> Callable[[int, int], bool]:
