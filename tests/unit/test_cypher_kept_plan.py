@@ -39,7 +39,7 @@ from provisa.pgwire import _pipeline, governed_plan
 from provisa.transpiler.router import Route
 from tests.role_state import RoleState
 from tests.unit.test_response_cache_shared import FakeCacheStore
-from tests.helpers import stand_in_plan
+from tests.helpers import live_read, stand_in_plan
 
 _CYPHER = "MATCH (o:Orders) WHERE o.amount > $min RETURN o.amount AS amount"
 
@@ -487,7 +487,7 @@ def _stored(age_seconds: int = 7):
         data=b"",
         cached_at=time.time() - age_seconds,
         ttl=300,
-        replicas=[[]],
+        reads=[live_read()],
         key="k",
         tenant_id=None,
     )
