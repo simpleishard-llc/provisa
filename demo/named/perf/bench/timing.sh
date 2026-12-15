@@ -16,12 +16,13 @@
 # "nested-scaling" is its table of 1 to 8 CPUs alone. "nested-index" is the comparison in rounds on
 # one VM, with an index on the relationships' child keys and without (nested_index.py): three rounds
 # with it and one or two without, the many parents, every statement's plan, the pool sizes and three rounds
-# of the table by CPUs. nested_rounds.py makes its tables.
+# of the table by CPUs. nested_rounds.py makes its tables. "raw" is raw_bench.py: Provisa's HTTP
+# GraphQL read against the statement it sent PostgreSQL, run straight against PostgreSQL by pgbench.
 #
 #   demo/named/perf/bench/timing.sh --ref SHA [--machine n2-standard-16] [--mem-limit 16g]
 #                                   [--months '2024-01'] [--product P ...]
 #                                   [--stages 'lean observed' | features | roles | pgjson | scaling | nested |
-#                                             nested-detail | nested-scaling | nested-index]
+#                                             nested-detail | nested-scaling | nested-index | raw]
 #                                   [--product-ref SHA] [--parts 'restricted audited']
 #
 # --product-ref times the product of another commit (provisa/, rust/ and what they depend on) with
@@ -47,7 +48,7 @@ while [ $# -gt 0 ]; do case $1 in
   --months) MONTHS=$2; shift 2;; --product) PRODUCTS="$PRODUCTS --product $2"; shift 2;;
   *) echo "bad arg $1"; exit 2;; esac; done
 [ -n "$REF" ] || { echo "--ref SHA is required (a pushed commit)"; exit 2; }
-for stage in $STAGES; do case $stage in lean|observed|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling|nested-index) ;; *) echo "bad stage $stage"; exit 2;; esac; done
+for stage in $STAGES; do case $stage in lean|observed|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling|nested-index|raw) ;; *) echo "bad stage $stage"; exit 2;; esac; done
 [ -n "$STAGES" ] || { echo "--stages names no stage"; exit 2; }
 DATE=$(date +%Y%m%d)
 OUT=${OUT:-$HOME/provisa-agent-logs/bench-timing-$DATE-$(date +%H%M%S)}
