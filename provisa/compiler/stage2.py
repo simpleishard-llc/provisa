@@ -36,6 +36,7 @@ from provisa.compiler.governed_relation import (
     keep_each_read,
 )
 from provisa.compiler.rls import (
+    UNRESOLVED,
     Rule,
     all_of,
     every_row,
@@ -79,9 +80,9 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     public_tables: frozenset[int] = frozenset()
     # "schema.table" or "table" → table_id
     table_map: dict[str, int] = field(default_factory=dict)
-    # REQ-1366: the names of table_map that are a table's domain-qualified name, as table_map
-    # holds them. Such a name is the domain's table, never another table whose physical
-    # schema.table it also is, in whatever case.
+    # REQ-1366: the names of table_map a table's domain gives it, qualified and bare, as
+    # table_map holds them. Such a name is the domain's table, never another table whose physical
+    # schema.table it also is, or ends with, in whatever case: as a statement reads it.
     domain_names: frozenset[str] = frozenset()
     # table_id → the schema and the name a statement names it in full by (its domain's, and its
     # semantic name): what governance writes for a table it names itself where a CTE of the
@@ -425,6 +426,20 @@ def _context_names(ctx: Any) -> tuple[dict[str, int], dict[str, int]]:
     return domain_named, physical
 
 
+def _bare_names_shared(ctx: Any) -> set[str]:  # REQ-1366
+    """The bare names :func:`_context_names` gives more than one table of ``ctx`` (two domains'
+    ``payments``): such a name is no one domain's table."""
+    from provisa.compiler.naming import semantic_relation_names
+    from provisa.compiler.sql_rewrite import semantic_table_name
+
+    given: dict[str, set[int]] = {}
+    for meta in ctx.tables.values():
+        _, bare = semantic_relation_names(meta.domain_id, semantic_table_name(meta))
+        for said in {bare, meta.field_name}:
+            given.setdefault(said, set()).add(meta.table_id)
+    return {said for said, ids in given.items() if len(ids) > 1}
+
+
 def _domain_names_first(domain_named: dict[str, int], physical: dict[str, int]) -> dict[str, int]:
     """One table map of both: a name a domain gives one table and is another's physical
     schema.table, the same but for case included, is the domain's table (REQ-1366), whichever
@@ -731,7 +746,9 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             # stored_relation_names gives the domain's name first where the table has a domain.
             (domain_named if domain_id and said == names[0] else physical)[said] = tbl["id"]
     gov.table_map.update(_domain_names_first(domain_named, physical))
-    gov.domain_names = frozenset(name for name in domain_named if "." in name)
+    shared = _bare_names_shared(ctx)
+    # REQ-1366: a bare name more than one table is given is none of theirs alone.
+    gov.domain_names = frozenset(name for name in domain_named if "." in name or name not in shared)
     _name_rule_tables(gov)  # REQ-039: before any rule of governance's own is added
 
     # REQ-1132: row-level meta scoping. A DEFAULT-tier role sees meta ROWS only for its reachable
@@ -1070,7 +1087,10 @@ def rule_in_full(rule: Rule, gov_ctx: GovernanceContext) -> Rule:  # REQ-039
     (:data:`RULE_NAME`), and the statement refused where the role defines it."""
     named = rule.copy()
     for tbl in list(named.find_all(exp.Table)):
-        if not _bare_name(tbl) or names_a_cte_in_scope(tbl):
+        if not _bare_name(tbl) or names_a_cte_in_scope(tbl) or UNRESOLVED in tbl.meta:
+            # REQ-1366: a table the rule names no one registered table by -- an action's own
+            # relation among them, which has no name in full -- is refused by that name
+            # (rls.refuse_unresolved_tables), never named here.
             continue
         tid = gov_ctx.table_map.get(tbl.name)
         if tid is None:

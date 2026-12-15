@@ -43,7 +43,7 @@ from sqlglot.errors import SqlglotError
 
 from provisa.compiler.cte_utils import names_a_cte_in_scope
 from provisa.compiler.naming import apply_sql_name, domain_to_sql_name, lowered_catalog
-from provisa.compiler.rls import rows_functions, unanswered, unnameable
+from provisa.compiler.rls import reshaped, rows_functions, unanswered, unnameable
 from provisa.core.domain_policy import ReservedPrefixName, refuse_reserved_names_of
 
 
@@ -53,6 +53,9 @@ class _Table:
 
     label: str  # the name reported in an error message
     names: frozenset[str]  # bare names this table answers to, lower case
+    bare: frozenset[
+        str
+    ]  # the bare names its domain gives it, lower case: as a statement reads them
     stored: str  # its physical table name, lower case: the one name under its schema or catalog
     schemas: frozenset[str]  # its domain's SQL schema name, lower case
     physical: tuple[str, str] = ("", "")  # its catalog and physical schema, lower case
@@ -65,7 +68,8 @@ def _table_from_row(row: dict, source_catalogs: Mapping[str, str] | None) -> _Ta
     serving org (``source_catalogs``, org- and environment-prefixed; naming.lowered_catalog): the
     catalog-physical name governance's table map holds for it."""
     exposed = row.get("alias") or row["table_name"]
-    names = {name.lower() for name in (exposed, row["table_name"], apply_sql_name(exposed))}
+    bare = {name.lower() for name in (exposed, apply_sql_name(exposed))}
+    names = bare | {row["table_name"].lower()}
     domain_id = row.get("domain_id") or ""
     # A domain is qualified by its SQL name alone (naming.semantic_relation_names); its id, where
     # that is no SQL name ("sales-eu"), names nothing at run time.
@@ -84,6 +88,7 @@ def _table_from_row(row: dict, source_catalogs: Mapping[str, str] | None) -> _Ta
     return _Table(
         label=exposed,
         names=frozenset(names),
+        bare=frozenset(bare),
         stored=row["table_name"].lower(),
         schemas=frozenset(schemas),
         physical=(catalog, (row.get("schema_name") or "").lower()),
@@ -111,9 +116,13 @@ def _names(ref: exp.Table, table: _Table) -> bool:
 
 
 def _named_by(ref: exp.Table, registry: list[_Table]) -> list[_Table]:
-    """The tables ``ref`` names. A domain-qualified name is the domain's table alone, whatever
-    table's physical schema.table it also is (REQ-1366)."""
+    """The tables ``ref`` names. A name a domain gives a table, qualified or bare, is the domain's
+    table alone, whatever table's physical schema.table it also is or ends with (REQ-1366)."""
     named = [t for t in registry if _names(ref, t)]
+    if not ref.db:
+        by_domain = [t for t in named if ref.name.lower() in t.bare]
+        if by_domain:
+            return by_domain
     if ref.db and not ref.catalog:
         by_domain = [t for t in named if ref.db.lower() in t.schemas]
         if by_domain:
@@ -243,6 +252,9 @@ def validate_rls_predicate(  # REQ-1676
             f"RLS predicate reads {functions[0]!r}, a function that returns rows, "
             "which is no registered table"
         )
+    pivots = reshaped(tree)
+    if pivots:
+        return f"RLS predicate {pivots[0]}"  # REQ-1366: refused, never dropped
 
     target_tables = [_table_from_row(r, source_catalogs) for r in targets]
     registry_tables = [_table_from_row(r, source_catalogs) for r in registry]

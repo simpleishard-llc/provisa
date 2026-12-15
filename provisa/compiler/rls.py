@@ -97,13 +97,26 @@ def _function_problem(said: str) -> str:
     return f"reads {said!r}, a function that returns rows, no registered table"
 
 
+def reshaped(rule: Rule) -> list[str]:  # REQ-1366
+    """Each PIVOT or UNPIVOT in a FROM of ``rule``, written out as a problem. Written for postgres
+    one is dropped, and the rule would read the rows it reshapes as they are: refused by name,
+    never dropped."""
+    return [
+        f"reads {item.sql(dialect='snowflake')!r}, a "
+        f"{'UNPIVOT' if pivot.args.get('unpivot') else 'PIVOT'}, which a rule cannot read"
+        for item in rule.find_all(exp.Table, exp.Subquery)
+        for pivot in item.args.get("pivots") or ()
+    ]
+
+
 def registered_under(
     said: str, table_map: Mapping[str, int], domain_names: AbstractSet[str]
 ) -> set[int]:
-    """The tables registered under the name ``said``, whole or without what qualifies it. A
-    domain-qualified name (one of ``domain_names``, compared without case) is the domain's table alone
-    (REQ-1366): another table whose physical schema.table it also is, in another catalog, is
-    named by its own domain's name or its catalog-physical one."""
+    """The tables registered under the name ``said``, whole or without what qualifies it. A name
+    a domain gives a table, qualified or bare (one of ``domain_names``, compared without case), is
+    the domain's table alone (REQ-1366), as a statement reads it (naming.table_id_of): another
+    table whose physical schema.table it also is, or ends with, is named by its own domain's name
+    or its catalog-physical one."""
     domain = {name for name in domain_names if name.lower() == said.lower()}
     if domain:
         # REQ-1366: the domain's name, never a physical schema.table spelled the same but for case.
@@ -129,13 +142,19 @@ def _full_name(
     return None
 
 
+#: Every argument of a table that reads it at another time: FOR SYSTEM_TIME / FOR TIMESTAMP AS OF
+#: (``version``, ``system_time``), AT and BEFORE (``when``) and a CHANGES clause (``changes``).
+_TIME_TRAVEL = ("version", "system_time", "when", "changes")
+
+
 def unnameable(table: exp.Table) -> str | None:  # REQ-1366
     """Why ``table``, a FROM item of a rule that is no CTE of its own, can name no registered
     table as it is now, or None. A function in FROM (read_csv, generate_series) reads none; a FROM
     item that is no name (a four-part name, a parameter, a placeholder) names none; a single quoted
-    identifier holding a dot (``"sales.payments"``) is one name, no qualified one; and a time
-    travel clause (FOR TIMESTAMP AS OF, AT (..)) reads the table at another time, never as it is
-    now (REQ-1366). A literal VALUES list reads no table and is no problem."""
+    identifier holding a dot (``"sales.payments"``) is one name, no qualified one; a time travel
+    clause (:data:`_TIME_TRAVEL`: FOR TIMESTAMP AS OF, AT (..), BEFORE (..), CHANGES (..)) reads
+    the table at another time, never as it is now (REQ-1366). A literal VALUES list reads no
+    table and is no problem."""
     function = _rows_function(table)
     if function is not None:
         return _function_problem(function)
@@ -146,12 +165,13 @@ def unnameable(table: exp.Table) -> str | None:  # REQ-1366
     said = ".".join(part for part in (table.catalog, table.db, table.name) if part)
     if any("." in part for part in (table.catalog, table.db, table.name)):
         return f"reads {said!r}, one quoted name, which is no registered table"
-    when = table.args.get("version") or table.args.get("when")
-    if when is not None:
-        return (
-            f"reads {said!r} {when.sql(dialect='postgres')}, at another time: a rule reads its "
-            "tables as they are now"
-        )
+    for argument in _TIME_TRAVEL:
+        when = table.args.get(argument)
+        if when:
+            return (
+                f"reads {said!r} {when.sql(dialect='postgres')}, at another time: a rule reads "
+                "its tables as they are now"
+            )
     return None
 
 
@@ -174,7 +194,7 @@ def name_tables_as_registered(
         _function_problem(said)
         for node in rule.find_all(exp.Lateral, exp.Unnest)
         if (said := _rows_function(node)) is not None
-    ]
+    ] + reshaped(rule)
     for table in tables:
         table.meta.pop(AS_WRITTEN, None)
         if isinstance(table.this, exp.Values):
@@ -217,12 +237,15 @@ def written_as_said(rule: Rule) -> bool:
 
 def refuse_unresolved_tables(rule: Rule) -> None:  # REQ-039, REQ-1366
     """Refuse (:class:`RuleTableUnresolved`) ``rule`` where it reads a table it names no one
-    registered table by (:func:`name_tables_as_registered`), or a function that returns rows in a
-    FROM (:func:`rows_functions`, REQ-1366): checked where every rule passes into a query, named
-    or not."""
+    registered table by (:func:`name_tables_as_registered`), a function that returns rows in a
+    FROM (:func:`rows_functions`, REQ-1366) or a PIVOT or UNPIVOT (:func:`reshaped`): checked
+    where every rule passes into a query, named or not."""
     functions = rows_functions(rule)
     if functions:
         raise RuleReadsRowsFunction(f"Row rule {_function_problem(functions[0])}")
+    pivots = reshaped(rule)
+    if pivots:
+        raise RuleTableUnresolved(f"Row rule {pivots[0]}")
     for table in rule.find_all(exp.Table):
         problem = table.meta.get(UNRESOLVED)
         if problem is not None:
