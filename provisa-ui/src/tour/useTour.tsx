@@ -24,6 +24,7 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { exportProviderName } from "../lib/exportProviders";
 import { explorerHandoff } from "../lib/explorerHandoff";
+import { HANDOFF_ID, handoffTaken } from "../hooks/useNavPayload";
 import { driver, type DriveStep, type Driver } from "driver.js";
 import "driver.js/dist/driver.css";
 import "./tour.css";
@@ -73,7 +74,7 @@ import { getStored, getStoredJson, removeStored, setStored } from "../lib/browse
 import { readBulk, removeBulk, writeBulk } from "../lib/bulkStorage";
 import { kept } from "../lib/resultWithQuery";
 import { runUiActions } from "../mcp/uiActions";
-import { ANCHOR_WAIT_MS, waitForElement, waitUntilGone, watchStepStops } from "./waitForElement";
+import { ANCHOR_WAIT_MS, waitForElement, watchStepStops } from "./waitForElement";
 import { keepClearOf } from "./clearOfGraph";
 import { TourRunningContext } from "./tourRunning";
 import { TourStatusOverlay } from "./TourStatusOverlay";
@@ -89,6 +90,9 @@ function demoTrackDone(stamp: string): boolean {
 }
 
 /** Two frames: long enough for React to commit what a navigation hand-off changed. */
+/** The hand-offs the tour has made: each one's id, so the page that takes it can say so. */
+let handoffs = 0;
+
 function nextPaint(): Promise<void> {
   return new Promise((resolve) =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
@@ -599,7 +603,8 @@ export function TourProvider({ children }: { children: ReactNode }) {
   // changes; the visit and attempt whose statement was last handed to an explorer.
   const visitRef = useRef(0);
   const handedRef = useRef<string | null>(null);
-  // Settles once the page has taken that hand-off: what the step before left there is gone. Kept
+  // Settles once the page has taken that hand-off and shows what it did with it: a new tab in place
+  // of the one before, so nothing the page showed before it took it is taken for its answer. Kept
   // apart from a run of the step, since the hand-off's own navigation supersedes the run that made
   // it; `abandon` ends the wait when the visit does.
   const takenRef = useRef<{ taken: Promise<void>; abandon: AbortController } | null>(null);
@@ -754,16 +759,20 @@ export function TourProvider({ children }: { children: ReactNode }) {
             const handed = step.openQuery.stateKey === "params" ? [text] : text;
             takenRef.current?.abandon.abort();
             const abandon = new AbortController();
-            const left = [step.readySelector, step.absent].filter((s) => s !== undefined);
-            const taken =
-              left.length > 0
-                ? waitUntilGone(left.join(", "), step.waitMs, abandon.signal)
-                : Promise.resolve();
+            // Not "what was on screen is gone": a page just opened shows what it kept (the rows of
+            // the tab it opens on) a moment later, after such a wait would have ended, and before
+            // the router delivers the hand-off.
+            handoffs += 1;
+            const id = `tour-${handoffs}`;
+            const taken = handoffTaken(id, step.waitMs ?? ANCHOR_WAIT_MS, abandon.signal);
             // Awaited below by whichever run of the step is current; none is once it is left.
             taken.catch(() => {});
             takenRef.current = { taken, abandon };
             navigate(route, {
-              state: explorerHandoff(route, { [step.openQuery.stateKey]: handed }, null),
+              state: {
+                ...explorerHandoff(route, { [step.openQuery.stateKey]: handed }, null),
+                [HANDOFF_ID]: id,
+              },
             });
           }
           await takenRef.current?.taken;
@@ -881,7 +890,7 @@ export function TourProvider({ children }: { children: ReactNode }) {
           }
         }
         // Gate on the destination page's own content, not just `step.element` — that selector
-        // is sometimes a persistent-shell anchor (navbar/subnav) that exists before the page has
+        // is sometimes a persistent-shell anchor (navbar/section list) that exists before the page has
         // finished loading its data, which would otherwise show the popover over a page still
         // stuck on its own "Loading…" state.
         if (step.readySelector) {
@@ -1141,7 +1150,7 @@ export function TourProvider({ children }: { children: ReactNode }) {
   //
   // The tour hops between surfaces faster than a step's own destination can pay its first-visit
   // route-chunk fetch/parse, so a step can end up highlighting a persistent-shell element (navbar/
-  // subnav) while the destination page is still compiling underneath — the popover shows over a
+  // section list) while the destination page is still compiling underneath — the popover shows over a
   // page stuck on its own "Loading…" state. Awaiting every page chunk before the first step removes
   // that source of the race; the in-flight guard (`driverRef.current` set immediately) still blocks
   // a double-start from a second click during the wait.

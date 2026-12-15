@@ -56,7 +56,7 @@ test.describe("custom AI endpoint via a Secrets-vault key, verified through /exp
     // Moved between pages through the app's own navigation, as a visitor does, not page.goto: each
     // full load fetches the whole dev-server module graph again, 13-17 s apiece on the lane (run
     // 40692080291), and four of them spent most of this test's budget before its chat turn began.
-    await page.getByTestId("admin-rail").locator('a[href="/admin/ai-models"]').click();
+    await page.getByTestId("section-nav").locator('a[href="/admin/ai-models"]').click();
     await expect(page.getByTestId("ai-models-add-endpoint")).toBeVisible({ timeout: 30000 });
     // A prior run (or manual testing) may have left other endpoints configured — the new row's
     // index is whatever comes after however many already exist, never assumed to be 0.
@@ -110,9 +110,9 @@ test.describe("custom AI endpoint via a Secrets-vault key, verified through /exp
     });
 
     // -- 3. Type into /explore's chat surface and get a real turn, with a real tool call. -------
-    // The Explore group opens on its entry page; its subnav then leads to /explore.
+    // The Explore group opens on its entry page; its list then leads to /explore.
     await page.getByTestId("nav-group-explore").click();
-    await page.locator('.subnav a[href="/explore"]').click();
+    await page.locator('.section-nav a[href="/explore"]').click();
     const inputWrapper = page.getByTestId("mcp-chat-input");
     await expect(inputWrapper).toBeVisible({ timeout: 30000 });
     const editor = inputWrapper.locator(".cs-message-input__content-editor");
