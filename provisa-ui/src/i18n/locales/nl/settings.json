@@ -913,6 +913,12 @@
         "help": "Hoeveel Kafka-sinks één persoon tegelijk actief mag hebben. Een verzoek om er nog een te starten wordt geweigerd tot een van de eigen sinks stopt."
       }
     },
+    "search": {
+      "text_time_limit": {
+        "label": "Tijdslimiet voor tekst zoeken",
+        "help": "Hoelang een tekstzoekopdracht via SQL of MCP mag duren om haar ene gerangschikte antwoord te geven. Een database die dan nog niet heeft geantwoord, wordt genoemd als niet doorzocht. De zoekpagina toont de resultaten van elke database zodra die klaar is en gebruikt deze limiet niet."
+      }
+    },
     "sparql": {
       "query_timeout": {
         "label": "Time-out voor SPARQL-query's",

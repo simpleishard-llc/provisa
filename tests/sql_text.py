@@ -139,8 +139,11 @@ class TextReinjected:
 
 
 def reinject(sql: str, *args: Any, **kwargs: Any) -> TextReinjected | None:
+    """``held``: how the engine holds each table's columns; every one exactly when not given."""
     from provisa.mv import view_reinject
+    from provisa.mv.exactness import ColumnsHeld
 
+    kwargs.setdefault("held", lambda _relation: ColumnsHeld())
     hit = view_reinject.reinject(_read(sql), *args, **kwargs)
     return None if hit is None else TextReinjected(_written(hit.tree), hit.mv, hit.match)
 

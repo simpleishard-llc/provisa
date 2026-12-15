@@ -35,30 +35,35 @@ Two kinds of view answer:
 A statement is rewritten only when every column it reads of a covered table is qualified by
 that table's alias, and reads none of them through ``*``: anything else is left as it is.
 
+A view is a copy, so it stands in for a statement only where its copy holds what the statement
+reads exactly, as a replica must (REQ-826, ``mv.exactness``): a statement that reads a column of
+a table it covers the engine does not hold exactly -- in its answer, a filter, a join, an
+aggregate or an expression -- is left to its tables.
+
 A view's own build is never answered by that view (``exclude``): its definition is what it
 holds, so a build would read back what the view held before it, and an empty first build would
 keep it empty.
 """
 
-# Requirements: REQ-849, REQ-882, REQ-1586
+# Requirements: REQ-826, REQ-849, REQ-882, REQ-1586
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import relation_named
+from provisa.mv.exactness import ColumnsHeld, Relation
 
 if TYPE_CHECKING:
     from provisa.compiler.sql_types import CompilationContext
     from provisa.mv.models import MVDefinition
 
 log = logging.getLogger(__name__)
-
-Relation = tuple[str, str, str]  # (catalog, schema, table), lowercased
 
 
 @dataclass(frozen=True)
@@ -68,6 +73,9 @@ class Reinjected:
     tree: exp.Expr
     mv: MVDefinition
     match: str  # "full", "partial", "aggregate"
+    # The view's columns it reads that hold a float column's values: it answers exactly only while
+    # none holds NaN or an infinity (``mv.exactness.holds_special``).
+    floats: frozenset[str] = frozenset()
 
 
 def _relation(table: exp.Table) -> Relation:
@@ -219,6 +227,37 @@ def _covered(
     return None
 
 
+def _stored_name(prefix: str, column: str) -> str:
+    """The view's name for ``column`` of a covered table (:func:`_covered`)."""
+    return f"{prefix}__{column}" if prefix else column
+
+
+def _read_exactly(
+    select: exp.Select, root: exp.Table, joins: list[_Join], prefixes: dict[str, str],
+    covered: list[int], held: Callable[[Relation], ColumnsHeld | None],
+) -> frozenset[str] | None:  # fmt: skip
+    """The view's columns holding the float columns ``select`` reads of the tables a view covers
+    (:func:`_covered`), or None when it reads one the engine does not hold exactly: in its answer,
+    its filters, its expressions, or the joins the view has already made."""
+    tables: dict[int, tuple[str, ColumnsHeld]] = {}
+    for table in (root, *(joins[i].table for i in covered)):
+        columns = held(_relation(table))
+        if columns is None:
+            return None
+        tables[id(table)] = (prefixes[table.alias_or_name], columns)
+    floats: set[str] = set()
+    for column in select.find_all(exp.Column):
+        found = tables.get(id(relation_named(column)))
+        if found is None:
+            continue
+        prefix, columns = found
+        if column.name.lower() in columns.inexact:
+            return None
+        if column.name.lower() in columns.floats:
+            floats.add(_stored_name(prefix, column.name))
+    return frozenset(floats)
+
+
 def _rewrite_join(
     select: exp.Select, root: exp.Table, joins: list[_Join], prefixes: dict[str, str],
     covered: list[int], stored: exp.Table,
@@ -246,8 +285,7 @@ def _rewrite_join(
             if (p := tables.get(id(relation_named(c)))) is not None]  # fmt: skip
     alias = root.alias_or_name
     for column, prefix in read:
-        name = f"{prefix}__{column.name}" if prefix else column.name
-        on_view = exp.column(name, table=alias, quoted=True)
+        on_view = exp.column(_stored_name(prefix, column.name), table=alias, quoted=True)
         column.replace(on_view)
         if relation_named(on_view) is not root:
             # A nested query reads a relation of its own by the name the view is read by: the
@@ -378,14 +416,16 @@ def reinject(
     fresh_mvs: list[MVDefinition],
     ctx: CompilationContext,
     *,
+    held: Callable[[Relation], ColumnsHeld | None],
     exclude: str | None = None,
 ) -> Reinjected | None:  # REQ-849, REQ-882, REQ-913
     """``statement`` -- a governed read lowered to catalog-physical, read and never changed --
     rewritten to read the fresh view that answers it, as a new tree, or None. A join-pattern view
     that covers every join wins over one that covers fewer; among partial ones, the widest; then
-    an aggregate view. ``exclude`` is the view ``statement`` is the build of, which answers none
-    of it."""
-    from provisa.mv.aggregate_catalog import rewrite_aggregate_query
+    an aggregate view. ``held`` is how the engine holds each table's columns (``mv.exactness``): a
+    view answers only a statement that reads none it does not hold exactly. ``exclude`` is the
+    view ``statement`` is the build of, which answers none of it."""
+    from provisa.mv.aggregate_catalog import rewrite_aggregate_query, shape_of
 
     # A stale view answers nothing, nor a view its own build.
     fresh_mvs = [mv for mv in fresh_mvs if mv.is_fresh and mv.id != exclude]
@@ -410,25 +450,34 @@ def reinject(
         return None
     if joins:
         physical = _physical_of(ctx)
-        best: tuple[MVDefinition, dict[str, str], list[int]] | None = None
+        best: tuple[MVDefinition, dict[str, str], list[int], frozenset[str]] | None = None
         for mv in fresh_mvs:
             if mv.join_pattern is None:
                 continue
             found = _covered(tree, root, joins, mv, physical)
             if found is not None and (best is None or len(found[1]) > len(best[2])):
-                best = (mv, *found)
+                floats = _read_exactly(tree, root, joins, *found, held)
+                if floats is None:
+                    continue
+                best = (mv, *found, floats)
                 if len(found[1]) == len(joins):
                     break
         if best is None:
             return None
-        mv, prefixes, covered = best
+        mv, prefixes, covered, floats = best
         rewritten = _rewrite_join(tree, root, joins, prefixes, covered, mv.stored_table())
         if rewritten is None:
             return None
         match = "full" if len(covered) == len(joins) else "partial"
         log.info("view %s answers a statement (%s join match)", mv.id, match)
-        return Reinjected(rewritten, mv, match)
+        return Reinjected(rewritten, mv, match, floats)
     hit = rewrite_aggregate_query(tree, _relation(root), fresh_mvs)
     if hit is None:
         return None
-    return Reinjected(hit[0], hit[1], "aggregate")
+    columns = held(_relation(root))
+    read = {c.name.lower() for c in tree.find_all(exp.Column)}
+    if columns is None or read & columns.inexact:
+        return None
+    shape = shape_of(hit[1])
+    assert shape is not None  # a view with none answers nothing
+    return Reinjected(hit[0], hit[1], "aggregate", shape.holding(frozenset(read & columns.floats)))

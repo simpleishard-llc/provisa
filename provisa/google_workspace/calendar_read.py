@@ -38,11 +38,23 @@ CALENDAR_TABLES = cm.RESOURCE_TABLES[cm.CALENDAR]
 TASK_TABLES = cm.RESOURCE_TABLES[cm.TASKS]
 
 
-def _live(item: dict) -> bool:
-    """Whether an event Google listed is a row. Google answers ``cancelled`` for an event
-    deleted outright and for a cancelled occurrence of a live series; only the second is a row
-    (the event is still on the calendar, as an exception that cancels one occurrence)."""
-    return item.get("status") != "cancelled" or bool(item.get("recurringEventId"))
+async def _live_events(api: WorkspaceApi, calendar_id: str) -> AsyncIterator[list[dict]]:
+    """The events of a calendar that are rows, in batches. Google answers ``cancelled`` for an
+    event deleted outright, for a cancelled occurrence of a live series, and for each exception
+    of a series deleted with it; only the second is a row (the series is still on the calendar,
+    less that occurrence). Google states no order, so those wait until every series is seen."""
+    series: set[str] = set()
+    cancelled: list[dict] = []
+    async for page in api.events(calendar_id):
+        live = [item for item in page if item.get("status") != "cancelled"]
+        series.update(item["id"] for item in live if item.get("recurrence"))
+        cancelled.extend(
+            item
+            for item in page
+            if item.get("status") == "cancelled" and item.get("recurringEventId")
+        )
+        yield live
+    yield [item for item in cancelled if item["recurringEventId"] in series]
 
 
 async def account_rows(api: WorkspaceApi, table: str) -> AsyncIterator[list[dict]]:
@@ -53,11 +65,9 @@ async def account_rows(api: WorkspaceApi, table: str) -> AsyncIterator[list[dict
         return
     if table in ("events", "event_attendees"):
         for calendar in await api.calendars():
-            async for page in api.events(calendar["id"]):
+            async for items in _live_events(api, calendar["id"]):
                 batch: list[dict] = []
-                for item in page:
-                    if not _live(item):
-                        continue
+                for item in items:
                     event, people = rows.event_rows(account, calendar["id"], item)
                     batch.extend([event] if table == "events" else people)
                 if batch:

@@ -278,10 +278,9 @@ async def read_each(
     takes a ``loader`` (REQ-2100) calls it with the sets as keys, in batches (codesource.loader);
     a read of it with its own arguments calls it without one."""
     from provisa.codesource.source import context_for, prepare
-    from provisa.core.ir_types import to_ir
     from provisa.federation.registry_view import registered_sources
     from provisa.mongodb.pipeline_rows import OutputColumn, project
-    from provisa.mongodb.pipeline_table import PipelineRead
+    from provisa.mongodb.pipeline_table import PipelineRead, landed_columns
 
     name = table["table_name"]
     found = [s for s in await registered_sources(state) if s.id == table["source_id"]]
@@ -322,7 +321,7 @@ async def read_each(
         ]
 
     rows = await asyncio.to_thread(_run)
-    return PipelineRead(rows=rows, columns=[(c.name, to_ir(c.data_type)) for c in outputs])
+    return PipelineRead(rows=rows, columns=landed_columns(state, table["columns"]))
 
 
 def _loaded(

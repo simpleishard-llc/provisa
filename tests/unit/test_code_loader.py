@@ -24,6 +24,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.helpers import engine_state
 from provisa.codesource import loader
 from provisa.codesource import source as code_source
 from provisa.codesource import table as code_table
@@ -164,7 +165,7 @@ def _table(function: str = "churn") -> dict:
 
 
 async def _joined(function: str, sets: list[dict]) -> list[dict]:
-    read = await code_table.read_each(None, _table(function), sets, joined=True)
+    read = await code_table.read_each(engine_state(), _table(function), sets, joined=True)
     return read.rows
 
 
@@ -206,7 +207,7 @@ async def test_a_declared_batch_size_chunks_the_keys_and_merges_their_rows(prepa
 
 
 async def test_a_read_with_the_tables_own_arguments_calls_without_a_loader(prepared):
-    read = await code_table.read(None, _table(), {"customer_id": "9", "plan": "pro"})
+    read = await code_table.read(engine_state(), _table(), {"customer_id": "9", "plan": "pro"})
     assert [(r["customer_id"], r["plan"], r["batch"]) for r in read.rows] == [("9", "pro", 0)]
 
 

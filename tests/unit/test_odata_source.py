@@ -42,6 +42,7 @@ from provisa.codesource.discovery import declared_columns
 from provisa.odata_source import metadata as md
 from provisa.odata_source import uri as ou
 from provisa.odata_source.reader import Capability, condition, plan_request
+from tests.helpers import engine_state
 
 pytestmark = pytest.mark.unit
 
@@ -560,7 +561,7 @@ async def test_a_read_spanning_pages_returns_every_row(saving, monkeypatch, serv
     rows = _rows(ready, "Orders", {})
     assert len(service.requests[before:]) == 3  # 5 + 5 + 2, by the service's nextLink
     assert [r["OrderID"] for r in rows] == list(range(1, 13))
-    read = await code_table.read(None, _code_table(ready.manifest, "Orders"), {})
+    read = await code_table.read(engine_state(), _code_table(ready.manifest, "Orders"), {})
     assert sorted(r["OrderID"] for r in read.rows) == list(range(1, 13))
 
 
@@ -913,7 +914,7 @@ async def test_a_v2_read_spanning_pages_by_next_returns_every_row(saving, monkey
     rows = _rows(ready, "Orders", {})
     assert len(service_v2.requests[before:]) == 3  # 5 + 5 + 2, by the service's __next
     assert [r["OrderID"] for r in rows] == list(range(1, 13))
-    read = await code_table.read(None, _code_table(ready.manifest, "Orders"), {})
+    read = await code_table.read(engine_state(), _code_table(ready.manifest, "Orders"), {})
     assert sorted(r["OrderID"] for r in read.rows) == list(range(1, 13))
 
 

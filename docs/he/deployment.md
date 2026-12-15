@@ -695,7 +695,7 @@ kubectl rollout restart deployment/provisa-provisa --namespace provisa
 
 תהליך Provisa יחיד רץ כברירת מחדל במצב `every`, ומשרת שאילתות ועושה עבודת רקע יחד. כדי להגדיל את תפוקת השאילתות, הריצו תהליכים נוספים במצב `query` מאחורי load balancer, והריצו תהליך אחד או יותר במצב `coordinator` לעבודת רקע.
 
-ראו [How to Scale](how-to-scale.md) לטופולוגיה המלאה, לפקודות ההפעלה, לתצורת Helm ולהקצאת אזורים.
+ראו [איך להרחיב](how-to-scale.md) לטופולוגיה המלאה, לפקודות ההפעלה, לתצורת Helm ולהקצאת אזורים.
 
 ---
 
@@ -937,4 +937,4 @@ git pull
 provisa import config.yaml
 ```
 
-ראו גם: [סביבות](environments.md) מסביר כיצד לנהל עותקים בעלי שם, מבודדי-סכמה, של המודל הממושל שלכם. [How to Scale](how-to-scale.md) מכסה מצבי תהליך, צמתי שאילתות ו-coordinators.
+ראו גם: [סביבות](environments.md) מסביר כיצד לנהל עותקים בעלי שם, מבודדי-סכמה, של המודל הממושל שלכם. [איך להרחיב](how-to-scale.md) מכסה מצבי תהליך, צמתי שאילתות ו-coordinators.
