@@ -23,7 +23,12 @@ key (Memoize); a row is written under its columns' names, a third cheaper than j
 Siblings never multiply one another: each lateral answers one value. The rows, their order, their
 limits, their filters and their masks are the grouped read's own, of which this is a restatement.
 
-Without an index each parent would cost a scan of the target, so such a read stays grouped. Where
+A short read (to-one, or a limit the request binds or the compiler writes, up to
+``sql_selection.STATED_LIMIT``) whose key no index begins with is stated per row too where an index
+holds its rows in its order, such as the primary key it is ordered by: PostgreSQL walks it and stops
+at the parent's last row kept, where the grouped read would sort the whole target.
+
+Without either index each parent would cost a scan of the target, so such a read stays grouped. Where
 its parents are filtered or limited they are read once, first, and the read groups their keys'
 rows alone::
 
@@ -74,7 +79,14 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import one_with
 from provisa.compiler.sql_nodes import all_of, as_, col, ident, left_join, subquery, table_alias
-from provisa.compiler.sql_selection import READ_FIRST, READ_KEY, READ_ROW, READ_ROWS, READ_VALUE
+from provisa.compiler.sql_selection import (
+    READ_FIRST,
+    READ_KEY,
+    READ_ROW,
+    READ_ROWS,
+    READ_VALUE,
+    STATED_LIMIT,
+)
 
 if TYPE_CHECKING:
     from provisa.core.source_indexes import Values
@@ -664,26 +676,73 @@ def _table_of(relation: exp.Expr | None, names: list[str]) -> tuple[exp.Table, l
             names = [c.name for c in columns if c is not None]
 
 
+def _columns_table(read: _Read, columns: list[exp.Expr]) -> tuple[exp.Table, list[str]] | None:
+    """The table ``columns``, columns of one relation ``read`` reads, are of, and their names
+    there."""
+    held = [c for c in columns if isinstance(c, exp.Column)]
+    alias = held[0].table if held else ""
+    if len(held) != len(columns) or any(c.table != alias for c in held):
+        return None
+    return _table_of(_relation(read.rows, alias), [c.name for c in held])
+
+
 def _key_table(read: _Read) -> tuple[exp.Table, list[str]] | None:
     """The table ``read``'s keys are columns of, and their names there."""
-    keys = [key for key, _ in read.keys if isinstance(key, exp.Column)]
-    alias = keys[0].table if keys else ""
-    if len(keys) != len(read.keys) or any(key.table != alias for key in keys):
-        return None
-    return _table_of(_relation(read.rows, alias), [key.name for key in keys])
+    return _columns_table(read, [key for key, _ in read.keys])
 
 
-def _by_index(read: _Read) -> bool:
-    """Whether a parent's rows are found by an index: one that begins with the read's keys, and
-    one for each read nested in it, which runs as often."""
+def _by_key(read: _Read) -> bool:
+    """Whether an index begins with the read's keys: it finds a parent's rows."""
     found = _key_table(read)
     if found is None:
         return False
     table, names = found
-    if not any(
+    return any(
         set(index[: len(names)]) == set(names) and len(index) >= len(names)
         for index in table.meta.get(_INDEXES, ())
+    )
+
+
+def _short(read: _Read) -> bool:
+    """Whether a parent keeps few of its rows (REQ-2404, amended 2026-12-15): it is to-one, or its
+    limit is bound by the request or written as at most the bound the compiler writes one up to
+    (``sql_selection.STATED_LIMIT``). A list held by the role's row cap alone is not."""
+    if read.to_one:
+        return True
+    for limit in read.limits:
+        if isinstance(limit, (exp.Parameter, exp.Placeholder)):
+            return True
+        if isinstance(limit, exp.Literal) and not limit.is_string and limit.this.isdigit():
+            if int(limit.this) <= STATED_LIMIT:
+                return True
+    return False
+
+
+def _in_index_order(read: _Read) -> bool:
+    """Whether an index of the read's table reads its rows in the read's order: it begins with the
+    columns ordered by, all one way, each with its nulls where a btree holds them (last ascending,
+    first walked backward)."""
+    order = read.order
+    if not order or not all(isinstance(o, exp.Ordered) for o in order):
+        return False
+    desc = [bool(o.args.get("desc")) for o in order]
+    if len(set(desc)) != 1 or any(
+        bool(o.args.get("nulls_first")) != d for o, d in zip(order, desc)
     ):
+        return False
+    found = _columns_table(read, [o.this for o in order])
+    if found is None:
+        return False
+    table, names = found
+    return any(tuple(index[: len(names)]) == tuple(names) for index in table.meta.get(_INDEXES, ()))
+
+
+def _by_index(read: _Read) -> bool:
+    """Whether a parent's rows are found by an index, and those of each read nested in it, which
+    runs as often: one that begins with the read's keys, or, for a short read, one that holds its
+    rows in its order (REQ-2404, amended 2026-12-15). Walked in that order, PostgreSQL stops at the
+    parent's last row kept; without either index each parent would scan the whole table."""
+    if not (_by_key(read) or (_short(read) and _in_index_order(read))):
         return False
     nested = (_read_of(join) for join in read.rows.args.get("joins") or [])
     return all(_by_index(below) for below in nested if below is not None)
