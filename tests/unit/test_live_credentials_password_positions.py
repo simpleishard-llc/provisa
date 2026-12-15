@@ -42,13 +42,20 @@ def _one_org():
         "SELECT password FROM users WHERE id = 1",
         "INSERT INTO users (name, password) VALUES ('ann', 'x')",
         "ALTER ROLE app PASSWORD NULL",
-        "ALTER ROLE app PASSWORD '${secret:APP_PW}'",
         "GRANT SELECT ON password_history TO app",
     ],
 )
 def test_what_names_no_credential_after_password_stays(sql):
-    """A column named password, NULL and a reference say no credential."""
+    """A column named password and NULL say no credential."""
     assert redaction.redact_statement(sql, "acme", "sql") == sql
+
+
+def test_a_reference_written_as_a_role_statements_password_is_replaced():
+    """A role statement's password is replaced whatever its value looks like (REQ-2087, amended
+    2026-12-15): Postgres sets the text of a reference as the password, as it sets any other."""
+    sql = "ALTER ROLE app PASSWORD '${secret:APP_PW}'"
+    out = redaction.redact_statement(sql, "acme", "sql")
+    assert "APP_PW" not in out, out
 
 
 def test_a_bare_word_after_password_outside_a_role_statement_stays():
