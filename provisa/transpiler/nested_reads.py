@@ -23,7 +23,10 @@ key (Memoize); a row is written under its columns' names, a third cheaper than j
 Siblings never multiply one another: each lateral answers one value. The rows, their order, their
 limits, their filters and their masks are the grouped read's own, of which this is a restatement.
 
-Without an index each parent would cost a scan of the target, so such a read stays grouped. Where
+A list no index begins the key of is read per row too where it is limited and ordered by the
+columns a B-tree of its target begins with (REQ-2404, amended 2026-12-15): each parent walks that
+index in the list's order and stops at its limit, as a primary key is walked for ``ORDER BY id
+LIMIT 1``. Otherwise each parent would cost a scan of the target, so such a read stays grouped. Where
 its parents are filtered or limited they are read once, first, and the read groups their keys'
 rows alone::
 
@@ -79,7 +82,13 @@ from provisa.compiler.sql_nodes import all_of, as_, col, ident, left_join, subqu
 from provisa.compiler.sql_selection import READ_FIRST, READ_KEY, READ_ROW, READ_ROWS, READ_VALUE
 
 if TYPE_CHECKING:
-    from provisa.core.source_indexes import ColumnType, Indexes, TableIndexes, Values
+    from provisa.core.source_indexes import (
+        ColumnType,
+        IndexedColumn,
+        Indexes,
+        TableIndexes,
+        Values,
+    )
 
 #: A list's rows, and the alias the whole row is read by.
 _ROW = "_r"
@@ -91,6 +100,10 @@ _INDEXES = "provisa_indexes"
 _PLAIN = "provisa_plain_read"
 #: What the parents a grouped read takes its keys from are named by, with their alias.
 _PARENTS = "_provisa_rows_"
+
+#: The longest list walked per parent in an index's order where no index finds its key: the bound
+#: under which a list's limit is written in the statement (``compiler.sql_selection``).
+_WALKED_ROWS = 1000
 
 #: Where a table of the statement holds what is told of its values.
 _VALUES = "provisa_values"
@@ -718,14 +731,73 @@ def _by_index(read: _Read, select: exp.Select) -> bool:
     table, names = found
     held = table.meta.get(_INDEXES, ())
     indexes = held if isinstance(held, tuple) else [[c.name for c in i] for i in held.indexes]
-    if not any(
+    keyed = any(
         set(index[: len(names)]) == set(names) and len(index) >= len(names) for index in indexes
-    ):
-        return False
-    if not isinstance(held, tuple) and _looked_up_by_none(held, names, read, select):
+    ) and (isinstance(held, tuple) or not _looked_up_by_none(held, names, read, select))
+    if not keyed and (isinstance(held, tuple) or not _walked_in_order(read, table, held)):
         return False
     nested = (_read_of(join) for join in read.rows.args.get("joins") or [])
     return all(_by_index(below, read.rows) for below in nested if below is not None)
+
+
+def _walked_in_order(read: _Read, table: exp.Table, held: TableIndexes) -> bool:
+    """Whether a parent's rows of ``read`` are found by walking an index of ``table`` in the
+    read's order, to its limit (REQ-2404, amended 2026-12-15): the order is of the columns an index
+    begins with, each kept in it under the column's own collation, all read forward or all
+    backward. Only a short list is walked: one cut by no more than a role's row limit would walk
+    the whole index for each parent (:func:`_short`)."""
+    if not read.order or read.distinct or not (read.to_one or _short(read.limits)):
+        return False
+    terms = []
+    for term in read.order:
+        column = term.this if isinstance(term, exp.Ordered) else None
+        if not isinstance(column, exp.Column):
+            return False
+        found = _table_of(_relation(read.rows, column.table), [column.name])
+        if found is None or found[0] is not table:
+            return False
+        desc = bool(term.args.get("desc"))
+        # Unstated, PostgreSQL puts nulls last ascending and first descending.
+        nulls_first = term.args.get("nulls_first")
+        terms.append((found[1][0], (desc, desc if nulls_first is None else bool(nulls_first))))
+    return any(_in_order(index, terms, held) for index in held.indexes)
+
+
+def _short(limits: list[exp.Expr]) -> bool:
+    """Whether a list cut by ``limits`` is short: one is the request's own, bound (a paged or
+    filtered list's), or a number of at most :data:`_WALKED_ROWS`."""
+    return any(
+        isinstance(limit, (exp.Parameter, exp.Placeholder))
+        or (
+            isinstance(limit, exp.Literal)
+            and not limit.is_string
+            and int(limit.this) <= _WALKED_ROWS
+        )
+        for limit in limits
+    )
+
+
+def _in_order(
+    index: tuple[IndexedColumn, ...], terms: list[tuple[str, tuple[bool, bool]]], held: TableIndexes
+) -> bool:
+    """Whether ``index`` begins with the columns of ``terms``, each kept in its order or each in
+    the reverse of it."""
+    if len(index) < len(terms):
+        return False
+    ways = set()
+    for column, (name, order) in zip(index, terms, strict=False):
+        own = held.types.get(name)
+        if column.name != name or column.order is None or own is None:
+            return False
+        if column.collation != own.collation:
+            return False
+        if order == column.order:
+            ways.add(True)
+        elif order == (not column.order[0], not column.order[1]):
+            ways.add(False)
+        else:
+            return False
+    return len(ways) == 1
 
 
 def _looked_up_by_none(
