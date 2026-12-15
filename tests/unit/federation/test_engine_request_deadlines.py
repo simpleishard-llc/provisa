@@ -368,9 +368,14 @@ def test_sqlalchemy_exasol_aborts_via_its_pyexasol_connection() -> None:
     _expect_deadline_cancel(_blocking, b)
 
 
+#: The SingleStore aggregator serving the fake statement's connection and its kill's side connection.
+_AGGREGATOR = 175
+
+
 def _fake_mysql_conn(module: str, thread_id: int, b: _Blocker) -> Any:
     """A MySQL-protocol connection whose server thread is ``thread_id``. MySQL's handshake carries
-    it; SingleStore's carries an id its KILL does not know, and CONNECTION_ID() answers it."""
+    it; SingleStore's carries an id its KILL does not know, and CONNECTION_ID() answers it, with
+    the aggregator that holds it (``@@aggregator_id``)."""
     singlestore = module.startswith("singlestoredb")
 
     class Connection:
@@ -382,12 +387,12 @@ def _fake_mysql_conn(module: str, thread_id: int, b: _Blocker) -> Any:
                 description = None
 
                 def execute(self, sql: str, *_: Any) -> None:
-                    if singlestore and sql == "SELECT CONNECTION_ID()":
+                    if singlestore and sql == "SELECT CONNECTION_ID(), @@aggregator_id":
                         return
                     b.block()
 
-                def fetchall(self) -> list[tuple[int]]:
-                    return [(thread_id,)]
+                def fetchall(self) -> list[tuple[int, int]]:
+                    return [(thread_id, _AGGREGATOR)]
 
                 def close(self) -> None:
                     pass
@@ -410,14 +415,22 @@ def test_sqlalchemy_mysql_kills_the_query_thread_on_a_side_connection(module) ->
 
     b = _Blocker()
     killed: list[str] = []
+    probed: list[str] = []
     side_closed: list[bool] = []
 
     class _Side:
         def cursor(self) -> Any:
             class _C:
                 def execute(self, sql: str) -> None:
+                    # A SingleStore kill first asks which aggregator serves its side connection.
+                    if sql == "SELECT @@aggregator_id":
+                        probed.append(sql)
+                        return
                     killed.append(sql)
                     b.cancel()
+
+                def fetchall(self) -> list[tuple[int]]:
+                    return [(_AGGREGATOR,)]
 
                 def close(self) -> None:
                     pass
@@ -447,6 +460,7 @@ def test_sqlalchemy_mysql_kills_the_query_thread_on_a_side_connection(module) ->
     with connection_loop() as cl, pytest.raises(TimeoutError):
         cl.run(rt.run("SELECT SLEEP(10)"), timeout=_BUDGET)
     assert killed == ["KILL QUERY 4242"]
+    assert probed == (["SELECT @@aggregator_id"] if module.startswith("singlestoredb") else [])
     assert side_closed == [True]
     b.assert_cancelled_by_its_deadline()
 
