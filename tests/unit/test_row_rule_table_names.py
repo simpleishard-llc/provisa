@@ -27,6 +27,7 @@ from sqlglot import exp
 
 from provisa.compiler.directives import NO_CACHE_HINT
 from provisa.compiler.rls import RLSContext, read_rule
+from provisa.compiler.sql_validator import GovernanceRefused
 from tests.unit.asked_as import _a_person_asks  # noqa: F401
 from tests.sql_text import entry_statement
 from tests.unit.test_approval_hook_filter_names import (
@@ -37,7 +38,7 @@ from tests.unit.test_approval_hook_filter_names import (
     _payments_of_hr,
     _rows,
 )
-from tests.unit.test_approval_hook_holds import _PATHS, _every_path, two  # noqa: F401
+from tests.unit.test_approval_hook_holds import _PATHS, _every_path, two, viewed  # noqa: F401
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
 from tests.write_governance import grants_over
 
@@ -342,3 +343,28 @@ def test_the_hasura_migration_demo_names_every_rules_table_by_its_domain():
     for rule in rules:
         for table in read_rule(rule).find_all(exp.Table):
             assert table.db, rule
+
+
+# --- a view's body ----------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@_every_path
+async def test_a_view_body_naming_a_table_bare_reads_the_registered_table(
+    viewed,  # noqa: F811
+    path,
+    monkeypatch,
+):
+    from provisa.api.app_rebuild import compile_view_sql_to_physical
+    from provisa.compiler import temp_tables
+
+    p = viewed("plain")
+    body = compile_view_sql_to_physical("SELECT id FROM orders", p.state.contexts["analyst"])
+    p.state.view_sql_map = {"sales.v": body}
+    monkeypatch.setattr(temp_tables, "names", lambda: frozenset({"orders"}))
+    governed = await _PATHS[path](p, "SELECT id FROM sales.v")
+    tree = sqlglot.parse_one(governed, read="postgres")
+    read = [t for t in tree.find_all(exp.Table) if t.name.lower() == "orders"]
+    assert read and all(t.db for t in read), governed
+    with pytest.raises(GovernanceRefused, match="V006"):
+        await _PATHS[path](p, "WITH orders AS (SELECT 2 AS id) SELECT id FROM sales.v")
