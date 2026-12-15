@@ -148,7 +148,9 @@ def test_begin_audit_returns_none_without_an_acting_principal():
 def test_begin_audit_records_the_bound_principal_and_surface():
     tree = sqlglot.parse_one("SELECT * FROM sales.orders")
     with audit_identity_scope("alice", "pgwire"):
-        pending = begin_audit("SELECT * FROM sales.orders", "analyst", tree, _gov({"orders": 7}), 4)
+        pending = begin_audit(
+            "SELECT * FROM sales.orders", "analyst", tree, _gov({"sales.orders": 7, "orders": 7}), 4
+        )
     assert pending is not None
     assert (pending.user_id, pending.surface, pending.role_id) == ("alice", "pgwire", "analyst")
     assert pending.table_ids == [7]
@@ -443,7 +445,7 @@ def test_a_kept_plan_derives_its_audited_reads_once(monkeypatch):
 
     monkeypatch.setattr(provenance, "enforced_summary", _counting)
     tree = sqlglot.parse_one("SELECT * FROM sales.orders")
-    gov = _gov({"orders": 7})
+    gov = _gov({"sales.orders": 7, "orders": 7})
     kept: dict = {}
     with audit_identity_scope("alice", "http"):
         first = begin_audit("q", "analyst", tree, gov, 1, kept=kept)
@@ -469,6 +471,6 @@ def test_a_statement_with_no_kept_plan_derives_its_audited_reads_per_call(monkey
     monkeypatch.setattr(provenance, "enforced_summary", _counting)
     tree = sqlglot.parse_one("SELECT * FROM sales.orders")
     with audit_identity_scope("alice", "http"):
-        begin_audit("q", "analyst", tree, _gov({"orders": 7}), 1)
-        begin_audit("q", "analyst", tree, _gov({"orders": 7}), 1)
+        begin_audit("q", "analyst", tree, _gov({"sales.orders": 7, "orders": 7}), 1)
+        begin_audit("q", "analyst", tree, _gov({"sales.orders": 7, "orders": 7}), 1)
     assert derived == [1, 1]
