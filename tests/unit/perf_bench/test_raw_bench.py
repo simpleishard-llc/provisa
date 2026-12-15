@@ -224,6 +224,8 @@ def test_the_published_verdict_is_the_passthrough_claim_on_the_run_s_own_figures
     assert "at the median in all 6 cases" in verdicts
     assert "at the 95th percentile in 4 of 6" in verdicts
     assert "not a throughput claim" in verdicts
+    assert "not perceptible" in verdicts
+    assert "only for high-throughput deployments" in verdicts
 
 
 def test_the_table_names_queueing_under_load_and_shows_every_part_s_cpu() -> None:

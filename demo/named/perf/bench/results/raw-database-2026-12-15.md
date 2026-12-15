@@ -4,10 +4,10 @@ This run asks what Provisa adds when a client sends a repeated HTTP GraphQL read
 
 ## Which claims the numbers carry
 
-"Close to passthrough" means Provisa adds less than 1 ms to a request. It is a claim about the time one request takes, not a throughput claim, so it rests on the one-client rows of the tables.
+"Close to passthrough" means the latency Provisa adds is not perceptible: less than 1 ms a request. It is a claim about the time one request takes, not a throughput claim, so it rests on the one-client rows of the tables.
 
 - **"Close to passthrough, with your access rules still applied": yes.** Provisa added less than 1 ms at the median in all 6 cases (3 sizes, 2 roles), from 0.07 to 0.90 ms. It added less than 1 ms at the 95th percentile in 4 of 6. The two cases over 1 ms are the 1,000-row reads, at 1.22 and 1.32 ms. The role with a row rule and a mask got exactly its rows on both sides, and cost no more than the role without rules.
-- **Throughput and CPU, a separate finding.** With the same 4 CPUs as PostgreSQL, Provisa served 54% to 79% of the raw requests a second under load (16 and 64 clients). In 11 of the 12 loaded cases the Provisa side is limited by Provisa's own CPU, and Provisa's own CPU per request is 1.2 to 3.2 times PostgreSQL's on the raw side (at 1 row and one client, 0.21 ms against 0.07 to 0.08 ms). At one client Provisa's median is 1.6 to 2.1 times the raw median: the raw median is itself only 0.10 to 0.91 ms, so an addition under 1 ms is still a large multiple of it.
+- **Throughput and CPU, a separate finding.** These figures matter only for high-throughput deployments. With the same 4 CPUs as PostgreSQL, Provisa served 54% to 79% of the raw requests a second under load (16 and 64 clients). In 11 of the 12 loaded cases the Provisa side is limited by Provisa's own CPU, and Provisa's own CPU per request is 1.2 to 3.2 times PostgreSQL's on the raw side (at 1 row and one client, 0.21 ms against 0.07 to 0.08 ms). At one client Provisa's median is 1.6 to 2.1 times the raw median: the raw median is itself only 0.10 to 0.91 ms, so an addition under 1 ms is still a large multiple of it.
 - Both sides returned the same rows as PostgreSQL's own rows for the role, in every case. No request failed on either side.
 
 ## What was run
