@@ -291,6 +291,7 @@ describe("REQ-1793 GET and POST /api/register/confirm", () => {
   async function registered() {
     await post(register, { ...REG, phone: "555-0100" });
     resend.sent.length = 0;
+    resend.calls.length = 0;
     return row("license_registrations").token as string;
   }
 
