@@ -471,7 +471,10 @@ def test_the_engine_streams_of_flight_and_airport_are_read_as_declared():
     flat = " ".join(inspect.getsource(server).split())  # whatever the call's line breaks
     assert flat.count("self._as_declared_arrow(plan, ") == 2  # the direct stream and the engine's
     assert "shape = self._result_shape_of(plan)" in flat
-    assert "return declared_arrow_stream(schema, batches, shape)" in flat
+    # The engine's batches are cast to the declared shape, then only an undeclared unsized
+    # decimal the engine gives as text is read as floating point (REQ-1867).
+    assert "schema, batches = declared_arrow_stream(schema, batches, shape)" in flat
+    assert "return _decimal_text_as_doubles(schema, batches, stream.column_types)" in flat
     assert inspect.getsource(query).count("= _declared_engine_stream(state, plan)") == 2
 
 

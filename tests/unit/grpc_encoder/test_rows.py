@@ -99,8 +99,12 @@ def test_decimals(svc):
 def test_a_dict_is_a_json_object(svc):
     assert sent(svc, "payload", {"a": 1, "b": [None, "x"]}).payload == '{"a":1,"b":[null,"x"]}'
     assert sent(svc, "payload", {}).payload == "{}"
-    # a dict whose keys are not all text has no JSON object: json.dumps of it
-    assert sent(svc, "payload", {1: "x"}, "json").payload == '{"1": "x"}'
+    # a dict whose keys are not all text (a map's): an object keyed by each key's text, as a map
+    # read from Arrow is written
+    assert sent(svc, "payload", {1: "x"}, "json").payload == '{"1":"x"}'
+    assert sent(svc, "payload", {(1, 2): "x", dt.date(2026, 1, 2): None}).payload == (
+        '{"[1,2]":"x","2026-01-02":null}'
+    )
 
 
 def test_a_tuple_is_a_list(svc):

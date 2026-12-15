@@ -5137,6 +5137,13 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     settings_registry.apply_changes()
     config_watch.start(model_reload.targets)
 
+    # REQ-2404: this worker reads the access stamps every second, whatever the reload interval is,
+    # for what it keeps of its callers.
+    if state.admin_db is not None:
+        from provisa.auth import access_watch
+
+        access_watch.start(state)
+
     # REQ-862: a native engine reads the trace records this process lands itself.
     from provisa.api.otel_setup import land_traces_natively
 

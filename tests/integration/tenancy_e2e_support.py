@@ -110,11 +110,15 @@ class Issuer:
 
 
 def boot_server(
-    issuer: Issuer | None = None, *, engine: str = "duckdb", env: dict[str, str] | None = None
+    issuer: Issuer | None = None,
+    *,
+    engine: str = "duckdb",
+    env: dict[str, str] | None = None,
+    auth: dict[str, Any] | None = None,
 ) -> WorkerBoot:
     """A started multi-tenant server: on the ``basic`` provider, or, given ``issuer``, signing
     people in with its tokens (the ``oidc`` provider). ``engine`` and ``env`` are the launch's
-    (:class:`WorkerBoot`). The caller owns ``cleanup()``."""
+    (:class:`WorkerBoot`), ``auth`` what its ``auth`` configuration holds besides. The caller owns ``cleanup()``."""
     sign_in_with: dict[str, Any] = (
         {"provider": "basic"}
         if issuer is None
@@ -139,6 +143,7 @@ def boot_server(
                 # auto-join cases failed there, `assert 'analyst' in []` (run 37874425906).
                 "assignments_source": "provisa",
                 "superuser": {"username": _BREAK_GLASS[0], "password": _BREAK_GLASS[1]},
+                **(auth or {}),
             },
         },
         engine=engine,

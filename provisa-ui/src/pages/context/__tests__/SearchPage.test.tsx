@@ -8,11 +8,12 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2282 (A SEARCH PAGE): the page runs provisa.search_text and lists its rows as they came; the
+// REQ-2282 (A SEARCH PAGE): the page makes provisa.search_text's call and lists its rows; the
 // question and the tables are in the address; the navbar's Domains picker says which domains are
 // searched, and a link naming domains ticks them there; a
 // result opens its row, a document's its section, a mention its entity; what could not be searched
-// is said in words, and so is what is not set up.
+// is said in words, and so is what is not set up. SEARCH STREAMS BY DATABASE: each source's
+// results are shown as it answers, later ones wait behind a count, and Cancel keeps what is shown.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
@@ -48,6 +49,7 @@ vi.mock("../../../api/admin", async (importOriginal) => ({
   runSql,
 }));
 import { SearchPage } from "../SearchPage";
+import { searchTextSql } from "../../../api/searchText";
 
 const NOTES = {
   tableId: 7,
@@ -133,7 +135,65 @@ const SKIPPED = hit({
 
 let answers: Record<string, unknown>[];
 let served: typeof scope;
-const sent = () => runSql.mock.calls.map(([sql]) => sql as string);
+/** The statements the page ran, a search as the statement of the same call, in order. */
+let log: string[];
+const sent = () => log;
+
+/** A search's streamed answer, written by the test; by default every row at once. */
+interface Search {
+  role: string;
+  signal: AbortSignal;
+  send: (message: Record<string, unknown>) => void;
+  end: () => void;
+}
+let searches: Search[];
+let streamed: (search: Search) => void;
+let refusal: { status: number; body: Record<string, unknown> } | null;
+const lastSearch = () => searches.at(-1)!;
+const ATONCE = (search: Search) => {
+  search.send({
+    type: "start",
+    sources: ["pg1"],
+    rows: answers.filter((r) => r.not_searched !== null),
+  });
+  search.send({
+    type: "source",
+    source: "pg1",
+    rows: answers.filter((r) => r.not_searched === null),
+    remaining: [],
+  });
+  search.send({ type: "done" });
+  search.end();
+};
+const listed = (value: string) => (value === "" ? [] : value.split(","));
+
+function searchResponse(init: RequestInit): Response {
+  const body = JSON.parse(String(init.body)) as Record<string, string | number>;
+  log.push(
+    searchTextSql(String(body.question), listed(String(body.domains)), listed(String(body.tables))),
+  );
+  expect(body.k).toBe(20);
+  if (refusal !== null)
+    return new Response(JSON.stringify(refusal.body), { status: refusal.status });
+  const encoder = new TextEncoder();
+  let writer!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({
+    start: (c) => {
+      writer = c;
+    },
+  });
+  const signal = init.signal!;
+  signal.addEventListener("abort", () => writer.error(new DOMException("aborted", "AbortError")));
+  const search: Search = {
+    role: (init.headers as Record<string, string>)["X-Provisa-Role"],
+    signal,
+    send: (message) => writer.enqueue(encoder.encode(`data: ${JSON.stringify(message)}\n\n`)),
+    end: () => writer.close(),
+  };
+  searches.push(search);
+  queueMicrotask(() => streamed(search));
+  return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+}
 
 function Address() {
   const { pathname, search } = useLocation();
@@ -157,16 +217,24 @@ beforeEach(() => {
   auth.capabilities = ["catalog_read", "glossary_read", "org_settings", "table_registration"];
   answers = [...ROWS, SKIPPED];
   served = scope;
+  log = [];
+  searches = [];
+  streamed = ATONCE;
+  refusal = null;
   runSql.mockReset();
   runSql.mockImplementation(async (sql: string) => {
-    if (sql.includes("provisa.search_text(")) return { columns: [], rows: answers };
+    log.push(sql);
     if (sql.includes("library_sections"))
       return { columns: [], rows: [{ documentId: "d-4", heading: "Fees", page: 2 }] };
     return { columns: [], rows: [{ id: 1, body: "The supplier delivered late again", due: null }] };
   });
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => new Response(JSON.stringify(served), { status: 200 })),
+    vi.fn(async (url: string, init?: RequestInit) =>
+      url.endsWith("/data/sql/search_text")
+        ? searchResponse(init!)
+        : new Response(JSON.stringify(served), { status: 200 }),
+    ),
   );
 });
 
@@ -175,11 +243,11 @@ describe("the Search page (REQ-2282)", () => {
     const user = userEvent.setup();
     open("/context/search");
     expect(screen.getByTestId("search-prompt")).toBeInTheDocument();
-    expect(runSql).not.toHaveBeenCalled();
+    expect(sent()).toEqual([]);
     await user.type(screen.getByTestId("search-question"), "what's late?{Enter}");
     const rows = await screen.findAllByTestId("search-hit");
     expect(sent()).toEqual(["select * from provisa.search_text('what''s late?', 20, '', '')"]);
-    expect(runSql.mock.calls[0][1]).toBe("developer");
+    expect(searches[0].role).toBe("developer");
     expect(rows.map((r) => within(r).getByTestId("search-snippet").textContent)).toEqual(
       ROWS.map((r) => r.snippet),
     );
@@ -276,7 +344,7 @@ describe("the Search page (REQ-2282)", () => {
     navDomains.set(["sales-eu", "crm"], ["crm"]);
     open("/context/search?q=late");
     expect(await screen.findByTestId("search-domains-unread")).toHaveTextContent("scope refused");
-    expect(runSql).not.toHaveBeenCalled();
+    expect(sent()).toEqual([]);
   });
 
   it("says when the ticked domains hold nothing searchable, and names the picker", async () => {
@@ -380,7 +448,7 @@ describe("the Search page (REQ-2282)", () => {
       navDomains.set(["crm", "sales-eu"], []);
     });
     await waitFor(() => expect(screen.getAllByTestId("search-hit")).toHaveLength(1));
-    expect(runSql.mock.calls.at(-1)![1]).toBe("restricted");
+    expect(lastSearch().role).toBe("restricted");
   });
 
   it("says that nothing is tagged and where to tag", async () => {
@@ -400,9 +468,179 @@ describe("the Search page (REQ-2282)", () => {
   });
 
   it("shows the server's refusal of a search", async () => {
-    runSql.mockResolvedValue({ columns: [], rows: [], error: "refused" });
+    refusal = { status: 403, body: { detail: "refused" } };
     open("/context/search?q=late");
     expect(await screen.findByTestId("search-error")).toHaveTextContent("refused");
     expect(screen.queryByTestId("search-results")).toBeNull();
+  });
+});
+
+// REQ-2282 (amended 2026-12-14, SEARCH STREAMS BY DATABASE).
+describe("the Search page while its databases answer (REQ-2282)", () => {
+  const snippets = () =>
+    screen
+      .getAllByTestId("search-hit")
+      .map((r) => within(r).getByTestId("search-snippet").textContent);
+  const PG2 = [
+    hit({
+      domain: "crm",
+      table: "lines",
+      column: "remark",
+      row_key: '["1", "1"]',
+      score: 0.95,
+      snippet: "Best of all",
+    }),
+    hit({
+      domain: "crm",
+      table: "lines",
+      column: "remark",
+      row_key: '["1", "2"]',
+      score: 0.5,
+      snippet: "In between",
+    }),
+  ];
+  let open_: Search;
+  /** Writes to the answer, then lets the page read what was written. */
+  const streaming = (write: () => void) =>
+    act(async () => {
+      write();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  beforeEach(() => {
+    streamed = (search) => {
+      open_ = search;
+      search.send({ type: "start", sources: ["pg1", "pg2", null], rows: [] });
+    };
+  });
+  const answer = (
+    source: string | null,
+    rows: Record<string, unknown>[],
+    remaining: (string | null)[],
+  ) => streaming(() => open_.send({ type: "source", source, rows, remaining }));
+
+  it("names the databases still running, and shows the first to answer at once", async () => {
+    open("/context/search?q=late");
+    expect(await screen.findByTestId("search-running")).toHaveTextContent(
+      "Still running: pg1, pg2, Document library",
+    );
+    expect(screen.queryByTestId("search-results")).toBeNull();
+    await answer("pg1", [ROWS[0], ROWS[1]], ["pg2", null]);
+    await waitFor(() => expect(snippets()).toEqual([ROWS[0].snippet, ROWS[1].snippet]));
+    expect(screen.getByTestId("search-running")).toHaveTextContent(
+      "Still running: pg2, Document library",
+    );
+    await streaming(() => {
+      open_.send({ type: "source", source: null, rows: [], remaining: [] });
+      open_.send({ type: "done" });
+      open_.end();
+    });
+    await waitFor(() => expect(screen.queryByTestId("search-running")).toBeNull());
+  });
+
+  it("holds later results behind a count, never moving the rows shown, and ranks them in on demand", async () => {
+    const user = userEvent.setup();
+    open("/context/search?q=late");
+    await screen.findByTestId("search-running");
+    await answer("pg1", [ROWS[0], ROWS[1]], ["pg2", null]);
+    await waitFor(() => expect(snippets()).toEqual([ROWS[0].snippet, ROWS[1].snippet]));
+    await answer("pg2", PG2, [null]);
+    expect(await screen.findByTestId("search-new-results")).toHaveTextContent("2 new results");
+    expect(snippets()).toEqual([ROWS[0].snippet, ROWS[1].snippet]);
+    await user.click(screen.getByTestId("search-new-results"));
+    // One ranked list: by score, best first.
+    expect(snippets()).toEqual(["Best of all", ROWS[0].snippet, "In between", ROWS[1].snippet]);
+    expect(screen.queryByTestId("search-new-results")).toBeNull();
+  });
+
+  it("cancels: keeps the results shown, lists the unfinished databases as not searched, and stops their queries", async () => {
+    const user = userEvent.setup();
+    open("/context/search?q=late");
+    await screen.findByTestId("search-running");
+    await answer("pg1", [ROWS[0]], ["pg2", null]);
+    await waitFor(() => expect(snippets()).toEqual([ROWS[0].snippet]));
+    await user.click(screen.getByTestId("search-cancel"));
+    // Closing the request is what stops the statements still running on the server.
+    expect(open_.signal.aborted).toBe(true);
+    expect(screen.queryByTestId("search-running")).toBeNull();
+    expect(screen.getByTestId("search-cancelled")).toBeInTheDocument();
+    expect(snippets()).toEqual([ROWS[0].snippet]);
+    const skipped = screen.getAllByTestId("search-skipped-row").map((r) => r.textContent);
+    expect(skipped).toEqual([
+      "pg2The search was cancelled before this database answered.",
+      "Document libraryThe search was cancelled before this database answered.",
+    ]);
+    expect(screen.queryByTestId("search-error")).toBeNull();
+  });
+
+  it("lists a failed or slow database's columns as not searched, with the reason in words", async () => {
+    open("/context/search?q=late");
+    await screen.findByTestId("search-running");
+    const failed = {
+      ...SKIPPED,
+      table: "calls",
+      not_searched: "its database answered with an error",
+    };
+    const slow = {
+      ...SKIPPED,
+      table: "visits",
+      not_searched: "its database did not answer within the search's time limit",
+    };
+    const unready = {
+      ...SKIPPED,
+      table: "memos",
+      not_searched: "its text is not ready to search yet: its embeddings have not been set up",
+    };
+    await answer("pg1", [ROWS[0], failed], ["pg2", null]);
+    await answer("pg2", [slow, unready], [null]);
+    await waitFor(() => expect(screen.getAllByTestId("search-skipped-row")).toHaveLength(3));
+    expect(screen.getAllByTestId("search-skipped-row").map((r) => r.textContent)).toEqual([
+      "crm · calls · summaryIts database answered with an error.",
+      "crm · visits · summaryIts database did not answer within the search's time limit.",
+      "crm · memos · summaryIts text is not ready to search yet: its embeddings have not been set up.",
+    ]);
+    expect(snippets()).toEqual([ROWS[0].snippet]);
+  });
+
+  it("shows a search's failure after it began, keeping the results shown", async () => {
+    open("/context/search?q=late");
+    await screen.findByTestId("search-running");
+    await answer("pg1", [ROWS[0]], ["pg2", null]);
+    await streaming(() => {
+      open_.send({ type: "error", detail: "the engine went away", code: null, params: {} });
+      open_.end();
+    });
+    expect(await screen.findByTestId("search-error")).toHaveTextContent("the engine went away");
+    expect(snippets()).toEqual([ROWS[0].snippet]);
+    expect(screen.getAllByTestId("search-skipped-row").map((r) => r.textContent)).toEqual([
+      "pg2The search's answer ended before this database answered.",
+      "Document libraryThe search's answer ended before this database answered.",
+    ]);
+    expect(screen.queryByTestId("search-running")).toBeNull();
+  });
+
+  it("says when the answer ends early, and lists the databases that never answered", async () => {
+    open("/context/search?q=late");
+    await screen.findByTestId("search-running");
+    await answer("pg1", [ROWS[0]], ["pg2"]);
+    await streaming(() => open_.end());
+    expect(await screen.findByTestId("search-error")).toHaveTextContent(
+      "The search's answer ended before every database had answered.",
+    );
+    expect(screen.getAllByTestId("search-skipped-row").map((r) => r.textContent)).toEqual([
+      "pg2The search's answer ended before this database answered.",
+    ]);
+    expect(snippets()).toEqual([ROWS[0].snippet]);
+  });
+
+  it("stops the search it replaces", async () => {
+    const user = userEvent.setup();
+    open("/context/search?q=late");
+    await screen.findByTestId("search-running");
+    const first = open_;
+    await user.clear(screen.getByTestId("search-question"));
+    await user.type(screen.getByTestId("search-question"), "early{Enter}");
+    await waitFor(() => expect(open_).not.toBe(first));
+    expect(first.signal.aborted).toBe(true);
+    expect(open_.signal.aborted).toBe(false);
   });
 });

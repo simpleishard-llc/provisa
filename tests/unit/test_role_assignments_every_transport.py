@@ -121,8 +121,8 @@ def test_a_bolt_sign_in_selects_a_role_granted_in_the_control_plane(granted):
     """REQ-1338: the default role, which the user does not hold, gives way to the one granted."""
     from provisa.bolt.session import BoltSession
 
-    roles = asyncio.run(BoltSession._selectable_roles(_state(), _USER))
-    assert roles == ["steward"]
+    holds = asyncio.run(BoltSession._holds(_state(), _USER))
+    assert holds is not None and holds.may_name == ["steward"]
 
 
 def test_a_pgwire_sign_in_selects_a_role_granted_in_the_control_plane(granted):
@@ -247,7 +247,8 @@ def test_in_a_tenant_org_bolt_pgwire_and_bearer_hold_the_same_filtered_set(tenan
     in_acme = AuthIdentity(
         user_id="u-1", email=None, display_name=None, roles=[], active_org_id="acme"
     )
-    assert asyncio.run(BoltSession._selectable_roles(state, in_acme)) == ["steward"]
+    holds = asyncio.run(BoltSession._holds(state, in_acme))
+    assert holds is not None and holds.may_name == ["steward"]
     assert asyncio.run(held_assignments.sign_in_roles(state, in_acme, "acme")) == (
         "steward",
         ["steward"],

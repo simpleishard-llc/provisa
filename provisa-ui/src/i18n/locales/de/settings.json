@@ -874,7 +874,7 @@
     "config": {
       "reload_interval": {
         "label": "Neuladeintervall für Einstellungen",
-        "help": "Wie oft jeder Worker prüft, ob sich das Modell oder eine Einstellung geändert hat, und sie dann neu lädt. Eine in einem Worker vorgenommene Änderung erreicht die anderen innerhalb dieser Zeit."
+        "help": "Wie oft jeder Worker prüft, ob sich das Modell oder eine Einstellung geändert hat, und sie dann neu lädt. Eine in einem Worker vorgenommene Änderung erreicht die anderen innerhalb dieser Zeit. Die Definition einer Rolle und ihre Zeilenfilter gehören zum Modell. Eine geänderte Rollenzuweisung, Mitgliedschaft, ein geändertes Konto oder Token gilt innerhalb von 5 Sekunden, unabhängig von dieser Einstellung."
       }
     },
     "hot_tables": {
@@ -913,12 +913,6 @@
         "help": "Wie viele Kafka-Sinks eine Person gleichzeitig laufen lassen darf. Eine Anfrage, einen weiteren zu starten, wird abgelehnt, bis einer ihrer Sinks stoppt."
       }
     },
-    "search": {
-      "text_time_limit": {
-        "label": "Zeitlimit der Textsuche",
-        "help": "Wie lange eine Textsuche über SQL oder MCP für ihre eine, nach Rang geordnete Antwort brauchen darf. Eine Datenbank, die bis dahin nicht geantwortet hat, wird als nicht durchsucht genannt. Die Suchseite zeigt die Ergebnisse jeder Datenbank, sobald sie fertig ist, und verwendet dieses Limit nicht."
-      }
-    },
     "sparql": {
       "query_timeout": {
         "label": "SPARQL-Abfrage-Timeout",
@@ -939,6 +933,12 @@
           "on": "Wenn Sie exakte Dezimalzahlen einschalten, wird jede Dezimalzahl als Zeichenkette gesendet. Clients, die Zahlen erwarten, müssen sie umwandeln, Antworten werden größer, und verschachtelte Werte zu schreiben ist aufwendiger.",
           "off": "Wenn Sie exakte Dezimalzahlen ausschalten, wird jede Dezimalzahl als Zahl gesendet. Die gesendeten Ziffern sind weiterhin exakt, aber ein Client, der Zahlen als Double liest, wie JavaScript, rundet ab etwa 15 Ziffern."
         }
+      }
+    },
+    "search": {
+      "text_time_limit": {
+        "label": "Zeitlimit der Textsuche",
+        "help": "Wie lange eine Textsuche über SQL oder MCP für ihre eine, nach Rang geordnete Antwort brauchen darf. Eine Datenbank, die bis dahin nicht geantwortet hat, wird als nicht durchsucht genannt. Die Suchseite zeigt die Ergebnisse jeder Datenbank, sobald sie fertig ist, und verwendet dieses Limit nicht."
       }
     }
   }

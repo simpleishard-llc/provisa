@@ -60,6 +60,8 @@ _ARROW_READABLE = frozenset(
         oracledb.DB_TYPE_INTERVAL_DS,
         oracledb.DB_TYPE_INTERVAL_YM,
         oracledb.DB_TYPE_LONG,
+        # How an NCLOB is described once its statement has been fetched as Arrow.
+        oracledb.DB_TYPE_LONG_NVARCHAR,
         oracledb.DB_TYPE_LONG_RAW,
         oracledb.DB_TYPE_NCHAR,
         oracledb.DB_TYPE_NCLOB,
@@ -125,6 +127,10 @@ def arrow_statement(
     described = cursor.description
     if not described:
         return statement, described
+    # python-oracledb caches the parsed statement by its text with its LOB columns described as
+    # locators, and a data-frame fetch of the same text then misreads or refuses them. Prepared
+    # again uncached, it leaves the cache, so the fetch describes the statement for itself.
+    cursor.prepare(statement.text, cache_statement=False)
     _require_arrow_readable(described)
     forms = [_CAST_IN_DATABASE.get(d.type_code) for d in described]
     if not any(forms):

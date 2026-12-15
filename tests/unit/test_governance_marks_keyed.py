@@ -47,6 +47,7 @@ _PLAIN = (
     "provisa_admitted",
     "provisa_implied_value",
     "provisa_params",
+    "provisa_rule_name",
 )
 
 _ORDERS = [("id", "integer"), ("region", "varchar"), ("email", "varchar"), ("ssn", "varchar")]
