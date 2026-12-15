@@ -9,23 +9,22 @@
 // permission from the copyright holder.
 
 // REQ-2282 (A SEARCH PAGE): Context > Search. One question asked of every natural_language column
-// the reader may read, through the command provisa.search_text: the page runs the SQL it shows, so
-// its results are the command's own rows in the command's order. The question and the tables are
-// in the page's address. The domains searched are those ticked in the navbar's Domains picker; a
-// link naming domains ticks them there.
+// the reader may read, through the command provisa.search_text: the page makes the same call as the
+// SQL it shows, so its results are the command's own rows. Each source's results are shown as it
+// finishes (SEARCH STREAMS BY DATABASE), and the search can be cancelled. The question and the
+// tables are in the page's address. The domains searched are those ticked in the navbar's Domains
+// picker; a link naming domains ticks them there.
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import { Alert, Button, Code, Group, Loader, Text, TextInput } from "@mantine/core";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Alert, Button, Code, Group, Text, TextInput } from "@mantine/core";
 import { Search } from "lucide-react";
 import {
   fetchSearchScope,
   readHitRow,
   readHitSection,
-  runSearch,
   searchTextSql,
-  type SearchAnswer,
   type SearchColumn,
   type SearchHit,
   type SearchScope,
@@ -37,14 +36,15 @@ import { PageTitle } from "../../components/PageTitle";
 import { DetailFields } from "../../components/detail/DetailFields";
 import { PanelBody } from "../../components/list/PanelBody";
 import { SplitPane } from "../../components/list/SplitPane";
-import { useRememberedDetail } from "../../components/list/useDetailParam";
+import { namedIn, useRememberedDetail } from "../../components/list/useDetailParam";
 import { useAuth } from "../../context/AuthContext";
 import { useDomainFilter } from "../../context/DomainFilterContext";
 import { useTechnicalScope } from "../../hooks/useTagQueries";
 import { entityLink, sectionMark } from "../../lib/entityHref";
 import { useViewDomains } from "../../lib/viewDomains";
 import { domainToSqlName } from "../../naming";
-import { SearchResults, SkippedColumns } from "./SearchResults";
+import { SearchProgress, SearchResults, SkippedColumns } from "./SearchResults";
+import { useStreamedSearch } from "./useStreamedSearch";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -130,16 +130,24 @@ export function SearchPage() {
   // Asking the same question again reads it again.
   const [asked, setAsked] = useState(0);
   const role = actingRoles;
-  const answer = useRead<SearchAnswer>(
+  const found = useStreamedSearch(
     sql === null || role === null ? null : JSON.stringify([sql, role, asked]),
-    () => runSearch(sql!, role!),
+    sql === null ? null : { question, domains: view.names, tables },
+    role,
   );
-  const found = answer?.value;
-  const searching = sql !== null && answer === null;
 
+  const { search } = useLocation();
+  const named = namedIn("search", search);
+  const shownIds = found === null ? [] : found.hits.map((h) => h.id);
   const detail = useRememberedDetail("search", {
-    // No question, no results; null while they are read.
-    shown: searching || settling ? null : (found?.hits ?? []).map((h) => h.id),
+    // No question, no results; null while they are read, and while the result the address names
+    // may still come from a source not yet answered.
+    shown:
+      settling ||
+      (sql !== null && found === null) ||
+      (found?.state === "searching" && (named === null || !shownIds.includes(named)))
+        ? null
+        : shownIds,
     // The page holds no result it does not list.
     leftOut: () => null,
   });
@@ -275,9 +283,9 @@ export function SearchPage() {
           </Group>
         </Alert>
       )}
-      {answer?.error !== undefined && (
+      {found?.error !== undefined && (
         <Alert color="red" mb="sm" data-testid="search-error">
-          {answer.error}
+          {typeof found.error === "string" ? found.error : t("searchPage.ended")}
         </Alert>
       )}
       {problem !== null && (
@@ -315,13 +323,9 @@ export function SearchPage() {
                 {t("searchPage.prompt")}
               </Text>
             )}
-            {searching && (
-              <Group gap="xs" data-testid="search-running">
-                <Loader size="xs" />
-                <Text size="sm">{t("searchPage.searching")}</Text>
-              </Group>
-            )}
-            {found !== undefined && (
+            {found !== null && <SearchProgress search={found} />}
+            {/* "Nothing matches" only from a search every database answered. */}
+            {found !== null && (found.state === "done" || found.hits.length > 0) && (
               <SearchResults
                 hits={found.hits}
                 question={question}
@@ -330,8 +334,8 @@ export function SearchPage() {
                 onOpen={(hit) => void openHit(hit)}
               />
             )}
-            {found !== undefined && found.notSearched.length > 0 && (
-              <SkippedColumns skipped={found.notSearched} />
+            {found !== null && found.notSearched.length + found.unfinished.length > 0 && (
+              <SkippedColumns skipped={found.notSearched} unfinished={found.unfinished} />
             )}
           </>
         }

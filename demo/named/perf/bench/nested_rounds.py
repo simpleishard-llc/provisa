@@ -1,0 +1,422 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 1e4e6cea-f736-43d0-8a7b-058c6fa25d5e
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+"""The tables of the nested comparison played in rounds on two databases (REQ-2396, REQ-2404): with
+an index on the relationships' child key columns, and without (nested_index.py).
+
+    python nested_rounds.py --indexed DIR ... --no-index DIR ... [--before FILE --after FILE]
+
+Each DIR is one round: the output of one run of nested_bench.py, and every ``nested-PART.json`` in
+it is read. A figure is the median of its rounds with the lowest and the highest beside it. A
+percentile past the request's time limit is written as that, and every step in which a request timed
+out or failed is listed with how many did. ``--before`` and ``--after`` are the two tables of
+2026-12-13: the forms the second was slower on than the first are set beside the figures of now.
+"""
+
+# Requirements: REQ-2396, REQ-2404
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import sys
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from statistics import median
+from typing import Any
+
+import nested_forms as nf
+from nested_report import table
+from statements import bounds_only
+
+Step = Mapping[str, Any]
+Rows = list[Sequence[Any]]
+# form, values in, clients
+Case = tuple[str, str, int]
+NAMED = {"provisa": "Provisa", "hasura": "Hasura"}
+DATABASES = ("indexed", "no index")
+
+
+@dataclass(frozen=True)
+class Figure:
+    """One figure of a case over its rounds; infinite where it is past the limit."""
+
+    values: tuple[float, ...]
+
+    @property
+    def middle(self) -> float:
+        return median(self.values)
+
+    def said(self, limit_s: float) -> str:
+        return (
+            f"{_number(self.middle, limit_s)} "
+            f"({_number(min(self.values), limit_s)} to {_number(max(self.values), limit_s)})"
+        )
+
+
+def _number(value: float, limit_s: float) -> str:
+    if math.isinf(value):
+        return f"over {limit_s:g} s"
+    if value and value < 10:
+        return f"{value:.2f}"
+    return f"{value:,.1f}" if value < 100 else f"{value:,.0f}"
+
+
+def read(directories: Iterable[Path], part: str) -> list[dict[str, Any]]:
+    """Part ``part`` of every round that played it, each named in ``run`` by the part and its count."""
+    files = [d / f"nested-{part}.json" for d in directories]
+    held = [json.loads(f.read_text()) for f in files if f.exists()]
+    return [p | {"run": f"{part} {n}"} for n, p in enumerate(held, 1)]
+
+
+def past_limit(ms: float | None) -> float:
+    return math.inf if ms is None else ms
+
+
+FIGURES: dict[str, Callable[[Step], float]] = {
+    "p50": lambda s: past_limit(s["p50_ms"]),
+    "p95": lambda s: past_limit(s["p95_ms"]),
+    "rps": lambda s: s["rps"],
+    "server": lambda s: past_limit(s["cpu_ms_per_request"]["product"]),
+    "postgresql": lambda s: past_limit(s["cpu_ms_per_request"]["postgresql"]),
+}
+
+
+@dataclass(frozen=True)
+class Played:
+    """A case's steps on one database, by product."""
+
+    steps: Mapping[str, Sequence[Step]]
+
+    def figure(self, product: str, name: str) -> Figure:
+        return Figure(tuple(FIGURES[name](s) for s in self.steps[product]))
+
+    def ahead(self) -> bool:
+        """Whether Provisa is level with or ahead of Hasura on the median of both figures."""
+        p50, rps = ([self.figure(p, name).middle for p in nf.PRODUCTS] for name in ("p50", "rps"))
+        return p50[0] <= p50[1] and rps[0] >= rps[1]
+
+
+def cases(rounds: Iterable[Mapping[str, Any]]) -> dict[Case, Played]:
+    by: dict[Case, dict[str, list[Step]]] = defaultdict(lambda: defaultdict(list))
+    for part in rounds:
+        for s in part["steps"]:
+            if "failed" in s:
+                raise ValueError(f"{s['form']}: {s['product']} failed: {s['failed']}")
+            by[s["form"], s["values_in"], s["clients"]][s["product"]].append(s)
+    for case, held in by.items():
+        if set(held) != set(nf.PRODUCTS):
+            raise ValueError(f"{case}: played on {sorted(held)} alone")
+    return {case: Played(held) for case, held in by.items()}
+
+
+def case_name(case: Case) -> str:
+    form, values_in, _ = case
+    return f"{form} (values in the {values_in})" if form == "mix" else form
+
+
+def limit_of(rounds: Sequence[Mapping[str, Any]]) -> float:
+    (limit,) = {s["limit_s"] for part in rounds for s in part["steps"]}
+    return limit
+
+
+def beside(
+    played: Mapping[str, Mapping[Case, Played]], names: Sequence[str], limit_s: float
+) -> Rows:
+    """Each case: every figure of ``names`` on both databases, Provisa's then Hasura's."""
+    out: Rows = []
+    for case in played[DATABASES[0]]:
+        row: list[Any] = [case_name(case), case[2]]
+        for database in DATABASES:
+            held = played[database].get(case)
+            for name in names:
+                for product in nf.PRODUCTS:
+                    row.append(held.figure(product, name).said(limit_s) if held else "not played")
+        out.append(row)
+    return out
+
+
+def beside_head(names: Sequence[str]) -> list[str]:
+    units = {"p50": "p50 ms", "rps": "req/s", "server": "server CPU ms", "postgresql": "PG CPU ms"}
+    return [
+        "Form",
+        "Clients",
+        *(f"{d}: {NAMED[p]} {units[n]}" for d in DATABASES for n in names for p in nf.PRODUCTS),
+    ]
+
+
+def count_rows(played: Mapping[str, Mapping[Case, Played]]) -> Rows:
+    out: Rows = []
+    for database in DATABASES:
+        held = played[database]
+        for clients in sorted({c[2] for c in held}):
+            mine = [p for c, p in held.items() if c[2] == clients]
+            out.append([database, clients, sum(p.ahead() for p in mine), len(mine)])
+    return out
+
+
+def behind_rows(held: Mapping[Case, Played], limit_s: float) -> Rows:
+    """The cases in which Provisa is behind on the median of either figure."""
+    return [
+        [case_name(c), c[2]]
+        + [p.figure(who, n).said(limit_s) for n in ("p50", "rps") for who in nf.PRODUCTS]
+        for c, p in held.items()
+        if not p.ahead()
+    ]
+
+
+def unanswered_rows(rounds: Mapping[str, Sequence[Mapping[str, Any]]]) -> Rows:
+    """Every step in which a request timed out or failed."""
+    out: Rows = []
+    for database, parts in rounds.items():
+        for part in parts:
+            for s in part["steps"]:
+                if s["timeouts"] or s["errors"]:
+                    case = (s["form"], s["values_in"], s["clients"])
+                    said = "; ".join(s["error_samples"])
+                    counts = [s["requests"], s["timeouts"], s["errors"], said]
+                    out.append(
+                        [
+                            database,
+                            part["run"],
+                            case_name(case),
+                            case[2],
+                            NAMED[s["product"]],
+                            *counts,
+                        ]
+                    )
+    return out
+
+
+def uncompared_rows(rounds: Mapping[str, Sequence[Mapping[str, Any]]]) -> Rows:
+    """The forms whose rows were not compared, because a product had no answer to compare."""
+    return [
+        [database, part["run"], g["form"], ", ".join(NAMED[p] for p in g["failed"])]
+        for database, parts in rounds.items()
+        for part in parts
+        for g in part["gate"]
+        if "failed" in g
+    ]
+
+
+def scaling_rows(parts: Sequence[Mapping[str, Any]]) -> tuple[list[int], Rows]:
+    by: dict[tuple[str, int, str], dict[int, list[Step]]] = defaultdict(lambda: defaultdict(list))
+    for part in parts:
+        for s in part["steps"]:
+            by[s["form"], s["clients"], s["product"]][s["cpus"]].append(s)
+    cpus = sorted({s["cpus"] for part in parts for s in part["steps"]})
+    out: Rows = []
+    for (form, clients, product), held in by.items():
+        for name, said in (("rps", "req/s"), ("p50", "p50 ms")):
+            figures = [Figure(tuple(FIGURES[name](s) for s in held[n])) for n in cpus]
+            limit_s = held[cpus[0]][0]["limit_s"]
+            cells = [f.said(limit_s) for f in figures]
+            out.append([form, clients, NAMED[product], said, *cells])
+    return cpus, sorted(out, key=lambda r: (r[0], r[1], r[3] != "req/s", r[2] != "Provisa"))
+
+
+def pool_rows(parts: Sequence[Mapping[str, Any]]) -> Rows:
+    by: dict[tuple[str, int, int], list[Step]] = defaultdict(list)
+    for part in parts:
+        for s in part["steps"]:
+            by[s["form"], s["clients"], s["pool"]].append(s)
+    out: Rows = []
+    for (form, clients, pool), steps in sorted(by.items()):
+        said = [
+            Figure(tuple(FIGURES[n](s) for s in steps)).said(steps[0]["limit_s"])
+            for n in ("rps", "p50", "p95")
+        ]
+        out.append([form, clients, pool, *said])
+    return out
+
+
+def slower_then(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[Case, tuple]:
+    """The cases that lost a tenth or more of their requests a second on 2026-12-13."""
+
+    def rates(part: Mapping[str, Any]) -> dict[Case, float]:
+        return {
+            (s["form"], s["values_in"], s["clients"]): s["rps"]
+            for s in part["steps"]
+            if s["product"] == "provisa" and "failed" not in s
+        }
+
+    was, then = rates(before), rates(after)
+    return {c: (was[c], then[c]) for c in then if c in was and then[c] < 0.9 * was[c]}
+
+
+_SCAN = re.compile(r"Seq Scan on (\w+).*?loops=(\d+)\)")
+_TIME = re.compile(r"Execution Time: ([\d.]+) ms")
+
+
+def plan_said(plan: str) -> tuple[str, str]:
+    """What a plan took, and the tables it reads whole, each with how many times."""
+    took = _TIME.search(plan)
+    time = f"{float(took.group(1)):,.2f} ms" if took else plan.splitlines()[0]
+    times: dict[str, int] = defaultdict(int)
+    for name, loops in _SCAN.findall(plan):
+        times[name] += int(loops)
+    if not took:
+        whole = sorted(set(re.findall(r"Seq Scan on (\w+)", plan)))
+        return time, ", ".join(whole) or "none"
+    return time, ", ".join(f"{t} x{n:,}" for t, n in sorted(times.items())) or "none"
+
+
+# A statement of a request reads one of the bench's tables. What else the log holds beside a
+# request (a product's own checks of its connection, the harness cancelling what was given up) is
+# no part of it.
+_READS = re.compile(r"\b(taxi_|bench_)")
+
+
+def read_plans(row: Mapping[str, Any]) -> list[tuple[str, Any, str]]:
+    """Each statement of a request that reads a table, with its values and its plan."""
+    planned = [
+        (q, v) for q, v in zip(row["sql"], row["parameters"], strict=True) if not bounds_only(q)
+    ]
+    held = ((q, v, plan) for (q, v), plan in zip(planned, row["plans"], strict=True))
+    return [(sql, values, plan) for sql, values, plan in held if _READS.search(sql)]
+
+
+def plan_rows(parts: Mapping[str, Sequence[Mapping[str, Any]]]) -> Rows:
+    out: Rows = []
+    for database, held in parts.items():
+        for part in held:
+            for r in part["rows"]:
+                said = [plan_said(plan) for _, _, plan in read_plans(r)]
+                head = [r["form"], database, NAMED[r["product"]]]
+                out.append([*head, "; ".join(t for t, _ in said), "; ".join(w for _, w in said)])
+    return sorted(out, key=lambda r: (r[0].rpartition("_")[0], int(r[0].rpartition("_")[2])))
+
+
+def plan_texts(part: Mapping[str, Any]) -> str:
+    """Every statement with its values and PostgreSQL's plan of it."""
+    out = []
+    for r in part["rows"]:
+        out += [f"== {r['form']}, {NAMED[r['product']]}, {json.dumps(r['values'])}", ""]
+        for sql, values, plan in read_plans(r):
+            out += [sql, f"-- values: {json.dumps(values)}", "", plan, ""]
+    return "\n".join(out) + "\n"
+
+
+def reader_rows(parts: Mapping[str, Sequence[Mapping[str, Any]]]) -> Rows:
+    """The SQL as the owner and as the role that may only read, on both databases."""
+    out: Rows = []
+    for database, held in parts.items():
+        for part in held:
+            for form, sql in part["sql"].items():
+                owner, reader = sql.values()
+                per_row = any("LATERAL" in s.upper() for s in reader)
+                form_said = "per parent row" if per_row else "grouped"
+                out.append([database, form, form_said, "yes" if owner == reader else "NO"])
+    return out
+
+
+def report(
+    directories: Mapping[str, Sequence[Path]],
+    before: Mapping[str, Any] | None = None,
+    after: Mapping[str, Any] | None = None,
+) -> str:
+    lean = {d: read(directories[d], "lean") for d in DATABASES}
+    limit_s = limit_of([p for parts in lean.values() for p in parts])
+    played = {d: cases(parts) for d, parts in lean.items()}
+    rounds = ", ".join(f"{d} {len(parts)}" for d, parts in lean.items())
+    out = [f"Rounds: {rounds}. A request has {limit_s:g} s.", ""]
+    out += ["## Cases in which Provisa is level with or ahead of Hasura on both figures", ""]
+    out += table(["Database", "Clients", "Level or ahead", "Cases"], count_rows(played))
+    pair = ("p50", "rps")
+    out += ["## Each form, indexed and not", ""]
+    out += table(beside_head(pair), beside(played, pair, limit_s))
+    wide = {d: read(directories[d], "wide") for d in DATABASES}
+    if all(wide.values()):
+        wide_played = {d: cases(parts) for d, parts in wide.items()}
+        out += [f"## Some or all of {nf.PARENTS:,} parents, each with its children", ""]
+        out += table(beside_head(pair), beside(wide_played, pair, limit_s))
+    for database in DATABASES:
+        out += [f"## Where Provisa is behind on the median of either figure: {database}", ""]
+        head = ["Form", "Clients"]
+        head += [f"{NAMED[p]} {n}" for n in ("p50 ms", "req/s") for p in nf.PRODUCTS]
+        out += table(head, behind_rows(played[database], limit_s))
+    both = {d: [*lean[d], *wide[d]] for d in DATABASES}
+    out += ["## Steps in which a request timed out or failed", ""]
+    head = ["Database", "Run", "Form", "Clients", "Product", "Answered", "Timed out", "Failed"]
+    out += table([*head, "What it said"], unanswered_rows(both))
+    out += ["## Forms whose rows were not compared", ""]
+    out += table(["Database", "Run", "Form", "No answer from"], uncompared_rows(both))
+    cpu = ("server", "postgresql")
+    out += ["## CPU a request", ""]
+    out += table(beside_head(cpu), beside(played, cpu, limit_s))
+    scaling = read(directories[DATABASES[0]], "scaling")
+    if scaling:
+        cpus, rows = scaling_rows(scaling)
+        out += [f"## By CPUs, indexed ({len(scaling)} rounds)", ""]
+        out += table(["Form", "Clients", "", "", *(f"{n} CPUs" for n in cpus)], rows)
+    if before is not None and after is not None:
+        rows = []
+        for case, rates in slower_then(before, after).items():
+            now = played[DATABASES[0]][case].figure("provisa", "rps")
+            rows.append([case_name(case), case[2], *(round(r) for r in rates), now.said(limit_s)])
+        out += ["## Provisa's requests a second where 2026-12-13 was slower than before", ""]
+        out += table(["Form", "Clients", "Before", "2026-12-13", "Now"], rows)
+    aggregate = read(directories[DATABASES[0]], "aggregate")
+    if aggregate:
+        again = cases(aggregate)
+        rows = [
+            [c[0], c[2], *(p.figure(who, n).said(limit_s) for n in pair for who in nf.PRODUCTS)]
+            for c, p in again.items()
+        ]
+        out += ["## zone_aggregate_1 five times", ""]
+        head = [f"{NAMED[p]} {n}" for n in ("p50 ms", "req/s") for p in nf.PRODUCTS]
+        out += table(["Form", "Clients", *head], rows)
+    pools = read(directories[DATABASES[0]], "pools")
+    if pools:
+        out += ["## Provisa's connections a worker", ""]
+        out += table(["Form", "Clients", "Pool", "req/s", "p50 ms", "p95 ms"], pool_rows(pools))
+    plans = {d: read(directories[d], "plans") for d in DATABASES}
+    out += ["## Each statement run once alone: its time and its sequential scans", ""]
+    head = [
+        "Form",
+        "Database",
+        "Product",
+        "Time of one run",
+        "Sequential scans, by loops (a parallel scan counts each process)",
+    ]
+    out += table(head, plan_rows(plans))
+    out += ["## The SQL Provisa sends as the tables' owner and as a role that may only read", ""]
+    readers = {d: read(directories[d], "reader") for d in DATABASES}
+    out += table(["Database", "Form", "Children are read", "The same SQL"], reader_rows(readers))
+    return "\n".join(out) + "\n"
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="The nested comparison's rounds, as tables.")
+    parser.add_argument("--indexed", nargs="+", type=Path, required=True)
+    parser.add_argument("--no-index", nargs="+", type=Path, required=True)
+    parser.add_argument("--before", type=Path)
+    parser.add_argument("--after", type=Path)
+    parser.add_argument("--plans-to", type=Path, help="a directory for the plans as text")
+    args = parser.parse_args(argv)
+    directories = dict(zip(DATABASES, (args.indexed, args.no_index), strict=True))
+    for database, held in directories.items():
+        for part in read(held, "plans") if args.plans_to else ():
+            name = f"plans-{database.replace(' ', '-')}{'-wide' if _is_wide(part) else ''}.txt"
+            (args.plans_to / name).write_text(plan_texts(part))
+    earlier = [json.loads(p.read_text()) if p else None for p in (args.before, args.after)]
+    print(report(directories, *earlier))
+    return 0
+
+
+def _is_wide(part: Mapping[str, Any]) -> bool:
+    return any(r["form"].startswith(tuple(nf.WIDE)) for r in part["rows"])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

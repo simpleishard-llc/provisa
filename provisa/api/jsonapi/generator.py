@@ -606,13 +606,17 @@ def _next_page_probe_rows(  # REQ-257, REQ-1224
     page_size: int, role_id: str, delivery: Delivery | None
 ) -> int:
     """How many rows past the page a request with no total fetches to learn whether a next page
-    exists: one — unless that row would itself carry the result over the buffered-transport
-    redirect threshold (REQ-1224), or the one the request names (``delivery``, REQ-137), and turn
-    a page that is served inline into a redirect."""
+    exists: one -- unless the page may be saved, when the row would be in the file and not in the
+    page. That is a page the request forces to a file (REQ-1194), and one of at least as many rows
+    as the operator's redirect threshold (REQ-1224) or the one the request names (``delivery``,
+    REQ-137). Over the threshold it is saved; a page exactly at it stays inline without the extra
+    row; and a larger page whose rows fit the threshold is not full, so nothing follows it."""
     from provisa.executor.redirect import split_delivery
 
-    _, auto = split_delivery(delivery, role=role_id, buffered=True, is_write=False)
-    if auto is not None and page_size <= auto.config.threshold < page_size + 1:
+    forced, auto = split_delivery(delivery, role=role_id, buffered=True, is_write=False)
+    if forced is not None:
+        return 0
+    if auto is not None and page_size >= auto.config.threshold:
         return 0
     return 1
 

@@ -1,0 +1,254 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 1dbead03-16c8-4deb-b9cb-a4bce8e559f5
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+"""The nested comparison on a database without an index on the child keys: which indexes go, what
+both products are told of the many parents, how a timeout is told, and the tables of the rounds."""
+
+# Requirements: REQ-2396, REQ-2404
+
+from __future__ import annotations
+
+import copy
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+BENCH = Path(__file__).resolve().parents[3] / "demo" / "named" / "perf" / "bench"
+sys.path.insert(0, str(BENCH))
+
+import competitor_check as cc  # noqa: E402
+import competitor_volume as cv  # noqa: E402
+import nested_bench as nb  # noqa: E402
+import nested_forms as nf  # noqa: E402
+import nested_index as ni  # noqa: E402
+import nested_rounds as nr  # noqa: E402
+import statements as st  # noqa: E402
+
+
+def _index(table: str, name: str, leads: str | None) -> dict[str, Any]:
+    return {"table_name": table, "index_name": name, "leads": leads, "definition": name}
+
+
+HELD = [
+    _index("taxi_trips", "taxi_trips_pkey", "trip_id"),
+    _index("taxi_trips", "taxi_trips_pickup_zone_id_idx", "pickup_zone_id"),
+    _index("taxi_trips", "bench_zone_time", "pickup_zone_id"),
+    _index("taxi_trips", "bench_dropoff", "dropoff_zone_id"),
+    _index("taxi_zones", "taxi_zones_pkey", "location_id"),
+    _index("bench_parents", "bench_parents_rank_idx", "rank"),
+    _index("bench_children", "bench_children_pkey", "child_id"),
+    _index("bench_children", "bench_children_of_parent_idx", "of_parent"),
+    _index("bench_children", "on_an_expression", None),
+]
+CHILD_KEYS = [
+    "taxi_trips_pickup_zone_id_idx",
+    "bench_zone_time",
+    "bench_dropoff",
+    "bench_children_of_parent_idx",
+]
+
+
+def test_only_the_indexes_on_the_child_keys_are_dropped() -> None:
+    held, ran = list(HELD), []
+
+    def execute(sql: str) -> None:
+        ran.append(sql)
+        held[:] = [i for i in held if f'"{i["index_name"]}"' not in sql]
+
+    assert ni.drop(lambda _: held, execute) == CHILD_KEYS
+    assert [i["index_name"] for i in held] == [
+        i["index_name"] for i in HELD if i["index_name"] not in CHILD_KEYS
+    ]
+    with pytest.raises(RuntimeError, match="nothing to take away"):
+        ni.drop(lambda _: held, execute)
+
+
+def test_an_index_that_stays_stops_the_run() -> None:
+    with pytest.raises(RuntimeError, match="still on a child key"):
+        ni.drop(lambda _: HELD, lambda _: None)
+
+
+def test_the_many_parents_are_read_by_a_range_of_their_rank() -> None:
+    keys = nf.Keys((), 0, None, 0)  # type: ignore[arg-type]
+    assert [c.size for c in nf.cells(nf.WIDE)] == [1, 20, 2_000, 200_000]
+    for cell in nf.cells(nf.WIDE):
+        for asked in nf.alone(cell, keys, "timed", 50):
+            first, last = asked.values["first"], asked.values["last"]
+            assert last - first == cell.size and 1 <= first and last <= nf.PARENTS + 1
+
+
+def test_both_products_spell_the_many_parents() -> None:
+    kind = nf.FORMS["parents_children"]
+    values = {"first": 5, "last": 25}
+    assert nf.spelled("provisa", kind, values, True)["query"] == (
+        "query { pb__benchParents(where: {rank: {gte: 5, lt: 25}}, order_by: {parentId: asc}) "
+        "{ parentId rank name children(order_by: {childId: asc}) { childId amount label } } }"
+    )
+    assert nf.spelled("hasura", kind, values, True)["query"] == (
+        "query { bench_parents(where: {rank: {_gte: 5, _lt: 25}}, order_by: {parent_id: asc}) "
+        "{ parent_id rank name children(order_by: {child_id: asc}) { child_id amount label } } }"
+    )
+
+
+def test_the_tables_of_every_form_and_the_mix_have_none_of_the_many_parents() -> None:
+    assert not set(nf.WIDE) & {c.kind for c in nf.cells()}
+
+
+def test_both_products_are_told_of_the_parents_and_their_children() -> None:
+    perf = yaml.safe_load((cc.PERF / "config.yaml").read_text())
+    config = copy.deepcopy(cv.provisa_tlc_config(perf))
+    ni.declare_provisa(config)
+    tables = {t["table"]: t for t in config["tables"]}
+    assert [c["name"] for c in tables["bench_children"]["columns"]] == [
+        "child_id",
+        "of_parent",
+        "amount",
+        "label",
+    ]
+    relationship = config["relationships"][-1]
+    assert (relationship["source_column"], relationship["target_column"]) == (
+        "parent_id",
+        "of_parent",
+    )
+    metadata = json.loads(cc.HASURA_METADATA.read_text())
+    ni.declare_hasura(metadata)
+    parents = next(
+        t for t in metadata["sources"][0]["tables"] if t["table"]["name"] == "bench_parents"
+    )
+    using = parents["array_relationships"][0]["using"]["manual_configuration"]
+    assert using["column_mapping"] == {"parent_id": "of_parent"}
+
+
+def test_a_row_is_counted_with_and_without_a_space_before_the_colon() -> None:
+    marker = nf.marker("provisa", nf.KINDS["zones_page"])
+    for answer in (b'[{"tripId":1,"zone":"a"}]', b'[{"tripId" : 1, "zone" : "a"}]'):
+        assert answer.count(marker) == 1
+
+
+@pytest.mark.parametrize(
+    "wrong", [{"superuser": True}, {"relations_owned": 1}, {"member_of": 1}, {"may_change": True}]
+)
+def test_a_role_that_may_do_more_than_read_is_no_reader(wrong: dict[str, Any]) -> None:
+    reads = {"superuser": False, "relations_owned": 0, "member_of": 0}
+    reads |= {"may_select": True, "may_change": False}
+    assert ni.only_reads(reads)
+    assert not ni.only_reads(reads | wrong)
+    assert not ni.only_reads(reads | {"may_select": False})
+
+
+def test_a_statement_that_never_ended_is_read_from_the_line_it_began_with() -> None:
+    entry = {"dbname": "bench", "application_name": "", "session_id": "a.1"}
+    lines = [
+        json.dumps(entry | {"message": "execute s1: SELECT $1", "detail": "Parameters: $1 = '7'"}),
+        json.dumps(entry | {"message": "canceling statement due to user request"}),
+    ]
+    assert st.parsed(lines, "bench") == []
+    assert st.parsed(lines, "bench", st._BEGAN) == [st.Statement("SELECT $1", ("7",), True)]  # noqa: SLF001
+
+
+def test_a_percentile_among_the_timeouts_is_none() -> None:
+    answers = [(n, float(n), 1, 1) for n in range(1, 7)]
+    assert nb.with_timeouts({"timeouts": 0}, answers)["p95_ms"] == 6.0
+    some = nb.with_timeouts({"timeouts": 4}, answers)
+    assert some == {"p50_ms": 5.0, "p95_ms": None, "p99_ms": None}
+    assert nb.with_timeouts({"timeouts": 3}, [])["p50_ms"] is None
+
+
+def test_the_largest_answers_are_read_by_fewer_clients() -> None:
+    assert nb.clients_of(nf.Cell("parents_children", 200_000), (1, 16, 64)) == [1, 16]
+    assert nb.clients_of(nf.Cell("parents_children", 2_000), (1, 16, 64)) == [1, 16, 64]
+
+
+# ---- the tables of the rounds
+
+
+def _step(product: str, p50: float | None, rps: float, form: str = "zone_trips_1", **more: Any):
+    held = {"product": product, "form": form, "values_in": "variables", "clients": 1}
+    held |= {"p50_ms": p50, "p95_ms": p50, "rps": rps, "limit_s": 30.0, "requests": 5}
+    held |= {"timeouts": 0, "errors": 0, "error_samples": []}
+    return held | {"cpu_ms_per_request": {"product": 0.1, "postgresql": 0.2}} | more
+
+
+def _round(at: Path, steps: list[dict[str, Any]], gate: list[dict[str, Any]] | None = None) -> Path:
+    at.mkdir()
+    part = {"part": "lean", "steps": steps, "gate": gate or []}
+    (at / "nested-lean.json").write_text(json.dumps(part))
+    return at
+
+
+def test_the_report_has_the_median_the_spread_and_each_timeout(tmp_path: Path) -> None:
+    indexed = [
+        _round(tmp_path / f"i{n}", [_step("provisa", p, 100 * n), _step("hasura", 3.0, 90)])
+        for n, p in ((1, 1.0), (2, 2.0), (3, 4.0))
+    ]
+    late = _step("hasura", None, 0.0, requests=0, timeouts=2)
+    gate = [{"form": "zone_trips_1", "draws": [], "failed": {"hasura": "no answer"}, "late": []}]
+    without = [_round(tmp_path / "n1", [_step("provisa", 20.0, 50), late], gate)]
+    said = nr.report({"indexed": indexed, "no index": without})
+    assert "Rounds: indexed 3, no index 1. A request has 30 s." in said
+    assert (
+        "| zone_trips_1 | 1 | 2.00 (1.00 to 4.00) | 3.00 (3.00 to 3.00) | 200 (100 to 300) | "
+        "90.0 (90.0 to 90.0) | 20.0 (20.0 to 20.0) | over 30 s (over 30 s to over 30 s) | "
+        "50.0 (50.0 to 50.0) | 0.0 (0.0 to 0.0) |"
+    ) in said
+    assert "| no index | lean 1 | zone_trips_1 | 1 | Hasura | 0 | 2 | 0 |  |" in said
+    assert "| no index | lean 1 | zone_trips_1 | Hasura |" in said
+
+
+def test_a_case_of_one_product_alone_is_an_error(tmp_path: Path) -> None:
+    part = {"steps": [_step("provisa", 1.0, 1.0)]}
+    with pytest.raises(ValueError, match="alone"):
+        nr.cases([part])
+
+
+def test_level_is_neither_figure_worse() -> None:
+    def ahead(p: tuple[float | None, float], h: tuple[float | None, float]) -> bool:
+        return nr.Played(
+            {"provisa": [_step("provisa", *p)], "hasura": [_step("hasura", *h)]}
+        ).ahead()
+
+    assert ahead((1.0, 10), (2.0, 10)) and ahead((5.0, 1), (None, 0))
+    assert not ahead((1.0, 9), (2.0, 10)) and not ahead((None, 0), (5.0, 1))
+
+
+def test_a_plan_says_how_often_a_table_is_read_whole() -> None:
+    plan = (
+        "Nested Loop  (actual time=1..2 rows=9 loops=1)\n"
+        "  ->  Seq Scan on taxi_trips t  (cost=0..1 rows=1) (actual time=0.1..9 rows=3 loops=265)\n"
+        "  ->  Parallel Seq Scan on taxi_trips u  (cost=0..1) (actual time=1..9 rows=3 loops=3)\n"
+        "Execution Time: 1234.50 ms"
+    )
+    assert nr.plan_said(plan) == ("1,234.50 ms", "taxi_trips x268")
+    given_up = "Not finished in 30 s: the plan alone\nSeq Scan on bench_children  (cost=0..1)"
+    assert nr.plan_said(given_up) == ("Not finished in 30 s: the plan alone", "bench_children")
+
+
+def test_only_the_statements_that_read_a_table_have_their_plan_shown() -> None:
+    row = {
+        "sql": [
+            "BEGIN",
+            "SELECT 1",
+            "SELECT * FROM taxi_trips",
+            "COMMIT",
+            "SELECT pg_cancel_backend(7)",
+        ],
+        "parameters": [[], [], ["5"], [], []],
+        "plans": ["Result", "Seq Scan on taxi_trips", "Result"],
+    }
+    assert nr.read_plans(row) == [("SELECT * FROM taxi_trips", ["5"], "Seq Scan on taxi_trips")]
+
+
+def test_the_cases_that_were_slower_are_found_by_their_rate() -> None:
+    before = {"steps": [_step("provisa", 1.0, 100), _step("provisa", 1.0, 100, "mix")]}
+    after = {"steps": [_step("provisa", 1.0, 89), _step("provisa", 1.0, 95, "mix")]}
+    assert nr.slower_then(before, after) == {("zone_trips_1", "variables", 1): (100, 89)}
