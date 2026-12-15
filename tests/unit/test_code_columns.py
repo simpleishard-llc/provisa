@@ -31,7 +31,7 @@ from provisa.codesource import columns as columns_mod
 from provisa.codesource.columns import BATCH, ColumnTransformRefused, contract
 import sqlglot
 
-from provisa.codesource.columns_fold import ColumnsCall, apply, fold_tree, reshape
+from provisa.codesource.columns_fold import ColumnsCall, Folded, apply, fold_tree, reshape
 from provisa.codesource.manifest import NODE_RULES, read_manifest
 from provisa.executor.result import QueryResult, StreamingQueryResult
 from tests.helpers import stand_in_plan
@@ -442,7 +442,13 @@ async def test_a_probe_of_a_views_shape_runs_no_column_transform(dialect):
 
     tree = await _transformed_shape_sql(
         SimpleNamespace(id="view-clean"),
-        stand_in_plan(result_shape=shape),
+        stand_in_plan(
+            result_shape=shape,
+            columns=Folded(
+                sqlglot.parse_one("SELECT id, raw_address FROM suppliers", read="postgres"),
+                (ColumnsCall("clean_address", ("raw_address",), (("street", "text"),)),),
+            ),
+        ),
         SimpleNamespace(dialect=dialect),
     )
     sql = tree.sql(dialect=dialect)

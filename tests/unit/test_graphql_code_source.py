@@ -38,6 +38,7 @@ from provisa.codesource.discovery import declared_columns
 from provisa.codesource.manifest import PYTHON_RULES, discovered_handlers, read_manifest
 from provisa.graphql_remote import discovered as gd
 from provisa.python.source import HOST, READER
+from tests.helpers import engine_state
 
 pytestmark = pytest.mark.unit
 
@@ -446,7 +447,7 @@ def _plain(rows: list[dict]) -> list[dict]:
 async def test_a_generated_table_reads_the_rows_the_registration_reads(
     prepared, remote, name, inputs, variables
 ):
-    read = await code_table.read(None, _code_table(prepared.manifest, name), inputs)
+    read = await code_table.read(engine_state(), _code_table(prepared.manifest, name), inputs)
     expected = await _registration_rows(remote.url, name, variables)
     assert expected
     got = [{k: v for k, v in r.items() if not k.startswith("_nf_")} for r in read.rows]
@@ -472,7 +473,7 @@ def test_a_generated_query_reads_the_rows_the_registration_reads(prepared, remot
 async def test_a_generated_tables_loader_fetches_each_batch_by_its_key_list(prepared, remote):
     sets = [{"id": i} for i in ("a1", "a2", "a3", "zz")]
     before = len(remote.requests)
-    read = await code_table.read_each(None, _code_table(prepared.manifest, "authors"), sets,
+    read = await code_table.read_each(engine_state(), _code_table(prepared.manifest, "authors"), sets,
                                       joined=True)  # fmt: skip
     sent = remote.requests[before:]
     # Four keys at a declared batch of two: two requests, each a where _in on the key list.
@@ -489,7 +490,9 @@ async def test_a_generated_tables_loader_fetches_each_batch_by_its_key_list(prep
 
 async def test_a_key_given_as_an_input_is_read_by_the_key_fetch(prepared, remote):
     before = len(remote.requests)
-    read = await code_table.read(None, _code_table(prepared.manifest, "books"), {"id": "b2"})
+    read = await code_table.read(
+        engine_state(), _code_table(prepared.manifest, "books"), {"id": "b2"}
+    )
     assert [r["variables"] for r in remote.requests[before:]] == [
         {"where": {"id": {"_in": ["b2"]}}}
     ]

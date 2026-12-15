@@ -513,7 +513,8 @@ def arrow_type_name(t: Any) -> str:
     if pa.types.is_floating(t):
         return "DOUBLE"
     if pa.types.is_decimal(t):
-        return "DECIMAL"
+        # With its size, as DuckDB and Trino name one: a view's store column is created from it.
+        return f"DECIMAL({t.precision},{t.scale})"
     if pa.types.is_timestamp(t):
         return "TIMESTAMP"
     if pa.types.is_date(t):
