@@ -196,6 +196,10 @@ async def _references(db: Database) -> dict[str, str]:
     }
 
 
+def _undated(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{k: v for k, v in item.items() if k != "why"} for item in items]
+
+
 _STORED = {
     "relationship source": "shop.public.pets",
     "relationship target": "shop.public.vets",
@@ -228,7 +232,11 @@ async def test_the_written_model_names_the_table_in_full_and_loads_into_an_empty
 
     await _load(empty_db, exported)
     assert await _references(empty_db) == _STORED
-    assert await _exported(empty_db, raw) == exported
+    again = await _exported(empty_db, raw)
+    assert again["relationships"] == exported["relationships"]
+    # Who decided a rule or a tag, and when, is the load's own.
+    for section in ("rls_rules", "tag_assignments"):
+        assert _undated(again[section]) == _undated(exported[section])
 
 
 async def test_a_new_reference_by_a_name_two_tables_answer_is_refused_naming_each(db):

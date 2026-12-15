@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from typing import TYPE_CHECKING, Any, Callable
 
 from pydantic import BaseModel
@@ -201,6 +202,23 @@ async def seeded_table_names(conn: "Connection") -> frozenset[str]:  # REQ-1634
             f"{row['source_id']}.{row['schema_name']}.{row['table_name']}",
         )
     )
+
+
+def table_namer(tables: list[dict[str, Any]]) -> dict[int, str]:  # REQ-014
+    """How a written configuration names each table, by its id, where the name reaches the table
+    from no domain of its own (a relationship's end, a row rule's table, an entity's grounding):
+    its virtual name (its alias, else its table name) where no other table answers to it, else
+    its ``source.schema.table``, which reads as it alone (``table_repo.find_by_table_name``)."""
+    from provisa.core.repositories.table import qualified_name
+
+    virtual = {int(t["id"]): str(t.get("alias") or t["table_name"]) for t in tables}
+    answering = Counter(virtual.values())
+    return {
+        int(t["id"]): (
+            virtual[int(t["id"])] if answering[virtual[int(t["id"])]] == 1 else qualified_name(t)
+        )
+        for t in tables
+    }
 
 
 def product_member_namer(
@@ -526,8 +544,9 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
     by_id = {int(t["id"]): t for t in tables}
     internal = {int(t["id"]) for t in tables if _internal_table(t)}
     system = {i for i in internal if by_id[i]["source_id"] not in demo_seeded}
-    # A table is named in a configuration by its virtual name: its alias when it has one.
-    name_of = {int(t["id"]): str(t.get("alias") or t["table_name"]) for t in tables}
+    # A table is named in a configuration by its virtual name, or in full where another table
+    # answers to that name too (table_namer).
+    name_of = table_namer(tables)
 
     all_sources = await _all_sources(conn)
     # REQ-1921: the model the process runs leaves a withdrawn table out too (runtime_model).
@@ -566,7 +585,9 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
         relationships.append(_written(Relationship.model_validate(fields)))
 
     rls_rules = []
-    for row in await rls_repo.list_all(conn):
+    held_rules = await rls_repo.list_all(conn)
+    rule_table = {int(r["id"]): r["table_id"] for r in held_rules}
+    for row in held_rules:
         if _refs_internal(row) or row.get("domain_id") in ("meta", "ops", "ontology"):
             continue
         rule = {
@@ -599,6 +620,12 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
         fields.pop("term_id", None)  # a serial: the configuration names the term (REQ-2145)
         # REQ-2208: a serial: the configuration names the rule by its role, target and rights.
         fields.pop("rls_rule_id", None)
+        # A rule's table is named as the rule itself names it (table_namer).
+        if fields.get("rls_rule") and fields["rls_rule"].get("table_id"):
+            fields["rls_rule"] = {
+                **fields["rls_rule"],
+                "table_id": name_of[int(rule_table[int(row["rls_rule_id"])])],
+            }
         tag_assignments.append(_written(TagAssignment.model_validate(fields)))
 
     class_terms = await _class_terms(conn)

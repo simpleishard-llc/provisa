@@ -74,7 +74,7 @@ from provisa.fakes.portable import pinned_version
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Collection, Mapping, Sequence
 
     from sqlalchemy import ColumnElement, Label
 
@@ -1456,34 +1456,71 @@ async def get_by_name(
 
 
 class AmbiguousTableName(ValueError):
-    """A virtual table name that more than one registered table answers to."""
+    """A table name that more than one registered table answers to (REQ-014): each is named by
+    its ``source.schema.table``, the name that reads as it alone."""
 
-    def __init__(self, name: str, sources: list[str]) -> None:
+    def __init__(self, name: str, candidates: list[dict]) -> None:
         self.name = name
-        self.sources = sources
+        self.sources = [str(r["source_id"]) for r in candidates]
+        self.candidates = [qualified_name(r) for r in candidates]
         super().__init__(
-            f"Ambiguous table name {name!r}: found in sources {sources}. "
-            f"Use source-qualified lookup instead."
+            f"Table name {name!r} reads as {len(candidates)} tables: "
+            f"{', '.join(self.candidates)}. Name one as source.schema.table."
         )
 
 
-async def find_by_table_name(
-    conn: "Connection", table_name: str, *, to_update: bool = False
-) -> dict | None:  # REQ-014, REQ-155
-    """Find a registered table by its virtual name.
+def qualified_name(row: "Mapping[str, Any]") -> str:  # REQ-014
+    """A registered table's ``source.schema.table``: the name no other table answers to."""
+    return f"{row['source_id']}.{row['schema_name']}.{row['table_name']}"
 
-    The virtual name is alias when set, otherwise table_name. ``to_update``: read it with its
-    ``version``, which the update the caller is about to make sends back (REQ-2307).
-    Raises ValueError if multiple tables match.
-    """
+
+async def find_by_table_name(
+    conn: "Connection",
+    table_name: str,
+    *,
+    to_update: bool = False,
+    domain_id: str | None = None,
+    held: "Collection[int]" = (),
+) -> dict | None:  # REQ-014, REQ-155, REQ-1634
+    """Find a registered table by the name a reference gives it: ``source.schema.table``, or its
+    virtual name (its alias when set, otherwise its table name).
+
+    A virtual name may be held by tables of several domains (REQ-433). ``domain_id``: the
+    reference has a domain of its own (a data product's member), so the name means that domain's
+    table, else one of another domain, for the caller to refuse by its domain. ``held``: the ids
+    of the tables the reference is already stored against; a name a second table took since
+    keeps meaning the stored one. A name that still reads as more than one table raises
+    :class:`AmbiguousTableName`, naming each.
+
+    ``to_update``: read it with its ``version``, which the update the caller is about to make
+    sends back (REQ-2307)."""
     read = (registered_tables, table_version()) if to_update else (registered_tables,)
-    result = await conn.execute_core(select(*read).where(_virtually_named(table_name)))
-    rows = result.fetchall()
-    if not rows:
-        return None
+    named = _virtually_named(table_name)
+    parts = table_name.split(".")
+    if len(parts) == 3:
+        source_id, schema_name, physical = parts
+        named = named | (
+            (registered_tables.c.source_id == source_id)
+            & (registered_tables.c.schema_name == schema_name)
+            & (registered_tables.c.table_name == physical)
+        )
+    rows = [
+        dict(r._mapping)
+        for r in (
+            await conn.execute_core(select(*read).where(named).order_by(registered_tables.c.id))
+        ).fetchall()
+    ]
+    if domain_id is not None:
+        rows = named_in_domain(rows, domain_id, lambda row: row["domain_id"])
+        if rows and rows[0]["domain_id"] != domain_id:
+            return rows[0]  # none of its domain: the caller refuses it by the domain it is in
     if len(rows) > 1:
-        raise AmbiguousTableName(table_name, [r._mapping["source_id"] for r in rows])
-    return dict(rows[0]._mapping)
+        kept = set(held)
+        stored = [r for r in rows if int(r["id"]) in kept]
+        if len(stored) != 1:
+            raise AmbiguousTableName(table_name, rows)
+        rows = stored
+    return rows[0] if rows else None
 
 
 def _virtually_named(table_name: str) -> "ColumnElement[bool]":
@@ -1494,19 +1531,10 @@ def _virtually_named(table_name: str) -> "ColumnElement[bool]":
 
 async def find_member(conn: "Connection", name: str, domain_id: str) -> dict | None:  # REQ-1634
     """The registered table a data product of ``domain_id`` names ``name``: the one of that virtual
-    name in its own domain. Where its domain has none, one another domain has, which the membership
-    refuses by its domain. Raises :class:`AmbiguousTableName` if two of its domain match."""
-    rows = (
-        await conn.execute_core(
-            select(registered_tables).where(_virtually_named(name)).order_by(registered_tables.c.id)
-        )
-    ).fetchall()
-    found = named_in_domain(
-        [dict(r._mapping) for r in rows], domain_id, lambda row: row["domain_id"]
-    )
-    if len(found) > 1 and found[0]["domain_id"] == domain_id:
-        raise AmbiguousTableName(name, [r["source_id"] for r in found])
-    return found[0] if found else None
+    name in its own domain, or the one of that ``source.schema.table``. Where its domain has none,
+    one another domain has, which the membership refuses by its domain. Raises
+    :class:`AmbiguousTableName` if two match."""
+    return await find_by_table_name(conn, name, domain_id=domain_id)
 
 
 async def list_all(

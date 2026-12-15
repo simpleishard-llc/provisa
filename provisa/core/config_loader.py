@@ -1259,15 +1259,15 @@ def config_foreign_keys(config: ProvisaConfig, tbl: Table) -> frozenset[str]:
     (:func:`provisa.core.repositories.relationship.foreign_key_end`). REQ-2141 (amended
     2026-12-08, VIEW CONCEPT AND EMPTIED TERMS): the table's first registration, which runs before
     the relationships are saved, tags none of them. A relationship reaches a table by its alias,
-    else its table name (:func:`declared_table_names`)."""
-    name = tbl.alias or tbl.table_name
+    else its table name, or as ``source.schema.table`` (:func:`declared_table_names`)."""
+    names = _names_of(tbl)
     out: set[str] = set()
     for rel in config.relationships:
         end = rel_repo.foreign_key_end(rel)
         if end is None:
             continue
         side, columns = end
-        if (rel.source_table_id if side == "source" else rel.target_table_id) == name:
+        if (rel.source_table_id if side == "source" else rel.target_table_id) in names:
             out.update(columns)
     return frozenset(out)
 
@@ -1516,8 +1516,15 @@ async def _upsert_relationships(
 
 def declared_table_names(config: ProvisaConfig) -> frozenset[str]:
     """The names a relationship reaches the file's own tables by: each one's alias, else its
-    table name (table_repo.find_by_table_name)."""
-    return frozenset(t.alias or t.table_name for t in config.tables)
+    table name, and its ``source.schema.table`` (table_repo.find_by_table_name)."""
+    return frozenset(name for t in config.tables for name in _names_of(t))
+
+
+def _names_of(tbl: Table) -> frozenset[str]:  # REQ-014
+    """The names a reference reaches ``tbl`` by: its virtual name, and its source.schema.table."""
+    return frozenset(
+        (tbl.alias or tbl.table_name, f"{tbl.source_id}.{tbl.schema_name}.{tbl.table_name}")
+    )
 
 
 async def upsert_declared_relationship(
