@@ -44,7 +44,6 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from provisa.api.role_surface import RoleSurface, role_surface
 from provisa.core import request_deadline
-from provisa.core.connection_loop import spawn_background
 from provisa.core.read_refusal import ReadRefused
 from provisa.core.parameter_binding import ParameterBindingRefused
 from provisa.core.statement_warnings import collecting, raised, warn
@@ -1010,11 +1009,10 @@ class _StreamedField:
         """Drop the scratch tables landed for the plan when its terminal, which drops them, was
         never given it: the response cache answers, or the request ended first. Dropped on a background
         worker: no answer waits for it, and a request whose deadline passed runs no statement."""
-        from provisa.api.data.materialization import drop_scratch
+        from provisa.pgwire._pipeline import drop_scratch_later
 
         scratch, self.scratch = self.scratch, ()
-        if scratch:
-            spawn_background(drop_scratch(scratch, self.state), name="scratch-drop")
+        drop_scratch_later(scratch, self.state)
 
     def recorded(self, rows: int, joined: dict | None, truncated: list[str]) -> None:
         """What the field's answer said, as ``_execute_one_field`` records it: its truncated
