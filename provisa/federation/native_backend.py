@@ -1498,7 +1498,9 @@ class NativeEngineBackend(EngineBackend):
     def execute_read(self, state: Any, statement: BoundStatement, *, kept: bool) -> ResultStream:
         call = self._runtime_call(statement)
         rt = self._reading(state, statement)
-        if not kept and hasattr(rt, "run_arrow_read"):  # its Arrow is another driver's
+        # REQ-1867: kept or not, one read; what the cache keeps of it carries its rows' reader.
+        del kept
+        if hasattr(rt, "run_arrow_read"):
             return rt.run_arrow_read(*call)
         return rt.run_sync(*call)
 

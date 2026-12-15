@@ -414,10 +414,28 @@ def test_a_clickhouse_stream_closed_unread_closes_its_source(clickhouse):
     assert closed == [True]
 
 
-async def test_an_uncached_flight_read_of_postgresql_is_its_arrow_driver_s(postgres):
-    """Only an answer the cache keeps is read as rows: a large read is still ADBC's batches, an
-    int4 cast in the statement to the 64 bits the rows are typed as."""
-    read = postgres("SELECT 7 AS v").execute_engine_read(None, kept=False, authorization=None)
+@pytest.mark.parametrize("kept", [False, True])
+async def test_a_flight_read_of_postgresql_is_its_arrow_driver_s_kept_or_not(postgres, kept):
+    """An answer the cache keeps is ADBC's batches too, not psycopg2's rows packed into Arrow
+    (twice the time on a large read): an int4 cast in the statement to the 64 bits the rows are
+    typed as, its rows psycopg2's."""
+    read = postgres("SELECT 7 AS v").execute_engine_read(None, kept=kept, authorization=None)
     assert is_arrow(read) and read.schema.field("v").type == pa.int64() and read.rows == [(7,)]
-    kept = postgres("SELECT 7 AS v").execute_engine_read(None, kept=True, authorization=None)
-    assert not is_arrow(kept) and kept.rows == [(7,)]
+    assert read.column_type_oids == [23]
+
+
+async def test_what_a_flight_miss_of_postgresql_keeps_is_its_cast_read(postgres):
+    """The entry is the cast read's batches, with each column's type oid and the reader of
+    psycopg2's values of them; a row protocol's hit is those values under those oids."""
+    from provisa.cache.raw_sql import decode_entry
+
+    cached = _Cached(postgres("SELECT 1.50::numeric AS n, 7::int4 AS i"))
+    await cached.flight()
+    (kept,) = cached.state.response_cache_store._data.values()
+    entry = decode_entry(kept.data)
+    assert entry.rows_reader is not None and entry.rows_reader[0] == "postgres"
+    assert entry.column_type_oids == [1700, 23]
+    assert entry.table.schema.field("i").type == pa.int64()
+    hit = await cached.hit()
+    assert not is_arrow(hit) and hit.column_type_oids == [1700, 23]
+    assert repr(hit.rows) == repr([(Decimal("1.50"), 7)])
