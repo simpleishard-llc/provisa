@@ -12,7 +12,8 @@ using SQLGlot. Input: plain SQL string. Output: governed SQL string.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 import dataclasses
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -389,40 +390,51 @@ def _name_rule_tables(gov: GovernanceContext) -> None:  # REQ-039
     }
 
 
-def _context_names(ctx: Any) -> tuple[dict[str, int], dict[str, int]]:
-    """The names a statement gives the tables of ``ctx``, to their ids: those a table's domain
-    gives it (``domain.table`` and bare), and its physical ones (``catalog.schema.table`` and
-    ``schema.table``)."""
+#: The tables each name is claimed by, at one rank (:func:`_domain_names_first`).
+NameClaims = dict[str, set[int]]
+
+
+def _claim(claims: NameClaims, said: str, table_id: int) -> None:
+    claims.setdefault(said, set()).add(table_id)
+
+
+def _context_names(ctx: Any) -> tuple[NameClaims, NameClaims]:
+    """The names a statement gives the tables of ``ctx``, each to the tables claiming it: those a
+    table's domain gives it (``domain.table`` and bare), and its physical ones
+    (``catalog.schema.table`` and ``schema.table``)."""
     from provisa.compiler.naming import physical_relation_name, semantic_relation_names
     from provisa.compiler.ontology_classes import is_class_table_id
     from provisa.compiler.sql_rewrite import semantic_table_name
 
-    domain_named: dict[str, int] = {}
-    physical: dict[str, int] = {}
+    domain_named: NameClaims = {}
+    physical: NameClaims = {}
     for meta in ctx.tables.values():
         for said in semantic_relation_names(meta.domain_id, semantic_table_name(meta)):
             # REQ-2163: a Class is named only under the ontology schema. A table is grounded in
             # a Class named for it (REQ-2141), so the bare name stays the table's.
             if is_class_table_id(meta.table_id) and "." not in said:
                 continue
-            domain_named[said] = meta.table_id
+            _claim(domain_named, said, meta.table_id)
         # And its catalog-physical name: a view's body is read into a statement lowered to it,
         # and two sources may hold tables of one schema.table (naming.table_id_of).
-        physical[physical_relation_name(meta.catalog_name, meta.schema_name, meta.table_name)] = (
-            meta.table_id
+        _claim(
+            physical,
+            physical_relation_name(meta.catalog_name, meta.schema_name, meta.table_name),
+            meta.table_id,
         )
         # And its physical schema.table, which a statement lowered without a catalog names it by.
         # For most tables that is also the stored name below; for one read through a physical
         # alias (a meta view, an ops log view, a Kafka topic's table) it is not, and without it
         # such a read is refused as unregistered.
-        physical[f"{meta.schema_name}.{meta.table_name}"] = meta.table_id
+        _claim(physical, f"{meta.schema_name}.{meta.table_name}", meta.table_id)
     # And, unqualified, its field name: the domain-prefixed ``sa__orders`` a domain_prefix schema
     # exposes, which the validator admits as naming the table (sql_validator). Unresolved, it was
     # read ungoverned under that name wherever the route happened to find one. A semantic name
     # another table holds stays that table's; a Class is named only under the ontology schema.
+    semantic = {said.lower() for said in domain_named}
     for meta in ctx.tables.values():
-        if not is_class_table_id(meta.table_id):
-            domain_named.setdefault(meta.field_name, meta.table_id)
+        if not is_class_table_id(meta.table_id) and meta.field_name.lower() not in semantic:
+            _claim(domain_named, meta.field_name, meta.table_id)
     return domain_named, physical
 
 
@@ -440,16 +452,23 @@ def _bare_names_shared(ctx: Any) -> set[str]:  # REQ-1366
     return {said for said, ids in given.items() if len(ids) > 1}
 
 
-def _domain_names_first(domain_named: dict[str, int], physical: dict[str, int]) -> dict[str, int]:
-    """One table map of both: a name a domain gives one table and is another's physical
-    schema.table, the same but for case included, is the domain's table (REQ-1366), whichever
-    was registered last; names are compared without case (naming.registered_name). The other is
-    reached by its own domain's name and its catalog-physical one."""
-    table_map = dict(domain_named)
-    folded = {said.lower() for said in domain_named}
-    for said, table_id in physical.items():
-        if said.lower() not in folded:
-            table_map.setdefault(said, table_id)
+def _domain_names_first(*ranks: Mapping[str, int | AbstractSet[int]]) -> dict[str, int]:
+    """One table map of names claimed at ``ranks``, highest first (REQ-1366): a table's semantic
+    domain names, then its domain's stored ``domain.table`` names, then its physical ones. A name
+    a higher rank holds, the same but for case included, is that rank's alone, whatever was
+    registered last; names are compared without case (naming.registered_name). A name two tables
+    claim at one rank is ambiguous: it names neither, so a statement or rule reading it is refused
+    by that name, and no lower rank takes it. The other tables are reached by their own domain's
+    names and their catalog-physical ones."""
+    table_map: dict[str, int] = {}
+    taken: set[str] = set()
+    for rank in ranks:
+        for said, claimed in rank.items():
+            ids = {claimed} if isinstance(claimed, int) else set(claimed)
+            if said.lower() not in taken and len(ids) == 1:
+                table_map[said] = next(iter(ids))
+        # After the rank: two of its names that differ in case only are left to registered_name.
+        taken |= {said.lower() for said in rank}
     return table_map
 
 
@@ -737,6 +756,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
     # Also allow domain.original_table_name and schema.original_table_name refs
     # (e.g. "meta.registered_tables", "public.registered_tables")
     # ctx.tables have aliased names; raw tables have the original pre-alias names.
+    stored: NameClaims = {}
     for tbl in tables:
         domain_id = tbl.get("domain_id") or ""
         names = stored_relation_names(
@@ -744,11 +764,16 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
         )
         for said in names:
             # stored_relation_names gives the domain's name first where the table has a domain.
-            (domain_named if domain_id and said == names[0] else physical)[said] = tbl["id"]
-    gov.table_map.update(_domain_names_first(domain_named, physical))
+            _claim(stored if domain_id and said == names[0] else physical, said, tbl["id"])
+    # REQ-1366: a table's semantic domain name ranks above another table's stored one.
+    gov.table_map.update(_domain_names_first(domain_named, stored, physical))
     shared = _bare_names_shared(ctx)
     # REQ-1366: a bare name more than one table is given is none of theirs alone.
-    gov.domain_names = frozenset(name for name in domain_named if "." in name or name not in shared)
+    gov.domain_names = frozenset(
+        name
+        for name in (*domain_named, *stored)
+        if name in gov.table_map and ("." in name or name not in shared)
+    )
     _name_rule_tables(gov)  # REQ-039: before any rule of governance's own is added
 
     # REQ-1132: row-level meta scoping. A DEFAULT-tier role sees meta ROWS only for its reachable

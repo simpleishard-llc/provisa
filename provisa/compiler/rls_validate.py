@@ -124,9 +124,14 @@ def _named_by(ref: exp.Table, registry: list[_Table]) -> list[_Table]:
         if by_domain:
             return by_domain
     if ref.db and not ref.catalog:
-        by_domain = [t for t in named if ref.db.lower() in t.schemas]
+        in_domain = [t for t in named if ref.db.lower() in t.schemas]
+        # REQ-1366: a table's semantic name in its domain ranks above another table's stored name
+        # there (stage2._domain_names_first).
+        by_domain = [t for t in in_domain if ref.name.lower() in t.bare]
         if by_domain:
             return by_domain
+        if in_domain:
+            return in_domain
     return named
 
 
