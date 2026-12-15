@@ -181,6 +181,10 @@ def test_bigquery_run_arrow_cancels_its_job() -> None:
 
     rt = BigQueryFederationRuntime.__new__(BigQueryFederationRuntime)
     rt._client = type("_C", (), {"query": lambda self, sql, **_: _Job()})()  # type: ignore[attr-defined]
+    # The client's retry policy is read when a statement is sent under a deadline: its first
+    # import is no part of a request's budget.
+    import google.cloud.bigquery.retry  # noqa: F401
+
     _expect_deadline_cancel(lambda: rt.run_arrow("SELECT 1"), b)
 
 

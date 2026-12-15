@@ -150,7 +150,7 @@ def trino_cancellable(cur: Any) -> Iterator[None]:
     before that answer came is cancelled here, once it has."""
     shield = request_deadline.shielded()
     try:
-        with request_deadline.cancel_on_deadline(cur.cancel):
+        with request_deadline.cancel_on_deadline(lambda: cur.cancel()):
             yield
     except BaseException:
         dl = request_deadline.current()
