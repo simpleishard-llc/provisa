@@ -209,12 +209,14 @@ def test_an_authenticated_single_tenant_pgwire_session_binds_the_deployment_org(
 
 
 async def test_pgwire_runs_a_sessions_coroutine_in_its_org():
-    from provisa.pgwire.server import _run_with_org
+    from provisa.pgwire.server import ProvisaSession, _run_with_org
 
     async def _org():
         return current_org.get()
 
-    assert await _run_with_org("acme", _org()) == "acme"
+    session = ProvisaSession()
+    session.org_id, session.env = "acme", "prod"
+    assert await _run_with_org(session, _org()) == "acme"
 
 
 # --- bolt ----------------------------------------------------------------------------------------
@@ -225,6 +227,7 @@ def _bolt_session(org_id: str | None):
 
     session = BoltSession(None, (5, 4))  # type: ignore[arg-type]
     session._sign_in.org_id = org_id
+    session._sign_in.env = "prod"
     session._sign_in.roles = ["analyst", "steward"]
     session._sign_in.identity = None  # an unsecured session, as __init__ leaves it
     return session
@@ -284,13 +287,13 @@ def _flight(multitenancy: bool):
 
 
 def test_a_single_tenant_flight_ticket_binds_the_deployment_org():
-    from provisa.core.request_context import reset_current_org
+    from provisa.core.request_context import reset_serving
 
     token = _flight(False)._resolve_and_bind_org({})
     try:
         assert current_org.get() == "root"
     finally:
-        reset_current_org(token)
+        reset_serving(token)
 
 
 def test_flight_catalog_metadata_is_answered_in_the_one_org_and_refused_under_multitenancy():
@@ -306,7 +309,7 @@ def test_flight_catalog_metadata_is_answered_in_the_one_org_and_refused_under_mu
 
 
 async def test_a_single_tenant_rpc_binds_the_deployment_org():
-    from provisa.core.request_context import reset_current_org
+    from provisa.core.request_context import reset_serving
     from provisa.grpc.server import ProvisaServicer
 
     servicer = ProvisaServicer(SimpleNamespace(org_id="root", multitenancy=False), None)
@@ -314,7 +317,7 @@ async def test_a_single_tenant_rpc_binds_the_deployment_org():
     try:
         assert current_org.get() == "root"
     finally:
-        reset_current_org(token)
+        reset_serving(token)
 
 
 # --- MCP -----------------------------------------------------------------------------------------

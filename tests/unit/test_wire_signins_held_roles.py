@@ -185,6 +185,7 @@ def _bolt(state: Any) -> str:
             raise _Refused("bolt refused the sign-in")
         session._sign_in.user_id, session._sign_in.roles = resolved
         session._sign_in.org_id = _ORG
+        session._sign_in.env = "prod"
         home = session._resolve_db(None)
         assert home is not None
         role_id = home[0]

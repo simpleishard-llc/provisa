@@ -103,7 +103,7 @@ def deployment(monkeypatch):
         },
     )
 
-    async def _built(_org_id):
+    async def _built(_org_id, _env):
         return None
 
     async def _rows(self, request, context, type_name, role_id):

@@ -37,6 +37,10 @@ class _Result:
     def fetchall(self):
         return [_Row(o) for o in self._org_ids]
 
+    def fetchone(self):
+        # The membership's environment pin (REQ-1596): none, so the session is served prod.
+        return (None,)
+
 
 class _Conn:
     def __init__(self, org_ids: list[str]) -> None:
@@ -92,7 +96,7 @@ class TestPgwire:
     async def test_the_credentials_org_is_bound(self):
         from provisa.pgwire.server import _resolve_and_build_org
 
-        assert await _resolve_and_build_org(_State(), _identity(), None) == "acme"
+        assert await _resolve_and_build_org(_State(), _identity(), None) == ("acme", "prod")
 
     async def test_another_org_named_by_sni_is_refused(self):
         from provisa.pgwire.server import _resolve_and_build_org
@@ -265,7 +269,10 @@ class TestSingleTenantNeverReferencesAnOrg:
     async def test_pgwire(self):
         from provisa.pgwire.server import _resolve_and_build_org
 
-        assert await _resolve_and_build_org(_SingleTenantState(), _person(), None) == "root"
+        assert await _resolve_and_build_org(_SingleTenantState(), _person(), None) == (
+            "root",
+            "prod",
+        )
 
     async def test_flight(self):
         from provisa.api.flight.server import _resolve_identity_org
@@ -273,7 +280,7 @@ class TestSingleTenantNeverReferencesAnOrg:
         assert await _resolve_identity_org(_SingleTenantState(), _person(), {}) == "root"
 
     async def test_grpc(self):
-        from provisa.core.request_context import current_org, reset_current_org
+        from provisa.core.request_context import current_org, reset_serving
         from provisa.grpc.server import ProvisaServicer
 
         servicer = ProvisaServicer(_SingleTenantState(), None)
@@ -281,7 +288,7 @@ class TestSingleTenantNeverReferencesAnOrg:
         try:
             assert current_org.get() == "root"
         finally:
-            reset_current_org(token)
+            reset_serving(token)
 
     async def test_mcp(self):
         from provisa.api.mcp.server import _org_for_identity
@@ -348,7 +355,10 @@ class TestPgwireDatabaseNamesTheOrg:
     async def test_the_database_name_names_the_org(self):
         from provisa.pgwire.server import _resolve_and_build_org
 
-        assert await _resolve_and_build_org(_OneOrgState(), _person(), None, "acme") == "acme"
+        assert await _resolve_and_build_org(_OneOrgState(), _person(), None, "acme") == (
+            "acme",
+            "prod",
+        )
 
     @pytest.mark.parametrize("database", [None, "", "provisa"])
     async def test_the_default_database_names_no_org(self, database):
@@ -366,7 +376,7 @@ class TestPgwireDatabaseNamesTheOrg:
     async def test_hostname_and_database_naming_the_same_org_is_that_org(self):
         from provisa.pgwire.server import _resolve_and_build_org
 
-        assert await _resolve_and_build_org(_State(), _person(), "acme", "acme") == "acme"
+        assert await _resolve_and_build_org(_State(), _person(), "acme", "acme") == ("acme", "prod")
 
     async def test_a_scoped_credential_refuses_a_database_naming_another_org(self):
         from provisa.pgwire.server import _resolve_and_build_org
@@ -377,7 +387,10 @@ class TestPgwireDatabaseNamesTheOrg:
     async def test_single_tenant_ignores_the_database_name(self):
         from provisa.pgwire.server import _resolve_and_build_org
 
-        assert await _resolve_and_build_org(_SingleTenantState(), _person(), "x", "y") == "root"
+        assert await _resolve_and_build_org(_SingleTenantState(), _person(), "x", "y") == (
+            "root",
+            "prod",
+        )
 
 
 # --- pgwire: the catalog shows the connected org as the database -------------------------------
