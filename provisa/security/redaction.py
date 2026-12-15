@@ -801,19 +801,20 @@ def _in_sql(
 ) -> list[tuple[int, int, str]]:
     """What a SQL statement holds that is replaced: of ``held`` what :func:`_held_in_sql` keeps; a
     literal that stands where a credential does, what stands where one does inside a literal, and
-    the built-in shapes there. The statement is read for its literals only once something is found
-    that one may hold: most hold nothing to replace, and are not read so."""
+    the built-in shapes there. A statement with a quote or a comment never closed is read up to
+    that point: a literal closed before it is a literal of the statement, and is replaced as one
+    (REQ-2087, amended 2026-12-15). The statement is read for its literals only once something is
+    found that one may hold: most hold nothing to replace, and are not read so."""
     parts = None
     code = read
     if "--" in text or "/*" in text:
         parts = _sql_parts(text)
-        if parts.open_from is None and parts.comments:
+        if parts.comments:  # each closed, an unclosed one never listed
             code = held_values.readings_of(_without_comments(read[0], parts.comments))
-    readable = parts is None or parts.open_from is None
-    positions = credential_positions.standing_in(code) if readable else []
+    positions = credential_positions.standing_in(code)
     spans = [(span, CREDENTIAL_FIELD.name) for span in positions]
     lowered = text.lower()
-    for name, pattern, check, marks in _LITERAL_PATTERNS if readable else ():
+    for name, pattern, check, marks in _LITERAL_PATTERNS:
         if any(mark in lowered for mark in marks):
             spans += [(m.span(), name) for m in pattern.finditer(text) if check is None or check(m)]
     if not spans and not held:
@@ -821,9 +822,9 @@ def _in_sql(
     if parts is None:
         parts = _sql_parts(text)
     found = _held_in_sql(text, parts, positions, held) if held else []
-    if parts.open_from is None:  # the built-in shapes only in a statement the dialect reads
-        found += _in_literals(parts.literals, spans)
-    return found
+    # Only literals closed before an unclosed quote or comment are listed, so nothing is read
+    # past where the statement stops being SQL the dialect reads.
+    return found + _in_literals(parts.literals, spans)
 
 
 def redact_statement(text: str, org_id: str | None, language: StatementLanguage) -> str:
