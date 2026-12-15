@@ -23,7 +23,6 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -31,6 +30,7 @@ import pytest
 
 from provisa.api.mcp import server as mcp_server
 from provisa.api.mcp import tool_groups
+from provisa.auth.models import AuthIdentity
 from tests.role_state import RoleState
 from tests.unit.mcp_local_principal import act_for
 from tests.unit.mcp_session_store import keeping_sessions
@@ -141,9 +141,7 @@ def bearer(monkeypatch):
 
     async def _validate(token: str, _state: Any) -> Any:
         role = token.removeprefix("as-")
-        return SimpleNamespace(
-            user_id=f"user-{role}", roles=[role], raw_claims={}, entitlements_claim=None
-        )
+        return AuthIdentity(user_id=f"user-{role}", email=None, display_name=None, roles=[role])
 
     async def _roles(identity: Any, _state: Any, _org_id: str, _env: str) -> tuple[str, list[str]]:
         return identity.roles[0], list(identity.roles)

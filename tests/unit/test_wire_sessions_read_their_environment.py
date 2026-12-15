@@ -284,6 +284,15 @@ def test_a_code_calls_minted_pgwire_session_reads_its_callers_environment(monkey
 
     # The minted connection may reach a worker that has not built the caller's runtime (REQ-1900).
     monkeypatch.setattr("provisa.api.app.ensure_serving_runtime", _build)
+
+    async def _get_env(_admin_db, org_id, name):
+        # The org's environments table: the sandbox, carrying no expiry. The minted connection is
+        # admitted only while it serves (REQ-1523).
+        assert (org_id, name) == (_ORG, "sbx")
+        return {"org_id": org_id, "name": name, "expires_at": None, "idle_ttl_seconds": None}
+
+    monkeypatch.setattr("provisa.core.env_store.get_env", _get_env)
+    monkeypatch.setattr("provisa.core.env_store.renew_idle_expiry", AsyncMock(return_value=None))
     monkeypatch.setattr("provisa.entitlements.runtime.captured_entitlements", lambda: None)
 
     state = _state("sbx")
