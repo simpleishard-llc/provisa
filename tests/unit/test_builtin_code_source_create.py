@@ -45,6 +45,7 @@ from tests.unit.test_openapi_code_source import (
     _table,
     api,  # noqa: F401 -- the fixture OpenAPI server
 )
+from tests.helpers import engine_state
 
 pytestmark = pytest.mark.unit
 
@@ -205,7 +206,7 @@ async def test_an_openapi_sources_table_reads_the_rows_the_in_process_source_rea
     assert await _save("pets-src", "openapi", mapping, str(spec_file)) is None
     _registered(monkeypatch, "pets-src", "openapi", mapping)
     ready = await code_source.prepare("pets-src", "openapi", mapping, saving.ctx)
-    read = await code_table.read(None, _table(ready.manifest, table), inputs)
+    read = await code_table.read(engine_state(), _table(ready.manifest, table), inputs)
     columns = [f.name for f in ready.manifest.types[f"{table}Row"].fields]
     existing = await _existing_rows(api.url, operation, table, inputs)
     assert existing, "the fixture answers rows"
@@ -232,7 +233,7 @@ async def test_a_graphql_remote_sources_table_reads_the_rows_the_in_process_sour
     assert await _save("gql-src", "graphql_remote", mapping, remote.url) is None
     _registered(monkeypatch, "gql-src", "graphql_remote", mapping)
     ready = await code_source.prepare("gql-src", "graphql_remote", mapping, saving.ctx)
-    read = await code_table.read(None, _code_table(ready.manifest, name), inputs)
+    read = await code_table.read(engine_state(), _code_table(ready.manifest, name), inputs)
     expected = await _registration_rows(remote.url, name, variables)
     assert expected
     got = [{k: v for k, v in r.items() if not k.startswith("_nf_")} for r in read.rows]

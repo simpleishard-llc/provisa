@@ -39,6 +39,7 @@ from tests.unit.test_builtin_code_source_create import (
     saving,  # noqa: F401 -- the save's fixture
 )
 from tests.unit.test_openapi_code_source import PETS, SPEC, _table
+from tests.helpers import engine_state
 
 pytestmark = pytest.mark.unit
 
@@ -112,13 +113,13 @@ async def test_a_builtin_sources_stored_secret_is_read_through_the_services_prox
     ready = await code_source.prepare("pets-src", "openapi", mapping, saving.ctx)
     table = _table(ready.manifest, "list_pets")
 
-    read = await code_table.read(None, table, {})
+    read = await code_table.read(engine_state(), table, {})
     assert read.rows, "the API answers rows"
     assert api.seen == ["Bearer tok-one"]
 
     # Rotated in the vault: the next call reads it afresh and sends the new value.
     vault["values"]["pets_token"] = "tok-two"
-    await code_table.read(None, table, {})
+    await code_table.read(engine_state(), table, {})
     assert api.seen == ["Bearer tok-one", "Bearer tok-two"]
     assert vault["audited"] == [("pets-src", "credential", "read")] * 2
 

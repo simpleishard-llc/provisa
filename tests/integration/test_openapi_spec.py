@@ -21,6 +21,32 @@ from graphql import (
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
+def _context(tables: dict[str, tuple[str, str, dict[str, str]]]):
+    """The role's compilation context, which every built surface has beside its schema: each root
+    field's table (its type name, domain and column types), which the description reads the
+    floats from (REQ-2171)."""
+    from provisa.compiler.sql_types import CompilationContext, TableMeta
+
+    ctx = CompilationContext()
+    for table_id, (field_name, (type_name, domain_id, columns)) in enumerate(tables.items(), 1):
+        ctx.tables[field_name] = TableMeta(
+            table_id=table_id,
+            field_name=field_name,
+            type_name=type_name,
+            source_id="pg",
+            catalog_name="pg",
+            schema_name="public",
+            table_name=field_name,
+            domain_id=domain_id,
+        )
+        ctx.aggregate_columns[table_id] = list(columns.items())
+        ctx.array_columns[table_id] = {}
+        ctx.where_values[table_id] = {}
+        for column in columns:
+            ctx.physical_to_gql[(table_id, column)] = column
+    return ctx
+
+
 def _make_app_and_state(role_id: str = "admin"):
     from fastapi import FastAPI
 
@@ -44,7 +70,17 @@ def _make_app_and_state(role_id: str = "admin"):
 
     state = AppState()
     state.schemas = {role_id: schema}
-    state.contexts = {}
+    state.contexts = {
+        role_id: _context(
+            {
+                "orders": (
+                    "Order",
+                    "default",
+                    {"id": "integer", "region": "varchar", "amount": "integer"},
+                )
+            }
+        )
+    }
     state.rls_contexts = {role_id: RLSContext.empty()}
     state.masking_rules = {}
     state.table_path_maps = {
@@ -128,7 +164,14 @@ class TestSpecEndpoint:
 
         state = AppState()
         state.schemas = {"admin": schema}
-        state.contexts = {}
+        state.contexts = {
+            "admin": _context(
+                {
+                    "orders": ("Order", "sales", {"id": "integer"}),
+                    "products": ("Product", "catalog", {"sku": "varchar"}),
+                }
+            )
+        }
         state.rls_contexts = {"admin": RLSContext.empty()}
         state.masking_rules = {}
         state.table_path_maps = {

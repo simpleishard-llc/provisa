@@ -392,3 +392,68 @@ async def test_a_role_removed_before_the_key_of_a_kept_answer_is_read_is_refused
         monkeypatch, pipe.state, "analyst", lambda: _ask_sql(pipe), _CACHED, None
     )
     assert came_to[0] == "refused"
+
+
+async def _held(p, hint, **kw):
+    return await p.mod.govern_graphql_stream(
+        entry_statement(_PLAIN, [7]),
+        "analyst",
+        state=p.state,
+        cache_hint=hint,
+        deliver=kw.pop("deliver", None),
+        **kw,
+    )
+
+
+async def test_a_graphql_field_that_opted_in_is_governed_and_held(pipe):
+    """The entry that answers a GraphQL request over HTTP is its whole answer, so each root field
+    comes back governed, named as that entry names it, and is routed only when asked to be. Held,
+    it already says what the record of a hit does: its sources, whoever kept the entry."""
+    held = await _held(pipe, _OPT_IN)
+    assert held.route == Route.CACHE and held.route_when_missed is not None and held.answer_parts
+    assert pipe.counts["route"] == pipe.counts["api_lookup"] == 0
+    assert held.sources == {"pg"}
+    keep = pipe.mod.graphql_part_keep(held, pipe.state)
+
+    plan = await pipe.mod.route_held(held, pipe.state)
+    assert plan.route == Route.DIRECT and plan.source_id == "pg" and plan.answer_parts
+    assert plan.route_when_missed is None
+    assert pipe.counts["route"] == 1
+    assert keep is not None and pipe.mod.graphql_part_keep(plan, pipe.state) == keep
+    assert await pipe.mod.route_held(plan, pipe.state) is plan
+    assert pipe.state.response_cache_store.gets == 0  # no raw-SQL entry is read for it
+
+
+async def test_a_graphql_field_that_did_not_opt_in_is_routed_at_once(pipe):
+    plan = await _held(pipe, NO_CACHE_HINT)
+    assert plan.route == Route.DIRECT and plan.route_when_missed is None
+    assert pipe.counts["route"] == 1
+
+
+async def test_a_hit_names_its_sources_where_the_statement_was_never_routed(pipe):
+    """REQ-074: the entry may be another worker's, so no route of this one is there to say."""
+    plan, _ = await _raw(pipe, _CACHED, [7])
+    assert plan.sources == {"pg"}
+    pipe.state.compiled_query_cache = type(pipe.state.compiled_query_cache)()
+    hit, _ = await _raw(pipe, _CACHED, [7])
+    assert hit.route == Route.CACHE and hit.sources == {"pg"}
+
+
+async def test_a_held_graphql_field_whose_role_is_removed_before_it_is_routed_is_refused(
+    pipe, monkeypatch
+):
+    """A miss is routed in the work bound to the model the field was governed on: a role removed
+    since is refused by name, and the refusal recorded for the field's statement (REQ-1386)."""
+    from provisa.audit import pipeline as audit
+    from tests.unit.role_removed import _denials, _remove
+
+    held = await _held(pipe, _OPT_IN)
+    assert held.route_when_missed is not None
+    written = AsyncMock(return_value=None)
+    monkeypatch.setattr(audit, "write_audit", written)
+    _remove(pipe.state, "analyst")
+    with audit_identity_scope("alice", "test"):
+        with pytest.raises(PermissionError, match="'analyst'"):
+            await pipe.mod.route_held(held, pipe.state)
+    assert pipe.counts["route"] == 0
+    assert _denials(written) == [("analyst", entry_statement(_PLAIN, []).text)]

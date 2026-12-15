@@ -1387,7 +1387,7 @@ sources:
 | `path` | 否 | `null` | 檔案式與物件／湖數據來源的檔案路徑或雲端 URI |
 | `base_url` | 否 | `null` | OpenAPI 數據來源的基底 URL |
 | `pool_min` | 否 | `1` | 連線池最小大小 |
-| `pool_max` | 否 | `10` | 連線池最大大小 |
+| `pool_max` | 否 | `10` | 每個 worker 程序向此數據來源開啟的最多連線數；請參閱[到數據來源的連線](how-to-scale.md#connections-to-a-source) |
 | `use_pgbouncer` | 否 | `false` | 經 PgBouncer 路由連線 |
 | `pgbouncer_port` | 否 | `6432` | PgBouncer 連接埠 |
 | `cache_enabled` | 否 | `true` | 啟用 API 回應快取 |

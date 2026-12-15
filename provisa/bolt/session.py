@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, auto
 from collections.abc import Callable
 from typing import Any
@@ -113,53 +113,75 @@ class _OpenResult:
     stats: dict[str, Any]
 
 
+@dataclass
+class _SignIn:
+    """Everything a connection holds for the person signed in on it: who they are, what they may
+    act as and where, and what they have open. It is replaced whole when they leave and before
+    anyone else is let in (:meth:`BoltSession._forget_sign_in`), so nothing here is ever read for
+    the next person on the connection. What a RUN keeps between messages belongs here."""
+
+    user_id: str | None = None
+    # REQ-1266: the org this session's queries route to. Resolved once, lazily, at the first RUN
+    # (auth identity is settled by then) and bound around execution via current_org. None → the
+    # default-org runtime (single-org deployments).
+    org_id: str | None = None
+    org_resolved: bool = False
+    # REQ-1235: the org the presented credential was issued for (a personal access token's),
+    # or None for a credential that names no org. It is the only org such a credential opens.
+    credential_org: str | None = None
+    # The validated identity of a secured session (None unsecured): the principal its RUNs
+    # bind attributes and derived roles for (REQ-1382, REQ-2057).
+    identity: Any = None
+    # All role_ids the authenticated user holds; each surfaces as a "provisa_<role>" database.
+    roles: list[str] = field(default_factory=list)
+    # REQ-1235, REQ-802: signed in to a multi-tenant deployment, whose roles are held org by
+    # org: they are read once the session's org is known (_read_org_roles), by its first RUN.
+    roles_unread: bool = False
+    # What the home database acts as (REQ-2155): the comma-separated set of every held role,
+    # acting as their union; a personal access token's first live scope (REQ-1263).
+    default_role: str | None = None
+    # Active role for the current tx/run, chosen via the Bolt `db` field. Defaults to roles[0].
+    role_id: str | None = None
+    # db selected by the most recent BEGIN (explicit-tx path).
+    tx_db: str | None = None
+    # Buffered result from last RUN: list of column-ordered value lists
+    columns: list[str] = field(default_factory=list)
+    rows: list[list[Any]] = field(default_factory=list)
+    # REQ-1194/REQ-1195: a materialize handle when the last RUN redirected to a sink instead of
+    # buffering rows. Surfaced in the trailing PULL SUCCESS metadata — Bolt's side-channel.
+    redirect: dict | None = None
+    # REQ-670, REQ-2176: what the last RUN wrote, as the trailing summary's ``stats`` (only
+    # the counters that are not zero; empty when it changed nothing or a count is unknown).
+    stats: dict[str, Any] = field(default_factory=dict)
+    # REQ-1905: the request deadline of the RUN in flight — Bolt's own request timeout, ONE
+    # for the request: opened when RUN starts executing, held while its records are pulled,
+    # ended with the last PULL/DISCARD, a RESET or a failure.
+    deadline: request_deadline.Deadline | None = None
+    offset: int = 0
+    # An explicit transaction's results, each named by the qid its RUN's SUCCESS gave: the one
+    # buffered above while open (qid), and those a later RUN set aside unpulled (set_aside).
+    # A driver holds several and pulls each by its qid; qids count from 0 at each BEGIN.
+    qid: int | None = None
+    last_qid: int | None = None  # the transaction's last RUN's: what qid -1 names
+    next_qid: int = 0
+    set_aside: dict[int, _OpenResult] = field(default_factory=dict)
+
+
 class BoltSession:
     def __init__(self, writer: BoltWriter, bolt_version: tuple[int, int]) -> None:
+        # The connection's own, whoever is signed in on it; everything else is the sign-in's.
         self.writer = writer
         self.bolt_version = bolt_version
         self.state = State.AUTHENTICATION
-        self.user_id: str | None = None
-        # REQ-1266: the org this session's queries route to. Resolved once, lazily, at the first RUN
-        # (auth identity is settled by then) and bound around execution via current_org. None → the
-        # default-org runtime (single-org deployments).
-        self.org_id: str | None = None
-        self._org_resolved: bool = False
-        # REQ-1235: the org the presented credential was issued for (a personal access token's),
-        # or None for a credential that names no org. It is the only org such a credential opens.
-        self._credential_org: str | None = None
-        # The validated identity of a secured session (None unsecured): the principal its RUNs
-        # bind attributes and derived roles for (REQ-1382, REQ-2057).
-        self._identity: Any = None
-        # All role_ids the authenticated user holds; each surfaces as a "provisa_<role>" database.
-        self.roles: list[str] = []
-        # What the home database acts as (REQ-2155): the comma-separated set of every held role,
-        # acting as their union; a personal access token's first live scope (REQ-1263).
-        self.default_role: str | None = None
-        # Active role for the current tx/run, chosen via the Bolt `db` field. Defaults to roles[0].
-        self.role_id: str | None = None
-        # db selected by the most recent BEGIN (explicit-tx path).
-        self._tx_db: str | None = None
-        # Buffered result from last RUN: list of column-ordered value lists
-        self._result_columns: list[str] = []
-        self._result_rows: list[list[Any]] = []
-        # REQ-1194/REQ-1195: a materialize handle when the last RUN redirected to a sink instead of
-        # buffering rows. Surfaced in the trailing PULL SUCCESS metadata — Bolt's side-channel.
-        self._result_redirect: dict | None = None
-        # REQ-670, REQ-2176: what the last RUN wrote, as the trailing summary's ``stats`` (only
-        # the counters that are not zero; empty when it changed nothing or a count is unknown).
-        self._result_stats: dict[str, Any] = {}
-        # REQ-1905: the request deadline of the RUN in flight — Bolt's own request timeout, ONE
-        # for the request: opened when RUN starts executing, held while its records are pulled,
-        # ended with the last PULL/DISCARD, a RESET or a failure.
-        self._deadline: request_deadline.Deadline | None = None
-        self._pull_offset: int = 0
-        # An explicit transaction's results, each named by the qid its RUN's SUCCESS gave: the one
-        # buffered above while open (_qid), and those a later RUN set aside unpulled (_set_aside).
-        # A driver holds several and pulls each by its qid; qids count from 0 at each BEGIN.
-        self._qid: int | None = None
-        self._last_qid: int | None = None  # the transaction's last RUN's: what qid -1 names
-        self._next_qid: int = 0
-        self._set_aside: dict[int, _OpenResult] = {}
+        self._sign_in = _SignIn()
+
+    def _forget_sign_in(self) -> None:
+        """Nobody is signed in: every request of the one who was ends, and all that was held for
+        them goes with them. Run by LOGOFF, and by a HELLO or LOGON before it reads a credential,
+        so a sign-in starts from nothing whether or not a LOGOFF came first (REQ-1235)."""
+        self._end_all_requests()
+        self._sign_in = _SignIn()
+        self.state = State.AUTHENTICATION
 
     # ── Response helpers ───────────────────────────────────────────────────────
 
@@ -184,7 +206,7 @@ class BoltSession:
             # seam both Bolt transports (raw TCP and the WebSocket surface) pass through, so
             # neither can be counted twice or missed. Pre-auth messages report no org and are
             # dropped by the meter.
-            report(self.org_id, n)
+            report(self._sign_in.org_id, n)
         return n
 
     def send_success(self, meta: dict | None = None) -> None:
@@ -195,63 +217,63 @@ class BoltSession:
         # redacted with the bare marker, in the model's names of the session's org.
         from provisa.api.engine_error_names import client_text
 
-        said = client_text(message, self.org_id)
+        said = client_text(message, self._sign_in.org_id)
         self._send(pack_message(msg.FAILURE, {"code": code, "message": said}))
         self.state = State.FAILED
         self._end_all_requests()
 
     def _end_request(self) -> None:
-        deadline, self._deadline = self._deadline, None
+        deadline, self._sign_in.deadline = self._sign_in.deadline, None
         if deadline is not None:
             deadline.stop()
-        self._qid = None
+        self._sign_in.qid = None
 
     def _end_all_requests(self) -> None:
         """The buffered result's request and every one set aside in the transaction end."""
         self._end_request()
-        self._last_qid = None
-        set_aside, self._set_aside = self._set_aside, {}
+        self._sign_in.last_qid = None
+        set_aside, self._sign_in.set_aside = self._sign_in.set_aside, {}
         for result in set_aside.values():
             if result.deadline is not None:
                 result.deadline.stop()
 
     def _set_current_aside(self) -> None:
         """The open result of the transaction stays pullable by its qid while another is current."""
-        assert self._qid is not None
-        self._set_aside[self._qid] = _OpenResult(
-            self._result_columns,
-            self._result_rows,
-            self._result_redirect,
-            self._pull_offset,
-            self._deadline,
-            self._result_stats,
+        assert self._sign_in.qid is not None
+        self._sign_in.set_aside[self._sign_in.qid] = _OpenResult(
+            self._sign_in.columns,
+            self._sign_in.rows,
+            self._sign_in.redirect,
+            self._sign_in.offset,
+            self._sign_in.deadline,
+            self._sign_in.stats,
         )
-        self._deadline = None
-        self._qid = None
+        self._sign_in.deadline = None
+        self._sign_in.qid = None
 
     def _select_result(self, meta: dict) -> bool:
         """Make the result a PULL or DISCARD names by its qid the buffered one. -1, or none, is
         the last RUN's. A qid naming no open result of the transaction is refused."""
         qid = meta.get("qid", -1)
         if qid == -1:
-            if self._last_qid is None:  # an auto-commit RUN's: the one buffered
+            if self._sign_in.last_qid is None:  # an auto-commit RUN's: the one buffered
                 return True
-            qid = self._last_qid
-        if qid == self._qid:
+            qid = self._sign_in.last_qid
+        if qid == self._sign_in.qid:
             return True
-        if qid not in self._set_aside:
+        if qid not in self._sign_in.set_aside:
             self.send_failure("Neo.ClientError.Request.Invalid", f"No open result has qid {qid}")
             return False
-        if self._qid is not None:
+        if self._sign_in.qid is not None:
             self._set_current_aside()
-        result = self._set_aside.pop(qid)
-        self._result_columns = result.columns
-        self._result_rows = result.rows
-        self._result_redirect = result.redirect
-        self._result_stats = result.stats
-        self._pull_offset = result.offset
-        self._deadline = result.deadline
-        self._qid = qid
+        result = self._sign_in.set_aside.pop(qid)
+        self._sign_in.columns = result.columns
+        self._sign_in.rows = result.rows
+        self._sign_in.redirect = result.redirect
+        self._sign_in.stats = result.stats
+        self._sign_in.offset = result.offset
+        self._sign_in.deadline = result.deadline
+        self._sign_in.qid = qid
         return True
 
     def _result_done(self) -> None:
@@ -259,15 +281,15 @@ class BoltSession:
         streams on while a result set aside is still open."""
         self._end_request()
         if self.state == State.TX_STREAMING:
-            self.state = State.TX_STREAMING if self._set_aside else State.TX_READY
+            self.state = State.TX_STREAMING if self._sign_in.set_aside else State.TX_READY
         else:
             self.state = State.READY
 
     def _fail_timed_out(self, deadline: request_deadline.Deadline) -> None:
         """REQ-1905: the request outran Bolt's request timeout — a FAILURE naming the transport
         and the setting, and nothing more of its result."""
-        self._result_rows = []
-        self._pull_offset = 0
+        self._sign_in.rows = []
+        self._sign_in.offset = 0
         self.send_failure(
             "Neo.ClientError.Transaction.TransactionTimedOut", str(deadline.expired_error())
         )
@@ -355,23 +377,28 @@ class BoltSession:
                 if principal and (principal in app_state.contexts or "," in principal)
                 else all_roles
             )
-            self._identity = None
+            self._sign_in.identity = None
             if not ordered:
                 return None
-            self.default_role = ordered[0]
+            self._sign_in.default_role = ordered[0]
             return principal or "anonymous", ordered
 
         identity = await self._authenticate(app_state, scheme, principal, credentials)
         if identity is None:
             return None
+        if getattr(app_state, "multitenancy", False):
+            self._sign_in.credential_org = identity.active_org_id
+            self._sign_in.identity = identity
+            self._sign_in.roles_unread = True
+            return identity.user_id, []
         roles = await self._selectable_roles(app_state, identity)
         if not roles:
             return None
         from provisa.auth.held_assignments import default_request
 
-        self.default_role = default_request(app_state, identity, roles[0], roles)
-        self._credential_org = identity.active_org_id
-        self._identity = identity
+        self._sign_in.default_role = default_request(app_state, identity, roles[0], roles)
+        self._sign_in.credential_org = identity.active_org_id
+        self._sign_in.identity = identity
         return identity.user_id, roles
 
     @staticmethod
@@ -411,15 +438,43 @@ class BoltSession:
         except (ValueError, jwt.PyJWTError):
             return None
 
+    def _signed_in(self, resolved: tuple[str, list[str]]) -> None:
+        self._sign_in.user_id, self._sign_in.roles = resolved
+        self._sign_in.role_id = None if self._sign_in.roles_unread else self._sign_in.roles[0]
+        self.state = State.READY
+
+    async def _read_org_roles(self, app_state: Any) -> None:
+        """The roles the session's principal holds in the org it resolved, read there (REQ-1235,
+        REQ-802): what it holds in another org, the deployment's own included, is not held here.
+        One that holds none is refused by name (:class:`NoRoleHeld`)."""
+        from provisa.auth.held_assignments import default_request
+        from provisa.core.request_context import reset_current_org, set_current_org
+
+        org_id = self._bound_org()
+        token = set_current_org(org_id)
+        try:
+            roles = await self._selectable_roles(app_state, self._sign_in.identity, org_id)
+            if not roles:
+                raise NoRoleHeld(self._sign_in.identity.user_id)
+            self._sign_in.default_role = default_request(
+                app_state, self._sign_in.identity, roles[0], roles
+            )
+        finally:
+            reset_current_org(token)
+        self._sign_in.roles = roles
+        self._sign_in.role_id = roles[0]
+        self._sign_in.roles_unread = False
+
     @staticmethod
-    async def _selectable_roles(app_state, identity) -> list[str]:
+    async def _selectable_roles(app_state, identity, org_id: str | None = None) -> list[str]:
         """The roles this identity may select, mapped role first (REQ-273, REQ-551).
 
         The server derives them from the validated identity — the claim-mapped role plus its
         assignments, or a personal access token's scopes its owner still holds, as every transport
         reads them (provisa.auth.held_assignments.sign_in_roles) — and keeps only those that exist
         as compiled contexts. A role the identity does not hold is not
-        selectable, whatever database the client names.
+        selectable, whatever database the client names. ``org_id`` is the org they are read in on
+        a multi-tenant deployment; unnamed, the credential's own.
         """
         from provisa.auth.held_assignments import sign_in_roles
 
@@ -427,7 +482,9 @@ class BoltSession:
             # No admin default: an identity matching no mapping rule is refused, not escalated.
             raise RuntimeError("bolt auth requires auth.default_role to be configured")
         try:
-            _acts_as, ordered = await sign_in_roles(app_state, identity, identity.active_org_id)
+            _acts_as, ordered = await sign_in_roles(
+                app_state, identity, identity.active_org_id if org_id is None else org_id
+            )
         except NoRoleHeld:
             # REQ-120, REQ-802: refused by name, as every wire sign-in refuses it (handle_hello).
             raise
@@ -438,9 +495,9 @@ class BoltSession:
 
     def _bound_org(self) -> str:
         """The org this session resolved (_ensure_org runs before any RUN reaches here)."""
-        if self.org_id is None:
+        if self._sign_in.org_id is None:
             raise RuntimeError("bolt session has no org resolved; _ensure_org must run first")
-        return self.org_id
+        return self._sign_in.org_id
 
     def _meta_role(self, app_state: Any, named: str) -> str:
         from provisa.core.request_context import reset_current_org, set_current_org
@@ -449,7 +506,7 @@ class BoltSession:
         token = set_current_org(self._bound_org())
         try:
             # REQ-2057: a derived role the session's identity holds is named like any role.
-            identity = self._identity
+            identity = self._sign_in.identity
             if identity is None:
                 # Unsecured: a declared derived role named in the set is held, taken at its word
                 # as the HTTP middleware takes X-Provisa-Role's (REQ-1952, REQ-2057).
@@ -458,11 +515,16 @@ class BoltSession:
                 def named_derived() -> dict[str, str]:
                     return named_unsecured(role_names(named), declared_derived_roles(app_state))[1]
 
-                return resolve_requested_role(app_state, set(self.roles), named, named_derived)
+                return resolve_requested_role(
+                    app_state, set(self._sign_in.roles), named, named_derived
+                )
             from provisa.auth.derived_roles import principal_of
 
             return resolve_requested_role(
-                app_state, set(self.roles), named, lambda: principal_of(app_state, identity)[1]
+                app_state,
+                set(self._sign_in.roles),
+                named,
+                lambda: principal_of(app_state, identity)[1],
             )
         finally:
             reset_current_org(token)
@@ -472,11 +534,11 @@ class BoltSession:
         on every transport. An unsecured session has no principal: nothing is bound."""
         import contextlib
 
-        if self._identity is None:
+        if self._sign_in.identity is None:
             return contextlib.nullcontext()
         from provisa.auth.derived_roles import principal_scope
 
-        return principal_scope(app_state, self._identity, role_id)
+        return principal_scope(app_state, self._sign_in.identity, role_id)
 
     async def _probed(self, refused: Any, database_org: Any) -> None:  # REQ-2076
         """A role named that the session's principal does not hold: a security event. The session
@@ -492,9 +554,9 @@ class BoltSession:
         peer = get_extra_info("peername") if get_extra_info is not None else None
         await role_probe.record(
             role_probe.probe_of(
-                self._identity,
+                self._sign_in.identity,
                 refused,
-                org_id=self.org_id,
+                org_id=self._sign_in.org_id,
                 transport="bolt",
                 endpoint="RUN",
                 client=None if not peer else str(peer[0]),
@@ -512,7 +574,7 @@ class BoltSession:
 
         token = set_current_org(self._bound_org())
         try:
-            identity = self._identity
+            identity = self._sign_in.identity
             if identity is None:
                 declared = declared_derived_roles(app_state)
                 return lambda name: bool(named_unsecured([name], declared)[1])
@@ -540,12 +602,12 @@ class BoltSession:
         """
         from provisa.security.meta_role import RoleNotHeld, is_meta_role_id
 
-        if not self.roles:
+        if not self._sign_in.roles:
             return None
         if not db or db in ("system", "provisa", "neo4j"):
-            if self.default_role is None:
+            if self._sign_in.default_role is None:
                 raise RuntimeError("bolt session holds roles but no home role was resolved")
-            return self.default_role, False
+            return self._sign_in.default_role, False
         for prefix, include_ops in (("provisa_ops_", True), ("provisa_", False)):
             if isinstance(db, str) and db.startswith(prefix):
                 named = [r.strip() for r in db[len(prefix) :].split(",") if r.strip()]
@@ -554,11 +616,12 @@ class BoltSession:
                 unheld = [
                     r
                     for r in named
-                    if r not in self.roles and not (derived_held is not None and derived_held(r))
+                    if r not in self._sign_in.roles
+                    and not (derived_held is not None and derived_held(r))
                 ]
                 if named and unheld:
                     # REQ-2076: a role named that the caller does not hold, not an unknown name.
-                    raise RoleNotHeld(unheld[0], set(self.roles))
+                    raise RoleNotHeld(unheld[0], set(self._sign_in.roles))
                 if named:
                     return ",".join(named), include_ops
                 return None
@@ -567,6 +630,7 @@ class BoltSession:
     # ── Message handlers ───────────────────────────────────────────────────────
 
     async def handle_hello(self, fields: list[Any]) -> None:
+        self._forget_sign_in()
         # Bolt 4.x: HELLO carries credentials; Bolt 5.x: HELLO has no credentials (LOGON follows)
         meta: dict = fields[0] if fields and isinstance(fields[0], dict) else {}
         major, _ = self.bolt_version
@@ -595,12 +659,8 @@ class BoltSession:
                     f"Invalid credentials for principal {principal!r}",
                 )
                 return
-            self.user_id, self.roles = resolved
-            self.role_id = self.roles[0]
-            self.state = State.READY
-        else:
-            # Bolt 5.x: wait for LOGON
-            self.state = State.AUTHENTICATION
+            self._signed_in(resolved)
+        # Bolt 5.x: nobody is signed in until LOGON
 
         self.send_success(
             {
@@ -611,6 +671,7 @@ class BoltSession:
         )
 
     async def handle_logon(self, fields: list[Any]) -> None:
+        self._forget_sign_in()
         meta: dict = fields[0] if fields and isinstance(fields[0], dict) else {}
         principal = meta.get("principal", "")
         credentials = meta.get("credentials", "")
@@ -636,19 +697,11 @@ class BoltSession:
                 f"Invalid credentials for principal {principal!r}",
             )
             return
-        self.user_id, self.roles = resolved
-        self.role_id = self.roles[0]
-        self.state = State.READY
+        self._signed_in(resolved)
         self.send_success({})
 
     def handle_logoff(self) -> None:
-        self.user_id = None
-        self._credential_org = None
-        self._identity = None
-        self.roles = []
-        self.default_role = None
-        self.role_id = None
-        self.state = State.AUTHENTICATION
+        self._forget_sign_in()
         self.send_success({})
 
     def close(self) -> None:
@@ -666,8 +719,8 @@ class BoltSession:
 
         user_id, claims = (
             (graph_session.ANONYMOUS, [])
-            if self._identity is None
-            else graph_session.principal(app_state, self._identity)
+            if self._sign_in.identity is None
+            else graph_session.principal(app_state, self._sign_in.identity)
         )
         return graph_session.session_for(app_state, user_id, claims, writes=writes)
 
@@ -689,12 +742,16 @@ class BoltSession:
 
     def handle_reset(self) -> None:
         self._end_all_requests()
-        self._result_columns = []
-        self._result_rows = []
-        self._result_redirect = None
-        self._pull_offset = 0
+        self._sign_in.columns = []
+        self._sign_in.rows = []
+        self._sign_in.redirect = None
+        self._sign_in.offset = 0
         if self.state != State.DEFUNCT:
-            self.state = State.READY if self.role_id else State.AUTHENTICATION
+            self.state = (
+                State.READY
+                if self._sign_in.role_id or self._sign_in.roles_unread
+                else State.AUTHENTICATION
+            )
         self.send_success({})
 
     def handle_begin(self, fields: list[Any]) -> None:
@@ -702,9 +759,9 @@ class BoltSession:
             self.send_ignored()
             return
         meta: dict = fields[0] if fields and isinstance(fields[0], dict) else {}
-        self._tx_db = meta.get("db")
-        self._next_qid = 0
-        self._last_qid = None
+        self._sign_in.tx_db = meta.get("db")
+        self._sign_in.next_qid = 0
+        self._sign_in.last_qid = None
         self.state = State.TX_READY
         self.send_success({})
 
@@ -712,7 +769,7 @@ class BoltSession:
         if self.state == State.FAILED:
             self.send_ignored()
             return
-        self._tx_db = None
+        self._sign_in.tx_db = None
         self._end_all_requests()
         self.state = State.READY
         self.send_success({"bookmark": _bookmark()})
@@ -721,7 +778,7 @@ class BoltSession:
         if self.state == State.FAILED:
             self.send_ignored()
             return
-        self._tx_db = None
+        self._sign_in.tx_db = None
         self._end_all_requests()
         self.state = State.READY
         self.send_success({})
@@ -747,9 +804,9 @@ class BoltSession:
 
         # Called only for an authenticated session on a multi-tenant deployment, which always has
         # a platform plane and a user.
-        assert app_state.admin_db is not None and self.user_id is not None
+        assert app_state.admin_db is not None and self._sign_in.user_id is not None
         async with app_state.admin_db.acquire() as conn:
-            result = await conn.execute_core(bindable_memberships(self.user_id))
+            result = await conn.execute_core(bindable_memberships(self._sign_in.user_id))
             return sorted(dict(r._mapping)["org_id"] for r in result.fetchall())
 
     async def _ensure_org(self, database_org: str | None = None) -> None:
@@ -766,10 +823,10 @@ class BoltSession:
         A session is bound to one org: a later database naming another is refused."""
         from provisa.api.org_resolve import OrgResolutionError
 
-        if self._org_resolved:
-            if database_org is not None and database_org != self.org_id:
+        if self._sign_in.org_resolved:
+            if database_org is not None and database_org != self._sign_in.org_id:
                 raise OrgResolutionError(
-                    f"this session is bound to org {self.org_id!r}; "
+                    f"this session is bound to org {self._sign_in.org_id!r}; "
                     f"open a new session for {database_org!r}"
                 )
             return
@@ -780,30 +837,30 @@ class BoltSession:
             # A single-tenant deployment has one org, and nothing names it or opens another
             # (REQ-1235): there is no cross-org right to judge, so no holdings are read.
             can_act_any_org = False
-        elif self._identity is None:
+        elif self._sign_in.identity is None:
             # Unsecured: the roles a driver names are taken at their word, as the HTTP middleware
             # takes X-Provisa-Role's (REQ-1952); there is no principal to read holdings for.
             can_act_any_org = can_act_cross_org(
-                capabilities_for_claims(self.roles, app_state.platform_roles)
+                capabilities_for_claims(self._sign_in.roles, app_state.platform_roles)
             )
         else:
             # REQ-1337, REQ-802: the cross_org RIGHT of the roles the principal holds on the
             # platform plane -- never the role name, and never the session's selectable roles.
-            can_act_any_org = await may_act_cross_org(app_state, self._identity)
+            can_act_any_org = await may_act_cross_org(app_state, self._sign_in.identity)
         org_id = await resolve_session_org(
             app_state,
-            user_id=self.user_id,
+            user_id=self._sign_in.user_id,
             can_act_any_org=can_act_any_org,
             requested_org=org_named_by_host_or_database(self._requested_org(), database_org),
-            credential_org=self._credential_org,
+            credential_org=self._sign_in.credential_org,
             named_by=(
                 "use the database <org>.provisa_<role>, or connect over TLS to the org's own "
                 "hostname (<org>.<domain>)"
             ),
         )
         await ensure_serving_runtime(org_id)
-        self.org_id = org_id
-        self._org_resolved = True
+        self._sign_in.org_id = org_id
+        self._sign_in.org_resolved = True
 
     @_in_request_span(_tracer, "bolt.run", transport="bolt")  # REQ-1910
     async def handle_run(self, fields: list[Any]) -> None:
@@ -812,7 +869,7 @@ class BoltSession:
         extra: dict = fields[2] if len(fields) > 2 and isinstance(fields[2], dict) else {}
 
         # db selection: autocommit RUN carries `db` in extra; explicit-tx inherits BEGIN's db.
-        db = extra.get("db", self._tx_db)
+        db = extra.get("db", self._sign_in.tx_db)
         # REQ-1235: under multi-tenancy the database name carries the org, <org>.provisa_<role>.
         from provisa.api.app import state as _app_state
         from provisa.api.org_resolve import OrgResolutionError
@@ -828,7 +885,7 @@ class BoltSession:
         from provisa.security.meta_role import RoleNotHeld
 
         derived_held: Callable[[str], bool] | None = None
-        if self.roles and self.state != State.FAILED:
+        if (self._sign_in.roles or self._sign_in.roles_unread) and self.state != State.FAILED:
             # A derived role the session holds is known only in its org (REQ-2057, REQ-1952): the
             # org is resolved before the database's roles are checked.
             try:
@@ -836,15 +893,21 @@ class BoltSession:
             except OrgResolutionError as exc:
                 self.send_failure("Neo.ClientError.Security.Forbidden", str(exc))
                 return
+            if self._sign_in.roles_unread:
+                try:
+                    await self._read_org_roles(_app_state)
+                except NoRoleHeld as refused:
+                    self.send_failure("Neo.ClientError.Security.Unauthorized", str(refused))
+                    return
             derived_held = self._derived_held(_app_state)
         try:
-            resolved = self._resolve_db(db, derived_held) if self.roles else None
+            resolved = self._resolve_db(db, derived_held) if self._sign_in.roles else None
         except RoleNotHeld as refused:
             await self._probed(refused, database_org)
             return
         if (
             resolved is None
-            and self.roles
+            and self._sign_in.roles
             and self.state != State.FAILED
             and isinstance(db, str)
             and databases.may_be_created(db)
@@ -865,7 +928,7 @@ class BoltSession:
             self.send_ignored()
             return
 
-        if not self.roles:
+        if not self._sign_in.roles:
             self.send_failure("Neo.ClientError.Security.Unauthorized", "Not authenticated")
             return
 
@@ -887,12 +950,12 @@ class BoltSession:
             self.send_failure("Neo.ClientError.Security.Forbidden", str(exc))
             return
         # REQ-2076: an IdP-signed principal whose token access to the org is suspended.
-        if await role_probe.suspended(self._identity, self.org_id, "bolt"):
+        if await role_probe.suspended(self._sign_in.identity, self._sign_in.org_id, "bolt"):
             self.send_failure("Neo.ClientError.Security.Forbidden", role_probe.NOT_PERMITTED)
             self.state = State.DEFUNCT
             return
 
-        if "," in role_id or role_id not in self.roles:
+        if "," in role_id or role_id not in self._sign_in.roles:
             # A set of held roles, or a held derived role, acts as their meta-role, built in this
             # session's org.
             try:
@@ -945,8 +1008,8 @@ class BoltSession:
         # REQ-074/REQ-1386: attribute this RUN's governed statements to the authenticated principal.
         # Bolt executes on the event loop (no thread hop), so a plain scope binds it. A connection
         # that named no principal (an unsecured deployment) is audited as the anonymous one.
-        _audit_scope = audit_identity_scope(self.user_id or ANONYMOUS_USER, "bolt")
-        if self._qid is not None:
+        _audit_scope = audit_identity_scope(self._sign_in.user_id or ANONYMOUS_USER, "bolt")
+        if self._sign_in.qid is not None:
             # Another RUN of the transaction: its open result stays pullable by its qid.
             self._set_current_aside()
         else:
@@ -980,7 +1043,7 @@ class BoltSession:
                             database=db,
                             parameters=parameters,
                             multitenancy=multitenant,
-                            org_id=self.org_id,
+                            org_id=self._sign_in.org_id,
                         )
                         redirect = None
                     else:
@@ -989,7 +1052,7 @@ class BoltSession:
                             parameters,
                             role_id,
                             include_ops=include_ops,
-                            roles=self.roles,
+                            roles=self._sign_in.roles,
                             orgs=member_orgs,
                             deliver=delivery,
                         )
@@ -1030,22 +1093,25 @@ class BoltSession:
                 shield.quiesce()
             reset_current_org(_org_token)
 
-        self._result_columns = columns
-        self._result_rows = rows
-        self._result_redirect = redirect
-        self._result_stats = {} if counted.unknown else counted.stats()
-        self._pull_offset = 0
-        self._deadline = deadline  # held until the records have been pulled
+        self._sign_in.columns = columns
+        self._sign_in.rows = rows
+        self._sign_in.redirect = redirect
+        self._sign_in.stats = {} if counted.unknown else counted.stats()
+        self._sign_in.offset = 0
+        self._sign_in.deadline = deadline  # held until the records have been pulled
 
         in_tx = self.state in (State.TX_READY, State.TX_STREAMING)
         self.state = State.TX_STREAMING if in_tx else State.STREAMING
         meta: dict = {"fields": columns, "t_first": 0}
         if in_tx:
-            self._qid, self._next_qid = self._next_qid, self._next_qid + 1
-            self._last_qid = self._qid
-            meta["qid"] = self._qid
+            self._sign_in.qid, self._sign_in.next_qid = (
+                self._sign_in.next_qid,
+                self._sign_in.next_qid + 1,
+            )
+            self._sign_in.last_qid = self._sign_in.qid
+            meta["qid"] = self._sign_in.qid
         else:
-            self._last_qid = None
+            self._sign_in.last_qid = None
         notifications = [
             {
                 "code": f"Provisa.{w.code}",
@@ -1102,7 +1168,10 @@ class BoltSession:
         n = meta.get("n", -1)
 
         log.debug(
-            "[BOLT] PULL n=%d offset=%d total_rows=%d", n, self._pull_offset, len(self._result_rows)
+            "[BOLT] PULL n=%d offset=%d total_rows=%d",
+            n,
+            self._sign_in.offset,
+            len(self._sign_in.rows),
         )
         # REQ-1885: send_record's per-row report() call is batched into one call per PULL below —
         # egress metering (REQ-1452/REQ-1455) is a summed byte count with no per-row granularity
@@ -1110,10 +1179,10 @@ class BoltSession:
         # egress-meter lock per row. The per-row DEBUG log is gated the same way _send gates its own.
         rows_sent = 0
         batch_bytes = 0
-        deadline = self._deadline
+        deadline = self._sign_in.deadline
         timed_out = False
         try:
-            while self._pull_offset < len(self._result_rows):
+            while self._sign_in.offset < len(self._sign_in.rows):
                 if n != -1 and rows_sent >= n:
                     break
                 # REQ-1905: the record stream is part of the request. Checked as each run of
@@ -1125,11 +1194,11 @@ class BoltSession:
                 ):
                     timed_out = True
                     break
-                row = self._result_rows[self._pull_offset]
+                row = self._sign_in.rows[self._sign_in.offset]
                 if log.isEnabledFor(logging.DEBUG):
                     log.debug("[BOLT] PULL sending record row=%r", row)
                 batch_bytes += self.send_record(row, meter=False)
-                self._pull_offset += 1
+                self._sign_in.offset += 1
                 rows_sent += 1
         finally:
             # Reported even on a mid-batch exception, so bytes for rows actually written are never
@@ -1137,23 +1206,23 @@ class BoltSession:
             if batch_bytes:
                 from provisa.core.egress import report
 
-                report(self.org_id, batch_bytes)
+                report(self._sign_in.org_id, batch_bytes)
 
         if timed_out and deadline is not None:
             self._fail_timed_out(deadline)
             return
 
-        has_more = self._pull_offset < len(self._result_rows)
+        has_more = self._sign_in.offset < len(self._sign_in.rows)
         auto_commit = self.state == State.STREAMING
         if not has_more:
             self._result_done()
         summary: dict = {"has_more": has_more, "t_last": 0, "type": "r"}
         if not has_more and auto_commit:
             summary["bookmark"] = _bookmark()  # an auto-commit unit of work ends here
-        if not has_more and self._result_redirect is not None:
-            summary["redirect"] = self._result_redirect  # REQ-1194/REQ-1195
-        if not has_more and self._result_stats:
-            summary["stats"] = self._result_stats
+        if not has_more and self._sign_in.redirect is not None:
+            summary["redirect"] = self._sign_in.redirect  # REQ-1194/REQ-1195
+        if not has_more and self._sign_in.stats:
+            summary["stats"] = self._sign_in.stats
         self.send_success(summary)
 
     def handle_discard(self, fields: list[Any]) -> None:
@@ -1165,18 +1234,18 @@ class BoltSession:
             return
         n = meta.get("n", -1)
         if n == -1:
-            self._pull_offset = len(self._result_rows)
+            self._sign_in.offset = len(self._sign_in.rows)
         else:
-            self._pull_offset = min(self._pull_offset + n, len(self._result_rows))
-        has_more = self._pull_offset < len(self._result_rows)
+            self._sign_in.offset = min(self._sign_in.offset + n, len(self._sign_in.rows))
+        has_more = self._sign_in.offset < len(self._sign_in.rows)
         auto_commit = self.state == State.STREAMING
         if not has_more:
             self._result_done()
         summary: dict = {"has_more": has_more}
         if not has_more and auto_commit:
             summary["bookmark"] = _bookmark()
-        if not has_more and self._result_stats:
-            summary["stats"] = self._result_stats
+        if not has_more and self._sign_in.stats:
+            summary["stats"] = self._sign_in.stats
         self.send_success(summary)
 
     def handle_route(self) -> None:

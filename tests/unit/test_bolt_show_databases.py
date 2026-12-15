@@ -68,11 +68,11 @@ def _make_session(
 
     writer = _FakeWriter()
     session = BoltSession(writer, bolt_version)  # type: ignore[arg-type]
-    session.roles = list(roles)
-    session.role_id = roles[0] if roles else None
+    session._sign_in.roles = list(roles)
+    session._sign_in.role_id = roles[0] if roles else None
     # The home database a sign-in holding ``roles`` resolves (REQ-2155): their union, written as
     # the set of roles held; one role, that role (held_assignments.default_request).
-    session.default_role = ",".join(roles) if roles else None
+    session._sign_in.default_role = ",".join(roles) if roles else None
     if not graph_session:
         session._graph_session = _held_in_memory()  # type: ignore[method-assign]
     return session, writer

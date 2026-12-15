@@ -154,9 +154,11 @@ async def org(monkeypatch, control_plane, tmp_path):
     return types.SimpleNamespace(db=db, engine=engine)
 
 
-async def _register(table: str, kept: dict[str, list[str]] | None = None) -> Any:
+async def _register(
+    table: str, kept: dict[str, list[str]] | None = None, key: str | None = None
+) -> Any:
     """``table`` registered with every column the adapter lists, each type left for the
-    registration to read from the source."""
+    registration to read from the source, ``key`` marked as its primary key when given."""
     result = await schema_mutation_ops.register_table(
         _info(),
         TableInput(
@@ -165,7 +167,12 @@ async def _register(table: str, kept: dict[str, list[str]] | None = None) -> Any
             schema_name=SCHEMA,
             table_name=table,
             columns=[
-                ColumnInput(name=name, visible_to=["agent"], supplied_tags=(kept or {}).get(name))
+                ColumnInput(
+                    name=name,
+                    visible_to=["agent"],
+                    supplied_tags=(kept or {}).get(name),
+                    is_primary_key=name == key,
+                )
                 for name, _ in COLUMNS[table]
             ],
         ),
@@ -220,9 +227,14 @@ async def test_a_tag_removed_before_saving_is_not_applied_and_does_not_return(or
     assert await _prose(org.db) == left
 
 
-def _config(table: str, *, typed: bool) -> dict:
+def _config(table: str, *, typed: bool, key: str | None) -> dict:
     columns = [
-        {"name": name, "visible_to": ["agent"], **({"data_type": kind} if typed else {})}
+        {
+            "name": name,
+            "visible_to": ["agent"],
+            **({"data_type": kind} if typed else {}),
+            **({"is_primary_key": True} if name == key else {}),
+        }
         for name, kind in COLUMNS[table]
     ]
     return {
@@ -257,13 +269,16 @@ def _config(table: str, *, typed: bool) -> dict:
     }
 
 
-async def _apply(db, monkeypatch, table: str, *, typed: bool = True) -> None:
-    """``table`` loaded from a configuration, which states no key."""
+async def _apply(
+    db, monkeypatch, table: str, *, typed: bool = True, key: str | None = None
+) -> None:
+    """``table`` loaded from a configuration, which states ``key`` as its primary key or, with
+    none given, states no key."""
     from provisa.core.config_loader import apply_config, parse_config_dict
 
     monkeypatch.setenv("SNOW_TEST_SECRET", "pw")
     async with db.acquire() as conn:
-        await apply_config(parse_config_dict(_config(table, typed=typed)), conn)
+        await apply_config(parse_config_dict(_config(table, typed=typed, key=key)), conn)
 
 
 async def _key(db, table: str) -> list[str]:
@@ -282,6 +297,17 @@ async def _key(db, table: str) -> list[str]:
 async def test_a_configuration_that_states_no_key_registers_the_record_key(org, monkeypatch, table):
     await _apply(org.db, monkeypatch, table)
     assert await _key(org.db, table) == ["sys_id"]
+
+
+async def test_a_key_the_registration_states_stays_the_only_one(org):
+    await _register("incident", key="number")
+    assert await _key(org.db, "incident") == ["number"]
+
+
+async def test_a_key_the_configuration_states_stays_the_only_one(org, monkeypatch):
+    for _ in range(2):  # applied, and applied again over the registered table
+        await _apply(org.db, monkeypatch, "incident", key="number")
+        assert await _key(org.db, "incident") == ["number"]
 
 
 async def test_a_configuration_tags_them_once_and_a_reapply_never_returns_a_removed_one(

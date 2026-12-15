@@ -1004,6 +1004,13 @@ class _StreamedField:
         self.libpq_columns: list[tuple[int, Any]] | None = None  # PlanRows.libpq_columns
         self.scratch = plan.scratch  # the tables landed for the plan alone, until it is run
 
+    async def route(self) -> None:
+        """Route the plan, when it was held for the cache's answer and there is none."""
+        from provisa.pgwire._pipeline import route_held
+
+        self.plan = await route_held(self.plan, self.state)
+        self.scratch = self.plan.scratch
+
     async def open(self) -> Any:  # noqa: ANN401 — a PlanRows
         """The plan's rows, read by its terminal."""
         from provisa.pgwire._pipeline import open_plan_rows
@@ -1162,11 +1169,12 @@ async def _streamed_answer(  # REQ-2399
 ) -> Response:
     """A GraphQL answer over HTTP, never held whole (REQ-2399): each root field governed as a
     read that streams (``govern_graphql_stream``); a request the response cache keeps an answer
-    for is streamed from that entry's parts; otherwise each root list's rows are read from its
-    cursor, written by the field writer as they arrive and landed as a part
-    (``PartsStore.land``), and once every part is landed -- the status and errors known -- the
-    body is streamed from them and the answer kept (or its parts deleted) after it is sent. The
-    scratch tables of a field that is not read are dropped however the answer ends (REQ-1986)."""
+    for is streamed from that entry's parts, before any field is routed or its tables landed
+    (REQ-1897); otherwise each root list's rows are read from its cursor, written by the field
+    writer as they arrive and landed as a part (``PartsStore.land``), and once every part is
+    landed -- the status and errors known -- the body is streamed from them and the answer kept
+    (or its parts deleted) after it is sent. The scratch tables of a field that is not read are
+    dropped however the answer ends (REQ-1986)."""
     fields: list[_StreamedField] = []
     try:
         return await _answer_of_parts(fields, prepared, ctx, state, role_id, field_args)
@@ -1211,22 +1219,36 @@ async def _answer_of_parts(  # REQ-2399
     if observed is not None:
         observed.fields = fields  # REQ-2404
     parts = await answer_parts(state, _response_cache_org_id(state), **_PART_SIZES)
-    keep = answer_keep([graphql_part_keep(f.plan, state) for f in fields], _field_shape(prepared))
-    if keep is not None:
-        kept = await parts.kept(keep.key)
-        if kept is not None:
-            for n, f in enumerate(fields):
-                f.drop_unread()
-                note_request_route("cache")  # REQ-074: the field is answered by the cache
-                await finalize_audit(
-                    f.plan, 200, state, cache_hit=True, cache_entry=kept.cached, cache_statement=n
-                )
-            note_request_rows(kept.rows)  # REQ-074: the rows the kept answer holds
-            # Answered under this request's root names: an alias reads the same answer (REQ-544).
-            named = kept.named([c.root_field for c in prepared])
-            if observed is not None:
-                observed.hit = kept.cached  # REQ-2404
-            return StreamedDocument(named.body(), headers=build_cache_headers(kept.cached))
+    shape = _field_shape(prepared)
+
+    def _keep() -> Any:  # noqa: ANN401 — a cache.parts.Keep or None
+        return answer_keep([graphql_part_keep(f.plan, state) for f in fields], shape)
+
+    # REQ-1897: the kept answer is looked for before any field is routed. A field the pipeline did
+    # not hold for it (one that reads a row-level table by no key, REQ-1915) is routed already,
+    # and may be refused: the answer is then looked for once every field is routed.
+    held = all(f.plan.route_when_missed is not None for f in fields)
+    keep = _keep() if held else None
+    kept = None if keep is None else await parts.kept(keep.key)
+    if kept is None:
+        for f in fields:
+            await f.route()
+        keep = _keep()
+        if not held and keep is not None:
+            kept = await parts.kept(keep.key)
+    if kept is not None:
+        for n, f in enumerate(fields):
+            f.drop_unread()
+            note_request_route("cache")  # REQ-074: the field is answered by the cache
+            await finalize_audit(
+                f.plan, 200, state, cache_hit=True, cache_entry=kept.cached, cache_statement=n
+            )
+        note_request_rows(kept.rows)  # REQ-074: the rows the kept answer holds
+        # Answered under this request's root names: an alias reads the same answer (REQ-544).
+        named = kept.named([c.root_field for c in prepared])
+        if observed is not None:
+            observed.hit = kept.cached  # REQ-2404
+        return StreamedDocument(named.body(), headers=build_cache_headers(kept.cached))
     roots = []
     for f in fields:
         note_request_route(cast(Route, f.plan.route).name.lower())  # REQ-074

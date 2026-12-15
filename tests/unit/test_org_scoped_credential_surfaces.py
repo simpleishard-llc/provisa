@@ -138,21 +138,21 @@ class TestBolt:
         from provisa.bolt.session import BoltSession
 
         monkeypatch.setattr("provisa.api.app.state", _State(), raising=False)
-        session = BoltSession.__new__(BoltSession)
-        session._org_resolved = False
-        session.org_id = None
-        session.user_id = "u1"
-        session.roles = []
+        session = BoltSession(None, (5, 4))  # type: ignore[arg-type]
+        session._sign_in.org_resolved = False
+        session._sign_in.org_id = None
+        session._sign_in.user_id = "u1"
+        session._sign_in.roles = []
         # A signed-in session holds the identity its credential resolved to.
-        session._identity = _identity()
-        session._credential_org = "acme"
+        session._sign_in.identity = _identity()
+        session._sign_in.credential_org = "acme"
         monkeypatch.setattr(session, "_requested_org", lambda: requested)
         return session
 
     async def test_the_credentials_org_is_bound(self, monkeypatch):
         session = self._session(monkeypatch, None)
         await session._ensure_org()
-        assert session.org_id == "acme"
+        assert session._sign_in.org_id == "acme"
 
     async def test_another_org_named_by_sni_is_refused(self, monkeypatch):
         session = self._session(monkeypatch, "beta")
@@ -173,8 +173,8 @@ class TestBolt:
         async def _authenticated(_state, _scheme, _principal, _credentials):
             return _identity()
 
-        session = BoltSession.__new__(BoltSession)
-        session._credential_org = None
+        session = BoltSession(None, (5, 4))  # type: ignore[arg-type]
+        session._sign_in.credential_org = None
         monkeypatch.setattr(BoltSession, "_authenticate", staticmethod(_authenticated))
 
         async def _selectable(_state, _identity):
@@ -182,7 +182,7 @@ class TestBolt:
 
         monkeypatch.setattr(BoltSession, "_selectable_roles", staticmethod(_selectable))
         assert await session._resolve_user("bearer", "", "token") == ("u1", ["analyst"])
-        assert session._credential_org == "acme"
+        assert session._sign_in.credential_org == "acme"
 
 
 # --- a person's own token, no org named ----------------------------------------------------------
@@ -232,13 +232,13 @@ class TestAnUnnamedOrgIsRefused:
         from provisa.bolt.session import BoltSession
 
         monkeypatch.setattr("provisa.api.app.state", _OneOrgState(), raising=False)
-        session = BoltSession.__new__(BoltSession)
-        session._org_resolved = False
-        session.org_id = None
-        session.user_id = "u1"
-        session.roles = []
-        session._identity = _person()
-        session._credential_org = None
+        session = BoltSession(None, (5, 4))  # type: ignore[arg-type]
+        session._sign_in.org_resolved = False
+        session._sign_in.org_id = None
+        session._sign_in.user_id = "u1"
+        session._sign_in.roles = []
+        session._sign_in.identity = _person()
+        session._sign_in.credential_org = None
         monkeypatch.setattr(session, "_requested_org", lambda: None)
         with pytest.raises(OrgResolutionError, match="org's own hostname"):
             await session._ensure_org()
@@ -290,16 +290,16 @@ class TestSingleTenantNeverReferencesAnOrg:
         from provisa.bolt.session import BoltSession
 
         monkeypatch.setattr("provisa.api.app.state", _SingleTenantState(), raising=False)
-        session = BoltSession.__new__(BoltSession)
-        session._org_resolved = False
-        session.org_id = None
-        session.user_id = "u1"
-        session.roles = []
-        session._identity = _person()
-        session._credential_org = None
+        session = BoltSession(None, (5, 4))  # type: ignore[arg-type]
+        session._sign_in.org_resolved = False
+        session._sign_in.org_id = None
+        session._sign_in.user_id = "u1"
+        session._sign_in.roles = []
+        session._sign_in.identity = _person()
+        session._sign_in.credential_org = None
         monkeypatch.setattr(session, "_requested_org", lambda: None)
         await session._ensure_org()
-        assert session.org_id == "root"
+        assert session._sign_in.org_id == "root"
 
 
 # --- MCP names an org the way HTTP does --------------------------------------------------------
