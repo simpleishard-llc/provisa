@@ -327,19 +327,35 @@ def cells(result: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def claims(result: Mapping[str, Any]) -> dict[str, Any]:
-    """The figures the two claims rest on: at one client, how many cells Provisa adds less than
-    1 ms to the median and to the 95th percentile; under load, Provisa's share of the raw
-    requests a second, lowest and highest; and whether every check of the rows passed."""
+    """The figures the findings rest on.
+
+    ``passthrough``: "close to passthrough" means Provisa adds less than 1 ms to a request
+    (maintainer 2026-12-15), so it rests on the one-client cells only: how many add less than 1 ms
+    to the median and to the 95th percentile, and what they add. It is not a throughput claim.
+
+    ``throughput``, its own finding: under load, Provisa's share of the raw requests a second, and
+    in every cell Provisa's own CPU per request against PostgreSQL's on the raw side, each lowest
+    and highest. Then whether every check of the rows passed, and the errors."""
     every = cells(result)
     alone = [c for c in every if c["clients"] == 1]
     loaded = [c for c in every if c["clients"] > 1]
     shares = [c["difference"]["rps_share"] for c in loaded]
+    cpu = [
+        c[PROVISA]["cpu_ms_per_request"]["provisa"] / c[RAW]["cpu_ms_per_request"]["postgresql"]
+        for c in every
+    ]
     return {
-        "cells_at_one_client": len(alone),
-        "added_p50_under_1ms": sum(c["difference"]["p50_ms"] < 1.0 for c in alone),
-        "added_p95_under_1ms": sum(c["difference"]["p95_ms"] < 1.0 for c in alone),
-        "added_p50_ms": [round(c["difference"]["p50_ms"], 3) for c in alone],
-        "rps_share_under_load": [min(shares), max(shares)] if shares else None,
+        "passthrough": {
+            "cells_at_one_client": len(alone),
+            "added_p50_under_1ms": sum(c["difference"]["p50_ms"] < 1.0 for c in alone),
+            "added_p95_under_1ms": sum(c["difference"]["p95_ms"] < 1.0 for c in alone),
+            "added_p50_ms": [round(c["difference"]["p50_ms"], 3) for c in alone],
+            "added_p95_ms": [round(c["difference"]["p95_ms"], 3) for c in alone],
+        },
+        "throughput": {
+            "rps_share_under_load": [min(shares), max(shares)] if shares else None,
+            "provisa_cpu_per_raw_postgresql_cpu": [min(cpu), max(cpu)],
+        },
         "same_rows": all(check["same"] for check in result["checks"]),
         "errors": sum(c[side]["errors"] for c in every for side in (RAW, PROVISA)),
     }
