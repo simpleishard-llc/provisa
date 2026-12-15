@@ -71,6 +71,8 @@ NAMES: dict[str, dict[str, str]] = {
         "dropoffs": "dropoffTrips",
         "pickup_zone": "pickupZone",
         "dropoff_zone": "dropoffZone",
+        "parents": "pb__benchParents",
+        "children": "children",
     },
     "hasura": {
         "zones": "taxi_zones",
@@ -80,6 +82,8 @@ NAMES: dict[str, dict[str, str]] = {
         "dropoffs": "dropoff_trips",
         "pickup_zone": "pickup_zone",
         "dropoff_zone": "dropoff_zone",
+        "parents": "bench_parents",
+        "children": "children",
     },
 }
 TYPES = {
@@ -543,6 +547,37 @@ KINDS: dict[str, Kind] = {
         counted=tlc.ZONE_KEY,
     ),
 }
+# Many parents (REQ-2404, the form of a nested read follows the indexes): PARENTS rows with CHILDREN
+# children each (nested_index.wide_sql), and the share of them a request reads, by an indexed column
+# of theirs: one, twenty, one in a hundred, all. The size of a cell is its parents.
+PARENTS_TABLE, CHILDREN_TABLE = "bench_parents", "bench_children"
+PARENT_KEY, PARENT_RANK, CHILD_KEY, CHILD_PARENT = "parent_id", "rank", "child_id", "of_parent"
+PARENTS, CHILDREN = 200_000, 3
+
+
+def _draw_ranks(rng: random.Random, keys: Keys, size: int, varied: bool) -> Values:
+    first = rng.randint(1, PARENTS - size + 1)
+    return {"first": first, "last": first + size}
+
+
+WIDE: dict[str, Kind] = {
+    "parents_children": Kind(
+        9,
+        f"N of {PARENTS:,} parents by an indexed column, each with its {CHILDREN} children",
+        Read(
+            "parents",
+            (PARENT_KEY, PARENT_RANK, "name"),
+            (Where(PARENT_RANK, "gte", FIRST), Where(PARENT_RANK, "lt", LAST)),
+            (PARENT_KEY,),
+            under=(Read("children", (CHILD_KEY, "amount", "label"), order=(CHILD_KEY,)),),
+        ),
+        (1, 20, PARENTS // 100, PARENTS),
+        _draw_ranks,
+        counted=CHILD_KEY,
+    ),
+}
+# Every form a cell may name. The mix and the tables of every form are of KINDS alone.
+FORMS = KINDS | WIDE
 # The flat and nested reads of the 2026-12-13 run, as that run sent them (its slower cases are
 # measured again beside these): no value changes but the zone's, which is the busiest one.
 CARRIED: dict[str, Kind] = {
@@ -565,7 +600,7 @@ class Cell:
 
 def cells(kinds: Iterable[str] = KINDS, largest: int | None = None) -> list[Cell]:
     """Every form at every size it has, none above ``largest``."""
-    return [Cell(k, n) for k in kinds for n in KINDS[k].sizes if largest is None or n <= largest]
+    return [Cell(k, n) for k in kinds for n in FORMS[k].sizes if largest is None or n <= largest]
 
 
 @dataclass(frozen=True)
@@ -587,8 +622,9 @@ def spelled(product: str, kind: Kind, values: Values, in_text: bool, cached: boo
 
 
 def marker(product: str, kind: Kind) -> bytes:
-    """What stands once in an answer for each of its rows."""
-    return f'"{_styled(product, kind.counted)}":'.encode()
+    """What stands once in an answer for each of its rows: the key alone, as PostgreSQL's JSON
+    functions do not agree on a space before the colon."""
+    return f'"{_styled(product, kind.counted)}"'.encode()
 
 
 # --------------------------------------------------------------------------------------------
@@ -603,7 +639,7 @@ SIZE_EXPONENT = 2.0
 def alone(cell: Cell, keys: Keys, stream: str, length: int, seed: int = SEED) -> list[Asked]:
     """``length`` requests of one cell: the size stands still, every other value is drawn."""
     rng = random.Random(f"{seed}/{cell.key}/{stream}")
-    kind = KINDS[cell.kind]
+    kind = FORMS[cell.kind]
     return [Asked(cell, kind.draw(rng, keys, cell.size, False)) for _ in range(length)]
 
 

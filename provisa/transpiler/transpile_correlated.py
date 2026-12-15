@@ -19,6 +19,8 @@ from collections.abc import Callable  # noqa: F401
 import sqlglot  # noqa: F401
 import sqlglot.expressions as exp
 
+from provisa.compiler.cte_utils import keep_reads, one_with, reads_of
+
 
 def _coalesced(
     expr: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -74,17 +76,19 @@ def _lifted(tree: exp.Expr) -> tuple[exp.Expr, bool]:
             rewritten_tree, changed = _lifted(inner_sel.copy())
             if not changed or not isinstance(rewritten_tree, exp.Select):
                 return tree, False
-            inner_with = rewritten_tree.args.get("with_")
-            new_inner_ctes = list(inner_with.args.get("expressions") or []) if inner_with else []
-            outer_with = tree.args.get("with_")
-            existing_outer_ctes = (
-                list(outer_with.args.get("expressions") or []) if outer_with else []
-            )
-            all_ctes = existing_outer_ctes + new_inner_ctes
-            if all_ctes:
-                tree.set("with_", exp.With(expressions=all_ctes))
-            rewritten_tree.set("with_", None)
             inner_subq.set("this", rewritten_tree)
+            inner_with = rewritten_tree.args.get("with_")
+            if inner_with is not None:
+                reads = reads_of(tree)
+                outer_with = tree.args.get("with_")
+                rewritten_tree.set("with_", None)
+                with_ = one_with(
+                    [*(outer_with.expressions if outer_with else []), *inner_with.expressions],
+                    outer_with,
+                    inner_with,
+                )
+                tree.set("with_", with_)
+                keep_reads(with_, reads)
             return tree, True
 
     # Recurse into FROM/JOIN-nested derived tables: correlated subqueries can be buried

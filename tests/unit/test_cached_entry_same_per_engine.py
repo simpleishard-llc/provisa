@@ -415,8 +415,9 @@ def test_a_clickhouse_stream_closed_unread_closes_its_source(clickhouse):
 
 
 async def test_an_uncached_flight_read_of_postgresql_is_its_arrow_driver_s(postgres):
-    """Only an answer the cache keeps is read as rows: a large read is still ADBC's batches."""
+    """Only an answer the cache keeps is read as rows: a large read is still ADBC's batches, an
+    int4 cast in the statement to the 64 bits the rows are typed as."""
     read = postgres("SELECT 7 AS v").execute_engine_read(None, kept=False, authorization=None)
-    assert is_arrow(read) and read.schema.field("v").type == pa.int32() and read.rows == [(7,)]
+    assert is_arrow(read) and read.schema.field("v").type == pa.int64() and read.rows == [(7,)]
     kept = postgres("SELECT 7 AS v").execute_engine_read(None, kept=True, authorization=None)
     assert not is_arrow(kept) and kept.rows == [(7,)]

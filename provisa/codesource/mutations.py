@@ -52,6 +52,7 @@ from provisa.codesource.manifest import (
     Scalar,
     Shape,
 )
+from provisa.compiler.sql_rewrite import RULE_FREE
 
 INSERT, UPDATE, DELETE = "insert", "update", "delete"
 OPERATIONS = (INSERT, UPDATE, DELETE)
@@ -210,7 +211,10 @@ def key_select(tree: exp.Expr, key: list[str]) -> tuple[exp.Select, list[str]]:
     items += [
         exp.alias_(value.copy(), f"{SET_PREFIX}{column}", quoted=True) for column, value in sets
     ]
-    select = exp.select(*items).from_(target.copy())
+    read = target.copy()
+    # REQ-039: a write's target stands bare: its rules are in the write's WHERE, read here too.
+    read.meta[RULE_FREE] = True
+    select = exp.select(*items).from_(read, copy=False)
     if isinstance(joined, exp.From):
         select = select.join(joined.this.copy(), join_type="cross")
     elif joined is not None:

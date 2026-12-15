@@ -1343,6 +1343,32 @@ async def _place_in_control_plane(conn: "Connection", config: ProvisaConfig) -> 
             await ensure_relation(conn, tbl.table_name)
 
 
+async def registered_identities(  # REQ-2282
+    conn: "Connection", config: ProvisaConfig
+) -> frozenset[tuple[str, str, str]]:
+    """The tables the store holds of the sources ``config``'s tables name, each as (source,
+    schema, table). Read before an apply, it says which of the configuration's tables the apply
+    registers for the first time (:func:`first_registered`)."""
+    if not config.tables:
+        return frozenset()
+    t = registered_tables.c
+    rows = await conn.execute_core(
+        select(t.source_id, t.schema_name, t.table_name).where(
+            t.source_id.in_({tbl.source_id for tbl in config.tables})
+        )
+    )
+    return frozenset((r.source_id, r.schema_name, r.table_name) for r in rows.fetchall())
+
+
+def first_registered(  # REQ-2282
+    config: ProvisaConfig, held: frozenset[tuple[str, str, str]]
+) -> list[Table]:
+    """The tables an apply of ``config`` registered for the first time, in its order. ``held`` is
+    :func:`registered_identities` from before the apply; ``config`` is the one applied, whose
+    tables the apply has given the names they are registered under."""
+    return [t for t in config.tables if (t.source_id, t.schema_name, t.table_name) not in held]
+
+
 async def _rename_replaced_registrations(  # REQ-1919: DEMO ORGANISATIONS ARE THEIR CONFIG
     conn: "Connection", config: ProvisaConfig
 ) -> None:

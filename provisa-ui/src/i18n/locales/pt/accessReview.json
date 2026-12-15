@@ -1,7 +1,7 @@
 {
   "accessReview": {
     "heading": "Revisão de acessos",
-    "help": "Cada revisão lista a atribuição de função de cada membro com seus direitos e último uso, agrupadas por domínio. O proprietário de cada domínio confirma ou revoga cada linha e informa o motivo. Uma revogação remove a atribuição imediatamente.",
+    "help": "Cada revisão lista a atribuição de função de cada membro com seus direitos e último uso, agrupadas por domínio. O proprietário de cada domínio confirma ou revoga cada linha e informa o motivo. Uma revogação é registrada imediatamente e vale para novas solicitações em até 5 segundos.",
     "scheduleLabel": "Agendamento da revisão",
     "scheduleHint": "Cron em UTC: minuto hora dia mês dia da semana. Vazio: nenhuma revisão agendada.",
     "scheduleSaved": "Agendamento da revisão salvo",
@@ -35,7 +35,7 @@
     "revoke": "Revogar",
     "prompt": {
       "confirmed": "Confirmar a atribuição da função {{role}} de {{member}} em {{domain}}.",
-      "revoked": "Revogar a atribuição da função {{role}} de {{member}} em {{domain}}. Ela é removida imediatamente."
+      "revoked": "Revogar a atribuição da função {{role}} de {{member}} em {{domain}}. Ela é registrada imediatamente e vale para novas solicitações em até 5 segundos."
     },
     "reasonLabel": "Motivo",
     "reasonHint": "Por que você confirma ou revoga este acesso. Fica registrado junto com sua decisão.",

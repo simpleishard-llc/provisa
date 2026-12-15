@@ -1966,7 +1966,7 @@ async def _read_document_paths(tree: Any, state: Any) -> bool:  # REQ-039, REQ-9
     return read_document_paths(tree, paths)
 
 
-async def _off_loop(fn, *args, **kwargs):
+async def _off_loop(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     """REQ-1882: run a synchronous, CPU-bound call (sqlglot parsing, the regex-based SQL-rewrite
     passes) on the default thread pool executor instead of in-line on the caller's event loop.
 
@@ -1982,13 +1982,11 @@ async def _off_loop(fn, *args, **kwargs):
     that loop serves one connection, so the call blocks no one else and the request never leaves
     its thread. On the shared process loop (HTTP/GraphQL/gRPC) this still offloads to the pool.
     """
-    loop = asyncio.get_running_loop()
-    if kwargs:
-        from functools import partial
-
-        fn = partial(fn, **kwargs)
-        return await loop.run_in_executor(None, fn, *args)
-    return await loop.run_in_executor(None, fn, *args)
+    # In the request's own context, as asyncio.to_thread runs a call: a stage reads what its
+    # session holds there (compiler/temp_tables.py, REQ-615), and a pool thread has none.
+    own = contextvars.copy_context()
+    call: Callable[[], Any] = functools.partial(own.run, fn, *args, **kwargs)
+    return await asyncio.get_running_loop().run_in_executor(None, call)
 
 
 def embedding_provider(model: Any) -> Any:  # REQ-2002
@@ -3221,15 +3219,25 @@ class _TwoStepWrite:  # REQ-2001
 
     def read_query(self, tree: Any) -> Any:
         """The read of ``tree`` -- the governed write, or the statement as written: an INSERT's
-        SELECT, a MERGE's USING query (its subquery, or every column of the table it names)."""
+        SELECT, a MERGE's USING query (its subquery, or every column of the table it names), as a
+        statement of its own (REQ-039: ``sql_rewrite.split_read``)."""
         import sqlglot.expressions as exp
 
+        from provisa.compiler.sql_rewrite import split_read
+
         if not isinstance(tree, exp.Merge):
-            return tree.expression
+            return split_read(tree, tree.expression)
         using = tree.args["using"]
         if isinstance(using, exp.Subquery):
-            return using.this
-        return exp.select("*").from_(using.copy())
+            return split_read(tree, using.this)
+        return split_read(tree, exp.select("*").from_(using.copy()))
+
+    def write(self) -> Any:
+        """A copy of the governed write its rows are written by: no WITH, which its read alone
+        reads."""
+        statement = self.template.copy()
+        statement.set("with_", None)
+        return statement
 
 
 #: The most values a MERGE written in two steps binds: its rows are one statement on the target,
@@ -3269,6 +3277,17 @@ def _two_step_write(governed: "_Governed", written_table_id: int | None, state: 
     return _TwoStepWrite(governed=governed, template=template, target_source=target_source)
 
 
+def _step(governed: "_Governed", tree: Any, **fields: Any) -> "_Governed":  # REQ-039, REQ-913
+    """``tree``, made of the governed statement ``governed``, as the governed statement routed on
+    its own: checked as that one is (``sql_rewrite.governed_step``). ``fields`` are the facts of it
+    that are not ``governed``'s. Every statement cut out of a governed one is routed as this."""
+    from provisa.compiler.sql_rewrite import governed_step
+
+    return dataclasses.replace(
+        governed, governed_semantic=tree.sql(dialect="postgres"), tree=governed_step(tree), **fields
+    )
+
+
 async def _two_step_plan(
     governed: "_Governed",
     two: _TwoStepWrite,
@@ -3280,17 +3299,10 @@ async def _two_step_plan(
 ) -> "_Plan":
     """The plan of a write in two steps: its governed read routed as any read, and the
     statement's own record (one audit row, one after-write for its target)."""
-    import dataclasses
-
     from provisa.transpiler.router import Route
 
-    select = two.read_query(two.template)
-    read_governed = dataclasses.replace(
-        governed,
-        governed_semantic=select.sql(dialect="postgres"),
-        tree=select,
-        parsed=two.read_query(governed.parsed),
-        memo={},
+    read_governed = _step(
+        governed, two.read_query(two.template), parsed=two.read_query(governed.parsed), memo={}
     )
     read = await route_governed(read_governed, params=params, as_of=as_of)
     read.audit = None  # the statement's one record is the write's
@@ -3378,8 +3390,6 @@ async def _run_staged(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2131
     """Each stage's CTE read on its own -- its join's other side first, when one restricts it --
     its rows enriched and landed in its session table; then the statement, reading those tables.
     Every read is the governed statement's own, routed as any read is; the tables end with it."""
-    import dataclasses
-
     from provisa.api.data.action_exec import admit_command
     from provisa.codesource import columns_fold
     from provisa.codesource.columns_stage import own_params, stage_columns
@@ -3426,13 +3436,8 @@ async def _run_staged(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2131
         given = None
         if params:
             read_tree, given = own_params(read_tree, params)
-        governed = dataclasses.replace(
-            run.governed,
-            governed_semantic=read_tree.sql(dialect="postgres"),
-            tree=read_tree,
-            parsed=read_tree.copy(),
-            comment_params=None,
-            memo=memo,
+        governed = _step(
+            run.governed, read_tree, parsed=read_tree.copy(), comment_params=None, memo=memo
         )
         part = await route_governed(governed, params=given or None, as_of=run.as_of)
         part.audit = None  # the statement's one record is its own
@@ -3698,6 +3703,8 @@ def _carry_by_source(statement: Any, marked: Any = None) -> Any:
     carry it."""
     import sqlglot.expressions as exp
 
+    from provisa.compiler.sql_rewrite import RULE_FREE
+
     using = statement.args["using"]
     alias = using.alias_or_name
     if marked is None:
@@ -3705,10 +3712,17 @@ def _carry_by_source(statement: Any, marked: Any = None) -> Any:
             exp.Star(), exp.alias_(exp.true(), _ident(_MERGE_READ)), copy=False
         ).from_(using.copy(), copy=False)
         marked = _aliased(exp.Subquery(this=wrapped), alias)
+
     target = statement.this
     own = {target.alias_or_name, target.name}
     bare = target.copy()
+    # REQ-039: the write's own target, read again for its row ids alone: admission governs it.
+    bare.meta[RULE_FREE] = True
     bare.set("alias", None)
+    # REQ-039: the target itself, beside its rows read, for its row ids and the ON's columns
+    # alone: what the MERGE reads of its target, which its admission and stage2._govern_merge
+    # ruled on. The lowering's check is told so; every other table it finds bare is refused.
+    bare.meta[RULE_FREE] = True
     on = statement.args["on"].copy()
     for column in on.find_all(exp.Column):
         if column.table in own:
@@ -3790,7 +3804,7 @@ def _merged_rows(
             f"statement, which binds at most {_MERGE_VALUES_CAP} values; its USING query read "
             f"{len(rows)} rows of {width} columns"
         )
-    statement = two.template.copy()
+    statement = two.write()
     by_source = _by_source(statement)
     alias = statement.args["using"].alias_or_name
     marked = [*names, _MERGE_READ] if by_source is not None else names
@@ -3818,8 +3832,6 @@ async def _run_two_step(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2001
     """Read the statement's rows, then write them on the target's source: a MERGE as one MERGE
     over the rows read, an INSERT a batch of rows an INSERT ... VALUES under the statement's own
     target, columns and ON CONFLICT."""
-    import dataclasses
-
     import sqlglot.expressions as exp
 
     two = plan.two_step
@@ -3828,13 +3840,7 @@ async def _run_two_step(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2001
     if two.merge:
         names = list(answered.column_names)
         statement, values = _merged_rows(two, names, await _merge_types(two.read, names), rows)
-        write_governed = dataclasses.replace(
-            two.governed,
-            governed_semantic=statement.sql(dialect="postgres"),
-            tree=statement,
-            comment_params=None,
-            memo={},
-        )
+        write_governed = _step(two.governed, statement, comment_params=None, memo={})
         write = await route_governed(write_governed, params=values)
         return await _run_plan_terminal(write, state)
     written = 0
@@ -3847,15 +3853,9 @@ async def _run_two_step(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2001
                 for i in range(len(chunk))
             ]
         )
-        statement = two.template.copy()
+        statement = two.write()
         statement.set("expression", values)
-        write_governed = dataclasses.replace(
-            two.governed,
-            governed_semantic=statement.sql(dialect="postgres"),
-            tree=statement,
-            comment_params=None,
-            memo={},
-        )
+        write_governed = _step(two.governed, statement, comment_params=None, memo={})
         write = await route_governed(write_governed, params=[v for r in chunk for v in r])
         result = await _run_plan_terminal(write, state)
         # The write's count, as pgwire's command tag reads it (server._write_tag).
@@ -4007,14 +4007,10 @@ async def route_governed(
     async def _read_keys(read_tree: Any) -> _Plan:
         # The key read: the governed write's own WITH, FROM and WHERE, read as any read is -- as
         # its own text, so no cache comment on the write makes the keys it reads a cached answer.
-        import dataclasses
-
-        read_sql = read_tree.sql(dialect="postgres")
-        read_governed = dataclasses.replace(
+        read_governed = _step(
             governed,
-            sql=read_sql,
-            governed_semantic=read_sql,
-            tree=read_tree.copy(),
+            read_tree.copy(),
+            sql=read_tree.sql(dialect="postgres"),
             parsed=read_tree,
             memo={},
         )
@@ -4037,15 +4033,7 @@ async def route_governed(
 
         async def _write_by_key(statement: Any, values: list | None) -> _Plan:
             # A write by key: the governed write's own target, grant and rules, routed as it is.
-            import dataclasses
-
-            write_governed = dataclasses.replace(
-                governed,
-                governed_semantic=statement.sql(dialect="postgres"),
-                tree=statement,
-                comment_params=None,
-                memo={},
-            )
+            write_governed = _step(governed, statement, comment_params=None, memo={})
             return await route_governed(write_governed, params=values)
 
         _keyed = await _keyed_write_plan(
@@ -4578,6 +4566,7 @@ async def route_governed(
         # lowered tree and that tree's render; the values are bound at the terminal.
         _direct_key = (
             f"direct_sql\x00{_direct_sid}\x00{dialect}\x00{_flat}\x00{_cap}\x00{zone_cache_key()}"
+            f"\x00{source_indexes.turn(state, _direct_sid)}"
         )
         _kept_direct = None if _optimized else governed.memo.get(_direct_key)
         if _kept_direct is None:
@@ -4597,8 +4586,11 @@ async def route_governed(
 
                 _physical = apply_row_cap(_physical, _cap)
             # REQ-913: the statement lowered once for the source's dialect, kept as its tree.
+            from provisa.transpiler.null_order import mark_required
             from provisa.transpiler.transpile import lowered_statement
 
+            # REQ-2404: a key its source never holds a null in is ordered by alone.
+            mark_required(_physical, source_indexes.required_of(state, _direct_sid))
             _lowered_direct = lowered_statement(
                 _physical,
                 dialect,
@@ -8105,17 +8097,17 @@ async def _route_compiled(
         # statements they are, so what the write was governed with holds on the rows it reads.
         assert _written_table_id is not None
         from provisa.compiler.directives import NO_CACHE_HINT
+        from provisa.compiler.sql_rewrite import governed_step
 
         async def _routed(statement: Any, values: list | None) -> _Plan:
-            governed_step = statement.sql(dialect="postgres")
             return await _route_compiled(
                 sql,
                 role_id,
                 state,
                 ctx=ctx,
                 gov_ctx=gov_ctx,
-                governed_sql=governed_step,
-                governed_tree=statement.copy(),
+                governed_sql=statement.sql(dialect="postgres"),
+                governed_tree=governed_step(statement.copy()),
                 compiled_tree=statement,
                 table_ids=table_ids,
                 views_read=views_read,
@@ -8541,11 +8533,14 @@ async def _route_compiled(
             # transpile takes the tree.
             physical_sql = physical.sql(dialect="postgres")
             from provisa.transpiler.nested_reads import mark_indexes, mark_values
+            from provisa.transpiler.null_order import mark_required
             from provisa.transpiler.transpile import lowered_statement
 
             # REQ-2404: each nested read is stated by the indexes its table has at the source.
             mark_indexes(physical, source_indexes.of_source(state, _direct_sid))
             mark_values(physical, source_indexes.values_of(state, _direct_sid))
+            # REQ-2404: a key its source never holds a null in is ordered by alone.
+            mark_required(physical, source_indexes.required_of(state, _direct_sid))
 
             # REQ-913: lowered once for the source's dialect and kept as its tree; the values are
             # bound at the terminal (_Plan.bound_statement).

@@ -26,10 +26,12 @@ ever pushed into a query, so a read never asks QuickBooks for a filter it refuse
 the text fields it matches with ``LIKE``.
 """
 
-# Requirements: REQ-2197
+# Requirements: REQ-2197, REQ-2282
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 
 from provisa.api_source.models import ApiColumnType
 from provisa.compiler.naming import apply_convention
@@ -604,6 +606,18 @@ _ENTITIES: tuple[Entity, ...] = (
 )
 
 ENTITIES: dict[str, Entity] = {e.name: e for e in _ENTITIES}
+
+#: REQ-2282: the fields that are prose, by entity; ``"*"`` names those of every entity that has
+#: them. Registering an entity's table tags their columns ``natural_language``. A customer's memo
+#: is not one: QuickBooks sends it as an object, which is a JSON column.
+PROSE: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "*": ("PrivateNote", "Description"),
+        "Attachable": ("Note",),
+        "Customer": ("Notes",),
+        "Item": ("PurchaseDesc",),
+    }
+)
 
 
 def entity(name: str) -> Entity:

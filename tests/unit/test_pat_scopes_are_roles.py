@@ -41,6 +41,8 @@ from provisa.core.database import Database, create_engine_from_url
 from provisa.core.schema_admin import orgs, personal_access_tokens
 from provisa.security import role_probe
 
+pytestmark = pytest.mark.usefixtures("no_access_stamps")
+
 _OWNER = "ada"
 _ORG = "default"
 _SOURCES = ("claims", "provisa")
@@ -350,7 +352,8 @@ def _bolt(state: Any, secret: str, named: str | None) -> str:
     async def _sign_in() -> list[str]:
         identity = await BoltSession._authenticate(state, "bearer", "", secret)
         assert identity is not None
-        return await BoltSession._selectable_roles(state, identity)
+        holds = await BoltSession._holds(state, identity)
+        return [] if holds is None else holds.may_name
 
     try:
         roles = asyncio.run(_sign_in())
