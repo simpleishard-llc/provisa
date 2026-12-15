@@ -893,11 +893,14 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
         replaces = None
         if finished_build_of_another(held, started.version):
             if not await model_current(store):
-                log.info(
-                    "MV %s: its build is of another definition and this worker's model is not "
-                    "the one stored — skip until it is loaded",
-                    mv.id,
+                # Recorded as the view's error: a rebuild waiting on it (view_rebuild) ends, and
+                # the model this worker loads next registers the view anew and builds it.
+                behind = (
+                    "its stored rows are of another definition and this worker has not loaded "
+                    "the model stored yet: it is built once it has"
                 )
+                registry.mark_refresh_failed(mv.id, behind)
+                log.info("MV %s not refreshed: %s", mv.id, behind)
                 if window is not None:
                     raise SealedBuildNotDone(mv.id, window, "held")
                 return
