@@ -1068,6 +1068,7 @@ fn column(plan: &Plan, j: usize, arr: &ArrayRef, ext: pyval::Ext, format: i32) -
         // DuckDB's opaque types are read from their own bytes, never written as those bytes.
         if let Some(kind) = plan.kinds[j].filter(|k| match ext {
             pyval::Ext::Plain => true,
+            pyval::Ext::Bool8 => *k == Kind::Bool,
             pyval::Ext::Uuid => *k == Kind::Uuid,
             _ => false,
         }) {

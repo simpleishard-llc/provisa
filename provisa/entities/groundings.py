@@ -89,6 +89,7 @@ from provisa.entities.model import (
     WITHDRAWN_ROLE,
     EntityRefused,
 )
+from provisa.entities.reading import once
 from provisa.security.masking import is_text_type
 from provisa.security.rights import Capability
 
@@ -101,6 +102,11 @@ GROUNDING_RIGHT = Capability.CREATE_RELATIONSHIP.value
 #: The request type raised by someone without :data:`GROUNDING_RIGHT` there.
 REQUEST_TYPE = "entity_grounding"
 
+#: The entities' hubs a table's columns trace to, and a table's key, each asked once per reading of
+#: the model (``reading.one_reading``).
+_hubs_read = once(hubs_read)
+_table_key = once(table_key)
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -109,6 +115,7 @@ def _now() -> datetime:
 # -- the terms an entity spans -------------------------------------------------------------------
 
 
+@once
 async def kind_of_closure(conn: "Connection", term_id: int) -> list[int]:
     """``term_id`` and every term that is a kind of it, transitively (an edge ``(a, b, KIND_OF)``
     says a is a kind of b), in the order they are reached."""
@@ -156,6 +163,7 @@ async def entities_fed_by_term(conn: "Connection", term_id: int) -> list[str]:
     return sorted([r.name for r in rows if term_id in await entity_span(conn, r.term_id)])
 
 
+@once
 async def _other_entity_terms(conn: "Connection", term_id: int) -> set[int]:
     """The kind-of closures of every entity in service but the one of ``term_id``."""
     rows = (
@@ -171,6 +179,7 @@ async def _other_entity_terms(conn: "Connection", term_id: int) -> set[int]:
     return out
 
 
+@once
 async def owned_groundings(conn: "Connection", term_id: int) -> list[dict]:
     """REQ-2281 (amended 2026-12-04, AN ENTITY OWNS ITS PROPERTIES): the groundings of the entity
     of ``term_id`` beyond its kind-of closure's, each a :func:`term_groundings` row (``role`` None
@@ -243,6 +252,7 @@ async def owned_groundings(conn: "Connection", term_id: int) -> list[dict]:
     return on_own + [g for g in rows if g["table_id"] in related]
 
 
+@once
 async def entity_span(conn: "Connection", term_id: int) -> list[int]:
     """The terms whose groundings feed the entity of ``term_id``: its kind-of closure, then the
     terms of its owned groundings (:func:`owned_groundings`)."""
@@ -253,6 +263,7 @@ async def entity_span(conn: "Connection", term_id: int) -> list[int]:
     return out
 
 
+@once
 async def entity_groundings_of(conn: "Connection", term_id: int) -> list[dict]:
     """Every grounding feeding the entity of ``term_id`` (``role`` None while unconfirmed): its
     kind-of closure's and its owned ones (:func:`owned_groundings`)."""
@@ -313,6 +324,7 @@ def _grounding_select(term_ids: list[int]):
     )
 
 
+@once
 async def term_groundings(conn: "Connection", term_ids: list[int]) -> list[dict]:
     """Every column grounding of ``term_ids``, with its table, its column's type and keys, and its
     confirmed role (``role`` None while unconfirmed)."""
@@ -337,7 +349,7 @@ async def _own_hub_terms(conn: "Connection", table_ids: "set[int]") -> dict[int,
     evidence for its own entity."""
     out: dict[int, set[int]] = {}
     for table_id in sorted(table_ids):
-        names = await hubs_read(conn, table_id)
+        names = await _hubs_read(conn, table_id)
         if names:
             out[table_id] = set(
                 (
@@ -651,7 +663,7 @@ async def table_keys(conn: "Connection", table_ids: list[int]) -> dict[int, tupl
     """Each table's key columns, sorted: its declared primary key, else its inferred key
     (REQ-2141); empty for a table with neither. REQ-2281 (amended 2026-12-02): what locates an
     entity source's rows."""
-    return {t: tuple(sorted(await table_key(conn, t))) for t in table_ids}
+    return {t: tuple(sorted(await _table_key(conn, t))) for t in table_ids}
 
 
 async def with_suggestions(conn: "Connection", rows: list[dict]) -> list[dict]:
@@ -689,6 +701,7 @@ async def with_suggestions(conn: "Connection", rows: list[dict]) -> list[dict]:
 # -- relationships between groundings (REQ-2281, amended 2026-12-02) -----------------------------
 
 
+@once
 async def _column_relationships(conn: "Connection", *kinds: RelationKind) -> list[dict]:
     """The relationships in service of one of ``kinds`` that join one column to another directly
     (no function target, no junction)."""
@@ -862,6 +875,7 @@ async def foreign_keys(conn: "Connection", rows: list[dict]) -> dict[tuple[int, 
     return out
 
 
+@once
 async def _confirmed(conn: "Connection", term_id: int) -> list[dict]:
     """The confirmed groundings feeding the entity of ``term_id``: its kind-of closure's and its
     owned ones (:func:`entity_groundings_of`), less the foreign keys."""
@@ -872,6 +886,7 @@ async def _confirmed(conn: "Connection", term_id: int) -> list[dict]:
     ]
 
 
+@once
 async def withdrawn_columns(conn: "Connection", term_id: int) -> set[tuple[int, str]]:
     """REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): the ``(table_id, column_name)`` of
     each grounding of the entity of ``term_id`` (:func:`entity_groundings_of`) a person set Not a
@@ -1070,6 +1085,7 @@ async def _identity_sources(conn: "Connection", closure: set[int], held: set[int
     return out
 
 
+@once
 async def entity_sources(conn: "Connection", name: str | None = None) -> list[dict]:
     """Every source feeding an entity in service (entity ``name``, or every one): each confirmed
     grounding and (REQ-2281 amended 2026-12-07, ATTRIBUTES FROM THE TERM) each attribute
@@ -1312,6 +1328,7 @@ async def confirm_role(
     return term_id
 
 
+@once
 async def parameterized_tables(conn: "Connection", table_ids: list[int]) -> dict[int, list[str]]:
     """REQ-2281 (amended 2026-12-08, A TABLE THAT NEEDS A PARAMETER IS LEFT OUT OF ENTITY ANALYSIS
     ENTIRELY; amended 2026-12-09): those of ``table_ids`` that are parameterized -- a parameter

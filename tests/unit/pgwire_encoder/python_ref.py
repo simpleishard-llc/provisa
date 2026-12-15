@@ -191,14 +191,12 @@ def rows_wired_encode(
 
 
 def has_row_form(batch: pa.RecordBatch) -> bool:
-    """Whether a row source can hold this batch's values as column_values gives them: not a map
-    (a list of (key, value) tuples, where a row source holds a dict), nor a DuckDB opaque type
-    (DuckDB's own bytes, which only its Arrow carries), nor a date or timestamp pgwire does not send
+    """Whether a row source can hold this batch's values as column_values gives them: not a
+    DuckDB opaque type (DuckDB's own bytes, which only its Arrow carries), nor a date or timestamp pgwire does not send
     of Arrow (``_past_refused``). One past Python's calendar that it sends is compared: its row holds
     PostgreSQL's text of it (ir_types.CalendarText, REQ-1908)."""
     if any(
-        "map<" in str(f.type) or (f.metadata or {}).get(b"ARROW:extension:name") == b"arrow.opaque"
-        for f in batch.schema
+        (f.metadata or {}).get(b"ARROW:extension:name") == b"arrow.opaque" for f in batch.schema
     ):
         return False
     try:

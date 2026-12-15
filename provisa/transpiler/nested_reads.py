@@ -72,11 +72,12 @@ from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.cte_utils import one_with
 from provisa.compiler.sql_nodes import all_of, as_, col, ident, left_join, subquery, table_alias
 from provisa.compiler.sql_selection import READ_FIRST, READ_KEY, READ_ROW, READ_ROWS, READ_VALUE
 
 if TYPE_CHECKING:
-    from provisa.core.source_indexes import Values
+    from provisa.core.source_indexes import ColumnType, Indexes, TableIndexes, Values
 
 #: A list's rows, and the alias the whole row is read by.
 _ROW = "_r"
@@ -97,10 +98,6 @@ _SHAPES = "provisa_row_shapes"
 _NO_ROWS = "[]"
 #: What follows a row for a read nested in it that has none.
 _NO_ROW = "-"
-
-#: The columns of each index of a table, in order, by the table's (schema, name).
-Indexes = Mapping[tuple[str, str], tuple[tuple[str, ...], ...]]
-
 
 #: Greenplum answers a read stated per row of its parent without some of the parents' rows
 #: (verified live, tests/integration/test_nested_values_on_pg_wire_databases.py): there each read
@@ -687,20 +684,62 @@ def _key_table(read: _Read) -> tuple[exp.Table, list[str]] | None:
     return _table_of(_relation(read.rows, alias), [key.name for key in keys])
 
 
-def _by_index(read: _Read) -> bool:
-    """Whether a parent's rows are found by an index: one that begins with the read's keys, and
-    one for each read nested in it, which runs as often."""
+def _column_type(outer: exp.Column, select: exp.Select) -> ColumnType | None:
+    """The type of ``outer``, a column of ``select``'s row, by the table it is read from; None
+    where it is no table's column, or nothing is told of the table."""
+    while True:
+        relation = (
+            _relation(select, outer.table)
+            if outer.table or select.args.get("joins")
+            else _source(select)
+        )
+        if isinstance(relation, exp.Table):
+            held = relation.meta.get(_INDEXES, ())
+            return None if isinstance(held, tuple) else held.types.get(outer.name)
+        below = relation.this if isinstance(relation, exp.Subquery) else None
+        if not isinstance(below, exp.Select):
+            return None
+        column = _named(below).get(outer.name)
+        if column is None and below.is_star and not below.args.get("joins"):
+            column = exp.column(outer.name, quoted=True)
+        if not isinstance(column, exp.Column):
+            return None
+        outer, select = column, below
+
+
+def _by_index(read: _Read, select: exp.Select) -> bool:
+    """Whether the rows of a parent, a row of ``select``, are found by an index: one that begins
+    with the read's keys, and one for each read nested in it, which runs as often."""
     found = _key_table(read)
     if found is None:
         return False
     table, names = found
+    held = table.meta.get(_INDEXES, ())
+    indexes = held if isinstance(held, tuple) else [[c.name for c in i] for i in held.indexes]
     if not any(
-        set(index[: len(names)]) == set(names) and len(index) >= len(names)
-        for index in table.meta.get(_INDEXES, ())
+        set(index[: len(names)]) == set(names) and len(index) >= len(names) for index in indexes
     ):
         return False
+    if not isinstance(held, tuple) and _looked_up_by_none(held, names, read, select):
+        return False
     nested = (_read_of(join) for join in read.rows.args.get("joins") or [])
-    return all(_by_index(below) for below in nested if below is not None)
+    return all(_by_index(below, read.rows) for below in nested if below is not None)
+
+
+def _looked_up_by_none(
+    held: TableIndexes, names: list[str], read: _Read, select: exp.Select
+) -> bool:
+    """Whether the types of the parent's columns are such that PostgreSQL looks them up in none of
+    the table's indexes: a numeric in one of bigints. Not where a type is not known, nor where the
+    two compare inexactly: the grouped read joined back by such a key would answer the parent once
+    for each key it equals."""
+    keys = []
+    for name, (_, outer) in zip(names, read.keys, strict=True):
+        typed = _column_type(outer, select) if isinstance(outer, exp.Column) else None
+        if typed is None:
+            return False
+        keys.append((name, typed))
+    return held.exact(keys) and not held.finds(keys)
 
 
 def _of_own(node: exp.Expr, select: exp.Select, kinds: type[exp.Expr]) -> Iterable[exp.Expr]:
@@ -773,7 +812,7 @@ def _parents_first(select: exp.Select, reads: set[str], *, keyed: bool) -> str |
     # Read twice, so PostgreSQL computes it once: its rows are the answer's and the keys' alike.
     parents = exp.CTE(this=base, alias=exp.TableAlias(this=ident(name)))
     held = select.args.get("with_")
-    select.set("with_", exp.With(expressions=[*(held.expressions if held else []), parents]))
+    select.set("with_", one_with([*(held.expressions if held else []), parents], held))
     select.set("from_", exp.From(this=exp.Table(this=ident(name), alias=table_alias(alias))))
     return name
 
@@ -886,7 +925,7 @@ def _restate(
     found = [(join, read) for join in joins if (read := _read_of(join)) is not None]
     if not found:
         return {}
-    per_row = {join.this.alias for join, read in found if _by_index(read)}
+    per_row = {join.this.alias for join, read in found if _by_index(read, select)}
     keyed = {
         join.this.alias
         for join, read in found

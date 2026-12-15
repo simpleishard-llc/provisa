@@ -288,7 +288,7 @@ async def test_policy_uses_the_shortest_ttl_and_indexes_every_table(bound, monke
     captured: dict = {}
     store = FakeCacheStore()
 
-    async def _set(key, data, ttl, tenant_id=None, table_ids=None, replicas=()):
+    async def _set(key, data, ttl, tenant_id=None, table_ids=None, reads=()):
         captured.update(ttl=ttl, tenant_id=tenant_id, table_ids=table_ids)
 
     monkeypatch.setattr(store, "set", _set)

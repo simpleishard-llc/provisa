@@ -18,7 +18,8 @@ reached by nothing yet, by :mod:`provisa.sources`. Core code asks a descriptor
 (:func:`descriptor`) and never names a type, so adding a type needs no edit to core code.
 
 Behaviour that depends on the table is a hook on the descriptor
-(:attr:`SourceDescriptor.read_once_per_statement`, :attr:`SourceDescriptor.supplied_tags`).
+(:attr:`SourceDescriptor.read_once_per_statement`, :attr:`SourceDescriptor.supplied_tags`,
+:attr:`SourceDescriptor.brand_tags`).
 
 tests/unit/test_source_type_descriptors.py holds the two checks: every source type has a
 descriptor, and the compiler, the transpiler and the query pipeline compare against no type's
@@ -167,6 +168,11 @@ class SourceDescriptor:
     #: tags wait for the first read of its code (``provisa.codesource.table``). None: it supplies
     #: none.
     supplied_tags: Callable[[Any, Any], Any] | None = None
+    #: REQ-2282, REQ-1923: ``supplied_tags`` of a type that carries brands, whose tags are the
+    #: brand's: ``(table, source) -> SuppliedTags``, ``source`` the source's row (its ``path`` and
+    #: ``federation_hints``, which say its brand), no tags for a source of no brand. None: the
+    #: type carries no brand that supplies any.
+    brand_tags: Callable[[Any, Any], Any] | None = None
 
 
 def _declaring_modules() -> list[str]:
@@ -251,5 +257,6 @@ _VALUED_FACTS = frozenset(
     f.name
     for f in fields(SourceDescriptor)
     if f.type != "bool"
-    and f.name not in ("name", "read_once_per_statement", "serves_as_table", "supplied_tags")
+    and f.name
+    not in ("name", "read_once_per_statement", "serves_as_table", "supplied_tags", "brand_tags")
 )

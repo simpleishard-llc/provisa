@@ -14,7 +14,7 @@
 // - an entry whose purpose or paragraph has no English string;
 // - a docs link to no page of docs/ that mkdocs.yml publishes, or to no section of that page;
 // - an entry whose placement no header of the page draws: "title" needs a PageTitle in the page,
-//   "subnav" a page of a navigation group with a subnav and no PageTitle, "own" a RoutePageHelp in
+//   "list" a page of a navigation group, whose list carries it, with no PageTitle, "own" a RoutePageHelp in
 //   the page's own header.
 
 import { describe, it, expect } from "vitest";
@@ -63,10 +63,10 @@ describe("page help registry (REQ-2277 rule 8)", () => {
       const has = (re: RegExp) => files.some((f) => re.test(readFileSync(f, "utf8")));
       const titled = has(/<PageTitle[\s>]/);
       if (entry.placement === "title") expect(titled, `${path}: no PageTitle`).toBe(true);
-      if (entry.placement === "subnav") {
+      if (entry.placement === "list") {
         expect(titled, `${path} has a PageTitle: place its help there`).toBe(false);
         const group = activeGroupId(path);
-        expect(group, `${path} is in no navigation group with a subnav`).not.toBeNull();
+        expect(group, `${path} is in no navigation group with a list`).not.toBeNull();
         expect(group).not.toBe("admin");
       }
       if (entry.placement === "own") {

@@ -139,7 +139,7 @@ describe("REQ-1362 step readiness gating", () => {
   // Selectors living in the always-mounted shell: they resolve the instant the route changes,
   // before the destination has painted anything of its own.
   const isShellSelector = (sel: string) =>
-    sel.startsWith(".subnav") || sel.startsWith(".navbar") || sel.startsWith('[data-tour="nav-');
+    sel.startsWith(".section-nav") || sel.startsWith(".navbar") || sel.startsWith('[data-tour="nav-');
 
   const inheritedRoute = (index: number): string | undefined => {
     for (let i = index; i >= 0; i--) {

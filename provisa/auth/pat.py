@@ -193,7 +193,11 @@ class PersonalAccessTokenStore:  # REQ-1263
         unknown, revoked, suspended or expired. The reason is the audit trail's alone: the
         developer's services route (REQ-2106, amended 2026-11-24) records it and answers as
         every sign-in does through :meth:`validate`, saying only that the token is not valid."""
-        token_hash = hash_token(token)
+        return await self.by_hash(hash_token(token))
+
+    async def by_hash(self, token_hash: str) -> AuthIdentity:  # REQ-2404
+        """:meth:`resolve`'s identity for a token known by its hash: one a connection signed in
+        with, whose secret it does not keep."""
         async with self._pool.acquire() as conn:
             result = await conn.execute_core(
                 select(
@@ -240,6 +244,7 @@ class PersonalAccessTokenStore:  # REQ-1263
                 .values(last_used_at=_utcnow())
             )
 
+        ends = None if row["expires_at"] is None else int(_as_aware(row["expires_at"]).timestamp())
         return AuthIdentity(
             user_id=row["user_id"],
             email=row["email"],
@@ -261,11 +266,8 @@ class PersonalAccessTokenStore:  # REQ-1263
             credential_env=None if is_demo_sandbox(row["org_id"]) else row["env_name"],
             credential="pat",
             credential_id=token_hash,
-            proven_until=(
-                NO_END
-                if row["expires_at"] is None
-                else int(_as_aware(row["expires_at"]).timestamp())
-            ),
+            proven_until=NO_END if ends is None else ends,
+            credential_ends=ends,
         )
 
     async def list_for_user(self, user_id: str, org_id: str) -> list[dict]:

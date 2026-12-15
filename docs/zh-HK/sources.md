@@ -909,9 +909,11 @@ Google 會拒絕 `gmail.metadata` 之下的搜尋，所以 `mail_content: header
 
 無法進行的檢查會要求讀取；它從不回報「未變更」。行事曆和工作資料表在每次重新整理時整個讀取。Microsoft 365 或 Google Workspace 數據來源的郵件副本就地保留：信箱的每個部分在到達時寫入，並且可以立即查詢。以 `mail_search` 收窄的 Google Workspace 數據來源在每次重新整理時整個重新讀取，因為只有 Google 能說出搜尋匹配了甚麼。
 
-**寫入。** 對 `events`、`event_attendees` 和 `tasks` 的 `INSERT`、`UPDATE` 和 `DELETE`，經由兩種類型共用的一條寫入路徑送往提供者。`UPDATE` 或 `DELETE` 以 `provider`、`account` 和 `id` 指名其資料列；與會者以 `event_id` 和 `address` 指名。系列中的某一次出現以 `series_id` 和 `original_start_at` 指名。設定了資料表可寫集合之外欄位的寫入會被按名稱拒絕。`calendar_send_updates` 開啟時 Google 以 `sendUpdates=all` 寫入，關閉時以 `sendUpdates=none` 寫入。Microsoft Graph 無法靜默地進行這種變更，所以對會議與會者的更改會被拒絕，並指名該設定。
+**寫入。** 對 `events`、`event_attendees` 和 `tasks` 的 `INSERT`、`UPDATE` 和 `DELETE`，經由兩種類型共用的一條寫入路徑送往提供者。`UPDATE` 或 `DELETE` 以 `provider`、`account` 和 `id` 指名其資料列；與會者以 `event_id` 和 `address` 指名。系列中的某一次出現以 `series_id` 和 `original_start_at` 指名。Google 給全日系列的某一次出現只有日期、沒有時間，所以它以 `series_id` 和 `original_start_date` 指名。Microsoft 給每一次出現都有 `original_start_at`，全日的也一樣，並會指名拒絕 `original_start_date`。設定了資料表可寫集合之外欄位的寫入會被按名稱拒絕。`calendar_send_updates` 開啟時 Google 以 `sendUpdates=all` 寫入，關閉時以 `sendUpdates=none` 寫入。Microsoft Graph 無法靜默地進行這種變更，所以對會議與會者的更改會被拒絕，並指名該設定。
 
 **排除項。** 郵件只讀；沒有任何語句會更改信箱。`calendars`、`task_lists` 和每個郵件資料表都不接受寫入。除非開啟 `mail_include_spam_trash`，否則 Gmail 的 Spam 和 Trash 不會被讀取。Google 的 Tasks API 只保存工作的到期日，沒有提醒。
+
+Google 的 `tasks` 資料表除了帳戶自己的工作，也包含從 Google Docs 或 Google Chat 指派給它的工作。`assignment_info` 說明指派的工作來自何處。
 
 #### QuickBooks Online {: #quickbooks }
 

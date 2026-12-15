@@ -60,6 +60,9 @@ _OWN = {
 def _governed(body: str, read: str, own) -> exp.Expr:
     gov = GovernanceContext()
     gov.table_map = {"messages": MESSAGES, "employee": EMPLOYEE, "view_queue": QUEUE}
+    # Each named in full too, as the context is built (stage2.build_governance_context).
+    gov.full_names = {tid: ("desk", name) for name, tid in gov.table_map.items()}
+    gov.table_map.update({f"desk.{name}": tid for tid, (_, name) in gov.full_names.items()})
     gov.all_columns = {
         MESSAGES: [("id", "varchar"), ("from_address", "varchar")],
         EMPLOYEE: [("email", "varchar"), ("desk", "varchar")],

@@ -154,6 +154,12 @@ class GraphWriter:
         return None
 
     async def find_events(self, pins: dict[str, Any]) -> list[Found]:
+        if pins.get("id") is None and pins.get("original_start_date") is not None:
+            raise WriteRefused(
+                "Microsoft keeps no original_start_date: it states the original start of every "
+                "occurrence, all-day ones included, as an instant. Name the occurrence by "
+                "series_id and original_start_at"
+            )
         if pins.get("id") is not None:
             got = await self._event(pins["id"])
         elif pins.get("series_id") is not None and pins.get("original_start_at") is not None:

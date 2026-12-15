@@ -26,9 +26,11 @@ import threading
 import time
 from contextlib import aclosing
 from types import SimpleNamespace
+from collections.abc import Callable
 from typing import Any
 
 import pytest
+from sqlglot import exp
 
 from provisa.core import request_deadline
 from provisa.pgwire.client_statement import ClientStatement
@@ -59,6 +61,12 @@ class Databases:
         }
         # The tables whose read the role is refused before it runs (its rights, the approval hook).
         self.refused: set[str] = set()
+        # The sources whose read the role is refused as it runs.
+        self.denied: set[str] = set()
+        # The sources deleted from the model store, which this process's model still holds.
+        self.deleted: set[str] = set()
+        self.answers_at_once = False
+        self.pipeline: Any = None
 
     def _wait_cancelled(self, source: str) -> None:
         ended = threading.Event()
@@ -76,9 +84,18 @@ class Databases:
         finally:
             self.running.discard(source)
 
-    async def execute_sql_batch(self, sql: str, role: str, state: Any, buffered: bool) -> Any:
+    async def execute_sql_batch(
+        self, sql: str, role: str, state: Any, buffered: bool, **sent: Any
+    ) -> Any:
+        if "search_text(" in sql:  # the call itself, not a read it makes
+            return await self.pipeline(sql, role, state, buffered=buffered, **sent)
         source = next(s for t, s in self.tables.items() if t in sql)
         self.began.append(source)
+        if source in self.denied:
+            await asyncio.sleep(0.2)  # the store has answered by then
+            raise PermissionError(SECRET)
+        if self.answers_at_once:
+            return SimpleNamespace(rows=[(1, "a late payment"), (2, "the payment")])
         if source == "slow":
             self._wait_cancelled(source)
         if source == "broken":
@@ -90,7 +107,7 @@ class Databases:
             raise PermissionError(SECRET)
 
     async def source_kinds(self, _conn: Any, ids: Any) -> dict[str, tuple[str, dict]]:
-        return {source: self.kinds[source] for source in ids}
+        return {source: self.kinds[source] for source in ids if source not in self.deleted}
 
     def none_running(self) -> bool:
         ends = time.monotonic() + 5
@@ -149,6 +166,7 @@ def databases(monkeypatch) -> Databases:
     monkeypatch.setattr(column_state, "column_state", lambda gov, tid, col: "plain")
     monkeypatch.setattr(catalog_commands, "_role_governance", lambda state, role: None)
     monkeypatch.setattr(tools, "enabled_embedding_model", no_model)
+    dbs.pipeline = _pipeline.execute_sql_batch
     monkeypatch.setattr(_pipeline, "execute_sql_batch", dbs.execute_sql_batch)
     monkeypatch.setattr(_pipeline, "admit_read", dbs.admit_read)
     monkeypatch.setattr(text_runtime, "source_kinds", dbs.source_kinds)
@@ -322,6 +340,7 @@ def app(state, monkeypatch) -> Any:
     from fastapi import FastAPI
 
     from provisa.api import app as app_module
+    from provisa.api.data.endpoint_dev import router as sql_router
     from provisa.api.data.text_search_stream import router
     from provisa.api.middleware.request_transport import RequestTransportMiddleware
     from provisa.core.request_thread import RequestThreadMiddleware
@@ -329,10 +348,13 @@ def app(state, monkeypatch) -> Any:
     monkeypatch.setattr(app_module, "state", state)
     inner = FastAPI()
     inner.include_router(router)
+    inner.include_router(sql_router)
     return RequestThreadMiddleware(RequestTransportMiddleware(inner))
 
 
-def _ask(app: Any, body: dict, role: str = "analyst") -> tuple[_Client, "asyncio.Task[None]"]:
+def _ask(
+    app: Any, body: dict, role: str = "analyst", path: str = "/data/sql/search_text"
+) -> tuple[_Client, "asyncio.Task[None]"]:
     client = _Client(body)
     scope = {
         "type": "http",
@@ -340,8 +362,8 @@ def _ask(app: Any, body: dict, role: str = "analyst") -> tuple[_Client, "asyncio
         "http_version": "1.1",
         "method": "POST",
         "scheme": "http",
-        "path": "/data/sql/search_text",
-        "raw_path": b"/data/sql/search_text",
+        "path": path,
+        "raw_path": path.encode(),
         "query_string": b"",
         "root_path": "",
         "headers": [
@@ -468,6 +490,146 @@ async def test_a_role_that_may_not_call_the_command_is_refused(databases, app):
     assert b"notes" not in client.raw and databases.began == []
 
 
+async def test_a_source_deleted_since_the_model_was_built_is_left_out(databases, app):
+    databases.deleted = {"broken"}
+    client, request = _ask(app, {"question": QUESTION, "tables": "quick_notes,broken_notes"})
+    await asyncio.wait_for(request, 10)
+    assert client.status == 200, client.raw
+    start, quick, done = client.messages
+    assert start["sources"] == ["PostgreSQL"]
+    assert (quick["source"], len(quick["rows"]), quick["remaining"]) == ("PostgreSQL", 2, [])
+    assert done == {"type": "done"}
+    assert databases.began == ["quick"]
+    assert b"broken" not in client.raw
+
+
+async def test_a_search_of_deleted_sources_alone_finds_nothing(databases, app):
+    databases.deleted = set(databases.kinds)
+    client, request = _ask(app, {"question": QUESTION})
+    await asyncio.wait_for(request, 10)
+    assert client.messages == [{"type": "start", "sources": [], "rows": []}, {"type": "done"}]
+    assert databases.began == []
+
+
+# -- a column whose embeddings table does not stand yet ---------------------------------------------
+
+
+@pytest.fixture
+async def embeddings(databases, monkeypatch, tmp_path) -> Any:
+    """A vector model, and the embedded store holding ``quick_notes``'s embeddings table alone:
+    ``new_notes`` is tagged and its table is not made yet."""
+    from provisa.api.mcp import tools
+    from provisa.entities.runner import BrokerStore
+    from provisa.federation.materialize_broker import get_broker
+    from provisa.vector import providers
+    from provisa.vector.text_embedding import Companion, Embedded, declare, write
+
+    class Service:
+        async def embed(self, texts: Any, model: Any) -> Any:
+            return [[1.0, 0.0] for _ in texts]
+
+    async def model(_state: Any) -> Any:
+        return SimpleNamespace(provider="held", id="m")
+
+    def address(*, source_id: str, schema_name: str, table_name: str) -> Any:
+        return SimpleNamespace(schema=schema_name, table=table_name)
+
+    broker = get_broker(str(tmp_path / "store.duckdb"))
+    store = text_runtime.MaterializationStore(
+        BrokerStore(SimpleNamespace(replica_address=address), broker, reason="test"),
+        pgvector=False,
+    )
+    quick = Companion(1, "sales", "quick_notes", "body")
+    await declare(store, quick)
+    made = [("1", "h1", [1.0, 0.0]), ("2", "h2", [0.0, 1.0])]
+    now = "2026-12-14 12:00:00"
+    await write(store, quick, "m", Embedded(made, []), held=[], held_refused=[], now=now)
+    databases.tables = {"quick_notes": "quick", "new_notes": "slow"}
+    databases.answers_at_once = True
+    monkeypatch.setattr(text_runtime, "companion_store", lambda state: store)
+    monkeypatch.setattr(tools, "enabled_embedding_model", model)
+    monkeypatch.setattr(providers, "get_provider", lambda name: Service())
+    return store
+
+
+#: What the store's own error of a table that is not there says.
+_RAW = ("Catalog Error", "__body_embedding", "does not exist")
+
+
+def _says_nothing_raw(text: str) -> None:
+    assert not [part for part in _RAW if part in text]
+
+
+async def test_the_stream_answers_from_the_embedded_columns_and_names_the_other(embeddings, app):
+    client, request = _ask(app, {"question": QUESTION})
+    await asyncio.wait_for(request, 10)
+    start, *answered, done = client.messages
+    assert start["sources"] == ["PostgreSQL", "MySQL"] and done == {"type": "done"}
+    rows = {m["source"]: m["rows"] for m in answered}
+    assert [(r["row_key"], r["ranked_by"]) for r in rows["PostgreSQL"]] == [
+        ("1", "meaning+keyword"),
+        ("2", "meaning+keyword"),
+    ]
+    assert [(r["table"], r["not_searched"]) for r in rows["MySQL"]] == [
+        ("new_notes", text_search.NOT_READY)
+    ]
+    _says_nothing_raw(client.raw.decode())
+
+
+async def test_the_search_pages_sql_answers_from_the_embedded_columns(embeddings, app):
+    sql = f"select * from provisa.search_text('{QUESTION}')"
+    client, request = _ask(app, {"sql": sql, "role": "analyst"}, path="/data/sql")
+    await asyncio.wait_for(request, 10)
+    assert client.status == 200, client.raw
+    rows = json.loads(client.raw)["data"]["sql"]
+    assert [r["row_key"] for r in rows if r["not_searched"] is None] == ["1", "2"]
+    assert {r["table"]: r["not_searched"] for r in rows if r["not_searched"]} == {
+        "new_notes": text_search.NOT_READY
+    }
+    _says_nothing_raw(client.raw.decode())
+
+
+async def test_a_search_of_columns_none_of_which_is_embedded_yet_does_not_fail(embeddings, app):
+    client, request = _ask(app, {"question": QUESTION, "tables": "new_notes"})
+    await asyncio.wait_for(request, 10)
+    assert [m["type"] for m in client.messages] == ["start", "source", "done"]
+    (row,) = client.messages[1]["rows"]
+    assert (row["table"], row["not_searched"]) == ("new_notes", text_search.NOT_READY)
+    _says_nothing_raw(client.raw.decode())
+
+
+@pytest.mark.parametrize("question", [QUESTION, "a b"])  # "a b": no word to search by keyword
+async def test_a_column_not_ready_that_the_role_is_refused_is_never_named(
+    databases, embeddings, state, question
+):
+    databases.denied = {"slow"}
+    found = await text_runtime.search_as(state, "analyst", question, k=2)
+    assert found["not_searched"] == []
+    assert "new_notes" not in str(found)
+
+
+async def test_a_store_error_over_a_standing_table_is_still_an_error(embeddings, state):
+    """Only a table that is not there is a column not ready."""
+    await embeddings.run(
+        exp.Drop(tables=[embeddings.table("sales", "quick_notes__body_embedding")], kind="TABLE")
+    )
+    await embeddings.run(
+        exp.Create(
+            this=exp.Schema(
+                this=embeddings.table("sales", "quick_notes__body_embedding"),
+                expressions=[
+                    exp.ColumnDef(this=exp.to_identifier("other"), kind=exp.DataType.build("TEXT"))
+                ],
+            ),
+            kind="TABLE",
+        )
+    )
+    with pytest.raises(text_search.SearchFailed, match=text_search.FAILED):
+        await text_runtime.search_as(
+            state, "analyst", QUESTION, tables=frozenset({"quick_notes"}), k=2
+        )
+
+
 # -- the parts ------------------------------------------------------------------------------------
 
 
@@ -504,9 +666,10 @@ async def test_a_sources_type_and_brand_are_read_from_the_model_store(tmp_path):
             {"id": "code", "type": "graphql_remote", "federation_hints": {"brand": "github"}},
             {"id": "crm", "type": "postgresql", "federation_hints": {}},
             {"id": "other", "type": "mysql", "federation_hints": {}},
+            {"id": "gone", "type": "mysql", "federation_hints": {}, "retired": True},
         ):
             await conn.execute_core(insert(schema_org.sources).values(**row))
-        assert await text_runtime.source_kinds(conn, ["code", "crm"]) == {
+        assert await text_runtime.source_kinds(conn, ["code", "crm", "gone"]) == {
             "code": ("graphql_remote", {"brand": "github"}),
             "crm": ("postgresql", {}),
         }
@@ -576,3 +739,81 @@ def test_a_request_that_ends_early_ends_the_tighter_budget_inside_it():
                 outer.expire("the client disconnected")
         assert inner.fired
     assert cancels == [1]
+
+
+async def _search_as(org: str, pieces: list[Piece], seconds: float) -> list[Any]:
+    from provisa.core.request_context import current_org
+
+    current_org.set(org)
+    async with aclosing(as_sources_finish(pieces, seconds)) as answers:
+        return [answer async for answer in answers]
+
+
+async def test_another_org_gets_places_while_one_holds_them_all(monkeypatch):
+    """Two orgs share the room: the first, alone, takes every place with slow columns; the second
+    then gets places at once and answers, while the first still holds what it took."""
+    monkeypatch.setattr(by_source, "ROOM", Room(4, 4))
+    lock = threading.Lock()
+    inside = {"slow": 0, "most": 0}
+    full = threading.Event()
+    release = threading.Event()
+
+    async def slow() -> None:
+        with lock:
+            inside["slow"] += 1
+            inside["most"] = max(inside["most"], inside["slow"])
+            if inside["slow"] == 4:
+                full.set()
+        assert release.wait(10)
+        with lock:
+            inside["slow"] -= 1
+
+    async def quick() -> str:
+        return "answered"
+
+    first = asyncio.create_task(
+        _search_as("first-org", [Piece(f"db{n}", slow) for n in range(6)], 10)
+    )
+    try:
+        assert await asyncio.to_thread(full.wait, 5), "the org alone never took every place"
+        began = time.monotonic()
+        answers = await _search_as("second-org", [Piece("crm", quick), Piece("erp", quick)], 2)
+        took = time.monotonic() - began
+        assert [sorted(a.answered.values()) for a in answers] == [["answered"], ["answered"]]
+        assert [a.unfinished for a in answers] == [[], []]
+        assert took < 1.5
+        assert not release.is_set()
+    finally:
+        release.set()
+        await first
+    assert inside["most"] == 4
+
+
+def test_a_place_freed_goes_to_the_org_holding_fewest():
+    """With the room full, an org below its share enters at once; past its share it waits, and the
+    places freed go to the org holding fewest until the shares are even."""
+    room = Room(10, 4)
+    started: list[str] = []
+
+    def start(org: str) -> Callable[[], None]:
+        return lambda: started.append(org)
+
+    for _ in range(6):
+        room.ask("a", ("a", None, "db"), start("a"))
+    assert started == ["a"] * 4
+    room.ask("b", ("b", None, "db"), start("b"))
+    room.ask("b", ("b", None, "db"), start("b"))
+    room.ask("b", ("b", None, "db"), start("b"))
+    # Its share of four between two orgs is two: those two start at once, the third waits.
+    assert started == ["a"] * 4 + ["b"] * 2
+    for _ in range(2):
+        room.leave("a", ("a", None, "db"))
+    # Four inside, a still past its share: the places freed go to nobody yet.
+    assert started == ["a"] * 4 + ["b"] * 2
+    room.leave("a", ("a", None, "db"))
+    # Three inside, a holding one and b two: the free place goes to a, holding fewest.
+    assert started == ["a"] * 4 + ["b"] * 2 + ["a"]
+    room.leave("b", ("b", None, "db"))
+    # Even again at two each: the place b freed goes to b's waiting column, holding fewest.
+    assert started == ["a"] * 4 + ["b"] * 2 + ["a", "b"]
+    assert room.taken == 4

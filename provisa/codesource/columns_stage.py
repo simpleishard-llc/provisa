@@ -42,6 +42,15 @@ from typing import Literal
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.cte_utils import (
+    cte_in_scope,
+    ctes_read,
+    folded_name,
+    lead_with,
+    names_a_cte_in_scope,
+    one_with,
+)
+
 #: When a restricting condition's values are known.
 Known = Literal["advance", "join", "computed"]
 #: What restricts a CTE's rows in the statement.
@@ -160,7 +169,7 @@ def _on_alone(conjuncts: list[exp.Expr], other: str) -> tuple[exp.Expr, ...]:
         for c in conjuncts
         if (cols := _own_columns(c))
         and all(col.table == other for col in cols)
-        and not c.find(exp.Subquery, exp.Exists)
+        and not c.find(exp.Query, exp.Exists)
     )
 
 
@@ -172,6 +181,8 @@ def _exists_key(conjunct: exp.Expr, alias: str, computed: set[str]) -> JoinKey |
     relations = _relations(inner)
     if len(relations) != 1 or not isinstance(relations[0], exp.Table):
         return None
+    if names_a_cte_in_scope(relations[0]):
+        return None  # a CTE of the statement: no relation a read of its own could name (REQ-039)
     other = _named(relations[0])
     key, rest = None, []
     for c in _conjuncts(inner.args["where"].this if inner.args.get("where") else None):
@@ -181,23 +192,42 @@ def _exists_key(conjunct: exp.Expr, alias: str, computed: set[str]) -> JoinKey |
             continue
         if any(col.table != other for col in c.find_all(exp.Column)):
             return None  # it reads the CTE otherwise than by the key
+        if any(names_a_cte_in_scope(t) for t in c.find_all(exp.Table)):
+            return None  # it reads a CTE, which the other side's own read does not hold (REQ-039)
         rest.append(c)
     if key is None:
         return None
     return JoinKey(key[0], relations[0], other, key[2], tuple(rest))
 
 
+def _reading(relations: list[exp.Expr], cte: str) -> list[exp.Table]:
+    """Those of ``relations`` that read the CTE ``cte`` (its folded name)."""
+    return [
+        r
+        for r in relations
+        if isinstance(r, exp.Table)
+        and (read := cte_in_scope(r)) is not None
+        and folded_name(read) == cte
+    ]
+
+
 def classify(tree: exp.Select, cte: str, computed: set[str]) -> Classified:
-    """How the statement ``tree`` restricts the rows of its CTE ``cte``, whose select list computes
+    """How the statement ``tree`` restricts the rows of its CTE ``cte`` (its name, as PostgreSQL
+    folds it), whose select list computes
     ``computed`` (the transforms' output columns): each condition on it -- a WHERE conjunct, an
     inner join's ON, an EXISTS -- with when its values are known, the join a key read can restrict
     it by, and whether a rewrite may be made at all."""
     relations = _relations(tree)
-    reading = [r for r in relations if isinstance(r, exp.Table) and r.name == cte and not r.db]
+    reading = _reading(relations, cte)
     only = len(relations) == 1
     alias = _named(reading[0]) if len(reading) == 1 else cte
     tables = (
-        {_named(r): r for r in relations if isinstance(r, exp.Table) and r is not reading[0]}
+        {
+            _named(r): r
+            for r in relations
+            # A CTE of the statement is no relation a read of its own could name (REQ-039).
+            if isinstance(r, exp.Table) and r is not reading[0] and not names_a_cte_in_scope(r)
+        }
         if reading
         else {}
     )
@@ -225,7 +255,7 @@ def classify(tree: exp.Select, cte: str, computed: set[str]) -> Classified:
                 continue
             conditions.append(Condition(c, known))
             key = _key_of(c, alias, computed) if known == "join" and not join.side else None
-            if key is not None and key[1] in tables and key[1] not in _cte_names(tree):
+            if key is not None and key[1] in tables:
                 joins.append(
                     JoinKey(
                         key[0],
@@ -261,11 +291,6 @@ def classify(tree: exp.Select, cte: str, computed: set[str]) -> Classified:
         join=joins[0] if rewritable and len(joins) == 1 else None,
         rewritable=rewritable,
     )
-
-
-def _cte_names(tree: exp.Select) -> set[str]:
-    with_ = tree.args.get("with_")
-    return {c.alias for c in with_.expressions} if with_ is not None else set()
 
 
 # -- staging ---------------------------------------------------------------------------------------
@@ -351,15 +376,23 @@ def _in_body(condition: exp.Expr, alias: str, body: exp.Select) -> exp.Expr | No
     return tree
 
 
-def _rename(tree: exp.Expr, tables: Mapping[str, str]) -> None:
-    """Each read of a staged CTE in ``tree`` is a read of its table, under the name it was read
-    by."""
-    for table in list(tree.find_all(exp.Table)):
-        if table.db or table.name not in tables:
+def _landed(tree: exp.Select, tables: Mapping[str, str]) -> exp.Select:
+    """A copy of the statement ``tree`` in which each read of a staged CTE (``tables``: its table,
+    by its folded name) is a read of its table, under the name it was read by."""
+    landed = tree.copy()
+    staged = {
+        id(c): tables[name]
+        for c in landed.args["with_"].expressions
+        if (name := folded_name(c)) in tables
+    }
+    reads = [(t, staged.get(id(cte_in_scope(t)))) for t in landed.find_all(exp.Table)]
+    for table, name in reads:
+        if name is None:
             continue
-        alias = table.alias or table.name
-        table.set("this", exp.to_identifier(tables[table.name]))
-        table.set("alias", exp.TableAlias(this=exp.to_identifier(alias)))
+        if not table.alias:
+            table.set("alias", exp.TableAlias(this=table.this.copy()))
+        table.set("this", exp.to_identifier(name))
+    return landed
 
 
 def own_params(tree: exp.Expr, params: list) -> tuple[exp.Expr, list]:  # REQ-913
@@ -381,12 +414,12 @@ def own_params(tree: exp.Expr, params: list) -> tuple[exp.Expr, list]:  # REQ-91
 
 
 def _holding(tree: exp.Expr, by_name: Mapping[str, str]) -> dict[str, list[exp.Anonymous]]:
-    """Each CTE of the statement ``tree`` holding a column transform as an item of its select list,
-    with those calls."""
+    """Each CTE of the statement ``tree``, by its folded name, holding a column transform as an
+    item of its select list, with those calls."""
     if not isinstance(tree, exp.Select) or tree.args.get("with_") is None:
         return {}
     return {
-        c.alias: calls
+        folded_name(c): calls
         for c in tree.args["with_"].expressions
         if isinstance(c.this, exp.Select) and (calls := _calls_in(c.this, by_name))
     }
@@ -414,22 +447,22 @@ def stage(
     if not holding:
         return None
     assert isinstance(tree, exp.Select)  # _holding finds none in any other statement
-    ctes = list(tree.args["with_"].expressions)
     tables = {name: f"__provisa_stage_{uuid.uuid4().hex[:12]}" for name in holding}
+    outer = _landed(tree, tables)
+    with_ = outer.args["with_"]
     stages: list[Stage] = []
-    earlier: list[exp.CTE] = []
-    for cte in ctes:
-        if cte.alias not in holding:
-            earlier.append(cte)
+    for cte in with_.expressions:
+        name = folded_name(cte)
+        if name not in holding:
             continue
         body = cte.this.copy()
         computed: set[str] = set()
-        for call in holding[cte.alias]:
+        for call in holding[name]:
             command = transforms[by_name[call.name.lower()]]
             admit(command, by_name[call.name.lower()])
             computed |= {c["name"] for c in command["output_columns"]}
-        classified = classify(tree, cte.alias, computed)
-        reading = [r for r in _relations(tree) if isinstance(r, exp.Table) and r.name == cte.alias]
+        classified = classify(tree, name, computed)
+        reading = _reading(_relations(tree), name)
         alias = _named(reading[0]) if reading else cte.alias
         key_read = key_column = None
         if classified.rewritable and _pushable_body(body) and not cte.args.get("columns"):
@@ -440,33 +473,24 @@ def stage(
             join = classified.join
             if join is not None:
                 key = _body_expression(body, join.column)
-                if key is not None and not key.find(exp.AggFunc, exp.Window):
+                if key is not None and not key.find(exp.AggFunc, exp.Window, exp.Query):
                     key_column = key.copy()
                     key_read = exp.select(join.key.copy()).distinct().from_(join.relation.copy())
                     if join.conditions:
                         key_read = key_read.where(*(c.copy() for c in join.conditions))
-        _rename(body, tables)
-        read = body
-        if earlier:
-            kept = [e.copy() for e in earlier]
-            for e in kept:
-                _rename(e, tables)
-            read = body.copy()
-            read.set("with_", exp.With(expressions=kept))
+        lead_with(body, ctes_read(cte.this, with_))
         stages.append(
             Stage(
                 cte=cte.alias,
-                table=tables[cte.alias],
-                body_tree=read,
+                table=tables[name],
+                body_tree=body,
                 key_read_tree=key_read,
                 key_column=key_column,
                 classified=classified,
             )
         )
-    outer = tree.copy()
-    left = [c for c in outer.args["with_"].expressions if c.alias not in holding]
-    outer.set("with_", exp.With(expressions=left) if left else None)
-    _rename(outer, tables)
+    left = [c for c in with_.expressions if folded_name(c) not in holding]
+    outer.set("with_", one_with(left, with_) if left else None)
     return Staged(tuple(stages), outer)
 
 
@@ -476,7 +500,6 @@ def stage(
 def _declared(
     item: exp.Expr,
     relations: list[exp.Expr],
-    ctes: Mapping[str, exp.Select],
     table_types: Callable[[str], Mapping[str, str] | None],
 ) -> str | None:
     """The type the model declares for the select-list ``item`` of a stage, read from
@@ -494,11 +517,14 @@ def _declared(
         return None
     relation = reads[0]
     if isinstance(relation, exp.Subquery) and isinstance(relation.this, exp.Select):
-        return _select_type(relation.this, expression.name, ctes, table_types)
+        return _select_type(relation.this, expression.name, table_types)
     if not isinstance(relation, exp.Table):
         return None
-    if not relation.db and relation.name in ctes:
-        return _select_type(ctes[relation.name], expression.name, ctes, table_types)
+    read = cte_in_scope(relation)
+    if read is not None:
+        body = read.this
+        typed = isinstance(body, exp.Select) and not read.args["alias"].args.get("columns")
+        return _select_type(body, expression.name, table_types) if typed else None
     ref = f"{relation.db}.{relation.name}" if relation.db else relation.name
     return (table_types(ref) or {}).get(expression.name)
 
@@ -506,12 +532,11 @@ def _declared(
 def _select_type(
     select: exp.Select,
     column: str,
-    ctes: Mapping[str, exp.Select],
     table_types: Callable[[str], Mapping[str, str] | None],
 ) -> str | None:
     for item in select.expressions:
         if item.alias_or_name == column:
-            return _declared(item, _relations(select), ctes, table_types)
+            return _declared(item, _relations(select), table_types)
     return None
 
 
@@ -526,12 +551,6 @@ def stage_columns(
     types), a CAST as its type. A stage is landed as these, so an empty one is an empty table of
     them. A column the model types no way is refused by name."""
     by_name = {name.lower(): name for name in transforms}
-    with_ = tree.args.get("with_")
-    ctes = {
-        c.alias: c.this
-        for c in (with_.expressions if with_ is not None else [])
-        if isinstance(c.this, exp.Select)
-    }
     relations = _relations(tree)
     columns: list[tuple[str, str]] = []
     for item in tree.expressions:
@@ -539,9 +558,7 @@ def stage_columns(
             command = transforms[by_name[item.name.lower()]]
             columns += [(c["name"], c["type"]) for c in command["output_columns"]]
             continue
-        declared = (
-            None if isinstance(item, exp.Star) else _declared(item, relations, ctes, table_types)
-        )
+        declared = None if isinstance(item, exp.Star) else _declared(item, relations, table_types)
         if declared is None:
             raise ValueError(
                 f"column {item.alias_or_name or item.sql(dialect='postgres')!r} of a common table "

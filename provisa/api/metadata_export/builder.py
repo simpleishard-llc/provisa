@@ -72,7 +72,14 @@ from provisa.api.metadata_export.refs import (
 )
 from provisa.core.derived_tags import derived_tags_for_table
 from provisa.core.glossary import agent_paths, agent_view, term_grounding
-from provisa.core.models import SYSTEM_TAG_IDS, SYSTEM_TAGS, ProvisaConfig, Table, TagAssignment
+from provisa.core.models import (
+    SYSTEM_TAG_IDS,
+    SYSTEM_TAGS,
+    ProvisaConfig,
+    Table,
+    TagAssignment,
+    named_in_domain,
+)
 from provisa.dq.contract import (
     CHECKERS,
     check_definition,
@@ -157,9 +164,9 @@ def product_memberships(
 ) -> dict[tuple[str, ...], tuple[str, ...]]:
     """REQ-1634: each member table's products, any number, in id order, keyed by the table's
     physical triple: read off each product's ``tables``, which names a table by its virtual name
-    (its alias, else its table name) or as ``source.schema.table``.
+    (its alias, else its table name) in the product's domain, or as ``source.schema.table``.
 
-    A name no table, or more than one, answers is refused. The one exception is a name in
+    A name no table, or more than one of the product's domain, answers is refused. The one exception is a name in
     ``config.seeded_table_names``: a seeded table stays out of ``config.tables`` (REQ-1634 EXPORT
     KEEPS SEEDED MEMBERS) and publishes nowhere, so it has no membership to record.
 
@@ -176,7 +183,7 @@ def product_memberships(
         if product_id is not None and product.id != product_id:
             continue
         for name in product.tables:
-            found = by_name.get(name, [])
+            found = named_in_domain(by_name.get(name, []), product.domain_id, lambda t: t.domain_id)
             if not found and name in config.seeded_table_names:
                 continue
             if len(found) != 1:

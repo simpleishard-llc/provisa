@@ -284,7 +284,7 @@ async def served(
     # The file base build_live_config starts from: the DB-backed sections it rebuilds are the ones
     # this test is about, and pointing at the repo's own config file would make the assertions
     # depend on whatever ships there.
-    monkeypatch.setattr(config_export, "read_config", lambda: dict(raw))
+    monkeypatch.setattr(config_export, "deployment_file", lambda: dict(raw))
     return raw
 
 

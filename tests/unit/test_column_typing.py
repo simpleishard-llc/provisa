@@ -229,5 +229,8 @@ def test_an_oracle_number_is_sized_from_its_catalog_row():
 
     assert stored_type_of(_oracle_spelling("NUMBER", 10, 2)) == "numeric(10,2)"
     assert stored_type_of(_oracle_spelling("NUMBER", None, 0)) == "numeric(38,0)"  # INTEGER
+    # ALL_TAB_COLUMNS' own sizes are unsized NUMBERs, read as floats (REQ-2194).
+    assert _oracle_spelling("NUMBER", 10.0, 2.0) == "NUMBER(10,2)"
+    assert _oracle_spelling("NUMBER", None, 0.0) == "NUMBER(38,0)"
     assert _oracle_spelling("NUMBER", None, None) == "NUMBER"
     assert _oracle_spelling("VARCHAR2", None, None) == "VARCHAR2"

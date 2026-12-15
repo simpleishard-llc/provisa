@@ -129,8 +129,10 @@ pub fn outer(text: &[u8]) -> Option<Outer<'_>> {
 pub struct Kept<'a> {
     /// The instant it was kept, in seconds since 1970.
     pub at: f64,
-    /// The replicas each root's rows were read from, each root's as the JSON they are kept in.
-    pub replicas: Vec<&'a str>,
+    /// What each root's rows were read from, each root's as the JSON it is kept in.
+    pub reads: Vec<&'a str>,
+    /// The list of them all.
+    pub all: &'a str,
 }
 
 /// Reads what is kept beside an answer; None for anything Python does not write.
@@ -138,7 +140,8 @@ pub fn kept(meta: &[u8]) -> Option<Kept<'_>> {
     let mut at = Reader { text: std::str::from_utf8(meta).ok()?, at: 0 };
     let held = at.object(0)?;
     let named = |wanted: &str| held.iter().find(|(name, _)| name == wanted).map(|(_, value)| *value);
-    Some(Kept { at: named("cached_at")?.parse().ok()?, replicas: items(named("replicas")?)? })
+    let all = named("reads")?;
+    Some(Kept { at: named("cached_at")?.parse().ok()?, reads: items(all)?, all })
 }
 
 fn segment(text: &str) -> Option<Segment<'_>> {
@@ -421,8 +424,11 @@ mod tests {
             assert_eq!(outer(other), None);
         }
         let replica = r#"[{"source": "s", "schema": "a", "table": "t", "built_at": "2026-12-14T01:02:03+00:00"}]"#;
-        let meta = format!(r#"{{"cached_at": 1765650000.25, "ttl": 300, "replicas": [{replica}, []]}}"#);
-        assert_eq!(kept(meta.as_bytes()), Some(Kept { at: 1_765_650_000.25, replicas: vec![replica, "[]"] }));
+        let read = format!(r#"{{"region": "us", "replicas": {replica}, "views": []}}"#);
+        let all = format!(r#"[{read}, {{"region": "eu"}}]"#);
+        let meta = format!(r#"{{"cached_at": 1765650000.25, "ttl": 300, "reads": {all}}}"#);
+        let reads = vec![&*read, r#"{"region": "eu"}"#];
+        assert_eq!(kept(meta.as_bytes()), Some(Kept { at: 1_765_650_000.25, reads, all: &all }));
         assert_eq!(kept(br#"{"cached_at": 1765650000.25, "ttl": 300}"#), None);
         assert_eq!(kept(b"{}"), None);
     }

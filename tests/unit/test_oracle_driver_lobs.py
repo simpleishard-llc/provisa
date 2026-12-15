@@ -48,6 +48,9 @@ class _Cursor:
     def parse(self, _sql):  # a statement is described before it runs
         self.description = _LOBS
 
+    def prepare(self, _sql, tag=None, cache_statement=True):
+        assert not cache_statement  # what it described is not left for the fetch to find
+
     def execute(self, sql, params, **kwargs):
         raise AssertionError("a result is read through the data-frame fetch, not a cursor")
 

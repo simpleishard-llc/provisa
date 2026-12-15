@@ -639,6 +639,8 @@ async def test_a_regions_tiers_finished_template_is_recorded_and_not_replaced_at
     monkeypatch.setattr(demo_templates, "seeding_release", lambda: False)
     monkeypatch.setattr(demo_templates, "_replica_progress", _all_landed)
     monkeypatch.setattr(demo_templates, "profile_template", _no_failed_runs)
+    monkeypatch.setattr(demo_templates, "template_seed", lambda _org: object())
+    monkeypatch.setattr(demo_templates, "build_entities", _no_failed_runs)
     monkeypatch.setattr(demo_templates, "_ready_hooks", [])
     monkeypatch.setattr("provisa.api.demo_synthetic.prepare", _nothing)
     monkeypatch.setattr("provisa.api.demo_synthetic.synthetic_envs", lambda _envs: [])

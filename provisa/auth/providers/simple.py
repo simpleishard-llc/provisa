@@ -90,6 +90,7 @@ class SimpleAuthProvider(AuthProvider):  # REQ-120, REQ-124
             roles=decoded.get("roles", []),
             raw_claims=decoded,
             proven_until=proven_until(decoded),
+            credential_ends=proven_until(decoded),
         )
 
     @property

@@ -36,7 +36,7 @@ test("Context Health shows the steward summary and a card per signal, read from 
     await page.goto("/");
     await page.getByTestId("nav-group-context").click();
     await page
-      .locator(".subnav")
+      .locator(".section-nav")
       .getByRole("link", { name: "Context Health", exact: true })
       .click();
     await expect(page).toHaveURL(/\/context\/health$/);

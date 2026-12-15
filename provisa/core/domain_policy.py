@@ -280,6 +280,23 @@ KEY_MARK = f"{RESERVED_PREFIX}key_{secrets.token_hex(4)}__"
 _KEY_MARKS = re.compile(rf"{RESERVED_PREFIX}key_[0-9a-f]{{8}}__")
 
 
+#: This process's secret: what every metadata key governance reads a mark of its own under ends
+#: with (:func:`trusted_mark`). Written nowhere.
+_MARK_SECRET = secrets.token_hex(16)
+
+
+def trusted_mark(name: str) -> str:  # REQ-039
+    """The metadata key a mark governance trusts on a tree node is read under: ``name`` keyed
+    with this process's secret, as the view mark is. No statement's text, and no tree kept or
+    pickled by another process, carries it; a tree this process marked keeps it, copied or kept."""
+    return f"{name}_{_MARK_SECRET}"
+
+
+def is_trusted_mark(key: str) -> bool:  # REQ-039
+    """Whether ``key`` is a metadata key made by :func:`trusted_mark` in this process."""
+    return key.endswith(f"_{_MARK_SECRET}")
+
+
 def without_key_marks(text: str) -> str:  # REQ-039
     """``text`` with :data:`KEY_MARK` taken out of every name in it: ``"<mark>id"`` reads
     ``"id"``. No text that leaves the server carries it: an error, a log, a span and an audit

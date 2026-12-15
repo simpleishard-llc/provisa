@@ -77,4 +77,5 @@ class KeycloakAuthProvider(AuthProvider):  # REQ-120, REQ-122
             raw_claims=decoded,
             entitlements_claim=self._entitlements_claim,
             proven_until=proven,
+            credential_ends=int(decoded["exp"]),
         )

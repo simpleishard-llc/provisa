@@ -60,6 +60,7 @@ from provisa.compiler.sql_gen import compile_query
 from provisa.executor import stats as _qs_mod
 from provisa.observability.request_facts import DocumentResponse
 from provisa.observability.request_facts import TimedJSONResponse as JSONResponse  # REQ-1910
+from provisa.otel_compat import annotate_request
 from provisa.api import http_graphql
 from provisa.audit.context import note_request_route, note_request_rows
 from provisa.security.rights import Capability
@@ -1193,7 +1194,7 @@ async def _answer_of_parts(  # REQ-2399
     field_args: dict,  # noqa: ANN401
 ) -> Response:
     """:func:`_streamed_answer`'s answer, each root field added to ``fields`` once governed."""
-    from provisa.audit.provenance import replicas_read
+    from provisa.audit.provenance import read_from
     from provisa.cache.parts import ListRoot, Unanswered, answer_keep, answer_parts
     from provisa.pgwire._pipeline import (
         _response_cache_org_id,
@@ -1244,6 +1245,7 @@ async def _answer_of_parts(  # REQ-2399
                 f.plan, 200, state, cache_hit=True, cache_entry=kept.cached, cache_statement=n
             )
         note_request_rows(kept.rows)  # REQ-074: the rows the kept answer holds
+        annotate_request(db__row_count=kept.rows)  # REQ-1910
         # Answered under this request's root names: an alias reads the same answer (REQ-544).
         named = kept.named([c.root_field for c in prepared])
         if observed is not None:
@@ -1261,13 +1263,15 @@ async def _answer_of_parts(  # REQ-2399
     except Unanswered as exc:
         raise exc.error from exc.__cause__  # the request's answer, as a buffered answer's
     landing.rows = sum(f.rows_written for f in fields)
-    landing.replicas = [replicas_read(f.plan) for f in fields]  # REQ-1920: every root has been read
+    landing.reads = [read_from(f.plan) for f in fields]  # REQ-1920: every root has been read
     # A warned answer (a to-one cut to its first row) is the request's, never kept as the
     # statements' answer: a hit would answer it without its warnings.
     if [w for w in raised() if w not in before]:
         keep = None
 
     async def _after(sent: bool) -> None:  # noqa: ARG001 -- Landing.finish reads its own sent
+        # REQ-1910: every root's rows are written by now, those streamed straight through included.
+        annotate_request(db__row_count=sum(f.rows_written for f in fields))
         try:
             await landing.finish(keep)
         finally:
