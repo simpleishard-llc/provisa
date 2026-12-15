@@ -148,7 +148,7 @@ def bearer(monkeypatch):
     async def _roles(identity: Any, _state: Any, _org_id: str) -> tuple[str, list[str]]:
         return identity.roles[0], list(identity.roles)
 
-    async def _ready(_org_id: str) -> None:
+    async def _ready(_org_id: str, _env: str) -> None:
         return None
 
     async def _not_suspended(*_args: Any) -> bool:

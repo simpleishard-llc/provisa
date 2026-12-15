@@ -212,14 +212,14 @@ async def serve_session_env(state, org_id: str, identity) -> str:
     """
     from provisa.api.app import ensure_serving_runtime
 
-    if getattr(state, "multitenancy", False) or getattr(identity, "credential_env", None):
-        env = await resolve_selected_env(state.admin_db, org_id, identity, None, None)
-    else:
+    if not getattr(state, "multitenancy", False) and not getattr(identity, "credential_env", None):
         # REQ-1235: a single-tenant deployment reads no membership -- its one org is the only org
         # there is -- and a pin is written only for a member of a multi-tenant deployment's
         # sandbox org, so a single-tenant session whose credential names no environment is
-        # served prod by the same rule, with nothing to read.
-        env = PROD
+        # served prod by the same rule, with nothing to read. Its one org's prod runtime is the
+        # one the boot built (ensure_serving_runtime builds nothing for it).
+        return PROD
+    env = await resolve_selected_env(state.admin_db, org_id, identity, None, None)
     await ensure_serving_runtime(org_id, env)
     return env
 

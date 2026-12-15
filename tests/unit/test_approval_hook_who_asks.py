@@ -303,7 +303,7 @@ def test_everything_a_pgwire_statement_runs_is_its_sessions_person(orders):
         session = ProvisaSession()
         session.role_id, session.user_id, session.org_id = "analyst", "alice@x", ORG
         session.env = "prod"
-        read = session._with_org(lambda: cl.run(_run_with_org(ORG, _ids())))
+        read = session._with_org(lambda: cl.run(_run_with_org(session, _ids())))
     assert read == [1, 3]
     assert orders.hook.users == {"alice@x"}
 
