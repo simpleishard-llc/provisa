@@ -13,7 +13,7 @@ use ops_bind::Template;
 use ops_pgexec::{After, Failure, RawResult, Session};
 use ops_plans::{Digest, Digester, Epochs, Kept, KeptPlans, Key, Registry, Room, Stage};
 use ops_redis::Store;
-use ops_token::Principals;
+use ops_token::{Principals, Watch};
 use tokio::sync::Notify;
 
 use crate::http::{Ask, FAILURE_HEADER};
@@ -300,8 +300,8 @@ fn shape(ask: &Ask<'_>, bound: &[Box<str>]) -> Option<Digest> {
 /// How a secured deployment's callers are known.
 pub struct Secured {
     pub principals: Arc<Principals>,
-    /// The control plane's own, for the read of the access stamps.
-    pub connections: Arc<dyn Connections>,
+    /// The access stamps as this worker's watcher last read them.
+    pub watch: Arc<Watch>,
     /// The authentication configuration's generation.
     pub rules: u64,
 }

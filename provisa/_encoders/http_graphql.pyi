@@ -17,7 +17,7 @@ from provisa._encoders.bind import Template
 from provisa._encoders.pgexec import Lender
 from provisa._encoders.plans import Epochs
 from provisa._encoders.redis import Store
-from provisa._encoders.token import Principals
+from provisa._encoders.token import Principals, Watch
 
 _Address = tuple[str, int]
 _Headers = list[tuple[str, str]]
@@ -109,8 +109,8 @@ class Org:
 @final
 class Front:
     """Everything a request is served with, published whole. ``orgs``: each org served here, with
-    the model stamp its runtime was loaded at. ``secured``: the kept principals, the control
-    plane's connections and the authentication settings' generation; None when every caller is
+    the model stamp its runtime was loaded at. ``secured``: the kept principals, the access stamps
+    this worker reads and the authentication settings' generation; None when every caller is
     ``anonymous`` in ``home``. ``batch_rows``: the rows Python reads of a statement before it
     answers; nothing of an answer is sent before they are read. ``headers`` are an answer's after its Date, as they are sent, and
     ``origin_headers`` those for a page of another origin, before and after
@@ -122,7 +122,7 @@ class Front:
         orgs: list[tuple[Org, int]],
         *,
         home: str,
-        secured: tuple[Principals, Lender[Any], int] | None,
+        secured: tuple[Principals, Watch, int] | None,
         anonymous: str,
         timeout_s: float,
         batch_rows: int,

@@ -187,6 +187,7 @@ def test_an_unsecured_pgwire_session_binds_the_deployment_org():
     assert current_org.get() is None
 
 
+@pytest.mark.usefixtures("no_access_stamps")
 def test_an_authenticated_single_tenant_pgwire_session_binds_the_deployment_org(pgwire_loop):
     from provisa.auth.models import AuthIdentity
 

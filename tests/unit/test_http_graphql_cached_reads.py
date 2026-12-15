@@ -429,6 +429,9 @@ def test_a_signed_in_callers_cached_answer_ends_with_their_grant(postgres, store
         _ask(boot, query, **who)
         assert {row["user_id"] for row in records.take(2)} == {"cached-reader"}
         _write(boot, "DELETE FROM user_role_assignments WHERE user_id = 'cached-reader'")
+        saved = time.monotonic()
+        while (began := time.monotonic()) and _ask(boot, query, **who).status == 200:
+            assert began - saved < 5  # REQ-2404
         assert _ask(boot, query, **who).status in (401, 403)
 
 

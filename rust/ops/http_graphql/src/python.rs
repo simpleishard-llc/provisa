@@ -30,7 +30,7 @@ mod here {
     use ops_plans::python::PyEpochs;
     use ops_plans::{Destination, Kept, Room};
     use ops_redis::python::PyStore;
-    use ops_token::python::PyPrincipals;
+    use ops_token::python::{PyPrincipals, PyWatch};
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
     use pyo3::types::PyBytes;
@@ -444,7 +444,7 @@ mod here {
     pub struct PyFront {
         orgs: Vec<(Py<PyOrg>, u64)>,
         home: Arc<str>,
-        secured: Option<(Py<PyPrincipals>, Py<PyLender>, u64)>,
+        secured: Option<(Py<PyPrincipals>, Py<PyWatch>, u64)>,
         anonymous: Arc<str>,
         timeout: Duration,
         batch_rows: u64,
@@ -463,7 +463,7 @@ mod here {
         fn new(
             orgs: Vec<(Py<PyOrg>, u64)>,
             home: &str,
-            secured: Option<(Py<PyPrincipals>, Py<PyLender>, u64)>,
+            secured: Option<(Py<PyPrincipals>, Py<PyWatch>, u64)>,
             anonymous: &str,
             timeout_s: f64,
             batch_rows: u64,
@@ -509,11 +509,11 @@ mod here {
         }
 
         #[pyo3(signature = (front))]
-        fn publish(&self, py: Python<'_>, front: Option<&PyFront>) {
+        fn publish(&self, front: Option<&PyFront>) {
             self.0.publish(front.map(|front| Front {
-                secured: front.secured.as_ref().map(|(principals, lender, rules)| Secured {
+                secured: front.secured.as_ref().map(|(principals, watch, rules)| Secured {
                     principals: principals.get().0.clone(),
-                    connections: Arc::new(Lends { lender: lender.clone_ref(py), returned: self.1.clone() }),
+                    watch: watch.get().0.clone(),
                     rules: *rules,
                 }),
                 home: front.home.clone(),
