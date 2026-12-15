@@ -789,6 +789,25 @@ def unnarrowed_view_bodies(
     return bodies
 
 
+def stored_views_read(tree: "exp.Expr", state: Any) -> tuple[str, ...]:  # REQ-1920
+    """The builds, by id, whose stored rows the routed statement ``tree`` reads: every way a
+    statement comes to read a view's stored table -- in place of its reference, of the joins it
+    answers (``view_reinject``), as the table an SDL declaration exposes -- names that table in it.
+    Those this region builds: another's copy is told by the read that attaches it
+    (``query_residency.read_home_views``)."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    from provisa.federation.replica_converge import builds_here  # noqa: PLC0415
+
+    stored = {
+        (mv.target_schema, mv.target_table): mv.id
+        for mv in state.mv_registry.all()
+        if builds_here(mv.region)
+    }
+    read = {stored.get((table.db, table.name)) for table in tree.find_all(exp.Table)}
+    return tuple(sorted(mv_id for mv_id in read if mv_id is not None))
+
+
 def answered_views(
     tree: "exp.Expr", view_sql_map: dict[str, str], state: Any, *, as_of: str | None = None
 ) -> "exp.Expr":  # REQ-135, REQ-913

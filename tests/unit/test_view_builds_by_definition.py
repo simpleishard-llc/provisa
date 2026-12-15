@@ -19,6 +19,7 @@ refresh that started with the definition of now has built them again."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import duckdb
@@ -337,7 +338,9 @@ async def test_rows_carried_in_are_of_the_definition_the_first_model_gives(org) 
     """REQ-2006: a sandbox's build carried with its rows is fresh, until its view is redefined."""
     await org.save("views.low", ALL, materialize=False)
     await org.save("views.t", "SELECT id, region FROM views.low")
-    org.state.mv_registry.carry([{"mv_id": "view-views.t", "row_count": 2}])
+    org.state.mv_registry.carry(
+        [{"mv_id": "view-views.t", "row_count": 2, "built_at": datetime.now(UTC)}]
+    )
     await org.build()
     assert org.mv("views.t").status == MVStatus.FRESH
     await org.build()

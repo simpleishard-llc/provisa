@@ -19,6 +19,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { generateKeyPairSync, verify } from "node:crypto";
 import path from "node:path";
+import { formPost } from "../test-utils/siteD1";
 
 // prettier-ignore
 // @ts-expect-error plain ESM outside the UI's tsconfig
@@ -146,11 +147,7 @@ const REG = {
 };
 
 function post(handler: (c: unknown) => Promise<Response>, body: unknown) {
-  const request = new Request("https://provisa.dev/api/x", {
-    method: "POST",
-    body: typeof body === "string" ? body : JSON.stringify(body),
-  });
-  return handler({ request, env });
+  return handler({ request: formPost("https://provisa.dev/api/x", body), env });
 }
 
 function get(handler: (c: unknown) => Promise<Response>, route: string, token: string) {

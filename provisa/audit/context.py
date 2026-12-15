@@ -192,16 +192,46 @@ async def with_audit_identity(user_id: str, surface: str, coro, *, statement: st
 # ---------------------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class StatementRead:
+    """What an audit row says a statement was answered from (``provisa.audit.provenance``)."""
+
+    route_reason: str | None
+    sources: frozenset[str]
+    data_age: dict[str, Any] | None
+    answered_in: str | None  # the one other region whose data answered; None: this node's
+
+
 @dataclass
 class RequestAudit:
     routes: list[str] = field(default_factory=list)
     rows: int = 0
+    # What each audited statement of the request recorded, as it finished: a GraphQL field's, whose
+    # own row says the same (REQ-1920).
+    reads: list["StatementRead"] = field(default_factory=list)
     # Rows already written for statements this request ran (an action field's governed statement).
     statements_audited: int = 0
 
     def route(self) -> str | None:
         """The route the request was answered by; several, when its fields took different ones."""
         return ",".join(sorted(set(self.routes))) or None
+
+    def read(self) -> "StatementRead | None":
+        """What the request was answered from: its statements' route reasons, each once,
+        every source any of them read, and how old their rows were. None: it ran none."""
+        if not self.reads:
+            return None
+        from provisa.audit.provenance import merged_age
+
+        regions = {r.answered_in for r in self.reads}
+        return StatementRead(
+            route_reason="; ".join(sorted({r.route_reason for r in self.reads if r.route_reason}))
+            or None,
+            sources=frozenset().union(*(r.sources for r in self.reads)),
+            data_age=merged_age([r.data_age for r in self.reads]),
+            # Another region's only when every statement read that one region's data.
+            answered_in=regions.pop() if len(regions) == 1 else None,
+        )
 
 
 _current_request_audit: ContextVar[RequestAudit | None] = ContextVar(
@@ -228,6 +258,12 @@ def note_request_rows(rows: int) -> None:
     outcome = _current_request_audit.get()
     if outcome is not None:
         outcome.rows += rows
+
+
+def note_statement_read(read: StatementRead) -> None:
+    outcome = _current_request_audit.get()
+    if outcome is not None:
+        outcome.reads.append(read)
 
 
 def note_statement_audited() -> None:

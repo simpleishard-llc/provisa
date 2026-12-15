@@ -1434,6 +1434,9 @@ mv_build_state = Table(
     Column("region", Text, nullable=False),
     Column("status", Text, nullable=False, server_default="stale"),
     Column("last_refresh_at", DateTime(timezone=True)),
+    # REQ-1920: when the build its stored rows are from completed. ``last_refresh_at`` moves on
+    # when a check finds the view's inputs unchanged; this does not.
+    Column("built_at", DateTime(timezone=True)),
     Column("row_count", Integer),
     Column("last_error", Text),
     Column("writer", Text),
@@ -2736,7 +2739,8 @@ query_audit_log = Table(
     Column("sources", JSON(none_as_null=True)),
     Column("data_age", JSON(none_as_null=True)),
     # REQ-1922: the region whose data answered the statement — the answering node's, unless the
-    # statement read only what another region keeps, in place there (its replicas, its views).
+    # statement read only what another region keeps, in place there (its replicas, its views). A
+    # response-cache hit's is the node's; its entry's region is ``data_age``'s ``cached_region``.
     Column("region", Text, nullable=False),
     # REQ-1163: the times the statement read bitemporal views as of (on their clock; a range as
     # ``start/end``) and as recorded at, ISO 8601; NULL where it read them now.
