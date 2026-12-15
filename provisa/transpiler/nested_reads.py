@@ -23,12 +23,12 @@ key (Memoize); a row is written under its columns' names, a third cheaper than j
 Siblings never multiply one another: each lateral answers one value. The rows, their order, their
 limits, their filters and their masks are the grouped read's own, of which this is a restatement.
 
-A short read (to-one, or a limit the request binds or the compiler writes, up to
-``sql_selection.STATED_LIMIT``) whose key no index begins with is stated per row too where an index
-holds its rows in its order, such as the primary key it is ordered by: PostgreSQL walks it and stops
-at the parent's last row kept, where the grouped read would sort the whole target.
-
-Without either index each parent would cost a scan of the target, so such a read stays grouped. Where
+A short list (to-one, or a limit the request binds or the compiler writes, up to
+``sql_selection.STATED_LIMIT``) whose key no index begins with is read per row too where it is
+ordered by the columns a B-tree of its target begins with, all walked one way (REQ-2404, amended
+2026-12-15): each parent walks that index in the list's order and stops at its limit, as a primary
+key is walked for ``ORDER BY id LIMIT 1``, where the grouped read would sort the whole target.
+Otherwise each parent would cost a scan of the target, so such a read stays grouped. Where
 its parents are filtered or limited they are read once, first, and the read groups their keys'
 rows alone::
 
@@ -91,7 +91,12 @@ from provisa.compiler.sql_selection import (
 )
 
 if TYPE_CHECKING:
-    from provisa.core.source_indexes import ColumnType, Indexes, TableIndexes, Values
+    from provisa.core.source_indexes import (
+        ColumnType,
+        Indexes,
+        TableIndexes,
+        Values,
+    )
 
 #: A list's rows, and the alias the whole row is read by.
 _ROW = "_r"
@@ -751,50 +756,107 @@ def _by_key(read: _Read, select: exp.Select) -> bool:
     return isinstance(held, tuple) or not _looked_up_by_none(held, names, read, select)
 
 
-def _short(read: _Read) -> bool:
-    """Whether a parent keeps few of its rows (REQ-2404, amended 2026-12-15): it is to-one, or its
-    limit is bound by the request or written as at most the bound the compiler writes one up to
-    (``sql_selection.STATED_LIMIT``). A list held by the role's row cap alone is not."""
-    if read.to_one:
-        return True
-    for limit in read.limits:
-        if isinstance(limit, (exp.Parameter, exp.Placeholder)):
-            return True
-        if isinstance(limit, exp.Literal) and not limit.is_string and limit.this.isdigit():
-            if int(limit.this) <= STATED_LIMIT:
-                return True
-    return False
-
-
-def _in_index_order(read: _Read) -> bool:
-    """Whether an index of the read's table reads its rows in the read's order: it begins with the
-    columns ordered by, all one way, each with its nulls where a btree holds them (last ascending,
-    first walked backward)."""
-    order = read.order
-    if not order or not all(isinstance(o, exp.Ordered) for o in order):
-        return False
-    desc = [bool(o.args.get("desc")) for o in order]
-    if len(set(desc)) != 1 or any(
-        bool(o.args.get("nulls_first")) != d for o, d in zip(order, desc)
-    ):
-        return False
-    found = _columns_table(read, [o.this for o in order])
-    if found is None:
-        return False
-    table, names = found
-    return any(tuple(index[: len(names)]) == tuple(names) for index in _index_columns(table))
-
-
 def _by_index(read: _Read, select: exp.Select) -> bool:
     """Whether the rows of a parent, a row of ``select``, are found by an index, and those of each
     read nested in it, which runs as often: one that begins with the read's keys, or, for a short
-    read, one that holds its rows in its order (REQ-2404, amended 2026-12-15). Walked in that
-    order, PostgreSQL stops at the parent's last row kept; without either index each parent would
-    scan the whole table."""
-    if not (_by_key(read, select) or (_short(read) and _in_index_order(read))):
+    read, one walked in its order (REQ-2404, amended 2026-12-15). Walked in that order, PostgreSQL
+    stops at the parent's last row kept; without either index each parent would scan the whole
+    table."""
+    if not (_by_key(read, select) or _walked_in_order(read)):
         return False
     nested = (_read_of(join) for join in read.rows.args.get("joins") or [])
     return all(_by_index(below, read.rows) for below in nested if below is not None)
+
+
+def _walked_in_order(read: _Read) -> bool:
+    """Whether a parent's rows of ``read`` are found by walking an index of the table its keys are
+    of in the read's order, to its limit (REQ-2404, amended 2026-12-15): the order is of the
+    columns an index begins with, each kept in it under the column's own collation, all read
+    forward or all backward. Only a short list is walked: one cut by no more than a role's row
+    limit would walk the whole index for each parent (:func:`_short`)."""
+    if not read.order or read.distinct or not _short(read):
+        return False
+    found = _key_table(read)
+    if found is None:
+        return False
+    table = found[0]
+    terms = []
+    for term in read.order:
+        column = term.this if isinstance(term, exp.Ordered) else None
+        if not isinstance(column, exp.Column):
+            return False
+        found = _table_of(_relation(read.rows, column.table), [column.name])
+        if found is None or found[0] is not table:
+            return False
+        desc = bool(term.args.get("desc"))
+        # Unstated, PostgreSQL puts nulls last ascending and first descending.
+        nulls_first = term.args.get("nulls_first")
+        terms.append((found[1][0], (desc, desc if nulls_first is None else bool(nulls_first))))
+    return any(_in_order(index, terms) for index in _kept_orders(table.meta.get(_INDEXES, ())))
+
+
+def _short(read: _Read) -> bool:
+    """Whether a parent keeps few of its rows: it is to-one, or one of its limits is the
+    request's own, bound (a paged or filtered list's), or a number of at most the bound the
+    compiler writes one up to (``sql_selection.STATED_LIMIT``). A list held by the role's row cap
+    alone is not."""
+    return read.to_one or any(
+        isinstance(limit, (exp.Parameter, exp.Placeholder))
+        or (
+            isinstance(limit, exp.Literal)
+            and not limit.is_string
+            and limit.this.isdigit()
+            and int(limit.this) <= STATED_LIMIT
+        )
+        for limit in read.limits
+    )
+
+
+#: The order a B-tree of a column's own operator class keeps it in: ascending, nulls last.
+_ASCENDING = (False, False)
+
+
+def _kept_orders(
+    held: TableIndexes | tuple[tuple[str, ...], ...],
+) -> list[list[tuple[str, tuple[bool, bool] | None]]]:
+    """The columns of each index ``held`` tells of, each with the order it keeps the column in
+    under the column's own collation; None where it keeps none an ORDER BY of the column reads. A
+    copy of Provisa's own is told by its indexes' columns alone: each is a B-tree built in its
+    columns' own order and collation (``replica_target.PostgresIndexer``)."""
+    if isinstance(held, tuple):
+        return [[(name, _ASCENDING) for name in index] for index in held]
+    return [
+        [
+            (
+                c.name,
+                c.order
+                if (own := held.types.get(c.name)) and c.collation == own.collation
+                else None,
+            )
+            for c in index
+        ]
+        for index in held.indexes
+    ]
+
+
+def _in_order(
+    index: list[tuple[str, tuple[bool, bool] | None]], terms: list[tuple[str, tuple[bool, bool]]]
+) -> bool:
+    """Whether ``index`` begins with the columns of ``terms``, each kept in its order or each in
+    the reverse of it."""
+    if len(index) < len(terms):
+        return False
+    ways = set()
+    for (column, kept), (name, order) in zip(index, terms, strict=False):
+        if column != name or kept is None:
+            return False
+        if order == kept:
+            ways.add(True)
+        elif order == (not kept[0], not kept[1]):
+            ways.add(False)
+        else:
+            return False
+    return len(ways) == 1
 
 
 def _looked_up_by_none(

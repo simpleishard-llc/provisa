@@ -24,10 +24,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import contextlib
+import functools
 import threading
 import time
+from datetime import datetime, timezone
+from datetime import time as time_of_day
+from decimal import Decimal
 from collections.abc import Callable, Generator, Iterator, Mapping
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 import psycopg2
 import psycopg2.errors
@@ -37,7 +42,7 @@ import psycopg2.pool
 from provisa.core import request_deadline
 from provisa.core.pg_range import RANGE_TYPES
 from provisa.core.schema_create import create_schema_on_cursor
-from provisa.core.session_time_zone import carrying_zone, told_as
+from provisa.core.session_time_zone import carrying_zone, current_zone, told_as
 from provisa.federation.attach_connection import AttachedElsewhere, connection_mark, is_prods
 from provisa.federation.land_guard import LandGuard
 import sqlglot.expressions as exp
@@ -439,6 +444,71 @@ def _adbc_form(oid: int) -> str | None | _AsRows:
     return _AS_TEXT
 
 
+#: REQ-1867: the types whose value in the cast ADBC read is not the one psycopg2 reads of it, and
+#: what each is read as: a numeric ADBC's exact text of it, a timetz PostgreSQL's text.
+_DECIMAL_OID = 1700
+_TIMETZ_OID = 1266
+_TIMESTAMPTZ_OID = 1184
+
+
+def postgres_rows(data: Any, *, oids: list[int], zone: str) -> list[tuple]:  # noqa: ANN401 — a pyarrow Table or RecordBatch
+    """The rows of the cast ADBC read (:meth:`PgFederationRuntime.run_arrow_read`), each value the
+    one psycopg2 reads of the column (``run_sync``), so a response-cache hit on the read's batches
+    answers a row protocol as that protocol's own miss (REQ-1867): a numeric the Decimal of its
+    text, a timetz the time psycopg2 reads of its text, a timestamptz in ``zone`` (the session's
+    TimeZone, which psycopg2 reads each value's offset in) at its offset there. Every other value
+    is the IR value of its Arrow (``ir_arrow.column_values``): an int4 cast to BIGINT the int it
+    was, an interval the IR interval."""
+    from provisa.core.ir_arrow import column_values
+
+    columns = [
+        _read_as_psycopg2(column_values(column), oid, zone)
+        for column, oid in zip(data.columns, oids, strict=True)
+    ]
+    return list(zip(*columns, strict=True)) if columns else []
+
+
+def _psycopg2_time(text: str) -> time_of_day:
+    """A timetz's text as psycopg2 reads it: its offset a ``datetime.timezone``, and ``24:00:00``
+    midnight."""
+    return time_of_day.fromisoformat(f"00{text[2:]}" if text.startswith("24:") else text)
+
+
+def _read_as_psycopg2(values: list[Any], oid: int, zone: str) -> list[Any]:
+    if oid == _DECIMAL_OID:
+        return [None if v is None else Decimal(v) for v in values]
+    if oid == _TIMETZ_OID:
+        return [None if v is None else _psycopg2_time(v) for v in values]
+    if oid == _TIMESTAMPTZ_OID:
+        from provisa.core.ir_types import infinity_of
+
+        there = ZoneInfo(zone)
+
+        def at_offset(v: datetime) -> datetime:
+            local = v.astimezone(there)
+            offset = local.utcoffset()
+            if offset is None:  # an aware datetime has an offset
+                raise TypeError(f"no UTC offset of {local!r} in {zone}")
+            return local.replace(tzinfo=timezone(offset))
+
+        return [v if v is None or infinity_of(v) else at_offset(v) for v in values]
+    return values
+
+
+def _zoneinfo_zone(con: Any) -> str | None:
+    """``con``'s TimeZone, where zoneinfo has its rules; None where it has not."""
+    from zoneinfo import ZoneInfoNotFoundError
+
+    with con.cursor() as cur:
+        cur.execute("SHOW TimeZone")
+        (zone,) = cur.fetchone()
+    try:
+        ZoneInfo(zone)
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+    return zone
+
+
 def _named_as(
     schema: Any, batches: Generator[Any, None, None], names: list[str]
 ) -> tuple[Any, Iterator[Any]]:
@@ -812,6 +882,10 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         # REQ-2282: whether this Postgres ranks a text search's vectors through pgvector.
         self.holds_vectors = _install_vector(self._con)
         _install_raise_function(self._con)
+        # REQ-1867: the TimeZone a read told no session zone runs in, which psycopg2 reads each
+        # timestamptz's offset in (postgres_rows). None: a zone zoneinfo has no rules of (a POSIX
+        # spelling), whose statements are read as rows (run_arrow_read).
+        self._read_zone = _zoneinfo_zone(self._con)
 
     # -- source exposure -------------------------------------------------------
 
@@ -1986,16 +2060,20 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         return schema, _batches()
 
     def run_arrow_read(self, statement: BoundStatement) -> ResultStream:
-        """:meth:`run_arrow_stream` as a result, for an answer the response cache does not keep,
+        """:meth:`run_arrow_stream` as a result, for Flight SQL's read of the engine (REQ-1897),
         typed as the rows every other read takes are (REQ-1867), its batches still ADBC's own
         (REQ-1222). The statement is described first; each column of a type ADBC reads in a form
         of its own (a numeric as text, a uuid, a timetz or an inet as its wire bytes, a money as
         its cents, an int4 32-bit) is cast in the database to the one the rows give
         (:func:`_adbc_form`), and the columns are named as the statement names them. One that no
         cast reads so, an array, has the statement read as rows (:meth:`run_sync`). One the cache
-        keeps is read by :meth:`run_sync` too: its entry answers every other protocol."""
-        from provisa.executor.drivers.arrow_result import arrow_table_rows
-
+        keeps is read here too: its entry keeps the batches with each column's type OID and the
+        reader of psycopg2's values of them (:func:`postgres_rows`), so a hit answers every other
+        protocol as its own miss. A statement run in a session zone (REQ-2171), which the ADBC
+        connection is not told, or on an engine whose zone zoneinfo has no rules of, is read as
+        rows."""
+        if current_zone.get() is not None or self._read_zone is None:
+            return self.run_sync(statement)
         described = self.describe_sync(statement)
         if not isinstance(described, StreamingQueryResult):  # a statement that answers no rows
             return self.run_sync(statement)
@@ -2017,9 +2095,13 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             else statement
         )
         schema, batches = self.run_arrow_stream(read)
-        return ArrowStreamResult(
-            *_named_as(schema, batches, names), types, to_rows=arrow_table_rows
+        result = ArrowStreamResult(
+            *_named_as(schema, batches, names),
+            types,
+            to_rows=functools.partial(postgres_rows, oids=oids, zone=self._read_zone),
         )
+        result.column_type_oids = oids
+        return result
 
     async def run(self, statement: BoundStatement) -> QueryResult:
         """Async variant: MATERIALIZES on the executor (unlike ``run_sync``), because a lazy

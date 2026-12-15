@@ -286,55 +286,6 @@ def _parse_where_variables(sql: str) -> dict[str, int | float | str]:
 _FLIGHT_ERROR_MAX_LEN = 2000
 
 
-def _decimal_text_as_doubles(
-    schema: pa.Schema, batches: Iterator[Any], column_types: list[str] | None
-) -> tuple[pa.Schema, Iterator[Any]]:  # REQ-1867, REQ-1961
-    """An engine's Arrow stream with each column it gives as the exact text of a decimal of no
-    stated size, and that no registration typed (``declared_arrow_stream``), as floating point:
-    what the rows of such a column are typed as (``arrow_array_for_rows``), by way of the same
-    text. The PostgreSQL engine's ADBC read gives a numeric so (``pg_runtime.run_arrow_read``);
-    its registered decimals were read exact from that text."""
-    from provisa.federation.runtime_support import _UNSIZED_DECIMAL
-
-    def _text(t: pa.DataType) -> bool:
-        storage = t.storage_type if isinstance(t, pa.BaseExtensionType) else t
-        return pa.types.is_string(storage) or pa.types.is_large_string(storage)
-
-    doubles = [
-        i
-        for i, field in enumerate(schema)
-        if column_types is not None
-        and _UNSIZED_DECIMAL.match(column_types[i])
-        and _text(field.type)
-    ]
-    if not doubles:
-        return schema, batches
-    floating = pa.schema(
-        [
-            field.with_type(pa.float64()) if i in doubles else field
-            for i, field in enumerate(schema)
-        ],
-        metadata=schema.metadata,
-    )
-
-    def _as_doubles() -> Iterator[Any]:
-        try:
-            for batch in batches:
-                columns = list(batch.columns)
-                for i in doubles:
-                    column = columns[i]
-                    if isinstance(column, pa.ExtensionArray):
-                        column = column.storage
-                    columns[i] = column.cast(pa.float64())
-                yield pa.RecordBatch.from_arrays(columns, schema=floating)
-        finally:
-            close = getattr(batches, "close", None)
-            if close is not None:
-                close()
-
-    return floating, _as_doubles()
-
-
 def _audited_arrow(plan: Any, batch_gen: Any) -> Any:
     """A streamed result's record batches, with the statement's audit row written when the drain
     ends (REQ-074: ``finalize_audit(defer_to_drain=True)`` + ``audit_on_drain``) — pyarrow pulls
@@ -2676,7 +2627,7 @@ class ProvisaFlightServer(
     def _as_declared_arrow(self, plan, stream) -> tuple[Any, Any]:  # REQ-1961
         """A governed read's answer as ``(schema, record batches)``, each registered column as the
         type the model declares for it (the statement's result shape, kept with the plan)."""
-        from provisa.cache.raw_sql import arrow_client_stream
+        from provisa.cache.raw_sql import arrow_client_stream, decimal_text_as_doubles
         from provisa.codesource.columns import BATCH
         from provisa.executor.result import is_arrow
         from provisa.federation.runtime_support import (
@@ -2691,7 +2642,7 @@ class ProvisaFlightServer(
             # from rows.
             schema, batches = arrow_client_stream(stream)
             schema, batches = declared_arrow_stream(schema, batches, shape)
-            return _decimal_text_as_doubles(schema, batches, stream.column_types)
+            return decimal_text_as_doubles(schema, batches, stream.column_types)
         # REQ-2131: a column transform's answered batches are passed on as each is answered, not
         # gathered into larger record batches.
         sized = {"batch_rows": BATCH} if plan.columns is not None else {}

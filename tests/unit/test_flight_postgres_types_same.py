@@ -19,6 +19,7 @@ in its own wire form cast in the statement to one it gives as the rows do."""
 from __future__ import annotations
 
 import asyncio
+from decimal import Decimal
 
 import pyarrow as pa
 import pytest
@@ -135,4 +136,5 @@ async def test_an_uncached_read_of_castable_types_is_still_adbc_s_batches(postgr
     assert read.schema.names == ["v", "w", "v"]
     assert read.schema.field(1).type == pa.int64()
     assert read.column_types == ["numeric", "int4", "text"]
-    assert read.rows == [("1.5", 7, "x")]
+    # Its rows are psycopg2's (pg_runtime.postgres_rows): the numeric a Decimal (REQ-1867).
+    assert repr(read.rows) == repr([(Decimal("1.5"), 7, "x")])

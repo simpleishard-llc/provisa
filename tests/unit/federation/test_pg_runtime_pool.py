@@ -38,6 +38,10 @@ class _FakeCursor:
         self.con.executed.append(sql)
         if self.con.raise_on_execute:
             raise self.con.raise_on_execute
+        if sql == "SHOW TimeZone":  # psycopg2: the session's TimeZone, one text row
+            self.description = [("TimeZone", 25)]
+            self._rows = [("UTC",)]
+            return
         self.description = [("id", 23)]  # psycopg2: (name, type_code OID, ...) — int4
         self._rows = [(1,), (2,)]
 
@@ -54,6 +58,12 @@ class _FakeCursor:
 
     def close(self) -> None:
         self.closed = True
+
+    def __enter__(self) -> "_FakeCursor":  # psycopg2: a cursor is a context manager
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.close()
 
 
 class _FakeConnection:
