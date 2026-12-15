@@ -757,6 +757,11 @@ describe("network settings grouped by transport", () => {
     expect(networkTransport(mk({ key: "server.flight_compression" }))).toBe("flight");
   });
 
+  it("groups a port-count setting with its transport", () => {
+    expect(networkTransport(mk({ key: "server.minted_flight_ports" }))).toBe("minted_flight");
+    expect(networkTransport(mk({ key: "server.minted_flight_port" }))).toBe("minted_flight");
+  });
+
   it("puts each transport in its own expandable panel; only General and HTTP starts open", () => {
     card();
     expect(toggle("general")).toHaveAttribute("aria-expanded", "true");

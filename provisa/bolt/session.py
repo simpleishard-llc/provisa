@@ -606,7 +606,8 @@ class BoltSession:
                 default = default_request(app_state, now.identity, roles[0], roles)
             finally:
                 reset_current_org(token)
-            if set(roles) != set(signed_in.roles):
+            # A role granted since reads nothing the open results were read as; one taken away does.
+            if set(signed_in.roles) - set(roles):
                 self._end_open_results()
             signed_in.lost = (signed_in.lost | set(signed_in.roles)) - set(roles)
             signed_in.roles = roles
