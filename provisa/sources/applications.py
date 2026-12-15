@@ -188,15 +188,16 @@ PROSE_FIELD_TYPES: Mapping[str, frozenset[str]] = MappingProxyType(
 #: Of :data:`PROSE_FIELD_TYPES`, each whose connector does not give the field type at registration
 #: yet, with what is missing. Until it does, registering its table tags no prose; giving it is
 #: adding the type's ``supplied_tags`` hook, which takes the type off this list.
+#: The stubs are those of REQ-2251.
 FIELD_TYPE_NOT_GIVEN: Mapping[str, str] = MappingProxyType(
     {
         "airtable": (
-            "no connector serves its tables (a registrable stub, REQ-2251): one must register a "
+            "no connector serves its tables (a registrable stub): one must register a "
             "base's table with each column's field type from the base's schema "
             "(GET /v0/meta/bases/{baseId}/tables, each field's type)"
         ),
         "notion": (
-            "no connector serves its tables (a registrable stub, REQ-2251, whose wrapper serves "
+            "no connector serves its tables (a registrable stub whose wrapper serves "
             "pages with their properties inside a JSON column): one must register a data source "
             "(database) as a table, a column per property, with each property's type"
         ),
