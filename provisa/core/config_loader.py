@@ -94,18 +94,23 @@ def _merge_fragment(base: dict, fragment: dict, fragment_path: Path) -> None:  #
             )
 
 
-def read_config_spliced(path: str | Path, _seen: frozenset[Path] = frozenset()) -> dict:  # REQ-1669
+def read_config_spliced(
+    path: str | Path, _seen: frozenset[Path] = frozenset(), read: list[Path] | None = None
+) -> dict:  # REQ-1669
     """Read a YAML config and splice in its ``includes:`` fragments, recursively: the file as the
     start reads it, with nothing else done to it.
 
     Paths resolve relative to the including file. A file that includes itself (directly or through
     another fragment) is refused. The ``includes`` key never survives into the returned dict.
+    ``read``, when given, is appended every file read: the file and each fragment.
     """
     file_path = Path(path).resolve()
     if file_path in _seen:
         raise ValueError(f"config include cycle at {file_path}")
     with open(file_path, encoding="utf-8") as f:
         raw = yaml.safe_load(f) or {}
+    if read is not None:
+        read.append(file_path)
     if not isinstance(raw, dict):
         raise ValueError(f"config {file_path}: top level must be a mapping")
     includes = raw.pop("includes", None) or []
@@ -115,7 +120,7 @@ def read_config_spliced(path: str | Path, _seen: frozenset[Path] = frozenset()) 
         inc_path = Path(inc)
         if not inc_path.is_absolute():
             inc_path = file_path.parent / inc_path
-        fragment = read_config_spliced(inc_path, _seen | {file_path})
+        fragment = read_config_spliced(inc_path, _seen | {file_path}, read)
         _merge_fragment(raw, fragment, inc_path)
     return raw
 
@@ -1188,12 +1193,20 @@ def _settle_table_names(engine: Any, config: ProvisaConfig) -> None:  # REQ-471
     if engine is None:
         return
     sources_by_id = {src.id: src for src in config.sources}
+    settled: dict[str, str] = {}
     for tbl in config.tables:
         src = sources_by_id.get(tbl.source_id)
         if src is None or _read_by_its_name(src.type.value):
             continue
         if not engine_attaches(engine, reach_type(src, engine)):
+            declared = f"{tbl.source_id}.{tbl.schema_name}.{tbl.table_name}"
             tbl.table_name = apply_sql_name(tbl.table_name)
+            settled[declared] = f"{tbl.source_id}.{tbl.schema_name}.{tbl.table_name}"
+    # A tag names its table as declared ("source.schema.table"): it follows the table to the
+    # name the table is registered under.
+    for ta in config.tag_assignments:
+        if ta.table_ref in settled:
+            ta.table_ref = settled[ta.table_ref]
 
 
 def _read_by_its_name(source_type: str) -> bool:  # REQ-1730
