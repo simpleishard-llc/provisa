@@ -199,7 +199,7 @@ def _mcp(state: Any) -> str:
     from provisa.auth.bearer import validate_bearer_credential
 
     identity = asyncio.run(validate_bearer_credential(state, _SESSION, "mcp"))
-    return asyncio.run(_roles_for_identity(identity, state, _ORG))[0]
+    return asyncio.run(_roles_for_identity(identity, state, _ORG, "prod"))[0]
 
 
 _TRANSPORTS = {

@@ -182,7 +182,7 @@ def bearers(monkeypatch) -> dict[str, str]:
             user_id=valid[token], roles=["analyst"], raw_claims={}, entitlements_claim=None
         )
 
-    async def _roles(_identity: Any, _state: Any, _org_id: str) -> tuple[str, list[str]]:
+    async def _roles(_identity: Any, _state: Any, _org_id: str, _env: str) -> tuple[str, list[str]]:
         return "analyst", ["analyst"]
 
     async def _ready(_org_id: str, _env: str) -> None:

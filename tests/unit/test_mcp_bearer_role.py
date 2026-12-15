@@ -75,7 +75,7 @@ async def test_valid_bearer_sets_request_role(monkeypatch):
 
     monkeypatch.setattr(mcp_server, "_validate_mcp_token", _fake_validate)
 
-    async def _roles(identity, state, org_id):
+    async def _roles(identity, state, org_id, env):
         return "analyst", ["analyst"]
 
     monkeypatch.setattr(mcp_server, "_roles_for_identity", _roles)

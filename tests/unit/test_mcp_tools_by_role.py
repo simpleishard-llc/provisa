@@ -145,7 +145,7 @@ def bearer(monkeypatch):
             user_id=f"user-{role}", roles=[role], raw_claims={}, entitlements_claim=None
         )
 
-    async def _roles(identity: Any, _state: Any, _org_id: str) -> tuple[str, list[str]]:
+    async def _roles(identity: Any, _state: Any, _org_id: str, _env: str) -> tuple[str, list[str]]:
         return identity.roles[0], list(identity.roles)
 
     async def _ready(_org_id: str, _env: str) -> None:

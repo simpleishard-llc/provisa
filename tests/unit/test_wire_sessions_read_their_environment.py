@@ -332,3 +332,56 @@ def test_flight_catalog_metadata_is_answered_from_the_credentials_environment(re
     with connection_loop():
         contextvars.copy_context().run(server._as_catalog_role, context, _body)
     assert listed_in == ["dev"]
+
+
+# --- owning the environment a wire session is served confers what it does on HTTP -------------
+
+
+@pytest.mark.parametrize("transport", _TRANSPORTS)
+def test_a_wire_session_holds_what_owning_its_environment_confers(transport, read_in, monkeypatch):
+    """HTTP settles what owning the served environment confers once the environment is bound
+    (provisa.api.env_routing.bind_owner_capabilities, REQ-1528). A wire session served the same
+    environment by the same principal holds the same rights there."""
+    from provisa.core import env_authority
+
+    monkeypatch.setattr(env_authority, "environment_owner", AsyncMock(return_value=_USER))
+    identity = _issued_for_dev()
+    contextvars.copy_context().run(_TRANSPORTS[transport], _state(None), identity, monkeypatch)
+    assert identity.env_capabilities == env_authority.ENVIRONMENT_OWNER_CAPABILITIES
+
+
+# --- a Bolt RUN lets go of the org and environment it bound, whatever it raised ----------------
+
+
+def test_a_bolt_run_that_raises_before_it_executes_lets_go_of_its_serving(monkeypatch):
+    """The org and environment a RUN binds are reset however it ends: a raise between the
+    binding and the statement's execution leaves neither bound on the connection's task."""
+    from provisa.bolt.session import BoltSession, State
+    from provisa.core.request_context import current_org
+
+    app_state = SimpleNamespace(multitenancy=False, federation_engine=None)
+    monkeypatch.setattr("provisa.api.app.state", app_state, raising=False)
+    monkeypatch.setattr("provisa.executor.redirect.delivery_from_request", lambda **_kw: None)
+    from provisa.security import role_probe
+
+    monkeypatch.setattr(role_probe, "suspended", AsyncMock(return_value=False))
+    session = BoltSession(MagicMock(), (5, 4))  # type: ignore[arg-type]
+    session.state = State.READY
+    session._sign_in.roles = ["analyst"]
+    session._sign_in.role_id = "analyst"
+    session._sign_in.org_id, session._sign_in.env = _ORG, "dev"
+    session._sign_in.org_resolved = True
+    monkeypatch.setattr(session, "_derived_held", lambda _s: lambda _r: False)
+    monkeypatch.setattr(session, "_resolve_db", lambda _db, _held: ("analyst", False))
+
+    def _fails() -> None:
+        raise RuntimeError("ending the last request failed")
+
+    monkeypatch.setattr(session, "_end_request", _fails)
+
+    async def _run():
+        with pytest.raises(RuntimeError, match="ending the last request failed"):
+            await session.handle_run(["MATCH (n) RETURN n", {}, {"db": "provisa_analyst"}])
+        return current_org.get(), current_env.get()
+
+    assert asyncio.run(_run()) == (None, None)

@@ -299,10 +299,10 @@ def test_a_single_tenant_flight_ticket_binds_the_deployment_org():
 def test_flight_catalog_metadata_is_answered_in_the_one_org_and_refused_under_multitenancy():
     import pyarrow.flight as flight
 
-    assert _flight(False)._in_catalog_org(current_org.get) == "root"
+    assert _flight(False)._in_catalog_org(None, current_org.get) == "root"
     assert current_org.get() is None
     with pytest.raises(flight.FlightServerError, match="names no org under multitenancy"):
-        _flight(True)._in_catalog_org(current_org.get)
+        _flight(True)._in_catalog_org(None, current_org.get)
 
 
 # --- gRPC ----------------------------------------------------------------------------------------

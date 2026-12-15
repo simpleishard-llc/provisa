@@ -83,6 +83,7 @@ def _call(**changes) -> MintedCall:
         "qualifiers": (),
         "user_id": "alice",
         "org_id": "org1",
+        "env": "prod",
         "tables": (ORDERS,),
         "session_vars": {"provisa.region": "emea"},
         "entitlements": None,
@@ -95,7 +96,7 @@ def served(tmp_path, monkeypatch):
     """A Flight server whose governed pipeline answers with what it was asked to run as: the role,
     the audited principal, the org and the caller's session variables."""
     from provisa.audit.context import current_audit_identity
-    from provisa.core.request_context import current_org, current_session_vars
+    from provisa.core.request_context import active_env, current_org, current_session_vars
 
     engine = create_engine_from_url(f"sqlite:///{tmp_path / 'cp.db'}", pool_size=5, max_overflow=0)
     minted_call_tokens.create(engine)
@@ -113,7 +114,7 @@ def served(tmp_path, monkeypatch):
             "org": current_org.get(),
             "region": current_session_vars.get().get("provisa.region"),
         }
-        asked.append(seen)
+        asked.append({**seen, "env": active_env()})
         return flight.RecordBatchStream(pa.table({k: [v] for k, v in seen.items()}))
 
     monkeypatch.setattr(ProvisaFlightServer, "_do_get_inner", _pipeline)
@@ -152,6 +153,22 @@ def test_a_table_argument_is_read_as_the_calls_role_audited_as_its_caller(served
             "region": "emea",
         }
     ]
+
+
+def test_a_table_argument_is_read_in_the_environment_its_caller_is_served(served, monkeypatch):
+    """A caller served a non-production environment (a token issued for dev, a visitor pinned to
+    a sandbox) reads its call's tables there, never from production: served prod, the minted
+    session would bypass the environment its caller is held to (REQ-1503, REQ-1596)."""
+    built: list[tuple[str, str]] = []
+
+    async def _build(org_id, env):
+        built.append((org_id, env))
+
+    monkeypatch.setattr("provisa.api.app.ensure_serving_runtime", _build)
+    token = asyncio.run(served.store.mint(_call(env="dev")))
+    _ref(served.uri, token).read()
+    assert [(a["org"], a["env"]) for a in served.asked] == [("org1", "dev")]
+    assert built == [("org1", "dev")]
 
 
 def test_a_wrong_token_is_refused_before_the_pipeline(served):
