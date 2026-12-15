@@ -15,9 +15,9 @@ A nested field is read per row of its parent only where the child's key is index
 
 * a PostgreSQL source's own tables, in one catalog query of the source. It is read after every
   build of the model -- at startup, when a table is registered, when its schema is refreshed -- and
-  again every :data:`MINUTES` minutes, so an index added or dropped at the source is followed. An
-  index counts if it is valid, covers every row and is one equality is looked up in; the columns it
-  includes beyond its key, and those after an expression, do not;
+  again every :data:`MINUTES` minutes while the source is in use, so an index added or dropped at
+  the source is followed. An index counts if it is valid, covers every row and is one equality is
+  looked up in; the columns it includes beyond its key, and those after an expression, do not;
 * a copy of Provisa's own in the PostgreSQL engine's store (a replica, a materialized view,
   REQ-2015), from the copy's own record: its indexes are built after it lands, and only one
   recorded as built counts. Each change of a record moves the ``indexes`` stamp, which every
@@ -36,6 +36,13 @@ families) is read, on the same schedule, for the columns of its own tables that 
 NULL: an ORDER BY of one needs no key for its nulls, and so can follow an index
 (``transpiler.null_order``). No view's column counts: both families keep a view's columns as they
 were when it was made. Where they cannot be read none counts, and the log says why.
+
+A source is read on the schedule only when it answered a query since it was last read (each direct
+statement of it asks its :func:`turn`): one that pauses when idle and bills while awake (Azure SQL,
+Synapse, Fabric, a warehouse) is not woken by Provisa alone. A source nobody queried in a period
+is quiet: what was read of it is dropped, so a plan keeps the form that needs none of it, and the
+next query of it reads it again beside itself, detached; the plans made before that read lands keep
+that form, and its landing makes them again. A build of the model reads no quiet source.
 """
 
 # Requirements: REQ-2404, REQ-2015
@@ -44,7 +51,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -197,6 +204,20 @@ class _Fetches(Protocol):
     async def fetch(self, sql: str) -> list[dict[str, Any]]: ...
 
 
+@dataclass
+class _Use:
+    """Which sources were queried and read, by id, as the schedule follows them (REQ-2404)."""
+
+    #: Those that answered a query since their last read began.
+    answered: set[str] = field(default_factory=set)
+    #: Those read at least once.
+    read: set[str] = field(default_factory=set)
+    #: Those whose facts were dropped for want of a query; the next query reads them again.
+    quiet: set[str] = field(default_factory=set)
+    #: The quiet ones a query has started a read of.
+    reading: set[str] = field(default_factory=set)
+
+
 @dataclass(frozen=True)
 class SourceIndexes:
     """What one org's environment knows of its tables' indexes."""
@@ -215,6 +236,8 @@ class SourceIndexes:
     copies: Indexes = field(default_factory=dict)
     #: How many times each of these changed, by source id (``_COPIES``: the copies).
     turns: Mapping[str, int] = field(default_factory=dict)
+    #: Which sources are in use; carried by every replacement of these, the runtime's own.
+    use: _Use = field(default_factory=_Use, compare=False, repr=False)
 
 
 _NONE = SourceIndexes()
@@ -251,8 +274,37 @@ def of_copies(state: Any) -> Indexes:
 
 def turn(state: Any, source_id: str | None) -> int:
     """What a plan's statement is kept under beside its text: moved when the indexes it was stated
-    by changed. ``source_id`` None: a statement of the engine, stated by the copies' indexes."""
-    return _held(state).turns.get(_COPIES if source_id is None else source_id, 0)
+    by changed. ``source_id`` None: a statement of the engine, stated by the copies' indexes.
+
+    Asked for each direct statement of ``source_id``, it counts the source as in use; one that was
+    quiet is read again, detached, while this statement goes on without its facts."""
+    held = _held(state)
+    if source_id is None:
+        return held.turns.get(_COPIES, 0)
+    # A state that carries no runtime reads no source, so none is in use there (``_held``).
+    if held is not _NONE:
+        _answered(state, held.use, source_id)
+    return held.turns.get(source_id, 0)
+
+
+def _answered(state: Any, use: _Use, source_id: str) -> None:
+    use.answered.add(source_id)
+    if source_id not in use.quiet:
+        return
+    with _replacing:
+        if source_id in use.reading:
+            return
+        use.reading.add(source_id)
+    spawn_background(_read_quiet(state, source_id), name="source-indexes")
+
+
+async def _read_quiet(state: Any, source_id: str) -> None:
+    runtime = state._active_runtime()
+    try:
+        await _read_chosen(state, runtime, lambda sid: sid == source_id)
+    finally:
+        with _replacing:
+            runtime.source_indexes.use.reading.discard(source_id)
 
 
 def unread(state: Any, source_id: str) -> str | None:
@@ -330,8 +382,38 @@ def _before_expression(columns: list[str | None]) -> tuple[str, ...]:
 
 async def read_sources(state: Any) -> None:
     """Read the indexes of each PostgreSQL source of the bound runtime, and the NOT NULL columns
-    of each whose dialect needs told, and put in force what changed."""
+    of each whose dialect needs told, and put in force what changed. A quiet source is not read:
+    its next query reads it."""
     runtime = state._active_runtime()
+    use = runtime.source_indexes.use
+    await _read_chosen(state, runtime, lambda sid: sid not in use.quiet)
+
+
+async def read_answered(state: Any) -> None:
+    """The scheduled read: each source that answered a query since it was last read, and each never
+    read. One read before and not queried since is quiet from now: its facts are dropped and its
+    next query reads it again."""
+    runtime = state._active_runtime()
+    use = runtime.source_indexes.use
+    with _replacing:
+        asked = set(use.answered)
+        idle = use.read - asked - use.quiet
+
+    def chosen(source_id: str) -> bool:
+        return source_id in asked or (source_id not in use.read and source_id not in use.quiet)
+
+    await _read_chosen(state, runtime, chosen, quieted=idle)
+
+
+async def _read_chosen(
+    state: Any,
+    runtime: OrgRuntime,
+    chosen: Callable[[str], bool],
+    quieted: set[str] | frozenset[str] = frozenset(),
+) -> None:
+    use = runtime.source_indexes.use
+    present: set[str] = set()
+    taken: set[str] = set()
     found: dict[str, Indexes] = {}
     values: dict[str, Values] = {}
     failed: dict[str, str] = {}
@@ -341,6 +423,11 @@ async def read_sources(state: Any) -> None:
         # One with no connection of its own is answered by the engine, in the engine's dialect.
         if dialect not in _REQUIRED or not state.source_pools.has(source_id):
             continue
+        present.add(source_id)
+        if not chosen(source_id) or source_id in quieted:
+            continue
+        taken.add(source_id)
+        use.answered.discard(source_id)
         try:
             required[source_id] = await read_required(state.source_pools.get(source_id), dialect)
         except Exception as error:  # allow-ble: REQ-2404 keeps the nulls' key for such a source, with the reason logged
@@ -352,9 +439,14 @@ async def read_sources(state: Any) -> None:
     for source_id, kind in list(runtime.source_types.items()):
         if kind != "postgresql":
             continue
+        present.add(source_id)
         if not state.source_pools.has(source_id):
             failed[source_id] = "the source has no connection of its own"
             continue
+        if not chosen(source_id) or source_id in quieted:
+            continue
+        taken.add(source_id)
+        use.answered.discard(source_id)
         try:
             driver = state.source_pools.get(source_id)
             found[source_id], values[source_id] = (
@@ -365,14 +457,32 @@ async def read_sources(state: Any) -> None:
             failed[source_id] = str(error) or type(error).__name__
             if runtime.source_indexes.unread.get(source_id) != failed[source_id]:
                 log.warning("the indexes of source %s could not be read", source_id, exc_info=True)
-    _put(
-        runtime,
-        sources=found,
-        values=values,
-        unread=failed,
-        required=required,
-        required_unread=required_failed,
-    )
+    fresh = {
+        "sources": found,
+        "values": values,
+        "unread": failed,
+        "required": required,
+        "required_unread": required_failed,
+    }
+    # What was read replaces what was held of those sources alone; a quiet one's is dropped, and so
+    # is that of one no longer read here. Under the lock: another read may have landed meanwhile.
+    gone = taken | quieted
+
+    def merged(held: SourceIndexes) -> dict[str, Any]:
+        use.read |= taken
+        use.quiet -= taken
+        use.quiet |= set(quieted)
+        out: dict[str, Any] = {}
+        for name, read in fresh.items():
+            kept = getattr(held, name)
+            out[name] = {
+                sid: was
+                for sid, was in kept.items()
+                if sid in present and sid not in gone and sid not in read
+            } | read
+        return out
+
+    _put_from(runtime, merged)
 
 
 async def read_copies(state: Any) -> None:
@@ -394,8 +504,13 @@ async def read_copies(state: Any) -> None:
 
 
 def _put(runtime: OrgRuntime, **read: Any) -> None:
+    _put_from(runtime, lambda _held: read)
+
+
+def _put_from(runtime: OrgRuntime, reading: Callable[[SourceIndexes], dict[str, Any]]) -> None:
     with _replacing:
         held = runtime.source_indexes
+        read = reading(held)
         changed = {name: value for name, value in read.items() if value != getattr(held, name)}
         if not changed:
             return
@@ -412,8 +527,8 @@ def _put(runtime: OrgRuntime, **read: Any) -> None:
         runtime.source_indexes = replace(held, **changed, turns=turns)
 
 
-async def _read_logged(state: Any) -> None:
-    for read in (read_sources, read_copies):
+async def _read_logged(state: Any, reading: Callable[[Any], Any]) -> None:
+    for read in (reading, read_copies):
         try:
             await read(state)
         except (
@@ -424,11 +539,12 @@ async def _read_logged(state: Any) -> None:
 
 def start(state: Any) -> None:
     """Read the bound runtime's indexes after a build of its model, detached: no one waits."""
-    spawn_background(_read_logged(state), name="source-indexes")
+    spawn_background(_read_logged(state, read_sources), name="source-indexes")
 
 
 async def read_every_runtime() -> None:
-    """Read the indexes of each org environment this process serves."""
+    """Read the indexes of each org environment this process serves, of the sources in use
+    (:func:`read_answered`)."""
     from provisa.api.app import state
 
     for runtime in state.org_registry.runtimes():
@@ -437,14 +553,15 @@ async def read_every_runtime() -> None:
         org = set_current_org(runtime.org_id)
         env = set_current_env(None if runtime.env == PROD else runtime.env)
         try:
-            await _read_logged(state)
+            await _read_logged(state, read_answered)
         finally:
             reset_current_env(env)
             reset_current_org(org)
 
 
 def schedule(scheduler: Any) -> None:
-    """Read the indexes again every :data:`MINUTES` minutes, in every worker: each holds its own."""
+    """Read the indexes of the sources in use again every :data:`MINUTES` minutes, in every
+    worker: each holds its own."""
     from apscheduler.triggers.interval import IntervalTrigger
 
     scheduler.add_job(
