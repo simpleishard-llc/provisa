@@ -361,8 +361,8 @@ def _bolt(state: Any, secret: str, named: str | None) -> str:
     if named is None:
         return roles[0]
     # Bolt names a role as a database; the session answers one it does not hold with the event.
-    session = BoltSession.__new__(BoltSession)
-    session.roles = roles
+    session = BoltSession(None, (5, 4))  # type: ignore[arg-type]
+    session._sign_in.roles = roles
     try:
         resolved = session._resolve_db(f"provisa_{named}")
     except PermissionError as exc:

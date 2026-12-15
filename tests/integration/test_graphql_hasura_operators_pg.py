@@ -58,6 +58,8 @@ _CASES = [
     ('{name: {niregex: "^B"}}', "name !~* '^B'"),
     ("{id: {nin: [1, 2]}}", "id NOT IN (1, 2)"),
     ("{id: {nin: []}}", "NOT (id = ANY('{}'::int[]))"),
+    ("{doc: {eq: {b: 2.0, a: 1}}}", 'doc = \'{"a": 1, "b": 2}\'::jsonb'),
+    ("{doc: {neq: {a: 2}}}", "doc <> '{\"a\": 2}'::jsonb"),
     ("{doc: {contains: {a: 1}}}", "doc @> '{\"a\": 1}'::jsonb"),
     ("{doc: {contains: [1]}}", "doc @> '[1]'::jsonb"),
     ("{doc: {contained_in: {a: 2, b: 5}}}", 'doc <@ \'{"a": 2, "b": 5}\'::jsonb'),

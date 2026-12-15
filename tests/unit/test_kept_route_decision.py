@@ -258,7 +258,7 @@ async def test_a_stale_view_is_offered_to_the_repeat_once_refreshed(kept, monkey
     state.mv_registry.register(stale)
     compared = []
 
-    def reinject(_tree, fresh, _ctx, *, exclude=None):  # type: ignore[no-untyped-def]
+    def reinject(_tree, fresh, _ctx, *, held, exclude=None):  # type: ignore[no-untyped-def]
         compared.append([mv.id for mv in fresh])
         return None
 

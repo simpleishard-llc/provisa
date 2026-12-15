@@ -299,3 +299,30 @@ def test_the_objects_new_since_they_were_marked_are_told_with_what_holds_them(mo
     named = next(t for t in grown["types"] if t.endswith("Entry"))
     assert 4500 < grown["types"][named] <= 5000  # a few are at a freed object's address
     assert any("held_sizes['_entries_of_test']" in chain for chain in grown["held_by"]), grown
+
+
+def test_before_anything_is_marked_nothing_is_grown_however_many_objects_the_process_holds(
+    monkeypatch,
+):
+    """Run 49416069028 (timed out at 300 s): with no mark every object of a long test process
+    counted as grown, and what held a sample of them was walked over its whole heap. No mark, no
+    growth: the answer is bounded by what it answers, not by the size of the process."""
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    heap = [[i, [i]] for i in range(300_000)]
+    collector = leak_probe.gc
+    walked: list[int] = []
+
+    class Collector:
+        collect = staticmethod(collector.collect)
+        get_objects = staticmethod(collector.get_objects)
+        get_referents = staticmethod(collector.get_referents)
+
+        @staticmethod
+        def get_referrers(*objects):
+            walked.append(len(objects))
+            return collector.get_referrers(*objects)
+
+    monkeypatch.setattr(leak_probe, "gc", Collector)
+    grown = TestClient(_app()).get("/debug/leak-probe?objects=grown").json()
+    assert heap and grown == {"types": {}, "held_by": {}}, grown
+    assert walked == []  # no holder is walked
