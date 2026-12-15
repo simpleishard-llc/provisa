@@ -695,6 +695,7 @@
   "tests/integration/test_trino_processes_boot_together.py": 49.3,
   "tests/integration/test_trino_resource_groups.py": 0.4,
   "tests/integration/test_trino_source_hints.py": 0.8,
+  "tests/integration/test_trino_statement_cancel.py": 30.0,
   "tests/integration/test_trino_tls_flight_e2e.py": 20.0,
   "tests/integration/test_trino_worker_fanout.py": 14.9,
   "tests/integration/test_two_org_domain_mode.py": 2.1,

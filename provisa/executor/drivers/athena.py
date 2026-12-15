@@ -28,7 +28,7 @@ has no column (DDL, DML) has no result set and its file is not read; a result wi
 row is an empty Arrow table of those columns, each typed as its values would be.
 """
 
-# Requirements: REQ-1981, REQ-2194
+# Requirements: REQ-1905, REQ-1981, REQ-2194
 
 from __future__ import annotations
 
@@ -44,6 +44,7 @@ from pyathena.converter import _to_binary, _to_datetime_with_tz  # pyright: igno
 from pyathena.error import OperationalError
 from pyathena.model import AthenaQueryExecution
 
+from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 from provisa.executor.drivers.arrow_result import source_arrow_result
@@ -121,10 +122,12 @@ class _ArrowCursor(ArrowCursor):
         self, operation: str, parameters: dict[str, Any] | None = None
     ) -> _ArrowCursor:
         self._reset_state()
-        self.query_id = self._execute(operation, parameters=parameters)
-        execution = cast(
-            AthenaQueryExecution, self._poll(self.query_id)
-        )  # a query, not a calculation
+        # REQ-1905: the request's deadline stops the query itself (StopQueryExecution).
+        with request_deadline.submitted(
+            lambda: self._execute(operation, parameters=parameters), self._cancel
+        ) as query_id:
+            self.query_id = query_id
+            execution = cast(AthenaQueryExecution, self._poll(query_id))  # not a calculation
         if execution.state != AthenaQueryExecution.STATE_SUCCEEDED:
             raise OperationalError(execution.state_change_reason)
         self.result_set = _ArrowResultSet(
