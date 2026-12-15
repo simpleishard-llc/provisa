@@ -145,6 +145,9 @@ class _SignIn:
     # (auth identity is settled by then) and bound around execution via current_org. None → the
     # default-org runtime (single-org deployments).
     org_id: str | None = None
+    # REQ-1503, REQ-1596: the environment of that org its queries are served by, resolved with it
+    # by HTTP's rule for a request naming none (provisa.api.env_routing.serve_session_env).
+    env: str | None = None
     org_resolved: bool = False
     # REQ-1235: the org the presented credential was issued for (a personal access token's),
     # or None for a credential that names no org. It is the only org such a credential opens.
@@ -641,11 +644,18 @@ class BoltSession:
             raise RuntimeError("bolt session has no org resolved; _ensure_org must run first")
         return self._sign_in.org_id
 
+    def _serving(self) -> tuple[str, str]:
+        """The org and environment this session's work is served by (:meth:`_ensure_org`)."""
+        org_id = self._bound_org()
+        if self._sign_in.env is None:
+            raise RuntimeError(f"bolt session in org {org_id!r} resolved no environment")
+        return org_id, self._sign_in.env
+
     def _meta_role(self, app_state: Any, named: str) -> str:
-        from provisa.core.request_context import reset_current_org, set_current_org
+        from provisa.core.request_context import reset_serving, set_serving
         from provisa.security.meta_role import resolve_requested_role
 
-        token = set_current_org(self._bound_org())
+        token = set_serving(*self._serving())
         try:
             # REQ-2057: a derived role the session's identity holds is named like any role.
             identity = self._sign_in.identity
@@ -669,7 +679,7 @@ class BoltSession:
                 lambda: principal_of(app_state, identity)[1],
             )
         finally:
-            reset_current_org(token)
+            reset_serving(token)
 
     def _principal_scope(self, app_state: Any, role_id: str) -> Any:
         """REQ-1682/REQ-1382: what a row filter reads for the session's principal during a RUN, as
@@ -685,6 +695,7 @@ class BoltSession:
     async def _probed(self, refused: Any, database_org: Any) -> None:  # REQ-2076
         """A role named that the session's principal does not hold: a security event. The session
         ends, and the client is told nothing about the role."""
+        from provisa.api.env_routing import EnvironmentRefused
         from provisa.api.org_resolve import OrgResolutionError
         from provisa.security import role_probe
 
@@ -695,7 +706,7 @@ class BoltSession:
             return
         try:
             await self._ensure_org(database_org)
-        except OrgResolutionError:
+        except (OrgResolutionError, EnvironmentRefused):
             pass  # no org could be bound: the event is still recorded, in the operator's log
         get_extra_info = getattr(self.writer, "get_extra_info", None)
         peer = get_extra_info("peername") if get_extra_info is not None else None
@@ -716,9 +727,9 @@ class BoltSession:
         signed in, one the identity's attributes give it; unsecured, any the org declares, taken at
         its word as X-Provisa-Role's are on HTTP (REQ-1952) -- what :meth:`_meta_role` resolves."""
         from provisa.auth.derived_roles import declared_derived_roles, named_unsecured
-        from provisa.core.request_context import reset_current_org, set_current_org
+        from provisa.core.request_context import reset_serving, set_serving
 
-        token = set_current_org(self._bound_org())
+        token = set_serving(*self._serving())
         try:
             identity = self._sign_in.identity
             if identity is None:
@@ -729,7 +740,7 @@ class BoltSession:
             held = principal_of(app_state, identity)[1]
             return lambda name: name in held
         finally:
-            reset_current_org(token)
+            reset_serving(token)
 
     def _resolve_db(
         self, db: Any, derived_held: Callable[[str], bool] | None = None
@@ -881,16 +892,16 @@ class BoltSession:
         graph session in the session's org."""
         from provisa.api import graph_session
         from provisa.bolt import databases
-        from provisa.core.request_context import reset_current_org, set_current_org
+        from provisa.core.request_context import reset_serving, set_serving
 
-        token = set_current_org(self._bound_org())
+        token = set_serving(*self._serving())
         try:
             async with self._graph_session(app_state, writes=False):
                 bound = graph_session.bound()
                 assert bound is not None
                 return databases.created(bound.session)
         finally:
-            reset_current_org(token)
+            reset_serving(token)
 
     def handle_reset(self) -> None:
         self._end_all_requests()
@@ -983,7 +994,8 @@ class BoltSession:
                     f"open a new session for {database_org!r}"
                 )
             return
-        from provisa.api.app import ensure_serving_runtime, state as app_state
+        from provisa.api.app import state as app_state
+        from provisa.api.env_routing import serve_session_env
         from provisa.api.org_resolve import org_named_by_host_or_database, resolve_session_org
 
         if not app_state.multitenancy:
@@ -1011,8 +1023,9 @@ class BoltSession:
                 "hostname (<org>.<domain>)"
             ),
         )
-        await ensure_serving_runtime(org_id)
-        self._sign_in.org_id = org_id
+        # REQ-1503, REQ-1596: and the environment of it the session is served by.
+        env = await serve_session_env(app_state, org_id, self._sign_in.identity)
+        self._sign_in.org_id, self._sign_in.env = org_id, env
         self._sign_in.org_resolved = True
 
     @_in_request_span(_tracer, "bolt.run", transport="bolt")  # REQ-1910
@@ -1028,6 +1041,7 @@ class BoltSession:
         db = extra.get("db", self._sign_in.tx_db)
         # REQ-1235: under multi-tenancy the database name carries the org, <org>.provisa_<role>.
         from provisa.api.app import state as _app_state
+        from provisa.api.env_routing import EnvironmentRefused
         from provisa.api.org_resolve import OrgResolutionError
         from provisa.bolt import databases
 
@@ -1046,7 +1060,7 @@ class BoltSession:
             # org is resolved before the database's roles are checked.
             try:
                 await self._ensure_org(database_org)
-            except OrgResolutionError as exc:
+            except (OrgResolutionError, EnvironmentRefused) as exc:
                 self.send_failure("Neo.ClientError.Security.Forbidden", str(exc))
                 return
             if self._sign_in.roles_unread:
@@ -1105,7 +1119,7 @@ class BoltSession:
         try:
             await self._ensure_org(database_org)
             member_orgs = await self._member_orgs() if multitenant else None
-        except OrgResolutionError as exc:
+        except (OrgResolutionError, EnvironmentRefused) as exc:
             self.send_failure("Neo.ClientError.Security.Forbidden", str(exc))
             return
         # REQ-2076: an IdP-signed principal whose token access to the org is suspended.
@@ -1133,12 +1147,13 @@ class BoltSession:
             parse_redirect_format,
             redirect_forced,
         )
-        from provisa.core.request_context import reset_current_org, set_current_org
+        from provisa.core.request_context import reset_serving, set_serving
         from provisa.audit.context import ANONYMOUS_USER, audit_identity_scope
 
-        # REQ-1266: the RUN is work for the session's org from here on; the delivery below reads the
-        # org's redirect settings and the role's own, so it is resolved bound.
-        _org_token = set_current_org(self._bound_org())
+        # REQ-1266: the RUN is work for the session's org from here on, in the environment it is
+        # served by (REQ-1503); the delivery below reads the org's redirect settings and the
+        # role's own, so it is resolved bound.
+        _org_token = set_serving(*self._serving())
         tx_meta = extra.get("tx_metadata") or {}
         _redir_thr = tx_meta.get("provisa_redirect_threshold")
         _redir_fmt = tx_meta.get("provisa_redirect_format")
@@ -1154,12 +1169,12 @@ class BoltSession:
                 role=role_id,
             )
         except ValueError as exc:
-            reset_current_org(_org_token)
+            reset_serving(_org_token)
             self.send_failure(_ARGUMENT_ERROR, f"invalid redirect metadata: {exc}")
             return
         except PermissionError as exc:
             # REQ-029: a threshold above the operator's.
-            reset_current_org(_org_token)
+            reset_serving(_org_token)
             self.send_failure("Neo.ClientError.Security.Forbidden", str(exc))
             return
 
@@ -1249,7 +1264,7 @@ class BoltSession:
             with shield.lock:  # execution is over: this thread is inside no deadline's scope
                 shield.settle()
                 shield.quiesce()
-            reset_current_org(_org_token)
+            reset_serving(_org_token)
 
         self._sign_in.columns = columns
         self._sign_in.rows = rows

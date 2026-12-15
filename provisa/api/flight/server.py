@@ -122,19 +122,26 @@ async def _prepare_engine_residency(state, plan) -> None:
     await prepare_engine_residency(state, plan)
 
 
-async def _run_with_org(org_id: str | None, coro):
-    """Bind ``current_org`` inside the RPC's connection-loop coroutine (REQ-1266).
+async def _run_with_org(org_id: str | None, env: str | None, coro):
+    """Bind ``current_org`` and ``current_env`` inside the RPC's connection-loop coroutine
+    (REQ-1266, REQ-1503).
 
-    The loop's task copies the handler thread's context, so this makes the org the caller read
-    off the thread explicit around the awaited work."""
+    The loop's task copies the handler thread's context, so this makes the org and environment the
+    caller read off the thread explicit around the awaited work."""
     if org_id is None:
         return await coro
-    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.core.request_context import (
+        reset_current_env,
+        reset_current_org,
+        set_current_env,
+        set_current_org,
+    )
 
-    token = set_current_org(org_id)
+    token, env_token = set_current_org(org_id), set_current_env(env)
     try:
         return await coro
     finally:
+        reset_current_env(env_token)
         reset_current_org(token)
 
 
@@ -168,6 +175,16 @@ async def _resolve_identity_org(state, identity, request: dict[str, object]) -> 
         credential_org=identity.active_org_id,  # REQ-1235
         named_by='set "org" in the ticket',
     )
+
+
+async def _resolve_identity_serving(state, identity, request: dict[str, object]) -> tuple[str, str]:
+    """The org an authenticated Flight session binds and the environment of it it is served by,
+    its runtime built (REQ-1266, REQ-1503, REQ-1596): the environment by HTTP's rule for a request
+    naming none (:func:`provisa.api.env_routing.serve_session_env`)."""
+    from provisa.api.env_routing import serve_session_env
+
+    org_id = await _resolve_identity_org(state, identity, request)
+    return org_id, await serve_session_env(state, org_id, identity)
 
 
 def _after_leading_comments(comments: re.Pattern[str], query: str) -> int:
@@ -694,10 +711,10 @@ class ProvisaFlightServer(
         Reads ``current_org`` and the audit identity on this thread — where the caller bound them —
         and binds them explicitly inside the coroutine (``_run_with_org`` /
         ``with_audit_identity``)."""
-        from provisa.core.request_context import current_org
+        from provisa.core.request_context import current_env, current_org
         from provisa.audit.context import current_audit_identity, with_audit_identity
 
-        org_id = current_org.get(None)
+        org_id, env = current_org.get(None), current_env.get(None)
         # REQ-074/REQ-1386: the acting principal crosses the same thread boundary as the org, and
         # for the same reason — the pipeline's audit write runs inside this loop coroutine.
         ident = current_audit_identity()
@@ -708,7 +725,7 @@ class ProvisaFlightServer(
         held = temp_tables.current()
         if held is not None:
             inner = _in_temp_session(held, inner)
-        return run_on_connection_loop(_run_with_org(org_id, inner), timeout=timeout)
+        return run_on_connection_loop(_run_with_org(org_id, env, inner), timeout=timeout)
 
     def _finalize_audit(self, plan, status_code: int, *, defer_to_drain: bool = False) -> None:
         """Write the governed plan's audit row (REQ-074/REQ-1386).
@@ -752,21 +769,32 @@ class ProvisaFlightServer(
         ``org`` in the ticket; under multitenancy it is REQUIRED — a missing org raises rather than
         silently binding the default (no cross-tenant default). A single-org deployment binds its
         one org."""
-        from provisa.core.request_context import set_current_org
+        from provisa.api.env_routing import EnvironmentRefused
+        from provisa.core.environments import PROD
+        from provisa.core.request_context import set_serving
 
-        if not getattr(self._state, "multitenancy", False):
-            return set_current_org(self._state.org_id)
         if identity is not None:
-            org_id = self._run_on_loop(_resolve_identity_org(self._state, identity, request))
-        else:
-            org_id = request.get("org")
-            if not org_id or not isinstance(org_id, str):
-                raise _flight_error("org is required under multitenancy")
+            # REQ-1503, REQ-1596: the org and the environment of it the principal is served by,
+            # its runtime built on this RPC's connection loop, on this thread.
+            try:
+                org_id, env = self._run_on_loop(
+                    _resolve_identity_serving(self._state, identity, request)
+                )
+            except EnvironmentRefused as exc:
+                raise flight.FlightUnauthorizedError(str(exc)) from exc  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+            return set_serving(org_id, env)
+        # Unsecured: no principal, so no credential names an environment and no membership pins
+        # one -- served prod, as unsecured HTTP is.
+        if not getattr(self._state, "multitenancy", False):
+            return set_serving(self._state.org_id, PROD)
+        org_id = request.get("org")
+        if not org_id or not isinstance(org_id, str):
+            raise _flight_error("org is required under multitenancy")
         from provisa.api.app import ensure_serving_runtime
 
         # Build the org runtime (idempotent) on this RPC's connection loop, on this thread.
-        run_on_connection_loop(ensure_serving_runtime(org_id))
-        return set_current_org(org_id)
+        run_on_connection_loop(ensure_serving_runtime(org_id, PROD))
+        return set_serving(org_id, PROD)
 
     # ------------------------------------------------------------------
     # Authentication (REQ-1263)
@@ -887,14 +915,13 @@ class ProvisaFlightServer(
                 return json.dumps({"role": data.get("role", "")}).encode("utf-8"), []
             # Authorized with the session's org bound, as a ticket is (_do_get_on_loop): a set
             # of held roles is made into its meta-role in the org's runtime.
-            from provisa.core.request_context import reset_current_org
+            from provisa.core.request_context import reset_serving
 
             org_token = self._resolve_and_bind_org(data, identity)
             try:
                 role_id = self._authorize_role(identity, data)
             finally:
-                if org_token is not None:
-                    reset_current_org(org_token)
+                reset_serving(org_token)
             return json.dumps({"role": role_id}).encode("utf-8"), []
 
         return _run_rpc(_body)
@@ -1641,9 +1668,9 @@ class ProvisaFlightServer(
                 _shield.settle()
                 _shield.quiesce()
             if _org_token is not None:
-                from provisa.core.request_context import reset_current_org
+                from provisa.core.request_context import reset_serving
 
-                reset_current_org(_org_token)
+                reset_serving(_org_token)
 
     def _as_minted_caller(self, request: dict[str, object], body: Callable[[], T]) -> T:
         """Run ``body`` as the code call ``request``'s minted token was given for (REQ-2226,
@@ -1653,7 +1680,8 @@ class ProvisaFlightServer(
         (provisa/pgwire/minted_server.py). Only a statement that reads the call's tables runs, and
         only while the call is live. On return ``request["role"]`` is the role ``body`` ran as."""
         from provisa.audit.context import audit_identity_scope
-        from provisa.core.request_context import reset_current_org, set_current_org
+        from provisa.core.environments import PROD
+        from provisa.core.request_context import reset_serving, set_serving
         from provisa.pgwire.client_statement import ClientStatement
         from provisa.pgwire.minted import CallTokenRefused
 
@@ -1675,8 +1703,9 @@ class ProvisaFlightServer(
         if getattr(self._state, "multitenancy", False):
             from provisa.api.app import ensure_serving_runtime
 
-            run_on_connection_loop(ensure_serving_runtime(org_id))
-        org_token = set_current_org(org_id)
+            # A minted call records no environment (MintedCall), so it is served prod.
+            run_on_connection_loop(ensure_serving_runtime(org_id, PROD))
+        org_token = set_serving(org_id, PROD)
         _shield = request_deadline.shielded()
         try:
             request["role"] = self._minted_role(call)
@@ -1691,7 +1720,7 @@ class ProvisaFlightServer(
             with _shield.lock:
                 _shield.settle()
                 _shield.quiesce()
-            reset_current_org(org_token)
+            reset_serving(org_token)
 
     def _minted_scope(self, token: str, call_id: str | None) -> Any:  # a pgwire.minted.CallScope
         """The call ``token`` was minted for, named by ``call_id`` (the ``x-provisa-call``

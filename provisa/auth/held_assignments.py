@@ -159,9 +159,10 @@ async def org_roles(
     """The roles registry of ``org_id``'s own runtime (prod), built if it is not yet, read by
     ``roles_now`` with the org bound."""
     from provisa.api.app import ensure_serving_runtime
+    from provisa.core.environments import PROD
     from provisa.core.request_context import reset_current_org, set_current_org
 
-    await ensure_serving_runtime(org_id, None)
+    await ensure_serving_runtime(org_id, PROD)
     token = set_current_org(org_id)
     try:
         return roles_now()

@@ -33,7 +33,7 @@ added later inherits it rather than needing to remember it. prod needs no right:
 request naming nothing is served by, and refusing it would refuse every request.
 """
 
-# Requirements: REQ-1487, REQ-1488, REQ-1523, REQ-1529, REQ-1573
+# Requirements: REQ-1487, REQ-1488, REQ-1503, REQ-1523, REQ-1529, REQ-1573, REQ-1596
 
 from __future__ import annotations
 
@@ -57,11 +57,16 @@ ENV_HEADER = "x-provisa-env"
 SWITCH_CAPABILITY = "environment_switch"
 
 
-class EnvironmentSelectionError(Exception):
+class EnvironmentRefused(Exception):
+    """The environment a request or session would be served by cannot serve it: the base of the two
+    reasons below, which a wire protocol refuses alike, as it has no 404 and 403 to tell apart."""
+
+
+class EnvironmentSelectionError(EnvironmentRefused):
     """The request named an environment that cannot be served, with the reason it cannot."""
 
 
-class EnvironmentRightError(Exception):
+class EnvironmentRightError(EnvironmentRefused):
     """The request named an environment the caller holds no right to be served by (REQ-1573).
 
     Distinct from :class:`EnvironmentSelectionError` because the answers differ: that one means the
@@ -191,6 +196,25 @@ async def resolve_selected_env(
                     pinned_env = row[0]
 
     return await select_environment(admin_db, org_id, requested, capabilities, pinned_env)
+
+
+async def serve_session_env(state, org_id: str, identity) -> str:
+    """The environment a wire-protocol session in ``org_id`` is served by, its runtime built
+    (REQ-1503, REQ-1596).
+
+    pgwire, Bolt, Flight SQL, gRPC and MCP name no environment -- they carry no
+    ``x-provisa-env`` header -- so this is HTTP's rule for a request naming none
+    (:func:`resolve_selected_env`): the credential's own environment, else the membership's pin,
+    else prod. One rule, so a token issued for a non-production environment, and a member pinned
+    to one, is served that environment on every protocol, never production. Naming nothing asks
+    for no switch, so no right is judged (``capabilities`` is never read for it). An environment
+    that cannot serve the session -- gone, expired -- raises :class:`EnvironmentRefused`.
+    """
+    from provisa.api.app import ensure_serving_runtime
+
+    env = await resolve_selected_env(state.admin_db, org_id, identity, None, None)
+    await ensure_serving_runtime(org_id, env)
+    return env
 
 
 async def bind_owner_capabilities(

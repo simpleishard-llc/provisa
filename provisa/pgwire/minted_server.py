@@ -22,6 +22,7 @@ import ssl
 import threading
 from typing import Any, cast
 
+from provisa.core.environments import PROD
 from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.minted import CallScope, CallTokenRefused, MintedTokenStore, hash_token
 from provisa.pgwire.server import ProvisaConnection, ProvisaHandler, ProvisaServer, log
@@ -53,6 +54,8 @@ class MintedTokenHandler(ProvisaHandler):
         session.act_as(call.role_id, call.members, call.qualifiers)
         session.user_id = call.user_id
         session.org_id = call.org_id
+        # A minted call records no environment (MintedCall), so it is served prod.
+        session.env = PROD
         session.system_user = f"minted:{call.call_id}"
         self._meter.bind_org(call.org_id)
         self.send_authentication_ok()

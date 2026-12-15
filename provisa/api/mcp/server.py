@@ -38,10 +38,17 @@ from typing import Any, Literal
 from provisa.api import catalog_commands, data_change_commands, search_commands
 from provisa.api.mcp import entity_tools, sessions, tool_commands, tools
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
+from provisa.api.env_routing import EnvironmentRefused
 from provisa.api.org_resolve import OrgResolutionError
 from provisa.auth import bearer
 from provisa.core import request_deadline
-from provisa.core.request_context import require_current_org, reset_current_org, set_current_org
+from provisa.core.request_context import (
+    require_current_org,
+    reset_current_org,
+    reset_serving,
+    set_current_org,
+    set_serving,
+)
 from provisa.core.request_thread import run_on_request_thread
 from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import in_request_span as _in_request_span
@@ -1799,28 +1806,30 @@ def _wrap_role_auth(app: Any, state: Any, *, require_token: bool) -> Any:
                 reset_current_org(loopback_token)
             return
 
-        async def _resolve_principal() -> tuple[Any, str, list[str], str]:
+        async def _resolve_principal() -> tuple[Any, str, list[str], str, str]:
             identity = await _validate_mcp_token(token, state)
             org_id = await _org_for_identity(identity, state, requested_org_from_scope(scope))
-            from provisa.api.app import ensure_serving_runtime
+            from provisa.api.env_routing import serve_session_env
 
-            await ensure_serving_runtime(org_id)
+            # REQ-1503, REQ-1596: the environment of the org the principal is served by.
+            env = await serve_session_env(state, org_id, identity)
             # REQ-2076: read in the org's own runtime, once it is built.
             role, may_name = await _roles_for_identity(identity, state, org_id)
-            return identity, role, may_name, org_id
+            return identity, role, may_name, org_id, env
 
         try:
             # REQ-1882: credential validation, org resolution, the org runtime build and the read
             # of the principal's roles run on this request's own thread; the MCP loop only
             # receives and relays.
-            identity, role, may_name, org_id = await run_on_request_thread(_resolve_principal)
+            identity, role, may_name, org_id, env = await run_on_request_thread(_resolve_principal)
         except bearer.CREDENTIAL_ERRORS as exc:
             # Token present but rejected (bad/expired/malformed token, or no mapped role) — fail
             # closed. A session JWT that does not decode raises the JWT library's own error.
             await _send_401(send, str(exc))
             return
-        except OrgResolutionError as exc:
-            # Authenticated but not resolvable to one permitted org — fail closed, no default.
+        except (OrgResolutionError, EnvironmentRefused) as exc:
+            # Authenticated but not resolvable to one permitted org, or to an environment of it
+            # that can serve it — fail closed, no default.
             await _send_401(send, str(exc))
             return
         from provisa.security import role_probe
@@ -1835,8 +1844,8 @@ def _wrap_role_auth(app: Any, state: Any, *, require_token: bool) -> Any:
         may_name_reset = _request_may_name.set(may_name)
         org_id_reset = _request_org_id.set(org_id)
         # REQ-1266: bind the org's data-plane runtime for the request so the tools' state.X reads
-        # route to it.
-        org_token = set_current_org(org_id)
+        # route to it -- its environment's (REQ-1503).
+        org_token = set_serving(org_id, env)
         # REQ-074/REQ-1386: attribute the tools' governed statements to the token's principal. The
         # MCP transport runs on its own event loop in-process, so a plain scope binds it for the
         # request; the pipeline's terminals write the audit row.
@@ -1860,7 +1869,7 @@ def _wrap_role_auth(app: Any, state: Any, *, require_token: bool) -> Any:
             _request_identity.reset(identity_reset)
             _request_may_name.reset(may_name_reset)
             _request_org_id.reset(org_id_reset)
-            reset_current_org(org_token)
+            reset_serving(org_token)
 
     return _middleware
 
