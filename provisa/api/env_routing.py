@@ -168,11 +168,20 @@ async def resolve_selected_env(
     and a visitor whose environment is gone or expired is refused like anybody else whose
     environment is: there is no other environment a refusal could quietly become (REQ-1487).
     """
+    pinned_env = await _membership_pin(admin_db, org_id, identity)
     # REQ-1503: a non-interactive credential addresses exactly one environment, and the
     # environment comes FROM the credential. A header naming another is refused rather than
     # resolved in favour of either, and naming none is served by the credential's own.
     credential_env = getattr(identity, "credential_env", None)
     if credential_env is not None:
+        # REQ-1596 (amended 2026-12-15, A PIN OUTRANKS A TOKEN): a member pinned to an environment
+        # is served only there. A token issued into another -- before the pin was written -- is
+        # refused, never served the environment the pin exists to keep its holder out of.
+        if pinned_env is not None and pinned_env != credential_env:
+            raise EnvironmentRightError(
+                f"this membership is confined to environment {pinned_env!r}; this credential "
+                f"addresses environment {credential_env!r} and cannot be served"
+            )
         if requested is not None and requested != credential_env:
             raise EnvironmentRightError(
                 f"this credential addresses environment {credential_env!r} and cannot be served "
@@ -180,24 +189,29 @@ async def resolve_selected_env(
             )
         return await _existing_env(admin_db, org_id, credential_env)
 
-    pinned_env = None
-    if identity is not None and admin_db is not None:
-        user_id = getattr(identity, "user_id", None)
-        if user_id and user_id != "anonymous":
-            from provisa.core.schema_admin import user_org_memberships
-
-            async with admin_db.acquire() as conn:
-                result = await conn.execute_core(
-                    select(user_org_memberships.c.env_name).where(
-                        (user_org_memberships.c.user_id == user_id)
-                        & (user_org_memberships.c.org_id == org_id)
-                    )
-                )
-                row = result.fetchone()
-                if row is not None:
-                    pinned_env = row[0]
-
     return await select_environment(admin_db, org_id, requested, capabilities, pinned_env)
+
+
+async def _membership_pin(admin_db: "Database | None", org_id: str, identity) -> str | None:
+    """The environment ``identity``'s membership of ``org_id`` is confined to (REQ-1596), or None
+    when it is confined to none. A principal with no account -- none, or the anonymous dev one --
+    holds no membership, and no admin plane bound means no membership row to read."""
+    if identity is None or admin_db is None:
+        return None
+    user_id = getattr(identity, "user_id", None)
+    if not user_id or user_id == "anonymous":
+        return None
+    from provisa.core.schema_admin import user_org_memberships
+
+    async with admin_db.acquire() as conn:
+        result = await conn.execute_core(
+            select(user_org_memberships.c.env_name).where(
+                (user_org_memberships.c.user_id == user_id)
+                & (user_org_memberships.c.org_id == org_id)
+            )
+        )
+        row = result.fetchone()
+    return None if row is None else row[0]
 
 
 async def serve_session_env(state, org_id: str, identity) -> str:
@@ -206,11 +220,12 @@ async def serve_session_env(state, org_id: str, identity) -> str:
 
     pgwire, Bolt, Flight SQL, gRPC and MCP name no environment -- they carry no
     ``x-provisa-env`` header -- so this is HTTP's rule for a request naming none
-    (:func:`resolve_selected_env`): the credential's own environment, else the membership's pin,
-    else prod. One rule, so a token issued for a non-production environment, and a member pinned
-    to one, is served that environment on every protocol, never production. Naming nothing asks
-    for no switch, so no right is judged (``capabilities`` is never read for it). An environment
-    that cannot serve the session -- gone, expired -- raises :class:`EnvironmentRefused`.
+    (:func:`resolve_selected_env`): the membership's pin, refusing a credential that addresses
+    another; else the credential's own environment; else prod. One rule, so a token issued for a
+    non-production environment, and a member pinned to one, is served that environment on every
+    protocol, never production. Naming nothing asks for no switch, so no right is judged
+    (``capabilities`` is never read for it). An environment that cannot serve the session -- gone,
+    expired, or not the pin -- raises :class:`EnvironmentRefused`.
     """
     from provisa.api.app import ensure_serving_runtime
 
@@ -317,8 +332,9 @@ async def _open_env_row(admin_db: "Database | None", org_id: str, name: str) -> 
 async def _settle_owner(state, org_id: str, env: str, identity) -> None:
     # REQ-1528: the environment is settled, so what owning it confers is settled with it, as on
     # HTTP. An unsecured session has no principal to own anything, and prod confers nothing by
-    # being owned (a session's identity holds no owner right until one is settled here).
-    if identity is not None and env != PROD:
+    # being owned: a session served prod holds no owner right, whatever an earlier binding of the
+    # same identity settled (bind_owner_capabilities clears it there).
+    if identity is not None:
         await bind_owner_capabilities(state.admin_db, org_id, env, identity)
 
 
@@ -340,9 +356,22 @@ async def bind_owner_capabilities(
         return
     from provisa.core import env_authority
 
-    identity.env_capabilities = await env_authority.capabilities_within(
-        admin_db, org_id, env, identity.user_id
-    )
+    within = await env_authority.capabilities_within(admin_db, org_id, env, identity.user_id)
+    from provisa.auth.held_assignments import token_scopes
+
+    scopes = token_scopes(identity)
+    if within and scopes is not None:
+        # REQ-1263 (amended 2026-12-15, OWNER RIGHTS FOLLOW THE TOKEN'S SCOPES): ownership reaches a
+        # personal access token only as far as its scopes do -- a right no scope carries is not
+        # given by owning the environment. Judged by the org's own prod role definitions, as every
+        # environment right is (org_env_capabilities), never by the environment's own copy.
+        from provisa.auth.middleware import org_env_capabilities
+
+        reach = await org_env_capabilities(identity, org_id, scopes)
+        if reach is None:
+            raise RuntimeError("a personal access token resolved to the unsecured dev principal")
+        within = within & frozenset(reach)
+    identity.env_capabilities = within
 
 
 async def _existing_env(admin_db: "Database | None", org_id: str, name: str) -> str:
