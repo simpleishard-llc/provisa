@@ -350,10 +350,11 @@ def test_a_read_of_the_source_is_kept_and_answered_as_python_answers_it(postgres
         assert {r["label"] for r in rows["data"]["parcels"]} == {"***"}
 
         # A statement the source refuses: the adapter hands the request to Python, which
-        # answers with the driver's own error, as for a request that was never kept.
+        # answers with the driver's own error (a 500 naming it), as for a request that was never
+        # kept.
         query, variables = _READS["rows"]
         _kept(server, query, variables)
         source.run([source.drop])
         pythons = _ask(server, query, variables, **_PYTHONS)
-        assert "errors" in json.loads(pythons.body), pythons
+        assert pythons.status == 500, pythons
         assert _ask(server, query, variables) == pythons
