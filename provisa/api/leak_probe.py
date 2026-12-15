@@ -204,7 +204,11 @@ def _mark(marked: set[int]) -> dict[str, Any]:
 def _grown(marked: set[int]) -> dict[str, Any]:
     """The objects there are now and were not when they were ``marked``: how many of each type, and
     what holds an even sample of them. One at the address of a marked object freed since is not told
-    from it, so the counts are a little low."""
+    from it, so the counts are a little low. Before any :func:`_mark` nothing is grown: counted, every
+    object of the process was, and a sample of the whole heap walked to its holders took minutes of
+    a long process (run 49416069028)."""
+    if not marked:
+        return {"types": {}, "held_by": {}}
     gc.collect()
     every = gc.get_objects()
     new = [o for o in every if id(o) not in marked]
