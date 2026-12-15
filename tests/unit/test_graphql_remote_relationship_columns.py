@@ -116,7 +116,7 @@ class _Conn:
 async def test_upsert_marks_is_foreign_key_on_the_registered_column(monkeypatch):
     rel = _detected_fk_relationship()
 
-    async def _find(conn, name):
+    async def _find(conn, name, *, held=()):
         # The registered_tables row as find_by_table_name returns it: domain_id is NOT NULL, and
         # the change is named at the source table's model URI (domain + alias or table name).
         return {
@@ -199,7 +199,7 @@ def test_a_field_naming_no_join_column_is_not_offered_as_a_relationship():
 async def test_a_relationship_without_its_columns_is_refused_by_name(
     monkeypatch, source_column, target_column, missing
 ):
-    async def _find(conn, name):
+    async def _find(conn, name, *, held=()):
         return {"id": 1, "domain_id": "src1", "table_name": name, "alias": None}
 
     monkeypatch.setattr(rel_mod.table_repo, "find_by_table_name", _find)
@@ -222,7 +222,7 @@ async def test_a_relationship_without_its_columns_is_refused_by_name(
 
 @pytest.mark.asyncio
 async def test_a_relationship_to_a_function_needs_no_target_column(monkeypatch):
-    async def _find(conn, name):
+    async def _find(conn, name, *, held=()):
         return {"id": 1, "domain_id": "src1", "table_name": name, "alias": None}
 
     monkeypatch.setattr(rel_mod.table_repo, "find_by_table_name", _find)
