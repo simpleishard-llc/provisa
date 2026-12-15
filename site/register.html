@@ -11,6 +11,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
   <link rel="canonical" href="https://provisa.dev/register" />
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -76,6 +77,8 @@
         </div>
         <!-- honeypot: hidden from users; bots fill it and get silently dropped -->
         <input type="text" name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true" />
+        <!-- Cloudflare Turnstile: its token is verified by /api/register before anything is saved or sent -->
+        <div class="cf-turnstile" data-sitekey="TURNSTILE_SITE_KEY_FROM_MAINTAINER"></div>
         <p class="signup-status" role="status" aria-live="polite"></p>
         <p class="signup-fine">
           We'll email a confirmation link. Click it to receive your signed license file. See the
@@ -134,12 +137,22 @@
       const form = document.getElementById('register');
       const status = form.querySelector('.signup-status');
       const btn = form.querySelector('button[type="submit"]');
+      const widget = form.querySelector('.cf-turnstile');
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         status.className = 'signup-status';
+        const token = window.turnstile && window.turnstile.getResponse(widget);
+        if (!token) {
+          status.textContent = 'Wait for the verification check to finish, then register again.';
+          status.classList.add('is-error');
+          return;
+        }
         const data = {};
         for (const el of form.elements) {
-          if (el.name && el.name !== 'website') data[el.name] = el.type === 'checkbox' ? el.checked : el.value.trim();
+          // The widget's own hidden cf-turnstile-response field is sent as turnstile below.
+          if (el.name && el.name !== 'website' && el.name !== 'cf-turnstile-response') {
+            data[el.name] = el.type === 'checkbox' ? el.checked : el.value.trim();
+          }
         }
         data.website = form.website.value;
         btn.disabled = true;
@@ -147,7 +160,7 @@
           const r = await fetch('/api/register', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(data),
+            body: JSON.stringify({ ...data, turnstile: token }),
           });
           const j = await r.json().catch(() => ({}));
           if (r.ok && j.ok) {
@@ -163,6 +176,8 @@
           status.classList.add('is-error');
         } finally {
           btn.disabled = false;
+          // A token is good for one check: fetch a fresh one for the next submit.
+          window.turnstile.reset(widget);
         }
       });
     })();
