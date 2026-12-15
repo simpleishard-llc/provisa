@@ -1208,10 +1208,12 @@ class _DriverRead:
                 )
                 while batch := _now(stream.fetch(_STREAM_BATCH_ROWS)):
                     read += len(batch)
-                    text = _encoded(lambda: writer.push(row_batches([batch], kinds)))
+                    text = _writing(
+                        lambda: _encoded(lambda: writer.push(row_batches([batch], kinds)))
+                    )
                     if text and not job.send(text, read):
                         return
-                tail, rows, _joined, truncated = _after_read(lambda: _encoded(writer.finish))
+                tail, rows, _joined, truncated = _writing(lambda: _encoded(writer.finish))
                 job.done(tail, read, rows, _warnings(truncated))
                 return
             batches = []
@@ -1221,19 +1223,19 @@ class _DriverRead:
             if self.kind == "aggregate":
                 alias = self.alias
                 assert alias is not None  # _kept_field
-                body = _after_read(
+                body = _writing(
                     lambda: graphql_aggregate(
                         row_batches(batches, kinds), self.columns, alias, self.written_by
                     )
                 )
                 job.done(body, read, 0, [])
                 return
-            answer = _after_read(
+            answer = _writing(
                 lambda: graphql_field(
                     row_batches(batches, kinds), self.columns, self.limit, self.written_by
                 )
             )
-            body = _after_read(lambda: single_row_body(answer))
+            body = _writing(lambda: single_row_body(answer))
             job.done(body, read, answer.rows or 0, _warnings(answer.truncated))
         finally:
             _now(stream.close())
@@ -1245,13 +1247,15 @@ class _DriverRead:
 
 
 class _Unwritten(Exception):  # noqa: N818 -- what it says, not an error's name
-    """The rows were read whole, and writing their answer failed: on Python's own path that
-    failure is the request's, after its read (the audit row says the read succeeded), never the
-    read's own."""
+    """Writing the answer of rows read failed, and the encoder refused nothing: on Python's own
+    path that failure is the request's, never the read's own. Rows read whole fail it after the
+    read (the audit row says the read succeeded); a root's first rows fail it as it lands
+    (``endpoint._StreamedField.rows``: ``Unanswered``, a 500 with no audit row of the statement);
+    later ones are the field's error in the answer."""
 
 
-def _after_read(write: Any) -> Any:  # noqa: ANN401 -- what ``write`` returns
-    """``write()``, an answer written from rows read whole; its failure, :class:`_Unwritten`."""
+def _writing(write: Any) -> Any:  # noqa: ANN401 -- what ``write`` returns
+    """``write()``, the answer of rows read; its failure, :class:`_Unwritten`."""
     from provisa.core.json_refusal import JsonRefused
 
     try:
@@ -1282,6 +1286,14 @@ def _now(call: Any) -> Any:  # noqa: ANN401 -- a driver's coroutine, and what it
     raise RuntimeError(f"{call.__qualname__} waited for an event loop")
 
 
+def _timed_out(deadline: Any, exc: Exception) -> bool:  # noqa: ANN401 -- request_deadline.Deadline
+    """Whether a run's failure is its request's timeout, as Python's own path tells
+    (``endpoint._answer_error``): its client left, or a timeout once its deadline has passed. Any
+    other failure is the read's, however late: a pool whose wait for a connection the deadline
+    bounds says none was returned as it passes (``BlockingPool.getconn``)."""
+    return deadline.client_left or (isinstance(exc, TimeoutError) and deadline.fired)
+
+
 def _run(job: Any) -> None:  # noqa: ANN401 -- http_graphql.Job
     """One run, under a deadline that is the request's: its failure is handed to the request,
     the exception itself, which is dropped with it when the request no longer waits. An encoder's
@@ -1300,7 +1312,7 @@ def _run(job: Any) -> None:  # noqa: ANN401 -- http_graphql.Job
     except JsonRefused as exc:
         job.refused(str(exc))
     except Exception as exc:
-        if deadline is not None and deadline.fired:
+        if deadline is not None and _timed_out(deadline, exc):
             job.expired()
         elif isinstance(exc, _Unwritten):
             # The request is Python's own, which reads the rows and fails writing them there.

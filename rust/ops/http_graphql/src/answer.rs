@@ -473,7 +473,6 @@ impl Source {
         let Some(Started { mut parts, run, taken_by }) = statements.start(values, limits.until) else {
             return Err(Stopped::Python);
         };
-        let until = limits.until;
         let mut waiting = true;
         loop {
             let over = limits.over;
@@ -497,8 +496,10 @@ impl Source {
                         None => continue,
                     }
                 }
-                // Python's own deadline is the same: its statement is cancelled there.
-                () = sleep_until(until.into()) => return Err(Stopped::Source(Failure::Deadline)),
+                // Taken, it is not ended here at its deadline: Python runs it under that deadline
+                // (its statement cancelled, its thread raised in) and says how it ended, as its own
+                // path does. A pool wait the deadline bounds then says no connection was returned,
+                // which is the read's failure, not the timeout (`_timed_out`).
             };
             match part {
                 Some(Part::Text(text, read)) => {

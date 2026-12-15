@@ -128,3 +128,113 @@ def test_a_key_that_matched_two_rows_is_not_handed_back_as_the_reads_failure():
     assert job.error is None, f"handed to Python as the read's failure: {job.error!r}"
     assert job.said is not None  # the request is Python's own, as an encoder's refusal is
     assert stream.closed
+
+
+# -- an encoder's failure writing rows as they come ------------------------------------------------
+
+
+class _Rows(_Job):
+    """A run of a list root, whose rows are written as they come."""
+
+    def __init__(self, reader: Any) -> None:
+        super().__init__(reader)
+        self.sent: list[bytes] = []
+
+    def send(self, text: bytes, read: int) -> bool:  # noqa: ARG002
+        self.sent.append(text)
+        return True
+
+
+def test_an_encoder_failure_writing_rows_is_pythons_own_not_the_reads_failure():
+    """On Python's own path a root whose first rows its encoder cannot write fails the request as
+    it lands (``endpoint._StreamedField.rows``: ``Unanswered``): a 500, "Internal server error",
+    its type ``EncoderFailed``, and no audit row of the statement. Handed back as the read's own
+    failure, the request would be answered as a read that failed instead."""
+    from provisa.executor.json_encoders import EncoderFailed
+
+    # A to-many relationship joined to a root whose rows are not numbered: the encoder cannot
+    # nest it (EncoderFailed), which is no refusal.
+    columns = [
+        ColumnRef(None, "id", "id", None),
+        ColumnRef(None, "line", "line", "id", cardinality="one-to-many", is_agg=True),
+    ]
+    stream = _Stream([[(1, "x")]])
+    read = http_graphql._DriverRead(
+        _Driver(stream), _Statement(), "format", columns, None, "rows", None, None
+    )
+    job = _Rows(read)
+    http_graphql._run(job)
+    assert job.error is None, f"handed to Python as the read's failure: {job.error!r}"
+    assert job.sent == []
+    assert job.said == str(
+        EncoderFailed("a to-many relationship is joined to a root whose rows are not numbered")
+    )
+    assert stream.closed
+
+
+# -- a run whose deadline passes -------------------------------------------------------------------
+
+
+class _Late:
+    """A source's driver that fails as its run's deadline passes: with ``exc``, or, when None, not
+    at all until the deadline's own raise ends it."""
+
+    def __init__(self, exc: BaseException | None) -> None:
+        self.exc = exc
+
+    async def open_stream(self, statement: Any) -> _Stream:  # noqa: ARG002
+        import time
+
+        from provisa.core import request_deadline
+
+        deadline = request_deadline.current()
+        assert deadline is not None
+        while self.exc is None or not deadline.fired:
+            time.sleep(0.002)
+        raise self.exc
+
+
+class _Timed(_Job):
+    """A run with little time, which says whether it was answered as expired."""
+
+    def __init__(self, reader: Any) -> None:
+        super().__init__(reader)
+        self.remaining_s = 0.2
+        self.timed_out = False
+
+    def expired(self) -> bool:
+        self.timed_out = True
+        return True
+
+
+def _late(exc: BaseException | None) -> _Timed:
+    read = http_graphql._DriverRead(
+        _Late(exc), _Statement(), "format", [], None, "rows", None, None
+    )
+    job = _Timed(read)
+    http_graphql._run(job)
+    return job
+
+
+def test_a_failure_as_the_deadline_passes_that_is_not_a_timeout_is_the_reads_own():
+    """A source's pool whose wait for a connection the run's deadline bounds says none was returned
+    as that deadline passes (``BlockingPool.getconn``): on Python's own path that is the read's
+    failure (``endpoint._answer_error``: a 500 naming it), never the request's timeout."""
+
+    class PoolTimeout(RuntimeError):
+        pass
+
+    error = PoolTimeout("mysql: no connection returned within 0.2s (all 2 checked out)")
+    job = _late(error)
+    assert not job.timed_out, "answered as the request's timeout"
+    assert job.error is error
+
+
+def test_a_timeout_as_the_deadline_passes_is_the_requests_timeout():
+    job = _late(TimeoutError("the statement was cancelled"))
+    assert job.timed_out and job.error is None
+
+
+def test_a_run_the_deadline_ends_is_the_requests_timeout():
+    job = _late(None)
+    assert job.timed_out and job.error is None
