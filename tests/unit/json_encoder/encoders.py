@@ -34,11 +34,8 @@ _T = TypeVar("_T")
 
 
 def _row_form(batches: list[Any]) -> Any:  # noqa: ANN401 — RowBatches, or None
-    """``batches`` as a row result's batches, None where a row source holds no such values: a map
-    (column_values gives a list of (key, value) tuples; a row source's map is a dict), pandas'
+    """``batches`` as a row result's batches, None where a row source holds no such values: pandas'
     NaT, or a cell column_values refuses. Each column carries its engine type name (``_kind``)."""
-    if any("map<" in str(f.type) for b in batches for f in b.schema):
-        return None
     try:
         rows = [list(zip(*(column_values(c) for c in b.columns), strict=True)) for b in batches]
     except (ValueError, OverflowError, TypeError, KeyError, pa.ArrowException):
