@@ -58452,7 +58452,7 @@
     or has passed its deadline stops serving like any other, which is what makes the hour a deadline rather
     than a suggestion. HOW IT IS WRITTEN: in the same row as the membership, never as a second statement:
     a pinned member existing unpinned for an instant is an instant in which a sandbox visitor is served
-    the org''s production data.'
+    the org''s production data. (Amended 2026-12-15 by the lead, recommended option applied, THE PIN HOLDS ON A SINGLE-TENANT DEPLOYMENT TOO:) A member''s environment pin is read at sign-in on every deployment, single-tenant included, so every wire protocol serves a pinned member the pinned environment exactly as HTTP does. A single-tenant session reads the admin plane only for that one membership read when the member could hold a pin; a session with no pin is served prod as before.'
   tests:
   - tests/unit/test_env_runtime_routing.py
   - tests/unit/test_open_invite.py
