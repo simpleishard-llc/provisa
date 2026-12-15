@@ -14,6 +14,7 @@ pgbench script, pgbench's log read over a window, the rows of both sides, and th
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -24,6 +25,7 @@ import pytest
 
 BENCH = Path(__file__).resolve().parents[3] / "demo" / "named" / "perf" / "bench"
 sys.path.insert(0, str(BENCH))
+RESULTS = BENCH / "results"
 
 import raw_bench as rb  # noqa: E402
 import statements as st  # noqa: E402
@@ -187,14 +189,41 @@ def test_rounds_are_summed_up_by_their_median_with_the_range_beside_it() -> None
     assert loaded[rb.PROVISA]["limited_by"] == ["provisa"]
 
 
-def test_the_claims_rest_on_the_one_client_cells_and_the_share_under_load() -> None:
+def test_passthrough_is_time_added_at_one_client_and_throughput_is_its_own_finding() -> None:
+    """Maintainer 2026-12-15: "close to passthrough" means Provisa adds less than 1 ms to a
+    request; it is not a throughput claim. The share under load and the CPU per request are
+    reported beside it, never as its verdict."""
     got = rb.claims(_result())
-    assert got["cells_at_one_client"] == 1
-    assert got["added_p50_under_1ms"] == 1
-    assert got["added_p95_under_1ms"] == 0  # 1.8 - 0.5
-    assert got["rps_share_under_load"] == [5000 / 16000, 5000 / 16000]
+    passthrough = got["passthrough"]
+    assert passthrough["cells_at_one_client"] == 1
+    assert passthrough["added_p50_under_1ms"] == 1
+    assert passthrough["added_p95_under_1ms"] == 0  # 1.8 - 0.5
+    assert passthrough["added_p95_ms"] == [1.3]
+    assert set(passthrough) == {
+        "cells_at_one_client",
+        "added_p50_under_1ms",
+        "added_p95_under_1ms",
+        "added_p50_ms",
+        "added_p95_ms",
+    }
+    throughput = got["throughput"]
+    assert throughput["rps_share_under_load"] == [5000 / 16000, 5000 / 16000]
+    assert throughput["provisa_cpu_per_raw_postgresql_cpu"] == pytest.approx([1.5, 1.5])
     assert got["same_rows"] is True
     assert got["errors"] == 3
+
+
+def test_the_published_verdict_is_the_passthrough_claim_on_the_run_s_own_figures() -> None:
+    result = json.loads((RESULTS / "raw-database" / "2026-12-15" / "raw.json").read_text())
+    passthrough = rb.claims(result)["passthrough"]
+    assert (passthrough["added_p50_under_1ms"], passthrough["added_p95_under_1ms"]) == (6, 4)
+    text = (RESULTS / "raw-database-2026-12-15.md").read_text()
+    verdicts = text.split("## Which claims the numbers carry")[1].split("## What was run")[0]
+    assert "passthrough part does not" not in verdicts
+    assert "Close to passthrough" in verdicts
+    assert "at the median in all 6 cases" in verdicts
+    assert "at the 95th percentile in 4 of 6" in verdicts
+    assert "not a throughput claim" in verdicts
 
 
 def test_the_table_names_queueing_under_load_and_shows_every_part_s_cpu() -> None:
