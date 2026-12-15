@@ -1,6 +1,5 @@
 {
   "odataPage": {
-    "title": "OData",
     "description": "Open the tables your role can see in Excel, Power BI or any OData client, with no driver to install.",
     "serviceRoot": "Service root",
     "serviceRootHelp": "In Excel or Power BI, choose OData feed and paste this address. Sign in with Basic or a bearer token.",
