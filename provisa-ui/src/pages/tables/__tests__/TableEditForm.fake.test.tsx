@@ -91,6 +91,7 @@ function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     productIds: [],
     enableAggregates: false,
     enableGroupBy: false,
+    approvalHook: false,
     canDeployToDb: false,
     writeOps: ["delete", "insert", "update"],
     live: null,

@@ -28,7 +28,8 @@ class Limits:
 class Event:
     """What a request adds to a record made before its outcome was known. ``region`` None: the
     record's own. ``cache_age``: how old the rows are, in seconds, when the response cache
-    answered it."""
+    answered it. ``cache_replicas``: with it, the replicas that answer was built from, as the JSON
+    its entry keeps."""
 
     def __new__(
         cls,
@@ -41,6 +42,7 @@ class Event:
         row_count: int | None,
         region: str | None = None,
         cache_age: int | None = None,
+        cache_replicas: str | None = None,
     ) -> Event: ...
 
 @final

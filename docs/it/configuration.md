@@ -55,7 +55,7 @@ Tutte le origini condividono un insieme comune di campi.
 | `password` | `""` | Supporta i riferimenti a credenziali `${env:VAR}` e `${secret:NAME}`; vedere [Segreti](secrets.md) |
 | `path` | `null` | Percorso file o URI per origini basate su file |
 | `base_url` | `null` | URL base per origini API |
-| `pool_min` / `pool_max` | `1` / `10` | Limiti del connection pool |
+| `pool_min` / `pool_max` | `1` / `10` | Il minimo e il massimo di connessioni che ogni processo worker mantiene verso questa origine; vedere [Connessioni a un'origine](how-to-scale.md#connections-to-a-source) |
 | `cache_enabled` | `true` | Attiva/disattiva la cache per tutte le tabelle di questa origine |
 | `cache_ttl` | `null` | Secondi; `null` eredita il default globale; `-1` non scade mai |
 | `federation_hints` | `{}` | Parametri estesi per connettore (dict[str,str]); vedi riferimento tipi sotto. Contiene anche gli hint del motore `join`, `reorder` e `broadcast_size`, le uniche chiavi inviate alla sessione del motore. Ogni altra chiave è un'impostazione per il driver o il connettore della sorgente, quindi una proprietà di sessione grezza del motore qui non ha effetto. |
@@ -1528,9 +1528,9 @@ L'ordinamento sulle relazioni è supportato tramite oggetti annidati:
 
 ```graphql
 {
-  orders(order_by: [{customers: {name: asc}}]) {
+  orders(order_by: [{customer: {name: asc}}]) {
     id
-    customers { name }
+    customer { name }
   }
 }
 ```

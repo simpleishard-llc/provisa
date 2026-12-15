@@ -50,6 +50,7 @@ from tests.integration.metadata_export_server import (
     published_server,
     refused,
 )
+from tests.workflow_log import masked
 
 pytestmark = [
     pytest.mark.integration,
@@ -80,7 +81,7 @@ def _alation(settings: dict[str, str]) -> Iterator[httpx.Client]:
             },
         )
         made.raise_for_status()
-        http.headers["TOKEN"] = made.json()["api_access_token"]
+        http.headers["TOKEN"] = masked(made.json()["api_access_token"])
         yield http
 
 

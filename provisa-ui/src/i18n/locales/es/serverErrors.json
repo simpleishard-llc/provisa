@@ -141,6 +141,7 @@
       "unknown_command": "Comando desconocido: '{{name}}'",
       "write_not_admitted": "El rol '{{role}}' no puede realizar esta escritura: una escritura requiere el derecho de escritura, acceso de escritura a cada columna que escribe y filas que admita el filtro de filas del rol.",
       "write_not_supported": "'{{table}}' no admite {{operation}}: su origen no puede realizarlo",
+      "source_being_rebuilt": "El origen '{{source}}' ha cambiado y el modelo se está reconstruyendo con él: vuelva a intentarlo en un momento",
       "source_unbound": "El origen '{{source}}' no tiene conexión en el entorno '{{env}}': vincúlelo o vuelva a copiarlo del entorno principal",
       "system_catalog_unavailable": "El catálogo '{{catalog}}' del motor se está registrando. Vuelva a intentarlo en breve.",
       "domain_not_accessible": "El rol '{{role_id}}' no tiene acceso al dominio '{{domain}}'",
@@ -170,11 +171,10 @@
       "parameter_not_written": "La relación {{relationship}} se une por el parámetro {{parameter}}, que una instrucción vincula a un valor y nunca escribe. Una escritura no crea {{relationship}}.",
       "table_is_withdrawn": "{{table}} está retirada: fuera de producción hasta que se restablezca",
       "view_awaits_rule_rebuild": "La vista {{view}} se está volviendo a crear por un cambio en las reglas de fila de sus entradas. Este rol podrá leerla cuando esa compilación se haya publicado.",
+      "view_being_rebuilt": "La vista {{view}} se está volviendo a crear: ella, o una vista que lee, se redefinió después de crearse sus filas. Se podrá leer cuando esa compilación haya terminado.",
       "parameter_required": "La tabla '{{table}}' requiere el parámetro o los parámetros {{parameters}}: dé un valor a cada uno (una condición WHERE sobre su columna en SQL, un argumento en GraphQL).",
       "parameter_wrong_type": "El parámetro {{parameter}} toma un valor de tipo {{type}}; '{{value}}' no lo es.",
-      "statement_failed": "La sentencia falló dentro del servidor ({{kind}}): {{error}}",
-      "source_being_rebuilt": "El origen '{{source}}' ha cambiado y el modelo se está reconstruyendo con él: vuelva a intentarlo en un momento",
-      "view_being_rebuilt": "La vista {{view}} se está volviendo a crear: ella, o una vista que lee, se redefinió después de crearse sus filas. Se podrá leer cuando esa compilación haya terminado."
+      "statement_failed": "La sentencia falló dentro del servidor ({{kind}}): {{error}}"
     },
     "discovery": {
       "adapter_missing_discover_schema": "El adaptador para '{{source_type}}' no implementa discover_schema",
@@ -586,8 +586,6 @@
       "version_stale_unread": "La tabla '{{table}}' no se guardó: alguien la cambió después de que usted la abriera, en ajustes que usted no puede leer. Vuelva a hacer su cambio sobre la tabla tal como está ahora.",
       "table_state_from_function": "La tabla '{{table}}' se deriva de la función '{{name}}' y tiene su estado de publicación: no se retira ni se restablece por sí sola",
       "table_region_from_function": "La tabla '{{table}}' se deriva de la función '{{name}}' y tiene su región: no se traslada por sí sola a otra región",
-      "name_reserved_prefix": "El nombre '{{table}}' está reservado: los nombres que empiezan por _provisa_ son propios de Provisa. Use otro nombre.",
-      "source_column_reserved_prefix": "El nombre '{{table}}' está reservado: los nombres que empiezan por _provisa_ son propios de Provisa. Para registrar una columna de origen con ese nombre, asigne un alias a la columna.",
       "table_name_reserved": "El nombre de tabla '{{table}}' está reservado: los comandos de un dominio se sirven bajo 'commands'. Registre la tabla con otro nombre o alias.",
       "domain_stewards_saved": "Stewards del dominio '{{domain}}' guardados",
       "table_has_dependents": "La tabla '{{name}}' todavía es leída o referida por otros objetos: retírelos o cámbielos primero",
@@ -595,14 +593,17 @@
       "table_not_in_graphql": "{{table}} no está expuesta en el esquema GraphQL compilado de ningún rol",
       "table_not_in_cypher": "{{table}} no está expuesta en el esquema de grafo Cypher compilado",
       "relationship_column_not_registered": "La relación '{{relationship}}' se une por una columna no registrada en la tabla '{{table}}': {{columns}}. Registre primero la columna en la tabla.",
+      "key_column_unsized": "La tabla '{{table}}' tiene una clave sobre una columna numérica sin precisión ni escala: {{columns}}. Asigne un tamaño a la columna.",
+      "numeric_size_invalid": "La columna {{table}}.{{column}} está declarada como '{{declared}}', un tamaño que una columna numérica no puede tener: la precisión va de 1 a 76 y la escala, de 0 a la precisión.",
       "role_request_approved": "Rol {{role}} aprobado para {{user}}",
       "column_request_approved": "Lectura concedida a {{roles}} en {{domain}}",
       "relationship_same_entity_unpaired": "La relación '{{relationship}}' no se puede marcar como la misma entidad: sus columnas se emparejan en orden, y {{source_columns}} de {{source}} y {{target_columns}} de {{target}} no son el mismo número de columnas",
-      "key_column_unsized": "La tabla '{{table}}' tiene una clave sobre una columna numérica sin precisión ni escala: {{columns}}. Asigne un tamaño a la columna.",
-      "numeric_size_invalid": "La columna {{table}}.{{column}} está declarada como '{{declared}}', un tamaño que una columna numérica no puede tener: la precisión va de 1 a 76 y la escala, de 0 a la precisión.",
       "declared_size_missing": "Columna '{{column}}': para declarar su tamaño se necesita un tipo numérico con precisión y escala",
+      "source_setting_null": "{{setting}} no puede ser null: omítalo para conservar el valor del origen",
       "registration_tag": "Columna {{column}}: un registro solo pone natural_language y nl_timestamp en una columna. Registre la tabla y después póngale '{{tag}}'.",
-      "tags_at_registration": "Columna {{column}}: las etiquetas se ponen al registrar una tabla. En una tabla registrada, ponga o quite la etiqueta directamente."
+      "tags_at_registration": "Columna {{column}}: las etiquetas se ponen al registrar una tabla. En una tabla registrada, ponga o quite la etiqueta directamente.",
+      "name_reserved_prefix": "El nombre '{{table}}' está reservado: los nombres que empiezan por _provisa_ son propios de Provisa. Use otro nombre.",
+      "source_column_reserved_prefix": "El nombre '{{table}}' está reservado: los nombres que empiezan por _provisa_ son propios de Provisa. Para registrar una columna de origen con ese nombre, asigne un alias a la columna."
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",

@@ -22,7 +22,7 @@ tests/unit/test_abac_hook.py.  They focus on:
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
@@ -105,6 +105,7 @@ def _request(
 def _mock_http_response(status_code: int, body: dict) -> MagicMock:
     resp = MagicMock()
     resp.status_code = status_code
+    resp.headers = {}
     resp.json.return_value = body
     if status_code >= 400:
         resp.raise_for_status.side_effect = httpx.HTTPStatusError(
@@ -268,7 +269,7 @@ class TestUnixSocketApprovalHook:
 
         mock_resp = _mock_http_response(200, {"approved": True, "reason": "opa ok"})
 
-        with patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=mock_resp):
+        with patch("httpx.Client.post", return_value=mock_resp):
             response = await hook.evaluate(_request())
 
         assert response.approved is True
@@ -281,7 +282,7 @@ class TestUnixSocketApprovalHook:
 
         mock_resp = _mock_http_response(200, {"approved": False, "reason": "rule violation"})
 
-        with patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=mock_resp):
+        with patch("httpx.Client.post", return_value=mock_resp):
             response = await hook.evaluate(_request())
 
         assert response.approved is False
@@ -293,8 +294,7 @@ class TestUnixSocketApprovalHook:
         hook = UnixSocketApprovalHook(config)
 
         with patch(
-            "httpx.AsyncClient.post",
-            new_callable=AsyncMock,
+            "httpx.Client.post",
             side_effect=httpx.ConnectError("socket not found"),
         ):
             response = await hook.evaluate(_request())
@@ -308,8 +308,7 @@ class TestUnixSocketApprovalHook:
         hook = UnixSocketApprovalHook(config)
 
         with patch(
-            "httpx.AsyncClient.post",
-            new_callable=AsyncMock,
+            "httpx.Client.post",
             side_effect=httpx.ConnectError("socket not found"),
         ):
             response = await hook.evaluate(_request())
@@ -342,8 +341,7 @@ class TestUnixSocketApprovalHook:
         hook = UnixSocketApprovalHook(config)
 
         with patch(
-            "httpx.AsyncClient.post",
-            new_callable=AsyncMock,
+            "httpx.Client.post",
             side_effect=httpx.ConnectError("down"),
         ):
             for _ in range(2):
@@ -371,8 +369,7 @@ class TestApprovalHookTimeout:
         hook = WebhookApprovalHook(config)
 
         with patch(
-            "httpx.AsyncClient.post",
-            new_callable=AsyncMock,
+            "httpx.Client.post",
             side_effect=httpx.ReadTimeout("timed out"),
         ):
             response = await hook.evaluate(_request())
@@ -391,8 +388,7 @@ class TestApprovalHookTimeout:
         hook = WebhookApprovalHook(config)
 
         with patch(
-            "httpx.AsyncClient.post",
-            new_callable=AsyncMock,
+            "httpx.Client.post",
             side_effect=httpx.ReadTimeout("timed out"),
         ):
             response = await hook.evaluate(_request())
@@ -530,10 +526,10 @@ class TestCreateHookFactory:
 
 def _answering(hook, body: bytes):
     """``hook``, an HTTP hook, over an endpoint that answers 200 with ``body``."""
-    real = httpx.AsyncClient
+    real = httpx.Client
     endpoint = httpx.MockTransport(lambda _request: httpx.Response(200, content=body))
     client = lambda *_a, **_k: real(transport=endpoint)  # noqa: E731
-    return patch("provisa.auth.approval_hook.httpx.AsyncClient", client)
+    return patch("provisa.auth.approval_hook.httpx.Client", client)
 
 
 _NO_APPROVAL = [

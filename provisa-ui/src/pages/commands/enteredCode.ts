@@ -68,6 +68,7 @@ export function enteredSourceInput(
     sentinelPath: stored.sentinelPath,
     downloadFrom: stored.downloadFrom,
     freshnessGate: stored.freshnessGate,
+    approvalHook: stored.approvalHook,
   };
 }
 

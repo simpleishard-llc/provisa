@@ -23,15 +23,18 @@ does. What changed is how it gets there:
   watch) and a WebSocket keep the per-message relay.
 """
 
-# Requirements: REQ-1882
+# Requirements: REQ-1882, REQ-2149
 
 from __future__ import annotations
 
 import re
 
 import asyncio
+import contextvars
+import gc
 import threading
 import time
+import weakref
 
 import pytest
 
@@ -672,3 +675,29 @@ def test_a_long_wait_for_a_thread_logs_what_holds_them_and_still_serves(front, c
     line = next(r.getMessage() for r in caplog.records if "still waiting" in r.getMessage())
     assert re.search(r"serving \[POST /data/sql for \d+s\]; 1 waiting", line), line
     assert waiting.sent[0]["status"] == 200
+
+
+def test_an_idle_request_thread_keeps_nothing_of_the_request_it_served():
+    """REQ-2149: a request's context can hold an org's whole runtime; an idle thread kept the last
+    request's until it was given another."""
+
+    class _Runtime: ...
+
+    bound: contextvars.ContextVar[_Runtime] = contextvars.ContextVar("request_bound")
+    pool = RequestThreadPool(max_threads=1)
+
+    async def _request() -> None: ...
+
+    async def _serve_one() -> weakref.ref[_Runtime]:
+        runtime = _Runtime()
+        ctx = contextvars.copy_context()
+        ctx.run(bound.set, runtime)
+        await request_thread.run_on_request_thread(_request, context=ctx, pool=pool)
+        return weakref.ref(runtime)
+
+    gone = asyncio.run(_serve_one())
+    deadline = time.monotonic() + 2
+    while gone() is not None and time.monotonic() < deadline:
+        time.sleep(0.02)  # the thread ends its turn just after the outcome is delivered
+        gc.collect()
+    assert gone() is None

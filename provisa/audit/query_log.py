@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import JSON, LargeBinary, Text, bindparam, cast, column, func, insert, select
 
+from provisa.core import identity_caches
 from provisa.core.schema_org import query_audit_log
 
 if TYPE_CHECKING:
@@ -125,7 +126,9 @@ async def init_audit_schema(
 # writer named every row by walking the whole list, about 25 µs a row at 300 tables.
 _NAMED_LISTS = 16
 _NAMED_STATEMENTS = 1024
-_named: dict[int, tuple[Sequence[dict], dict[str, str], dict[tuple[str, ...], list[str]]]] = {}
+_named: dict[int, tuple[Sequence[dict], dict[str, str], dict[tuple[str, ...], list[str]]]] = (
+    identity_caches.registered({})
+)
 _named_lock = threading.Lock()
 
 

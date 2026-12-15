@@ -47,7 +47,7 @@ from pathlib import Path
 _REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO))
 
-from tests.integration.synapse_provision import _az, _provision, _teardown  # noqa: E402
+from tests.integration.synapse_provision import _az, _gone, _provision, _teardown  # noqa: E402
 
 _STATE_FILE = Path(os.environ.get("SYNAPSE_E2E_STATE_FILE", "/tmp/synapse_e2e_state.json"))
 
@@ -58,8 +58,11 @@ def _workspace_exists(lane: dict) -> bool:
             "synapse", "workspace", "show", "-n", lane["workspace"], "-g", lane["resource_group"],
             "-o", "none", timeout=60,
         )  # fmt: skip
-    except Exception:
-        return False
+    except RuntimeError as exc:
+        # Only "not found" is gone: one that could not be read may be standing, and billing.
+        if _gone(exc):
+            return False
+        raise
     return True
 
 
@@ -68,7 +71,7 @@ def _up() -> None:
     # is no standing one to pin.
     if _STATE_FILE.exists():
         state = json.loads(_STATE_FILE.read_text())
-        if state["lane"] and _workspace_exists(state["lane"]):
+        if _workspace_exists(state["lane"]):
             print(
                 f"== reusing already-provisioned {state['lane']['workspace']} (retry) ==",
                 file=sys.stderr,
@@ -77,10 +80,11 @@ def _up() -> None:
             print(json.dumps(state))
             return
         print(
-            "== stale state file points at a gone/foreign workspace — discarding ==",
+            f"== {state['lane']['workspace']} is gone: deleting what is left of its lane ==",
             file=sys.stderr,
             flush=True,
         )
+        _teardown(state["lane"])
         _STATE_FILE.unlink()
 
     lane, sql_server, database, adls_url = _provision()

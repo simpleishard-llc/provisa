@@ -136,9 +136,16 @@ def _is_pythons(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
 
 
 def _answered_as_python_does(
-    boot: WorkerBoot, records: Records, query: str, variables: Any, fields: int, role: str
+    boot: WorkerBoot,
+    records: Records,
+    query: str,
+    variables: Any,
+    fields: int,
+    role: str,
+    replicas: list[str] | None = None,
 ) -> None:
-    """The adapter's answer from the cache, its headers and its records are Python's."""
+    """The adapter's answer from the cache, its headers and its records are Python's. ``replicas``:
+    the tables each field's rows were read from a replica of, which its record names (REQ-1920)."""
     missed = _ask(boot, query, variables, role=role)
     assert ("x-provisa-cache", "MISS") in missed.headers, missed
     pythons, _ = _aged(_ask(boot, query, variables, role=role, **_PYTHONS))
@@ -155,8 +162,11 @@ def _answered_as_python_does(
     assert 0 <= pythons_age - age <= 5
     expected = records.take(fields + 1)
     for rows, said in ((kept, age), (expected, pythons_age)):
-        assert [r.pop("data_age") for r in rows[:-1]] == [{"cache_age_seconds": said}] * fields
         assert {r["route"] for r in rows[:-1]} == {"cache"}
+        for age in [r["data_age"] for r in rows[:-1]]:
+            assert age.pop("cache_age_seconds") == said
+            assert list(age) == (["replicas"] if replicas else [])
+            assert [r["table"] for r in age.get("replicas", [])] == (replicas or [])
     assert kept == expected
 
 
@@ -165,6 +175,30 @@ def _answered_as_python_does(
 def test_a_cached_answer_is_given_and_recorded_as_python_does(server, records, name, role):
     query, variables, fields = READS[name]
     _answered_as_python_does(server, records, _cached(query), variables, fields, role)
+
+
+def test_a_cached_answer_names_the_replicas_its_entry_was_built_from(server, records, store):
+    """REQ-1920: each field's record names the replicas that field was read from, as the entry
+    keeps them, whichever answers."""
+    name = next(n for n, (_, _, fields) in READS.items() if fields > 1)
+    query, variables, fields = READS[name]
+    query = _cached(query)
+    _ask(server, query, variables, role="masked")
+    held = redis.Redis.from_url(store.url())
+    built = {"source": "s", "schema": "a", "table": "t", "built_at": "2026-01-02T03:04:05+00:00"}
+    replicas = [[], [built]] + [[]] * (fields - 2)
+    for key in held.scan_iter("*:meta"):
+        meta = json.loads(held.get(key))
+        if len(meta["replicas"]) == fields:
+            held.set(key, json.dumps({**meta, "replicas": replicas}), keepttl=True)
+    _hit(server, query, variables, role="masked")
+    records.settled()
+
+    said = [{}, {"replicas": [built]}] + [{}] * (fields - 2)
+    for how in ({}, _PYTHONS):
+        _ask(server, query, variables, role="masked", **how)
+        ages = [r["data_age"] for r in records.take(fields + 1)[:-1]]
+        assert [{k: v for k, v in a.items() if k != "cache_age_seconds"} for a in ages] == said
 
 
 def test_a_page_of_another_origin_reads_the_cached_answer(server):
@@ -464,7 +498,14 @@ def test_a_cache_reached_over_tls_answers_alike(postgres, tmp_path):  # noqa: F8
 
 
 class _Shipping(BaseHTTPRequestHandler):
-    """An API on this machine: its specification, every shipment, a carrier's quotes, a dock."""
+    """An API on this machine: its specification, every shipment and parcel, a carrier's quotes, a
+    dock."""
+
+    #: The reads it was asked for, and what it does now in place of answering as it did.
+    asked: list[str] = []
+    down = False
+    quotes = [{"id": 7, "price": 12}]
+    parcels = [{"id": 1, "weight": 4}]
 
     SHIPMENTS = [{"id": 1, "carrier": "Ace"}, {"id": 2, "carrier": "Bolt"}]
 
@@ -476,10 +517,13 @@ class _Shipping(BaseHTTPRequestHandler):
             "/openapi.json": _SPEC,
             "/shipments": self.SHIPMENTS,
             "/docks": [d for d in docks if "ids" not in given or str(d["id"]) in given["ids"]],
-            "/quotes": [{"id": 7, "price": 12}],
+            "/quotes": self.quotes,
+            "/parcels": self.parcels,
         }
         body = json.dumps(answers[asked.path]).encode()
-        self.send_response(200)
+        if asked.path != "/openapi.json":
+            self.asked.append(self.path)
+        self.send_response(503 if self.down else 200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -513,6 +557,7 @@ _SPEC = {
             {"id": "integer", "berth": "string"},
             {"name": "ids", "schema": {"type": "array", "items": {"type": "integer"}}},
         ),
+        "/parcels": _operation("parcels", {"id": "integer", "weight": "integer"}),
         "/quotes": _operation(
             "quotes",
             {"id": "integer", "price": "integer"},
@@ -572,13 +617,18 @@ INSERT INTO public.yards VALUES (1, 'Upper'), (2, 'Lower')
 
 @pytest.fixture(scope="module")
 def federated(postgres, store):  # noqa: F811
-    """A server whose reads the engine answers, of two PostgreSQL sources and an API."""
+    """A server whose reads the engine answers, of three PostgreSQL sources and an API."""
     shipping = ThreadingHTTPServer(("127.0.0.1", 0), _Shipping)
     threading.Thread(target=shipping.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{shipping.server_port}"
     database = "provisa_cached_federated"
     (sales,) = _config("127.0.0.1", postgres.port, database)["sources"]
-    quotes = _read_by("shipping", "quotes", {"id": "integer", "price": "integer"})
+    quotes = _read_by(
+        "shipping",
+        "quotes",
+        {"id": "integer", "price": "integer"},
+        pagination={"type": "page_number", "page_size": 3, "max_pages": 1},
+    )
     quotes["columns"].append(
         {
             "name": "_nf_carrier",
@@ -602,6 +652,7 @@ def federated(postgres, store):  # noqa: F811
             row_materialize=True,
             cache_ttl=300,
         ),
+        _read_by("shipping", "parcels", {"id": "integer", "weight": "integer"}, cache_ttl=1),
         quotes,
     ]
     try:
@@ -716,7 +767,8 @@ def test_a_cached_answer_of_the_engines_is_given_and_recorded_as_python_does(
     federated, federated_records, name, role
 ):
     query = _cached(FEDERATED[name])
-    _answered_as_python_does(federated, federated_records, query, None, 1, role)
+    replicas = ["zones"] if name in ("a replica", "a replica joined to a source") else []
+    _answered_as_python_does(federated, federated_records, query, None, 1, role, replicas)
     if role == "masked" and name != "an API asked with a parameter":
         (rows,) = json.loads(_ask(federated, query, role=role).body)["data"].values()
         assert [r["id"] for r in rows] == [1]  # its row filter
@@ -739,11 +791,108 @@ def test_a_cached_answer_of_the_engines_ends_with_its_time_and_its_tables(federa
     assert ("x-provisa-cache", "MISS") in _is_pythons(federated, query).headers
 
 
+#: What an API does once its answer is cached.
+_SINCE = {
+    "is down": {"down": True},
+    "has changed": {
+        "quotes": [{"id": 8, "price": 99}],
+        "parcels": [{"id": 2, "weight": 9}],
+    },
+    "has grown past its page limit": {
+        "quotes": [{"id": i, "price": i} for i in range(5)],
+        "parcels": [{"id": i, "weight": i} for i in range(5)],
+    },
+}
+
+
+@pytest.mark.usefixtures("_no_federated_answer")
+@pytest.mark.parametrize("by", ["python", "adapter"])
+@pytest.mark.parametrize("since", _SINCE)
+@pytest.mark.parametrize(
+    "read",
+    [FEDERATED["an API asked with a parameter"], "{ s__parcels(%s) { id weight } }" % ORDERED],
+    ids=["asked with a parameter", "landed for a second"],
+)
+def test_a_cached_answer_asks_its_api_nothing(
+    federated, federated_records, monkeypatch, read, since, by
+):
+    """REQ-1897: the kept answer is given before anything is routed or landed, by Python as by the
+    adapter: whatever its API does since, the answer is the one kept and the API is not asked. Its
+    record names the source it was read from."""
+    query = read.replace("{", "query @cached(ttl: 120) {", 1)
+    kept = _ask(federated, query, **_PYTHONS)
+    assert ("x-provisa-cache", "MISS") in kept.headers, kept
+    if by == "adapter":
+        _hit(federated, query)
+    time.sleep(1.2)  # what was landed for a second is due
+    federated_records.settled()
+    for name, value in _SINCE[since].items():
+        monkeypatch.setattr(_Shipping, name, value)
+    _Shipping.asked.clear()
+
+    served = _state(federated)["served"]
+    for _ in range(2):
+        again = _ask(federated, query, **(_PYTHONS if by == "python" else {}))
+        assert again.status == 200, again
+        assert _aged(again)[0].body == kept.body
+    assert _state(federated)["served"] == served + (2 if by == "adapter" else 0)
+    assert _Shipping.asked == []
+    for record in federated_records.take(4):
+        assert record["route"] == "cache"
+    federated_records.settled()
+
+
+@pytest.mark.usefixtures("_no_federated_answer")
+@pytest.mark.parametrize("name", FEDERATED)
+def test_a_cached_answers_record_names_every_source_it_was_read_from(
+    federated, federated_records, name
+):
+    """REQ-074: one read inline (a hot table, a few rows of an API) too."""
+    query = _cached(FEDERATED[name])
+    _ask(federated, query, **_PYTHONS)
+    federated_records.settled()
+    assert ("x-provisa-cache", "HIT") in _ask(federated, query, **_PYTHONS).headers
+    (field, _request) = federated_records.take(2)
+    of_orders = {"sales-pg"} if "s__orders" in query else set()
+    of_fares = {"fares-pg"} if any(t in query for t in ("zone", "hub")) else set()
+    of_yards = {"limited-pg"} if "yard" in query else set()
+    of_shipping = {"shipping"} if any(t in query for t in ("shipment", "dock", "quotes")) else set()
+    expected = of_orders | of_fares | of_yards | of_shipping
+    assert expected <= set(field["sources"]), field
+
+
 @pytest.mark.parametrize("by", ["python", "adapter"])
 @pytest.mark.parametrize("name", ["a replica joined to a source", "a hot table joined to a source"])
 def test_the_processors_time_a_cached_answer_of_the_engines_takes(federated, name, by, capsys):
     each = _timed(federated, name, _cached(FEDERATED[name]), None, by, capsys)
     assert by == "python" or each < 1.0
+
+
+def _scratch(boot: WorkerBoot) -> list[str]:
+    with _connect(boot) as sock:
+        answer = _send(sock, "GET", "/test/scratch", b"", {})
+    assert answer.status == 200, answer
+    return json.loads(answer.body)
+
+
+@pytest.mark.usefixtures("_no_federated_answer")
+def test_no_answer_leaves_the_table_its_rows_were_landed_in(federated):
+    """REQ-1986: more rows than the large-result threshold, of a table kept for no time, are
+    landed for the one statement. A read the cache answers runs none, and lands none (REQ-1897)."""
+    query = _cached(FEDERATED["an API asked with a parameter"].replace("Ace", "Landed"))
+    _set(federated, redirect__threshold=0)
+    try:
+        said = [
+            dict(_ask(federated, query, **_PYTHONS).headers)["x-provisa-cache"] for _ in range(4)
+        ]
+        assert said == ["MISS", "HIT", "HIT", "HIT"]
+        assert federated.log_text().count("rows → scratch") == 1
+        until = time.monotonic() + 20
+        while (left := _scratch(federated)) and time.monotonic() < until:
+            time.sleep(0.1)
+        assert left == []
+    finally:
+        _set(federated, redirect__threshold=100_000)
 
 
 def _plan(**held: Any) -> SimpleNamespace:

@@ -126,6 +126,7 @@ export function sourceOf(type: string, extra: Partial<Source> = {}): Source {
     sentinelPath: null,
     downloadFrom: null,
     freshnessGate: false,
+    approvalHook: false,
     maxLiveConcurrency: null,
     gqlNamingConvention: null,
     path: null,

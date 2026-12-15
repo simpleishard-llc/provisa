@@ -44,10 +44,16 @@ concurrency:
 jobs:
   host:
     name: deploy + unit
+    needs: pgwire-bundles
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+
+      # The bundles the pgwire-bundles job primed, for the service's cache in the guest below.
+      - uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: restore
 
       - uses: ./.github/actions/nixos-vm
 
@@ -123,19 +129,21 @@ jobs:
           echo "runner:"; bash -c "$probe"
           echo "guest:"; packaging/nixos/vm-run "$probe"
 
-      # The minute the spec below gives AskAmerica's server excludes the cold bundle download
-      # (maintainer, 2026-10-11): the ~900 MB pgwire-govdata bundle is fetched into the service
-      # user's runtime-deps cache first, where the save then finds it. The service runs with
+      # The spec below adds an AskAmerica source, whose server is the pgwire-govdata bundle: the
+      # run's bundles are copied into the service user's runtime-deps cache first, where the save
+      # then finds it, and Maven Central is asked for none. One tar, as the lanes' copy below; a
+      # bundle missing from it is named by the check. The service runs with
       # --data-dir /var/lib/provisa, so its cache is /var/lib/provisa/runtime-deps (provisa/cli.py),
       # not the login's ~/.cache/provisa/runtime_deps (run 45720472876: no log found there).
-      - name: AskAmerica bundle fetched before the spec
+      - name: pgwire bundles into the service's cache before the spec
         if: ${{ !cancelled() && steps.service.outcome == 'success' }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
         run: |
+          set -eo pipefail
+          tar -C "$PROVISA_PGWIRE_BUNDLES" -cf - . \
+            | ssh -F "$PROVISA_VM_SSH_CONFIG" vm 'mkdir -p /var/lib/provisa/runtime-deps && tar -C /var/lib/provisa/runtime-deps -xf -'
           packaging/nixos/vm-run '
             export PROVISA_RUNTIME_DEPS_CACHE=/var/lib/provisa/runtime-deps
-            time uv run python -c "from provisa.runtime_deps.maven_bundles import download_maven_bundle; from provisa.runtime_deps.pgwire_bundles import BundleResolver, bundle_spec_for; print(BundleResolver(downloader=download_maven_bundle).resolve(bundle_spec_for(\"govdata\")))"
+            uv run --no-sync python -m provisa.runtime_deps.pgwire_bundles
           '
 
       # What the host owes a live AskAmerica source (US government open data), against the service
@@ -217,7 +225,7 @@ jobs:
           path: unit-seconds.json
           if-no-files-found: error
 
-  # tests/unit in the guest, in unit-tests.yml's nine shards. In one guest the suite took over an
+  # tests/unit in the guest, in unit-tests.yml's ten shards. In one guest the suite took over an
   # hour and the job's limit cut it off, and four xdist workers of 3 to 4.5 GB each outgrew the
   # guest's 12 GB: the kernel killed them ("node down: Not properly terminated", runs 45680556710
   # and 45720472876). Two workers per shard fit.
@@ -229,7 +237,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v4
 
@@ -566,11 +574,10 @@ jobs:
   # per pin, here, and cached by their pins (.github/actions/pgwire-bundles). Each lane restores
   # them on the runner and copies them into the guest's runtime-deps cache, so the guest's stager
   # fetches none: parallel jobs that each fetched pgwire-shared-linux-x86_64 were refused with
-  # HTTP 429 (Demo bundles run 46896937727, release 516 run 48560232545).
+  # HTTP 429 (Demo bundles run 46896937727, release 516 run 48560232545). Primed on every
+  # dispatch: the host job restores them whatever lanes are asked for.
   pgwire-bundles:
     name: pgwire bundles
-    needs: plan
-    if: needs.plan.outputs.any == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

@@ -162,10 +162,11 @@ class WorkspaceApi:
 
     async def events(self, calendar_id: str) -> AsyncIterator[list[dict]]:
         """Single events, series masters and exceptions (``singleEvents=false``), with the
-        cancelled occurrences of live series (``showDeleted``), a page at a time."""
+        cancelled occurrences of series, a page at a time. ``showDeleted`` is off: it adds only
+        the events deleted outright, and no table holds those."""
         async for page in self.pages(
             self.calendar_url(f"calendars/{_quoted(calendar_id)}/events"),
-            {"maxResults": 2500, "singleEvents": "false", "showDeleted": "true"},
+            {"maxResults": 2500, "singleEvents": "false", "showDeleted": "false"},
             call="events.list",
         ):
             yield page.get("items", [])

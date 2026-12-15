@@ -373,9 +373,8 @@ async def find_terms_in(
     await run_scan(pool, scan_id, document.id, document.title, call)
 
 
-async def keep(state: Any) -> None:
-    """A worker's watch over the scans of every org environment it holds a runtime of. Runs until
-    the worker stops, its first pass at startup; any worker's pass may end any scan."""
+async def _watch_once(state: Any) -> None:
+    """One pass over every org environment this worker holds a runtime of."""
     from provisa.core.request_context import (
         reset_current_env,
         reset_current_org,
@@ -383,20 +382,27 @@ async def keep(state: Any) -> None:
         set_current_org,
     )
 
+    for runtime in state.org_registry.runtimes():
+        org, env = set_current_org(runtime.org_id), set_current_env(runtime.env)
+        try:
+            await give_up_on_left_behind(state.model_db, this_launch())
+        except Exception:  # noqa: BLE001 -- the watch outlives a failed pass; it says so
+            log.exception(
+                "term-finding scan watch failed in %s/%s; it runs again",
+                runtime.org_id,
+                runtime.env,
+            )
+        finally:
+            reset_current_env(env)
+            reset_current_org(org)
+
+
+async def keep(state: Any) -> None:
+    """A worker's watch over the scans of every org environment it holds a runtime of. Runs until
+    the worker stops, its first pass at startup; any worker's pass may end any scan. A pass is a
+    call of its own: the watch holds no runtime while it waits, so a deleted org's is freed."""
     while True:
-        for runtime in state.org_registry.runtimes():
-            org, env = set_current_org(runtime.org_id), set_current_env(runtime.env)
-            try:
-                await give_up_on_left_behind(state.model_db, this_launch())
-            except Exception:  # noqa: BLE001 -- the watch outlives a failed pass; it says so
-                log.exception(
-                    "term-finding scan watch failed in %s/%s; it runs again",
-                    runtime.org_id,
-                    runtime.env,
-                )
-            finally:
-                reset_current_env(env)
-                reset_current_org(org)
+        await _watch_once(state)
         await asyncio.sleep(KEEP_EVERY_S)
 
 

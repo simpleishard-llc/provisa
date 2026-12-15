@@ -203,7 +203,8 @@ def test_money_and_a_float_rounds_the_double_on_exasol(call: str):
     assert "DECIMAL(38" not in written, written
     assert "AS DECIMAL)" not in written, written
     assert " / 2, 0) ELSE ROUND(" in written, written
-    assert written.endswith(" AS DECIMAL(21, 4)) AS v"), written
+    # REQ-1730: a statement for the engine quotes every name, as the engine's tables are made.
+    assert written.endswith(' AS DECIMAL(21, 4)) AS "v"'), written
 
 
 # -- money divided by a float on ClickHouse ---------------------------------------------------------

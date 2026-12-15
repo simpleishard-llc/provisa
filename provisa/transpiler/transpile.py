@@ -33,8 +33,10 @@ from provisa.core.pg_error import MARK, raising
 from provisa.transpiler import (
     bigquery_lists,
     clickhouse_case_fold,
+    clickhouse_quantified,
     dialects,
     distinct_rows,
+    duckdb_quantified,
     function_macros,
     json_standard,
     opengauss_bytea_like,
@@ -46,6 +48,7 @@ from provisa.transpiler import (
     pg_held_types,
     pg_money,
     pg_syntax,
+    quantified_lists,
     row_numbers,
     sqlglot_ext,
     zoned_instants,
@@ -69,6 +72,7 @@ from provisa.transpiler.duckdb_json_once import json_written_once
 from provisa.transpiler.kept_on_tree import kept_on
 from provisa.transpiler.pg_forms_json import json_member
 from provisa.transpiler.polyfill import ported as polyfill_ported
+from provisa.transpiler.polyfill.notation import Refused
 from provisa.transpiler.polyfill.regex import ENGINE_PATTERN
 from provisa.transpiler.pg_literals import (
     ROOM,
@@ -2332,7 +2336,7 @@ def clickhouse_try_casts(tree: exp.Expr) -> exp.Expr:  # REQ-778
 
 #: The targets whose own null-on-failure cast sqlglot does not write (REQ-778).
 #: The dialects whose cast does not read an array's text form ('{1,2}'), array_in's.
-_ARRAY_TEXT_UNREAD = ("trino", "presto", "athena", "clickhouse")
+_ARRAY_TEXT_UNREAD = ("trino", "presto", "athena", "clickhouse", "bigquery")
 
 _OWN_TRY_CASTS = {
     "postgres": postgres_try_casts,
@@ -2521,6 +2525,7 @@ class Lowered:  # REQ-913
                 style, values, wrap=outer if inner is None else (lambda t: outer(inner(t)))
             )
 
+        wrap = _with_lists_told(self.tree, self.dialect, values, wrap)
         if wrap is None or wrap is execute_immediate:
             written, wrapped = _written_once(
                 self.tree, self.dialect, self.identify, style, len(values), wrap
@@ -2549,6 +2554,45 @@ class Lowered:  # REQ-913
         answers None when the edit does not apply: then None)."""
         changed = edit(self.tree.copy())
         return None if changed is None else dataclasses.replace(self, tree=changed)
+
+
+#: Where a comparison with ANY or ALL is written otherwise than as it is said (polyfill.quantified).
+_QUANTIFIED = {
+    "bigquery": bigquery_lists,
+    "clickhouse": clickhouse_quantified,
+    "duckdb": duckdb_quantified,
+}
+
+
+def _with_lists_told(
+    tree: exp.Expr,
+    dialect: str,
+    values: Sequence[object],  # object-ok: the statement's bound values, of any bindable type
+    wrap: Callable[[exp.Expr], exp.Expr] | None,
+) -> Callable[[exp.Expr], exp.Expr] | None:
+    """``wrap`` after ``tree``'s comparisons with a bound list whose values change their form (one
+    that holds none, most of all) are written as it is of them (REQ-913); ``wrap`` itself for every
+    other statement, whose one text is kept."""
+    if dialect not in _QUANTIFIED:
+        return wrap
+    told = _QUANTIFIED[dialect].without_values(values)
+    if told is None or not _lists_of(tree).intersection(range(1, len(values) + 1)):
+        return wrap
+    if wrap is None:
+        return told
+    return lambda tree: wrap(told(tree))
+
+
+_LISTS = "lists"  # what _lists_of holds on a tree (kept_on)
+
+
+def _lists_of(tree: exp.Expr) -> frozenset[int]:
+    """:func:`quantified_lists.lists_of`, read once for a tree."""
+    kept = kept_on(tree)
+    lists = kept.get(_LISTS)
+    if lists is None:
+        lists = kept[_LISTS] = quantified_lists.lists_of(tree)
+    return lists
 
 
 _WRITTEN = "written"  # what _written_once holds on a tree (kept_on): {shape: what is written of it}
@@ -2639,6 +2683,7 @@ def transpile_bound(
         engine_kind=engine_kind,
         json_build_object=json_build_object,
     )
+    wrap = _with_lists_told(tree, target_dialect, values, wrap)
     if wrap is not None:
         # The wrapper becomes the root, so a root a step lifted out of its parent is wrapped as
         # its own copy, its parent left as it was.
@@ -2833,7 +2878,8 @@ def _lowered(
         tree = distinct_result_names(tree)
         # REQ-2236: a NULL column typed, for the server's Arrow output has no type for Nothing.
         tree = typed_null_columns(tree, given, given_said)
-    if target_dialect == "exasol":
+    if target_dialect == "exasol" and engine_kind is None:
+        # A source read directly (REQ-1731). An engine's own tables are landed in quoted lower case.
         tree = _exasol_stored_case(tree)
     if target_dialect == "tsql":
         tree = _map_tsql_reserved_schemas(tree)
@@ -2858,8 +2904,13 @@ def _lowered(
     if target_dialect == "postgres":
         tree = pg_syntax.overlaps_restored(tree)
     tree = ported.restored(tree)
-    if target_dialect == "bigquery":
-        tree = bigquery_lists.memberships(tree)  # REQ-913: after every step that writes one
+    if target_dialect in _QUANTIFIED:
+        try:  # REQ-913: after every step that writes one
+            tree = quantified_lists.rewritten(
+                tree, target_dialect, _QUANTIFIED[target_dialect].quantified
+            )
+        except Refused as refused:
+            raise function_macros.RowRefused("any", target_dialect, refused.refusal) from refused
     if target_dialect == "clickhouse":
         # REQ-2236: last, so a lower() or upper() any step wrote folds every letter as PostgreSQL's
         # does, in the form the ClickHouse product (engine_kind) runs.
@@ -2876,6 +2927,11 @@ def _lowered(
         target_dialect == "postgres" and generated and engine_kind in BUILDS_WITH_CALLS
     ):  # REQ-2404
         tree = json_objects_built(tree)
+    if target_dialect == "exasol" and engine_kind is not None:
+        # REQ-1730: last, so every name is written as the engine's tables are made (build_table).
+        # Here and not in identifies(), which a source's statement, read by stored case, reads too.
+        for name in tree.find_all(exp.Identifier):
+            name.set("quoted", True)
     return tree, identify
 
 

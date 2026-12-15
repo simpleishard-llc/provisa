@@ -75,6 +75,7 @@ export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknow
     mvBusinessDayGrain: t.mvBusinessDayGrain, // REQ-962
     enableAggregates: t.enableAggregates,
     enableGroupBy: t.enableGroupBy,
+    approvalHook: t.approvalHook, // REQ-204
     // REQ-1141: the table's load protection, saved with it (left out, the update cleared it).
     loadProtected: t.loadProtected,
     offPeakWindow: t.offPeakWindow,

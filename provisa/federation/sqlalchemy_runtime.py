@@ -166,6 +166,36 @@ def exasol_decimals(description: Sequence[Sequence[Any]]) -> Callable[[Sequence[
     return row
 
 
+def _opengauss_session(con: Any) -> None:
+    """The settings an openGauss session answers as PostgreSQL's under (REQ-1867, REQ-2171), over
+    what the server has set. ``display_leading_zero``: a database of its A compatibility, the
+    default, writes 0.01 as ``.01``, which is no JSON number either. UTC: a timestamptz's text
+    inside a statement's JSON is in the session's zone."""
+    with con.cursor() as cur:
+        # Read first and put together here: the server refuses a list with an empty name in it, and
+        # an empty setting is neither NULL nor equal to '' in that compatibility.
+        cur.execute("SHOW behavior_compat_options")
+        held = [option for option in cur.fetchone()[0].split(",") if option]
+        cur.execute(
+            "SELECT set_config('TimeZone', 'UTC', false), "
+            "set_config('behavior_compat_options', %s, false)",
+            (",".join([*held, "display_leading_zero"]),),
+        )
+    con.commit()  # rolled back, the settings would go with the transaction
+
+
+def _psycopg2_connected(product: str) -> Callable[[Any, Any], None]:
+    """What each new psycopg2 connection to ``product`` (its SQLAlchemy dialect) is given."""
+    from provisa.federation.psycopg2_reads import read_as_held
+
+    def connected(con: Any, _record: Any) -> None:
+        read_as_held(con)
+        if product == "opengauss":
+            _opengauss_session(con)
+
+    return connected
+
+
 @contextlib.contextmanager
 def _deadline_bounded(cancel: Callable[[], None] | None) -> Iterator[None]:
     if cancel is None:
@@ -180,12 +210,14 @@ def _deadline_bounded(cancel: Callable[[], None] | None) -> Iterator[None]:
 
 class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
     def __init__(self, *, url: str, catalog_qualified: bool = True) -> None:
-        from sqlalchemy import create_engine, make_url
+        from sqlalchemy import create_engine, event, make_url
 
         # REQ-990: a SingleStore store's bulk write streams through LOAD DATA LOCAL INFILE, which
         # the client only honours when local_infile is enabled on the connection.
         local_infile = make_url(url).get_backend_name() == "singlestoredb"
         self._sa = create_engine(url, connect_args={"local_infile": True} if local_infile else {})
+        if self._sa.dialect.driver == "psycopg2":
+            event.listen(self._sa, "connect", _psycopg2_connected(self._sa.dialect.name))
         self._con = self._sa.raw_connection()  # a DBAPI connection (cursor) — cache terminal + run
         # run() executes on the default executor's threads, and a DBAPI connection is not shared
         # between threads (PyMySQL, psycopg2 and pyodbc declare threadsafety 1 or 2): two statements
@@ -416,8 +448,12 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         import asyncio
 
         from sqlalchemy import inspect
+        from sqlalchemy.sql.elements import quoted_name
 
-        return await asyncio.to_thread(lambda: bool(inspect(self._sa).has_table(table, schema)))
+        # Quoted, as build_table names it: read unquoted, an engine folding to upper case looks
+        # for another table.
+        named = quoted_name(table, quote=True), quoted_name(schema, quote=True)
+        return await asyncio.to_thread(lambda: bool(inspect(self._sa).has_table(*named)))
 
     async def land_table(
         self,
@@ -639,11 +675,17 @@ def _ensure_schema(conn: Any, schema: str) -> None:
     all (there is no ``CREATE SCHEMA IF NOT EXISTS`` in T-SQL), so SQLAlchemy emits that flag's
     literal Postgres/SQLite spelling regardless of dialect — ``Incorrect syntax near the keyword
     'IF'``. ``Inspector.has_schema`` (SQLAlchemy 2.0+) is the portable, dialect-correct existence
-    check every backend implements properly, unlike the DDL flag."""
+    check every backend implements properly, unlike the DDL flag.
+
+    The name is quoted, as ``build_table`` quotes it on the table: an engine folding an unquoted
+    name to upper case (Exasol, SAP HANA) otherwise made PROVISA_VALUES and refused a table of
+    "provisa_values"."""
     from sqlalchemy import inspect
     from sqlalchemy.schema import CreateSchema
+    from sqlalchemy.sql.elements import quoted_name
 
-    if inspect(conn).has_schema(schema):
+    name = quoted_name(schema, quote=True)
+    if inspect(conn).has_schema(name):
         return
     if conn.dialect.name == "oracle":
         # Oracle has no free-standing schema/namespace object — a schema IS a database user
@@ -658,7 +700,7 @@ def _ensure_schema(conn: Any, schema: str) -> None:
         conn.execute(text(f'CREATE USER {ident} IDENTIFIED BY "Provisa_1730x"'))
         conn.execute(text(f"GRANT UNLIMITED TABLESPACE TO {ident}"))
         return
-    conn.execute(CreateSchema(schema))
+    conn.execute(CreateSchema(name))
 
 
 def _ensure_table(conn: Any, table: Any) -> None:

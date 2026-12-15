@@ -1234,7 +1234,7 @@ async def _upsert(
 #: REQ-1919: the stored settings the admin's table form does not carry, on the table and on each
 #: column. An edit through the form keeps each as the store holds it.
 KEPT_ON_FORM_EDIT: tuple[str, ...] = (
-    "approval_hook",
+    "approval_hook",  # REQ-204: kept unless the form carries it (TableInput.approval_hook)
     "hot",
     "promotions",
     "relay_pagination",

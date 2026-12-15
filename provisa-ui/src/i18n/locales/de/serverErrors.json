@@ -141,6 +141,7 @@
       "unknown_command": "Unbekannter Befehl '{{name}}'",
       "write_not_admitted": "Die Rolle '{{role}}' darf diesen Schreibvorgang nicht ausführen: Ein Schreibvorgang erfordert das Schreibrecht, Schreibzugriff auf jede geschriebene Spalte und Zeilen, die der Zeilenfilter der Rolle zulässt.",
       "write_not_supported": "'{{table}}' nimmt kein {{operation}} an: seine Quelle kann es nicht ausführen",
+      "source_being_rebuilt": "Die Quelle '{{source}}' wurde geändert und das Modell wird damit neu aufgebaut: Versuchen Sie es gleich noch einmal",
       "source_unbound": "Die Quelle '{{source}}' hat in der Umgebung '{{env}}' keine Verbindung: Binden Sie sie oder kopieren Sie sie erneut aus der übergeordneten Umgebung",
       "system_catalog_unavailable": "Der Katalog '{{catalog}}' der Engine wird gerade registriert. Versuchen Sie es in Kürze erneut.",
       "domain_not_accessible": "Rolle '{{role_id}}' hat keinen Zugriff auf die Domäne '{{domain}}'",
@@ -170,11 +171,10 @@
       "parameter_not_written": "Die Beziehung {{relationship}} verbindet über den Parameter {{parameter}}, den eine Anweisung an einen Wert bindet und nie schreibt. Ein Schreibvorgang erzeugt {{relationship}} nicht.",
       "table_is_withdrawn": "{{table}} ist zurückgezogen: außer Produktion, bis sie wieder in Betrieb genommen wird",
       "view_awaits_rule_rebuild": "Die Ansicht {{view}} wird wegen einer Änderung der Zeilenregeln für ihre Eingaben neu erstellt. Diese Rolle kann sie lesen, sobald dieser Build veröffentlicht ist.",
+      "view_being_rebuilt": "Die Ansicht {{view}} wird neu erstellt: Sie oder eine Ansicht, die sie liest, wurde seit der Erstellung ihrer Zeilen neu definiert. Sie kann gelesen werden, sobald dieser Build abgeschlossen ist.",
       "parameter_required": "Die Tabelle '{{table}}' erfordert den Parameter bzw. die Parameter {{parameters}}: Geben Sie jedem einen Wert (in SQL eine WHERE-Bedingung auf seiner Spalte, in GraphQL ein Argument).",
       "parameter_wrong_type": "Der Parameter {{parameter}} nimmt einen Wert vom Typ {{type}}; '{{value}}' ist keiner.",
-      "statement_failed": "Die Anweisung ist im Server fehlgeschlagen ({{kind}}): {{error}}",
-      "source_being_rebuilt": "Die Quelle '{{source}}' wurde geändert und das Modell wird damit neu aufgebaut: Versuchen Sie es gleich noch einmal",
-      "view_being_rebuilt": "Die Ansicht {{view}} wird neu erstellt: Sie oder eine Ansicht, die sie liest, wurde seit der Erstellung ihrer Zeilen neu definiert. Sie kann gelesen werden, sobald dieser Build abgeschlossen ist."
+      "statement_failed": "Die Anweisung ist im Server fehlgeschlagen ({{kind}}): {{error}}"
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter für '{{source_type}}' implementiert discover_schema nicht",
@@ -586,8 +586,6 @@
       "version_stale_unread": "Die Tabelle '{{table}}' wurde nicht gespeichert: Jemand hat sie geändert, nachdem Sie sie geöffnet haben, in Einstellungen, die Sie nicht lesen können. Nehmen Sie Ihre Änderung an der aktuellen Tabelle erneut vor.",
       "table_state_from_function": "Die Tabelle '{{table}}' ist von der Funktion '{{name}}' abgeleitet und hat deren Freigabestatus: Sie wird nicht für sich allein zurückgezogen oder wieder eingesetzt",
       "table_region_from_function": "Die Tabelle '{{table}}' ist von der Funktion '{{name}}' abgeleitet und hat deren Region: Sie wird nicht für sich allein in eine andere Region verschoben",
-      "name_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Verwenden Sie einen anderen Namen.",
-      "source_column_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Um eine Quellspalte dieses Namens zu registrieren, geben Sie der Spalte einen Alias.",
       "table_name_reserved": "Der Tabellenname '{{table}}' ist reserviert: Die Commands einer Domäne werden unter 'commands' bereitgestellt. Registrieren Sie die Tabelle unter einem anderen Namen oder Alias.",
       "domain_stewards_saved": "Stewards der Domäne '{{domain}}' gespeichert",
       "table_has_dependents": "Die Tabelle '{{name}}' wird noch von anderen Objekten gelesen oder referenziert: Ziehen Sie diese zuerst zurück oder ändern Sie sie",
@@ -595,14 +593,17 @@
       "table_not_in_graphql": "{{table}} ist im kompilierten GraphQL-Schema keiner Rolle verfügbar",
       "table_not_in_cypher": "{{table}} ist im kompilierten Cypher-Graphschema nicht verfügbar",
       "relationship_column_not_registered": "Die Beziehung '{{relationship}}' verknüpft über eine Spalte, die in der Tabelle '{{table}}' nicht registriert ist: {{columns}}. Registrieren Sie zuerst die Spalte in der Tabelle.",
+      "key_column_unsized": "Die Tabelle '{{table}}' hat einen Schlüssel auf einer numerischen Spalte ohne Genauigkeit und Skalierung: {{columns}}. Geben Sie der Spalte eine Größe.",
+      "numeric_size_invalid": "Die Spalte {{table}}.{{column}} ist als '{{declared}}' deklariert. Diese Größe kann eine numerische Spalte nicht haben: Die Genauigkeit liegt zwischen 1 und 76, die Skalierung zwischen 0 und der Genauigkeit.",
       "role_request_approved": "Rolle {{role}} für {{user}} genehmigt",
       "column_request_approved": "Lesezugriff für {{roles}} in {{domain}} gewährt",
       "relationship_same_entity_unpaired": "Die Beziehung '{{relationship}}' kann nicht als dieselbe Entität markiert werden: Die Spalten werden der Reihe nach gepaart, und {{source_columns}} von {{source}} und {{target_columns}} von {{target}} sind nicht gleich viele Spalten",
-      "key_column_unsized": "Die Tabelle '{{table}}' hat einen Schlüssel auf einer numerischen Spalte ohne Genauigkeit und Skalierung: {{columns}}. Geben Sie der Spalte eine Größe.",
-      "numeric_size_invalid": "Die Spalte {{table}}.{{column}} ist als '{{declared}}' deklariert. Diese Größe kann eine numerische Spalte nicht haben: Die Genauigkeit liegt zwischen 1 und 76, die Skalierung zwischen 0 und der Genauigkeit.",
       "declared_size_missing": "Spalte '{{column}}': Um ihre Größe zu deklarieren, braucht sie einen numerischen Typ mit Genauigkeit und Nachkommastellen",
+      "source_setting_null": "{{setting}} darf nicht null sein: Lassen Sie es weg, um den Wert der Quelle beizubehalten",
       "registration_tag": "Spalte {{column}}: Eine Registrierung setzt nur natural_language und nl_timestamp an eine Spalte. Registrieren Sie die Tabelle und setzen Sie danach '{{tag}}'.",
-      "tags_at_registration": "Spalte {{column}}: Tags werden bei der Registrierung einer Tabelle gesetzt. Setzen oder entfernen Sie an einer registrierten Tabelle stattdessen das einzelne Tag."
+      "tags_at_registration": "Spalte {{column}}: Tags werden bei der Registrierung einer Tabelle gesetzt. Setzen oder entfernen Sie an einer registrierten Tabelle stattdessen das einzelne Tag.",
+      "name_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Verwenden Sie einen anderen Namen.",
+      "source_column_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Um eine Quellspalte dieses Namens zu registrieren, geben Sie der Spalte einen Alias."
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",

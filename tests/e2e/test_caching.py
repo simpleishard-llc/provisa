@@ -16,6 +16,7 @@ build_cache_headers) and cache key role-partitioning.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 
 import pytest
 
@@ -44,7 +45,9 @@ class FakeStore(CacheStore):
         if key not in self._data:
             return None
         data, meta = self._data[key]
-        return CachedResult(data=data, cached_at=meta["cached_at"], ttl=meta["ttl"])
+        return CachedResult(
+            data=data, cached_at=meta["cached_at"], ttl=meta["ttl"], replicas=meta["replicas"]
+        )
 
     async def set(
         self,
@@ -53,10 +56,11 @@ class FakeStore(CacheStore):
         ttl: int,
         tenant_id: str | None = None,
         table_ids: set[int] | None = None,
+        replicas: Sequence[Sequence[dict[str, str]]] = (),
     ) -> bool:
         import time
 
-        self._data[key] = (data, {"cached_at": time.time(), "ttl": ttl})
+        self._data[key] = (data, {"cached_at": time.time(), "ttl": ttl, "replicas": replicas})
         self._encoded.pop(key, None)
         if table_ids:
             for tid in table_ids:
@@ -130,8 +134,8 @@ class TestRolePartitionedCache:
         key_admin = raw_sql_cache_key(sql, [], "admin", wire_formats=None)
         assert key_analyst != key_admin
 
-        await store_result(store, key_analyst, _entry([1]), ttl=60)
-        await store_result(store, key_admin, _entry([1, 2, 3]), ttl=60)
+        await store_result(store, key_analyst, _entry([1]), ttl=60, replicas=[[]])
+        await store_result(store, key_admin, _entry([1, 2, 3]), ttl=60, replicas=[[]])
 
         analyst_hit = await check_cache(store, key_analyst)
         admin_hit = await check_cache(store, key_admin)
@@ -150,7 +154,7 @@ class TestRolePartitionedCache:
         miss = await check_cache(store, key)
         assert miss is None
 
-        await store_result(store, key, _entry([1]), ttl=60)
+        await store_result(store, key, _entry([1]), ttl=60, replicas=[[]])
 
         hit = await check_cache(store, key)
         assert hit is not None
@@ -162,7 +166,7 @@ class TestMutationInvalidatesCache:
         store = FakeStore()
         key = raw_sql_cache_key("SELECT * FROM orders", [], "analyst", wire_formats=None)
 
-        await store_result(store, key, _entry([1]), ttl=60, table_ids={42})
+        await store_result(store, key, _entry([1]), ttl=60, replicas=[[]], table_ids={42})
 
         hit = await check_cache(store, key)
         assert hit is not None
@@ -177,7 +181,7 @@ class TestMutationInvalidatesCache:
         store = FakeStore()
         key = raw_sql_cache_key("SELECT * FROM orders", [], "analyst", wire_formats=None)
 
-        await store_result(store, key, _entry([1]), ttl=60, table_ids={42})
+        await store_result(store, key, _entry([1]), ttl=60, replicas=[[]], table_ids={42})
 
         count = await store.invalidate_by_table(99)
         assert count == 0

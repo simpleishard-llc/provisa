@@ -124,11 +124,21 @@ pub fn outer(text: &[u8]) -> Option<Outer<'_>> {
     Some(Outer { segments, rows: rows?, roots })
 }
 
-/// The instant an answer was kept, in seconds since 1970.
-pub fn kept_at(meta: &[u8]) -> Option<f64> {
+/// What the store keeps beside an answer (provisa/cache/store.py).
+#[derive(Debug, PartialEq)]
+pub struct Kept<'a> {
+    /// The instant it was kept, in seconds since 1970.
+    pub at: f64,
+    /// The replicas each root's rows were read from, each root's as the JSON they are kept in.
+    pub replicas: Vec<&'a str>,
+}
+
+/// Reads what is kept beside an answer; None for anything Python does not write.
+pub fn kept(meta: &[u8]) -> Option<Kept<'_>> {
     let mut at = Reader { text: std::str::from_utf8(meta).ok()?, at: 0 };
     let held = at.object(0)?;
-    held.iter().find(|(name, _)| name == "cached_at")?.1.parse().ok()
+    let named = |wanted: &str| held.iter().find(|(name, _)| name == wanted).map(|(_, value)| *value);
+    Some(Kept { at: named("cached_at")?.parse().ok()?, replicas: items(named("replicas")?)? })
 }
 
 fn segment(text: &str) -> Option<Segment<'_>> {
@@ -399,19 +409,22 @@ mod tests {
 
     #[test]
     fn a_kept_answer_is_read_as_python_wrote_it() {
-        let kept = br#"{"segments":[["t","{\"data\":{"],["n",0],["p","k:0",2],["t",",\"\u00e9"]],"rows":7,"names":["a","b"]}"#;
+        let entry = br#"{"segments":[["t","{\"data\":{"],["n",0],["p","k:0",2],["t",",\"\u00e9"]],"rows":7,"names":["a","b"]}"#;
         let segments = vec![
             Segment::Text(r#"{"data":{"#.into()),
             Segment::Name(0),
             Segment::List("k:0".into(), 2),
             Segment::Text(",\"é".into()),
         ];
-        assert_eq!(outer(kept), Some(Outer { segments, rows: 7, roots: 2 }));
+        assert_eq!(outer(entry), Some(Outer { segments, rows: 7, roots: 2 }));
         for other in [&br#"{"segments":[],"rows":1}"#[..], br#"{"segments":[["n",0]],"rows":1,"names":[]}"#, b"ARROW1"] {
             assert_eq!(outer(other), None);
         }
-        assert_eq!(kept_at(br#"{"cached_at": 1765650000.25, "ttl": 300}"#), Some(1_765_650_000.25));
-        assert_eq!(kept_at(b"{}"), None);
+        let replica = r#"[{"source": "s", "schema": "a", "table": "t", "built_at": "2026-12-14T01:02:03+00:00"}]"#;
+        let meta = format!(r#"{{"cached_at": 1765650000.25, "ttl": 300, "replicas": [{replica}, []]}}"#);
+        assert_eq!(kept(meta.as_bytes()), Some(Kept { at: 1_765_650_000.25, replicas: vec![replica, "[]"] }));
+        assert_eq!(kept(br#"{"cached_at": 1765650000.25, "ttl": 300}"#), None);
+        assert_eq!(kept(b"{}"), None);
     }
 
     #[test]

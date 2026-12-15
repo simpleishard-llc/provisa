@@ -141,6 +141,7 @@
       "unknown_command": "未知命令 '{{name}}'",
       "write_not_admitted": "角色 '{{role}}' 不能执行此写入：写入需要写入权限、对所写每一列的写入权限，以及该角色的行过滤器允许的行。",
       "write_not_supported": "'{{table}}' 不接受 {{operation}}：其数据源无法执行",
+      "source_being_rebuilt": "源 '{{source}}' 已更改，正在据此重建模型：请稍后重试",
       "source_unbound": "源 '{{source}}' 在环境 '{{env}}' 中没有连接：请绑定它，或从父环境重新复制",
       "system_catalog_unavailable": "引擎的目录 '{{catalog}}' 正在注册。请稍后重试。",
       "domain_not_accessible": "角色 '{{role_id}}' 无法访问域 '{{domain}}'",
@@ -170,11 +171,10 @@
       "parameter_not_written": "关系 {{relationship}} 通过参数 {{parameter}} 连接,语句将该参数绑定到一个值,从不写入它。写入操作不会创建 {{relationship}}。",
       "table_is_withdrawn": "{{table}} 已撤下：在恢复之前不在生产中",
       "view_awaits_rule_rebuild": "由于其输入的行规则发生变更，视图 {{view}} 正在重新构建。该构建发布后，此角色即可读取它。",
+      "view_being_rebuilt": "视图 {{view}} 正在重新构建：自其行构建以来，该视图或其读取的视图已被重新定义。重新构建完成后即可读取。",
       "parameter_required": "表 '{{table}}' 需要参数 {{parameters}}：为每个参数提供一个值（在 SQL 中是对其列的 WHERE 条件，在 GraphQL 中是一个参数）。",
       "parameter_wrong_type": "参数 {{parameter}} 接受 {{type}} 类型的值；'{{value}}' 不是该类型。",
-      "statement_failed": "语句在服务器内失败（{{kind}}）：{{error}}",
-      "source_being_rebuilt": "源 '{{source}}' 已更改，正在据此重建模型：请稍后重试",
-      "view_being_rebuilt": "视图 {{view}} 正在重新构建：自其行构建以来，该视图或其读取的视图已被重新定义。重新构建完成后即可读取。"
+      "statement_failed": "语句在服务器内失败（{{kind}}）：{{error}}"
     },
     "discovery": {
       "adapter_missing_discover_schema": "'{{source_type}}' 的适配器未实现 discover_schema",
@@ -586,8 +586,6 @@
       "version_stale_unread": "表 '{{table}}' 未保存：您打开后有人更改了它，涉及您无权读取的设置。请在该表的当前状态上重新进行更改。",
       "table_state_from_function": "表 '{{table}}' 派生自函数 '{{name}}'，并具有其发布状态：不能单独撤回或恢复",
       "table_region_from_function": "表 '{{table}}' 派生自函数 '{{name}}'，并沿用其区域：不能单独将其移动到其他区域",
-      "name_reserved_prefix": "名称 '{{table}}' 为保留名称：以 _provisa_ 开头的名称归 Provisa 专用。请使用其他名称。",
-      "source_column_reserved_prefix": "名称 '{{table}}' 为保留名称：以 _provisa_ 开头的名称归 Provisa 专用。要注册该名称的源列，请为该列设置别名。",
       "table_name_reserved": "表名 '{{table}}' 为保留名称：域的命令在 'commands' 下提供。请使用其他名称或别名注册该表。",
       "domain_stewards_saved": "已保存域 '{{domain}}' 的数据管家",
       "table_has_dependents": "表 '{{name}}' 仍被其他对象读取或引用：请先停用或修改这些对象",
@@ -595,14 +593,17 @@
       "table_not_in_graphql": "{{table}} 未在任何角色的已编译 GraphQL 架构中公开",
       "table_not_in_cypher": "{{table}} 未在已编译的 Cypher 图架构中公开",
       "relationship_column_not_registered": "关系 '{{relationship}}' 通过未在表 '{{table}}' 中注册的列进行连接：{{columns}}。请先在该表中注册该列。",
+      "key_column_unsized": "表 '{{table}}' 的键使用了没有精度和小数位数的数值列：{{columns}}。请为该列指定大小。",
+      "numeric_size_invalid": "列 {{table}}.{{column}} 声明为 '{{declared}}'，数值列不能使用该大小：精度为 1 到 76，小数位数为 0 到精度值。",
       "role_request_approved": "已为 {{user}} 批准角色 {{role}}",
       "column_request_approved": "已在 {{domain}} 中授予 {{roles}} 读取权限",
       "relationship_same_entity_unpaired": "关系 '{{relationship}}' 不能标记为同一实体：列按顺序配对，而 {{source}} 的 {{source_columns}} 与 {{target}} 的 {{target_columns}} 列数不同",
-      "key_column_unsized": "表 '{{table}}' 的键使用了没有精度和小数位数的数值列：{{columns}}。请为该列指定大小。",
-      "numeric_size_invalid": "列 {{table}}.{{column}} 声明为 '{{declared}}'，数值列不能使用该大小：精度为 1 到 76，小数位数为 0 到精度值。",
       "declared_size_missing": "列“{{column}}”：声明其大小需要带有精度和小数位数的数值类型",
+      "source_setting_null": "{{setting}} 不能为 null：省略它即可保留数据源的现有值",
       "registration_tag": "列 {{column}}：注册时只能为列添加 natural_language 和 nl_timestamp。请先注册该表，再为其添加“{{tag}}”。",
-      "tags_at_registration": "列 {{column}}：标签在注册表时添加。对于已注册的表，请直接添加或移除该标签。"
+      "tags_at_registration": "列 {{column}}：标签在注册表时添加。对于已注册的表，请直接添加或移除该标签。",
+      "name_reserved_prefix": "名称 '{{table}}' 为保留名称：以 _provisa_ 开头的名称归 Provisa 专用。请使用其他名称。",
+      "source_column_reserved_prefix": "名称 '{{table}}' 为保留名称：以 _provisa_ 开头的名称归 Provisa 专用。要注册该名称的源列，请为该列设置别名。"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",

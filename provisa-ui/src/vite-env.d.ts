@@ -109,6 +109,7 @@ declare module "*.graphql" {
   export const DeleteScheduledTasks: DocumentNode;
   export const Calendars: DocumentNode;
   export const HoldOnFailingChecksSource: DocumentNode;
+  export const ApprovalHook: DocumentNode;
   export const CreateCalendar: DocumentNode;
   export const DeleteCalendar: DocumentNode;
   export const CreateRelationship: DocumentNode;
@@ -284,6 +285,7 @@ declare module "*.gql" {
   export const DeleteScheduledTasks: DocumentNode;
   export const Calendars: DocumentNode;
   export const HoldOnFailingChecksSource: DocumentNode;
+  export const ApprovalHook: DocumentNode;
   export const CreateCalendar: DocumentNode;
   export const DeleteCalendar: DocumentNode;
   export const CreateRelationship: DocumentNode;

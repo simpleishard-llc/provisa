@@ -13,6 +13,7 @@ taken from the statement's own governance, never the values of a person's sessio
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import sqlglot
@@ -157,21 +158,53 @@ def test_a_roles_repeated_graphql_rows_build_its_governance_once(monkeypatch):
 
 
 def test_data_age_is_the_cache_entry_age_or_the_as_of_time_or_nothing_for_a_live_read():
-    assert data_age(stand_in_plan(cache_as_of=None), SimpleNamespace(age_seconds=42)) == {
-        "cache_age_seconds": 42
-    }
+    entry = SimpleNamespace(age_seconds=42, replicas=[[]])
+    assert data_age(stand_in_plan(cache_as_of=None), entry) == {"cache_age_seconds": 42}
     assert data_age(stand_in_plan(cache_as_of="2026-01-01T00:00:00Z"), None) == {
         "as_of": "2026-01-01T00:00:00Z"
     }
     assert data_age(stand_in_plan(cache_as_of=None), None) is None
 
 
+def test_a_read_of_replicas_names_each_with_when_its_build_completed():
+    plan = stand_in_plan(
+        replicas_read={
+            ("sales-pg", "public", "stock"): datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc),
+            ("crm", "public", "people", "eu"): datetime(2026, 1, 1, tzinfo=timezone.utc),
+        }
+    )
+    assert data_age(plan, None) == {
+        "replicas": [
+            {
+                "source": "crm",
+                "schema": "public",
+                "table": "people",
+                "built_at": "2026-01-01T00:00:00+00:00",
+            },
+            {
+                "source": "sales-pg",
+                "schema": "public",
+                "table": "stock",
+                "built_at": "2026-01-02T03:04:05+00:00",
+            },
+        ]
+    }
+
+
+def test_a_cached_answer_names_the_replicas_its_entry_was_built_from_not_the_plans():
+    built = {"source": "s", "schema": "a", "table": "t", "built_at": "2026-01-01T00:00:00+00:00"}
+    entry = SimpleNamespace(age_seconds=42, replicas=[[], [built]])
+    rebuilt = stand_in_plan(
+        replicas_read={("s", "a", "t"): datetime(2026, 1, 9, tzinfo=timezone.utc)}
+    )
+    assert data_age(rebuilt, entry) == {"cache_age_seconds": 42}
+    assert data_age(rebuilt, entry, 1) == {"cache_age_seconds": 42, "replicas": [built]}
+
+
 # --- the model commit: named only when proven ------------------------------------------------------
 
 
 def _audit_record(stamp: int | None, enforced: dict):
-    from datetime import datetime, timezone
-
     from provisa.audit.writer import AuditRecord
     from provisa.encryption import NullEncryption
 
@@ -298,6 +331,8 @@ def test_a_summary_built_on_the_writers_thread_reads_the_requests_org():
     kept = plans.Registry(8)
 
     class OrgBoundCache:
+        closed = False
+
         @property
         def plans(self):
             require_current_org()
