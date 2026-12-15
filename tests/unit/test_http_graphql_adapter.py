@@ -1125,4 +1125,5 @@ def test_a_kept_reads_span_and_metrics_are_pythons(traced):
     assert all(k.startswith("stage.") or k == "graphql.field" for k in differ), {
         k: (facts.get(k), pythons_facts.get(k)) for k in differ
     }
+    assert facts["db.row_count"] == pythons_facts["db.row_count"] > 0
     assert (span, counted) == (pythons_span, pythons_counted)

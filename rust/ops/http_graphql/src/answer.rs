@@ -12,8 +12,8 @@ use ops_token::{Moment, Principal, PrincipalKey, Serving};
 use tokio::time::{sleep, timeout_at};
 
 use crate::front::{
-    Adapter, Connection, Connections, Field, Front, LogLine, Org, Pending, Reads, Recorder, Said, Seen, Served,
-    Tracer, Unwritten, Writing,
+    Adapter, CachedTimes, Connection, Connections, Field, Front, LogLine, Org, Pending, Reads, Recorder, Said, Seen,
+    Served, Tracer, Unwritten, Writing,
 };
 use crate::http::Ask;
 use crate::json;
@@ -144,7 +144,7 @@ impl Adapter {
         let mut limits = Limits { until: started + front.timeout, client, stopping, over: false };
         let mut sending = Sending::new(&front, ask.origin, close);
         match self.read(&front, &ask, started, &mut limits, &mut sending).await {
-            Ok(Read { org, whole, reads, tracer }) => Outcome::Answer(Answer {
+            Ok(Read { org, whole, reads, rows, cached, tracer }) => Outcome::Answer(Answer {
                 document: if whole { sending.document() } else { sending.sent() },
                 bytes: if whole { sending.rest() } else { Vec::new() },
                 whole,
@@ -152,7 +152,7 @@ impl Adapter {
                 line: front.access_log.then_some(LogLine { client: from, status: 200 }),
                 trace: tracer.map(|tracer| {
                     let (host, agent) = (ask.host.map(Into::into), ask.agent.map(Into::into));
-                    (tracer, Seen { client: from, dialled, host, agent, at, took: Duration::ZERO, reads })
+                    (tracer, Seen { client: from, dialled, host, agent, at, took: Duration::ZERO, reads, rows, cached })
                 }),
                 started,
             }),
@@ -266,7 +266,8 @@ impl Adapter {
             sending.text.extend_from_slice(&[b",\"extensions\":{\"warnings\":[", warnings.as_bytes(), b"]}"].concat());
         }
         sending.text.push(b'}');
-        Ok(Read { org: caller.org.id.clone(), whole, reads, tracer: plan.served.tracer.clone() })
+        let tracer = plan.served.tracer.clone();
+        Ok(Read { org: caller.org.id.clone(), whole, reads, rows, cached: None, tracer })
     }
 
     fn caller(&self, front: &Front, ask: &Ask<'_>) -> Option<Caller> {
@@ -300,6 +301,8 @@ pub(crate) struct Read {
     pub org: Arc<str>,
     pub whole: bool,
     pub reads: Vec<Duration>,
+    pub rows: u64,
+    pub cached: Option<CachedTimes>,
     pub tracer: Option<Arc<dyn Tracer>>,
 }
 

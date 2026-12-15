@@ -86,6 +86,14 @@ _DOING: dict[tuple[str, str], threading.Lock] = {}
 FULL_CHECK_AGAIN_S = 60.0
 
 
+@dataclass(frozen=True)
+class _StoreTable:
+    """A store table by the names it is looked up by."""
+
+    schema_name: str
+    table_name: str
+
+
 class MaterializationStore:
     """The org's materialization store, as the entity hubs and link tables are written to it
     (``provisa.api._entity_tables.entity_store``): each statement a tree (REQ-913).
@@ -109,6 +117,10 @@ class MaterializationStore:
         if self._pgvector:
             statement = lower(statement, "postgres", pgvector=True)
         return await self._inner.read(statement)
+
+    async def exists(self, schema_name: str, table_name: str) -> bool:
+        """Whether the store holds the table, from its own catalog."""
+        return await self._inner.exists(_StoreTable(schema_name, table_name))
 
     @property
     def takes_arrow(self) -> bool:
@@ -744,14 +756,15 @@ def caller_admit(state: Any, role: str) -> Any:
 
 
 async def source_kinds(conn: Any, ids: Sequence[str]) -> dict[str, tuple[str, dict]]:
-    """The type and the federation hints of each of the sources ``ids``, as registered."""
+    """The type and the federation hints of each of the sources ``ids`` in service, as registered.
+    One deleted (REQ-2248: retired, under a key of its own) is not among them."""
     from sqlalchemy import select
 
     from provisa.core.schema_org import sources
 
     rows = await conn.execute_core(
         select(sources.c.id, sources.c.type, sources.c.federation_hints).where(
-            sources.c.id.in_(ids)
+            sources.c.id.in_(ids) & sources.c.retired.is_(False)
         )
     )
     return {r.id: (r.type, r.federation_hints) for r in rows.fetchall()}
@@ -782,15 +795,16 @@ def display_names(kinds: dict[str, tuple[str, dict]]) -> dict[str, str]:
 
 
 async def _names_of(state: Any, columns: Sequence["SearchColumn"]) -> dict[str | None, str | None]:
-    """The name of each source of ``columns``, in their order; None for the reference library."""
+    """The name of each source of ``columns``, in their order; None for the reference library. A
+    source deleted while this process still serves the model that holds it has none."""
     found = list(dict.fromkeys(c.source for c in columns))
     ids = [s for s in found if s is not None]
     if not ids:
         return dict.fromkeys(found)
     async with state.model_db.acquire() as conn:
         kinds = await source_kinds(conn, ids)
-    named = display_names({source: kinds[source] for source in ids})
-    return {source: None if source is None else named[source] for source in found}
+    named = display_names({source: kinds[source] for source in ids if source in kinds})
+    return {s: None if s is None else named[s] for s in found if s is None or s in named}
 
 
 @dataclass(frozen=True)
@@ -1032,8 +1046,8 @@ async def search_text_stream(  # REQ-2282
     hits. A message as it is known:
 
     * ``start``: the ``sources`` searched, by display name (:func:`display_names`; None: the
-      reference library), without those whose every read the role is refused, and the ``rows`` of
-      the columns not searched;
+      reference library), without those whose every read the role is refused and those deleted
+      since the model was built, and the ``rows`` of the columns not searched;
     * ``source``, once for each, in the order they finish: the ``source``, its ``rows`` (its best
       hits, then its columns not searched) and the sources ``remaining``;
     * ``done``, the last.
@@ -1059,8 +1073,8 @@ async def search_text_stream(  # REQ-2282
         k=int(args["k"]),
     )
     columns = await admitted(asked.columns, asked.question, asked.k, caller_admit(state, role_id))
-    asked = replace(asked, columns=columns)
     names = await _names_of(state, columns)
+    asked = replace(asked, columns=[c for c in columns if c.source in names])
     remaining = list(names.values())
     yield {
         "type": "start",

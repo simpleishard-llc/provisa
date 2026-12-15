@@ -357,12 +357,13 @@ async def _embeddings_follow_registration(
     supplied and those the registration ``stated``."""
     from provisa.api.admin.schema_mutation import _embedding_follows_tag
     from provisa.core.models import TagAssignment
-    from provisa.core.registration_tags import offered
+    from provisa.core.registration_tags import offered_by
     from provisa.core.schema_org import tag_assignments
 
     if source_type is None:  # a derived view: no source supplies tags for it
         return
-    supplied = offered(source_type, model).columns
+    async with pool.acquire() as conn:
+        supplied = (await offered_by(conn, source_type, model)).columns
     prose = [*(c for c, tags in supplied.items() if PROSE_TAG in tags), *stated]
     if not prose:
         return

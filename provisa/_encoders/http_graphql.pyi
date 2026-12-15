@@ -164,10 +164,25 @@ class Adapter:
 
     def take_traces(
         self,
-    ) -> list[tuple[Any, _Address, _Address, str | None, str | None, int, int, list[int]]]:
+    ) -> list[
+        tuple[
+            Any,
+            _Address,
+            _Address,
+            str | None,
+            str | None,
+            int,
+            int,
+            list[int],
+            int,
+            tuple[int, int] | None,
+        ]
+    ]:
         """Each request answered since the last call whose read was kept with a ``trace``: that,
         the client's and the server's addresses, the Host and User-Agent sent, when it began and
-        how long it took in nanoseconds, and how long each root field's read did."""
+        how long it took in nanoseconds, how long each root field's read did, the rows its audit
+        record counts, and for an answer the response cache gave how long finding it and writing
+        it took, without the time it was being sent."""
 
     def take_cut(self) -> list[tuple[str, str]]:
         """Each root field whose rows failed part way since the last call, and why."""

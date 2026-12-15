@@ -21,7 +21,7 @@ API is answered the same proposal and is tagged only as it states.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
@@ -54,11 +54,13 @@ log = logging.getLogger(__name__)
 
 
 def _sampled(
-    columns: Sequence[AvailableColumnType], key: Sequence[str] | None
+    columns: Sequence[AvailableColumnType],
+    key: Sequence[str] | None,
+    lengths: Mapping[str, int],
 ) -> list[SampledColumn]:
     """``columns`` as the proposal reads them: the table's own, its parameters left out. ``key``:
     the key the registration, or the source's own catalog, declares; None takes what the listing
-    says of each column."""
+    says of each column. ``lengths``: those the source's catalog states beside its types."""
     return [
         SampledColumn(
             name=c.name,
@@ -67,6 +69,7 @@ def _sampled(
             subtype=c.subtype,
             primary_key=c.is_primary_key if key is None else c.name in key,
             path=c.path,
+            length=lengths.get(c.name),
         )
         for c in columns
         if c.native_filter_type is None and c.data_type
@@ -107,7 +110,7 @@ async def text_proposal(
     from provisa.api.app import state
     from provisa.core.secrets_store import bound_to_request_org
     from provisa.core.source_type_descriptor import descriptor
-    from provisa.discovery.text_sample import read_sample
+    from provisa.discovery.text_sample import catalog_lengths, read_sample
     from provisa.federation.registry_view import registered_sources
     from provisa.profiler.classifications import org_kinds
     from provisa.sources.applications import prose_is_sampled
@@ -126,7 +129,9 @@ async def text_proposal(
         )
         key = declared.primary_key if declared is not None and declared.primary_key else None
     columns = _sampled(
-        await resolve_available_columns_metadata(source_id, schema_name, table_name), key
+        await resolve_available_columns_metadata(source_id, schema_name, table_name),
+        key,
+        await catalog_lengths(state.source_pools, source_type, source_id, schema_name, table_name),
     )
     async with bound_to_request_org():  # REQ-1695: its password resolves in the org's vault
         sample = await read_sample(

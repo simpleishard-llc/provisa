@@ -500,17 +500,26 @@ def record_served(
     began_ns: int,
     took_ns: int,
     reads_ns: list[int],
+    rows: int,
+    cached_ns: tuple[int, int] | None,
 ) -> None:  # REQ-2404, REQ-1910
     """The server span and the metrics of a request a compiled adapter answered, as the ASGI
     instrumentation and the pipeline write them for the same request answered by Python: sampled,
-    exported and shown among the recent ones the same way."""
+    exported and shown among the recent ones the same way. ``rows``: those this request was
+    answered with, whatever the template's had. ``cached_ns``: how long the response cache's answer
+    took to find and to write, the two stages of a request it answers; None for one its statements
+    answered."""
     from provisa.core.request_context import reset_current_org, set_current_org
-    from provisa.otel_compat import record_query
+    from provisa.otel_compat import record_query, stage_duration
 
     span = None
     if template.span is not None:
         # Begun outside the org, as a request's is: only its end is the org's.
         span = _served_span(template.span, client, server, host, agent, began_ns)
+        span.set_attribute("db.row_count", rows)
+        if cached_ns is not None:
+            for name, took in zip(("cache", "encode"), cached_ns):
+                span.set_attribute(*stage_duration(name, took / 1e6))
     token = set_current_org(template.org_id)
     try:
         for statement, read_ns in zip(template.statements, reads_ns):

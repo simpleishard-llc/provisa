@@ -226,7 +226,7 @@ const PROVISIONING_SPECS = [
   "**/source-to-query-streaming.spec.ts",
   // brings its own bench PostgreSQL up and down (REQ-2396, claim 4)
   "**/bench-setup-ui.spec.ts",
-  // builds the retail demo's bundle and serves it from a regions tier of its own (REQ-2010)
+  // builds the retail and realcustomers demos' bundles, each served from a tier of its own (REQ-2010)
   "**/demo-tour-walk.spec.ts",
 ];
 // The specs that add an AskAmerica (govdata) source. Its connector, a process of the backend's

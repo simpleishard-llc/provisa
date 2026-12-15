@@ -16,6 +16,7 @@ function, and the endpoint goes with its table."""
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -656,6 +657,15 @@ async def test_a_parameter_the_spec_types_as_a_list_or_object_is_offered_with_an
     spec = {**SPEC, "paths": {"/pets": {"get": operation}}}
     monkeypatch.setattr(app.state, "source_types", {"petstore": "openapi"}, raising=False)
     monkeypatch.setattr(app.state, "openapi_specs", {"petstore": {"spec": spec, "base_url": BASE}}, raising=False)  # fmt: skip
+    # The source's row, which says it is of no brand: its tables are offered with no tags.
+    row = MagicMock()
+    row.one.return_value = SimpleNamespace(path=f"{BASE}/openapi.json", federation_hints={})
+    conn = AsyncMock()
+    conn.execute_core = AsyncMock(return_value=row)
+    pool = MagicMock()
+    pool.acquire.return_value.__aenter__ = AsyncMock(return_value=conn)
+    pool.acquire.return_value.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr(schema_query, "_get_pool", AsyncMock(return_value=pool))
     offered = await schema_query.resolve_available_columns_metadata(
         "petstore", "openapi", "listPets"
     )

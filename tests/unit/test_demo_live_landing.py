@@ -217,7 +217,9 @@ async def test_an_open_of_a_demo_landing_nothing_copies_nothing(monkeypatch):
 
     monkeypatch.setattr(demo_replicas, "copy_to_sandbox", copied)
     monkeypatch.setattr("provisa.api.demo_region_seed.regional", lambda: False)
-    config = SimpleNamespace(sources=[_source("warehouse", "postgresql")], tables=[])
+    config = SimpleNamespace(
+        sources=[_source("warehouse", "postgresql")], tables=[], glossary_terms=[]
+    )
     await demo_sandbox.carry_landed_data("sbxtplstarthere", "sbx1234", config, "starthere")
     assert order == []
 

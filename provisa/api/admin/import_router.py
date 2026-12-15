@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import dataclasses
 import logging
 from typing import Any
 
@@ -37,7 +38,7 @@ from provisa.api.admin._platform_guard import is_anonymous, platform_rights
 from provisa.api.admin.capabilities import has_capability_request
 from provisa.api.admin.roles_router import require_roles_definable
 from provisa.api.errors import ApiError
-from provisa.core.models import ProvisaConfig
+from provisa.core.models import ProvisaConfig, Table
 from provisa.security.rights import PLATFORM_RIGHTS, Capability
 from provisa.import_shared.document import config_document
 from provisa.import_shared.refused import ImportRefused
@@ -264,8 +265,21 @@ class ImportDryRunReport(BaseModel):  # REQ-2222
     not_run: list[str]
 
 
+class ImportTextProposal(BaseModel):  # REQ-2282
+    """What the sample of one table an apply registered proposes for its text."""
+
+    source_id: str
+    schema_name: str
+    table_name: str
+    # The proposal every registration is answered (types.TextProposalType), by its field names.
+    proposal: dict[str, Any]
+
+
 class ImportApplyResponse(BaseModel):
     summary: ImportSummary
+    # REQ-2282: one for each table the apply registered for the first time. Nothing is tagged by
+    # it: the config's tag_assignments state what is.
+    text_proposals: list[ImportTextProposal] = []
     dry_run: ImportDryRunReport | None = None  # REQ-2222: set by a dry run, which saved nothing
 
 
@@ -478,13 +492,49 @@ async def _dry_run_report(config: ProvisaConfig) -> ImportDryRunReport:  # REQ-2
     )
 
 
+async def _text_proposals(tables: list[Table]) -> list[ImportTextProposal]:  # REQ-2282
+    """The proposal of each of ``tables``, one read at a time. A sample that cannot be read is
+    answered as failed, with why, beside the others: the tables are registered by now."""
+    from provisa.api.admin._text_proposal import NOT_READ, registered_proposal
+    from provisa.api.admin.types import ColumnInput, TableInput, TextProposalType
+
+    async def _proposal(tbl: Table) -> TextProposalType:
+        if tbl.withdrawn:  # REQ-1921: nothing reads a withdrawn table
+            return TextProposalType(status=NOT_READ)
+        return await registered_proposal(
+            TableInput(
+                source_id=tbl.source_id,
+                domain_id=tbl.domain_id,
+                schema_name=tbl.schema_name,
+                table_name=tbl.table_name,
+                columns=[
+                    ColumnInput(
+                        name=c.name, visible_to=c.visible_to, is_primary_key=c.is_primary_key
+                    )
+                    for c in tbl.columns
+                ],
+            )
+        )
+
+    return [
+        ImportTextProposal(
+            source_id=tbl.source_id,
+            schema_name=tbl.schema_name,
+            table_name=tbl.table_name,
+            proposal=dataclasses.asdict(await _proposal(tbl)),
+        )
+        for tbl in tables
+    ]
+
+
 @router.post("/apply", response_model=ImportApplyResponse)
 async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApplyResponse:
     """Apply the approved config to the acting org as an explicit one-time seed: it adds and
     updates what the config declares, its naming keys into the org's settings, and removes nothing
     (REQ-1919). The settled config→org sequence (``app_loaders.apply_configuration``), not a
     second loader. With ``dry_run`` the same rights are asked and the same build runs, in a
-    transaction rolled back (REQ-2222)."""
+    transaction rolled back (REQ-2222). An apply is answered what the text of each table it
+    registered for the first time proposes (REQ-2282); a dry run registers none and samples none."""
     _require_an_import_right(request)  # REQ-1327
     from provisa.api.app import state
     from provisa.api.app_loaders import apply_configuration
@@ -537,6 +587,7 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
         return ImportApplyResponse(
             summary=_summarize(config), dry_run=await _dry_run_report(config)
         )
+    from provisa.core.config_loader import first_registered, registered_identities
     from provisa.core.domain_policy import (
         PlacedOutsideOneDomain,
         TableDomainRequired,
@@ -545,6 +596,8 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
     from provisa.core.repositories.key_size import KeyColumnUnsized
     from provisa.core.repositories.relationship import ColumnNotRegistered
 
+    async with state.model_db.acquire() as conn:
+        held = await registered_identities(conn, config)
     try:
         identity = getattr(request.state, "identity", None)
         await apply_configuration(config, applied_by=getattr(identity, "user_id", "anonymous"))
@@ -570,4 +623,7 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
         len(config.tables),
         len(config.roles),
     )
-    return ImportApplyResponse(summary=_summarize(config))
+    return ImportApplyResponse(
+        summary=_summarize(config),
+        text_proposals=await _text_proposals(first_registered(config, held)),
+    )

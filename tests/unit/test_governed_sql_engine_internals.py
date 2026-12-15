@@ -23,6 +23,7 @@ X-ClickHouse-Key) in clear text, and a quoted ``".../x.csv"`` reads a host file.
 from __future__ import annotations
 
 import copy
+import dataclasses
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -63,8 +64,10 @@ def _state(domain_access: list[str]) -> SimpleNamespace:
     # Each state holds its own copy of the registry: a test that adds a column to its state's
     # table (test_embed_fn) must not add it to every later test's on the same worker.
     orders = copy.deepcopy(_ORDERS)
-    # Keyed by field name too: a domain_prefix schema exposes the table as ``sa__orders``.
-    ctx.tables = {"orders": orders, "sa__orders": orders}
+    # By its domain-prefixed field name too: a domain_prefix schema exposes it as ``sa__orders``,
+    # its key and its field name the one name, as the context is built (compiler/context.py).
+    prefixed = dataclasses.replace(orders, field_name="sa__orders")
+    ctx.tables = {"orders": orders, "sa__orders": prefixed}
     return RoleState(
         admin_db=None,  # as AppState without a control plane: no debug-trace settings
         contexts={"analyst": ctx},
