@@ -41,3 +41,12 @@ CREATE TABLE IF NOT EXISTS release_signups (
   created_at     TEXT NOT NULL DEFAULT (datetime('now')),
   confirmed_at   TEXT
 );
+
+-- One row per mail a form sends (functions/_lib/send_limit.js): kind 'ip' keyed by the visitor's
+-- CF-Connecting-IP, kind 'address' keyed by the email a confirmation goes to.
+CREATE TABLE IF NOT EXISTS form_sends (
+  kind  TEXT NOT NULL,
+  key   TEXT NOT NULL,
+  at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS form_sends_by_key ON form_sends (kind, key, at);
