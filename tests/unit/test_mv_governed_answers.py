@@ -48,7 +48,8 @@ _CUSTOMER_COLUMNS = [
     ("region", "varchar"),
     ("credit", "integer"),
 ]
-_ORDERS_ID, _CUSTOMERS_ID = 1, 2
+_ALLOWED_COLUMNS = [("who", "varchar"), ("region", "varchar")]
+_ORDERS_ID, _CUSTOMERS_ID, _ALLOWED_ID = 1, 2, 3
 
 
 @pytest.fixture(scope="module")
@@ -94,6 +95,9 @@ def con():
     )
     con.execute("CREATE TABLE pg.public.allowed (who VARCHAR, region VARCHAR)")
     con.execute("INSERT INTO pg.public.allowed VALUES ('ann', 'us'), ('bo', 'EU')")
+    # A rule's tables are given their registered schema.table names (compiler.rls), read here
+    # in the source's catalog.
+    con.execute("USE pg")
     yield con
     con.close()
 
@@ -160,13 +164,24 @@ def _governed(sql: str, rules: dict[int, str] | None = None, masks: dict | None 
     gov = GovernanceContext(
         rls_rules=rules or {},
         masking_rules=masks or {},
+        # Every name governance's table map gives a table (stage2._context_names): a rule reads
+        # only registered tables (REQ-1366), here by their catalog-physical names too.
         table_map={
             "orders": _ORDERS_ID,
             "public.orders": _ORDERS_ID,
+            "pg.public.orders": _ORDERS_ID,
             "customers": _CUSTOMERS_ID,
             "public.customers": _CUSTOMERS_ID,
+            "pg.public.customers": _CUSTOMERS_ID,
+            "allowed": _ALLOWED_ID,
+            "public.allowed": _ALLOWED_ID,
+            "pg.public.allowed": _ALLOWED_ID,
         },
-        all_columns={_ORDERS_ID: _ORDER_COLUMNS, _CUSTOMERS_ID: _CUSTOMER_COLUMNS},
+        all_columns={
+            _ORDERS_ID: _ORDER_COLUMNS,
+            _CUSTOMERS_ID: _CUSTOMER_COLUMNS,
+            _ALLOWED_ID: _ALLOWED_COLUMNS,
+        },
     )
     return apply_governance(sql, gov)
 

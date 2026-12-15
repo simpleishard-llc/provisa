@@ -35,6 +35,7 @@ from provisa.compiler.cte_utils import (
     relations_around,
     unregistered,
 )
+from provisa.core.domain_policy import trusted_mark
 from provisa.core.pg_data_type import pg_data_type
 
 #: A row rule: a predicate over one relation's columns, carried as an expression (REQ-913).
@@ -60,12 +61,12 @@ class RuleReadsRowsFunction(RuleTableUnresolved):  # REQ-1366
 
 #: The mark on a table of a rule that names no one registered table (:func:`name_tables_as_registered`):
 #: the rule refuses whatever it is put into, by that name (:func:`refuse_unresolved_tables`).
-UNRESOLVED = "provisa_rule_table_unresolved"
+UNRESOLVED = trusted_mark("provisa_rule_table_unresolved")  # REQ-039: keyed
 
 #: The mark on a table of a rule as its author wrote it (:func:`read_rule`), not yet named against
 #: the model (:func:`name_tables_as_registered`): such a rule is named where it is put into a query
 #: (compiler.stage2), whatever put it there -- a role's rule, a region's, an action's, a domain's.
-AS_WRITTEN = "provisa_rule_table_as_written"
+AS_WRITTEN = trusted_mark("provisa_rule_table_as_written")  # REQ-039: keyed
 
 
 def _rows_function(node: exp.Expr) -> str | None:  # pyright: ignore[reportPrivateImportUsage]
