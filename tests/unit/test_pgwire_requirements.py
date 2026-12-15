@@ -1582,7 +1582,7 @@ class TestRoleSetOnPgwire:
         from provisa.core.request_context import current_org
 
         session = _session()
-        session.org_id = "acme"
+        session.org_id, session.env = "acme", "prod"
         session.act_as("meta:analyst+auditor", ("analyst", "auditor"))
         seen = []
 

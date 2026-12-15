@@ -208,7 +208,7 @@ def test_reflection_follows_the_deployment_as_it_stands_at_the_call(monkeypatch)
     state = _Deployment(
         {"acme": _proto("Orders", "id")}, {"acme": {"analyst": _proto("Orders", "id")}}
     )
-    monkeypatch.setattr("provisa.api.app.ensure_serving_runtime", lambda _org: _none())
+    monkeypatch.setattr("provisa.api.app.ensure_serving_runtime", lambda _org, _env: _none())
     port = lease_port()
     server = grpc_server.start_grpc_server(port, state)
     channel = grpc.insecure_channel(f"127.0.0.1:{port}")
