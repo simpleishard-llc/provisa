@@ -146,7 +146,9 @@
         "flight": "Arrow Flight",
         "pgwire": "PostgreSQL wire",
         "bolt": "Bolt",
-        "airport": "Airport"
+        "airport": "Airport",
+        "minted_pgwire": "PostgreSQL wire для выпущенных токенов",
+        "minted_flight": "Arrow Flight для выпущенных токенов"
       },
       "addRow": "Добавить строку",
       "removeRow": "Удалить строку"
