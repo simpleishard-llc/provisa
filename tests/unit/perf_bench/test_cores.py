@@ -300,3 +300,19 @@ def test_the_cores_stage_smokes_every_product_then_the_two_nested_forms(tmp_path
     assert "--parts lean wide --forms two_lists" in nested[0]
     assert "--clients 16" in nested[0]
     assert nested[1].split() == ["--product", "hasura", "--product", "postgraphile"]
+
+
+def test_hasura_s_capabilities_are_read_from_its_runtime_summary() -> None:
+    summary = "  TASKS: 6 (1 bound, 5 peak workers (5 total), using -N2)\n\n  SPARKS: 0\n"
+    assert cores.ghc_capabilities(summary) == 2
+    with pytest.raises(ValueError, match="using -N"):
+        cores.ghc_capabilities("  TASKS: 3 (1 bound, 2 peak workers)\n")
+
+
+def test_capabilities_other_than_its_cpus_stop_the_run() -> None:
+    profile = cores.Profile("automatic", "GHC RTS -N, built in (-N -I0)", "thread")
+    said = cores.with_capabilities(profile, 4, 4)
+    assert said.setting == "GHC RTS -N, built in (-N -I0); 4 capabilities, read back (+RTS -s)"
+    assert said.mode == "automatic"
+    with pytest.raises(cores.CoresIdle, match="16 capabilities on its 4 CPUs"):
+        cores.with_capabilities(profile, 16, 4)

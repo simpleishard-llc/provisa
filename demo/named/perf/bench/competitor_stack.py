@@ -328,6 +328,9 @@ class Stack:
         # each candidate's cores as its last saturating warm-up proved them (cores.py)
         self.cores: dict[str, dict[str, Any]] = {}
         self._hasura_info: dict[str, str] | None = None
+        self._hasura_image: str | None = None
+        # the capabilities Hasura's runtime starts with on each cpuset it was given, read back
+        self._hasura_capabilities: dict[str, int] = {}
 
     # ---- up and down
     def __enter__(self) -> Stack:
@@ -397,9 +400,11 @@ class Stack:
 
     # ---- every core it is given (REQ-2396, amended 2026-12-15)
     def hasura_cores(self, image: str | None = None) -> tuple[cores.Profile, dict[str, str]]:
-        """How Hasura's runtime is given the product's CPUs, from its image's ``+RTS --info``
-        (read once): automatic when its built-in options hold a bare ``-N``, else ``GHCRTS``."""
-        if self._hasura_info is None:
+        """How Hasura's runtime is given the product's CPUs: from its image's ``+RTS --info``
+        (read once), automatic when its built-in options hold a bare ``-N``, else ``GHCRTS``; then
+        its capabilities read back on the product's cpuset with that environment (once a cpuset).
+        Capabilities other than the CPUs stop the run."""
+        if self._hasura_image is None:
             if image is None:
                 raise RuntimeError(
                     "Hasura's runtime has not been read: its compose file is unwritten"
@@ -411,9 +416,26 @@ class Stack:
                 text=True,
                 check=True,
             )
+            self._hasura_image = image
             self._hasura_info = cores.ghc_info(said.stdout)
             (self.out / "hasura-rts-info.json").write_text(json.dumps(self._hasura_info, indent=1))
-        return cores.hasura_profile(self._hasura_info, len(self.plan.product))
+        assert self._hasura_info is not None
+        cpus = cpuset_text(self.plan.product)
+        profile, env = cores.hasura_profile(self._hasura_info, len(self.plan.product))
+        if cpus not in self._hasura_capabilities:
+            setting = [a for k, v in env.items() for a in ("-e", f"{k}={v}")]
+            said = subprocess.run(
+                ["docker", "run", "--rm", "--cpuset-cpus", cpus, *setting]
+                + ["--entrypoint", "graphql-engine", self._hasura_image]
+                + ["version", "+RTS", "-s", "-RTS"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self._hasura_capabilities[cpus] = cores.ghc_capabilities(said.stdout + said.stderr)
+        return cores.with_capabilities(
+            profile, self._hasura_capabilities[cpus], len(self.plan.product)
+        ), env
 
     def core_profile(self, product: str) -> cores.Profile:
         if product == "provisa":

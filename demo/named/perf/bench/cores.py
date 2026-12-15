@@ -32,11 +32,12 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 import threading
 import time
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import TracebackType
 from typing import Any
@@ -240,6 +241,27 @@ def hasura_profile(info: Mapping[str, str], cpus: int) -> tuple[Profile, dict[st
     said = f"built in: {built_in}" if built_in else "none built in"
     setting = f"GHCRTS=-N{cpus} (GHC RTS options {said})"
     return Profile("configured", setting, "thread"), {"GHCRTS": f"-N{cpus}"}
+
+
+def ghc_capabilities(text: str) -> int:
+    """The capabilities a GHC program ran with, from the summary ``+RTS -s`` prints at its exit:
+    ``TASKS: 6 (1 bound, 5 peak workers (5 total), using -N2)``."""
+    found = re.search(r"using -N(\d+)", text)
+    if found is None:
+        raise ValueError(f"no 'using -N' in the runtime's summary: {text[-600:]!r}")
+    return int(found.group(1))
+
+
+def with_capabilities(profile: Profile, capabilities: int, cpus: int) -> Profile:
+    """``profile`` with the capabilities read back said in its setting; other than ``cpus`` stops
+    the run."""
+    if capabilities != cpus:
+        raise CoresIdle(
+            f"hasura's runtime starts {capabilities} capabilities on its {cpus} CPUs "
+            f"({profile.setting})"
+        )
+    said = f"{profile.setting}; {capabilities} capabilities, read back (+RTS -s)"
+    return replace(profile, setting=said)
 
 
 # --------------------------------------------------------------------------------------------
