@@ -19,7 +19,7 @@ system's choice, and macOS compresses pages a busy machine is short of. Run with
 the figures.
 """
 
-# Requirements: REQ-194
+# Requirements: REQ-194, REQ-2282
 
 import subprocess
 import sys
@@ -34,6 +34,10 @@ from provisa.core import inflection
 tracemalloc.start()
 if sys.argv[1] == "stream":
     inflection._lemminflect_nouns()
+elif sys.argv[1] == "forms":
+    inflection._lemminflect_nouns()
+    inflection._lemminflect_verbs_adjectives()
+    inflection.word_forms("deliveries")
 else:
     lemmas = LemmaLUCodec.load(config.lemma_lu_fn)
     del lemmas
@@ -55,4 +59,12 @@ def test_streamed_noun_maps_peak_well_below_the_codec_load():
     codecs = _peak_rise("codecs")
     print(f"peak allocated: streamed {streamed / 2**20:.1f} MiB, codecs {codecs / 2**20:.1f} MiB")
     assert codecs > 20 * 2**20, codecs
+    assert streamed < codecs / 3, (streamed, codecs)
+
+
+def test_every_word_s_forms_peak_well_below_the_codec_load():
+    """REQ-2282: the verb and adjective maps text search adds are streamed as the nouns' are."""
+    streamed = _peak_rise("forms")
+    codecs = _peak_rise("codecs")
+    print(f"peak allocated: forms {streamed / 2**20:.1f} MiB, codecs {codecs / 2**20:.1f} MiB")
     assert streamed < codecs / 3, (streamed, codecs)

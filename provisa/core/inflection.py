@@ -8,7 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Singular and plural noun forms, general-English dictionary first (REQ-194).
+"""Singular and plural noun forms, and every form of a word, general-English dictionary first
+(REQ-194, REQ-2282).
 
 The dictionary is ``data/noun_plurals.tsv.gz``: English noun singular/plural pairs extracted from
 the English Speller Database (scripts/gen_noun_plurals.py; notice in ``data/THIRD_PARTY_NOTICES``).
@@ -16,10 +17,13 @@ A noun in it takes only its dictionary forms; a form the table marks as a word o
 (``data``) is its own singular and plural, though it is another noun's plural too; a word it does
 not list is looked up in lemminflect's dictionary; a word in neither the supplement, the table nor
 lemminflect (an abbreviation, a coined table name) stays as written in both directions. This is the one inflection helper every naming path uses (relationship fields, aliases,
-glossary terms).
+glossary terms), and the one text search looks a typed word's forms up in (:func:`word_forms`):
+the noun's from the table, then the verb's and the adjective's from lemminflect's dictionary. Only
+dictionary words: no suffix rule ever cuts a word, so ``delivery`` and ``delivered`` (two
+dictionary words, a noun and a verb) are not forms of each other.
 """
 
-# Requirements: REQ-194
+# Requirements: REQ-194, REQ-2282
 
 import functools
 import gzip
@@ -63,6 +67,7 @@ _import_lemminflect_without_spacy()
 
 from lemminflect import config as _lemminflect_config  # noqa: E402
 from lemminflect import getAllInflectionsOOV  # noqa: E402
+from lemminflect.codecs.InflectionLUCodec import InflectionLUCodec  # noqa: E402
 
 _TABLE = Path(__file__).parent / "data" / "noun_plurals.tsv.gz"
 
@@ -131,20 +136,20 @@ def _overrides(fn: str) -> Iterator[tuple[str, str, str]]:
             yield word, pos, form
 
 
-def _lemma_map() -> dict[str, str]:
-    """Lower-case word -> the first NOUN lemma ``getAllLemmas(word, upos="NOUN")`` gives.
+def _lemma_map(upos: str) -> dict[str, str]:
+    """Lower-case word -> the first ``upos`` lemma ``getAllLemmas(word, upos=upos)`` gives.
 
     Streams lemminflect's lemma table row by row as LemmaLUCodec parses it (word, category,
     spellings; the category upper-cased is the upos), a later row of a word and upos replacing an
-    earlier one, then applies its overrides, keeping only NOUN rows of lower-case words."""
+    earlier one, then applies its overrides, keeping only ``upos`` rows of lower-case words."""
     lemma_of: dict[str, str] = {}
     with gzip.open(_lemminflect_config.lemma_lu_fn, "rt", encoding="utf-8") as f:
         for raw in f:
             word, category, forms = raw.strip().split(",")
-            if category.upper() == "NOUN" and word == word.lower():
+            if category.upper() == upos and word == word.lower():
                 lemma_of[word] = forms.split("/", 1)[0].lower()
     for word, pos, form in _overrides(_lemminflect_config.lemma_overrides_fn):
-        if pos == "NOUN" and word == word.lower():
+        if pos == upos and word == word.lower():
             lemma_of[word] = form.lower()
     return lemma_of
 
@@ -191,7 +196,62 @@ def _lemminflect_nouns() -> tuple[dict[str, str], dict[str, str | None]]:
     both build every part of speech of every word in memory (a 42 MB transient at boot whose
     pages the allocator keeps); these maps hold a few MB.
     tests/unit/test_inflection_lemminflect_maps.py checks every answer against lemminflect's."""
-    return _lemma_map(), _plural_map()
+    return _lemma_map("NOUN"), _plural_map()
+
+
+#: lemminflect's tags of each upos (uposToTags), and of each row category the tags of its form
+#: fields in order (InflectionLUCodec.penn_dict) and of its base form, the row's own word.
+_UPOS_TAGS = {
+    "VERB": frozenset({"VB", "VBD", "VBG", "VBN", "VBP", "VBZ", "MD"}),
+    "ADJ": frozenset({"JJ", "JJR", "JJS"}),
+}
+_ROW_TAGS = {"verb": ("VBD", "VBN", "VBG", "VBZ"), "adj": ("JJR", "JJS")}
+_BASE_TAGS = {"verb": ("VB", "VBP"), "adj": ("JJ",)}
+
+
+def _inflection_map(category: str) -> dict[str, tuple[str, ...]]:
+    """Lower-case lemma -> the first spelling of each form ``getAllInflections(lemma, upos)`` gives
+    for the upos of row ``category`` (``verb`` or ``adj``), in tag order; a lemma it answers
+    ``{}`` for is absent.
+
+    Streams lemminflect's inflection table row by row as InflectionLUCodec parses it: a
+    ``category`` row gives its word the base tags and, for each form field that is not empty, that
+    tag's spellings, replacing an earlier row's; the aux and modal words are then replaced by
+    lemminflect's own verb-only forms; then its overrides apply. Only lower-case lemmas are kept."""
+    upos_tags = _UPOS_TAGS[category.upper()]
+    tags_of: dict[str, dict[str, str]] = {}
+    with gzip.open(_lemminflect_config.inflection_lu_fn, "rt", encoding="utf-8") as f:
+        for raw in f:
+            word, row_category, *forms = raw.strip().split(",")
+            if row_category != category or word != word.lower():
+                continue
+            tags = tags_of.setdefault(word, {})
+            for tag, spellings in zip(_ROW_TAGS[category], forms):
+                if spellings:
+                    tags[tag] = spellings.split("/", 1)[0].lower()
+            for tag in _BASE_TAGS[category]:
+                tags[tag] = word
+    for word, replaced in InflectionLUCodec.updateForAuxMod({}).items():
+        tags_of[word] = {
+            tag: spellings[0] for tag, spellings in replaced.items() if tag in upos_tags
+        }
+    for word, pos, form in _overrides(_lemminflect_config.infl_overrides_fn):
+        if pos in upos_tags and word == word.lower():
+            tags_of.setdefault(word, {})[pos] = form.lower()
+    return {
+        word: tuple(tags[tag] for tag in sorted(tags)) for word, tags in tags_of.items() if tags
+    }
+
+
+@functools.cache
+def _lemminflect_verbs_adjectives() -> dict[str, tuple[dict[str, str], dict[str, tuple[str, ...]]]]:
+    """For VERB and ADJ: (lower-case word -> its first lemma, lower-case lemma -> the first
+    spelling of each of its forms), streamed as :func:`_lemminflect_nouns` streams the nouns'.
+    tests/unit/test_inflection_word_forms.py checks every answer against lemminflect's."""
+    return {
+        "VERB": (_lemma_map("VERB"), _inflection_map("verb")),
+        "ADJ": (_lemma_map("ADJ"), _inflection_map("adj")),
+    }
 
 
 def _match_case(form: str, written: str) -> str:
@@ -264,3 +324,35 @@ def plural(word: str) -> str:
     if lower in plural_of:
         return _match_case(plural_of[lower], word)
     return _match_case(rule_plural(lower), word)
+
+
+def word_forms(word: str) -> tuple[str, ...]:  # REQ-2282
+    """Every dictionary form of ``word``, lower case, distinct, ``word`` first; empty when no
+    dictionary lists it.
+
+    The noun's singular and plural come from the table (then lemminflect, as :func:`singular` and
+    :func:`plural` give them); the verb's and the adjective's forms are those of its first
+    lemminflect lemma (deliveries: delivery, deliveries; paid: pay, paid, paying, pays; went: go,
+    went, gone, going, goes). Each lemma takes only its own forms, so a noun and a verb that are
+    different dictionary words (delivery, deliver) are not forms of each other."""
+    lower = word.lower()
+    found: list[str] = []
+    plural_of, singular_of, own = _dictionary()
+    if lower in own or lower in singular_of or lower in plural_of:
+        noun = singular(lower)
+        found += [noun, plural(noun)]
+    else:
+        lemma_of, plural_form = _lemminflect_nouns()
+        noun_lemma = lemma_of.get(lower)
+        if noun_lemma is not None:
+            found.append(noun_lemma)
+            noun_plural = plural_form.get(noun_lemma)
+            if noun_plural is not None:
+                found.append(noun_plural)
+    for lemma_map, forms_of in _lemminflect_verbs_adjectives().values():
+        lemma = lemma_map.get(lower)
+        if lemma is not None:
+            found += [lemma, *forms_of.get(lemma, ())]
+    if not found:
+        return ()
+    return tuple(dict.fromkeys([lower, *found]))
