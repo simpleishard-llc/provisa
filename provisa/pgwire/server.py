@@ -417,7 +417,11 @@ async def _run_with_org(session: "ProvisaSession", coro):  # REQ-1266, REQ-1503
 
 
 async def _resolve_and_build_org(
-    state_, identity, requested_org: str | None, database: str | None = None
+    state_,
+    identity,
+    requested_org: str | None,
+    database: str | None = None,
+    standing: "Standing | None" = None,
 ) -> tuple[str, str]:
     """Resolve the org and environment for an authenticated pgwire identity and materialize its
     runtime (REQ-1266, REQ-1503, REQ-1596).
@@ -429,14 +433,16 @@ async def _resolve_and_build_org(
 
     REQ-1234: ``requested_org`` is the org the TLS SNI hostname named, when the client dialed one.
     It is a request and nothing more — ``resolve_session_org`` refuses an org the principal is not
-    a member of, so dialing acme.provisa.dev does not put anyone inside acme."""
-    from provisa.api.env_routing import serve_session_env
+    a member of, so dialing acme.provisa.dev does not put anyone inside acme.
+
+    REQ-1523: ``standing``, the session's, is given the environment's expiry, which no write
+    announces: past it, the session's next statement resolves the environment again."""
     from provisa.api.org_resolve import org_named_by_host_or_database, resolve_session_org
 
     if not getattr(state_, "multitenancy", False):
         # A single-tenant deployment has one org, and nothing names it: neither the hostname nor
         # the database name is read (REQ-1235).
-        return state_.org_id, await serve_session_env(state_, state_.org_id, identity)
+        return await _serve_env(state_, state_.org_id, identity, standing)
     # REQ-1235: the database name (psql -d acme, a BI tool's database field) names the org too.
     requested_org = org_named_by_host_or_database(requested_org, database)
 
@@ -455,7 +461,17 @@ async def _resolve_and_build_org(
             "org's own hostname (<org>.<domain>)"
         ),
     )
-    return org_id, await serve_session_env(state_, org_id, identity)
+    return await _serve_env(state_, org_id, identity, standing)
+
+
+async def _serve_env(state_, org_id: str, identity, standing: "Standing | None") -> tuple[str, str]:
+    """``org_id`` and the environment of it the session is served by (REQ-1503, REQ-1523)."""
+    from provisa.api.env_routing import env_expiry, serve_session_env
+
+    env = await serve_session_env(state_, org_id, identity)
+    if standing is not None:
+        standing.serves(await env_expiry(state_.admin_db, org_id, env))
+    return org_id, env
 
 
 #: PostgreSQL's cannot_connect_now: what a worker that cannot confirm a session's access answers.
@@ -3503,6 +3519,7 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
                     org_id=session.org_id,
                     roles_in=session.org_id,
                     transport="pgwire",
+                    env=session.env,
                 ),
             )
         )
@@ -4278,6 +4295,7 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
                     identity,
                     self._requested_org() if multitenant else None,
                     ctx.params.get("database"),
+                    cast(ProvisaSession, ctx.session).standing,
                 ),
                 timeout=60,
             )

@@ -29,6 +29,7 @@ table branches and filtered to the caller's accessible domains.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import logging
 import os
@@ -584,9 +585,10 @@ def build_mcp_server(state: Any):
         else:
             # A remote call's identity is the transport's, never bound by the HTTP middleware:
             # it acts as the role the call resolved to (a set's meta-role is a role too), and its
-            # rights are read from that role alone, as an HTTP request's are.
-            identity = SimpleNamespace(
-                user_id=identity.user_id, roles=list(identity.roles), acting_roles=[resolved_role]
+            # rights are read from that role alone, as an HTTP request's are -- plus what owning
+            # the environment it is served by confers, settled there (REQ-1528).
+            identity = dataclasses.replace(
+                identity, roles=list(identity.roles), acting_roles=[resolved_role]
             )
         # The acting role too, as the HTTP middleware sets it: the catalog a tool reads and edits
         # is that role's (REQ-2152, catalog_scope).

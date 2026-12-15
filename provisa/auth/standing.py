@@ -21,11 +21,17 @@ account, token, membership or role gone, it ends. Once the credential's own end 
 too, naming the expiry (:class:`SignInExpired`), as a transport that checks the credential on each
 request refuses it then.
 
+It is served one environment, picked at sign-in by HTTP's rule for a request naming none
+(``provisa/api/env_routing.py``), and is held to it as HTTP holds a request (REQ-1523): once the
+environment's expiry passes -- which no write announces, so it is kept here as a deadline -- or a
+moved stamp finds the environment deleted or the member pinned to another, the connection ends
+(:class:`EnvironmentEnded`).
+
 A statement already running finishes under the rights it began with. What only an external identity
 provider knows (an account disabled there, a role claim changed there) moves no stamp here and is
 read at the next sign-in."""
 
-# Requirements: REQ-2404, REQ-1263, REQ-2266
+# Requirements: REQ-2404, REQ-1263, REQ-2266, REQ-1523
 
 from __future__ import annotations
 
@@ -42,6 +48,8 @@ from provisa.core.database import PoolBusy
 from provisa.core.request_context import reset_current_org, set_current_org
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from provisa._encoders.token import Reading
     from provisa.auth.held_assignments import SignIn
     from provisa.auth.models import AuthIdentity
@@ -74,6 +82,13 @@ class SignInExpired(SignInEnded):
         super().__init__("the credential this connection signed in with has expired; sign in again")
 
 
+class EnvironmentEnded(SignInEnded):
+    """The environment a connection is served by serves it no more: expired, deleted, or the member
+    is pinned to another (REQ-1523). The client is told so, as HTTP tells a request."""
+
+    sqlstate = "28000"
+
+
 class Standing:
     """One sign-in's own end. All there is to a sign-in where no control plane is bound: nothing
     then records a grant, membership, account or token, so none can change."""
@@ -90,6 +105,10 @@ class Standing:
 
     def until(self, sign_in: SignIn) -> None:
         """What the roles read came to."""
+
+    def serves(self, ends: datetime | None) -> None:
+        """The instant the environment the connection is served by expires (None: never). With no
+        control plane bound there is no environment but prod, which never does."""
 
     def holds(self) -> bool:
         """Whether nothing it rests on changed. :class:`SignInExpired` once its credential ended;
@@ -119,6 +138,7 @@ class _Watched(Standing):
         self._platform, self._at_home, self._org = reading.platform, reading.home, reading.org
         self._rules: int = state.auth_reconfig_generation
         self._ends: int | None = None
+        self._env_ends: int | None = None
 
     def in_org(self, org_id: str) -> None:
         self._planes = self._watch.planes(self._home, org_id)
@@ -128,15 +148,22 @@ class _Watched(Standing):
         # No write announces the end of a grant given for a time.
         self._ends = None if sign_in.ends is None else int(sign_in.ends.timestamp())
 
+    def serves(self, ends: datetime | None) -> None:
+        # No write announces an environment's expiry either (REQ-1523). Passed, the environment is
+        # resolved again (again): an idle expiry being used has moved on, any other ends it.
+        self._env_ends = None if ends is None else int(ends.timestamp())
+
     def holds(self) -> bool:
         super().holds()
         now: Reading = self._watch.reading(self._planes)
         # By whichever clock is later, as a kept principal's end is judged.
         self._unexpired(now.at)
+        at = max(now.at, int(time.time()))
         return (
             (now.platform, now.home, now.org) == (self._platform, self._at_home, self._org)
             and self._state.auth_reconfig_generation == self._rules
-            and (self._ends is None or max(now.at, int(time.time())) < self._ends)
+            and (self._ends is None or at < self._ends)
+            and (self._env_ends is None or at < self._env_ends)
         )
 
 
@@ -161,12 +188,13 @@ async def again(
     org_id: str | None,
     roles_in: str | None,
     transport: str,
+    env: str | None = None,
 ) -> Renewed:
     """:func:`_resolved`; :class:`access_watch.Unconfirmed` when the control plane cannot be read:
     the connection is refused the statement, and stays."""
     try:
         return await _resolved(
-            state, identity, org_id=org_id, roles_in=roles_in, transport=transport
+            state, identity, org_id=org_id, roles_in=roles_in, transport=transport, env=env
         )
     except (sa_exc.SQLAlchemyError, PoolBusy) as exc:
         raise access_watch.Unconfirmed from exc
@@ -179,10 +207,13 @@ async def _resolved(
     org_id: str | None,
     roles_in: str | None,
     transport: str,
+    env: str | None,
 ) -> Renewed:
     """Resolve the sign-in ``identity`` came of as it stands now, for a connection bound to
-    ``org_id`` (None: to no org yet) whose roles are read in ``roles_in`` (None: in no org yet, and
-    none is read). :class:`SignInEnded` when it stands no more."""
+    ``org_id`` (None: to no org yet) and served ``env`` of it (None: none yet), whose roles are read
+    in ``roles_in`` (None: in no org yet, and none is read). :class:`SignInEnded` when it stands no
+    more; :class:`EnvironmentEnded` when ``env`` serves it no more."""
+    from provisa.api.env_routing import EnvironmentRefused, still_serves
     from provisa.api.org_resolve import OrgResolutionError, resolve_session_org
     from provisa.auth.held_assignments import may_act_cross_org, sign_in
     from provisa.security import role_probe
@@ -205,6 +236,13 @@ async def _resolved(
             )
         except OrgResolutionError as gone:
             raise SignInEnded from gone
+    if org_id is not None and env is not None:
+        # REQ-1523: served by the rule that picked it, as HTTP serves each request; what owning it
+        # confers is settled on the identity read now.
+        try:
+            standing.serves(await still_serves(state, org_id, env, identity))
+        except EnvironmentRefused as gone:
+            raise EnvironmentEnded(str(gone)) from gone
     if await role_probe.suspended(identity, org_id, transport):  # REQ-2076
         raise SignInEnded
     if roles_in is None:

@@ -76,6 +76,9 @@ _INTERNAL_ERROR = "Neo.DatabaseError.General.UnknownError"
 _UNAVAILABLE = "Neo.TransientError.General.DatabaseUnavailable"
 #: The credential the session signed in with has ended: a driver with an auth manager renews it.
 _TOKEN_EXPIRED = "Neo.ClientError.Security.TokenExpired"
+#: REQ-1523: what the session was authorized for -- its environment -- is over; a driver signs in
+#: again on a new connection, and is served what the rule serves it then.
+_AUTHORIZATION_EXPIRED = "Neo.ClientError.Security.AuthorizationExpired"
 _TERMINATED = "Neo.ClientError.Transaction.Terminated"
 _RESULT_ENDED = (
     "the result ended when the roles this session holds changed; run the statement again"
@@ -567,7 +570,7 @@ class BoltSession:
         standing = self._sign_in.standing
         if standing is None:
             return True
-        from provisa.auth.standing import SignInEnded, SignInExpired
+        from provisa.auth.standing import EnvironmentEnded, SignInEnded, SignInExpired
 
         try:
             # REQ-1905: a control plane slow to answer holds the session no longer than a request.
@@ -579,6 +582,9 @@ class BoltSession:
             return False
         except SignInExpired as expired:
             self._end_session(_TOKEN_EXPIRED, str(expired))
+            return False
+        except EnvironmentEnded as ended:
+            self._end_session(_AUTHORIZATION_EXPIRED, str(ended))
             return False
         except SignInEnded:
             self._sign_out()
@@ -609,6 +615,8 @@ class BoltSession:
                 org_id=signed_in.org_id,
                 roles_in=roles_in,
                 transport="bolt",
+                # REQ-1523: and the environment it is served, once it is served one.
+                env=signed_in.env if signed_in.org_resolved else None,
             )
         finally:
             reset_serving(token)
@@ -1023,7 +1031,7 @@ class BoltSession:
                 )
             return
         from provisa.api.app import state as app_state
-        from provisa.api.env_routing import serve_session_env
+        from provisa.api.env_routing import env_expiry, serve_session_env
         from provisa.api.org_resolve import org_named_by_host_or_database, resolve_session_org
 
         if not app_state.multitenancy:
@@ -1053,6 +1061,10 @@ class BoltSession:
         )
         # REQ-1503, REQ-1596: and the environment of it the session is served by.
         env = await serve_session_env(app_state, org_id, self._sign_in.identity)
+        if self._sign_in.standing is not None:
+            # REQ-1523: its expiry, which no write announces: past it, the next RUN resolves the
+            # environment again (_admitted).
+            self._sign_in.standing.serves(await env_expiry(app_state.admin_db, org_id, env))
         self._sign_in.org_id, self._sign_in.env = org_id, env
         self._sign_in.org_resolved = True
 

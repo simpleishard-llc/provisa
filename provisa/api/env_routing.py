@@ -45,6 +45,8 @@ from provisa.core.env_reaper import utcnow
 from provisa.core.environments import PROD, is_env_name
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from provisa.auth.models import AuthIdentity
     from provisa.core.database import Database
 
@@ -212,22 +214,72 @@ async def serve_session_env(state, org_id: str, identity) -> str:
     """
     from provisa.api.app import ensure_serving_runtime
 
-    if not getattr(state, "multitenancy", False) and not getattr(identity, "credential_env", None):
-        # REQ-1235: a single-tenant deployment reads no membership -- its one org is the only org
-        # there is -- and a pin is written only for a member of a multi-tenant deployment's
-        # sandbox org, so a single-tenant session whose credential names no environment is
-        # served prod by the same rule, with nothing to read. Its one org's prod runtime is the
-        # one the boot built (ensure_serving_runtime builds nothing for it).
-        env = PROD
-    else:
-        env = await resolve_selected_env(state.admin_db, org_id, identity, None, None)
+    env = await _session_env(state, org_id, identity)
+    if not _single_tenant_prod(state, identity):
         await ensure_serving_runtime(org_id, env)
+    await _settle_owner(state, org_id, env, identity)
+    return env
+
+
+async def still_serves(state, org_id: str, env: str, identity) -> "datetime | None":
+    """Whether a session served ``env`` is served it still (REQ-1523), and until when.
+
+    A wire session picks its environment once, at sign-in (:func:`serve_session_env`); HTTP picks
+    it on every request. So a session asks again by the same rule, and is served ``env`` no
+    further when the rule no longer gives ``env``: the environment expired or was deleted, or the
+    member is pinned to another (:class:`EnvironmentRefused`). What owning it confers is settled on
+    ``identity`` anew. Returns the instant the environment's expiry names -- the deadline it stops
+    serving at without any write announcing it -- or None when it carries none.
+    """
+    now = await _session_env(state, org_id, identity)
+    if now != env:
+        raise EnvironmentRightError(
+            f"this session was served environment {env!r}, and its principal is now served "
+            f"{now!r}; sign in again"
+        )
+    await _settle_owner(state, org_id, env, identity)
+    return await env_expiry(state.admin_db, org_id, env)
+
+
+async def env_expiry(admin_db: "Database | None", org_id: str, name: str) -> "datetime | None":
+    """The instant environment ``name`` of ``org_id`` stops serving (REQ-1523); None when it carries
+    no expiry. prod carries none. :class:`EnvironmentSelectionError` when the org has no such
+    environment."""
+    if name == PROD:
+        return None
+    if admin_db is None:
+        raise RuntimeError(f"cannot honour environment {name!r}: no admin control plane is bound")
+    from provisa.core.env_store import get_env
+
+    row = await get_env(admin_db, org_id, name)
+    if row is None:
+        raise EnvironmentSelectionError(f"org {org_id!r} has no environment named {name!r}")
+    return row["expires_at"]
+
+
+def _single_tenant_prod(state, identity) -> bool:
+    """Whether a session is served prod with nothing to read (REQ-1235): a single-tenant deployment
+    reads no membership -- its one org is the only org there is -- and a pin is written only for a
+    member of a multi-tenant deployment's sandbox org, so a single-tenant session whose credential
+    names no environment is served prod. Its one org's prod runtime is the one the boot built."""
+    return not getattr(state, "multitenancy", False) and not getattr(
+        identity, "credential_env", None
+    )
+
+
+async def _session_env(state, org_id: str, identity) -> str:
+    """The environment HTTP's rule for a request naming none serves ``identity`` in ``org_id``."""
+    if _single_tenant_prod(state, identity):
+        return PROD
+    return await resolve_selected_env(state.admin_db, org_id, identity, None, None)
+
+
+async def _settle_owner(state, org_id: str, env: str, identity) -> None:
     # REQ-1528: the environment is settled, so what owning it confers is settled with it, as on
     # HTTP. An unsecured session has no principal to own anything, and prod confers nothing by
     # being owned (a session's identity holds no owner right until one is settled here).
     if identity is not None and env != PROD:
         await bind_owner_capabilities(state.admin_db, org_id, env, identity)
-    return env
 
 
 async def bind_owner_capabilities(
