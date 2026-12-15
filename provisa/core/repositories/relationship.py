@@ -90,6 +90,27 @@ class ColumnNotRegistered(ValueError):  # REQ-2400
         )
 
 
+async def _stored_ends(conn: "Connection", rel_id: str) -> dict[str, int]:  # REQ-018
+    """The table id of each end of the relationship stored under ``rel_id``, by end; none when
+    nothing is stored under it."""
+    row = await get(conn, rel_id)
+    if row is None:
+        return {}
+    ends = {
+        "Source": row["source_table_id"],
+        "Target": row["target_table_id"],
+        "Junction": row["via_table_id"],
+    }
+    return {end: int(table_id) for end, table_id in ends.items() if table_id is not None}
+
+
+async def _end_table(conn: "Connection", name: str, stored: int | None) -> dict | None:  # REQ-018
+    """The registered table an end names: by ``source.schema.table`` or its virtual name, which
+    keeps meaning the table the end is stored against when a second table takes the name."""
+    held = () if stored is None else (stored,)
+    return await table_repo.find_by_table_name(conn, name, held=held)
+
+
 async def require_registered_columns(conn: "Connection", rel: Relationship) -> None:  # REQ-2400
     """Refuse (:class:`ColumnNotRegistered`) a relationship naming a column its table does not
     have registered: a key column of either end, a source column that fills a parameter of the
@@ -108,10 +129,11 @@ async def require_registered_columns(conn: "Connection", rel: Relationship) -> N
         joined = tuple(c for named in via if named for c in key_list(named))
         ends.append(("Junction", rel.via_table, joined))
     unregistered: TableNotRegistered | None = None
+    held = await _stored_ends(conn, rel.id)
     for end, table_name, columns in ends:
         if not columns:
             continue  # an end naming no column at all is upsert's refusal (missing_column_end)
-        table = await table_repo.find_by_table_name(conn, table_name)
+        table = await _end_table(conn, table_name, held.get(end))
         if table is None:
             unregistered = unregistered or TableNotRegistered(end, table_name)
             continue
@@ -289,7 +311,8 @@ async def upsert(
     missing = missing_column_end(rel)
     if missing is not None:
         raise RelationshipWithoutColumns(rel.id, missing)
-    source_tbl = await table_repo.find_by_table_name(conn, rel.source_table_id)
+    stored_ends = await _stored_ends(conn, rel.id)
+    source_tbl = await _end_table(conn, rel.source_table_id, stored_ends.get("Source"))
     if source_tbl is None:
         raise TableNotRegistered("Source", rel.source_table_id)
     model_change.name(  # REQ-1524
@@ -308,7 +331,7 @@ async def upsert(
         # Computed relationship — no target table
         target_tbl_id = None
     else:
-        target_tbl = await table_repo.find_by_table_name(conn, rel.target_table_id)
+        target_tbl = await _end_table(conn, rel.target_table_id, stored_ends.get("Target"))
         if target_tbl is None:
             raise TableNotRegistered("Target", rel.target_table_id)
         target_tbl_id = target_tbl["id"]
@@ -317,7 +340,7 @@ async def upsert(
     # junction is a declaration error, not something to skip past.
     via_tbl_id = None
     if rel.via_table:
-        via_tbl = await table_repo.find_by_table_name(conn, rel.via_table)
+        via_tbl = await _end_table(conn, rel.via_table, stored_ends.get("Junction"))
         if via_tbl is None:
             raise TableNotRegistered("Junction", rel.via_table)
         via_tbl_id = via_tbl["id"]

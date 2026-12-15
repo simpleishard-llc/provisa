@@ -64,7 +64,7 @@ import {
 import { GrantEditor } from "../components/admin/GrantEditor";
 import { OrgRegionsTab } from "../components/admin/OrgRegionsTab";
 import { PlatformRegionsTab } from "../components/admin/PlatformRegionsTab";
-import { AdminRail } from "../components/AdminRail";
+import { SectionNav } from "../components/SectionNav";
 import { NAV_GROUPS } from "../components/navGroups";
 
 const fetchOrg = vi.mocked(fetchOrgRegions);
@@ -143,11 +143,11 @@ describe("Admin › Regions", () => {
   it("is an org setting offered only where the platform declares regions", () => {
     const item = NAV_GROUPS.flatMap((g) => g.items).find((i) => i.to === "/admin/regions");
     expect(item?.capability).toBe("org_settings");
-    render(<AdminRail />, { initialEntries: ["/admin/tags"] });
+    render(<SectionNav />, { initialEntries: ["/admin/tags"] });
     expect(screen.getByRole("link", { name: "Regions" })).toHaveAttribute("href", "/admin/regions");
     cleanup();
     choices.value = { regions: [], connected: null };
-    render(<AdminRail />, { initialEntries: ["/admin/tags"] });
+    render(<SectionNav />, { initialEntries: ["/admin/tags"] });
     expect(screen.queryByRole("link", { name: "Regions" })).toBeNull();
   });
 
@@ -480,14 +480,14 @@ describe("the Platform page in a demo sandbox", () => {
   });
 
   it("is offered to the sandbox's visitor, who holds no platform right", () => {
-    render(<AdminRail />, { initialEntries: ["/admin/tags"] });
+    render(<SectionNav />, { initialEntries: ["/admin/tags"] });
     expect(screen.getByRole("link", { name: "Platform" })).toHaveAttribute(
       "href",
       "/admin/platform",
     );
     cleanup();
     auth.activeOrgId = "acme";
-    render(<AdminRail />, { initialEntries: ["/admin/tags"] });
+    render(<SectionNav />, { initialEntries: ["/admin/tags"] });
     expect(screen.queryByRole("link", { name: "Platform" })).toBeNull();
   });
 

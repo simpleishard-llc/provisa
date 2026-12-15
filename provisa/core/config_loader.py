@@ -94,10 +94,9 @@ def _merge_fragment(base: dict, fragment: dict, fragment_path: Path) -> None:  #
             )
 
 
-def read_config_with_includes(
-    path: str | Path, _seen: frozenset[Path] = frozenset()
-) -> dict:  # REQ-1669
-    """Read a YAML config and splice in its ``includes:`` fragments, recursively.
+def read_config_spliced(path: str | Path, _seen: frozenset[Path] = frozenset()) -> dict:  # REQ-1669
+    """Read a YAML config and splice in its ``includes:`` fragments, recursively: the file as the
+    start reads it, with nothing else done to it.
 
     Paths resolve relative to the including file. A file that includes itself (directly or through
     another fragment) is refused. The ``includes`` key never survives into the returned dict.
@@ -105,12 +104,6 @@ def read_config_with_includes(
     file_path = Path(path).resolve()
     if file_path in _seen:
         raise ValueError(f"config include cycle at {file_path}")
-    if not _seen:
-        from provisa.core.config_location import note_config_changed
-
-        # A config file is being (re)loaded — startup, a rebuild: parsed copies held in memory
-        # (the request path's platform config) are replaced at their next use.
-        note_config_changed()
     with open(file_path, encoding="utf-8") as f:
         raw = yaml.safe_load(f) or {}
     if not isinstance(raw, dict):
@@ -122,10 +115,21 @@ def read_config_with_includes(
         inc_path = Path(inc)
         if not inc_path.is_absolute():
             inc_path = file_path.parent / inc_path
-        fragment = read_config_with_includes(inc_path, _seen | {file_path})
+        fragment = read_config_spliced(inc_path, _seen | {file_path})
         _merge_fragment(raw, fragment, inc_path)
-    if not _seen:
-        commit_time_columns(views_as_tables(raw))
+    return raw
+
+
+def read_config_with_includes(path: str | Path) -> dict:  # REQ-1669
+    """Load a config file (:func:`read_config_spliced`): parsed copies held in memory are
+    replaced at their next use, and its ``views:`` become tables."""
+    from provisa.core.config_location import note_config_changed
+
+    # A config file is being (re)loaded — startup, a rebuild: parsed copies held in memory
+    # (the request path's platform config) are replaced at their next use.
+    note_config_changed()
+    raw = read_config_spliced(path)
+    commit_time_columns(views_as_tables(raw))
     return raw
 
 
@@ -1259,15 +1263,15 @@ def config_foreign_keys(config: ProvisaConfig, tbl: Table) -> frozenset[str]:
     (:func:`provisa.core.repositories.relationship.foreign_key_end`). REQ-2141 (amended
     2026-12-08, VIEW CONCEPT AND EMPTIED TERMS): the table's first registration, which runs before
     the relationships are saved, tags none of them. A relationship reaches a table by its alias,
-    else its table name (:func:`declared_table_names`)."""
-    name = tbl.alias or tbl.table_name
+    else its table name, or as ``source.schema.table`` (:func:`declared_table_names`)."""
+    names = _names_of(tbl)
     out: set[str] = set()
     for rel in config.relationships:
         end = rel_repo.foreign_key_end(rel)
         if end is None:
             continue
         side, columns = end
-        if (rel.source_table_id if side == "source" else rel.target_table_id) == name:
+        if (rel.source_table_id if side == "source" else rel.target_table_id) in names:
             out.update(columns)
     return frozenset(out)
 
@@ -1516,8 +1520,15 @@ async def _upsert_relationships(
 
 def declared_table_names(config: ProvisaConfig) -> frozenset[str]:
     """The names a relationship reaches the file's own tables by: each one's alias, else its
-    table name (table_repo.find_by_table_name)."""
-    return frozenset(t.alias or t.table_name for t in config.tables)
+    table name, and its ``source.schema.table`` (table_repo.find_by_table_name)."""
+    return frozenset(name for t in config.tables for name in _names_of(t))
+
+
+def _names_of(tbl: Table) -> frozenset[str]:  # REQ-014
+    """The names a reference reaches ``tbl`` by: its virtual name, and its source.schema.table."""
+    return frozenset(
+        (tbl.alias or tbl.table_name, f"{tbl.source_id}.{tbl.schema_name}.{tbl.table_name}")
+    )
 
 
 async def upsert_declared_relationship(
@@ -1612,10 +1623,10 @@ async def set_product_members(  # REQ-1634
     conn: "Connection", config: ProvisaConfig, *, defer_unregistered: bool = False
 ) -> None:
     """Each declared data product's members become exactly the tables and commands it lists: the
-    product owns its membership, so its declaration is the whole of it. A table is named as a
-    relationship names one (its alias, else its table name), or as ``source.schema.table`` where
-    that name is not unique; a name no registered table answers fails the load, naming the
-    product.
+    product owns its membership, so its declaration is the whole of it. A table is named by its
+    virtual name (its alias, else its table name) in the product's domain, or as
+    ``source.schema.table`` where that name is not unique there; a name no registered table of
+    that domain answers fails the load, naming the product.
 
     ``defer_unregistered``: a product naming a table the file does not declare -- a seeded table,
     which a remote source's registration brings later in the same boot -- is left whole for the
@@ -1627,11 +1638,12 @@ async def set_product_members(  # REQ-1634
         table_ids = []
         waiting = None
         for name in dp.tables:
-            row = await _product_table(conn, name)
-            if row is None:
+            row = await _product_table(conn, name, dp.domain_id)
+            if row is None or row["domain_id"] != dp.domain_id:
                 if defer_unregistered and name not in declared:
                     waiting = name
                     break
+            if row is None:
                 raise ValueError(
                     f"data product {dp.id!r} lists table {name!r}, which no registration holds"
                 )
@@ -1647,13 +1659,14 @@ async def set_product_members(  # REQ-1634
         await _save_declared_offers(conn, dp)
 
 
-async def _product_table(conn: "Connection", name: str) -> dict | None:
-    """The registered table a data product names: by its alias, else its table name, or as
-    ``source.schema.table``; None when no registration holds it."""
+async def _product_table(conn: "Connection", name: str, domain_id: str) -> dict | None:
+    """The registered table a data product of ``domain_id`` names: by its alias, else its table
+    name, in that domain, or as ``source.schema.table``; one of another domain when its own has
+    none, and None when no registration holds the name."""
     parts = name.split(".")
     if len(parts) == 3:
         return await table_repo.get_by_name(conn, *parts)
-    return await table_repo.find_by_table_name(conn, name)
+    return await table_repo.find_member(conn, name, domain_id)
 
 
 async def _save_declared_offers(conn: "Connection", dp: DataProduct) -> None:  # REQ-2180
@@ -1669,7 +1682,7 @@ async def _save_declared_offers(conn: "Connection", dp: DataProduct) -> None:  #
     for declared in dp.offers:
         views = []
         for name in declared.sample_views:
-            row = await _product_table(conn, name)
+            row = await _product_table(conn, name, dp.domain_id)
             if row is None:
                 raise ValueError(
                     f"data product {dp.id!r}: offer {declared.name!r} names view {name!r}, "
