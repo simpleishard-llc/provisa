@@ -9,6 +9,7 @@
     "@opentelemetry/instrumentation-http": "0.302.0",
     "@opentelemetry/instrumentation-pg": "0.79.1",
     "@opentelemetry/sdk-node": "0.302.0",
-    "postgraphile": "5.2.2"
+    "postgraphile": "5.2.2",
+    "postgraphile-plugin-connection-filter": "4.0.1"
   }
 }

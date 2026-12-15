@@ -105,7 +105,7 @@ def test_one_command_does_the_whole_nested_run(tmp_path: Path) -> None:
     )
     stand_in.write_text("#!/bin/bash\n" + stand_in.read_text())
     stand_in.chmod(0o755)
-    asked = ["--ref", "abc", "--stages", "nested", "--product-ref", "def"]
+    asked = ["--ref", "abc", "--stages", "nested", "--product-ref", "def", "--product", "hasura"]
     env = os.environ | {"SPOT_BENCH": str(stand_in), "OUT": str(out)}
     subprocess.run(["bash", str(BENCH / "timing.sh"), *asked], check=True, env=env)
     for at, stage in ((out, "nested"), (out / "detail", "nested-detail")):
@@ -129,6 +129,7 @@ def test_one_vm_does_both_halves_when_both_are_asked_for(tmp_path: Path) -> None
     stand_in.write_text(f'#!/bin/bash\necho "$@" >> {tmp_path}/calls\n')
     stand_in.chmod(0o755)
     asked = ["--ref", "abc", "--stages", "nested nested-detail", "--parts", "lean statements"]
+    asked += ["--product", "hasura"]
     env = os.environ | {"SPOT_BENCH": str(stand_in), "OUT": str(out)}
     subprocess.run(["bash", str(BENCH / "timing.sh"), *asked], check=True, env=env)
     assert len((tmp_path / "calls").read_text().splitlines()) == 1
@@ -160,7 +161,7 @@ def test_one_vm_does_both_halves_when_both_are_asked_for(tmp_path: Path) -> None
 def test_the_table_of_cpus_is_a_stage_of_its_own(tmp_path: Path) -> None:
     out, home = tmp_path / "out", tmp_path / "home"
     home.mkdir()
-    asked = ["--ref", "abc", "--stages", "nested-scaling"]
+    asked = ["--ref", "abc", "--stages", "nested-scaling", "--product", "hasura"]
     env = os.environ | {"SPOT_BENCH": "true", "OUT": str(out)}
     subprocess.run(["bash", str(BENCH / "timing.sh"), *asked], check=True, env=env)
     (home / "step.sh").write_text('step() { echo "$1" >> ~/steps; }; finish() { :; }\n')
@@ -168,6 +169,24 @@ def test_the_table_of_cpus_is_a_stage_of_its_own(tmp_path: Path) -> None:
     subprocess.run(job, check=True, env=os.environ | {"HOME": str(home), "REF": "abc"})
     steps = (home / "steps").read_text().split()
     assert steps == ["setup", "smoke-nested-scaling", "nested-scaling"]
+
+
+def _timing(tmp_path: Path, *asked: str) -> subprocess.CompletedProcess[str]:
+    env = os.environ | {"SPOT_BENCH": "true", "OUT": str(tmp_path / "out")}
+    command = ["bash", str(BENCH / "timing.sh"), "--ref", "abc", *asked]
+    return subprocess.run(command, capture_output=True, text=True, env=env, check=False)
+
+
+def test_a_nested_stage_names_what_provisa_is_compared_with(tmp_path: Path) -> None:
+    refused = _timing(tmp_path, "--stages", "nested-index")
+    assert refused.returncode == 2 and "--product postgraphile" in refused.stdout
+    for stage in ("nested", "nested-detail"):
+        alone = _timing(tmp_path, "--stages", stage, "--product", "postgraphile")
+        assert alone.returncode == 2 and "of Hasura alone" in alone.stdout
+    asked = ("--stages", "nested-index", "--product", "postgraphile", "--product", "hasura")
+    assert _timing(tmp_path, *asked).returncode == 0
+    job = (tmp_path / "out" / "timing-job.sh").read_text()
+    assert "PRODUCTS=\\ --product\\ postgraphile\\ --product\\ hasura\n" in job
 
 
 def test_before_and_after_has_the_servers_cpu(tmp_path: Path) -> None:

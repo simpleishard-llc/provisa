@@ -7,8 +7,9 @@
 # NOTICE: Use of this software for training artificial intelligence or
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
-"""The nested reads Provisa and Hasura are compared on (REQ-2396, amended 2026-12-13: repeated
-queries with changing variables in different shapes), over the NYC TLC tables.
+"""The nested reads Provisa is compared on with Hasura and PostGraphile (REQ-2396, amended
+2026-12-13: repeated queries with changing variables in different shapes; amended 2026-12-15: every
+form against both), over the NYC TLC tables.
 
 A form is written once, as a tree of reads (``Read``), and spelled for each product from it
 (``spell``): with its values as GraphQL variables, or written in the query's text. An answer is
@@ -32,7 +33,12 @@ The eight forms, by the number the requirement's brief gives them (``KINDS``):
 
 ``draw`` takes a request's values from the keys in the data (``Keys``), by a generator the caller
 seeds: zones weighted by their trips, trip ids, dates, limits from a small set. Nothing about a
-product enters a draw, so both products are sent the same values in the same order.
+product enters a draw, so every product is sent the same values in the same order.
+
+PostGraphile answers a list as a connection (``nodes``), filters with the connection-filter plugin
+(``filter``, its operators named in words) and orders by an enum of each column
+(``competitors/postgraphile``). Its relationships are the smart tags of
+``postgraphile.tags.json5``, named by its default inflection.
 """
 
 # Requirements: REQ-2396, REQ-2404
@@ -54,14 +60,17 @@ import competitor_volume as cv
 import configurations as cf
 import tlc
 
-PRODUCTS = ("provisa", "hasura")
+# The products Provisa is compared with on the nested forms. A run names one or both of them.
+COMPETITORS = ("hasura", "postgraphile")
+PRODUCTS = ("provisa", *COMPETITORS)
 TRIP_COLUMNS = cv.TRIP_FORM_COLUMNS
 ZONE_COLUMNS = cv.ZONE_FORM_COLUMNS
 DROPOFF_ZONE = "dropoff_zone_id"
 PICKED_UP_AT = "pickup_datetime"
 
 # What each product calls a root field and a relationship. Provisa's are given to the relationships
-# of its config (``add_relationships``), Hasura's to its metadata (``add_hasura_relationships``).
+# of its config (``add_relationships``), Hasura's to its metadata (``add_hasura_relationships``),
+# PostGraphile's are its default inflection of the smart tags' foreign keys.
 NAMES: dict[str, dict[str, str]] = {
     "provisa": {
         "zones": "pb__taxiZones",
@@ -85,10 +94,28 @@ NAMES: dict[str, dict[str, str]] = {
         "parents": "bench_parents",
         "children": "children",
     },
+    "postgraphile": {
+        "zones": "allTaxiZones",
+        "trips": "allTaxiTrips",
+        "pickups": "taxiTripsByPickupZoneId",
+        "dropoffs": "taxiTripsByDropoffZoneId",
+        "pickup_zone": "taxiZoneByPickupZoneId",
+        "dropoff_zone": "taxiZoneByDropoffZoneId",
+        "parents": "allBenchParents",
+        "children": "benchChildrenByOfParent",
+    },
 }
 TYPES = {
     "provisa": {"int": "Int", "timestamp": "DateTime"},
     "hasura": {"int": "Int", "timestamp": "timestamp"},
+    "postgraphile": {"int": "Int", "timestamp": "Datetime"},
+}
+# PostGraphile's connection-filter operators, by the name the forms give each.
+FILTER_OPERATORS = {
+    "eq": "equalTo",
+    "gt": "greaterThan",
+    "gte": "greaterThanOrEqualTo",
+    "lt": "lessThan",
 }
 
 NOT_EXPRESSIBLE: dict[tuple[str, str], str] = {
@@ -158,7 +185,7 @@ class Read:
 
 
 def _styled(product: str, name: str) -> str:
-    return cv.camel(name) if product == "provisa" else name
+    return name if product == "hasura" else cv.camel(name)
 
 
 def _literal(value: Any) -> str:
@@ -178,26 +205,34 @@ class _Speller:
         self.used[v.name] = v
         return f"${v.name}" if self.values is None else _literal(self.values[v.name])
 
+    def operator(self, op: str) -> str:
+        if self.product == "postgraphile":
+            return FILTER_OPERATORS[op]
+        return op if self.product == "provisa" else f"_{op}"
+
     def conditions(self, where: Iterable[Where]) -> str:
-        """``{column: {op: value, op: value}}``, the conditions of one column together."""
+        """``{column: {op: value, op: value}}``, the conditions of one column together. Rows
+        ``through`` a relationship are any of its rows on PostGraphile (``some``), as they are
+        on the others without saying so."""
         own: dict[str, list[str]] = {}
         through: dict[str, list[Where]] = {}
         for w in where:
             if w.through is not None:
                 through.setdefault(w.through, []).append(Where(w.column, w.op, w.value))
                 continue
-            op = w.op if self.product == "provisa" else f"_{w.op}"
             own.setdefault(_styled(self.product, w.column), []).append(
-                f"{op}: {self.value(w.value)}"
+                f"{self.operator(w.op)}: {self.value(w.value)}"
             )
         parts = [f"{column}: {{{', '.join(ops)}}}" for column, ops in own.items()]
-        parts += [
-            f"{NAMES[self.product][name]}: {self.conditions(conditions)}"
-            for name, conditions in through.items()
-        ]
+        for name, conditions in through.items():
+            inner = self.conditions(conditions)
+            inner = f"{{some: {inner}}}" if self.product == "postgraphile" else inner
+            parts.append(f"{NAMES[self.product][name]}: {inner}")
         return "{" + ", ".join(parts) + "}"
 
-    def read(self, r: Read) -> str:
+    def arguments(self, r: Read) -> list[str]:
+        if self.product == "postgraphile":
+            return self.connection_arguments(r)
         args = []
         if r.where:
             args.append(f"where: {self.conditions(r.where)}")
@@ -206,12 +241,34 @@ class _Speller:
             args.append(f"order_by: {by[0] if len(by) == 1 else '[' + ', '.join(by) + ']'}")
         if r.limit is not None:
             args.append(f"limit: {self.value(r.limit)}")
+        return args
+
+    def connection_arguments(self, r: Read) -> list[str]:
+        """PostGraphile's: ``filter``, ``orderBy`` (each column's ``_ASC``) and ``first``."""
+        args = []
+        if r.where:
+            args.append(f"filter: {self.conditions(r.where)}")
+        if r.order:
+            args.append(f"orderBy: [{', '.join(f'{c.upper()}_ASC' for c in r.order)}]")
+        if r.limit is not None:
+            args.append(f"first: {self.value(r.limit)}")
+        return args
+
+    def read(self, r: Read) -> str:
+        args = self.arguments(r)
         fields = [_styled(self.product, c) for c in r.columns] + [self.read(u) for u in r.under]
         if r.total_of is not None and self.product == "hasura":
             name = NAMES["hasura"]["pickups_aggregate"]
             fields.append(f"{name} {{ {self.aggregate(r.total_of)} }}")
+        if r.total_of is not None and self.product == "postgraphile":
+            name = NAMES["postgraphile"]["pickups"]
+            column = _styled(self.product, r.total_of)
+            fields.append(f"{name} {{ totalCount aggregates {{ sum {{ {column} }} }} }}")
         named = NAMES[self.product][r.name] + (f"({', '.join(args)})" if args else "")
-        return f"{named} {{ {' '.join(fields)} }}"
+        selected = " ".join(fields)
+        if self.product == "postgraphile" and r.many:
+            return f"{named} {{ nodes {{ {selected} }} }}"
+        return f"{named} {{ {selected} }}"
 
     def aggregate(self, column: str) -> str:
         return f"aggregate {{ count sum {{ {_styled(self.product, column)} }} }}"
@@ -232,7 +289,7 @@ class _Speller:
 
 
 # --------------------------------------------------------------------------------------------
-# An answer, in one shape for both products
+# An answer, in one shape for every product
 # --------------------------------------------------------------------------------------------
 
 
@@ -241,16 +298,26 @@ def _level(product: str, r: Read, held: Any, beside: Any) -> Any:
     total when it has one, then each level under it. A list with no order is sorted."""
     if not r.many:
         return None if held is None else _row(product, r, held, beside)
-    rows = [_row(product, r, row, beside) for row in held]
+    listed = held["nodes"] if product == "postgraphile" else held
+    rows = [_row(product, r, row, beside) for row in listed]
     return rows if r.order else sorted(rows, key=repr)
+
+
+def _total(product: str, r: Read, row: Mapping[str, Any], beside: Any) -> list[Any]:
+    """The count and the total of the row's trips, as the product sent them."""
+    column = _styled(product, r.total_of or "")
+    if product == "postgraphile":
+        connection = row[NAMES["postgraphile"]["pickups"]]
+        return [connection["totalCount"], cc.norm(connection["aggregates"]["sum"][column])]
+    total = beside if product == "provisa" else row[NAMES["hasura"]["pickups_aggregate"]]
+    figures = total["aggregate"]
+    return [figures["count"], cc.norm(figures["sum"][column])]
 
 
 def _row(product: str, r: Read, row: Mapping[str, Any], beside: Any) -> tuple[Any, ...]:
     out = [cc.norm(row[_styled(product, c)]) for c in r.columns]
     if r.total_of is not None:
-        total = beside if product == "provisa" else row[NAMES["hasura"]["pickups_aggregate"]]
-        figures = total["aggregate"]
-        out += [figures["count"], cc.norm(figures["sum"][_styled(product, r.total_of)])]
+        out += _total(product, r, row, beside)
     return (*out, *(_level(product, u, row[NAMES[product][u.name]], None) for u in r.under))
 
 

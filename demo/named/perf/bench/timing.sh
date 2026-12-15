@@ -8,7 +8,8 @@
 # role_table.py (both roles at every size), "pgjson" pg_json_forms.py (PostgreSQL writing the JSON
 # against the encoder), "scaling" scaling_table.py (1 to 8 product cores, which needs 16 physical
 # ones: --machine n2-standard-32), "nested" nested_bench.py (the nested reads against Hasura alone;
-# n2-standard-32 too). One VM lives four hours at most, so each of these is a run of its own, and
+# n2-standard-32 too). Every nested stage names what Provisa is compared with: --product hasura,
+# --product postgraphile, or both; "nested" and "nested-detail" are of Hasura alone. One VM lives four hours at most, so each of these is a run of its own, and
 # "nested" is two, one after the other: its tables, then, over them, the breakdown of every slower
 # case and the scaling table ("nested-detail", which TABLES=DIR starts alone over fetched tables).
 # --stages 'nested nested-detail' is both on one VM, with --parts the tables it needs ('lean
@@ -29,7 +30,12 @@
 # the bench of --ref: the same run before and after a change. --parts makes only some tables of the
 # stage "nested", and with it the second half is left to a run of its own. The whole nested comparison is
 #
-#   demo/named/perf/bench/timing.sh --ref SHA --stages nested --machine n2-standard-32
+#   demo/named/perf/bench/timing.sh --ref SHA --stages nested --product hasura --machine n2-standard-32
+#
+# and the rounds with and without the child keys' indexes against PostGraphile
+#
+#   demo/named/perf/bench/timing.sh --ref SHA --stages nested-index --product postgraphile \
+#     --machine n2-standard-32
 #
 # The VM is created, used and deleted by spot-bench.sh (Spot, 4 h max run, termination DELETE, a
 # trap that deletes it on any exit and lists instances and disks afterwards). Results land in
@@ -50,6 +56,12 @@ while [ $# -gt 0 ]; do case $1 in
 [ -n "$REF" ] || { echo "--ref SHA is required (a pushed commit)"; exit 2; }
 for stage in $STAGES; do case $stage in lean|observed|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling|nested-index|raw) ;; *) echo "bad stage $stage"; exit 2;; esac; done
 [ -n "$STAGES" ] || { echo "--stages names no stage"; exit 2; }
+case " $STAGES " in *" nested"*)
+  [ -n "$PRODUCTS" ] || { echo "a nested stage needs --product hasura and/or --product postgraphile"; exit 2; }
+  case "$PRODUCTS" in *postgraphile*) case " $STAGES " in *" nested "*|*" nested-detail "*)
+    echo "the stages nested and nested-detail are of Hasura alone (nested_bench.WITH_HASURA_ALONE)"; exit 2;;
+  esac;; esac;;
+esac
 DATE=$(date +%Y%m%d)
 OUT=${OUT:-$HOME/provisa-agent-logs/bench-timing-$DATE-$(date +%H%M%S)}
 

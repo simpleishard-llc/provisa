@@ -98,6 +98,11 @@ def test_both_products_spell_the_many_parents() -> None:
         "query { bench_parents(where: {rank: {_gte: 5, _lt: 25}}, order_by: {parent_id: asc}) "
         "{ parent_id rank name children(order_by: {child_id: asc}) { child_id amount label } } }"
     )
+    assert nf.spelled("postgraphile", kind, values, True)["query"] == (
+        "query { allBenchParents(filter: {rank: {greaterThanOrEqualTo: 5, lessThan: 25}}, "
+        "orderBy: [PARENT_ID_ASC]) { nodes { parentId rank name benchChildrenByOfParent("
+        "orderBy: [CHILD_ID_ASC]) { nodes { childId amount label } } } } }"
+    )
 
 
 def test_the_tables_of_every_form_and_the_mix_have_none_of_the_many_parents() -> None:
@@ -195,7 +200,8 @@ def test_the_report_has_the_median_the_spread_and_each_timeout(tmp_path: Path) -
     gate = [{"form": "zone_trips_1", "draws": [], "failed": {"hasura": "no answer"}, "late": []}]
     without = [_round(tmp_path / "n1", [_step("provisa", 20.0, 50), late], gate)]
     said = nr.report({"indexed": indexed, "no index": without})
-    assert "Rounds: indexed 3, no index 1. A request has 30 s." in said
+    assert "Rounds: indexed 3, no index 1. A request has 30 s. Provisa against Hasura." in said
+    assert "| Hasura | indexed | 1 | 1 | 1 |" in said
     assert (
         "| zone_trips_1 | 1 | 2.00 (1.00 to 4.00) | 3.00 (3.00 to 3.00) | 200 (100 to 300) | "
         "90.0 (90.0 to 90.0) | 20.0 (20.0 to 20.0) | over 30 s (over 30 s to over 30 s) | "
@@ -205,17 +211,45 @@ def test_the_report_has_the_median_the_spread_and_each_timeout(tmp_path: Path) -
     assert "| no index | lean 1 | zone_trips_1 | Hasura |" in said
 
 
+def test_the_report_is_of_the_products_the_rounds_played(tmp_path: Path) -> None:
+    def three(at: str, provisa: float) -> Path:
+        steps = [_step("provisa", provisa, 100), _step("hasura", 2.0, 90)]
+        return _round(tmp_path / at, [*steps, _step("postgraphile", 3.0, 120)])
+
+    said = nr.report({"indexed": [three("i", 1.0)], "no index": [three("n", 9.0)]})
+    assert "Provisa against Hasura and PostGraphile." in said
+    assert (
+        "| indexed: Provisa p50 ms | indexed: Hasura p50 ms | indexed: PostGraphile p50 ms |"
+        in (said)
+    )
+    assert "| Hasura | indexed | 1 | 1 | 1 |" in said
+    assert "| PostGraphile | indexed | 1 | 0 | 1 |" in said
+    # behind PostGraphile on its requests a second alone with the index, behind both without
+    assert (
+        "| zone_trips_1 | 1 | PostGraphile | 1.00 (1.00 to 1.00) | 2.00 (2.00 to 2.00) | 3.00 (3.00 to 3.00) |"
+        in said
+    )
+    assert (
+        "| zone_trips_1 | 1 | Hasura, PostGraphile | 9.00 (9.00 to 9.00) | 2.00 (2.00 to 2.00) | 3.00 (3.00 to 3.00) |"
+        in said
+    )
+
+
 def test_a_case_of_one_product_alone_is_an_error(tmp_path: Path) -> None:
     part = {"steps": [_step("provisa", 1.0, 1.0)]}
     with pytest.raises(ValueError, match="alone"):
         nr.cases([part])
+    both = {"steps": [_step("provisa", 1.0, 1.0), _step("hasura", 1.0, 1.0)]}
+    missing = {"steps": [_step("postgraphile", 1.0, 1.0, form="zone_trips_100")]}
+    with pytest.raises(ValueError, match="alone"):
+        nr.cases([both, missing])
 
 
 def test_level_is_neither_figure_worse() -> None:
     def ahead(p: tuple[float | None, float], h: tuple[float | None, float]) -> bool:
         return nr.Played(
             {"provisa": [_step("provisa", *p)], "hasura": [_step("hasura", *h)]}
-        ).ahead()
+        ).ahead("hasura")
 
     assert ahead((1.0, 10), (2.0, 10)) and ahead((5.0, 1), (None, 0))
     assert not ahead((1.0, 9), (2.0, 10)) and not ahead((None, 0), (5.0, 1))
