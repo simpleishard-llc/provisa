@@ -1,0 +1,356 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2404: a GraphQL read of a MySQL, SQL Server or Oracle source is kept for the compiled
+HTTP adapter, its statement run by the source's own Python driver, and answered and recorded as
+Python answers and records it.
+
+A server of its own (its control plane on a PostgreSQL of the test's own) reads a table of each
+source on the test stack, one heavy service per test. Each request is sent both ways, as in
+tests/unit/test_http_graphql_adapter.py: one with a ``baggage`` header is always Python's."""
+
+# Requirements: REQ-2404
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from typing import Any, NamedTuple
+
+import psycopg
+import pytest
+
+from tests import source_login
+from tests.embedded_pg import PASSWORD, ROLE
+from tests.integration.worker_boot_harness import WorkerBoot, _config
+from tests.unit.test_http_graphql_adapter import _PYTHONS, Records, _ask, _kept, _state
+
+pytestmark = [pytest.mark.integration]
+
+
+class Source(NamedTuple):
+    """One kind of source: its config, the schema and table the model names, and how the test
+    seeds and changes it (``run`` takes statements in the source's own SQL)."""
+
+    config: dict[str, Any]
+    schema: str
+    table: str
+    seed: list[str]
+    drop: str
+    run: Callable[[list[str]], None]
+
+
+def _mariadb() -> Source:
+    import pymysql
+
+    port = int(os.environ["MARIADB_PORT"])
+
+    def run(statements: list[str]) -> None:
+        conn = pymysql.connect(
+            host="localhost",
+            port=port,
+            user="root",
+            password="provisa",
+            database="provisa",
+            autocommit=True,
+        )
+        try:
+            with conn.cursor() as cur:
+                for statement in statements:
+                    cur.execute(statement)
+        finally:
+            conn.close()
+
+    drop = "DROP TABLE IF EXISTS kept_parcels"
+    return Source(
+        {
+            "type": "mariadb",
+            "host": "localhost",
+            "port": port,
+            "database": "provisa",
+            "username": "root",
+            "password": "provisa",
+        },
+        "provisa",
+        "kept_parcels",
+        [
+            drop,
+            "CREATE TABLE kept_parcels (id INT PRIMARY KEY, label VARCHAR(40), "
+            "weight DECIMAL(10,2), ratio DOUBLE, sent DATETIME(3), seen DATE)",
+            "INSERT INTO kept_parcels VALUES "
+            "(1, 'Ün\"it\\\\', 17.70, 1.72, '2024-01-01 01:17:43.500', '2024-01-01'), "
+            "(2, NULL, NULL, NULL, NULL, NULL), "
+            "(3, '', -0.50, 1e-7, '1999-12-31 23:59:59.000', '1999-12-31')",
+        ],
+        drop,
+        run,
+    )
+
+
+def _sqlserver() -> Source:
+    import pyodbc
+
+    port = int(os.environ["SQLSERVER_PORT"])
+
+    def run(statements: list[str]) -> None:
+        conn = pyodbc.connect(
+            "DRIVER={ODBC Driver 18 for SQL Server};"
+            f"SERVER=localhost,{port};DATABASE=master;UID=sa;PWD=Provisa_2026!;"
+            "TrustServerCertificate=yes",
+            autocommit=True,
+        )
+        try:
+            cur = conn.cursor()
+            for statement in statements:
+                cur.execute(statement)
+        finally:
+            conn.close()
+
+    drop = "DROP TABLE IF EXISTS kept_parcels"
+    return Source(
+        {
+            "type": "sqlserver",
+            "host": "localhost",
+            "port": port,
+            "database": "master",
+            "username": "sa",
+            "password": "Provisa_2026!",
+        },
+        "dbo",
+        "kept_parcels",
+        [
+            drop,
+            "CREATE TABLE kept_parcels (id INT PRIMARY KEY, label NVARCHAR(40), "
+            "weight DECIMAL(10,2), ratio FLOAT, sent DATETIME2(3), seen DATE)",
+            "INSERT INTO kept_parcels VALUES "
+            "(1, N'Ün\"it\\', 17.70, 1.72, '2024-01-01 01:17:43.500', '2024-01-01'), "
+            "(2, NULL, NULL, NULL, NULL, NULL), "
+            "(3, N'', -0.50, 1e-7, '1999-12-31 23:59:59.000', '1999-12-31')",
+        ],
+        drop,
+        run,
+    )
+
+
+def _oracle() -> Source:
+    import oracledb  # pyright: ignore[reportMissingImports]
+
+    port = int(os.environ["ORACLE_PORT"])
+
+    def run(statements: list[str]) -> None:
+        dsn = oracledb.makedsn("localhost", port, service_name="FREEPDB1")
+        conn = oracledb.connect(user="system", password="provisa", dsn=dsn)
+        conn.autocommit = True
+        try:
+            cur = conn.cursor()
+            for statement in statements:
+                cur.execute(statement)
+        finally:
+            conn.close()
+
+    drop = (
+        "BEGIN EXECUTE IMMEDIATE 'DROP TABLE KEPT_PARCELS'; EXCEPTION WHEN OTHERS THEN "
+        "IF SQLCODE != -942 THEN RAISE; END IF; END;"
+    )
+    return Source(
+        {
+            "type": "oracle",
+            "host": "localhost",
+            "port": port,
+            "database": "FREEPDB1",
+            "username": "system",
+            "password": "provisa",
+        },
+        "SYSTEM",
+        # Named as Oracle stored it (unquoted at CREATE: upper case); Provisa quotes every
+        # Oracle identifier (REQ-1730).
+        "KEPT_PARCELS",
+        [
+            drop,
+            "CREATE TABLE KEPT_PARCELS (ID NUMBER(10) PRIMARY KEY, LABEL VARCHAR2(40), "
+            "WEIGHT NUMBER(10,2), RATIO BINARY_DOUBLE, SENT TIMESTAMP(3), SEEN DATE)",
+            "INSERT INTO KEPT_PARCELS VALUES (1, 'Ün\"it\\', 17.70, 1.72, "
+            "TIMESTAMP '2024-01-01 01:17:43.500', DATE '2024-01-01')",
+            "INSERT INTO KEPT_PARCELS VALUES (2, NULL, NULL, NULL, NULL, NULL)",
+            "INSERT INTO KEPT_PARCELS VALUES (3, NULL, -0.50, 1e-7, "
+            "TIMESTAMP '1999-12-31 23:59:59.000', DATE '1999-12-31')",
+        ],
+        drop,
+        run,
+    )
+
+
+_SOURCES: dict[str, tuple[Callable[[], Source], Any]] = {
+    "mysql": (_mariadb, pytest.mark.requires_mariadb),
+    "sqlserver": (_sqlserver, pytest.mark.requires_sqlserver),
+    "oracle": (_oracle, pytest.mark.requires_oracle),
+}
+
+#: The table's columns as the model types them.
+_COLUMNS = {
+    "id": "integer",
+    "label": "varchar",
+    "weight": "decimal(10,2)",
+    "ratio": "double",
+    "sent": "timestamp",
+    "seen": "date",
+}
+
+
+@pytest.fixture(scope="module")
+def postgres() -> Iterator[Any]:
+    """A PostgreSQL of the test's own for the control plane, with the login sources sign in
+    as."""
+    from tests.embedded_pg import start_local_postgres
+
+    pg = start_local_postgres()
+    try:
+        with psycopg.connect(pg.dsn(), autocommit=True) as conn:
+            for statement in source_login.create_statements("provisa"):
+                conn.execute(statement)
+        yield pg
+    finally:
+        pg.stop()
+
+
+@contextmanager
+def _launched(postgres: Any, source: Source, database: str) -> Iterator[WorkerBoot]:
+    config = _config("127.0.0.1", postgres.port, database)
+    far = {**source.config, "id": "far", "gql_naming_convention": "hasura-default"}
+    seen = ["org_admin", "analyst", "restricted"]
+    parcels = {
+        "source_id": "far",
+        "domain_id": "sales",
+        "schema": source.schema,
+        "table": source.table,
+        "alias": "parcels",
+        "columns": [
+            {
+                "name": name,
+                "data_type": data_type,
+                "visible_to": seen,
+                "is_primary_key": name == "id",
+                **(
+                    {
+                        "masks": [
+                            {"to": ["org_admin", "analyst"], "mask": None},
+                            {"mask": {"type": "constant", "value": "***"}},
+                        ]
+                    }
+                    if name == "label"
+                    else {}
+                ),
+            }
+            for name, data_type in _COLUMNS.items()
+        ],
+    }
+    boot = WorkerBoot(
+        1,
+        pg_host="127.0.0.1",
+        pg_port=postgres.port,
+        pg_user=ROLE,
+        pg_password=PASSWORD,
+        app="tests.kept_reads_main:app",
+        database=database,
+        extra_config={
+            "sources": [*config["sources"], far],
+            "tables": [*config["tables"], parcels],
+            "roles": [
+                {
+                    "id": "restricted",
+                    "description": "Test role.",
+                    "capabilities": ["query_development"],
+                    "domain_access": ["*"],
+                }
+            ],
+            "rls_rules": [
+                {
+                    "description": "Test rule.",
+                    "table_id": "parcels",
+                    "role_id": "restricted",
+                    "filter": "id < 3",
+                }
+            ],
+        },
+        env={"PROVISA_REDIRECT_ENABLED": "false"},
+    )
+    source.run(source.seed)
+    boot.create_database()
+    try:
+        boot.start()
+        boot.wait_all_ready(timeout=300)
+        yield boot
+    finally:
+        print(boot.log_text()[-6000:])
+        boot.cleanup()
+        boot.drop_database()
+        source.run([source.drop])
+
+
+_READS: dict[str, tuple[str, dict[str, Any] | None]] = {
+    "rows": (
+        "{ parcels(order_by: {id: asc}) { id label weight ratio sent seen } }",
+        None,
+    ),
+    "limited by a variable": (
+        "query($n: Int!) { parcels(order_by: {id: asc}, limit: $n) { id label } }",
+        {"n": 2},
+    ),
+    "a bound number": (
+        "query($id: Int!) { parcels(where: {id: {_eq: $id}}) { id weight } }",
+        {"id": 1},
+    ),
+    "one row by its key": (
+        "query($id: Int!) { parcels_by_pk(id: $id) { id label sent } }",
+        {"id": 1},
+    ),
+    "no row by its key": ("{ parcels_by_pk(id: 99) { id } }", None),
+    "an aggregate": ("{ parcels_aggregate { aggregate { count max { id } } } }", None),
+}
+
+
+def _each_source() -> list[Any]:
+    return [pytest.param(name, marks=mark, id=name) for name, (_, mark) in _SOURCES.items()]
+
+
+@pytest.mark.parametrize("kind", _each_source())
+def test_a_read_of_the_source_is_kept_and_answered_as_python_answers_it(postgres, kind):
+    source = _SOURCES[kind][0]()
+    with _launched(postgres, source, f"provisa_kept_{kind}") as server:
+        records = Records(server)
+        for role in ("analyst", "restricted"):
+            for name, (query, variables) in _READS.items():
+                pythons = _ask(server, query, variables, role=role, **_PYTHONS)
+                assert pythons.status == 200, (name, role, pythons)
+                assert "errors" not in json.loads(pythons.body), (name, role, pythons)
+                _kept(server, query, variables, role=role)
+                records.settled()
+
+                served = _state(server)["served"]
+                assert _ask(server, query, variables, role=role) == pythons, (name, role)
+                assert _state(server)["served"] == served + 1, (name, role)
+                kept = records.take(2)
+                _ask(server, query, variables, role=role, **_PYTHONS)
+                assert kept == records.take(2), (name, role)
+
+        # The restricted role reads less: the rows its rule leaves, its label masked.
+        rows = json.loads(_ask(server, _READS["rows"][0], role="restricted").body)
+        assert [r["id"] for r in rows["data"]["parcels"]] == [1, 2]
+        assert {r["label"] for r in rows["data"]["parcels"]} == {"***"}
+
+        # A statement the source refuses: the adapter hands the request to Python, which
+        # answers with the driver's own error, as for a request that was never kept.
+        query, variables = _READS["rows"]
+        _kept(server, query, variables)
+        source.run([source.drop])
+        pythons = _ask(server, query, variables, **_PYTHONS)
+        assert "errors" in json.loads(pythons.body), pythons
+        assert _ask(server, query, variables) == pythons

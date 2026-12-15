@@ -197,20 +197,18 @@ mod here {
     }
 
     /// The runs waiting for one of the threads of Python's that run a source's statements.
-    struct Waiting {
+    struct Runs {
         jobs: Mutex<VecDeque<Job>>,
         any: Condvar,
         closed: AtomicBool,
         cancels: Arc<Cancels>,
     }
 
-    impl Waiting {
+    impl Runs {
         fn held(&self) -> std::sync::MutexGuard<'_, VecDeque<Job>> {
             self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
         }
-    }
 
-    impl Waiting {
         fn closed(&self) -> bool {
             self.closed.load(Ordering::Acquire)
         }
@@ -218,7 +216,7 @@ mod here {
 
     /// One root field's statement, run from its source's line.
     struct Lined {
-        line: Arc<Waiting>,
+        line: Arc<Runs>,
         reader: Arc<Py<PyAny>>,
     }
 
@@ -247,13 +245,13 @@ mod here {
     /// A source's statements as its Python driver runs them: the line Python's threads take each
     /// run from (REQ-2404).
     #[pyclass(name = "Line", module = "provisa._encoders.http_graphql", frozen)]
-    pub struct PyLine(Arc<Waiting>);
+    pub struct PyLine(Arc<Runs>);
 
     #[pymethods]
     impl PyLine {
         #[new]
         fn new(adapter: &PyAdapter) -> Self {
-            Self(Arc::new(Waiting {
+            Self(Arc::new(Runs {
                 jobs: Mutex::default(),
                 any: Condvar::new(),
                 closed: AtomicBool::new(false),
@@ -514,9 +512,9 @@ mod here {
     }
 
     /// What runs a root field's statement.
-    enum Runs {
+    enum Runner {
         Pg { lender: Py<PyLender>, encoder: Arc<dyn Encoder> },
-        Python { line: Arc<Waiting>, reader: Arc<Py<PyAny>>, list: bool },
+        Python { line: Arc<Runs>, reader: Arc<Py<PyAny>>, list: bool },
     }
 
     /// One root field of a kept read.
@@ -524,7 +522,7 @@ mod here {
     pub struct PyField {
         open: Vec<u8>,
         template: Py<PyTemplate>,
-        runs: Runs,
+        runs: Runner,
         cut_at: Option<u64>,
         record: Option<Py<PyAny>>,
     }
@@ -550,7 +548,7 @@ mod here {
             let field = Arc::new(KeptField::new(columns, kind, limit, alias, read)?);
             let to_one = Arc::new(to_one.into_iter().map(|(path, warning)| (path, warning.into())).collect());
             let encoder = Arc::new(Written { field, to_one });
-            Ok(Self { open, template, runs: Runs::Pg { lender, encoder }, cut_at, record })
+            Ok(Self { open, template, runs: Runner::Pg { lender, encoder }, cut_at, record })
         }
 
         /// A root field whose statement the source's Python driver runs, taken from `line`
@@ -566,7 +564,7 @@ mod here {
             cut_at: Option<u64>,
             record: Option<Py<PyAny>>,
         ) -> Self {
-            let runs = Runs::Python { line: line.0.clone(), reader: Arc::new(reader), list };
+            let runs = Runner::Python { line: line.0.clone(), reader: Arc::new(reader), list };
             Self { open, template, runs, cut_at, record }
         }
     }
@@ -623,11 +621,11 @@ mod here {
                 .map(|field| {
                     let field = field.get();
                     let run = match &field.runs {
-                        Runs::Pg { lender, encoder } => Run::Pg {
+                        Runner::Pg { lender, encoder } => Run::Pg {
                             connections: Arc::new(Lends { lender: lender.clone_ref(py), returned: adapter.1.clone() }),
                             encoder: encoder.clone(),
                         },
-                        Runs::Python { line, reader, list } => Run::Python {
+                        Runner::Python { line, reader, list } => Run::Python {
                             statements: Arc::new(Lined { line: line.clone(), reader: reader.clone() }),
                             list: *list,
                         },

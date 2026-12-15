@@ -473,6 +473,7 @@ impl Source {
         let Some(Started { mut parts, run }) = statements.start(values, limits.until) else {
             return Err(Stopped::Python);
         };
+        let until = limits.until;
         loop {
             let over = limits.over;
             let part = tokio::select! {
@@ -487,7 +488,7 @@ impl Source {
                     }));
                 }
                 // Python's own deadline is the same: its statement is cancelled there.
-                () = sleep_until(limits.until.into()) => return Err(Stopped::Source(Failure::Deadline)),
+                () = sleep_until(until.into()) => return Err(Stopped::Source(Failure::Deadline)),
             };
             match part {
                 Some(Part::Text(text, read)) => {
