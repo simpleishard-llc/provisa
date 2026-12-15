@@ -47,11 +47,22 @@ def test_probe(control_plane, rep, burners):
     procs = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(burners)]
     db = control_plane.org()
     platform = control_plane.platform
-    writer = AuditWriter(interval_s=0.002, retry_s=0.05).start()
+    writer = AuditWriter(interval_s=0.002, retry_s=0.05)
+    sizes: list[int] = []
+    real_write = writer._write
+
+    async def counted(batch):
+        if batch:
+            sizes.append(len(batch))
+        return await real_write(batch)
+
+    writer._write = counted  # type: ignore[method-assign]
+    writer.start()
     main_tid = threading.get_native_id()
     try:
         writer.enqueue(_record(0, db, platform))
         assert writer.flush(10.0), writer.status()
+        sizes.clear()
         names = sorted(t.name for t in threading.enumerate())
         with heap_frozen_as_a_ready_worker_freezes_it():
             before = _tasks()
@@ -64,6 +75,7 @@ def test_probe(control_plane, rep, burners):
             proc_us = (time.process_time() - cpu) / RECORDS * 1e6
             wall_us = (time.perf_counter() - wall) / RECORDS * 1e6
             after = _tasks()
+            batches = len(sizes)
     finally:
         writer.close(10.0)
         for p in procs:
@@ -78,5 +90,33 @@ def test_probe(control_plane, rep, burners):
     detail = ", ".join(f"{tag}={us:.0f}" for us, tag, _ in per[:8])
     raise AssertionError(
         f"PROBE burners={burners} rep={rep} cpus={os.cpu_count()} proc={proc_us:.0f}us wall={wall_us:.0f}us "
-        f"threads={len(after)} py={names} | {detail}"
+        f"batches={batches} sizes={sorted(set(sizes))} threads={len(after)} py={names} | {detail}"
     )
+
+
+def test_profile_write(control_plane):
+    import asyncio
+    import cProfile
+    import io
+    import pstats
+
+    db = control_plane.org()
+    platform = control_plane.platform
+    writer = AuditWriter()
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(writer._write([_record(0, db, platform)]))
+    batches = [
+        [_record(start + n + 1, db, platform) for n in range(PER_BATCH)]
+        for start in range(0, RECORDS, PER_BATCH)
+    ]
+    prof = cProfile.Profile()
+    cpu = time.process_time()
+    prof.enable()
+    for batch in batches:
+        assert loop.run_until_complete(writer._write(batch)), writer.last_error
+    prof.disable()
+    per = (time.process_time() - cpu) / RECORDS * 1e6
+    loop.close()
+    out = io.StringIO()
+    pstats.Stats(prof, stream=out).sort_stats("cumulative").print_stats(45)
+    raise AssertionError(f"PROFILE {per:.0f}us/record\n{out.getvalue()}")
