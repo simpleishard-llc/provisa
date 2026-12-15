@@ -112,8 +112,8 @@ pub struct Pending {
     pub rows: Option<u64>,
     /// How old the rows are, in seconds, when the response cache answered the statement.
     pub cache_age: Option<u64>,
-    /// With it, the replicas that answer was built from, as the JSON its entry keeps.
-    pub cache_replicas: Option<Box<str>>,
+    /// With it, what each statement of that answer was read from: a list, as the JSON its entry keeps.
+    pub cache_reads: Option<Box<str>>,
 }
 
 /// Takes the records of one plan, each already complete but for its `Pending`.

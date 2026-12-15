@@ -12,7 +12,7 @@ use pyo3::types::{
     PyList, PyMemoryView, PyString, PyTime, PyTimeAccess, PyTuple, PyTzInfoAccess,
 };
 
-use crate::pyval::{Dec, Dt, Tz, Zone, P};
+use crate::pyval::{key_text, Dec, Dt, Tz, Zone, P};
 
 pub(crate) const DAY_US: i64 = 86_400_000_000;
 
@@ -208,14 +208,13 @@ impl<'py> Cells<'py> {
             return Ok(P::List(items));
         }
         if let Ok(d) = v.downcast::<PyDict>() {
-            if d.keys().iter().all(|k| k.is_instance_of::<PyString>()) {
-                let mut entries = Vec::with_capacity(d.len());
-                for (k, item) in d.iter() {
-                    let P::Str(key) = self.read(&k, None)? else { unreachable!("a str key") };
-                    entries.push((key, self.cell(&item, None, float4)?));
-                }
-                return Ok(P::Dict(entries));
+            let mut entries = Vec::with_capacity(d.len());
+            for (k, item) in d.iter() {
+                let key = key_text(self.read(&k, None)?)
+                    .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{e:?}")))?;
+                P::dict_set(&mut entries, key, self.cell(&item, None, float4)?);
             }
+            return Ok(P::Dict(entries));
         }
         let text: String = self.text_of.call1((v, kind))?.extract()?;
         Ok(P::Str(Cow::Owned(text.into_bytes())))

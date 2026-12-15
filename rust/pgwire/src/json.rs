@@ -1,8 +1,9 @@
-// json.dumps (default separators, ensure_ascii, allow_nan) of an Arrow value as to_pylist hands it
-// on: a struct as a dict in field order, a map as a list of (key, value) pairs, a list as a list.
+// The JSON of an Arrow value (pgtypes::json_text's, with no value built): json.dumps' separators,
+// text unescaped and a float that is not finite as a string, as PostgreSQL's JSON has them; a
+// struct and a map as an object, a list as an array.
 
 use arrow::array::*;
-use arrow::datatypes::DataType;
+use arrow::datatypes::{DataType, Field};
 
 use crate::fmt_num::float_repr;
 use crate::{EncErr, R};
@@ -25,23 +26,44 @@ pub fn check_dumpable(dt: &DataType) -> Result<(), ()> {
         | DataType::Utf8
         | DataType::LargeUtf8
         | DataType::Utf8View => Ok(()),
-        DataType::List(f) | DataType::LargeList(f) | DataType::FixedSizeList(f, _) => check_dumpable(f.data_type()),
+        DataType::List(f) | DataType::LargeList(f) | DataType::FixedSizeList(f, _) => check_field(f),
         DataType::Struct(fields) => {
             let mut names: Vec<&str> = fields.iter().map(|f| f.name().as_str()).collect();
             names.sort_unstable();
             if names.windows(2).any(|w| w[0] == w[1]) {
                 return Err(()); // to_pylist folds duplicate names into one key
             }
-            fields.iter().try_for_each(|f| check_dumpable(f.data_type()))
+            fields.iter().try_for_each(|f| check_field(f))
         }
-        DataType::Map(f, _) => check_dumpable(f.data_type()),
+        // a key that is no text is written as the text of it (pgtypes::json_text)
+        DataType::Map(f, _) => match f.data_type() {
+            DataType::Struct(kv) if kv.len() == 2 && *kv[0].data_type() == DataType::Utf8 => check_field(&kv[1]),
+            _ => Err(()),
+        },
         _ => Err(()),
     }
 }
 
-/// py_encode_basestring_ascii
+/// [`check_dumpable`] of a nested field: its values are its storage's, with no extension type.
+fn check_field(f: &Field) -> Result<(), ()> {
+    if crate::pyval::Ext::of(f) != crate::pyval::Ext::Plain {
+        return Err(());
+    }
+    check_dumpable(f.data_type())
+}
+
+/// A float as JSON holds it: one that is not finite is no JSON number, but its text.
+pub fn float(x: f64, out: &mut Vec<u8>) {
+    if x.is_finite() {
+        return float_repr(x, out);
+    }
+    out.push(b'"');
+    float_repr(x, out);
+    out.push(b'"');
+}
+
+/// A JSON string: its quote, its backslash and its control characters escaped.
 pub fn string(s: &str, out: &mut Vec<u8>) {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
     out.push(b'"');
     for c in s.chars() {
         match c {
@@ -52,16 +74,8 @@ pub fn string(s: &str, out: &mut Vec<u8>) {
             '\t' => out.extend_from_slice(b"\\t"),
             '\u{8}' => out.extend_from_slice(b"\\b"),
             '\u{c}' => out.extend_from_slice(b"\\f"),
-            ' '..='~' => out.push(c as u8),
-            _ => {
-                let mut units = [0u16; 2];
-                for u in c.encode_utf16(&mut units) {
-                    out.extend_from_slice(b"\\u");
-                    for shift in [12, 8, 4, 0] {
-                        out.push(HEX[((*u >> shift) & 15) as usize]);
-                    }
-                }
-            }
+            '\0'..='\x1f' => out.extend_from_slice(format!("\\u{:04x}", c as u32).as_bytes()),
+            _ => out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
         }
     }
     out.push(b'"');
@@ -122,11 +136,11 @@ pub fn dumps(arr: &dyn Array, i: usize, out: &mut Vec<u8>) -> R<()> {
         DataType::UInt16 => int!(UInt16Array),
         DataType::UInt32 => int!(UInt32Array),
         DataType::UInt64 => int!(UInt64Array),
-        DataType::Float32 => float_repr(
+        DataType::Float32 => float(
             arr.as_any().downcast_ref::<Float32Array>().unwrap().value(i) as f64,
             out,
         ),
-        DataType::Float64 => float_repr(arr.as_any().downcast_ref::<Float64Array>().unwrap().value(i), out),
+        DataType::Float64 => float(arr.as_any().downcast_ref::<Float64Array>().unwrap().value(i), out),
         DataType::Utf8 => string(arr.as_any().downcast_ref::<StringArray>().unwrap().value(i), out),
         DataType::LargeUtf8 => string(arr.as_any().downcast_ref::<LargeStringArray>().unwrap().value(i), out),
         DataType::Utf8View => string(arr.as_any().downcast_ref::<StringViewArray>().unwrap().value(i), out),
@@ -148,18 +162,16 @@ pub fn dumps(arr: &dyn Array, i: usize, out: &mut Vec<u8>) -> R<()> {
             let a = arr.as_any().downcast_ref::<MapArray>().unwrap();
             let o = a.value_offsets();
             let (keys, values) = (a.keys(), a.values());
-            out.push(b'[');
+            out.push(b'{');
             for j in o[i] as usize..o[i + 1] as usize {
                 if j > o[i] as usize {
                     out.extend_from_slice(b", ");
                 }
-                out.push(b'[');
                 dumps(keys.as_ref(), j, out)?;
-                out.extend_from_slice(b", ");
+                out.extend_from_slice(b": ");
                 dumps(values.as_ref(), j, out)?;
-                out.push(b']');
             }
-            out.push(b']');
+            out.push(b'}');
         }
         DataType::Null => out.extend_from_slice(b"null"),
         other => return Err(EncErr::Type(format!("Object of type {other} is not JSON serializable"))),

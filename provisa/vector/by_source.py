@@ -19,6 +19,16 @@ HOW MUCH AT ONCE. Every search of this server process shares one :class:`Room`: 
 columns of one source and AT_ONCE columns of all of them, however many searches are running. A slow
 source therefore holds its own places and leaves the others theirs.
 
+EACH ORG ITS SHARE. The places are shared out among the orgs searching: an org's share is AT_ONCE
+divided among the orgs holding or waiting for places, at least one. An org alone may take every
+place. An org below its share enters at once even when the room is full, so one more org asking is
+never left waiting behind another's slow databases; an org at or past its share waits for a free
+place, and a free place goes to the org holding fewest. A place is never taken back from a running
+column, so the room holds more than AT_ONCE only until the orgs past their share have given back
+the difference: at most AT_ONCE plus one share per org that came while the room was full.
+Provisa has no in-process request share to reuse: requests are shared out among orgs by the
+engine's resource groups (REQ-1040), the fewest-running-first pick this follows.
+
 HOW IT ENDS. Each column has a request deadline of its own
 (:class:`provisa.core.request_deadline.Deadline`), so ending a search ends its statements through the
 cancel each driver registered, as a request's expiry does. They are ended when the time given has
@@ -73,62 +83,80 @@ class SourceAnswer:
 
 
 class Room:
-    """The places work is done in: ``per_source`` for one source, ``in_all`` together. Asked for
-    and given back without waiting: ``start`` is called when its place is free, by whichever thread
-    freed it."""
+    """The places work is done in: ``per_source`` for one place (an org's source), ``in_all``
+    together, shared out among the orgs as the module says. Asked for and given back without
+    waiting: ``start`` is called when it is given a place, by whichever thread freed it."""
 
     def __init__(self, per_source: int, in_all: int) -> None:
         self._per_source = per_source
         self._in_all = in_all
         self._lock = threading.Lock()
-        self._waiting: list[tuple[Hashable, Callable[[], None]]] = []
+        self._waiting: list[tuple[Hashable, Hashable, Callable[[], None]]] = []
         self._inside: Counter[Hashable] = Counter()
+        self._org_inside: Counter[Hashable] = Counter()
 
     @property
     def taken(self) -> int:
         with self._lock:
             return self._inside.total()
 
-    def ask(self, source: Hashable, start: Callable[[], None]) -> None:
+    def ask(self, org: Hashable, place: Hashable, start: Callable[[], None]) -> None:
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
             with self._lock:
-                self._waiting.append((source, start))
+                self._waiting.append((org, place, start))
             self._admit()
 
-    def withdraw(self, source: Hashable, start: Callable[[], None]) -> bool:
+    def withdraw(self, org: Hashable, place: Hashable, start: Callable[[], None]) -> bool:
         """Whether ``start`` was still waiting; it is never called then."""
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
             with self._lock:
-                if (source, start) not in self._waiting:
+                if (org, place, start) not in self._waiting:
                     return False
-                self._waiting.remove((source, start))
+                self._waiting.remove((org, place, start))
                 return True
 
-    def leave(self, source: Hashable) -> None:
+    def leave(self, org: Hashable, place: Hashable) -> None:
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
             with self._lock:
-                self._inside[source] -= 1
-                if not self._inside[source]:
-                    del self._inside[source]
+                for counts, key in ((self._inside, place), (self._org_inside, org)):
+                    counts[key] -= 1
+                    if not counts[key]:
+                        del counts[key]
             self._admit()
 
     def _next(self) -> Callable[[], None] | None:
-        """The first waiting whose source has a free place, its place taken."""
+        """The waiting that may enter whose org holds fewest (the first asked among equals), its
+        place taken. It may enter when its place has room and either the room has a free place or
+        its org holds less than its share."""
         with self._lock:
-            if self._inside.total() >= self._in_all:
+            if not self._waiting:
                 return None
-            for at, (source, start) in enumerate(self._waiting):
-                if self._inside[source] < self._per_source:
-                    del self._waiting[at]
-                    self._inside[source] += 1
-                    return start
-            return None
+            orgs = set(self._org_inside).union(org for org, _, _ in self._waiting)
+            share = max(1, self._in_all // len(orgs))
+            full = self._inside.total() >= self._in_all
+            chosen: int | None = None
+            for at, (org, place, _start) in enumerate(self._waiting):
+                if self._inside[place] >= self._per_source:
+                    continue
+                if full and self._org_inside[org] >= share:
+                    continue
+                if (
+                    chosen is None
+                    or self._org_inside[org] < self._org_inside[self._waiting[chosen][0]]
+                ):
+                    chosen = at
+            if chosen is None:
+                return None
+            org, place, start = self._waiting.pop(chosen)
+            self._inside[place] += 1
+            self._org_inside[org] += 1
+            return start
 
     def _admit(self) -> None:
         shield = request_deadline.shielded()
@@ -141,11 +169,13 @@ class Room:
 ROOM = Room(AT_ONCE_PER_SOURCE, AT_ONCE)
 
 
-def _place_of(source: str | None) -> Hashable:
-    """A source's places are its own: the same id in another org or environment is another."""
+def _place_of(source: str | None) -> tuple[Hashable, Hashable]:
+    """The org whose share a source's column takes, and the source's place: a source's places are
+    its own, the same id in another org or environment is another."""
     from provisa.core.request_context import current_env, current_org
 
-    return (current_org.get(), current_env.get(), source)
+    org = current_org.get()
+    return org, (org, current_env.get(), source)
 
 
 class _Running:
@@ -157,13 +187,13 @@ class _Running:
         self.source = piece.source
         self._work = piece.work
         self._ended = ended
-        self._place = _place_of(piece.source)
+        self._org, self._place = _place_of(piece.source)
         self._context = contextvars.copy_context()
         self._context.run(request_deadline.unbind)
         self._deadline = self._context.run(request_deadline.Deadline, seconds)
 
     def ask(self) -> None:
-        ROOM.ask(self._place, self._start)
+        ROOM.ask(self._org, self._place, self._start)
 
     def _start(self) -> None:
         """Called with a place taken."""
@@ -192,14 +222,14 @@ class _Running:
         with shield.lock:
             shield.settle()
             self._deadline.stop()
-        ROOM.leave(self._place)
+        ROOM.leave(self._org, self._place)
         self._ended(self, result, failure)
 
     def stop(self, reason: str) -> None:
         """End it: never started when it is still waiting, else its statement is cancelled
         through its driver. On a thread of its own: a driver's cancel may be a call to its server,
         and neither the others nor the loop that accepts requests wait for it."""
-        if ROOM.withdraw(self._place, self._start):
+        if ROOM.withdraw(self._org, self._place, self._start):
             self._deadline.stop()
             return
         threading.Thread(

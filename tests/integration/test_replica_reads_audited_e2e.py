@@ -9,10 +9,14 @@
 # permission from the copyright holder.
 
 """The audit row of a read says what its rows were read from, on every protocol: a live read has no
-data age, a read of a replica names the replica and when its build completed, and an answer of the
-response cache gives the entry's age with the replicas the entry was built from.
+data age, a read of a replica names the replica and when its build completed, a read of a view's
+stored rows names the view and when its build completed, and an answer of the response cache gives
+the entry's age and what the entry was read from, with the region whose data that was. A GraphQL
+request's own row says what those of its fields say.
 
-``orders`` is read live and ``stock`` from its replica, as a role whose rows are filtered."""
+``orders`` is read live, ``stock`` from its replica and ``held`` from the rows stored for the view,
+as a role whose rows are filtered. The view's own input, ``visits``, has no rule: a reader with one
+there is answered from the view's definition, not its rows."""
 
 # Requirements: REQ-1920
 
@@ -38,6 +42,7 @@ _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 _ROLE = "east_only"
 _EAST = {1, 3}
 _SOURCE = "sales-pg"
+_VIEW = "views.held"
 
 
 def _columns() -> list[dict]:
@@ -59,12 +64,23 @@ def server():
         extra_config={
             "tables": [
                 {**table, "table": "orders", "columns": _columns()},
+                {**table, "table": "visits", "columns": _columns()},
                 {
                     **table,
                     "table": "stock",
                     "columns": _columns(),
                     "replicate": 0,  # always read from its replica
                     "cache_ttl": 3600,
+                },
+                {
+                    "source_id": "__derived__",
+                    "domain_id": "sales",
+                    "schema": "views",
+                    "table": "held",
+                    "view_sql": 'SELECT "id", "region" FROM "visits"',
+                    "materialize": True,
+                    "mv_refresh_interval": 3600,
+                    "columns": _columns(),
                 },
             ],
             "roles": base["roles"]
@@ -83,7 +99,7 @@ def server():
                     "role_id": _ROLE,
                     "filter": "region = 'east'",
                 }
-                for name in ("orders", "stock")
+                for name in ("orders", "stock", "held")
             ],
         },
         env={"PROVISA_REDIRECT_ENABLED": "false"},
@@ -95,10 +111,14 @@ def server():
             conn.execute(sa.text("INSERT INTO public.orders VALUES (3, 'east'), (4, 'west')"))
             conn.execute(sa.text("CREATE TABLE public.stock (id integer PRIMARY KEY, region text)"))
             conn.execute(sa.text("INSERT INTO public.stock SELECT * FROM public.orders"))
+            conn.execute(sa.text("CREATE TABLE public.visits AS SELECT * FROM public.orders"))
         own.dispose()
         boot.start()
         boot.wait_all_ready(timeout=300)
         _built(boot)
+        mutation = f'mutation {{ refreshMv(mvId: "view-{_VIEW}") {{ success message }} }}'
+        out = _ok(*_http(boot, "org_admin", "POST", "/admin/graphql", {"query": mutation}))
+        assert out["data"]["refreshMv"]["success"], out
         yield boot
     finally:
         boot.cleanup()
@@ -280,18 +300,17 @@ class _Plane:
         sql = f"SELECT coalesce(max(id), 0) AS id FROM {self._org}.query_audit_log"
         return self._all(sql)[0]["id"]
 
-    def statements(self, after: int, route: str) -> list[dict]:
-        """The role's statements audited after row ``after``, by the cache (``route`` "=") or not
-        ("IS DISTINCT FROM"), once there is one: the writer inserts in batches. A GraphQL request's own row,
-        beside those of its fields, names no route reason."""
+    def statements(self, after: int, least: int) -> list[dict]:
+        """The role's statements audited after row ``after``, once there are ``least`` of them:
+        the writer inserts in batches. A GraphQL request has a row for each field and then its
+        own."""
         sql = (
-            f"SELECT source, route, sources, data_age FROM {self._org}.query_audit_log "
-            f"WHERE id > :after AND role_id = :role AND route_reason IS NOT NULL "
-            f"AND route {route} 'cache' ORDER BY id"
+            f"SELECT source, route, route_reason, sources, data_age, region, row_count "
+            f"FROM {self._org}.query_audit_log WHERE id > :after AND role_id = :role ORDER BY id"
         )
         deadline = time.monotonic() + 60
-        while not (rows := self._all(sql, after=after, role=_ROLE)):
-            assert time.monotonic() < deadline, "no audit row landed"
+        while len(rows := self._all(sql, after=after, role=_ROLE)) < least:
+            assert time.monotonic() < deadline, f"{rows}: not yet {least} audit rows"
             time.sleep(0.5)
         return rows
 
@@ -299,6 +318,11 @@ class _Plane:
         sql = f"SELECT completed_at FROM {self._org}.replica_state WHERE table_name = 'stock'"
         (row,) = self._all(sql)
         return row["completed_at"].astimezone(timezone.utc)
+
+    def view_built_at(self) -> datetime:
+        sql = f"SELECT built_at FROM {self._org}.mv_build_state WHERE mv_id = 'view-{_VIEW}'"
+        (row,) = self._all(sql)
+        return row["built_at"].astimezone(timezone.utc)
 
     def close(self) -> None:
         self._engine.dispose()
@@ -311,26 +335,86 @@ def plane(server):
     held.close()
 
 
-@pytest.mark.parametrize("table", ["orders", "stock"])
+def _read_from(plane: _Plane, table: str) -> dict:
+    """What a read of ``table`` says it was read from; nothing when it is read live."""
+    if table == "stock":
+        built_at = plane.stock_built_at().isoformat()
+        replica = {"source": _SOURCE, "schema": "public", "table": table, "built_at": built_at}
+        return {"replicas": [replica]}
+    if table == "held":
+        return {"views": [{"view": _VIEW, "built_at": plane.view_built_at().isoformat()}]}
+    return {}
+
+
+@pytest.mark.parametrize("table", ["orders", "stock", "held"])
 @pytest.mark.parametrize("protocol", list(_PROTOCOLS))
 def test_a_read_and_its_cached_answer_record_what_they_were_read_from(
     server, plane, protocol, table
 ):
     read = _PROTOCOLS[protocol]
-    replicas = []
-    if table == "stock":
-        built_at = plane.stock_built_at().isoformat()
-        replicas = [{"source": _SOURCE, "schema": "public", "table": table, "built_at": built_at}]
+    per_read = 2 if protocol == "graphql" else 1  # its field's row, and the request's own
 
     before = plane.newest()
     assert read(server, table, False) == _EAST  # the role's rows alone
-    for row in plane.statements(before, "IS DISTINCT FROM"):
-        assert row["data_age"] == ({"replicas": replicas} if replicas else None), row
+    for row in plane.statements(before, per_read):
+        assert row["data_age"] == (_read_from(plane, table) or None), row
+        assert row["route_reason"] and row["sources"], row
 
     before = plane.newest()
     for _ in range(3):  # kept, then answered by the cache: GraphQL's third by the compiled adapter
         assert read(server, table, True) == _EAST
-    for row in plane.statements(before, "="):
+    cached = [r for r in plane.statements(before, 3 * per_read) if r["route"] == "cache"]
+    assert len(cached) >= per_read
+    for row in cached:
         age = dict(row["data_age"])
         assert isinstance(age.pop("cache_age_seconds"), int), row
-        assert age == ({"replicas": replicas} if replicas else {}), row
+        assert age.pop("cached_region") == row["region"], row  # this node's own read
+        assert age == _read_from(plane, table), row
+        assert row["route_reason"], row
+
+
+def test_a_graphql_requests_own_row_says_what_its_fields_rows_say(server, plane):
+    """Three fields: one read live, one from a replica, one from a stored view. The request's row
+    names every source, reason, replica and view theirs do, whichever answers it: Python, the
+    cache through Python, or the cache through the compiled adapter."""
+    tables = ("orders", "stock", "held")
+    fields = " ".join(f"s__{table} {{ id }}" for table in tables)
+    everything = {k: v for table in tables for k, v in _read_from(plane, table).items()}
+
+    def ask(hint: str) -> None:
+        body = {"query": f"query {hint}{{ {fields} }}"}
+        out = _ok(*_http(server, _ROLE, "POST", "/data/graphql", body))
+        assert {r["id"] for rows in out["data"].values() for r in rows} == _EAST
+
+    def own_and_fields(rows: list[dict]) -> tuple[dict, list[dict]]:
+        (own,) = [r for r in rows if r["row_count"] == 2 * len(tables)]
+        return own, [r for r in rows if r is not own]
+
+    def agrees(own: dict, theirs: list[dict]) -> None:
+        assert len(theirs) == len(tables)
+        assert set(own["sources"]) == {s for r in theirs for s in r["sources"]}
+        assert set(own["route_reason"].split("; ")) == {
+            part for r in theirs for part in r["route_reason"].split("; ")
+        }
+
+    before = plane.newest()
+    ask("")
+    own, theirs = own_and_fields(plane.statements(before, len(tables) + 1))
+    agrees(own, theirs)
+    assert own["data_age"] == everything
+
+    before = plane.newest()
+    asked = 4
+    for _ in range(asked):  # kept, then answered from what was kept
+        ask("@cached ")
+    each = len(tables) + 1
+    rows = plane.statements(before, asked * each)
+    for n in range(1, asked):
+        own, theirs = own_and_fields(rows[n * each : (n + 1) * each])
+        assert {r["route"] for r in (own, *theirs)} == {"cache"}, rows
+        agrees(own, theirs)
+        age = dict(own["data_age"])
+        oldest = max(r["data_age"]["cache_age_seconds"] for r in theirs)
+        assert age.pop("cache_age_seconds") == oldest
+        assert age.pop("cached_region") == own["region"]
+        assert age == everything
