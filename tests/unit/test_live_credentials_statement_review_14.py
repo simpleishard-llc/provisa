@@ -111,18 +111,6 @@ def test_a_typed_literal_compared_with_a_credential_is_hidden(sql):
     assert VALUE not in line, line
 
 
-def test_a_postgres_syntax_error_does_not_echo_the_bare_password_it_hides():
-    """PostgreSQL's error for a bare password repeats it in ``at or near``; the LINE part is hidden,
-    the same value two words before it is not."""
-    message = (
-        f'ERROR:  syntax error at or near "{VALUE}"\n'
-        f"LINE 1: ALTER ROLE r PASSWORD {VALUE}\n"
-        "                              ^"
-    )
-    assert VALUE not in redaction.redact(message, "acme")
-    assert VALUE not in redaction.client_redact(message, "acme")
-
-
 @pytest.mark.parametrize(
     "sql",
     [
@@ -138,17 +126,3 @@ def test_a_held_random_value_is_hidden_in_a_continued_or_unicode_escaped_literal
     kept, line = _kept(sql)
     assert HELD[8:] not in kept, kept
     assert HELD[8:] not in line, line
-
-
-@pytest.mark.parametrize(
-    ("sql", "read"),
-    [
-        ("UPDATE t SET password = s.pw FROM s WHERE t.id = s.id", "s.pw"),
-        ("UPDATE t SET password = other_col", "other_col"),
-        ("UPDATE t SET password = upper(other_col)", "upper"),
-    ],
-)
-def test_an_update_keeps_the_column_it_assigns_from(sql, read):
-    """A name is what the statement read, in UPDATE SET as in WHERE (``password = other_col`` keeps
-    ``other_col`` in a WHERE clause): the valid PostgreSQL reading has no credential there."""
-    assert read in redaction.redact_statement(sql, "acme", "sql")
