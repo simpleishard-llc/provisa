@@ -718,9 +718,10 @@ def _stack_class() -> type:
             if target == "oracle":
                 session = ds.connect(db, self.ports[target])
                 try:
+                    # quoted, so DBMS_STATS keeps the table's lower-case name
                     session.cursor().execute(
                         f"BEGIN DBMS_STATS.GATHER_TABLE_STATS('{db.schema}', "
-                        f"'{table_of(target)}'); END;"
+                        f"'\"{table_of(target)}\"'); END;"
                     )
                 finally:
                     session.close()
@@ -728,6 +729,11 @@ def _stack_class() -> type:
             cpus = cs.cgroup_affinities(placed)
             if any(set(c) != set(self.plan.postgresql) for c in cpus.values()):
                 raise RuntimeError(f"{target} is not on PostgreSQL's cores: {cpus}")
+
+        def keep_server_log(self, path: Path) -> None:
+            """What Provisa's server wrote to its stderr, while it is up."""
+            if self._server is not None:
+                path.write_text(self._server.dump_stderr_debug())
 
         def down(self, target: str) -> None:
             if target != ENGINE:
@@ -864,6 +870,8 @@ def measure(stack: Any, binary: Path, target: str, args: argparse.Namespace) -> 
             with httpx.Client(timeout=ct.REQUEST_TIMEOUT) as client:
                 _, status, answer = ct.timed_request(client, stack.url(rb.PROVISA), body, headers)
             why = ct.rows_failure(form, rb.PROVISA, status, answer, want)
+            if status != 200:
+                why = f"HTTP {status}: {answer[:2000].decode(errors='replace')}"
             if why is not None:
                 out_file.write_text(json.dumps(result, indent=1, default=str))
                 raise RuntimeError(f"{role} {form.id}: Provisa's rows: {why}")
@@ -948,6 +956,7 @@ def measure(stack: Any, binary: Path, target: str, args: argparse.Namespace) -> 
                     out_file.write_text(json.dumps(result, indent=1, default=str))
     result["provisa_starts_s"] = stack.provisa_starts
     out_file.write_text(json.dumps(result, indent=1, default=str))
+    stack.keep_server_log(out_file.parent / "server.stderr")
     stack.stop(rb.PROVISA)
     stack.down(target)
     return result
@@ -972,6 +981,7 @@ def run_all(args: argparse.Namespace) -> int:
             except Exception as exc:  # noqa: BLE001 - every target is tried; the run fails after
                 print(f"{target} failed: {type(exc).__name__}: {exc}", flush=True)
                 failed.append(target)
+                stack.keep_server_log(Path(args.out) / target / "server.stderr")
                 stack.stop(rb.PROVISA)
                 if stack.target is not None:
                     stack.down(stack.target)

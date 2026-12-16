@@ -116,6 +116,16 @@ demo/named/perf/bench/timing.sh --ref SHA --stages raw --machine n2-standard-32
 
 Each step reads the CPU of the client, Provisa and PostgreSQL over its window. At one client the difference between the two sides is the time Provisa adds. At more clients it includes queueing, and the tables label it that way. `raw_bench.py tables DIR/raw.json` prints the tables and the figures behind the two claims. Its tables give each p50 and req/s difference from the raw side with its interval and verdict, and it counts the verdicts.
 
+### MySQL, SQL Server, Oracle and PostgreSQL as the engine
+
+```bash
+demo/named/perf/bench/timing.sh --ref SHA --stages raw-sources --machine n2-standard-32
+```
+
+`raw_sources.py` measures the same reads the same way on three direct sources and on PostgreSQL as the engine, with Provisa running on the PostgreSQL engine. Each target is a table of the first 100,000 trips. A source runs on PostgreSQL's cores, and only while it is measured. The engine's table is replicated to the engine and read there.
+
+The raw side sends what the database logged while Provisa answered: MySQL's general log, SQL Server's Extended Events (`rpc_completed`, `sql_batch_completed`), Oracle's unified audit trail (each bind's type from `V$SQL_BIND_CAPTURE`), and the engine's PostgreSQL statement log. On the sources it runs through `source_client.py`, which uses the same driver Provisa uses for that source, one process a client, on the harness's cores. On the engine it runs through pgbench, in the protocol the engine was sent. `raw_sources.py tables DIR/TARGET/raw.json` prints a target's tables. SQL Server's and Oracle's licences restrict publishing benchmark results, so their figures stay internal.
+
 ## Sanity and chaos
 
 `bench_sanity.py` flags cells that moved 2x or more against the last run on the same VM, and relationships that went the wrong way within a run. `harness_trial.py` writes its report as `<engine>-sanity.json`. A flag needs an explanation and fails nothing by itself.
