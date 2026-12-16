@@ -14,7 +14,7 @@ an index on the relationships' child key columns, and without (nested_index.py).
 
 Each DIR is one round: the output of one run of nested_bench.py, and every ``nested-PART.json`` in
 it is read. The products are those the rounds played: Provisa and the ones it was compared with
-(Hasura, PostGraphile or both), each case on every one of them. A figure is the median of its rounds with the lowest and the highest beside it. A
+(any of Hasura, PostGraphile and Apollo Server + Prisma), each case on every one of them. A figure is the median of its rounds with the lowest and the highest beside it. A
 percentile past the request's time limit is written as that, and every step in which a request timed
 out or failed is listed with how many did. ``--before`` and ``--after`` are the two tables of
 2026-12-13: the forms the second was slower on than the first are set beside the figures of now.
@@ -44,13 +44,18 @@ import cores
 import margin as mg
 import nested_forms as nf
 from nested_report import table
-from statements import bounds_only
+from statements import planless
 
 Step = Mapping[str, Any]
 Rows = list[Sequence[Any]]
 # form, values in, clients
 Case = tuple[str, str, int]
-NAMED = {"provisa": "Provisa", "hasura": "Hasura", "postgraphile": "PostGraphile"}
+NAMED = {
+    "provisa": "Provisa",
+    "hasura": "Hasura",
+    "postgraphile": "PostGraphile",
+    "apollo": "Apollo Server + Prisma",
+}
 DATABASES = ("indexed", "no index")
 LEVEL, BEHIND = "level or ahead", "behind"
 
@@ -355,7 +360,7 @@ _READS = re.compile(r"\b(taxi_|bench_)")
 def read_plans(row: Mapping[str, Any]) -> list[tuple[str, Any, str]]:
     """Each statement of a request that reads a table, with its values and its plan."""
     planned = [
-        (q, v) for q, v in zip(row["sql"], row["parameters"], strict=True) if not bounds_only(q)
+        (q, v) for q, v in zip(row["sql"], row["parameters"], strict=True) if not planless(q)
     ]
     held = ((q, v, plan) for (q, v), plan in zip(planned, row["plans"], strict=True))
     return [(sql, values, plan) for sql, values, plan in held if _READS.search(sql)]

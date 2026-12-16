@@ -7,11 +7,11 @@
 # NOTICE: Use of this software for training artificial intelligence or
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
-"""Nested GraphQL reads, Provisa against Hasura and PostGraphile (REQ-2396, amended 2026-12-13 and
-2026-12-15; REQ-2404): the run.
+"""Nested GraphQL reads, Provisa against Hasura, PostGraphile and Apollo Server with Prisma
+(REQ-2396, amended 2026-12-13 and 2026-12-15; REQ-2404): the run.
 
-``--product`` names the products Provisa is compared with, Hasura, PostGraphile or both
-(``nf.COMPETITORS``). Every product is on the same PostgreSQL, data, CPUs and memory
+``--product`` names the products Provisa is compared with, any of Hasura, PostGraphile and Apollo
+Server with Prisma (``nf.COMPETITORS``). Every product is on the same PostgreSQL, data, CPUs and memory
 (competitor_stack.py), one running while the others are frozen. Every request takes its values from
 a seeded sequence drawn from the keys in the data (nested_forms.py), the same one for all.
 ``run`` plays, in this order:
@@ -38,8 +38,8 @@ With ``--no-child-index`` every part is played on the same database without the 
 relationships' child key columns (nested_index.py). ``--limit-s`` is how long a request may take:
 one that takes longer is a timeout of its step, and a percentile that falls among them is none.
 
-``restricted``, ``flags``, ``carried`` and ``paths`` are of the comparison with Hasura alone
-(``WITH_HASURA_ALONE``), and a run with PostGraphile refuses them.
+``flags``, ``carried`` and ``paths`` are of the comparison with Hasura alone, and ``restricted`` of
+Hasura and Apollo (``ONLY_WITH``): a run with another product refuses them.
 
 Each part writes ``nested-PART.json`` as it goes. ``nested_report.py`` turns them into the tables,
 and its ``slower`` lists the slower cases and fails while one has no breakdown.
@@ -112,15 +112,25 @@ PARTS = (
 )
 # Those of the run beside the one without the child keys' indexes, or asked for by name alone.
 ASKED_FOR = ("wide", "plans", "reader", "aggregate", "pools")
-# The parts only the comparison with Hasura has, each with why.
-WITH_HASURA_ALONE = {
+# The parts only some comparisons have: the products each is played with, and why no other.
+ONLY_WITH: dict[str, tuple[tuple[str, ...], str]] = {
     "restricted": (
+        ("hasura", "apollo"),
         "PostGraphile's role reads no fare at all (a column grant), where the forms select it as "
-        "null"
+        "null",
     ),
-    "flags": "the defaults compared are Provisa's and Hasura's (nested_flags.py)",
-    "carried": "the cases carried are those of the run against Hasura of 2026-12-13",
-    "paths": "the slower cases are read against Hasura (nested_slower.py)",
+    "flags": (
+        ("hasura",),
+        "of Hasura alone: the defaults compared are Provisa's and Hasura's (nested_flags.py)",
+    ),
+    "carried": (
+        ("hasura",),
+        "of Hasura alone: the cases carried are those of the run against Hasura of 2026-12-13",
+    ),
+    "paths": (
+        ("hasura",),
+        "of Hasura alone: the slower cases are read against Hasura (nested_slower.py)",
+    ),
 }
 # The rows an answer is put under when the draws of a form differ in size.
 BANDS = (1, 10, 30, 100, 300, 1_000, 3_000, 10_000, 30_000)
@@ -142,14 +152,21 @@ POOLED = (
     nf.Cell("zones_few", 2_500),
 )
 POOL_CLIENTS = (16, 64)
-# The saturating warm-up that proves every CPU is used (cores.py): the forms up to this size, this
-# many draws of each.
-CORES_SIZE, CORES_DRAWS = 100, 64
+# The saturating warm-up that proves every CPU is used (cores.py): these cells, this many draws of
+# each. Trips by their key, each with its zone by its key: primary keys alone, so PostgreSQL answers
+# at once with the child keys' indexes and without them, and the product, not PostgreSQL, is what
+# is saturated. A warm-up of every form left Hasura waiting on PostgreSQL's CPUs, its own idle
+# (smoke of 2026-12-16).
+CORES_CELLS, CORES_DRAWS = (nf.Cell("trip_zone", 1), nf.Cell("trip_zone", 100)), 64
 READ_AS_READER = (
     nf.Cell("zone_trips", 100),
     nf.Cell("two_lists", 100),
     nf.Cell("zones_few", 2_500),
 )
+
+
+class Unquiet(RuntimeError):
+    """PostgreSQL still runs a product's statements after every one was cancelled for a while."""
 
 
 class NestedStack(cs.Stack):
@@ -171,6 +188,17 @@ class NestedStack(cs.Stack):
         self.child_index = not args.no_child_index
         self.limit_s: float = args.limit_s
         self.dropped: list[str] = []
+        # the product running alone (run_alone), and each restart that stopped what it went on
+        # doing for requests given up (quiet)
+        self.alone: str | None = None
+        self.restarted: list[dict[str, Any]] = []
+        self.datasets(args)
+
+    def datasets(self, args: argparse.Namespace) -> None:
+        """The tables Apollo's Prisma schema relates (relate.mjs): the TLC tables, and the many
+        parents' when the run loads them."""
+        if "wide" in args.parts:
+            self.extra_env["apollo"] = {"BENCH_DATASETS": "tlc,wide"}
 
     def __enter__(self) -> NestedStack:
         super().__enter__()
@@ -195,7 +223,16 @@ class NestedStack(cs.Stack):
             "child_index": self.child_index,
             "indexes": held,
             "indexes_dropped": self.dropped,
+            "restarted_to_quiet": self.restarted,
         }
+
+    def run_alone(self, product: str) -> None:
+        super().run_alone(product)
+        self.alone = product
+
+    def thaw(self) -> None:
+        super().thaw()
+        self.alone = None
 
     def _at_work(self) -> list[int]:
         """PostgreSQL's processes that run a product's statement for a request."""
@@ -207,15 +244,31 @@ class NestedStack(cs.Stack):
         return [r["pid"] for r in self.rows(sql)]
 
     def quiet(self, timeout: float = 60.0) -> None:
-        """Until PostgreSQL runs nothing for either product. What it still does after ``LEFT_S`` is
-        for requests that were given up, which no later step may pay for: it is cancelled."""
+        """Until PostgreSQL runs nothing for any product. What it still does after ``LEFT_S`` is
+        for requests that were given up, which no later step may pay for: it is cancelled. A
+        competitor running alone that goes on sending statements for them past ``timeout`` (a
+        server that does not stop a request its client left: Apollo Server's resolvers run on) is
+        restarted, which stops them, and the restart is kept in the facts. Provisa is never
+        restarted for it: a Provisa that goes on is a defect, and stops the run."""
+        try:
+            self._quiet(timeout)
+        except Unquiet as exc:
+            product = self.alone
+            if product is None or product == "provisa":
+                raise
+            print(f"{product} restarted: {exc}", flush=True)
+            self.restarted.append({"product": product, "after_s": timeout})
+            self.restart(product)
+            self._quiet(timeout)
+
+    def _quiet(self, timeout: float) -> None:
         began, calm = time.monotonic(), 0
         while calm < 2:
             pids = self._at_work()
             calm = 0 if pids else calm + 1
             waited = time.monotonic() - began
             if waited > timeout:
-                raise RuntimeError(f"PostgreSQL still works for a product after {timeout:.0f} s")
+                raise Unquiet(f"PostgreSQL still works for a product after {timeout:.0f} s")
             if pids and waited > LEFT_S:
                 self.rows(f"SELECT pg_cancel_backend(pid) FROM unnest(ARRAY{pids}) AS pid")
             time.sleep(0.05)
@@ -271,19 +324,21 @@ def setup(name: str, products: Sequence[str]) -> Setup:
 
 
 def competitors_of(args: argparse.Namespace) -> tuple[str, ...]:
-    """The products Provisa is compared with, as ``--product`` names them: one or both of
-    ``nf.COMPETITORS``, in that order. A part of the comparison with Hasura alone refuses
-    PostGraphile."""
+    """The products Provisa is compared with, as ``--product`` names them: any of
+    ``nf.COMPETITORS``, in that order. A part ``ONLY_WITH`` some of them refuses any other."""
     if not args.product:
         raise SystemExit(f"name the products Provisa is compared with: --product {nf.COMPETITORS}")
     other = sorted(set(args.product) - set(nf.COMPETITORS))
     if other:
         raise SystemExit(f"Provisa is compared with {nf.COMPETITORS} alone, not {other}")
     out = tuple(p for p in nf.COMPETITORS if p in args.product)
-    if out != ("hasura",):
-        refused = {p: why for p, why in WITH_HASURA_ALONE.items() if p in args.parts}
-        if refused:
-            raise SystemExit(f"of the comparison with Hasura alone: {refused}")
+    refused = {
+        part: why
+        for part, (with_, why) in ONLY_WITH.items()
+        if part in args.parts and set(out) - set(with_)
+    }
+    if refused:
+        raise SystemExit(f"a part played with some products alone: {refused}")
     return out
 
 
@@ -702,12 +757,9 @@ class Run:
         self.stack.thaw()
 
     def prove(self, how: Setup, product: str, keys: nf.Keys) -> None:
-        """A saturating warm-up of ``product``: the forms of the run up to ``CORES_SIZE`` rows (or
-        its smallest, when every one is larger) over eight connections a CPU, 64 at least, while
-        its tasks are read (``Stack.prove_cores``)."""
-        smallest = min(c.size for c in self.cells())
-        cells = [c for c in self.cells() if c.size <= max(CORES_SIZE, smallest)]
-        asked = [a for c in cells for a in nf.alone(c, keys, "cores", CORES_DRAWS)]
+        """A saturating warm-up of ``product``: ``CORES_CELLS`` over eight connections a CPU, 64 at
+        least, while its tasks are read (``Stack.prove_cores``)."""
+        asked = [a for c in CORES_CELLS for a in nf.alone(c, keys, "cores", CORES_DRAWS)]
         url, headers = self.stack.url(product), how.headers(product)
         sent = [
             loadgen.Sent(
@@ -937,9 +989,9 @@ class Run:
 
     def statements(self) -> None:
         out = []
-        # the restricted role's statements are of the comparison with Hasura alone
-        alone = self.stack.competitors == ("hasura",)
-        for name in ("lean", "restricted") if alone else ("lean",):
+        # the restricted role's statements are of the products that play it alone
+        played = set(self.stack.competitors) <= set(ONLY_WITH["restricted"][0])
+        for name in ("lean", "restricted") if played else ("lean",):
             how = self.setup(name)
             self.up(how)
             keys = self.keys(how.restricted)

@@ -237,10 +237,21 @@ def pm2_profile(instances: int, pool: int) -> Profile:
     )
 
 
-def provisa_profile(workers: int) -> Profile:
+def provisa_profile(workers: int, pool: int) -> Profile:
+    """Provisa's ``workers`` processes, each with a pool of ``pool`` connections to the source."""
     return Profile(
-        "configured", f"PROVISA_WORKERS={workers}: one uvicorn worker process a CPU", "process"
+        "configured",
+        f"PROVISA_WORKERS={workers}: one uvicorn worker process a CPU; pool {pool} each, "
+        f"{workers * pool} in all",
+        "process",
     )
+
+
+def with_pool(profile: Profile, connections: int) -> Profile:
+    """Hasura's ``profile`` with its one pool said in its setting (REQ-2396, amended 2026-12-15 by
+    the lead): ``pool_settings.max_connections`` in its metadata."""
+    said = f"{profile.setting}; pool_settings.max_connections {connections}"
+    return replace(profile, setting=said)
 
 
 def ghc_info(text: str) -> dict[str, str]:

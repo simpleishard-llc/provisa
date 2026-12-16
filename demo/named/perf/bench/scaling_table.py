@@ -65,15 +65,14 @@ MAX_CONNECTIONS = cs.MAX_CONNECTIONS
 
 
 def budget(stack: cs.Stack, connections: int) -> None:
-    """``connections`` to the database in all: Hasura's one pool, or a share of it for each of
-    Provisa's workers."""
+    """``connections`` to the database in all: a share of it for each of Provisa's workers, which
+    every other product's pool totals (``Stack.pool_total``)."""
     share, left = divmod(connections, stack.workers)
     if left or not share:
         raise ValueError(
             f"{connections} connections are no whole share for {stack.workers} workers"
         )
     stack.provisa_source = {"pool_min": 1, "pool_max": share}
-    stack.hasura_pool = connections
 
 
 def held_sql() -> str:

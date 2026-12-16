@@ -181,14 +181,14 @@ def test_a_run_names_what_provisa_is_compared_with() -> None:
     assert nb.competitors_of(both) == ("hasura", "postgraphile")
     with pytest.raises(SystemExit, match="name the products"):
         nb.competitors_of(_args())
-    with pytest.raises(SystemExit, match="not \\['apollo'\\]"):
-        nb.competitors_of(_args("--product", "apollo"))
+    with pytest.raises(SystemExit, match="not \\['constellation'\\]"):
+        nb.competitors_of(_args("--product", "constellation"))
 
 
-@pytest.mark.parametrize("part", sorted(nb.WITH_HASURA_ALONE))
-def test_a_part_of_the_comparison_with_hasura_alone_refuses_postgraphile(part: str) -> None:
+@pytest.mark.parametrize("part", sorted(nb.ONLY_WITH))
+def test_a_part_of_some_comparisons_alone_refuses_postgraphile(part: str) -> None:
     assert nb.competitors_of(_args("--product", "hasura", "--parts", part)) == ("hasura",)
-    with pytest.raises(SystemExit, match="Hasura alone"):
+    with pytest.raises(SystemExit, match="played with some products alone"):
         nb.competitors_of(_args("--product", "postgraphile", "--parts", "lean", part))
 
 
