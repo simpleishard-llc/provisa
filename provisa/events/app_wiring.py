@@ -266,17 +266,15 @@ def build_adapter_loaders(state: Any, engine: Any) -> dict[str, Any]:
     loaders["neo4j"] = make_openapi_loader(state)
     loaders["sparql"] = make_openapi_loader(state)  # REQ-1683
     loaders["quickbooks"] = make_openapi_loader(state)  # REQ-2197
-    gql_sources = getattr(state, "graphql_remote_sources", None)
-    if gql_sources:
+    if getattr(state, "graphql_remote_sources", None):
         # A connection table lands at the page size its registration priced its query at.
         loaders["graphql_remote"] = make_graphql_remote_loader(
-            gql_sources,
+            state,
             state.config.graphql_remote.max_rows,
             state.config.graphql_remote.max_list_items,
         )
-    grpc_sources = getattr(state, "grpc_remote_sources", None)
-    if grpc_sources:
-        loaders["grpc_remote"] = make_grpc_remote_loader(grpc_sources)
+    if getattr(state, "grpc_remote_sources", None):
+        loaders["grpc_remote"] = make_grpc_remote_loader(state)
     loaders["sqlite"] = make_sqlite_loader()
     # REQ-1730: no engine but DuckDB reaches firebird/airport at all (no Trino/pg connector for
     # either) — same unconditional shape as sqlite above, not gated by engine_attaches (there is

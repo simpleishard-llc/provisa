@@ -2001,17 +2001,28 @@ def make_rss_loader() -> AdapterLoader:
     return _load
 
 
-def make_grpc_remote_loader(grpc_sources: dict[str, Any]) -> AdapterLoader:  # REQ-325, REQ-327
+def _remote_handles(state: Any, registrations: Any) -> Any:  # REQ-1914
+    """``registrations`` (``state``'s ``pool.RemoteEntries`` of one kind) for a read of a remote,
+    taken for the version of the model the work is governed by: a land under a model keeps no rows
+    of the place its source was before, or is now when that is newer than the model."""
+    from provisa.api.org_runtime import sources_of
+
+    return registrations.of(sources_of(state))
+
+
+def make_grpc_remote_loader(state: Any) -> AdapterLoader:  # REQ-325, REQ-327
     """Build the grpc_remote adapter row-fetch (REQ-941/846): find the query method the table is
     registered from in ``state.grpc_remote_sources``, call it with no request fields on the
     source's channel for the running loop, and return its rows with the columns the table was
     registered with. A table no query method of the source registers as raises
-    :class:`UnsupportedSourceFetch`."""
+    :class:`UnsupportedSourceFetch`. The registration is taken at each read (REQ-1914)."""
 
     async def _load(source: Any, table: Any) -> list[dict]:
         from provisa.grpc_remote.executor import channel_for, execute_query
 
-        reg, query = _grpc_remote_query(grpc_sources, source, table)
+        reg, query = _grpc_remote_query(
+            _remote_handles(state, state.grpc_remote_sources), source, table
+        )
         rows = await execute_query(
             channel_for(reg),
             query.full_method_path,
@@ -2027,19 +2038,20 @@ def make_grpc_remote_loader(grpc_sources: dict[str, Any]) -> AdapterLoader:  # R
     return _load
 
 
-def _grpc_remote_query(grpc_sources: dict[str, Any], source: Any, table: Any) -> tuple[dict, Any]:
-    """``table``'s source registration in ``grpc_sources`` and the query method it registers as
-    (by its registered name or the SQL name the naming convention gives it). A table no query
-    method of the source registers as raises :class:`UnsupportedSourceFetch`."""
+def _grpc_remote_query(grpc_sources: Any, source: Any, table: Any) -> tuple[dict, Any]:
+    """``table``'s source registration in ``grpc_sources`` (``pool.RemoteHandles``, of a version)
+    and the query method it registers as (by its registered name or the SQL name the naming
+    convention gives it). A table no query method of the source registers as raises
+    :class:`UnsupportedSourceFetch`."""
     from provisa.compiler.naming import apply_sql_name
     from provisa.grpc_remote.mapper import query_table_name
 
-    reg = grpc_sources.get(source.id)
-    if reg is None:
+    if source.id not in grpc_sources:
         raise UnsupportedSourceFetch(
             f"grpc_remote source {source.id!r} table {table.table_name!r}: the source is not "
             "registered in this process"
         )
+    reg = grpc_sources.get(source.id)
     namespace = reg.get("namespace", "")
     names = {table.table_name, apply_sql_name(table.table_name)}
     for q in reg.get("queries") or []:
@@ -2069,7 +2081,9 @@ def make_grpc_remote_keyed_loader(state: Any) -> AdapterKeyedLoader:  # REQ-1865
 
         if not keys:
             return []
-        reg, query = _grpc_remote_query(state.grpc_remote_sources, source, table)
+        reg, query = _grpc_remote_query(
+            _remote_handles(state, state.grpc_remote_sources), source, table
+        )
         (key,) = pk_columns
         fetch = query.by_keys.get(key)
         if fetch is None:
@@ -2093,15 +2107,15 @@ def make_grpc_remote_keyed_loader(state: Any) -> AdapterKeyedLoader:  # REQ-1865
     return _load
 
 
-def _graphql_remote_registration(
-    gql_sources: dict[str, Any], source: Any, table: Any
-) -> tuple[dict, dict]:
-    """``table``'s registration in ``state.graphql_remote_sources``: its source's, and its own
-    (by ``sql_name``). A table with none raises :class:`UnsupportedSourceFetch`."""
+def _graphql_remote_registration(gql_sources: Any, source: Any, table: Any) -> tuple[dict, dict]:
+    """``table``'s registration in ``gql_sources`` (``pool.RemoteHandles``, of a version): its
+    source's, and its own (by ``sql_name``). A table with none raises
+    :class:`UnsupportedSourceFetch`."""
     from provisa.compiler.naming import apply_sql_name
 
     normalised = apply_sql_name(table.table_name)
-    for reg in gql_sources.values():
+    if source.id in gql_sources:
+        reg = gql_sources.get(source.id)
         for tbl in reg.get("tables", []):
             if tbl.get("sql_name") in (table.table_name, normalised):
                 return reg, tbl
@@ -2111,7 +2125,7 @@ def _graphql_remote_registration(
     )
 
 
-def _graphql_remote_request(gql_sources: dict[str, Any], source: Any, table: Any) -> dict:
+def _graphql_remote_request(gql_sources: Any, source: Any, table: Any) -> dict:
     """The remote call for ``table``: url, auth, field name and column selections. The columns
     are the registration's as the process holds them (the endpoint's schema, when the source was
     read from its endpoint) with every column the model registers for ``table``, each read
@@ -2160,7 +2174,7 @@ def make_graphql_remote_keyed_loader(state: Any) -> AdapterKeyedLoader:  # REQ-1
 
         if not keys:
             return []
-        gql_sources = state.graphql_remote_sources
+        gql_sources = _remote_handles(state, state.graphql_remote_sources)
         _reg, tbl = _graphql_remote_registration(gql_sources, source, table)
         request = _graphql_remote_request(gql_sources, source, table)
         (key,) = pk_columns
@@ -2207,22 +2221,23 @@ def make_graphql_remote_keyed_loader(state: Any) -> AdapterKeyedLoader:  # REQ-1
     return _load
 
 
-def make_graphql_remote_loader(
-    gql_sources: dict[str, Any], max_rows: int, page_size: int
-) -> AdapterLoader:
+def make_graphql_remote_loader(state: Any, max_rows: int, page_size: int) -> AdapterLoader:
     """Build the graphql_remote adapter row-fetch (REQ-941/846): resolve the table's registration in
     ``state.graphql_remote_sources`` (by ``sql_name``), forward a minimal GraphQL query to the remote
     endpoint via :func:`execute_remote`, and return the rows. Refreshes from the remote source — the
     materialized replica is landed by the write face, not read back from its stale cache.
 
-    ``gql_sources`` maps source_id → a registration dict (``url``, ``auth``, ``tables``); each table
-    carries its ``field_name``/``sql_name`` and ``columns`` (a column's ``gql_selection`` overrides
-    its name for nested object fields). A table with no matching registration raises
-    :class:`UnsupportedSourceFetch`. ``page_size``: the rows a page of a connection table asks
-    for -- ``graphql_remote.max_list_items``, the size its registration priced its query at."""
+    Each registration (``url``, ``auth``, ``tables``) is taken at each read, for the version of the
+    model the read is governed by (REQ-1914); each table carries its ``field_name``/``sql_name``
+    and ``columns`` (a column's ``gql_selection`` overrides its name for nested object fields). A
+    table with no matching registration raises :class:`UnsupportedSourceFetch`. ``page_size``: the
+    rows a page of a connection table asks for -- ``graphql_remote.max_list_items``, the size its
+    registration priced its query at."""
 
     def _request(source: Any, table: Any) -> dict:
-        return _graphql_remote_request(gql_sources, source, table)
+        return _graphql_remote_request(
+            _remote_handles(state, state.graphql_remote_sources), source, table
+        )
 
     def _pages(source: Any, table: Any) -> Any:
         """A connection table's whole collection, page by page; a read reaching max_rows with

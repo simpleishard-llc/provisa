@@ -130,7 +130,7 @@ from provisa.core.schema_org import (
     registered_tables as _registered_tables_t,
     roles as _roles_t,
 )
-from provisa.executor.pool import SourcePool
+from provisa.executor.pool import RemoteEntries, SourcePool
 from provisa.api.org_runtime import (
     ActiveOrgPool,
     OrgRegistry,
@@ -802,31 +802,19 @@ class AppState:
         self._active_runtime().pg_source_enums = value
 
     @property
-    def graphql_remote_sources(self) -> dict[str, dict]:
+    def graphql_remote_sources(self) -> RemoteEntries:
         """Source id → its GraphQL remote registration."""
         return self._active_runtime().graphql_remote_sources
 
-    @graphql_remote_sources.setter
-    def graphql_remote_sources(self, value: dict[str, dict]) -> None:
-        self._active_runtime().graphql_remote_sources = value
-
     @property
-    def openapi_specs(self) -> dict[str, dict]:
+    def openapi_specs(self) -> RemoteEntries:
         """Source id → its OpenAPI spec registration."""
         return self._active_runtime().openapi_specs
 
-    @openapi_specs.setter
-    def openapi_specs(self, value: dict[str, dict]) -> None:
-        self._active_runtime().openapi_specs = value
-
     @property
-    def grpc_remote_sources(self) -> dict[str, dict]:
+    def grpc_remote_sources(self) -> RemoteEntries:
         """Source id → its gRPC remote registration."""
         return self._active_runtime().grpc_remote_sources
-
-    @grpc_remote_sources.setter
-    def grpc_remote_sources(self, value: dict[str, dict]) -> None:
-        self._active_runtime().grpc_remote_sources = value
 
     @property
     def ingest_engines(self) -> dict[str, Engine]:
@@ -3568,10 +3556,13 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     # reads it under PROD's catalog name, which is PROD's attach.
     # And one changed since this env's own connections were made, a moment ago: a build makes
     # them again.
+    # REQ-1914: and so does one whose registration on PROD is of a connection older than PROD
+    # knows: the env takes PROD's registrations as its own, made from the rows it shares.
     if (
         _synthetic_bound
         or other_databases(prod_rt, connections_of(_source_rows))
         or _rt.source_pools.behind(_source_versions)
+        or prod_rt.registrations_behind()
     ):
         # R508g3: a SYNTHETIC binding changes what the schema is compiled from; nothing of PROD's
         # compiled state is the env's. The runtime build starts the replica convergence.
@@ -3665,8 +3656,10 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.replica_routes = await _build_replica_routes(state)
     _rt.metrics = model.metrics
     _rt.schema_build_cache = prod_rt.schema_build_cache
-    _rt.api_sources = prod_rt.api_sources
-    _rt.api_endpoints = prod_rt.api_endpoints
+    # REQ-1914: copies, as the registrations below: an address PROD's source moves to after this
+    # is not read under the env's model.
+    _rt.api_sources = dict(prod_rt.api_sources)
+    _rt.api_endpoints = dict(prod_rt.api_endpoints)
     _rt.approval_hook = model.approval_hook
     _rt.approval_hook_config = model.approval_hook_config
     _rt.table_approval_hooks = model.table_approval_hooks
@@ -3674,9 +3667,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.pg_enum_types = prod_rt.pg_enum_types
     _rt.pg_source_enums = prod_rt.pg_source_enums
     _rt.pg_enums_by_source = prod_rt.pg_enums_by_source
-    _rt.graphql_remote_sources = prod_rt.graphql_remote_sources
-    _rt.openapi_specs = prod_rt.openapi_specs
-    _rt.grpc_remote_sources = prod_rt.grpc_remote_sources
+    _rt.take_registrations_of(prod_rt, _source_versions)  # REQ-1914
     _rt.ingest_engines = prod_rt.ingest_engines
     _rt.ingest_tables = prod_rt.ingest_tables
     _rt.websocket_sources = prod_rt.websocket_sources
@@ -3960,10 +3951,12 @@ async def _rebuild_schemas_impl(
     state.mcp_catalog_index = None
 
     # REQ-1685: a graphql_remote source registered since boot (an applied import, the Sources
-    # page) must be known to the landing loader before its tables are queryable; the loader skips
-    # ids already registered, so this is idempotent across rebuilds.
+    # page) must be known to the landing loader before its tables are queryable. REQ-1914: each
+    # remote's registration is made again where its source's connection moved since it was made,
+    # on every worker; one made from the connection as it is now is kept.
     await _load_graphql_remote_sources_from_db()
     await _load_grpc_remote_sources_from_db()
+    await _load_openapi_specs()
 
     _build.phase(rebuild_trace.TABLES)
     async with state.model_db.acquire() as conn:

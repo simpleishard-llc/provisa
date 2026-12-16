@@ -127,7 +127,7 @@ def _forget_spec(cid: str) -> None:
     """Drop the companion's document from this process, so its next use assembles it afresh."""
     from provisa.api.app import state
 
-    getattr(state, "openapi_specs", {}).pop(cid, None)
+    state.openapi_specs.drop(cid)
 
 
 # -- what the ServiceNow page's APIs section reads and changes ----------------------------------

@@ -346,21 +346,25 @@ async def _register_branded_source(request: Request, body: "GraphQLRemoteSourceR
                 setup=setup,
                 mapping=mapping,
             )
-        await count_source_moves(state, db)  # REQ-1914: before its address follows
-        state.graphql_remote_sources[body.source_id] = {
-            "source_id": body.source_id,
-            "url": url,
-            "namespace": namespace,
-            "domain_id": body.domain_id,
-            "auth": auth,
-            "cache_ttl": body.cache_ttl,
-            "brand": brand.id,
-            "setup": setup,
-            "error_policy": brand.error_policy,
-            "tables": [],
-            "functions": [],
-            "relationships": [],
-        }
+        versions = await count_source_moves(state, db)  # REQ-1914: before its address follows
+        state.graphql_remote_sources.hold(
+            body.source_id,
+            {
+                "source_id": body.source_id,
+                "url": url,
+                "namespace": namespace,
+                "domain_id": body.domain_id,
+                "auth": auth,
+                "cache_ttl": body.cache_ttl,
+                "brand": brand.id,
+                "setup": setup,
+                "error_policy": brand.error_policy,
+                "tables": [],
+                "functions": [],
+                "relationships": [],
+            },
+            version=versions[body.source_id],
+        )
         await _rebuild_schemas()
         log.info("Added %s source %s", brand.label, body.source_id)
         return {
@@ -752,21 +756,25 @@ async def register_graphql_remote_source(
 
                 # REQ-1919: written when created; "" is the column's own default.
                 await domain_repo.ensure(_conn, body.domain_id, "")
-        await count_source_moves(state, db)  # REQ-1914: before its address follows
-        state.graphql_remote_sources[body.source_id] = {
-            "source_id": body.source_id,
-            "url": url,
-            "namespace": body.namespace,
-            "domain_id": body.domain_id,
-            "auth": called,
-            "cache_ttl": body.cache_ttl,
-            "field_overrides": body.field_overrides or {},
-            # Kept so the picker and each table registration read it without asking the remote again.
-            "schema": schema,
-            "tables": [],
-            "functions": [],
-            "relationships": body.relationships or [],
-        }
+        versions = await count_source_moves(state, db)  # REQ-1914: before its address follows
+        state.graphql_remote_sources.hold(
+            body.source_id,
+            {
+                "source_id": body.source_id,
+                "url": url,
+                "namespace": body.namespace,
+                "domain_id": body.domain_id,
+                "auth": called,
+                "cache_ttl": body.cache_ttl,
+                "field_overrides": body.field_overrides or {},
+                # Kept so the picker and each table registration read it without asking the remote again.
+                "schema": schema,
+                "tables": [],
+                "functions": [],
+                "relationships": body.relationships or [],
+            },
+            version=versions[body.source_id],
+        )
         await _rebuild_schemas()
         log.info(
             "Added GraphQL remote source %s (%d tables on offer)", body.source_id, len(offered)
@@ -795,7 +803,7 @@ async def refresh_graphql_remote_source(request: Request, source_id: str):  # RE
     from provisa.graphql_remote.brands import offered_mutation_count
     from provisa.api.app import _rebuild_schemas, state
 
-    sources = getattr(state, "graphql_remote_sources", {})
+    sources = state.graphql_remote_sources
     if source_id not in sources:
         raise ApiError(
             404,
@@ -804,7 +812,11 @@ async def refresh_graphql_remote_source(request: Request, source_id: str):  # RE
             source_id=source_id,
         )
 
-    reg = sources[source_id]
+    from provisa.api.org_runtime import sources_of
+
+    # REQ-1914: what is stored again is the registration of the source as the model in force has
+    # it: refused while it moves, never one of the place it was.
+    reg = state.graphql_remote_sources.of(sources_of(state)).get(source_id)
     if reg.get("brand"):
         # REQ-1923: a branded source's schema ships with Provisa and its tables are registered
         # one at a time; there is nothing here to re-introspect.

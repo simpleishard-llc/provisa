@@ -16,7 +16,7 @@ Pools created at startup, destroyed on shutdown.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Protocol
 
 from provisa.core import model_epochs
@@ -44,6 +44,11 @@ class SourceVersions(Protocol):
         """Raise when ``source``'s connection has changed since, or is not made yet.
         ``held_at``: also when it has changed since that stamp, which what is handed out was made
         at."""
+
+    def refuse_entry(self, source: str, version: int) -> None:
+        """Raise as :meth:`refuse_source` does with ``version``, the version of ``source``'s
+        connection a remote's registration (:class:`RemoteEntries`) was made from; and also when
+        that is newer than the model."""
 
 
 class SourcePool:  # REQ-052, REQ-053
@@ -323,3 +328,86 @@ class SourceHandles:  # REQ-1914
         values: Sequence[object],  # object-ok: the statement's bound values
     ) -> BoundStatement:
         return self._pool.bound(source_id, pg_sql, values)
+
+
+class RemoteEntries(Mapping[str, dict]):  # REQ-1914
+    """The registrations of one kind of remote source (GraphQL, OpenAPI or gRPC) by source id: the
+    address each is called at, the credential it is called with, and what it offers. Each is held
+    with the version of its source's connection (``core.source_version``) it was made from.
+
+    Read as a mapping, it says what each remote offers, for work that calls none. A statement or
+    call that dials a remote takes its registration through :meth:`of` or :meth:`now`, as a pool's
+    driver is taken (:meth:`SourcePool.of`): refused once the source has moved past the version it
+    was made from, and when it was made from a connection newer than the statement's model."""
+
+    __slots__ = ("_entries", "_versions")
+
+    def __init__(self) -> None:
+        self._entries: dict[str, dict] = {}
+        self._versions: dict[str, int] = {}
+
+    def __getitem__(self, source_id: str) -> dict:
+        return self._entries[source_id]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._entries)
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def hold(self, source_id: str, entry: dict, *, version: int) -> None:
+        """Hold ``entry`` as ``source_id``'s registration, made from its connection at
+        ``version``, in place of any held before."""
+        self._versions[source_id] = version  # before the entry: RemoteHandles.get
+        self._entries[source_id] = entry
+        model_epochs.moved()  # REQ-2404
+
+    def drop(self, source_id: str) -> None:
+        """Hold no registration of ``source_id`` from now."""
+        self._entries.pop(source_id, None)
+        self._versions.pop(source_id, None)
+        model_epochs.moved()  # REQ-2404
+
+    def version(self, source_id: str) -> int:
+        """The version of ``source_id``'s connection its registration was made from."""
+        return self._versions[source_id]
+
+    def behind(self, versions: Mapping[str, int]) -> set[str]:
+        """The sources whose registration is of a connection older than ``versions`` has."""
+        return {sid for sid in self._entries if versions.get(sid, 0) > self._versions[sid]}
+
+    def of(self, versions: SourceVersions | None) -> RemoteHandles:
+        """The registrations for statements compiled under the model ``versions`` are of, as
+        :meth:`SourcePool.of` hands out drivers."""
+        return RemoteHandles(self, versions)
+
+    def now(self, reason: str) -> RemoteHandles:
+        """The registrations as they stand, for work of the system or of an admin on a source
+        itself, as :meth:`SourcePool.now`. ``reason`` says which work, where it is written."""
+        assert reason, "work that calls a remote as it stands says what it is"
+        return RemoteHandles(self, None)
+
+
+class RemoteHandles:  # REQ-1914
+    """The registrations of a :class:`RemoteEntries` for statements of one version
+    (:meth:`RemoteEntries.of`). Each call takes its source's registration here, as it is made."""
+
+    __slots__ = ("_held", "_versions")
+
+    def __init__(self, held: RemoteEntries, versions: SourceVersions | None) -> None:
+        self._held = held
+        self._versions = versions
+
+    def get(self, source_id: str) -> dict:
+        """The source's registration, for one call. KeyError when none is held."""
+        held = self._held
+        # Its version first: were another thread to hold a new one meanwhile, the new entry would
+        # be judged by the older version, never an old entry by the new one.
+        version = held._versions[source_id]  # noqa: SLF001 - the entries' own other half
+        entry = held._entries[source_id]  # noqa: SLF001
+        if self._versions is not None:
+            self._versions.refuse_entry(source_id, version)
+        return entry
+
+    def __contains__(self, source_id: object) -> bool:
+        return source_id in self._held

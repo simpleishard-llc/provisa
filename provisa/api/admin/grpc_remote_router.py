@@ -55,24 +55,24 @@ class GrpcRemoteRegisterRequest(BaseModel):
     relationships: list[dict] = []
 
 
-async def _load_and_register(  # REQ-322, REQ-323, REQ-324, REQ-325, REQ-326, REQ-327, REQ-329
+async def grpc_remote_entry(  # REQ-322, REQ-327, REQ-1914
     source_id: str,
     proto_path: str,
     server_address: str,
+    *,
     namespace: str,
     domain_id: str,
     import_paths: list[str],
     tls: bool,
     auth_config: dict | None,
     cache_ttl: int,
-    state,
     method_overrides: dict[str, str] | None = None,
     relationships: list[dict] | None = None,
-) -> tuple[str, dict[str, int]]:
-    """Load proto, compile stubs, open channel, register tables/functions.
-
-    Returns the proto text and what the source registered and offers (:func:`remote_source_counts`).
-    """
+) -> dict:
+    """The registration of a gRPC source as a process holds it (``state.grpc_remote_sources``):
+    its proto read and its stubs compiled, and the query and mutation methods it offers. Nothing
+    is stored and no channel is opened: a channel belongs to the event loop it is opened on, and
+    each request that calls the source opens its own on its own loop (executor.channel_for)."""
     from provisa.grpc_remote.loader import load_proto, compile_proto_stubs
     from provisa.grpc_remote.mapper import map_proto
     from provisa.grpc_remote.executor import load_stubs
@@ -106,6 +106,58 @@ async def _load_and_register(  # REQ-322, REQ-323, REQ-324, REQ-325, REQ-326, RE
     pb2 = load_stubs(pb2_path)
 
     queries, mutations = map_proto(proto_dict, namespace, source_id, domain_id, method_overrides)
+    return {
+        "proto_path": proto_path,
+        "proto_text": proto_text,
+        "server_address": server_address,
+        "namespace": namespace,
+        "domain_id": domain_id,
+        "import_paths": import_paths,
+        "tls": tls,
+        "auth_config": auth_config,
+        "cache_ttl": cache_ttl,
+        "method_overrides": method_overrides or {},
+        "relationships": relationships or [],
+        "pb2_path": pb2_path,
+        "pb2_grpc_path": pb2_grpc_path,
+        "pb2": pb2,
+        "queries": queries,
+        "mutations": mutations,
+    }
+
+
+async def _load_and_register(  # REQ-322, REQ-323, REQ-324, REQ-325, REQ-326, REQ-327, REQ-329
+    source_id: str,
+    proto_path: str,
+    server_address: str,
+    namespace: str,
+    domain_id: str,
+    import_paths: list[str],
+    tls: bool,
+    auth_config: dict | None,
+    cache_ttl: int,
+    state,
+    method_overrides: dict[str, str] | None = None,
+    relationships: list[dict] | None = None,
+) -> tuple[str, dict[str, int]]:
+    """Load proto, compile stubs, store the source, register tables/functions.
+
+    Returns the proto text and what the source registered and offers (:func:`remote_source_counts`).
+    """
+    entry = await grpc_remote_entry(
+        source_id,
+        proto_path,
+        server_address,
+        namespace=namespace,
+        domain_id=domain_id,
+        import_paths=import_paths,
+        tls=tls,
+        auth_config=auth_config,
+        cache_ttl=cache_ttl,
+        method_overrides=method_overrides,
+        relationships=relationships,
+    )
+    proto_text, queries, mutations = entry["proto_text"], entry["queries"], entry["mutations"]
 
     if state.model_db is None:
         raise ApiError(503, "grpc_remote.database_not_connected", "Database not connected")
@@ -159,7 +211,8 @@ async def _load_and_register(  # REQ-322, REQ-323, REQ-324, REQ-325, REQ-326, RE
                 await domain_repo.ensure(conn, domain_id, "")
         from provisa.api.org_runtime import count_source_moves
 
-        await count_source_moves(state, state.model_db)  # REQ-1914: before its address follows
+        # REQ-1914: before its address follows.
+        versions = await count_source_moves(state, state.model_db)
 
         # REQ-322 (amended 2026-10-02): adding or refreshing the source registers no table. The
         # tables already registered are brought up to date with the proto; every other query method
@@ -174,40 +227,12 @@ async def _load_and_register(  # REQ-322, REQ-323, REQ-324, REQ-325, REQ-326, RE
                 registered=await registered_query_tables(conn, source_id),
             )
 
-        # Open gRPC channel and populate state.grpc_remote_sources BEFORE the rebuild/reconcile below
-        # (REQ-1730: moved ahead of _rebuild_schemas, was after it). _load_grpc_remote_sources_from_db
-        # (app_loaders.py) — wired into _rebuild_schemas so a process that never itself handled this
-        # POST can reconstruct this same state on reload — guards against re-entry with
-        # `if source_id in state.grpc_remote_sources: continue`. With the channel/state populated only
-        # AFTER _rebuild_schemas() (the original order), that guard could never see this registration
-        # yet, since _register_schema's INSERTs (just above) already made `sources`/`registered_tables`
-        # visible to that reload query before this source_id ever reached state.grpc_remote_sources —
-        # so _rebuild_schemas() recursed straight back into _load_and_register for the SAME source_id
-        # it was still in the middle of registering (verified live: registration hung past 60s, no
-        # error, no row ever listed).
-        # No channel is opened here: a channel belongs to the event loop it is opened on, and each
-        # request that calls the source opens its own on its own loop (executor.channel_for).
-        if not hasattr(state, "grpc_remote_sources"):
-            state.grpc_remote_sources = {}
-
-        state.grpc_remote_sources[source_id] = {
-            "proto_path": proto_path,
-            "proto_text": proto_text,
-            "server_address": server_address,
-            "namespace": namespace,
-            "domain_id": domain_id,
-            "import_paths": import_paths,
-            "tls": tls,
-            "auth_config": auth_config,
-            "cache_ttl": cache_ttl,
-            "method_overrides": method_overrides or {},
-            "relationships": relationships or [],
-            "pb2_path": pb2_path,
-            "pb2_grpc_path": pb2_grpc_path,
-            "pb2": pb2,
-            "queries": queries,
-            "mutations": mutations,
-        }
+        # Hold the registration BEFORE the rebuild/reconcile below (REQ-1730: moved ahead of
+        # _rebuild_schemas, was after it). _load_grpc_remote_sources_from_db (app_loaders.py) --
+        # wired into _rebuild_schemas so a process that never itself handled this POST can
+        # reconstruct the same registration on reload -- keeps one held at the version its source
+        # is at now, so the rebuild below does not make it again (REQ-1914).
+        state.grpc_remote_sources.hold(source_id, entry, version=versions[source_id])
 
         # REQ-1742 gap: this used to call _rebuild_schemas() BEFORE _register_schema — but
         # graphql_remote_router.py's own working order (which this now mirrors exactly) rebuilds
@@ -497,7 +522,7 @@ async def refresh_grpc_remote_source(request: Request, source_id: str):  # REQ-3
     require_capability_request(request, "source_registration")
     from provisa.api.app import state  # REQ-1742: see register_grpc_remote_source
 
-    sources = getattr(state, "grpc_remote_sources", {})
+    sources = state.grpc_remote_sources
     if source_id not in sources:
         raise ApiError(
             404,
@@ -506,7 +531,11 @@ async def refresh_grpc_remote_source(request: Request, source_id: str):  # REQ-3
             source_id=source_id,
         )
 
-    reg = sources[source_id]
+    from provisa.api.org_runtime import sources_of
+
+    # REQ-1914: what is stored again is the registration of the source as the model in force has
+    # it: refused while it moves, never one of the place it was.
+    reg = state.grpc_remote_sources.of(sources_of(state)).get(source_id)
     try:
         _, counts = await _load_and_register(
             source_id,

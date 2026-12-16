@@ -186,7 +186,8 @@ async def _load_and_register(  # REQ-314, REQ-315, REQ-316, REQ-317, REQ-320, RE
                 )
         from provisa.api.org_runtime import count_source_moves
 
-        await count_source_moves(state, pool)  # REQ-1914: before its document and address follow
+        # REQ-1914: before its document and address follow.
+        versions = await count_source_moves(state, pool)
 
         queries, mutations = parse_spec(spec, operation_overrides=operation_overrides)
 
@@ -197,21 +198,23 @@ async def _load_and_register(  # REQ-314, REQ-315, REQ-316, REQ-317, REQ-320, RE
 
             await _upsert_relationships_to_semantic_layer(relationships, state.model_db, state)
 
-        if not hasattr(state, "openapi_specs"):
-            state.openapi_specs = {}
-        state.openapi_specs[source_id] = {
-            "spec_path": spec_path,
-            "spec_content": spec_content,
-            "spec": spec,
-            "base_url": resolved_base_url,
-            "domain_id": domain_id,
-            "cache_ttl": cache_ttl,
-            "operation_overrides": operation_overrides or {},
-            "relationships": relationships or [],
-            "setup": _spec_source.brand_setup,
-            # REQ-2100: what each registered table is read by, as the source's row now keeps it.
-            TABLE_SPECS_KEY: _tables,
-        }
+        state.openapi_specs.hold(
+            source_id,
+            {
+                "spec_path": spec_path,
+                "spec_content": spec_content,
+                "spec": spec,
+                "base_url": resolved_base_url,
+                "domain_id": domain_id,
+                "cache_ttl": cache_ttl,
+                "operation_overrides": operation_overrides or {},
+                "relationships": relationships or [],
+                "setup": _spec_source.brand_setup,
+                # REQ-2100: what each registered table is read by, as the source's row now keeps it.
+                TABLE_SPECS_KEY: _tables,
+            },
+            version=versions[source_id],
+        )
 
         # REQ-1729: the upsert above wrote straight to the sources table — state.source_types and
         # state.source_catalogs (needed by available_schemas/catalog_for) only backfill from that
@@ -453,7 +456,7 @@ async def refresh_openapi_source(request: Request, source_id: str):  # REQ-321
     require_capability_request(request, "source_registration")
     from provisa.api.app import state
 
-    specs = getattr(state, "openapi_specs", {})
+    specs = state.openapi_specs
     if source_id not in specs:
         raise ApiError(
             404,
@@ -462,7 +465,11 @@ async def refresh_openapi_source(request: Request, source_id: str):  # REQ-321
             source_id=source_id,
         )
 
-    reg = specs[source_id]
+    from provisa.api.org_runtime import sources_of
+
+    # REQ-1914: what is stored again is the registration of the source as the model in force has
+    # it: refused while it moves, never one of the place it was.
+    reg = state.openapi_specs.of(sources_of(state)).get(source_id)
     try:
         _, n_offered, n_commands = await _load_and_register(
             source_id,
@@ -612,16 +619,25 @@ async def put_openapi_spec(source_id: str, request: Request):  # REQ-315, REQ-31
         # server URL relative to the spec names no address of its own.
         sandbox_egress.require_url_allowed(base_url)
 
-    if not hasattr(state, "openapi_specs"):
-        state.openapi_specs = {}
-    state.openapi_specs[source_id] = {
-        **existing,
-        "spec": spec,
-        "spec_path": existing.get("spec_path", ""),
-        "base_url": base_url,
-        # A spec stored for a source no registration added has no brand setup (REQ-2265).
-        "setup": existing["setup"] if existing else {},
-    }
+    # REQ-1914: held at the version of the source's connection as it is stored now; a source
+    # not stored yet is at the stamp as it is now, past every model read before it.
+    from provisa.core import source_version
+
+    assert state.model_db is not None, "a request is served once the control plane is up"
+    async with state.model_db.acquire() as conn:
+        version = (await source_version.read_on(conn, [source_id]))[source_id]
+    state.openapi_specs.hold(
+        source_id,
+        {
+            **existing,
+            "spec": spec,
+            "spec_path": existing.get("spec_path", ""),
+            "base_url": base_url,
+            # A spec stored for a source no registration added has no brand setup (REQ-2265).
+            "setup": existing["setup"] if existing else {},
+        },
+        version=version,
+    )
 
     log.info(
         "Stored spec for OpenAPI source %s (%d tables and %d commands on offer)",

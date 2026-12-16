@@ -224,7 +224,13 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
         # REQ-1921: a withdrawn/deleted source leaves the runtime registry so _walk_registry
         # cannot build a source object for it and then crash at source_catalogs[sid].
         rt.runtime_sources.pop(sid, None)
-        state.graphql_remote_sources.pop(sid, None)
+        # REQ-1914: and each remote's registration, of whichever kind.
+        for registrations in (
+            state.graphql_remote_sources,
+            state.grpc_remote_sources,
+            state.openapi_specs,
+        ):
+            registrations.drop(sid)
         forget_source_enums(rt, sid)
     if removed:
         # A source's tables leave with its type: every reader of the published tables types each

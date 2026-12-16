@@ -60,7 +60,7 @@ from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.environments import PROD
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.source_indexes import SourceIndexes
-from provisa.executor.pool import SourcePool
+from provisa.executor.pool import RemoteEntries, SourcePool
 from provisa.federation.registered_tables_cache import RegisteredTablesCache
 from provisa.federation.replica_address import ReplicaRoutes, off_source
 from provisa.mv.registry import MVRegistry
@@ -239,9 +239,10 @@ class OrgRuntime:
     # REQ-221, REQ-2171: source id -> (its enum registry, its declared enums) as last read; the
     # two maps above are their union.
     pg_enums_by_source: dict[str, tuple[dict, dict]] = field(default_factory=dict)
-    graphql_remote_sources: dict[str, dict] = field(default_factory=dict)
-    openapi_specs: dict[str, dict] = field(default_factory=dict)
-    grpc_remote_sources: dict[str, dict] = field(default_factory=dict)
+    # REQ-1914: each remote's registration, at the version of its source it was made from.
+    graphql_remote_sources: RemoteEntries = field(default_factory=RemoteEntries)
+    openapi_specs: RemoteEntries = field(default_factory=RemoteEntries)
+    grpc_remote_sources: RemoteEntries = field(default_factory=RemoteEntries)
     ingest_engines: dict[str, Engine] = field(default_factory=dict)
     ingest_tables: dict[str, dict[str, list[dict]]] = field(default_factory=dict)
     websocket_sources: dict[str, Source] = field(default_factory=dict)
@@ -755,6 +756,28 @@ class OrgRuntime:
             self.sources_watch = found
         return found
 
+    def registrations(self) -> tuple[RemoteEntries, RemoteEntries, RemoteEntries]:
+        """Each kind of remote's registrations this runtime holds (``pool.RemoteEntries``)."""
+        return (self.graphql_remote_sources, self.openapi_specs, self.grpc_remote_sources)
+
+    def registrations_behind(self) -> set[str]:
+        """The sources whose registration, of any kind, is of a connection older than this
+        worker knows."""
+        return {
+            sid for held in self.registrations() for sid in held.behind(self.source_versions_now)
+        }
+
+    def take_registrations_of(self, prod: OrgRuntime, versions: Mapping[str, int]) -> None:
+        """Hold ``prod``'s registrations as this cloned environment's own, each at ``versions``,
+        the environment's own versions of its sources, read with the rows it shares with ``prod``
+        (``app._install_cloned_env_schema``). The environment's reads are judged by its own
+        versions, and a move of ``prod``'s source after this leaves the environment's registration
+        where its own row says. A source the environment does not serve takes none."""
+        for taken, held in zip(self.registrations(), prod.registrations(), strict=True):
+            for source_id, entry in held.items():
+                if source_id in versions:
+                    taken.hold(source_id, entry, version=versions[source_id])
+
     def raise_source_versions(self, versions: Mapping[str, int]) -> None:
         """Every source newer in ``versions`` is refused, from now, to each read governed by a
         model read before it changed: its pool and its attach follow it before the masks of the
@@ -919,6 +942,14 @@ class SourcesRead:
         ):
             raise SourceBeingRebuilt(source)
 
+    def refuse_entry(self, source: str, version: int) -> None:
+        """:meth:`refuse_source` for a remote's registration (``pool.RemoteEntries``), made from
+        ``source``'s connection at ``version``. Refused also when that is newer than this model: a
+        worker may hold the registration of a change before it refuses the models read before it."""
+        self.refuse_source(source, version)
+        if version > self.read_at:
+            raise SourceBeingRebuilt(source)
+
     def version_of(self, source: str) -> int:
         """The version of ``source``'s connection this model reads it at, refused as
         :meth:`refuse_source` refuses: what is kept of its answers is kept under it. 0 for one that
@@ -1033,19 +1064,21 @@ async def raise_stored_versions(state: Any, conn: "Connection") -> None:
         watch.raise_versions(versions)
 
 
-async def count_source_moves(state: Any, db: "Database", *known: str) -> None:
+async def count_source_moves(state: Any, db: "Database", *known: str) -> dict[str, int]:
     """Take up every stored change of a source's connection on this worker, and wait until each
     other worker has or has stopped answering (REQ-1914): called by the work that stored one in
     ``db``, the org's control plane, once it is committed and before it moves a pool, an attach, a
     server or a remote's address to it. The rebuild that puts the model read with the change in
     force comes after. ``known``: the sources it removed, or is about to connect before they are
-    stored."""
+    stored. Returns the version of each source's connection it read: what a remote's registration
+    made from the change is held at (``pool.RemoteEntries``)."""
     async with db.acquire() as conn:
         versions = await source_version.read_on(conn, known)
     runtime = state._active_runtime()
     watch = runtime.watch_sources(db)
     watch.raise_versions(versions)
     await watch.until_known(max(versions.values(), default=0))
+    return versions
 
 
 @contextmanager

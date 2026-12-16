@@ -3683,7 +3683,8 @@ async def _introspect_available_columns(
             return []
         cols = _schema_to_columns(q.response_schema)
         if not cols and not q.path_params and (q.response_schema or {}).get("additionalProperties"):
-            cols = await _dynamic_openapi_columns(state.openapi_specs[source_id]["base_url"], q)
+            spec = state.openapi_specs.now("the Sources page lists columns").get(source_id)
+            cols = await _dynamic_openapi_columns(spec["base_url"], q)
         existing = {c["name"] for c in cols}
         cols += [c for c in openapi_parameter_columns(q) if c["name"] not in existing]
         return [

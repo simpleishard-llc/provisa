@@ -1420,7 +1420,6 @@ async def _auto_register_graphql_demo(_log: logging.Logger) -> None:
                 functions=functions,
                 relationships=relationships,
             )
-            state.graphql_remote_sources["graphql-demo"] = reg.model_dump()
             _demo_pool = state.model_db
             if _demo_pool is not None:
                 async with _demo_pool.acquire() as _conn:
@@ -1449,6 +1448,13 @@ async def _auto_register_graphql_demo(_log: logging.Logger) -> None:
                     await domain_repo.ensure(
                         _conn, "shelter", "Animal shelter staff and breed management"
                     )
+                from provisa.api.org_runtime import count_source_moves
+
+                # REQ-1914: held at the version of the source as just stored.
+                _versions = await count_source_moves(state, _demo_pool)
+                state.graphql_remote_sources.hold(
+                    "graphql-demo", reg.model_dump(), version=_versions["graphql-demo"]
+                )
                 from provisa.api.admin.read_rights import SERVICE_READER
 
                 # The boot's own seed: Provisa's identity, which shows nothing to a person.

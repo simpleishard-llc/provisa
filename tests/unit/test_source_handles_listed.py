@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from provisa.executor.pool import SourceHandles, SourcePool
+from provisa.executor.pool import RemoteEntries, RemoteHandles, SourceHandles, SourcePool
 
 _ROOT = Path(__file__).resolve().parents[2] / "provisa"
 
@@ -34,7 +34,7 @@ _TAKEN_FOR = {
     ("api/data/subscribe.py", "_build_mongodb_config", _GOVERNING),
     ("api/data/subscription_sse.py", "_publish", _GOVERNING),
     ("api/data/subscription_sse.py", "generate", _GOVERNING),
-    ("core/source_indexes.py", "read_sources", _GOVERNING),
+    ("core/source_indexes.py", "_read_chosen", _GOVERNING),
     ("events/app_wiring.py", "_scalar", _GOVERNING),
     ("events/source_loader.py", "_load", _GOVERNING),
     ("events/source_loader.py", "replica_source", _GOVERNING),
@@ -253,3 +253,186 @@ def test_a_driver_is_held_by_its_pool_alone() -> None:
             assert not (
                 isinstance(node, ast.Attribute) and node.attr in ("_drivers", "_made_at")
             ), f"{path}: a source's driver is taken through SourcePool.of"
+
+
+# -- a remote's registration: the address a GraphQL, OpenAPI or gRPC source is called at ----------
+
+_REMOTES = ("graphql_remote_sources", "openapi_specs", "grpc_remote_sources")
+
+#: Each place a remote's registration is taken for a call that dials it: by a version.
+_REMOTE_TAKEN_FOR = {
+    ("api/admin/graphql_remote_router.py", "refresh_graphql_remote_source", _GOVERNING),
+    ("api/admin/grpc_remote_router.py", "refresh_grpc_remote_source", _GOVERNING),
+    ("api/admin/openapi_router.py", "refresh_openapi_source", _GOVERNING),
+    ("api/data/materialization.py", "_called_gql_remote_table", _GOVERNING),
+    ("api/data/materialization.py", "_called_grpc_remote_table", _GOVERNING),
+    ("events/source_loader.py", "_remote_handles", _GOVERNING),
+    ("executor/source_operation.py", "_call_graphql", _GOVERNING),
+    ("executor/source_operation.py", "_call_grpc", _GOVERNING),
+    ("executor/source_operation.py", "_call_openapi", _GOVERNING),
+}
+
+#: Each place a remote is called as its registration stands: an admin's work on the source.
+_REMOTE_AS_IT_STANDS = {
+    (
+        "api/admin/_graphql_table_registration.py",
+        "source_offer",
+        "what a source offers is read from it",
+    ),
+    (
+        "api/admin/schema_query.py",
+        "_introspect_available_columns",
+        "the Sources page lists columns",
+    ),
+}
+
+_OFFERS = "reads what a remote offers (its tables, columns, operations, spec), and dials none"
+_HOLDS = "holds or drops a registration, at the version of its source it is made from"
+_HANDS = "hands the registrations to where they are taken for a version"
+
+#: Each other place a registration is read, and what it does with it.
+_REMOTE_READ = {
+    ("api/admin/_graphql_table_registration.py", "held_table"): _OFFERS,
+    ("api/admin/_graphql_table_registration.py", "source_offer"): _OFFERS,
+    ("api/admin/_graphql_table_registration.py", "stage_registration"): _OFFERS,
+    ("api/admin/_graphql_table_registration.py", "stored_key_fetches"): _OFFERS,
+    ("api/admin/_graphql_table_registration.py", "sync_detected_relationships"): _OFFERS,
+    ("api/admin/_openapi_sample.py", "sample_columns"): _OFFERS,
+    ("api/admin/_openapi_table_registration.py", "persist_openapi_endpoint"): _OFFERS,
+    ("api/admin/_servicenow_companion.py", "_forget_spec"): _HOLDS,
+    ("api/admin/_table_ops.py", "_graphql_columns_for_input"): _OFFERS,
+    ("api/admin/_table_ops.py", "_grpc_columns_for_input"): _OFFERS,
+    ("api/admin/graphql_remote_router.py", "_save"): _HOLDS,
+    ("api/admin/graphql_remote_router.py", "list_graphql_remote_sources"): _OFFERS,
+    ("api/admin/graphql_remote_router.py", "refresh_graphql_remote_source"): _OFFERS,
+    ("api/admin/grpc_remote_router.py", "_save"): _HOLDS,
+    ("api/admin/grpc_remote_router.py", "get_grpc_proto"): _OFFERS,
+    ("api/admin/grpc_remote_router.py", "held_key_fetches"): _OFFERS,
+    ("api/admin/grpc_remote_router.py", "list_grpc_remote_sources"): _OFFERS,
+    ("api/admin/grpc_remote_router.py", "put_grpc_proto"): _OFFERS,
+    ("api/admin/grpc_remote_router.py", "refresh_grpc_remote_source"): _OFFERS,
+    ("api/admin/introspect.py", "_native_tables_grpc"): _OFFERS,
+    ("api/admin/introspect.py", "_native_tables_openapi"): _OFFERS,
+    ("api/admin/introspect.py", "specification_columns"): _OFFERS,
+    ("api/admin/lineage_router.py", "_native_tables"): _OFFERS,
+    ("api/admin/openapi_router.py", "_save"): _HOLDS,
+    ("api/admin/openapi_router.py", "get_openapi_spec"): _OFFERS,
+    ("api/admin/openapi_router.py", "list_openapi_sources"): _OFFERS,
+    ("api/admin/openapi_router.py", "put_openapi_spec"): _HOLDS,
+    ("api/admin/openapi_router.py", "refresh_openapi_source"): _OFFERS,
+    ("api/admin/schema_helpers.py", "_ensure_openapi_spec"): _HOLDS,
+    ("api/admin/schema_helpers.py", "_openapi_operations"): _OFFERS,
+    ("api/admin/schema_mutation.py", "_delete_source_row"): _HOLDS,
+    ("api/admin/schema_query.py", "_introspect_available_columns"): _OFFERS,
+    ("api/admin/schema_query.py", "_remote_source_columns"): _OFFERS,
+    ("api/app.py", "_rebuild_schemas_impl"): _OFFERS,
+    ("api/app.py", "graphql_remote_sources"): _HANDS,
+    ("api/app.py", "grpc_remote_sources"): _HANDS,
+    ("api/app.py", "openapi_specs"): _HANDS,
+    ("api/app_loaders.py", "_build_and_register_schemas"): _OFFERS,
+    ("api/app_loaders.py", "_load_graphql_remote_sources_from_db"): _HOLDS,
+    ("api/app_loaders.py", "_load_grpc_remote_sources_from_db"): _HOLDS,
+    ("api/app_loaders.py", "_load_openapi_specs"): _HOLDS,
+    ("api/app_startup.py", "_register_graphql_demo"): _HOLDS,
+    ("api/apply_dry_run.py", "check_model_build"): _OFFERS,
+    ("api/data/endpoint_dev.py", "proto_endpoint"): _OFFERS,
+    ("api/data/materialization.py", "_called_gql_remote_table"): _HANDS,
+    ("api/data/materialization.py", "_called_grpc_remote_table"): _HANDS,
+    ("api/data/materialization.py", "_key_fetch_of"): _OFFERS,
+    ("api/data/materialization.py", "_lookup_gql_remote_table"): _OFFERS,
+    ("api/data/materialization.py", "_lookup_grpc_remote_table"): _OFFERS,
+    ("api/data/materialization.py", "_mat_gql_remote_table"): _OFFERS,
+    ("api/data/sdl.py", "_build_domain_schema"): _OFFERS,
+    ("api/model_reload.py", "_reconcile_sources"): _HOLDS,
+    ("api/org_runtime.py", "registrations"): _HANDS,
+    ("api_source/openapi_endpoint.py", "held_key_fetches"): _OFFERS,
+    ("api_source/openapi_endpoint.py", "hold_key_fetches"): _OFFERS,
+    ("api_source/openapi_endpoint.py", "spec_key_fetches"): _OFFERS,
+    ("events/app_wiring.py", "build_adapter_loaders"): _OFFERS,
+    ("events/source_loader.py", "_load"): _HANDS,
+    ("events/source_loader.py", "_request"): _HANDS,
+    ("executor/source_operation.py", "_grpc_operations"): _OFFERS,
+    ("executor/source_operation.py", "_offered_spec"): _OFFERS,
+    ("executor/source_operation.py", "_openapi_operations"): _OFFERS,
+    ("executor/source_operation.py", "plain_lists"): _OFFERS,
+    ("mv/readable_inputs.py", "_needed_remote_arguments"): _OFFERS,
+    ("profiler/run.py", "_relation_columns"): _OFFERS,
+}
+
+
+def _remote_receiver(node: ast.expr) -> bool:
+    return ast.unparse(node).endswith(_REMOTES) or ast.unparse(node) == "registrations"
+
+
+def _remote_takes(method: str) -> set[tuple[str, str, str]]:
+    found = set()
+    for module, where, call in _calls():
+        func = call.func
+        if isinstance(func, ast.Attribute) and func.attr == method and _remote_receiver(func.value):
+            assert len(call.args) == 1 and not call.keywords, f"{module}: {ast.unparse(call)}"
+            found.add((module, where, ast.unparse(call.args[0])))
+    return found
+
+
+def _remote_reads() -> set[tuple[str, str]]:
+    """Where a registration is read other than to take it for a call: by attribute, or by name."""
+    found = set()
+    for path in sorted(_ROOT.rglob("*.py")):
+        module = path.relative_to(_ROOT).as_posix()
+        if module == "executor/pool.py":
+            continue
+        tree = ast.parse(path.read_text())
+        parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+        def _where(node: ast.AST) -> str:
+            while node in parents:
+                node = parents[node]
+                if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                    return node.name
+            return "<module>"
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in _REMOTES:
+                taken = parents.get(node)
+                if (
+                    isinstance(taken, ast.Attribute)
+                    and taken.attr in ("of", "now")
+                    and isinstance(parents.get(taken), ast.Call)
+                ):
+                    continue
+                found.add((module, _where(node)))
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id in ("getattr", "hasattr")
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value in _REMOTES
+            ):
+                found.add((module, _where(node)))
+    return found
+
+
+def test_each_remote_registration_is_taken_for_the_version_of_its_calls_model() -> None:
+    assert _remote_takes("of") == _REMOTE_TAKEN_FOR
+
+
+def test_each_remote_called_as_it_stands_says_why() -> None:
+    called = {(m, w, ast.literal_eval(reason)) for m, w, reason in _remote_takes("now")}
+    assert called == _REMOTE_AS_IT_STANDS
+
+
+def test_each_other_read_of_a_remote_registration_is_known() -> None:
+    assert _remote_reads() == set(_REMOTE_READ)
+
+
+def test_each_runtime_holds_its_registrations_by_version() -> None:
+    """A registration is held with the version of its source it was made from, so a call takes
+    it only through ``RemoteEntries.of``/``.now``."""
+    from provisa.api.org_runtime import OrgRuntime
+
+    runtime = OrgRuntime(org_id="default")
+    for kind in _REMOTES:
+        assert isinstance(getattr(runtime, kind), RemoteEntries), kind
+    assert not hasattr(RemoteEntries, "__setitem__")
+    assert hasattr(RemoteHandles, "get")
