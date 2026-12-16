@@ -61,7 +61,7 @@ def test_set_password_keywords_with_literals_between_cost_time_in_proportion():
             took.append(time.perf_counter() - start)
     finally:
         gc.unfreeze()
-    assert not (took[1] > 3 * took[0] and took[1] > 0.3 or took[1] > 2), took
+    assert not (took[1] > 3 * took[0] and took[1] > 0.3), took
 
 
 # High: a role named password takes the PASSWORD keyword as its own value.

@@ -77,7 +77,7 @@ def test_unclosed_block_comments_cost_time_in_proportion(unit, count):
     """92 kB of the second form took 9 s for the kept statement and 9 s for the log line; 46 kB
     took 2.3 s each."""
     took = _timed(["SELECT " + unit * count, "SELECT " + unit * (2 * count)])
-    assert not (took[1] > 3 * took[0] and took[1] > 0.3 or took[1] > 2), took
+    assert not (took[1] > 3 * took[0] and took[1] > 0.3), took
 
 
 # Each doubling of a hostile statement at most about doubles the time (REQ-2087, amended

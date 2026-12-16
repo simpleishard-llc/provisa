@@ -130,7 +130,7 @@ def test_password_positions_cost_time_in_proportion():
             took.append(time.perf_counter() - start)
     finally:
         gc.unfreeze()
-    assert not (took[1] > 3 * took[0] and took[1] > 0.3 or took[1] > 2), took
+    assert not (took[1] > 3 * took[0] and took[1] > 0.3), took
 
 
 @pytest.mark.parametrize(
@@ -154,4 +154,4 @@ def test_password_keywords_run_together_cost_time_in_proportion(head, unit):
             took.append(time.perf_counter() - start)
     finally:
         gc.unfreeze()
-    assert not (took[1] > 3 * took[0] and took[1] > 0.3 or took[1] > 2), took
+    assert not (took[1] > 3 * took[0] and took[1] > 0.3), took

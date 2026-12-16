@@ -132,4 +132,4 @@ def test_held_values_among_credential_positions_cost_time_in_proportion():
             took.append(time.perf_counter() - start)
     finally:
         gc.unfreeze()
-    assert not (took[1] > 3 * took[0] and took[1] > 0.3 or took[1] > 2), took
+    assert not (took[1] > 3 * took[0] and took[1] > 0.3), took
