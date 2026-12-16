@@ -180,6 +180,8 @@ const FIELD_SELECTOR = `input, textarea, select, ${CODE_FIELD_SELECTOR}`;
 const CHAT = "[data-testid='chat-panel']";
 const NOT_FIELDS = `${CHAT}, .cm-editor, .graphiql-container, .monaco-editor`;
 
+const BUTTON_PICKER_SELECTOR = "button[aria-haspopup='listbox'], button[role='combobox']";
+
 function onScreen(el: HTMLElement): boolean {
   return !hidden(el) && el.checkVisibility();
 }
@@ -224,7 +226,14 @@ export interface ScreenPicker {
 function screenControls(): { fields: ScreenField[]; pickers: ScreenPicker[] } {
   const fields: ScreenField[] = [];
   const pickers: ScreenPicker[] = [];
-  for (const el of document.querySelectorAll<HTMLInputElement>(FIELD_SELECTOR)) {
+  // A picker drawn as a button (a summary of what it holds) is no field, but is a picker.
+  const buttonPickers = [
+    ...document.querySelectorAll<HTMLInputElement>(BUTTON_PICKER_SELECTOR),
+  ].filter((el) => pickerOf(el) !== null);
+  for (const el of [
+    ...document.querySelectorAll<HTMLInputElement>(FIELD_SELECTOR),
+    ...buttonPickers,
+  ]) {
     const code = el.matches(CODE_FIELD_SELECTOR);
     if (code ? el.closest(CHAT) : el.type === "hidden" || el.closest(NOT_FIELDS)) continue;
     if (!onScreen(el)) continue;

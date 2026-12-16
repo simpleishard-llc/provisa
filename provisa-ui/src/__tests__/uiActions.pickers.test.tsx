@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent } from "@testing-library/react";
 import { render, screen, waitFor } from "../test-utils/render";
 import { Select } from "../components/Select";
+import { SummaryMultiSelect } from "../components/graph3d/SummaryMultiSelect";
 import { FormLayout } from "../components/form/FormLayout";
 import { IdentifierRulesFields } from "../components/entities/IdentifierRulesFields";
 import { useKindRulesRequired } from "../components/entities/identifierRules";
@@ -246,6 +247,50 @@ describe("Polly and pickers", () => {
           "press or show",
       );
     }
+  });
+
+  it("a picker drawn as a button is reported, and chosen in by a list without closing its list", async () => {
+    function Layers() {
+      const [value, setValue] = useState<string[]>([]);
+      return (
+        <>
+          <SummaryMultiSelect
+            label="Layers"
+            data={[
+              { value: "domains", label: "Domains" },
+              { value: "columns", label: "Columns" },
+              { value: "tables", label: "Tables", disabled: true },
+            ]}
+            value={value}
+            onChange={setValue}
+            testId="layers"
+            allText="All layers"
+            someText={(n, total) => `${n} of ${total} layers`}
+          />
+          <span data-testid="layers-held">{value.join(",")}</span>
+        </>
+      );
+    }
+    render(<Layers />);
+    const out = await runUiActions(
+      [{ do: "choose", target: { testId: "layers" }, option: ["Domains", "Columns"] }],
+      pace(),
+    );
+    expect(out.steps).toEqual([
+      'Chose "Domains", "Columns" in the element with test id "layers"; ' +
+        'it now holds "Domains", "Columns".',
+    ]);
+    expect(screen.getByTestId("layers-held")).toHaveTextContent("domains,columns");
+    expect((await read()).pickers).toEqual([
+      {
+        label: "Layers",
+        multiple: true,
+        options: ["Domains", "Columns", "Tables"],
+        moreOptions: 0,
+        disabled: ["Tables"],
+        selected: ["Domains", "Columns"],
+      },
+    ]);
   });
 
   it("a native multiple select is a picker: reported, and chosen in by a list", async () => {

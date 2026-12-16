@@ -222,7 +222,8 @@ export function isPicker(el: HTMLElement): boolean {
   );
 }
 
-const PICKER_SELECTOR = "select, [role='combobox'], input[aria-haspopup='listbox']";
+const PICKER_SELECTOR =
+  "select, [role='combobox'], input[aria-haspopup='listbox'], button[aria-haspopup='listbox']";
 
 /** The picker a step names: the element itself, or the one picker inside it (a form field's test
  * id is on the field around its picker). */
@@ -323,7 +324,9 @@ function chooseInSelect(el: HTMLSelectElement, wanted: string[]): Chosen {
 /** Opens the list `el` controls and clicks its option labelled `label`; why not, if it cannot. */
 async function clickInList(el: HTMLElement, label: string, ctx: UiActionContext) {
   const wanted = normalized(label);
-  click(el);
+  // A list already open is not pressed again: a press toggles a list that does not search closed.
+  const openList = el.getAttribute("aria-controls");
+  if (openList === null || document.getElementById(openList) === null) click(el);
   const deadline = Date.now() + ctx.waitMs;
   for (;;) {
     // Read each time: the list it controls is named once the open dropdown has rendered.
