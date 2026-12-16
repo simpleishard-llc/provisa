@@ -391,6 +391,11 @@ class Stack:
             if name in configured["services"]:
                 env = configured["services"][name]["environment"]
                 env["BENCH_POOL_MAX"] = str(self.node_pool())
+        constellation = configured["services"].get("constellation")
+        if constellation is not None:
+            env = constellation["environment"]
+            url = env["HASURA_GRAPHQL_DATABASE_URL"]
+            env["HASURA_GRAPHQL_DATABASE_URL"] = constellation_url(url, self.pool_total())
         hasura = configured["services"].get("hasura")
         if hasura is not None:
             _, env = self.hasura_cores(hasura["image"])
@@ -464,7 +469,7 @@ class Stack:
         if product == "hasura":
             return cores.with_pool(self.hasura_cores()[0], self.pool_total())
         if product == "constellation":
-            return cores.CONSTELLATION
+            return cores.with_setting(cores.CONSTELLATION, f"pool_max_conns {self.pool_total()}")
         return cores.pm2_profile(len(self.plan.product), self.node_pool())
 
     def prove_cores(self, product: str, load: Callable[[], Mapping[str, Any]]) -> dict[str, Any]:
@@ -770,7 +775,7 @@ class Stack:
             "provisa": f"{self.workers} workers, pool {each} each, {total} in all",
             "hasura": f"pool_settings.max_connections {total}",
             **dict.fromkeys(NODE_SERVERS, node),
-            "constellation": "its own default: the bench sets none",
+            "constellation": f"pool_max_conns {total} in its database URL",
         }
 
     def facts(self) -> dict[str, Any]:
@@ -781,6 +786,17 @@ class Stack:
             "trip_rows": cv.trip_rows(self.dsn),
             "load": self.loaded,
         }
+
+
+def constellation_url(url: str, connections: int) -> str:
+    """Constellation's database URL with a pool of ``connections`` (REQ-2396, amended 2026-12-16:
+    every product's pool, Constellation's included, is the same total). It reads Hasura's metadata
+    but not its ``pool_settings``: its connector's pool is pgx's, which takes its size from
+    ``pool_max_conns`` in the URL (nhost/constellation 0.8.2 refuses ``pool_max_conns=0`` as "too
+    small", so the parameter is read)."""
+    if "?" in url:
+        raise ValueError(f"{url}: Constellation's database URL already has parameters")
+    return f"{url}?pool_max_conns={connections}"
 
 
 def provisa_pool(source: Mapping[str, Any]) -> int:

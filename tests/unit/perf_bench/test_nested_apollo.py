@@ -288,8 +288,40 @@ def test_every_product_s_pool_is_in_the_setup(tmp_path: Path) -> None:
         "hasura": "pool_settings.max_connections 40",
         "postgraphile": "PM2 cluster mode: 4 instances, pool 10 each, 40 in all",
         "apollo": "PM2 cluster mode: 4 instances, pool 10 each, 40 in all",
-        "constellation": "its own default: the bench sets none",
+        "constellation": "pool_max_conns 40 in its database URL",
     }
+
+
+def test_constellation_s_pool_is_in_its_cores_line(tmp_path: Path) -> None:
+    """REQ-2396 (amended 2026-12-16): every product's pool, Constellation's included, is set to
+    the same total and stated."""
+    stack = _stack(tmp_path, 4, {"pool_max": 10})
+    profile = stack.core_profile("constellation")
+    assert profile.mode == "automatic"
+    assert profile.setting == "its runtime's own threads; no setting; pool_max_conns 40"
+
+
+def test_constellation_s_database_url_holds_provisa_s_whole_pool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Constellation reads Hasura's metadata but not its pool_settings: its connector's pool is
+    pgx's, sized by pool_max_conns in the database URL (a URL with pool_max_conns=0 fails with
+    "pool_max_conns too small", nhost/constellation 0.8.2)."""
+    import yaml
+
+    stack = _stack(tmp_path, 4, {"pool_max": 10})
+    names = ["postgresql", cs.RECEIVER, *cc.PRODUCTS]
+    stack.ports = {n: 20000 + i for i, n in enumerate(names)}
+    stack.postgresql_settings = ()
+    stack.extra_env = {}
+    stack._args = argparse.Namespace(mem_limit="8g")  # noqa: SLF001
+    stack._compose_path = tmp_path / "compose.yml"  # noqa: SLF001
+    monkeypatch.setattr(stack, "hasura_cores", lambda image=None: (None, {}))
+    stack._write_compose()  # noqa: SLF001
+    services = yaml.safe_load(stack._compose_path.read_text())["services"]  # noqa: SLF001
+    url = services["constellation"]["environment"]["HASURA_GRAPHQL_DATABASE_URL"]
+    assert url == "postgres://provisa:provisa@postgresql:5432/provisa_bench?pool_max_conns=40"
+    assert "pool_max_conns" not in services["hasura"]["environment"]["HASURA_GRAPHQL_DATABASE_URL"]
 
 
 def test_the_nested_smoke_plays_every_form_on_every_product_and_the_role_where_it_is_played(

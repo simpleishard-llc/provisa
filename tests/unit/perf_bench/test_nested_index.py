@@ -246,13 +246,78 @@ def test_the_report_has_the_median_the_spread_and_each_timeout(tmp_path: Path) -
     assert (
         "| zone_trips_1 | 1 | 2.00 (1.00 to 4.00) | 3.00 (3.00 to 3.00) | "
         "-1.00 [-2.00, +1.00] undecided | 200 (100 to 300) | 90.0 (90.0 to 90.0) | "
-        "+110 [+10.0, +210] ahead | 20.0 (20.0 to 20.0) | over 30 s (over 30 s to over 30 s) | "
-        "-inf [-inf, -inf] undecided | 50.0 (50.0 to 50.0) | 0.0 (0.0 to 0.0) | "
-        "+50.0 [+50.0, +50.0] undecided |"
+        "+110 [+10.0, +210] ahead | 20.0 (20.0 to 20.0) | no answer within limit | "
+        "no answer within limit | 50.0 (50.0 to 50.0) | no answer within limit | "
+        "no answer within limit |"
     ) in said
     assert "| indexed: Provisa less Hasura p50 ms [95%] |" in said
     assert "| no index | lean 1 | zone_trips_1 | 1 | Hasura | 0 | 2 | 0 |  |" in said
     assert "| no index | lean 1 | zone_trips_1 | Hasura |" in said
+
+
+WIDEST = "parents_children_200000"
+
+
+def _failed(product: str, said: str) -> dict[str, Any]:
+    """The one step nested_bench.py writes of a product that failed a form at the gate."""
+    head = {"setup": "lean", "product": product, "form": WIDEST, "kind": "parents_children"}
+    return head | {"size": 200_000, "values_in": "variables", "clients": 1, "failed": said}
+
+
+def _wide_round(at: Path, late: bool = True) -> Path:
+    """One round as nested_bench.py writes it when Apollo gives no answer to the widest form
+    within the limit at the gate: Apollo's one step says so, and is not timed."""
+    lean = [_step(p, 1.0 if p == "provisa" else 2.0, 100) for p in ("provisa", "hasura", "apollo")]
+    _round(at, lean)
+    wide = [_step(p, 900.0, 1.0, WIDEST, clients=n) for p in ("provisa", "hasura") for n in (1, 16)]
+    wide.append(_failed("apollo", "no answer in 30 s"))
+    gate = [{"form": WIDEST, "draws": [], "failed": {"apollo": "no answer in 30 s"}}]
+    gate[0]["late"] = ["apollo"] if late else []
+    part = {"part": "wide", "steps": wide, "gate": gate, "cores": CORES}
+    (at / "nested-wide.json").write_text(json.dumps(part))
+    return at
+
+
+def test_a_product_with_no_answer_within_the_limit_is_shown_for_that_case(tmp_path: Path) -> None:
+    """REQ-2396 (amended 2026-12-16): a product that gives no answer within the time limit for a
+    case is shown as "no answer within limit" for that case, at every client count the others
+    played it at, never dropped from the comparison."""
+    indexed = [_wide_round(tmp_path / f"i{n}") for n in range(3)]
+    without = [_wide_round(tmp_path / f"n{n}") for n in range(3)]
+    said = nr.report({"indexed": indexed, "no index": without})
+    wide = said.split("## Some or all of")[1].split("##")[0]
+    for clients in (1, 16):
+        row = f"| {WIDEST} | {clients} | 900 (900 to 900) | 900 (900 to 900) | no answer within limit |"
+        assert row in wide
+    assert wide.count("no answer within limit") == 2 * 2 * 2 * 2
+    assert f"| indexed | wide 1 | {WIDEST} | Apollo Server + Prisma |" in said
+
+
+def test_a_product_that_failed_at_the_gate_for_another_reason_stops_the_report(
+    tmp_path: Path,
+) -> None:
+    indexed = [_wide_round(tmp_path / f"i{n}", late=False) for n in range(3)]
+    without = [_wide_round(tmp_path / f"n{n}") for n in range(3)]
+    with pytest.raises(ValueError, match="apollo failed: no answer in 30 s"):
+        nr.report({"indexed": indexed, "no index": without})
+
+
+def test_no_answer_within_the_limit_is_level_or_behind_once_three_rounds_say_so(
+    tmp_path: Path,
+) -> None:
+    def played(rounds: int, silent: str) -> nr.Played:
+        parts = []
+        for _ in range(rounds):
+            steps = [_step(p, 900.0, 1.0, WIDEST) for p in ("provisa", "apollo") if p != silent]
+            steps.append(_failed(silent, "no answer in 30 s"))
+            gate = [{"form": WIDEST, "draws": [], "failed": {silent: "late"}, "late": [silent]}]
+            parts.append({"steps": steps, "gate": gate})
+        (held,) = nr.cases(parts).values()
+        return held
+
+    assert played(3, "apollo").standing("apollo") == nr.LEVEL
+    assert played(3, "provisa").standing("apollo") == nr.BEHIND
+    assert played(2, "apollo").standing("apollo") == "undecided"
 
 
 def test_the_report_is_of_the_products_the_rounds_played(tmp_path: Path) -> None:
