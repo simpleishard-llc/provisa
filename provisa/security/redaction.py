@@ -953,6 +953,12 @@ class _Statements:
             self._unhidden[i], i = root, self._unhidden[i]
         return root
 
+    def literal_between(self, begin: int, end: int) -> bool:
+        """Whether a literal :meth:`hide_literals` has not handed out begins from ``begin`` to
+        ``end``."""
+        i = self._next_unhidden(bisect_left(self._literal_starts, begin))
+        return i < len(self._literal_starts) and self._literal_starts[i] < end
+
     def hide_literals(self, begin: int, end: int) -> list[tuple[int, int]]:
         """The value of each closed literal written from ``begin`` to ``end`` that no earlier call
         handed out: each literal once, so sides of comparisons that overlap cost no more than the
@@ -1420,14 +1426,15 @@ def _sql_credential_positions(
             continue
         if start in own or first in own:
             continue
-        before = _value_before(sql, first)
-        if before is not None:
-            found.append(before)
-        # Every literal on the other side of a comparison with the field, whatever wraps it
-        # (REQ-2087, amended 2026-12-15): ``'x'::varchar(20) = password``.
         joined_before = _join_before(sql, first)
         if joined_before is not None:
-            found += sql.hide_literals(_side_before(sql, joined_before), joined_before)
+            before = _value_before(sql, joined_before)
+            if before is not None:
+                found.append(before)
+            # Every literal on the other side of a comparison with the field, whatever wraps it
+            # (REQ-2087, amended 2026-12-15): ``'x'::varchar(20) = password``.
+            if sql.literal_between(sql.head(joined_before), joined_before):
+                found += sql.hide_literals(_side_before(sql, joined_before), joined_before)
         found += _row_sides(sql, first, end, rows)
         # A row's credential column paired with a value by position (REQ-2087, amended
         # 2026-12-15): ``(password, u) = ('x', 'u')``, ``SET (n, password) = ('a', 'x')``.
@@ -1514,7 +1521,7 @@ def _sql_credential_positions(
             elif join is not None:  # BETWEEN's second bound, CASE's WHEN
                 value = _more_values(sql, value, join.group().lower())
             read_to = _with_replaced(sql, value, found)
-        if join is not None and at >= swept_to:
+        if join is not None and at >= swept_to and sql.literal_between(at, sql.end(at)):
             # Every literal on the other side, whatever wraps it: a typed literal, a nested
             # array, an IN list's expression (REQ-2087, amended 2026-12-15).
             swept_to = _side_after(sql, at)
@@ -1981,17 +1988,14 @@ def _join_before(sql: _Statements, first: int) -> int | None:
     return at
 
 
-def _value_before(sql: _Statements, first: int) -> tuple[int, int] | None:
+def _value_before(sql: _Statements, joined: int) -> tuple[int, int] | None:
     """The value of a comparison written value first, ``'x' = password``: the literal that ends
-    before the join that ends before the field's name at ``first``, the parentheses, casts and
+    before the join that begins at ``joined`` (:func:`_join_before`), the parentheses, casts and
     COLLATE clauses around either read past (``('x')::text = (password)``); a reversed IN's
     value (``'x' IN (u, password)``); a double-quoted value as a single-quoted one (``"x" =
     password``, REQ-2087 amended 2026-12-15: the one exception to the PostgreSQL reading)."""
     text = sql.text
-    at = _join_before(sql, first)
-    if at is None:
-        return None
-    at = _past_operand_before(sql, at)
+    at = _past_operand_before(sql, joined)
     literal = sql.literal_ending.get(at)
     if literal is not None:
         return None if literal.opened > literal.closed else (literal.opened, literal.closed)
