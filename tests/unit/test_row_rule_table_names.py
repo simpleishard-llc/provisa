@@ -28,8 +28,9 @@ from sqlglot import exp
 from provisa.compiler.directives import NO_CACHE_HINT
 from provisa.compiler.rls import RLSContext, read_rule
 from provisa.compiler.sql_validator import GovernanceRefused
-from tests.unit.asked_as import _a_person_asks  # noqa: F401
 from tests.sql_text import entry_statement
+from tests.unit.asked_as import _a_person_asks  # noqa: F401
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 from tests.unit.test_approval_hook_filter_names import (
     _OWN_PAYMENTS,
     _SHADOWED,
@@ -311,9 +312,13 @@ def test_a_rule_on_a_name_two_tables_have_is_refused_when_saved():
 
     orders = _row(1, "orders", "sales", ("id",))
     registry = [orders, _row(2, "payments", "sales", ("id",)), _row(7, "payments", "hr", ("id",))]
-    problem = validate_rls_predicate("id IN (SELECT id FROM payments)", [orders], registry)
+    problem = validate_rls_predicate(
+        "id IN (SELECT id FROM payments)", [orders], registry, naming=PLAIN_NAMING
+    )
     assert problem is not None and "'payments'" in problem and "more than one" in problem
-    held = validate_rls_predicate("id IN (SELECT id FROM sales.payments)", [orders], registry)
+    held = validate_rls_predicate(
+        "id IN (SELECT id FROM sales.payments)", [orders], registry, naming=PLAIN_NAMING
+    )
     assert held is None
 
 

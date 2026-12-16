@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     )
     from provisa.compiler.names_table import NamesTable
     from provisa.compiler.naming import LabelClash
+    from provisa.compiler.rls_validate import RuleNaming
     from provisa.core.database import Connection
     from provisa.core.models import Table, WriteGrant
     from provisa.core.repositories.rls import RuleRightTaken
@@ -172,11 +173,23 @@ def write_grant_models(grants: "list[WriteGrantInput]") -> "list[WriteGrant]":  
     ]
 
 
+async def rule_naming(conn: "Connection") -> "RuleNaming":  # REQ-1366
+    """How the serving org names its tables' fields at run time: this generation's build inputs
+    (``state.role_build_inputs``) over the sources in service, so a row rule saved now names a
+    table by exactly the field names its queries do."""
+    from provisa.api.app import state  # noqa: PLC0415
+    from provisa.api.model_reload import registered_source_rows
+    from provisa.compiler.rls_validate import RuleNaming
+
+    return RuleNaming.of(state.role_build_inputs, await registered_source_rows(conn))
+
+
 def write_grant_predicates_refusal(
-    table_id: int, grants: "list[WriteGrant]", registry: list[dict]
+    table_id: int, grants: "list[WriteGrant]", registry: list[dict], naming: "RuleNaming"
 ) -> MutationResult | None:  # REQ-1676
     """Why a grant's rows or check does not resolve against the table as a row filter must, else
-    None. ``registry`` is every registered table, the table itself among them."""
+    None. ``registry`` is every registered table, the table itself among them, named as the
+    serving org names them (``naming``, :func:`rule_naming`)."""
     from provisa.compiler.rls_validate import validate_rls_predicate
 
     from provisa.api.app import state  # noqa: PLC0415
@@ -187,7 +200,9 @@ def write_grant_predicates_refusal(
             if stated is None:
                 continue
             # REQ-1366: the org's catalogs, as the query path names its tables by.
-            problem = validate_rls_predicate(stated, target, registry, state.source_catalogs)
+            problem = validate_rls_predicate(
+                stated, target, registry, state.source_catalogs, naming=naming
+            )
             if problem is not None:
                 return write_grant_invalid(f"{grant.operation} grant for {grant.role!r}: {problem}")
     return None
@@ -443,7 +458,10 @@ async def save_carried_after_store(
         g.rows is not None or g.check is not None for g in model.write_grants
     ):
         refusal = write_grant_predicates_refusal(
-            table_id, list(model.write_grants), await table_repo.list_all(conn)
+            table_id,
+            list(model.write_grants),
+            await table_repo.list_all(conn),
+            await rule_naming(conn),
         )
         if refusal is not None:
             raise TableSaveRefused(refusal)
@@ -630,6 +648,7 @@ async def save_row_rules(info: Any, conn: "Connection", inp: "TableInput", model
     require_right_in_domains(info, "masking_config", {model.domain_id})
     name = model.alias or model.table_name
     registry = await table_repo.list_all(conn)
+    naming = await rule_naming(conn)
     targets = [t for t in registry if (t.get("alias") or t["table_name"]) == name]
     from provisa.api.app import state  # noqa: PLC0415
 
@@ -639,7 +658,9 @@ async def save_row_rules(info: Any, conn: "Connection", inp: "TableInput", model
         if refusal is not None:
             raise TableSaveRefused(refusal)
         # REQ-1366: the org's catalogs, as the query path names its tables by.
-        problem = validate_rls_predicate(rule.filter_expr, targets, registry, state.source_catalogs)
+        problem = validate_rls_predicate(
+            rule.filter_expr, targets, registry, state.source_catalogs, naming=naming
+        )
         if problem is not None:
             raise TableSaveRefused(
                 MutationResult(

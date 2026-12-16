@@ -30,6 +30,7 @@ import pytest
 from provisa.hasura_v2.mapper import convert_metadata
 from provisa.hasura_v2.parser import parse_metadata_dir, parse_metadata_document
 from provisa.import_shared.warnings import WarningCollector
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 
 _FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "hasura_v2_outfitters"
 
@@ -153,7 +154,9 @@ def test_the_converted_rules_validate_against_the_model(converted):
     ]
     for rule in config.rls_rules:
         target = [r for r in registry if (r["alias"] or r["table_name"]) == rule.table_id]
-        assert validate_rls_predicate(rule.filter, target, registry) is None, rule
+        assert validate_rls_predicate(rule.filter, target, registry, naming=PLAIN_NAMING) is None, (
+            rule
+        )
 
 
 # --- roles ------------------------------------------------------------------------------------

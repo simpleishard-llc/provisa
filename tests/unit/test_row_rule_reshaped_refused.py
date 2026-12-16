@@ -18,6 +18,7 @@ from __future__ import annotations
 import pytest
 
 from provisa.compiler.rls import RuleNameUnanswered, read_rule
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 
 #: Each place a PIVOT or UNPIVOT stands in a rule's FROM: on a table and on a derived table.
 _RESHAPED = {
@@ -58,5 +59,5 @@ def test_the_validator_refuses_a_reshaped_read(form):
 
     text, said = _RESHAPED[form]
     orders = _row(1, "orders", None, "sales", "public")
-    refused = validate_rls_predicate(text, [orders], [orders])
+    refused = validate_rls_predicate(text, [orders], [orders], naming=PLAIN_NAMING)
     assert refused is not None and said in refused, refused

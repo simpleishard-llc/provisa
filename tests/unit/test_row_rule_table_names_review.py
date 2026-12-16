@@ -21,6 +21,7 @@ from sqlglot import exp
 
 from provisa.compiler.rls import RLSContext, read_rule
 from tests.unit.asked_as import _a_person_asks  # noqa: F401
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 from tests.unit.test_approval_hook_filter_names import _rows
 from tests.unit.test_approval_hook_holds import _PATHS, _every_path, two  # noqa: F401
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
@@ -89,9 +90,10 @@ def test_a_domain_qualified_name_is_the_domains_table_where_a_schema_shares_it(h
     table is registered first."""
     import copy
 
+    from sqlglot import exp
+
     from provisa.compiler.sql_gen import CompilationContext
     from provisa.compiler.stage2 import build_governance_context
-    from sqlglot import exp
     from tests.unit.test_governed_sql_engine_internals import _ORDERS, _TABLES
 
     ctx = CompilationContext()
@@ -197,7 +199,7 @@ def test_the_validator_accepts_every_form_the_query_path_resolves(rule):
     from provisa.compiler.rls_validate import validate_rls_predicate
 
     registry = [_ORDERS_ROW, _row(2, "payments", "sales", "public", "pg")]
-    assert validate_rls_predicate(rule, [_ORDERS_ROW], registry) is None
+    assert validate_rls_predicate(rule, [_ORDERS_ROW], registry, naming=PLAIN_NAMING) is None
 
 
 def test_the_validator_reads_a_domain_name_as_the_domains_table_where_a_schema_shares_it():
@@ -209,7 +211,7 @@ def test_the_validator_reads_a_domain_name_as_the_domains_table_where_a_schema_s
         _row(2, "payments", "sales", "sales", "pg"),
     ]
     rule = "id IN (SELECT id FROM sales.payments WHERE amount > 5)"
-    assert validate_rls_predicate(rule, [_ORDERS_ROW], registry) is None
+    assert validate_rls_predicate(rule, [_ORDERS_ROW], registry, naming=PLAIN_NAMING) is None
 
 
 @pytest.mark.parametrize(
@@ -224,4 +226,4 @@ def test_the_validator_refuses_what_the_query_path_refuses(rule):
     from provisa.compiler.rls_validate import validate_rls_predicate
 
     registry = [_ORDERS_ROW, _row(2, "payments", "sales", "public", "pg")]
-    assert validate_rls_predicate(rule, [_ORDERS_ROW], registry) is not None
+    assert validate_rls_predicate(rule, [_ORDERS_ROW], registry, naming=PLAIN_NAMING) is not None

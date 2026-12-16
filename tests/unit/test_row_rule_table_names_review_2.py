@@ -22,6 +22,7 @@ import pytest
 
 from provisa.compiler.rls import RLSContext, RuleNameUnanswered, read_rule
 from tests.unit.asked_as import _a_person_asks  # noqa: F401
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 from tests.unit.test_approval_hook_holds import _PATHS, _every_path, two  # noqa: F401
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
 
@@ -68,7 +69,10 @@ def test_the_validator_refuses_every_function_form_in_a_rules_from(form):
     from provisa.compiler.rls_validate import validate_rls_predicate
 
     registry = [_ORDERS_ROW, _row(2, "payments", "sales", "public", "pg")]
-    assert validate_rls_predicate(_FUNCTION_FORMS[form], [_ORDERS_ROW], registry) is not None
+    assert (
+        validate_rls_predicate(_FUNCTION_FORMS[form], [_ORDERS_ROW], registry, naming=PLAIN_NAMING)
+        is not None
+    )
 
 
 def test_a_domain_name_is_the_domains_table_where_a_physical_schema_differs_only_in_case():
@@ -85,7 +89,7 @@ def test_a_domain_name_is_the_domains_table_where_a_physical_schema_differs_only
         _row(2, "payments", "sales", "public", "pg"),
         _row(7, "payments", "hr", "Sales", "pg2"),
     ]
-    assert validate_rls_predicate(rule, [_ORDERS_ROW], registry) is None
+    assert validate_rls_predicate(rule, [_ORDERS_ROW], registry, naming=PLAIN_NAMING) is None
     table_map = {
         "sales.payments": 2,
         "public.payments": 2,
@@ -115,7 +119,11 @@ def test_the_validator_and_the_query_path_agree_on_an_org_prefixed_catalog():
         # The serving org's catalogs, as its admin callers pass them (state.source_catalogs).
         accepted = (
             validate_rls_predicate(
-                rule, [_ORDERS_ROW], registry, source_catalogs={"pg": "org_acme__pg"}
+                rule,
+                [_ORDERS_ROW],
+                registry,
+                source_catalogs={"pg": "org_acme__pg"},
+                naming=PLAIN_NAMING,
             )
             is None
         )

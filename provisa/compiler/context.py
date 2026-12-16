@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable, Mapping, Sequence  # noqa: F401
+from typing import Any
 
 from provisa.compiler.naming import (
     bare_field_name,
@@ -1005,7 +1006,11 @@ def _register_unserved_ends(  # REQ-440, REQ-444, REQ-1132
         domain = far["domain_id"]
         if domain in SYSTEM_DOMAINS and not reaches_domain(si.role["domain_access"], domain):
             continue
-        ctx.unserved_ends.append(UnservedEnd(rel, far, _field_names(si, far, domain_alias_map)[1]))
+        ctx.unserved_ends.append(
+            UnservedEnd(
+                rel, far, _field_names(si.naming_rules, si.domain_prefix, far, domain_alias_map)[1]
+            )
+        )
 
 
 def _register_listed_only(  # REQ-1132, REQ-2153
@@ -1025,38 +1030,33 @@ def _register_listed_only(  # REQ-1132, REQ-2153
             ctx.listed_only[said] = f"{row['domain_id']}.{row['table_name']}"
 
 
-def _field_names(  # REQ-471
-    si: object,  # object-ok: SchemaInput, imported inside build_context (circular boundary)
-    row: dict,
-    domain_alias_map: dict[str, str],
+def _field_names(  # REQ-471, REQ-194, REQ-1366
+    naming_rules: list[dict],
+    domain_prefix: bool,
+    row: Mapping[str, Any],
+    domain_alias_map: Mapping[str, str],
 ) -> tuple[str, str]:
-    """The field name the table ``row`` has or would have in a role's schema, named as
-    ``schema_gen._assign_names`` names a table, and the same without its domain's prefix."""
-    from provisa.compiler.naming import (
-        SYSTEM_SCHEMA_GQL_PREFIX,
-        active_gql_convention,
-        domain_to_sql_name,
-        generate_name,
-        system_schema_names,
-    )
-    from provisa.compiler.schema_gen import SchemaInput
+    """The field name the table ``row`` has or would have in a role's schema under the org's
+    ``naming_rules`` and ``domain_prefix``, and the same without its domain's prefix: named by
+    ``schema_gen.served_field_name``, the rule ``schema_gen._assign_names`` names a table by
+    (its convention, its source's, a Hasura preset's names). The save-time row-rule validator
+    names a table's fields by this too (compiler.rls_validate, REQ-1366)."""
+    from provisa.compiler.schema_gen import ServedTable, served_field_name, table_convention
 
-    assert isinstance(si, SchemaInput)
-    domain = row["domain_id"]
-    name, alias = row["table_name"], row.get("alias")
-    dp = f"{domain_to_sql_name(domain)}__"
-    base = name[len(dp) :] if (si.domain_prefix and not alias and name.startswith(dp)) else name
-    field_name = generate_name(
-        base, si.naming_rules, alias=alias, convention=active_gql_convention()
+    served = served_field_name(
+        ServedTable(
+            row["domain_id"],
+            row["table_name"],
+            row.get("alias"),
+            row.get("schema_name") or "",
+            row.get("root_fields") or {},
+            table_convention(row),
+        ),
+        naming_rules,
+        domain_prefix,
+        domain_alias_map,
     )
-    unprefixed = field_name
-    if domain in SYSTEM_SCHEMA_GQL_PREFIX:
-        field_name, _type_name = system_schema_names(domain, field_name)
-    elif si.domain_prefix:
-        prefix = domain_alias_map.get(domain) or domain_to_sql_name(domain)
-        if prefix:
-            field_name = f"{prefix}__{field_name}"
-    return field_name, unprefixed
+    return served.field, served.unprefixed
 
 
 def _names_of_table(
@@ -1079,7 +1079,7 @@ def _names_of_table(
     assert isinstance(si, SchemaInput)
     domain = row["domain_id"]
     name, alias = row["table_name"], row.get("alias")
-    field_name, unprefixed = _field_names(si, row, domain_alias_map)
+    field_name, unprefixed = _field_names(si.naming_rules, si.domain_prefix, row, domain_alias_map)
     # Its semantic name, as ``semantic_table_name`` reads a served table's: the alias, else
     # the field name without its domain prefix.
     semantic = apply_sql_name(alias or unprefixed)

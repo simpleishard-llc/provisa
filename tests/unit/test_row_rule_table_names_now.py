@@ -22,6 +22,7 @@ from sqlglot import exp
 
 from provisa.compiler.rls import RLSContext, RuleNameUnanswered, read_rule
 from tests.unit.asked_as import _a_person_asks  # noqa: F401
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 from tests.unit.test_approval_hook_holds import _PATHS, _every_path, two  # noqa: F401
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
 
@@ -99,5 +100,7 @@ def test_the_validator_refuses_a_rule_reading_a_table_at_another_time(form):
         "domain_id": "sales",
         "columns": [{"column_name": "id", "data_type": "integer", "visible_to": ["analyst"]}],
     }
-    refused = validate_rls_predicate(_AT_ANOTHER_TIME[form], [orders], [orders])
+    refused = validate_rls_predicate(
+        _AT_ANOTHER_TIME[form], [orders], [orders], naming=PLAIN_NAMING
+    )
     assert refused is not None and "another time" in refused, refused

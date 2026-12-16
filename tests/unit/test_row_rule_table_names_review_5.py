@@ -20,6 +20,7 @@ import pytest
 
 from provisa.compiler.rls import read_rule
 from tests.unit.asked_as import _a_person_asks  # noqa: F401
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 from tests.unit.test_approval_hook_holds import _PATHS, _every_path, two  # noqa: F401
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
 from tests.unit.test_row_rule_table_names_review_3 import _governance, _row
@@ -67,7 +68,9 @@ def test_the_validator_accepts_exactly_what_the_query_path_resolves_beside_a_sto
 
     tables, gov = _governance(_LEDGER)
     rule = f"id IN (SELECT id FROM {said})"
-    accepted = validate_rls_predicate(rule, [tables[0]], tables, {"pg": "pg"}) is None
+    accepted = (
+        validate_rls_predicate(rule, [tables[0]], tables, {"pg": "pg"}, naming=PLAIN_NAMING) is None
+    )
     problems = name_tables_as_registered(read_rule(rule), gov.table_map, gov.domain_names)
     assert accepted == (not problems), (said, accepted, problems)
 

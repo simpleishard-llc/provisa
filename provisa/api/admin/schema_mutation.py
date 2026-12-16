@@ -133,6 +133,7 @@ from provisa.api.admin._table_settings import (
     role_ttl_refusal,
     right_taken,
     row_rule_refusal,
+    rule_naming,
     save_carried_after_store,
     save_naming,
     with_carried_settings,
@@ -6619,6 +6620,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 return refusal
             columns = await table_repo.load_columns(c, table_id)
             registry = await table_repo.list_all(c)
+            naming = await rule_naming(c)
             unheld = await table_repo._control_plane_role_ids(c)
         try:
             models = write_grant_models(grants)
@@ -6633,7 +6635,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             )
         except ValidationError as refused:
             return write_grant_invalid("; ".join(e["msg"] for e in refused.errors()))
-        refusal = write_grant_predicates_refusal(table_id, models, registry)
+        refusal = write_grant_predicates_refusal(table_id, models, registry, naming)
         if refusal is not None:
             return refusal
         model_change.name(  # REQ-1524
@@ -6700,6 +6702,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
         async with pool.acquire() as _vconn:
             registry = await table_repo.list_all(cast("Connection", _vconn))
+            naming = await rule_naming(cast("Connection", _vconn))
         if input.domain_id:
             targets = [t for t in registry if t["domain_id"] == input.domain_id]
         else:
@@ -6714,7 +6717,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
         # REQ-1366: the org's catalogs, as the query path names its tables by.
         problem = validate_rls_predicate(
-            input.filter_expr, targets, registry, state.source_catalogs
+            input.filter_expr, targets, registry, state.source_catalogs, naming=naming
         )
         if problem is None and input.domain_id:
             problem = _domain_rule_action_problem(
@@ -8495,13 +8498,14 @@ async def _tag_filter_problem(  # REQ-1384, REQ-1676
     if not filters:
         return None
     registry = await table_repo.list_all(conn)
+    naming = await rule_naming(conn)
     targets = [t for t in registry if t["id"] == table_id]
     from provisa.api.app import state  # noqa: PLC0415
 
     for rule in filters:
-        # REQ-1366: the org's catalogs, as the query path names its tables by.
+        # REQ-1366: the org's catalogs and field names, as the query path names its tables by.
         problem = validate_rls_predicate(
-            rule["filter_expr"], targets, registry, state.source_catalogs
+            rule["filter_expr"], targets, registry, state.source_catalogs, naming=naming
         )
         if problem is not None:
             return f"the tag's row filter for role {rule['role_id']!r} does not fit: {problem}"
@@ -8560,17 +8564,21 @@ async def _upsert_tag_rls_rule(
         require_right_in_domains(info, "masking_config", {t["domain_id"] for t in targets})
         if targets:
             registry = await table_repo.list_all(cast("Connection", conn))
+            naming = await rule_naming(cast("Connection", conn))
             from provisa.api.app import state  # noqa: PLC0415
 
-            # REQ-1366: the org's catalogs, as the query path names its tables by.
+            # REQ-1366: the org's catalogs and field names, as the query path names its tables by.
             problem = validate_rls_predicate(
-                input.filter_expr, targets, registry, state.source_catalogs
+                input.filter_expr, targets, registry, state.source_catalogs, naming=naming
             )
         else:
             # No table carries the tag yet, so there is nothing to resolve a column against;
             # the predicate is checked for shape now and against each table as it is tagged
             # (_tag_filter_problem).
-            problem = validate_rls_predicate(input.filter_expr, [], [])
+            # An empty registry names no table: the naming is the org's all the same.
+            problem = validate_rls_predicate(
+                input.filter_expr, [], [], naming=await rule_naming(cast("Connection", conn))
+            )
         if problem is not None:
             return MutationResult(
                 success=False,

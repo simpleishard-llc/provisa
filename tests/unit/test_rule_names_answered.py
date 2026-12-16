@@ -24,6 +24,7 @@ from provisa.compiler.rls import RuleNameUnanswered, as_rule, qualified_filter, 
 from provisa.compiler.rls_validate import validate_rls_predicate
 from provisa.core.models import RLSRule, WriteGrant
 from tests.unit import test_governed_relation_source_name as source
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 
 _NO_COLUMN = "'trips.fare' names a relation the rule reads that has no such column"
 
@@ -82,7 +83,7 @@ _ANSWERED = [
 
 def _saved(rule: str) -> str | None:
     tables = source._served(None, None).tables
-    return validate_rls_predicate(rule, tables[:1], tables)
+    return validate_rls_predicate(rule, tables[:1], tables, naming=PLAIN_NAMING)
 
 
 @pytest.mark.parametrize("rule", [*_WITHOUT_THE_COLUMN, *_WITHOUT_IT_IN_THE_MODEL])

@@ -24,6 +24,7 @@ import dataclasses
 import pytest
 
 from provisa.compiler.rls import RLSContext, name_tables_as_registered, read_rule
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 from tests.unit.test_row_rule_table_names_review_3 import _row
 
 _SHELF = _row(2, "payments", "ShelfCodes", "sales", "public")
@@ -79,5 +80,5 @@ def test_the_validator_accepts_exactly_the_names_the_query_path_resolves(field_n
     tables, gov = _governance(field_name)
     text = f"id IN (SELECT id FROM {said})"
     problems = name_tables_as_registered(read_rule(text), gov.table_map, gov.domain_names)
-    saved = validate_rls_predicate(text, [tables[0]], tables, {"pg": "pg"})
+    saved = validate_rls_predicate(text, [tables[0]], tables, {"pg": "pg"}, naming=PLAIN_NAMING)
     assert (saved is None) == (not problems), (said, field_name, saved, problems)

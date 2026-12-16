@@ -43,13 +43,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from provisa.compiler.cte_utils import names_a_cte_in_scope
-from provisa.compiler.naming import (
-    active_gql_convention,
-    apply_sql_name,
-    bare_field_name,
-    generate_name,
-    lowered_catalog,
-)
+from provisa.compiler.naming import apply_sql_name, bare_field_name, lowered_catalog
 from provisa.compiler.rls import (
     reshaped,
     rows_functions,
@@ -71,23 +65,68 @@ class _Table:
     boolean_columns: frozenset[str] = frozenset()
 
 
-def _field_name(row: Mapping[str, Any]) -> str:  # REQ-471, REQ-1366
-    """The GraphQL field name the schema build gives ``row`` without its domain's prefix: its
-    alias, else its stored name, in the active convention (naming.generate_name, as
-    compiler.context names a table it serves)."""
-    return generate_name(
-        row["table_name"], [], alias=row.get("alias"), convention=active_gql_convention()
-    )
+@dataclass(frozen=True)
+class RuleNaming:  # REQ-1366, REQ-471, REQ-194
+    """How the serving org names its tables' GraphQL fields, as its schema build does: its naming
+    rules, whether its domains prefix a name and each domain's alias prefix (the build inputs,
+    ``state.role_build_inputs``), and each source's convention (a Hasura preset on a source names
+    every table of it). A rule's table is named at save by exactly the field names it is served
+    under at run time."""
+
+    naming_rules: list[dict]
+    domain_prefix: bool
+    domain_aliases: Mapping[str, str]
+    source_conventions: Mapping[str, str | None]
+
+    @classmethod
+    def of(cls, inputs: Mapping[str, Any], sources: Mapping[str, Mapping[str, Any]]) -> RuleNaming:
+        """The naming of the generation built from ``inputs`` (``state.role_build_inputs``) over
+        the registered ``sources`` rows by id (model_reload.registered_source_rows)."""
+        from provisa.compiler.naming import domain_alias_map
+
+        return cls(
+            naming_rules=inputs["naming_rules"],
+            domain_prefix=inputs["domain_prefix"],
+            domain_aliases=domain_alias_map(inputs["domains"]),
+            source_conventions={
+                sid: row.get("gql_naming_convention") for sid, row in sources.items()
+            },
+        )
 
 
-def _named(row: Mapping[str, Any], source_catalogs: Mapping[str, str] | None) -> NamedTable:
+#: An action's rule reads only its own relation (REQ-1366): it names no registered table, so no
+#: table's field name is ever made under it.
+_NO_REGISTRY = RuleNaming(
+    naming_rules=[], domain_prefix=False, domain_aliases={}, source_conventions={}
+)
+
+
+def _field_name(row: Mapping[str, Any], naming: RuleNaming) -> str:  # REQ-471, REQ-1366
+    """The GraphQL field name the schema build serves ``row`` under, prefix and all: named by
+    compiler.context._field_names, the one rule run time names a table's field by, with the
+    convention of its source (``source_gql_naming_convention``, as the schema build reads it)."""
+    from provisa.compiler.context import _field_names
+
+    source_id = row.get("source_id") or ""
+    # As the schema build's rows carry it (api.app's rebuild): a table whose source is not in
+    # service inherits no source convention there either, so none here.
+    convention = naming.source_conventions.get(source_id)
+    served = {**row, "source_gql_naming_convention": convention}
+    return _field_names(naming.naming_rules, naming.domain_prefix, served, naming.domain_aliases)[0]
+
+
+def _named(
+    row: Mapping[str, Any], source_catalogs: Mapping[str, str] | None, naming: RuleNaming
+) -> NamedTable:
     """``row`` as a statement names it, as governance names the table compiled from it
-    (stage2.named_from_meta): its semantic name is its alias, else its field name, in the SQL
-    convention (sql_rewrite.semantic_table_name). Its catalog is the one its source is lowered
-    under in the serving org (``source_catalogs``, org- and environment-prefixed;
-    naming.lowered_catalog): the catalog-physical name governance's table map holds for it."""
+    (stage2.named_from_meta): its semantic name is its alias, else its field name without its
+    domain's prefix, in the SQL convention (sql_rewrite.semantic_table_name); its field names
+    are those its served field name gives (stage2.field_name_forms). Its catalog is the one its
+    source is lowered under in the serving org (``source_catalogs``, org- and
+    environment-prefixed; naming.lowered_catalog): the catalog-physical name governance's table
+    map holds for it."""
     domain_id = row.get("domain_id") or ""
-    field_name = _field_name(row)
+    field_name = _field_name(row, naming)
     source_id = row.get("source_id") or ""
     return NamedTable(
         table_id=row["id"],
@@ -132,8 +171,13 @@ class _Registry:
     tables: dict[int, _Table]
 
     @classmethod
-    def of(cls, registry: list[dict], source_catalogs: Mapping[str, str] | None) -> _Registry:
-        named = [_named(row, source_catalogs) for row in registry]
+    def of(
+        cls,
+        registry: list[dict],
+        source_catalogs: Mapping[str, str] | None,
+        naming: RuleNaming,
+    ) -> _Registry:
+        named = [_named(row, source_catalogs, naming) for row in registry]
         table_map, domain_names = rule_table_names(named, registry)
         return cls(table_map, domain_names, {row["id"]: _table_from_row(row) for row in registry})
 
@@ -230,7 +274,7 @@ def validate_action_rls_predicate(
     its own relation (REQ-1366, AN ACTION'S RULE READS ONLY ITS OWN RELATION): it is named
     against no registry, so any table a subquery in it reads is refused here, at save, as run
     time refuses it."""
-    return validate_rls_predicate(filter_expr, [target], [], source_catalogs)
+    return validate_rls_predicate(filter_expr, [target], [], source_catalogs, naming=_NO_REGISTRY)
 
 
 def validate_rls_predicate(  # REQ-1676
@@ -238,6 +282,8 @@ def validate_rls_predicate(  # REQ-1676
     targets: list[dict],
     registry: list[dict],
     source_catalogs: Mapping[str, str] | None = None,
+    *,
+    naming: RuleNaming,
 ) -> str | None:
     """Return why ``filter_expr`` cannot be saved as an RLS rule, or None when it can.
 
@@ -247,7 +293,8 @@ def validate_rls_predicate(  # REQ-1676
     is every registered table, for the tables a subquery may read. ``source_catalogs`` is the
     serving org's catalog for each source (``state.source_catalogs``), so a catalog-qualified name
     is accepted exactly where the query path resolves it; None in a model whose sources are read
-    under their base catalogs (naming.lowered_catalog).
+    under their base catalogs (naming.lowered_catalog). ``naming`` is how the serving org names
+    its tables' fields (:class:`RuleNaming`), so a table is named by its served field names.
     """
     if not filter_expr or not filter_expr.strip():
         return "RLS predicate is empty"
@@ -278,7 +325,7 @@ def validate_rls_predicate(  # REQ-1676
         return f"RLS predicate {pivots[0]}"  # REQ-1366: refused, never dropped
 
     target_tables = [_table_from_row(r) for r in targets]
-    registry_tables = _Registry.of(registry, source_catalogs)
+    registry_tables = _Registry.of(registry, source_catalogs, naming)
 
     if not _is_boolean(tree, target_tables):
         return (

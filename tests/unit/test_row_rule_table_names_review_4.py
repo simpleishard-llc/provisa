@@ -22,6 +22,7 @@ from sqlglot import exp
 
 from provisa.compiler.rls import RLSContext, RuleNameUnanswered, read_rule
 from tests.unit.asked_as import _a_person_asks  # noqa: F401
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 from tests.unit.test_approval_hook_holds import _PATHS, _every_path, two  # noqa: F401
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
 from tests.unit.test_row_rule_table_names_review_3 import _governance, _row
@@ -55,7 +56,9 @@ def test_the_validator_accepts_a_domain_bare_name_a_statement_resolves(said):
 
     tables, _gov = _governance(_LEDGER)
     rule = f"id IN (SELECT id FROM {said})"
-    assert validate_rls_predicate(rule, [tables[0]], tables, {"pg": "pg"}) is None
+    assert (
+        validate_rls_predicate(rule, [tables[0]], tables, {"pg": "pg"}, naming=PLAIN_NAMING) is None
+    )
 
 
 #: A Snowflake CHANGES clause reads a table's change rows since another time.
@@ -94,7 +97,7 @@ def test_the_validator_refuses_a_changes_clause(form):
     from provisa.compiler.rls_validate import validate_rls_predicate
 
     orders = _row(1, "orders", None, "sales", "public")
-    refused = validate_rls_predicate(_CHANGES[form], [orders], [orders])
+    refused = validate_rls_predicate(_CHANGES[form], [orders], [orders], naming=PLAIN_NAMING)
     assert refused is not None and "another time" in refused, refused
 
 

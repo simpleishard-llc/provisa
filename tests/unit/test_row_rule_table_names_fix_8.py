@@ -21,6 +21,7 @@ import pytest
 
 from provisa.compiler.rls import RLSContext, RuleNameUnanswered, read_rule, rows_functions
 from tests.unit.asked_as import _a_person_asks  # noqa: F401
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 from tests.unit.test_approval_hook_holds import _PATHS, _every_path, two  # noqa: F401
 from tests.unit.test_data_steward_domain_scope import M, _info, _served, plane  # noqa: F401
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
@@ -60,7 +61,7 @@ def test_the_validator_refuses_a_function_that_returns_rows_by_name(form):
     from provisa.compiler.rls_validate import validate_rls_predicate
 
     registry = [_ORDERS_ROW, _row(2, "payments", "sales", "public", "pg")]
-    problem = validate_rls_predicate(_CALLED[form], [_ORDERS_ROW], registry)
+    problem = validate_rls_predicate(_CALLED[form], [_ORDERS_ROW], registry, naming=PLAIN_NAMING)
     assert problem is not None and "a function that returns rows" in problem, problem
 
 
@@ -70,7 +71,7 @@ def test_every_function_postgresql_returns_rows_from_is_refused_in_a_select_list
 
     registry = [_ORDERS_ROW, _row(2, "payments", "sales", "public", "pg")]
     text = f"id IN (SELECT {name}(p.id, p.id) FROM payments AS p)"
-    problem = validate_rls_predicate(text, [_ORDERS_ROW], registry)
+    problem = validate_rls_predicate(text, [_ORDERS_ROW], registry, naming=PLAIN_NAMING)
     assert problem is not None and "a function that returns rows" in problem, (name, problem)
 
 
@@ -80,7 +81,7 @@ def test_a_scalar_function_in_a_select_list_is_kept():
     registry = [_ORDERS_ROW, _row(2, "payments", "sales", "public", "pg")]
     text = "id IN (SELECT abs(p.id) FROM payments AS p)"
     assert rows_functions(read_rule(text)) == []
-    assert validate_rls_predicate(text, [_ORDERS_ROW], registry) is None
+    assert validate_rls_predicate(text, [_ORDERS_ROW], registry, naming=PLAIN_NAMING) is None
 
 
 @pytest.mark.asyncio

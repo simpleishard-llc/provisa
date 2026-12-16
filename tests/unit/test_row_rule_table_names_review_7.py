@@ -21,6 +21,7 @@ import pytest
 
 from provisa.compiler.rls import RLSContext, RuleNameUnanswered, read_rule, rows_functions
 from tests.unit.asked_as import _a_person_asks  # noqa: F401
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 from tests.unit.test_approval_hook_holds import _PATHS, _every_path, two  # noqa: F401
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
 from tests.unit.test_row_rule_table_names_review_2 import _ORDERS_ROW, _row
@@ -67,6 +68,8 @@ def test_the_validator_refuses_a_parenthesised_unnest_in_a_rules_from(form):
     from provisa.compiler.rls_validate import validate_rls_predicate
 
     registry = [_ORDERS_ROW, _row(2, "payments", "sales", "public", "pg")]
-    problem = validate_rls_predicate(_PARENTHESISED_UNNEST[form], [_ORDERS_ROW], registry)
+    problem = validate_rls_predicate(
+        _PARENTHESISED_UNNEST[form], [_ORDERS_ROW], registry, naming=PLAIN_NAMING
+    )
     # Refused as the function it reads, not for a column of the rows the function returns.
     assert problem is not None and "a function that returns rows" in problem, problem

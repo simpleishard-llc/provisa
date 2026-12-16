@@ -23,6 +23,7 @@ import pytest
 
 from provisa.compiler.rls import RLSContext, RuleNameUnanswered, read_rule
 from tests.unit.asked_as import _a_person_asks  # noqa: F401
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 from tests.unit.test_approval_hook_holds import _PATHS, _every_path, two  # noqa: F401
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
 
@@ -52,7 +53,9 @@ def test_the_validator_and_the_query_path_agree_on_a_from_item_that_is_no_name(f
     from provisa.compiler.rls_validate import validate_rls_predicate
 
     orders = _row(1, "orders", None, "sales", "public")
-    assert validate_rls_predicate(_NO_NAME[form], [orders], [orders]) is not None
+    assert (
+        validate_rls_predicate(_NO_NAME[form], [orders], [orders], naming=PLAIN_NAMING) is not None
+    )
     rule = read_rule(_NO_NAME[form])
     name_tables_as_registered(rule, {"sales.orders": 1, "public.orders": 1}, frozenset())
     with pytest.raises(RuleNameUnanswered):
@@ -126,6 +129,8 @@ def test_the_validator_accepts_exactly_what_the_query_path_resolves(payments, sa
 
     tables, gov = _governance(payments)
     rule = f"id IN (SELECT id FROM {said})"
-    accepted = validate_rls_predicate(rule, [tables[0]], tables, {"pg": "pg"}) is None
+    accepted = (
+        validate_rls_predicate(rule, [tables[0]], tables, {"pg": "pg"}, naming=PLAIN_NAMING) is None
+    )
     problems = name_tables_as_registered(read_rule(rule), gov.table_map, gov.domain_names)
     assert accepted == (not problems), (said, problems)
