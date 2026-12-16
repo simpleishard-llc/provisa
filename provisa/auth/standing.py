@@ -47,6 +47,7 @@ import sqlalchemy.exc as sa_exc
 from provisa.auth import access_watch
 from provisa.core import request_deadline
 from provisa.core.database import PoolBusy
+from provisa.core.environments import PROD
 from provisa.core.request_context import reset_current_org, set_current_org
 
 if TYPE_CHECKING:
@@ -102,8 +103,8 @@ class Standing:
         """The credential the connection signed in with: called once it is checked."""
         self._credential_ends = identity.credential_ends
 
-    def in_org(self, org_id: str) -> None:
-        """The roles are read in ``org_id``: called before they are."""
+    def in_org(self, org_id: str, env: str) -> None:
+        """The roles are read in ``env`` of ``org_id``: called before they are."""
 
     def until(self, sign_in: SignIn) -> None:
         """What the roles read came to."""
@@ -135,15 +136,17 @@ class _Watched(Standing):
         self._state = state
         self._watch = access_watch.of(state)
         self._home = root_org_id(state)
-        self._planes = self._watch.planes(self._home, self._home)
+        self._planes = self._watch.planes(self._home, self._home, PROD)
         reading = self._watch.reading(self._planes)
         self._platform, self._at_home, self._org = reading.platform, reading.home, reading.org
         self._rules: int = state.auth_reconfig_generation
         self._ends: int | None = None
         self._env_ends: int | None = None
 
-    def in_org(self, org_id: str) -> None:
-        self._planes = self._watch.planes(self._home, org_id)
+    def in_org(self, org_id: str, env: str) -> None:
+        # REQ-1602: a pinned or sandbox environment holds its members' assignments in its own
+        # schema, so a grant revoked there moves that schema's stamp, not prod's.
+        self._planes = self._watch.planes(self._home, org_id, env)
         self._org = self._watch.reading(self._planes).org
 
     def until(self, sign_in: SignIn) -> None:
@@ -238,7 +241,9 @@ async def _resolved(
 
     standing = _Watched(state)
     if roles_in is not None:
-        standing.in_org(roles_in)
+        if env is None:
+            raise RuntimeError(f"roles read in org {roles_in!r} with no environment served")
+        standing.in_org(roles_in, env)
     if state.auth_config is None:
         raise SignInEnded  # the deployment no longer signs anyone in
     identity = await _identity_now(state, identity)

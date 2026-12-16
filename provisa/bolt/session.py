@@ -440,10 +440,10 @@ class BoltSession:
         # REQ-1503, REQ-1596, REQ-1602: the deployment's one org is known now, and so is the
         # environment the session is served by: the roles are read there, as HTTP reads them.
         # One that cannot serve it refuses the sign-in (EnvironmentRefused).
-        self._sign_in.env = await serve_session_env(app_state, app_state.org_id, identity)
-        with serving(app_state.org_id, self._sign_in.env):
+        env = self._sign_in.env = await serve_session_env(app_state, app_state.org_id, identity)
+        with serving(app_state.org_id, env):
             holds = await self._holds_in(
-                app_state, began, identity, identity.active_org_id or app_state.org_id
+                app_state, began, identity, identity.active_org_id or app_state.org_id, env
             )
             if holds is None:
                 return None
@@ -510,7 +510,9 @@ class BoltSession:
         # assignments and the roles' compiled contexts are.
         token = set_serving(*self._serving())
         try:
-            holds = await self._holds_in(app_state, standing, self._sign_in.identity, org_id)
+            holds = await self._holds_in(
+                app_state, standing, self._sign_in.identity, org_id, self._served_env()
+            )
             if holds is None:
                 raise NoRoleHeld(self._sign_in.identity.user_id)
             roles = holds.may_name
@@ -525,10 +527,11 @@ class BoltSession:
 
     @classmethod
     async def _holds_in(
-        cls, app_state: Any, standing: "Standing", identity: Any, org_id: str
+        cls, app_state: Any, standing: "Standing", identity: Any, org_id: str, env: str
     ) -> "SignIn | None":
-        """:meth:`_holds` in ``org_id``, whose access stamp ``standing`` takes first (REQ-2404)."""
-        standing.in_org(org_id)
+        """:meth:`_holds` in ``org_id``, read in ``env`` of it, whose access stamp ``standing``
+        takes first (REQ-2404, REQ-1602)."""
+        standing.in_org(org_id, env)
         holds = await cls._holds(app_state, identity, org_id)
         if holds is not None:
             standing.until(holds)

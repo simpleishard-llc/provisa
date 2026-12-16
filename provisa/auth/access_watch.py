@@ -120,7 +120,7 @@ class AccessWatch:
                 schema = conn.execute(sa.select(sa.func.current_schema())).scalar_one()
         self._platform_schema: str = schema
         self.stamps = Watch()
-        self._planes: dict[tuple[str, str], Planes] = {}
+        self._planes: dict[tuple[str, str, str], Planes] = {}
         self._failing = False
 
     @property
@@ -129,15 +129,17 @@ class AccessWatch:
         database."""
         return self._tenant is self._platform
 
-    def planes(self, home_org: str, org_id: str) -> Planes:
-        """The schemas what a caller may do in ``org_id`` rests on: the platform plane's, the
-        deployment's own org's (``home_org``), and the org's."""
-        planes = self._planes.get((home_org, org_id))
+    def planes(self, home_org: str, org_id: str, env: str) -> Planes:
+        """The schemas what a caller served ``env`` of ``org_id`` may do rests on: the platform
+        plane's, the deployment's own org's (``home_org``), and the one its roles are read in --
+        the environment's own (REQ-1602): a pinned or sandbox environment holds its members'
+        assignments there, and a grant there advances that schema's access stamp."""
+        planes = self._planes.get((home_org, org_id, env))
         if planes is None:
-            planes = self._planes[(home_org, org_id)] = Planes(
+            planes = self._planes[(home_org, org_id, env)] = Planes(
                 platform=self._platform_schema,
                 home=org_schema(home_org, PROD),
-                org=org_schema(org_id, PROD),
+                org=org_schema(org_id, env),
             )
         return planes
 

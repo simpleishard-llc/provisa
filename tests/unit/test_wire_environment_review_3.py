@@ -54,7 +54,7 @@ class _Memberships:
 class _Watch:
     """Access stamps that never move: no grant, membership, account or token is written."""
 
-    def planes(self, _home: str, _org: str) -> object:
+    def planes(self, _home: str, _org: str, _env: str) -> object:
         return object()
 
     def reading(self, _planes: object) -> Any:

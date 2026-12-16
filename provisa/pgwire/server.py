@@ -4347,8 +4347,9 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
 
         session = cast(ProvisaSession, ctx.session)
         try:
-            if session.standing is not None and session.org_id is not None:
-                session.standing.in_org(session.org_id)
+            serving = session.serving()
+            if session.standing is not None and serving is not None:
+                session.standing.in_org(*serving)
             # The role the sign-in acts as and the roles it may name, as every transport reads
             # them, in the session's org and the environment it is served by (REQ-1602).
             # REQ-1263: a personal access token's are its scopes its owner still holds; with none
