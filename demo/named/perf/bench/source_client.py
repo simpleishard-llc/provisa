@@ -199,21 +199,22 @@ def _client(n: int, spec: Mapping[str, Any], go: Any, said: Any) -> None:  # a c
 
 def run(spec: Mapping[str, Any]) -> int:
     """The clients of ``spec``: ``open`` once every one is connected, then each sends for its
-    seconds. 0 when every client finished, 2 when one aborted."""
+    seconds. 0 when every client finished, 2 when one aborted. The clients connect one after
+    another: Oracle's listener refuses a burst of new sessions (ORA-12516) while it still counts
+    the last step's."""
     context = mp.get_context("fork")
     said, go = context.Queue(), context.Event()
     children = [
         context.Process(target=_client, args=(n, spec, go, said))
         for n in range(int(spec["clients"]))
     ]
-    for child in children:
-        child.start()
     deadline = time.monotonic() + CONNECT_TIMEOUT_S
-    for _ in children:
+    for at, child in enumerate(children):
+        child.start()
         kind, n, why = said.get(timeout=max(1.0, deadline - time.monotonic()))
         if kind == "failed":
-            for child in children:
-                child.kill()
+            for started in children[: at + 1]:
+                started.kill()
             print(f"client {n} could not connect: {why}", flush=True)
             return 1
     print("open", flush=True)

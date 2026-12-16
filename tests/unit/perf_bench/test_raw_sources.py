@@ -416,3 +416,29 @@ def test_a_stalled_worker_is_reported_with_what_each_process_is_doing(
     assert told.startswith(f"{os.getpid()} ")
     assert "threads" in told
     assert told.endswith("LISTEN 3 4096 127.0.0.1:21107\n")
+
+
+def _ordered_client(n: int, spec: dict, go: Any, said: Any) -> None:
+    import time
+
+    here = Path(spec["dir"])
+    if n == 0:
+        time.sleep(0.3)  # the first is slow to connect: the next must wait for it
+    if n and not (here / str(n - 1)).exists() or n == spec.get("fails"):
+        said.put(("failed", n, "connected before the one ahead of it"))
+        return
+    (here / str(n)).touch()
+    said.put(("connected", n, None))
+    go.wait()
+
+
+def test_the_clients_connect_one_after_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Oracle's listener refuses a burst of new sessions: each client connects once the one
+    before it has."""
+    monkeypatch.setattr(sc, "_client", _ordered_client)
+    assert sc.run({"clients": 8, "dir": str(tmp_path)}) == 0
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(str(n) for n in range(8))
+    assert sc.run({"clients": 8, "dir": str(tmp_path / "x"), "fails": 0}) == 1
+    assert "client 0 could not connect" in capsys.readouterr().out
