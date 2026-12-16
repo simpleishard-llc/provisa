@@ -368,6 +368,27 @@ jobs:
         if: inputs.python-runtime-wheels
         uses: ./.github/actions/python-runtime-wheels
 
+      # Docker Hub refuses anonymous pulls from shared runner addresses: run 49896646439 lost its
+      # core, isolated and bench lanes to "429 Too Many Requests" from auth.docker.io and to
+      # "authentication required" for pgvector/pgvector and edoburu/pgbouncer before any test.
+      # mirror.gcr.io is Google's public Docker Hub cache and needs no account; for an image it
+      # does not hold, the daemon goes on to Docker Hub itself (dockerd's registry-mirrors
+      # behaviour), where tests/compose_pull_retry.py retries the refusal with backoff. Before
+      # any step that loads or pulls an image, since it restarts the daemon.
+      - name: Docker Hub registry mirror
+        run: |
+          set -euo pipefail
+          conf=/etc/docker/daemon.json
+          if [ -s "$conf" ]; then current=$(sudo cat "$conf"); else current='{}'; fi
+          jq '."registry-mirrors" = ["https://mirror.gcr.io"]' <<<"$current" | sudo tee "$conf" >/dev/null
+          sudo systemctl restart docker
+          mirrors=$(docker info --format '{{json .RegistryConfig.Mirrors}}')
+          echo "docker registry mirrors: $mirrors"
+          if ! grep -q 'https://mirror.gcr.io/' <<<"$mirrors"; then
+            echo "::error::the docker daemon did not take the mirror.gcr.io registry mirror"
+            exit 1
+          fi
+
       # Images this lane pulled last time, so a run is not dominated by pulls. Keyed on the compose
       # files: a changed image tag or digest pin is a new key. REQ-1989: the key names no branch, and only main
       # and release/* save one (Cache images below), so a feature, fix or merge/* run restores
