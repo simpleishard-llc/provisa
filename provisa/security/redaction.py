@@ -573,11 +573,12 @@ def _sql_in_line(text: str) -> list[tuple[int, int]]:
 
 #: What a text holds where MySQL (or Spark) may read it otherwise than Postgres does even where
 #: Postgres reads every quote and comment of it closed: a ``#`` comment, a backquoted name, code
-#: MySQL runs inside ``/*! ... */``, and a backslash before a quote (REQ-2087, amended 2026-12-16
-#: after review 16: a literal hidden by either reading is hidden). A block comment nested, which
-#: MySQL also reads otherwise, is read so only where the Postgres reading meets a quote or a comment
-#: never closed.
-_MYSQL_MARKS = ("#", "`", "/*!", "\\'", '\\"')
+#: MySQL runs inside ``/*! ... */``, and a backslash, which MySQL reads as an escape in a string
+#: (``'p\\assword'`` is ``password``; before a quote it keeps the string open) (REQ-2087, amended
+#: 2026-12-16 after review 16: a literal hidden by either reading is hidden). A block comment
+#: nested, which MySQL also reads otherwise, is read so only where the Postgres reading meets a
+#: quote or a comment never closed.
+_MYSQL_MARKS = ("#", "`", "/*!", "\\")
 
 
 def _sql_positions(text: str) -> list[tuple[int, int]]:
@@ -952,6 +953,10 @@ def _char_before(text: str, at: int) -> str:
 #: What stands unquoted after a credential's field and a join that is no name: it begins with a
 #: digit (``12345678``, SQL Server's hashed ``0x0100...``).
 _NUMBER_VALUE = re.compile(r"\d[^\s;,()'\"]*+")
+#: A numeric literal written as code: digits, a decimal point, an exponent, a hexadecimal or binary
+#: prefix and digit separators (``73914826``, ``1.5e3``, ``.5``, ``0x0100``, ``1_000``); none
+#: begins inside a name or after a parameter's ``$``.
+_NUMBER_LITERAL = re.compile(r"(?<![\w$.])(?:\d|\.\d)[\w.]*+")
 #: MySQL's character set introducer before a string: ``_utf8mb4'x'``, ``_binary 'x'``.
 _INTRODUCER = re.compile(r"_[A-Za-z0-9]++(?=\s*+['\"])")
 #: A plain literal as MySQL reads one: a backslash escapes the character after it.
@@ -1065,6 +1070,28 @@ class _Statements:
                 found.append((literal.opened, literal.closed))
             self._unhidden[i] = i + 1
             i = self._next_unhidden(i + 1)
+        return found
+
+    def numbers(self, begin: int, end: int) -> list[tuple[int, int]]:
+        """Each number written as code from ``begin`` to ``end``: a numeric literal, outside every
+        literal, comment and quoted name (REQ-2087, amended 2026-12-16 after review 16: every
+        literal of a statement naming a credential field is hidden, a number too). A digit that
+        ends a name (``password1``) or a parameter (``$1``) begins none. Called once per
+        statement, so each part of the text is read once."""
+        text = self.text
+        found: list[tuple[int, int]] = []
+        at = begin
+        i = bisect_right(self.starts, begin) - 1
+        if i >= 0 and begin < self.regions[i][1]:
+            at = self.regions[i][1]
+        i += 1
+        while at < end:
+            gap_end = min(end, self.regions[i][0]) if i < len(self.regions) else end
+            found += [m.span() for m in _NUMBER_LITERAL.finditer(text, at, gap_end)]
+            if i >= len(self.regions):
+                break
+            at = max(at, self.regions[i][1])
+            i += 1
         return found
 
     @property
@@ -1419,7 +1446,8 @@ def _dotted_before(text: str, at: int, begin: int) -> int:
 
 #: A credential word anywhere in a name or a literal, in any case or spelling (REQ-2087, amended
 #: 2026-12-16 after review 16): ``password_hash``, ``password1``, ``passwords``, ``userpass``,
-#: ``dbPass``, ``pw_hash``, a literal ``'password'`` or ``'... password = %L'``. ``pass`` and ``pw``
+#: ``dbPass``, ``pw_hash``, ``"api key"``, a literal ``'password'``, ``'API Key'`` or
+#: ``'... password = %L'``. ``pass`` and ``pw``
 #: count where no letter follows (``passenger``, ``passing`` and ``bypassrls`` are none). What says
 #: of itself that it is no value is matched whole and names nothing: a marker a rule has already
 #: written (``[REDACTED:credential_field]``), so redacting twice changes nothing, and a reference
@@ -1427,7 +1455,7 @@ def _dotted_before(text: str, at: int, begin: int) -> int:
 _CREDENTIAL_WORD = re.compile(
     r"(?P<marker>\[REDACTED(?::[^\]\n]*)?\]|\$\{(?:secret|env|user):[\w.\-]{1,128}\})"
     r"|(?i:passw|passphrase|pass(?![a-z])|pwd|(?<![a-z])pw(?![a-z])|secret|token"
-    r"|(?:api|access|private|account|master|signing)[_.\-]?key|credential)"
+    r"|(?:api|access|private|account|master|signing)[_.\- ]?key|credential)"
 )
 
 
@@ -1453,6 +1481,7 @@ def _credential_word_statements(
         if head not in named:
             named.add(head)
             found.extend(span for span in sql.hide_literals(head, end) if span[0] not in keys)
+            found.extend(sql.numbers(head, end))
         return end
 
     at = sql.begin
@@ -1490,6 +1519,7 @@ def _credential_word_statements(
                 named.add(head)
                 spans = sql.hide_literals(head, sql.end(start))
                 found += [span for span in spans if span[0] not in keys]
+                found += sql.numbers(head, sql.end(start))
     return found
 
 

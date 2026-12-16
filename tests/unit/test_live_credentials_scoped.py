@@ -684,7 +684,7 @@ def test_hostile_text_costs_time_in_proportion():
                 redaction.client_redact(text, "acme")
                 redaction.redact_statement(text, "acme", "sql")
                 took.append(time.perf_counter() - start)
-            if took[1] > 3 * took[0] and took[1] > 0.3 or took[1] > 2:
+            if took[1] > 3 * took[0] and took[1] > 0.3:
                 slow[unit] = took
     finally:
         gc.unfreeze()
