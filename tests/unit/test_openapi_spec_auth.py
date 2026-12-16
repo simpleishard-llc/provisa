@@ -146,6 +146,7 @@ async def test_a_reload_reads_the_spec_with_the_stored_credential(monkeypatch):
 
     source_row = SimpleNamespace(
         _mapping={
+            "id": "cat",
             "type": "openapi",
             "path": "https://cat.example.com/openapi.json",
             "mapping": {},
