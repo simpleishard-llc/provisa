@@ -140,14 +140,16 @@ def test_the_converted_rules_validate_against_the_model(converted):
     from provisa.compiler.rls_validate import validate_rls_predicate
 
     config, _ = converted
+    # Each table as it is registered: a registered table's row carries its id.
     registry = [
         {
+            "id": table_id,
             "table_name": t.table_name,
             "alias": t.alias,
             "domain_id": t.domain_id,
             "columns": [{"column_name": c.name, "data_type": "varchar"} for c in t.columns],
         }
-        for t in config.tables
+        for table_id, t in enumerate(config.tables, start=1)
     ]
     for rule in config.rls_rules:
         target = [r for r in registry if (r["alias"] or r["table_name"]) == rule.table_id]

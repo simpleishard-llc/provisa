@@ -423,13 +423,14 @@ def field_name_forms(domain_id: str, field_name: str) -> tuple[str, ...]:  # REQ
         SYSTEM_SCHEMA_GQL_PREFIX,
         bare_field_name,
         domain_to_sql_name,
+        prefixed_field_name,
     )
 
     if domain_id in SYSTEM_SCHEMA_GQL_PREFIX:
         return (field_name,)
     bare = bare_field_name(field_name, domain_id)
     prefix = domain_to_sql_name(domain_id)
-    prefixed = (f"{prefix}__{bare}",) if prefix else ()
+    prefixed = (prefixed_field_name(prefix, bare),) if prefix else ()
     return tuple(dict.fromkeys((field_name, bare, *prefixed)))
 
 
