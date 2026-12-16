@@ -646,6 +646,8 @@ class Player:
             "clients": clients,
             "values_in": how,
             "limit_s": self.limit_s,
+            # every answer's time, for the margin of error over the rounds (margin.py)
+            "took_ms": [round(ms, 3) for _, ms, _, _ in answers],
             "bytes_mean": sum(a[2] for a in answers) / len(answers) if answers else None,
             "rows_mean": sum(a[3] for a in answers) / len(answers) if answers else None,
             "by_rows": banded(answers),

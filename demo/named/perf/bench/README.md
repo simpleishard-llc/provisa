@@ -102,6 +102,8 @@ A request has 30 seconds. One that takes longer is a timeout, counted in its ste
 
 `nested_rounds.py --indexed DIR ... --no-index DIR ...` makes the tables: the median of the rounds with the lowest and highest beside it.
 
+Beside each p50 and req/s figure is Provisa's difference from each other product with its 95% confidence interval and verdict (`margin.py`). The interval is a bootstrap over the rounds, each round's requests resampled within it. A difference is ahead or behind only when its interval excludes zero. It is a tie only when the interval includes zero and lies within 5% of the other product's figure. Anything else is undecided, as is any comparison of fewer than 3 rounds. A case counts as level or ahead when both its verdicts are ahead or tie.
+
 `nested_flags.py` reads the defaults in which the two products differ. It asks each product, as shipped, and Provisa again with the settings that should make them match.
 
 ## Provisa against the raw database
@@ -112,7 +114,7 @@ demo/named/perf/bench/timing.sh --ref SHA --stages raw --machine n2-standard-32
 
 `raw_bench.py` asks what Provisa adds over sending the same statement straight to PostgreSQL. It reads the first 1, 100 and 1,000 trips over HTTP GraphQL, uncached, at 1, 16 and 64 clients, as a role without rules and as `card_analyst`, whose row rule (card-paid trips) and mask (the fare as null) are in the SQL Provisa sends. For each read it takes from PostgreSQL's log the statements Provisa sent after its warm-up, and runs them with Provisa's values through pgbench in prepared mode, from the bench PostgreSQL's own image, on the harness's cores. pgbench reads every result whole. Both sides use one connection a client. Before timing, both sides' rows are checked against PostgreSQL's own rows for the role.
 
-Each step reads the CPU of the client, Provisa and PostgreSQL over its window. At one client the difference between the two sides is the time Provisa adds. At more clients it includes queueing, and the tables label it that way. `raw_bench.py tables DIR/raw.json` prints the tables and the figures behind the two claims.
+Each step reads the CPU of the client, Provisa and PostgreSQL over its window. At one client the difference between the two sides is the time Provisa adds. At more clients it includes queueing, and the tables label it that way. `raw_bench.py tables DIR/raw.json` prints the tables and the figures behind the two claims. Its tables give each p50 and req/s difference from the raw side with its interval and verdict, and it counts the verdicts.
 
 ## Sanity and chaos
 

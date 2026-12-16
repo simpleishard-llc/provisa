@@ -3,8 +3,11 @@
 // request is Python's.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use ops_bind::Value;
+
+use crate::written::written;
 
 /// Deeper than any variable this serves.
 const MAX_DEPTH: usize = 64;
@@ -15,12 +18,24 @@ pub struct Body<'a> {
     pub operation: Option<Cow<'a, str>>,
     /// By name, each with its value's text as it was sent.
     pub variables: Vec<(Cow<'a, str>, &'a str)>,
+    /// Where each value written in the query stands (written.rs): each is read as a variable
+    /// named by its number, a name no variable of the request has.
+    pub written: Vec<Range<usize>>,
 }
 
 impl Body<'_> {
     pub fn variable(&self, name: &str) -> Option<&str> {
+        if name.starts_with(|c: char| c.is_ascii_digit()) {
+            let at = self.written.get(name.parse::<usize>().ok()?)?;
+            return Some(&self.query[at.clone()]);
+        }
         let at = self.variables.binary_search_by(|(held, _)| (**held).cmp(name)).ok()?;
         Some(self.variables[at].1)
+    }
+
+    /// Each value written in the query, by the name it is read as, and its text.
+    pub fn values_written(&self) -> impl Iterator<Item = (Cow<'_, str>, &str)> {
+        self.written.iter().enumerate().map(|(n, at)| (Cow::Owned(n.to_string()), &self.query[at.clone()]))
     }
 }
 
@@ -41,27 +56,28 @@ pub fn body(text: &[u8]) -> Option<Body<'_>> {
     }
     at.end()?;
     let query = query.filter(|q| !q.is_empty())?;
-    Some(Body { query, operation, variables: variables.unwrap_or_default() })
+    let variables: Vec<_> = variables.unwrap_or_default();
+    // A value written in the query is read by its number: no variable may be named as one is.
+    if variables.iter().any(|(name, _)| name.starts_with(|c: char| c.is_ascii_digit())) {
+        return None;
+    }
+    let written = written(&query);
+    Some(Body { query, operation, variables, written })
 }
 
-/// The value of a variable that is bound, not compiled into the statement: a GraphQL Int, or a
-/// text the compiler does not read as a date. None: the statement depends on the value itself.
+/// The value of a variable that may be bound, not compiled into the statement: a GraphQL Int, or
+/// a text, a date's included (REQ-1877, amended 2026-12-14: one the compiler reads apart from
+/// other text is in the plan's key, never bound). None: the statement depends on the value itself.
 pub fn bindable(text: &str) -> Option<Value> {
     if text.starts_with('"') {
         let text = Reader { text, at: 0 }.string()?;
-        return (!dated(&text)).then(|| Value::Text(text.into()));
+        return Some(Value::Text(text.into()));
     }
     let whole = text.strip_prefix('-').unwrap_or(text);
     if text == "-0" || !whole.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     text.parse::<i32>().ok().map(|n| Value::Int(n.into()))
-}
-
-/// Whether the compiler may write the text as a TIMESTAMP literal (sql_where._ISO_DATE_RE, whose
-/// digits are any script's): four characters and a hyphen begin every one.
-fn dated(text: &str) -> bool {
-    text.chars().nth(4) == Some('-')
 }
 
 /// `text` as a JSON string, as orjson writes one.
@@ -392,7 +408,8 @@ mod tests {
         assert_eq!(bindable("142"), Some(Value::Int(142)));
         assert_eq!(bindable("-7"), Some(Value::Int(-7)));
         assert_eq!(bindable(r#""a\nb""#), Some(Value::Text("a\nb".into())));
-        for text in ["-0", "-", "2147483648", "1.0", "1e3", "null", "true", "[1]", r#""2024-01-01""#] {
+        assert_eq!(bindable(r#""2024-01-01T10:00:00Z""#), Some(Value::Text("2024-01-01T10:00:00Z".into())));
+        for text in ["-0", "-", "2147483648", "1.0", "1e3", "null", "true", "[1]"] {
             assert_eq!(bindable(text), None, "{text}");
         }
     }

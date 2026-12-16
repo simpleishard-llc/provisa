@@ -625,6 +625,14 @@ mod here {
     pub fn bindable(text: &str) -> bool {
         json::bindable(text).is_some()
     }
+
+    /// Where each value written in `query` stands, as the adapter reads it as a variable named by
+    /// its number (written.rs): each as the start and the end of its text, in characters.
+    #[pyfunction]
+    pub fn written(query: &str) -> Vec<(usize, usize)> {
+        let chars = |to: usize| query[..to].chars().count();
+        crate::written::written(query).into_iter().map(|at| (chars(at.start), chars(at.end))).collect()
+    }
 }
 
 pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>> {
@@ -636,6 +644,7 @@ pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>
         m.add_class::<here::PyOrg>()?;
         m.add_class::<here::PyFront>()?;
         m.add_function(wrap_pyfunction!(here::bindable, &m)?)?;
+        m.add_function(wrap_pyfunction!(here::written, &m)?)?;
     }
     Ok(m)
 }

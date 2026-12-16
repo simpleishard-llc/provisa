@@ -18,6 +18,10 @@ it is read. The products are those the rounds played: Provisa and the ones it wa
 percentile past the request's time limit is written as that, and every step in which a request timed
 out or failed is listed with how many did. ``--before`` and ``--after`` are the two tables of
 2026-12-13: the forms the second was slower on than the first are set beside the figures of now.
+
+Beside each p50 and req/s figure is Provisa's difference from each other product with its 95%
+interval and verdict (margin.py): ahead, behind, tie or undecided. A case is level or ahead of a
+product when both its verdicts are ahead or tie, and behind when either is behind.
 """
 
 # Requirements: REQ-2396, REQ-2404
@@ -31,12 +35,13 @@ import re
 import sys
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from statistics import median
 from typing import Any
 
 import cores
+import margin as mg
 import nested_forms as nf
 from nested_report import table
 from statements import bounds_only
@@ -47,6 +52,7 @@ Rows = list[Sequence[Any]]
 Case = tuple[str, str, int]
 NAMED = {"provisa": "Provisa", "hasura": "Hasura", "postgraphile": "PostGraphile"}
 DATABASES = ("indexed", "no index")
+LEVEL, BEHIND = "level or ahead", "behind"
 
 
 @dataclass(frozen=True)
@@ -99,6 +105,10 @@ class Played:
     """A case's steps on one database, by product."""
 
     steps: Mapping[str, Sequence[Step]]
+    # each margin is a bootstrap of thousands of draws: worked out once a case
+    _margins: dict[tuple[str, str], mg.Margin] = field(
+        default_factory=dict, compare=False, repr=False
+    )
 
     def figure(self, product: str, name: str) -> Figure:
         return Figure(tuple(FIGURES[name](s) for s in self.steps[product]))
@@ -107,14 +117,27 @@ class Played:
     def products(self) -> tuple[str, ...]:
         return tuple(p for p in ("provisa", *nf.COMPETITORS) if p in self.steps)
 
+    def margin(self, competitor: str, name: str) -> mg.Margin:
+        """Provisa less ``competitor`` on figure ``name`` with its interval and verdict."""
+        if (competitor, name) not in self._margins:
+            mine, theirs = (
+                [mg.round_of(s) for s in self.steps[p]] for p in ("provisa", competitor)
+            )
+            seed = f"{mg.SEED}:{competitor}:{name}"
+            self._margins[competitor, name] = mg.compare(mine, theirs, name, seed=seed)
+        return self._margins[competitor, name]
+
+    def standing(self, competitor: str) -> str:
+        """Level or ahead when both verdicts are ahead or tie, behind when either is behind,
+        else undecided."""
+        said = {self.margin(competitor, name).verdict for name in mg.FIGURES}
+        if mg.BEHIND in said:
+            return BEHIND
+        return LEVEL if said <= {mg.AHEAD, mg.TIE} else mg.UNDECIDED
+
     def ahead(self, competitor: str) -> bool:
-        """Whether Provisa is level with or ahead of ``competitor`` on the median of both
-        figures."""
-        p50, rps = (
-            [self.figure(p, name).middle for p in ("provisa", competitor)]
-            for name in ("p50", "rps")
-        )
-        return p50[0] <= p50[1] and rps[0] >= rps[1]
+        """Whether Provisa is level with or ahead of ``competitor`` on both figures' verdicts."""
+        return self.standing(competitor) == LEVEL
 
 
 def products_of(rounds: Iterable[Mapping[str, Any]]) -> tuple[str, ...]:
@@ -160,25 +183,43 @@ def beside(
     products: Sequence[str],
 ) -> Rows:
     """Each case: every figure of ``names`` on both databases, Provisa's then each other
-    product's."""
+    product's, and for p50 and req/s Provisa's difference from each with its interval."""
     out: Rows = []
     for case in played[DATABASES[0]]:
         row: list[Any] = [case_name(case), case[2]]
         for database in DATABASES:
             held = played[database].get(case)
             for name in names:
-                for product in products:
-                    row.append(held.figure(product, name).said(limit_s) if held else "not played")
+                row += figure_cells(held, name, limit_s, products)
         out.append(row)
     return out
 
 
+def figure_cells(
+    held: Played | None, name: str, limit_s: float, products: Sequence[str]
+) -> list[str]:
+    """Figure ``name`` of every product, then, for p50 and req/s, each difference."""
+    cells = [held.figure(p, name).said(limit_s) if held else "not played" for p in products]
+    if name in mg.FIGURES:
+        cells += [held.margin(c, name).said() if held else "not played" for c in products[1:]]
+    return cells
+
+
+UNITS = {"p50": "p50 ms", "rps": "req/s", "server": "server CPU ms", "postgresql": "PG CPU ms"}
+
+
+def figure_head(name: str, products: Sequence[str]) -> list[str]:
+    head = [f"{NAMED[p]} {UNITS[name]}" for p in products]
+    if name in mg.FIGURES:
+        head += [f"Provisa less {NAMED[c]} {UNITS[name]} [95%]" for c in products[1:]]
+    return head
+
+
 def beside_head(names: Sequence[str], products: Sequence[str]) -> list[str]:
-    units = {"p50": "p50 ms", "rps": "req/s", "server": "server CPU ms", "postgresql": "PG CPU ms"}
     return [
         "Form",
         "Clients",
-        *(f"{d}: {NAMED[p]} {units[n]}" for d in DATABASES for n in names for p in products),
+        *(f"{d}: {h}" for d in DATABASES for n in names for h in figure_head(n, products)),
     ]
 
 
@@ -188,21 +229,24 @@ def count_rows(played: Mapping[str, Mapping[Case, Played]], products: Sequence[s
         for database in DATABASES:
             held = played[database]
             for clients in sorted({c[2] for c in held}):
-                mine = [p for c, p in held.items() if c[2] == clients]
-                ahead = sum(p.ahead(competitor) for p in mine)
-                out.append([NAMED[competitor], database, clients, ahead, len(mine)])
+                mine = [p.standing(competitor) for c, p in held.items() if c[2] == clients]
+                counts = [mine.count(s) for s in (LEVEL, mg.UNDECIDED, BEHIND)]
+                out.append([NAMED[competitor], database, clients, *counts, len(mine)])
     return out
 
 
 def behind_rows(held: Mapping[Case, Played], limit_s: float, products: Sequence[str]) -> Rows:
-    """The cases in which Provisa is behind a product on the median of either figure, with the
-    products it is behind."""
+    """The cases in which Provisa is not level with or ahead of every product: the products it is
+    behind and those its verdict is undecided against, with the figures and their differences."""
     out: Rows = []
     for c, p in held.items():
-        behind = [NAMED[who] for who in products[1:] if not p.ahead(who)]
-        if behind:
-            figures = [p.figure(who, n).said(limit_s) for n in ("p50", "rps") for who in products]
-            out.append([case_name(c), c[2], ", ".join(behind), *figures])
+        standing = {who: p.standing(who) for who in products[1:]}
+        behind, unsure = (
+            [NAMED[w] for w, s in standing.items() if s == k] for k in (BEHIND, mg.UNDECIDED)
+        )
+        if behind or unsure:
+            figures = [cell for n in mg.FIGURES for cell in figure_cells(p, n, limit_s, products)]
+            out.append([case_name(c), c[2], ", ".join(behind), ", ".join(unsure), *figures])
     return out
 
 
@@ -364,8 +408,14 @@ def report(
     rounds = ", ".join(f"{d} {len(parts)}" for d, parts in lean.items())
     others = " and ".join(NAMED[p] for p in products[1:])
     out = [f"Rounds: {rounds}. A request has {limit_s:g} s. Provisa against {others}.", ""]
+    out += [
+        "Each difference is Provisa's figure less the other's, with its 95% interval over the "
+        f"rounds and its verdict; a tie holds zero within {mg.TIE_SHARE:.0%} of the other's figure, "
+        f"and fewer than {mg.MIN_ROUNDS} rounds are undecided.",
+        "",
+    ]
     out += ["## Cases in which Provisa is level with or ahead on both figures", ""]
-    head = ["Against", "Database", "Clients", "Level or ahead", "Cases"]
+    head = ["Against", "Database", "Clients", "Level or ahead", "Undecided", "Behind", "Cases"]
     out += table(head, count_rows(played, products))
     pair = ("p50", "rps")
     out += ["## Each form, indexed and not", ""]
@@ -376,9 +426,9 @@ def report(
         out += [f"## Some or all of {nf.PARENTS:,} parents, each with its children", ""]
         out += table(beside_head(pair, products), beside(wide_played, pair, limit_s, products))
     for database in DATABASES:
-        out += [f"## Where Provisa is behind on the median of either figure: {database}", ""]
-        head = ["Form", "Clients", "Behind"]
-        head += [f"{NAMED[p]} {n}" for n in ("p50 ms", "req/s") for p in products]
+        out += [f"## Where Provisa is behind or undecided on either figure: {database}", ""]
+        head = ["Form", "Clients", "Behind", "Undecided"]
+        head += [h for n in mg.FIGURES for h in figure_head(n, products)]
         out += table(head, behind_rows(played[database], limit_s, products))
     both = {d: [*lean[d], *wide[d]] for d in DATABASES}
     out += ["## Steps in which a request timed out or failed", ""]
@@ -406,11 +456,11 @@ def report(
     if aggregate:
         again = cases(aggregate)
         rows = [
-            [c[0], c[2], *(p.figure(who, n).said(limit_s) for n in pair for who in products)]
+            [c[0], c[2], *(x for n in pair for x in figure_cells(p, n, limit_s, products))]
             for c, p in again.items()
         ]
         out += ["## zone_aggregate_1 five times", ""]
-        head = [f"{NAMED[p]} {n}" for n in ("p50 ms", "req/s") for p in products]
+        head = [h for n in pair for h in figure_head(n, products)]
         out += table(["Form", "Clients", *head], rows)
     pools = read(directories[DATABASES[0]], "pools")
     if pools:

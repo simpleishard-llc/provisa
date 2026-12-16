@@ -96,6 +96,7 @@ def test_the_window_holds_the_transactions_that_ended_in_it() -> None:
     )
     got = rb.window_figures(lines, 100.0, 101.0)
     assert got["requests"] == 3
+    assert got["took_ms"] == [1.0, 2.0, 3.0]
     assert got["errors"] == 1
     assert got["p50_ms"] == 2.0
     assert got["p95_ms"] == 3.0
@@ -152,6 +153,8 @@ def _step(side: str, clients: int, p50: float, rps: float, **more: Any) -> dict[
         "timeouts": 0,
         "cpu_ms_per_request": cpu,
         "limited_by": [],
+        # every request took the step's p50: the rounds alone make the margin of error
+        "took_ms": [p50] * 20,
     } | more
 
 
@@ -235,6 +238,48 @@ def test_the_table_names_queueing_under_load_and_shows_every_part_s_cpu() -> Non
     assert "queueing included" in lines[3]
     assert "| 0.100, 0.200 | 0.100, 0.300, 0.200 |" in lines[2]
     assert lines[3].endswith("| -; provisa |")
+
+
+def test_the_table_prints_each_difference_with_its_interval_and_verdict() -> None:
+    lines = rb.table(_result(), "unrestricted")
+    assert "| Provisa less raw p50 ms [95%] |" in lines[0]
+    assert "| Provisa less raw req/s [95%] |" in lines[0]
+    # one client: 0.6, 0.9 and 1.4 ms against 0.2, 0.3 and 0.25 over three rounds
+    assert "| +0.65 [+0.30, +1.20] behind |" in lines[2]
+    assert "| -2,800 [-2,800, -2,800] behind |" in lines[2]
+    assert "| +2.00 [+2.00, +2.00] behind |" in lines[3]
+
+
+def test_a_difference_within_five_percent_of_raw_over_three_rounds_is_a_tie() -> None:
+    steps = []
+    rounds = [((1.0, 1000), (1.01, 995)), ((1.02, 1010), (0.99, 1005)), ((0.98, 990), (1.0, 1000))]
+    for again, (raw, provisa) in enumerate(rounds):
+        steps += [
+            _step(rb.RAW, 1, *raw, round=again),
+            _step(rb.PROVISA, 1, *provisa, round=again),
+        ]
+    (cell,) = rb.cells({"steps": steps, "checks": []})
+    margins = rb.margins(cell)
+    assert {n: m.verdict for n, m in margins.items()} == {"p50": "tie", "rps": "tie"}
+    assert rb.verdict_counts({"steps": steps, "checks": []}) == {
+        "p50": {"tie": 1},
+        "rps": {"tie": 1},
+    }
+
+
+def test_two_rounds_are_undecided_and_a_step_without_its_requests_is_refused() -> None:
+    two = [
+        _step(side, 1, p50, rps, round=again)
+        for again in range(2)
+        for side, p50, rps in ((rb.RAW, 1.0, 1000), (rb.PROVISA, 3.0, 300))
+    ]
+    (cell,) = rb.cells({"steps": two, "checks": []})
+    assert {m.verdict for m in rb.margins(cell).values()} == {"undecided"}
+    for step in two:
+        del step["took_ms"]
+    (cell,) = rb.cells({"steps": two, "checks": []})
+    with pytest.raises(ValueError, match="took_ms"):
+        rb.margins(cell)
 
 
 def test_the_raw_comparison_is_a_stage_of_the_timed_run(tmp_path: Path) -> None:

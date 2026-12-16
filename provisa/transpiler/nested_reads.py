@@ -742,10 +742,49 @@ def _by_index(read: _Read) -> bool:
     runs as often: one that begins with the read's keys, or, for a short read, one that holds its
     rows in its order (REQ-2404, amended 2026-12-15). Walked in that order, PostgreSQL stops at the
     parent's last row kept; without either index each parent would scan the whole table."""
-    if not (_by_key(read) or (_short(read) and _in_index_order(read))):
-        return False
+    return (_by_key(read) or (_short(read) and _in_index_order(read))) and _below_by_index(read)
+
+
+def _below_by_index(read: _Read) -> bool:
+    """Whether each read nested in ``read`` finds its parent's rows by an index (:func:`_by_index`)."""
     nested = (_read_of(join) for join in read.rows.args.get("joins") or [])
     return all(_by_index(below) for below in nested if below is not None)
+
+
+def _one_parent(select: exp.Select, reads: int) -> bool:
+    """Whether ``select``, whose joins are ``reads`` reads alone, has one row at most: its filter
+    equals each column of a key that names one row of its table (``TableValues.unique``) to one
+    value. A limit is bound, and may be another the next time the statement runs. A read of that row stated per row runs once: without an
+    index, one pass over its table filtered by the key, where the grouped read would probe a hash
+    of the parents' keys with every row (REQ-2404)."""
+    if reads != len(select.args.get("joins") or []) or any(
+        select.args.get(part) for part in ("group", "having", "distinct", "windows", "qualify")
+    ):
+        return False
+    source = _source(select)
+    alias = source.alias_or_name
+    where = select.args.get("where")
+    equal = []
+    for conjunct in _conjuncts(where.this if where is not None else None):
+        if not isinstance(conjunct, exp.EQ):
+            continue
+        for column, value in (
+            (conjunct.this, conjunct.expression),
+            (conjunct.expression, conjunct.this),
+        ):
+            column, value = column.unnest(), value.unnest()
+            if (
+                isinstance(column, exp.Column)
+                and column.table == alias
+                and isinstance(value, (exp.Parameter, exp.Placeholder, exp.Literal))
+            ):
+                equal.append(column.name)
+    found = _table_of(source, equal) if equal else None
+    if found is None:
+        return False
+    table, names = found
+    told = table.meta.get(_VALUES)
+    return told is not None and any(set(key) <= set(names) for key in told.unique)
 
 
 def _of_own(node: exp.Expr, select: exp.Select, kinds: type[exp.Expr]) -> Iterable[exp.Expr]:
@@ -931,7 +970,12 @@ def _restate(
     found = [(join, read) for join in joins if (read := _read_of(join)) is not None]
     if not found:
         return {}
-    per_row = {join.this.alias for join, read in found if _by_index(read)}
+    one = _one_parent(select, len(found))
+    per_row = {
+        join.this.alias
+        for join, read in found
+        if _by_index(read) or (one and _below_by_index(read))
+    }
     keyed = {
         join.this.alias
         for join, read in found

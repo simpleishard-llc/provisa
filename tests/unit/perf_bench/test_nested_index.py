@@ -181,7 +181,9 @@ def _step(product: str, p50: float | None, rps: float, form: str = "zone_trips_1
     held = {"product": product, "form": form, "values_in": "variables", "clients": 1}
     held |= {"p50_ms": p50, "p95_ms": p50, "rps": rps, "limit_s": 30.0, "requests": 5}
     held |= {"timeouts": 0, "errors": 0, "error_samples": []}
-    return held | {"cpu_ms_per_request": {"product": 0.1, "postgresql": 0.2}} | more
+    held |= {"cpu_ms_per_request": {"product": 0.1, "postgresql": 0.2}} | more
+    # every answer took the step's p50: the rounds alone make the margin of error
+    return {"took_ms": [] if p50 is None else [p50] * held["requests"]} | held
 
 
 CORES = {
@@ -237,12 +239,18 @@ def test_the_report_has_the_median_the_spread_and_each_timeout(tmp_path: Path) -
     without = [_round(tmp_path / "n1", [_step("provisa", 20.0, 50), late], gate)]
     said = nr.report({"indexed": indexed, "no index": without})
     assert "Rounds: indexed 3, no index 1. A request has 30 s. Provisa against Hasura." in said
-    assert "| Hasura | indexed | 1 | 1 | 1 |" in said
+    # ahead on the rate, but the latency's interval holds zero and reaches past 5%: undecided
+    assert "| Hasura | indexed | 1 | 0 | 1 | 0 | 1 |" in said
+    # one round without the index: undecided, however clear the difference
+    assert "| Hasura | no index | 1 | 0 | 1 | 0 | 1 |" in said
     assert (
-        "| zone_trips_1 | 1 | 2.00 (1.00 to 4.00) | 3.00 (3.00 to 3.00) | 200 (100 to 300) | "
-        "90.0 (90.0 to 90.0) | 20.0 (20.0 to 20.0) | over 30 s (over 30 s to over 30 s) | "
-        "50.0 (50.0 to 50.0) | 0.0 (0.0 to 0.0) |"
+        "| zone_trips_1 | 1 | 2.00 (1.00 to 4.00) | 3.00 (3.00 to 3.00) | "
+        "-1.00 [-2.00, +1.00] undecided | 200 (100 to 300) | 90.0 (90.0 to 90.0) | "
+        "+110 [+10.0, +210] ahead | 20.0 (20.0 to 20.0) | over 30 s (over 30 s to over 30 s) | "
+        "-inf [-inf, -inf] undecided | 50.0 (50.0 to 50.0) | 0.0 (0.0 to 0.0) | "
+        "+50.0 [+50.0, +50.0] undecided |"
     ) in said
+    assert "| indexed: Provisa less Hasura p50 ms [95%] |" in said
     assert "| no index | lean 1 | zone_trips_1 | 1 | Hasura | 0 | 2 | 0 |  |" in said
     assert "| no index | lean 1 | zone_trips_1 | Hasura |" in said
 
@@ -252,23 +260,25 @@ def test_the_report_is_of_the_products_the_rounds_played(tmp_path: Path) -> None
         steps = [_step("provisa", provisa, 100), _step("hasura", 2.0, 90)]
         return _round(tmp_path / at, [*steps, _step("postgraphile", 3.0, 120)])
 
-    said = nr.report({"indexed": [three("i", 1.0)], "no index": [three("n", 9.0)]})
+    indexed = [three(f"i{n}", 1.0) for n in range(3)]
+    said = nr.report({"indexed": indexed, "no index": [three(f"n{n}", 9.0) for n in range(3)]})
     assert "Provisa against Hasura and PostGraphile." in said
     assert (
         "| indexed: Provisa p50 ms | indexed: Hasura p50 ms | indexed: PostGraphile p50 ms |"
-        in (said)
-    )
-    assert "| Hasura | indexed | 1 | 1 | 1 |" in said
-    assert "| PostGraphile | indexed | 1 | 0 | 1 |" in said
+        " indexed: Provisa less Hasura p50 ms [95%] | indexed: Provisa less PostGraphile p50 ms"
+        " [95%] |"
+    ) in said
+    assert "| Hasura | indexed | 1 | 1 | 0 | 0 | 1 |" in said
+    assert "| PostGraphile | indexed | 1 | 0 | 0 | 1 | 1 |" in said
     # behind PostGraphile on its requests a second alone with the index, behind both without
     assert (
-        "| zone_trips_1 | 1 | PostGraphile | 1.00 (1.00 to 1.00) | 2.00 (2.00 to 2.00) | 3.00 (3.00 to 3.00) |"
-        in said
-    )
+        "| zone_trips_1 | 1 | PostGraphile |  | 1.00 (1.00 to 1.00) | 2.00 (2.00 to 2.00) | "
+        "3.00 (3.00 to 3.00) | -1.00 [-1.00, -1.00] ahead | -2.00 [-2.00, -2.00] ahead |"
+    ) in said
     assert (
-        "| zone_trips_1 | 1 | Hasura, PostGraphile | 9.00 (9.00 to 9.00) | 2.00 (2.00 to 2.00) | 3.00 (3.00 to 3.00) |"
-        in said
-    )
+        "| zone_trips_1 | 1 | Hasura, PostGraphile |  | 9.00 (9.00 to 9.00) | 2.00 (2.00 to 2.00) "
+        "| 3.00 (3.00 to 3.00) | +7.00 [+7.00, +7.00] behind | +6.00 [+6.00, +6.00] behind |"
+    ) in said
 
 
 def test_a_case_of_one_product_alone_is_an_error(tmp_path: Path) -> None:
@@ -281,14 +291,26 @@ def test_a_case_of_one_product_alone_is_an_error(tmp_path: Path) -> None:
         nr.cases([both, missing])
 
 
-def test_level_is_neither_figure_worse() -> None:
-    def ahead(p: tuple[float | None, float], h: tuple[float | None, float]) -> bool:
-        return nr.Played(
-            {"provisa": [_step("provisa", *p)], "hasura": [_step("hasura", *h)]}
-        ).ahead("hasura")
+def _three(product: str, p50: float | None, rps: float) -> list[dict[str, Any]]:
+    late = {"requests": 0, "timeouts": 2} if p50 is None else {}
+    return [_step(product, p50, rps, **late) for _ in range(3)]
 
-    assert ahead((1.0, 10), (2.0, 10)) and ahead((5.0, 1), (None, 0))
-    assert not ahead((1.0, 9), (2.0, 10)) and not ahead((None, 0), (5.0, 1))
+
+def test_level_is_neither_figure_behind_by_its_verdict() -> None:
+    def standing(p: tuple[float | None, float], h: tuple[float | None, float]) -> str:
+        return nr.Played(
+            {"provisa": _three("provisa", *p), "hasura": _three("hasura", *h)}
+        ).standing("hasura")
+
+    # equal rates over three rounds are a tie, so level; a request that never ends is behind
+    assert standing((1.0, 10), (2.0, 10)) == nr.LEVEL
+    assert standing((5.0, 1), (None, 0)) == nr.LEVEL
+    assert standing((1.0, 9), (2.0, 10)) == nr.BEHIND
+    assert standing((None, 0), (5.0, 1)) == nr.BEHIND
+    # ahead on the median of both figures, but one round only: not counted as level
+    once = {"provisa": [_step("provisa", 1.0, 20)], "hasura": [_step("hasura", 2.0, 10)]}
+    assert nr.Played(once).standing("hasura") == "undecided"
+    assert not nr.Played(once).ahead("hasura")
 
 
 def test_a_plan_says_how_often_a_table_is_read_whole() -> None:
