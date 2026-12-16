@@ -27,25 +27,25 @@ RAND() is drawn once per statement, so it is seeded per row there (``RAND(CHECKS
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-
-import sqlglot
 import sqlglot.expressions as exp
 
-#: Each dialect whose writer has no per-row sample, and its per-row random number in [0, 1).
-_ROW_RANDOM: Mapping[str, str] = {
-    "bigquery": "RAND()",
-    "clickhouse": "randCanonical()",
-    "doris": "RAND()",
-    "exasol": "RANDOM()",
-    "fabric": "RAND(CHECKSUM(NEWID()))",
-    "mysql": "RAND()",
-    "oracle": "DBMS_RANDOM.VALUE()",
-    "redshift": "RANDOM()",
-    "singlestore": "RAND()",
-    "starrocks": "RAND()",
-    "tsql": "RAND(CHECKSUM(NEWID()))",
-}
+#: Each dialect whose writer has no per-row sample. Each writes its own per-row random number in
+#: [0, 1) of SQLGlot's RAND (RAND(), RANDOM(), randCanonical(), DBMS_RANDOM.VALUE()).
+_UNSEEDED = frozenset(
+    {
+        "bigquery",
+        "clickhouse",
+        "doris",
+        "exasol",
+        "mysql",
+        "oracle",
+        "redshift",
+        "singlestore",
+        "starrocks",
+    }
+)
+#: Those whose RAND() is drawn once per statement: seeded per row from a new id.
+_SEEDED_PER_ROW = frozenset({"fabric", "tsql"})
 
 
 def mentioned(said: str) -> bool:
@@ -55,9 +55,8 @@ def mentioned(said: str) -> bool:
 
 def rows_sampled(tree: exp.Expr, dialect: str) -> exp.Expr:
     """``tree`` with each table's ``TABLESAMPLE BERNOULLI`` written as a per-row filter on a
-    dialect of :data:`_ROW_RANDOM`; unchanged on any other."""
-    random = _ROW_RANDOM.get(dialect)
-    if random is None:
+    dialect of :data:`_UNSEEDED` or :data:`_SEEDED_PER_ROW`; unchanged on any other."""
+    if dialect not in _UNSEEDED and dialect not in _SEEDED_PER_ROW:
         return tree
     for table in list(tree.find_all(exp.Table)):
         sample = _row_sample(table.args.get("sample"))
@@ -67,11 +66,19 @@ def rows_sampled(tree: exp.Expr, dialect: str) -> exp.Expr:
         base = table.copy()
         base.set("sample", None)
         base.set("alias", None)
-        kept = exp.LT(this=sqlglot.parse_one(random, read=dialect), expression=_fraction(sample))
+        kept = exp.LT(this=_per_row_random(dialect), expression=_fraction(sample))
         read = exp.select(exp.Star()).from_(base).where(kept)
         alias_name = alias.this.copy() if alias is not None else exp.to_identifier(base.name)
         table.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=alias_name)))
     return tree
+
+
+def _per_row_random(dialect: str) -> exp.Expr:
+    """A random number in [0, 1) drawn for each row on ``dialect``."""
+    if dialect in _SEEDED_PER_ROW:
+        new_id = exp.Anonymous(this="NEWID", expressions=[])
+        return exp.Rand(this=exp.Anonymous(this="CHECKSUM", expressions=[new_id]))
+    return exp.Rand()
 
 
 def _row_sample(sample: exp.Expr | None) -> exp.TableSample | None:
