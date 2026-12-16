@@ -229,27 +229,41 @@ async def owned_groundings(conn: "Connection", term_id: int) -> list[dict]:
         for r in refs
         if (r.table_id in own or r.table_id in reference) and owned_ref(r.table_id, r.term_id)
     }
-    rows = [
-        g
-        for g in await term_groundings(conn, sorted(set(pairs.values())))
-        if (g["table_id"], g["column_name"]) in pairs
-    ]
-    on_own = [g for g in rows if g["table_id"] in own]
+    on_own = await _groundings_on(conn, pairs, own)
     key_spaces = {
         g["key_space"]
         for g in [*await term_groundings(conn, sorted(closure)), *on_own]
         if g["role"] == "identifier" and g["key_space"]
     }
-    related = {
-        g["table_id"]
-        for g in rows
-        if g["table_id"] in reference and g["role"] == "identifier" and g["key_space"] in key_spaces
-    }
+    related: set[int] = set()
     for rel in await _column_relationships(conn, RelationKind.identity):
         ends = {rel["source_table_id"], rel["target_table_id"]}
         if ends & own:
             related |= ends & reference
+    # A reference table is related by a key space only when the entity holds one: with none, only
+    # the tables an identity relationship relates are read, not every reference table's
+    # groundings (each traced for the hubs it reads, term_groundings), which a start paid for
+    # every entity declared.
+    if not key_spaces:
+        return on_own + await _groundings_on(conn, pairs, related)
+    rows = await _groundings_on(conn, pairs, reference)
+    related |= {
+        g["table_id"] for g in rows if g["role"] == "identifier" and g["key_space"] in key_spaces
+    }
     return on_own + [g for g in rows if g["table_id"] in related]
+
+
+async def _groundings_on(
+    conn: "Connection", pairs: "dict[tuple[int, str], int]", tables: "set[int]"
+) -> list[dict]:
+    """The :func:`term_groundings` rows of the ``pairs`` (``(table, column)`` -> term) on
+    ``tables``, in its order."""
+    held = {k: v for k, v in pairs.items() if k[0] in tables}
+    return [
+        g
+        for g in await term_groundings(conn, sorted(set(held.values())))
+        if (g["table_id"], g["column_name"]) in held
+    ]
 
 
 @once

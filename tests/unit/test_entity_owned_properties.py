@@ -227,3 +227,29 @@ async def test_a_class_term_still_owns_no_property_column(control_plane):
         ids = await _customer(conn)
         with pytest.raises(glossary_repo.TermIsClass):
             await groundings.move_grounding(conn, ids["gleif"], "legal_name", ids["customer"])
+
+
+@pytest.mark.asyncio
+async def test_with_no_key_space_an_unrelated_table_is_not_read(control_plane, monkeypatch):
+    # A start declaring the demo's entities (names only, no key space) read every reference
+    # table's groundings for each entity, at about 0.1 s a time, then kept none of them.
+    async with _conn(control_plane) as conn:
+        pet = await _term(conn, "pet")
+        pets = await _table(conn, "pets", "pet_ref", "pet_name", cls=pet)
+        await _ground(conn, pet, pets, "pet_name", "name")
+        vendor = await _term(conn, "vendor")
+        vendors = await _table(conn, "vendors", "vendor_ref", "vendor_name", cls=vendor)
+        vendor_name = await _term(conn, "vendor name")
+        await _ground(conn, vendor_name, vendors, "vendor_name", "name")
+        await store.create_entity(conn, pet, normalization=RULES, by="steward")
+        asked: list[int] = []
+        read = groundings.term_groundings
+
+        async def recorded(c, term_ids):
+            asked.extend(term_ids)
+            return await read(c, term_ids)
+
+        monkeypatch.setattr(groundings, "term_groundings", recorded)
+        owned = await groundings.owned_groundings(conn, pet)
+    assert owned == []
+    assert vendor_name not in asked
