@@ -217,7 +217,9 @@ def _code(sql: str) -> list[str] | None:
     return [sql[t.start : t.end + 1] for t in tokens if t.token_type not in strings]
 
 
-_JOINED = ("=", "==", ":=", "=>", "!=", "<>")
+#: The joins after which a credential's value stands: an equality or an assignment, and a range
+#: (REQ-2087, release review 11: a credential column's value in any comparison is hidden).
+_JOINED = ("=", "==", ":=", "=>", "!=", "<>", "<", ">", "<=", ">=", "<=>")
 
 
 def _credential_names_hidden(code: list[str]) -> list[str]:

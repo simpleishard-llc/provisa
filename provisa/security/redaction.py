@@ -64,7 +64,7 @@ import logging
 import re
 import threading
 import time
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Hashable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -546,9 +546,12 @@ def _sql_in_line(text: str) -> list[tuple[int, int]]:
     ]
 
 
-#: What a text holds where MySQL (or Spark) may read it otherwise than Postgres does: a backslash in
-#: a string, a ``#`` comment, a backquoted name, or a block comment, which MySQL does not nest.
-_MYSQL_MARKS = ("\\", "#", "`", "/*")
+#: What a text holds where MySQL (or Spark) may read it otherwise than Postgres does even where
+#: Postgres reads every quote and comment of it closed: a ``#`` comment, a backquoted name, and code
+#: MySQL runs inside ``/*! ... */``. A backslash in a string and a block comment nested, which MySQL
+#: also reads otherwise, are read so only where the Postgres reading meets a quote or a comment
+#: never closed: where it closes each, the statement is Postgres's and keeps what Postgres read.
+_MYSQL_MARKS = ("#", "`", "/*!")
 
 
 def _sql_positions(text: str) -> list[tuple[int, int]]:
@@ -556,30 +559,43 @@ def _sql_positions(text: str) -> list[tuple[int, int]]:
     an error message and a span attribute (REQ-2087, amended 2026-12-15), so each hides what the
     others hide. The text is read as Postgres reads it and, where it holds a mark MySQL reads
     otherwise (:data:`_MYSQL_MARKS`) or a quote or a comment is never closed, as MySQL reads it too:
-    a credential either reading finds is hidden. Where a reading meets a quote or a comment never
+    a credential either reading finds is hidden, the MySQL reading adding only values it reads
+    closed (what follows a quote never closed is the Postgres reading's to hide). Where a reading meets a quote or a comment never
     closed, the SQL a statement's first word begins after it is read on its own (``can't execute
     ALTER ...``); and since which quote was the stray one is then not known, each credential's
-    field is also read with every quote taken as it comes (:func:`_quotes_as_they_come`). Each
-    reading begins past where the one before stopped, so the cost stays linear."""
+    field from the first statement word on, a quoted one included (``SELECT ' ; ALTER ROLE r
+    PASSWORD 'x'``), is also read with every quote taken as it comes
+    (:func:`_quotes_as_they_come`). Each reading begins past where the one before stopped, so the
+    cost stays linear."""
     found: list[tuple[int, int]] = []
     unclosed = False
+    # MySQL has no dollar quote: a text that writes one is Postgres's from there on, and the MySQL
+    # reading adds nothing past it.
+    mysql_until = len(text)
     for mysql in (False, True):
         if mysql and not (unclosed or any(mark in text for mark in _MYSQL_MARKS)):
             break
         begin = 0
         while True:
             parts = _sql_parts(text, begin, mysql=mysql)
-            found += _sql_credential_positions(text, parts, begin=begin)
+            spans = _sql_credential_positions(text, parts, begin=begin, unclosed=not mysql)
+            found += [span for span in spans if span[0] < mysql_until] if mysql else spans
+            if not mysql:
+                dollar = next((lit.start for lit in parts.literals if text[lit.start] == "$"), None)
+                if dollar is not None:
+                    mysql_until = min(mysql_until, dollar)
             if parts.open_from is None:
                 break
             unclosed = True
+            if not mysql and text[parts.open_from] == "$":
+                mysql_until = min(mysql_until, parts.open_from)
             restart = _LINE_STATEMENT.search(text, parts.open_from + 1)
             if restart is None:
                 break
             begin = restart.start()
-    if unclosed:
-        found += _quotes_as_they_come(text)
-    return found
+    if unclosed and (first := _LINE_STATEMENT.search(text)) is not None:
+        found += _quotes_as_they_come(text, first.start())
+    return sorted(set(found))  # one marker where two readings find the same, an empty one too
 
 
 #: A word that begins a statement setting a credential, where a log line's SQL may begin.
@@ -638,7 +654,7 @@ _SQL_PART = re.compile(
     r"(?P<line>--[^\n\r]*+)"
     r"|(?P<escaped>(?<![\w$])[Ee]'(?:[^'\\]|\\.|'')*+')"
     r"|(?P<quote>(?:(?<![\w$])(?:[XxBbNn]|[Uu]&))?'(?:[^']|'')*+')"
-    r'|(?P<name>"(?:[^"]|"")*+"|`(?:[^`]|``)*+`)'
+    r'|(?P<name>"(?:[^"]|"")*+")'
     r"|(?P<block>/\*)"
     r"|(?P<dollar>(?<![\w$])\$(?:[^\W\d]\w*+)?\$)"
     r"|(?P<open>(?<![\w$])[Ee]'|['\"])",
@@ -649,7 +665,8 @@ _BLOCK_EDGE = re.compile(r"/\*|\*/")
 #: the character after it in a string, ``#`` begins a line comment as ``--`` does, a block comment
 #: does not nest, and ``/*! ... */`` is code MySQL runs (mysqldump writes it), so only its opening
 #: and its close are comments. A double-quoted string is listed as a quoted name, as the Postgres
-#: reading lists one, and is read as a value where a credential stands.
+#: reading lists one, and is read as a value where a credential stands; a backquoted name (MySQL,
+#: Spark, Databricks) is a quoted name, an option's key among them.
 _MYSQL_PART = re.compile(
     r"(?P<line>(?:--|#)[^\n\r]*+)"
     r"|(?P<quote>(?:(?<![\w$])[XxBbNn])?'(?:[^'\\]|\\.|'')*+')"
@@ -828,9 +845,10 @@ class _Statements:
     """The statements of a SQL text read into ``parts``: where each begins, the kind of each (read
     from its first words once), and what is a literal, a comment or a quoted name in it."""
 
-    def __init__(self, text: str, parts: _Parts, begin: int = 0) -> None:
+    def __init__(self, text: str, parts: _Parts, begin: int = 0, *, unclosed: bool = True) -> None:
         self.text = text
         self.parts = parts
+        self.hides_unclosed = unclosed
         self.regions = sorted(
             [(literal.start, literal.end) for literal in parts.literals]
             + parts.comments
@@ -954,10 +972,13 @@ class _Statements:
         return pieces
 
     def unclosed(self, at: int) -> bool:
-        """Whether a literal or a quoted name that never closes begins at ``at``."""
+        """Whether a literal or a quoted name that never closes begins at ``at``, in a reading
+        that hides everything after one (the Postgres reading; the MySQL reading only adds what it
+        reads closed)."""
         open_from = self.parts.open_from
         return (
-            open_from is not None
+            self.hides_unclosed
+            and open_from is not None
             and at <= open_from
             and _LITERAL_PREFIX.fullmatch(self.text, at, open_from) is not None
         )
@@ -1129,7 +1150,7 @@ def _is_body(sql: _Statements, literal: _Literal) -> bool:
 
 
 def _sql_credential_positions(
-    text: str, parts: _Parts, depth: int = 0, begin: int = 0
+    text: str, parts: _Parts, depth: int = 0, begin: int = 0, *, unclosed: bool = True
 ) -> list[tuple[int, int]]:
     """Where a credential stands in the SQL statement ``text`` (read into ``parts``), whether or not
     anything held is written there (REQ-2087, amended 2026-12-15):
@@ -1169,7 +1190,7 @@ def _sql_credential_positions(
     a quoted name is none, nor one past where the statement stops being SQL the dialect reads. Each
     part of the text is read a bounded number of times, so the cost is in proportion to its
     length."""
-    sql = _Statements(text, parts, begin)
+    sql = _Statements(text, parts, begin, unclosed=unclosed)
     found: list[tuple[int, int]] = []
     # Each: where the word begins and ends, the word, where its dotted name begins, the whole name
     # as read, and whether it is written bare.
@@ -1433,7 +1454,12 @@ def _one_value(
     if text[at : at + 2] in ("U&", "u&") and at + 2 in sql.name_at:
         at += 2  # U&"..." is a quoted name too, its escapes read as a U& literal's
     name_end = sql.name_at.get(at)
-    if names and name_end is not None and not (qualified and text.startswith(".", name_end)):
+    if (
+        names
+        and name_end is not None
+        and text[at] == '"'  # a backquoted name is a name in every dialect that writes one
+        and not (qualified and text.startswith(".", name_end))
+    ):
         if "\\" in text[at:name_end]:  # MySQL's "a\"b" is one string
             read = _MYSQL_STRING.match(text, at)
             if read is None:
@@ -1586,6 +1612,8 @@ def _identified(sql: _Statements, at: int, found: list[tuple[int, int]]) -> int:
         return at  # MySQL's IDENTIFIED BY PASSWORD 'hash': PASSWORD's value is read after it
     if bare is not None and bare.group().lower() == "values":
         at = sql.past_space(bare.end())  # Oracle's IDENTIFIED BY VALUES 'hash'
+    if text.startswith("(", at):
+        at = _opened(sql, at)  # IDENTIFIED BY ('x'): the value inside the parentheses
     value = _value(sql, at, names=True, bare=True, mysql=True)
     return at if value is None else _with_replaced(sql, value, found)
 
@@ -1600,34 +1628,52 @@ _IDENTIFIED_AHEAD = re.compile(
 )
 
 
-def _quotes_as_they_come(text: str) -> list[tuple[int, int]]:
+#: What may stand before a value's quote where every quote is taken as it comes: parentheses, a
+#: literal's prefix (``E``, ``N``, ``U&``, ``B``, ``X``).
+_VALUE_OPENING = re.compile(r"(?:\(\s*+)*+(?:[EeNnBbXx](?=['\"])|[Uu]&)?")
+_DOLLAR_TAG = re.compile(r"\$(?:[^\W\d]\w*+)?\$")
+
+
+def _quotes_as_they_come(text: str, begin: int) -> list[tuple[int, int]]:
     """Where a credential stands in ``text`` read with each quote taken as it comes, no literal
     or comment paired: the quoted value after IDENTIFIED BY, or after a credential's field with a
     join or nothing between. A text holding a quote or a comment never closed is no SQL any dialect
     reads, so which of its quotes is the stray one is not known (``SELECT ' ; ALTER ROLE r PASSWORD
-    'x'``): what follows a credential's field in quotes is hidden whatever pairing it was read in.
+    'x'``): what follows a credential's field from ``begin`` (a statement's first word) on in
+    quotes is hidden whatever pairing it was read in.
     Each value runs to the next quote like its own, found once for all the fields before it, so
     the cost stays linear."""
     found: list[tuple[int, int]] = []
     closes: dict[str, int] = {}
+    tags: dict[str, list[int]] = {}
+    for tag in _DOLLAR_TAG.finditer(text, begin):
+        tags.setdefault(tag.group(), []).append(tag.start())
 
     def close_of(quote: str, at: int) -> int:
+        if quote[0] == "$":  # the next ``$tag$`` like its own
+            ats = tags[quote]
+            i = bisect_left(ats, at)
+            return ats[i] if i < len(ats) else len(text)
         close = closes.get(quote, -1)
         if close < at:
             close = text.find(quote, at)
             closes[quote] = close = len(text) if close < 0 else close
         return close
 
-    for m in _TRIGGER.finditer(text):
+    for m in _TRIGGER.finditer(text, begin):
         if m.group().lower() == "identified":
             ahead = _IDENTIFIED_AHEAD.match(text, m.end())
-        elif _names_credential(text[_dotted_before(text, m.start(), 0) : m.end()].lower()):
+        elif _names_credential(text[_dotted_before(text, m.start(), begin) : m.end()].lower()):
             ahead = _JOIN_AHEAD.match(text, m.end())
         else:
             continue
-        at = m.end() if ahead is None else ahead.end()
+        opening = _VALUE_OPENING.match(text, m.end() if ahead is None else ahead.end())
+        assert opening is not None  # each of its parts is optional: it matches where it begins
+        at = opening.end()
         if at < len(text) and text[at] in "'\"`":
             found.append((at + 1, close_of(text[at], at + 1)))
+        elif (tag := _DOLLAR_TAG.match(text, at)) is not None:
+            found.append((tag.end(), close_of(tag.group(), tag.end())))
     return found
 
 
