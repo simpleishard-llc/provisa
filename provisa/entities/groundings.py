@@ -89,7 +89,7 @@ from provisa.entities.model import (
     WITHDRAWN_ROLE,
     EntityRefused,
 )
-from provisa.entities.reading import once
+from provisa.entities.reading import in_one_reading, once
 from provisa.security.masking import is_text_type
 from provisa.security.rights import Capability
 
@@ -180,6 +180,7 @@ async def _other_entity_terms(conn: "Connection", term_id: int) -> set[int]:
 
 
 @once
+@in_one_reading
 async def owned_groundings(conn: "Connection", term_id: int) -> list[dict]:
     """REQ-2281 (amended 2026-12-04, AN ENTITY OWNS ITS PROPERTIES): the groundings of the entity
     of ``term_id`` beyond its kind-of closure's, each a :func:`term_groundings` row (``role`` None
@@ -919,6 +920,7 @@ async def withdrawn_columns(conn: "Connection", term_id: int) -> set[tuple[int, 
 DEFAULT_ATTRIBUTE_SURVIVORSHIP = "most_complete"
 
 
+@in_one_reading
 async def entity_attributes(conn: "Connection", term_id: int) -> list[dict]:
     """REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the attributes of the entity of
     ``term_id``, never declared on it but derived from its term: the union of the attribute
@@ -1100,6 +1102,7 @@ async def _identity_sources(conn: "Connection", closure: set[int], held: set[int
 
 
 @once
+@in_one_reading
 async def entity_sources(conn: "Connection", name: str | None = None) -> list[dict]:
     """Every source feeding an entity in service (entity ``name``, or every one): each confirmed
     grounding and (REQ-2281 amended 2026-12-07, ATTRIBUTES FROM THE TERM) each attribute

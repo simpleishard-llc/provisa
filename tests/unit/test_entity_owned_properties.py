@@ -253,3 +253,23 @@ async def test_with_no_key_space_an_unrelated_table_is_not_read(control_plane, m
         owned = await groundings.owned_groundings(conn, pet)
     assert owned == []
     assert vendor_name not in asked
+
+
+@pytest.mark.asyncio
+async def test_one_read_of_an_entitys_sources_asks_each_question_once(control_plane, monkeypatch):
+    # Each step of a read of an entity's sources asked for its groundings again (its own and its
+    # owned ones, each table traced for the hubs it reads): a start declaring the demo's entities
+    # spent seconds on the same answers.
+    async with _conn(control_plane) as conn:
+        await _customer(conn)
+        asked: list[tuple[int, ...]] = []
+        select_groundings = groundings._grounding_select
+
+        def recorded(term_ids):
+            asked.append(tuple(term_ids))
+            return select_groundings(term_ids)
+
+        monkeypatch.setattr(groundings, "_grounding_select", recorded)
+        held = await _sources(conn)
+    assert ("gleif_entities", "legal_name", "name", None) in held
+    assert sorted(asked) == sorted(set(asked))
