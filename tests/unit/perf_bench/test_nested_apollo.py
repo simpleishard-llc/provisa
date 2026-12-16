@@ -320,3 +320,51 @@ def test_the_nested_smoke_plays_every_form_on_every_product_and_the_role_where_i
     assert "--no-child-index" in steps[2][0]
     assert "--parts restricted --largest 100" in steps[3][0]
     assert steps[3][1].split() == ["--product", "hasura", "--product", "apollo"]
+
+
+def _unquiet_stack(alone: str | None, quiet: list[bool]) -> tuple[nb.NestedStack, list[str]]:
+    """A stack whose PostgreSQL goes quiet or not on each try, as ``quiet`` says in turn."""
+    stack = nb.NestedStack.__new__(nb.NestedStack)
+    stack.alone, stack.restarted = alone, []
+    tries, restarted = iter(quiet), []
+
+    def wait(timeout: float) -> None:
+        if not next(tries):
+            raise nb.Unquiet(f"PostgreSQL still works for a product after {timeout:.0f} s")
+
+    stack._quiet = wait  # type: ignore[method-assign]  # noqa: SLF001
+    stack.restart = restarted.append  # type: ignore[method-assign]
+    return stack, restarted
+
+
+def test_a_competitor_that_goes_on_for_requests_given_up_is_restarted_and_it_is_kept() -> None:
+    stack, restarted = _unquiet_stack("apollo", [False, True])
+    stack.quiet(5.0)
+    assert restarted == ["apollo"]
+    assert stack.restarted == [{"product": "apollo", "after_s": 5.0}]
+
+
+def test_provisa_or_no_product_alone_that_goes_on_stops_the_run() -> None:
+    for alone in ("provisa", None):
+        stack, restarted = _unquiet_stack(alone, [False])
+        with pytest.raises(nb.Unquiet):
+            stack.quiet(5.0)
+        assert restarted == [] and stack.restarted == []
+
+
+def test_a_competitor_still_at_work_after_its_restart_stops_the_run() -> None:
+    stack, restarted = _unquiet_stack("apollo", [False, False])
+    with pytest.raises(nb.Unquiet):
+        stack.quiet(5.0)
+    assert restarted == ["apollo"]
+
+
+def test_every_product_is_proven_on_cores_by_reads_of_primary_keys_alone() -> None:
+    """The warm-up saturates the product, not PostgreSQL: trips by their key, each with its zone
+    by its key, which no dropped child key index slows."""
+    assert {c.kind for c in nb.CORES_CELLS} == {"trip_zone"}
+    read = nf.KINDS["trip_zone"].read
+    assert [w.column for w in read.where] == ["trip_id"] and read.order == ("trip_id",)
+    (zone,) = read.under
+    assert not zone.many and zone.name == "pickup_zone"
+    assert max(c.size for c in nb.CORES_CELLS) <= 100

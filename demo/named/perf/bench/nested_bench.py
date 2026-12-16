@@ -152,14 +152,21 @@ POOLED = (
     nf.Cell("zones_few", 2_500),
 )
 POOL_CLIENTS = (16, 64)
-# The saturating warm-up that proves every CPU is used (cores.py): the forms up to this size, this
-# many draws of each.
-CORES_SIZE, CORES_DRAWS = 100, 64
+# The saturating warm-up that proves every CPU is used (cores.py): these cells, this many draws of
+# each. Trips by their key, each with its zone by its key: primary keys alone, so PostgreSQL answers
+# at once with the child keys' indexes and without them, and the product, not PostgreSQL, is what
+# is saturated. A warm-up of every form left Hasura waiting on PostgreSQL's CPUs, its own idle
+# (smoke of 2026-12-16).
+CORES_CELLS, CORES_DRAWS = (nf.Cell("trip_zone", 1), nf.Cell("trip_zone", 100)), 64
 READ_AS_READER = (
     nf.Cell("zone_trips", 100),
     nf.Cell("two_lists", 100),
     nf.Cell("zones_few", 2_500),
 )
+
+
+class Unquiet(RuntimeError):
+    """PostgreSQL still runs a product's statements after every one was cancelled for a while."""
 
 
 class NestedStack(cs.Stack):
@@ -181,6 +188,10 @@ class NestedStack(cs.Stack):
         self.child_index = not args.no_child_index
         self.limit_s: float = args.limit_s
         self.dropped: list[str] = []
+        # the product running alone (run_alone), and each restart that stopped what it went on
+        # doing for requests given up (quiet)
+        self.alone: str | None = None
+        self.restarted: list[dict[str, Any]] = []
         self.datasets(args)
 
     def datasets(self, args: argparse.Namespace) -> None:
@@ -212,7 +223,16 @@ class NestedStack(cs.Stack):
             "child_index": self.child_index,
             "indexes": held,
             "indexes_dropped": self.dropped,
+            "restarted_to_quiet": self.restarted,
         }
+
+    def run_alone(self, product: str) -> None:
+        super().run_alone(product)
+        self.alone = product
+
+    def thaw(self) -> None:
+        super().thaw()
+        self.alone = None
 
     def _at_work(self) -> list[int]:
         """PostgreSQL's processes that run a product's statement for a request."""
@@ -224,15 +244,31 @@ class NestedStack(cs.Stack):
         return [r["pid"] for r in self.rows(sql)]
 
     def quiet(self, timeout: float = 60.0) -> None:
-        """Until PostgreSQL runs nothing for either product. What it still does after ``LEFT_S`` is
-        for requests that were given up, which no later step may pay for: it is cancelled."""
+        """Until PostgreSQL runs nothing for any product. What it still does after ``LEFT_S`` is
+        for requests that were given up, which no later step may pay for: it is cancelled. A
+        competitor running alone that goes on sending statements for them past ``timeout`` (a
+        server that does not stop a request its client left: Apollo Server's resolvers run on) is
+        restarted, which stops them, and the restart is kept in the facts. Provisa is never
+        restarted for it: a Provisa that goes on is a defect, and stops the run."""
+        try:
+            self._quiet(timeout)
+        except Unquiet as exc:
+            product = self.alone
+            if product is None or product == "provisa":
+                raise
+            print(f"{product} restarted: {exc}", flush=True)
+            self.restarted.append({"product": product, "after_s": timeout})
+            self.restart(product)
+            self._quiet(timeout)
+
+    def _quiet(self, timeout: float) -> None:
         began, calm = time.monotonic(), 0
         while calm < 2:
             pids = self._at_work()
             calm = 0 if pids else calm + 1
             waited = time.monotonic() - began
             if waited > timeout:
-                raise RuntimeError(f"PostgreSQL still works for a product after {timeout:.0f} s")
+                raise Unquiet(f"PostgreSQL still works for a product after {timeout:.0f} s")
             if pids and waited > LEFT_S:
                 self.rows(f"SELECT pg_cancel_backend(pid) FROM unnest(ARRAY{pids}) AS pid")
             time.sleep(0.05)
@@ -721,12 +757,9 @@ class Run:
         self.stack.thaw()
 
     def prove(self, how: Setup, product: str, keys: nf.Keys) -> None:
-        """A saturating warm-up of ``product``: the forms of the run up to ``CORES_SIZE`` rows (or
-        its smallest, when every one is larger) over eight connections a CPU, 64 at least, while
-        its tasks are read (``Stack.prove_cores``)."""
-        smallest = min(c.size for c in self.cells())
-        cells = [c for c in self.cells() if c.size <= max(CORES_SIZE, smallest)]
-        asked = [a for c in cells for a in nf.alone(c, keys, "cores", CORES_DRAWS)]
+        """A saturating warm-up of ``product``: ``CORES_CELLS`` over eight connections a CPU, 64 at
+        least, while its tasks are read (``Stack.prove_cores``)."""
+        asked = [a for c in CORES_CELLS for a in nf.alone(c, keys, "cores", CORES_DRAWS)]
         url, headers = self.stack.url(product), how.headers(product)
         sent = [
             loadgen.Sent(
