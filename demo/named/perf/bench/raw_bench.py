@@ -499,7 +499,10 @@ def one_request(ran: Sequence[Any], sent: int) -> list[Any]:
     """The statements of one of ``sent`` requests, ``ran`` the statements of all of them in the
     order they ran: every request must have sent the same ones, with the same values."""
     if not ran or len(ran) % sent:
-        raise RuntimeError(f"{len(ran)} statements logged for {sent} requests")
+        import collections
+
+        seen = collections.Counter(f"{s.sql[:300]} {getattr(s, 'values', ())}" for s in ran)
+        raise RuntimeError(f"{len(ran)} statements logged for {sent} requests: {dict(seen)}")
     each = len(ran) // sent
     requests = {tuple(ran[n : n + each]) for n in range(0, len(ran), each)}
     if len(requests) != 1:

@@ -386,6 +386,7 @@ class Stack:
             services["services"]["postgresql"]["command"] += ["-c", setting]
         services["services"][RECEIVER] = receiver_service(self.ports[RECEIVER], self.plan)
         services["services"].update(self.more_services())
+        self.adjust_services(services["services"])
         conf = self.confs.get("constellation")
         if conf is not None:
             services["services"]["constellation"]["volumes"] = [
@@ -636,6 +637,10 @@ class Stack:
 
     def declare_provisa(self, config: dict[str, Any], conf: cf.Configuration) -> None:
         """What a run's own stack adds to Provisa's config before the server starts."""
+
+    def adjust_services(self, services: dict[str, Any]) -> None:
+        """What a run's own stack changes in the compose services, by name, before they are
+        written."""
 
     def more_services(self) -> dict[str, Any]:
         """The services of ``more_names`` a run's own stack adds to the compose project, by name;

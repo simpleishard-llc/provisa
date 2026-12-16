@@ -51,8 +51,9 @@ odbc() {
   odbcinst -q -d -n "ODBC Driver 18 for SQL Server"
 }
 
-# The targets of the stage raw-sources (raw_sources.TARGETS), the published ones first.
-RAW_TARGETS="mysql pg-engine sqlserver oracle"
+# The targets of the stage raw-sources (raw_sources.TARGETS), the published ones first, unless
+# timing.sh --targets named some.
+RAW_TARGETS=${RAW_TARGETS:-mysql pg-engine sqlserver oracle}
 
 profilers() {
   # perf and py-spy, for the breakdown of the slower cases

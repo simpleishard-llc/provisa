@@ -474,7 +474,6 @@ def capture_oracle(login: Mapping[str, Any]) -> Callable[[Callable[[], None]], l
             finally:
                 cur.execute(f"NOAUDIT POLICY {policy}")
                 cur.execute(f"DROP AUDIT POLICY {policy}")
-            cur.execute("BEGIN DBMS_AUDIT_MGMT.FLUSH_UNIFIED_AUDIT_TRAIL; END;")
             cur.execute(
                 "SELECT sql_text, sql_binds FROM unified_audit_trail "
                 "WHERE unified_audit_policies LIKE :policy ORDER BY event_timestamp, entry_id",
@@ -655,6 +654,14 @@ def _stack_class() -> type:
             self.more_names = tuple(t for t in args.target if t != ENGINE)
             self.engine = "pg"
             self.target: str | None = None
+
+        def adjust_services(self, services: dict[str, Any]) -> None:
+            """PostgreSQL listens inside on the port it is published on, so the engine's foreign
+            servers, which run in it, reach it by the address the host names it with."""
+            pg, port = services["postgresql"], self.ports["postgresql"]
+            pg["ports"] = [f"127.0.0.1:{port}:{port}"]
+            pg["environment"]["PGPORT"] = str(port)
+            pg["command"] += ["-c", f"port={port}"]
 
         def more_services(self) -> dict[str, Any]:
             out = {}

@@ -343,3 +343,42 @@ def test_no_figure_of_sql_server_or_oracle_is_kept_in_the_results() -> None:
         text = page.read_text()
         for target in rs.INTERNAL:
             assert f"trips_{target}" not in text
+
+
+def test_a_run_of_some_targets_smokes_and_runs_only_those(tmp_path: Path) -> None:
+    out, home = tmp_path / "out", tmp_path / "home"
+    home.mkdir()
+    env = os.environ | {"SPOT_BENCH": "true", "OUT": str(out)}
+    asked = ["--ref", "abc", "--stages", "raw-sources", "--targets", "pg-engine oracle"]
+    subprocess.run(["bash", str(BENCH / "timing.sh"), *asked], check=True, env=env)
+    (home / "step.sh").write_text('step() { echo "$*" >> ~/steps; }; finish() { :; }\n')
+    job = ["bash", str(out / "timing-job.sh")]
+    subprocess.run(job, check=True, env=os.environ | {"HOME": str(home), "REF": "abc"})
+    steps = (home / "steps").read_text().splitlines()
+    assert [s.split()[0] for s in steps] == [
+        "setup",
+        "odbc",
+        "smoke-raw-sources",
+        "raw-pg-engine",
+        "raw-oracle",
+    ]
+    assert steps[2].count("--target") == 2
+
+
+def test_the_engine_s_postgresql_listens_inside_on_its_published_port() -> None:
+    """The engine's foreign servers run inside PostgreSQL and dial the source's host address:
+    PostgreSQL must listen there on the port the host reaches it by."""
+    stack = rs._stack_class().__new__(rs._stack_class())
+    stack.ports = {"postgresql": 21100}
+    services = {
+        "postgresql": {
+            "ports": ["127.0.0.1:21100:5432"],
+            "environment": {"POSTGRES_DB": "provisa_bench"},
+            "command": ["postgres", "-c", "jit=off"],
+        }
+    }
+    stack.adjust_services(services)
+    pg = services["postgresql"]
+    assert pg["ports"] == ["127.0.0.1:21100:21100"]
+    assert pg["environment"]["PGPORT"] == "21100"
+    assert pg["command"][-2:] == ["-c", "port=21100"]
