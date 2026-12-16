@@ -88,7 +88,12 @@ impl PyPool {
         let wait = seconds("wait_s", wait_s)?;
         let pool = self.0.clone();
         let conn = py.allow_threads(|| pool.lend(wait)).map_err(raise)?;
-        Ok(PyLent { pool: self.0.clone(), conn: Mutex::new(Some(conn)), killed: AtomicBool::new(false) })
+        Ok(PyLent {
+            pool: self.0.clone(),
+            thread_id: conn.thread_id,
+            conn: Mutex::new(Some(conn)),
+            killed: AtomicBool::new(false),
+        })
     }
 
     /// `(open, idle)`.
@@ -107,6 +112,9 @@ impl PyPool {
 #[pyclass(name = "Lent", module = "provisa._encoders.mysqlexec", frozen)]
 pub struct PyLent {
     pool: Arc<Pool>,
+    /// The connection's server thread, read without its lock: `kill` runs on another thread
+    /// while the statement holds the connection.
+    thread_id: u32,
     conn: Mutex<Option<Conn>>,
     killed: AtomicBool,
 }
@@ -130,8 +138,8 @@ impl PyLent {
 impl PyLent {
     /// The server's thread for this connection: what `kill` names.
     #[getter]
-    fn thread_id(&self) -> PyResult<u32> {
-        self.conn().as_ref().map(|c| c.thread_id).ok_or_else(|| raise(Error::Closed("the connection was given back".into())))
+    fn thread_id(&self) -> u32 {
+        self.thread_id
     }
 
     /// Whether the server reads a backslash in a string as itself (NO_BACKSLASH_ESCAPES).
@@ -173,9 +181,9 @@ impl PyLent {
     /// End the running statement from a second connection (KILL QUERY); this one is then closed
     /// when given back, as the cancel may reach the server after the statement has ended.
     fn kill(&self, py: Python<'_>) -> PyResult<()> {
-        let Some(id) = self.conn().as_ref().map(|c| c.thread_id) else { return Ok(()) };
+        // Never the connection's lock: the statement being killed holds it.
         self.killed.store(true, Ordering::SeqCst);
-        let pool = self.pool.clone();
+        let (pool, id) = (self.pool.clone(), self.thread_id);
         py.allow_threads(|| pool.kill(id)).map_err(raise)
     }
 
