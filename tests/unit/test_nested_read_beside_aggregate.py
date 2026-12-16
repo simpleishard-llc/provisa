@@ -361,3 +361,25 @@ def test_each_list_is_still_read_a_parent_at_a_time():
     sent = sqlglot.parse_one(city_rows.on_postgres(tree), read="postgres")
     assert len(list(sent.find_all(exp.Lateral))) == 1
     assert not list(sent.find_all(exp.Group))
+
+
+@pytest.mark.parametrize("engine_name", ENGINES)
+@pytest.mark.parametrize(
+    "where",
+    [
+        "{kind: {eq: 132}}",
+        "{kind: {gt: 0}}",
+        "{kind: {in: [1, 2, 132]}}",
+        "{kind: {is_null: false}}",
+    ],
+)
+def test_a_filter_on_a_column_masked_as_null_matches_no_row(request, engine_name, where):
+    """A constant mask reads as NULL of its column's declared type: a filter on the masked column
+    compares as the column's type and matches no row (issue: an untyped NULL compared as text)."""
+    got = _answer(
+        request.getfixturevalue(engine_name),
+        f"{{ zonesAggregate(where: {where}) {{ aggregate {{ count }} nodes {{ id kind }} }} }}",
+        "narrowed",
+    )
+    assert got["aggregate"] == {"count": 0}
+    assert got["nodes"] == []
