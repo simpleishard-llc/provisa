@@ -184,7 +184,8 @@ def test_the_views_answer_keeps_the_row_rule_and_the_masks(con):
     )
     hit = reinject(governed, [_join_view()], _ctx())
     assert hit is not None and hit.match == "full"
-    assert '"o"."amount" > 4' in hit.sql and "'***'" in hit.sql
+    assert '"amount" > 4' in hit.sql and "'***'" in hit.sql
+    assert '"o"' not in hit.sql  # the view is read under governance's name, not the statement's
     assert _same(con, governed, hit.sql) == [(1, "***"), (2, "***"), (3, "***")]
 
 

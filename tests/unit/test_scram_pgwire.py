@@ -35,6 +35,8 @@ import pytest
 from provisa.auth.scram import MECHANISM, make_verifier
 from provisa.auth.throttle import login_throttle, reset_login_throttle, subject_key
 
+pytestmark = pytest.mark.usefixtures("no_access_stamps")
+
 # Requirements: REQ-1394, REQ-1393
 
 _USERNAME = "alice"
@@ -171,7 +173,8 @@ class _Handler:
         self.ctx = cast(
             Any,
             SimpleNamespace(
-                params={"user": _USERNAME}, session=SimpleNamespace(org_id=None, role_id=None)
+                params={"user": _USERNAME},
+                session=SimpleNamespace(org_id=None, role_id=None, standing=None),
             ),
         )
 

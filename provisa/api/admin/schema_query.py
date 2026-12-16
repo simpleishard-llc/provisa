@@ -65,6 +65,7 @@ from provisa.api.admin.capabilities import (
 from provisa.api.admin._retired_objects import RetiredObjectType
 from provisa.api.admin._text_embeddings import listed as _listed_embeddings
 from provisa.api.admin.types import (
+    ApprovalHookStatusType,
     JoinThroughType,
     JsonScalar,
     CombinedFileType,
@@ -2686,6 +2687,20 @@ class Query:  # REQ-021, REQ-042
         )
 
     @strawberry.field
+    def approval_hook(self, info: StrawberryInfo) -> ApprovalHookStatusType:  # REQ-204, REQ-247
+        """Whether an approval hook is in force and whether it covers every table, for the forms
+        that set a table's or a source's flag: told to who may edit either."""
+        if not has_capability(info, "source_registration"):
+            require_capability(info, "table_registration")
+        from provisa.api.app import state
+
+        config = state.approval_hook_config
+        return ApprovalHookStatusType(
+            configured=config is not None,
+            covers_all=config is not None and config.scope == "all",
+        )
+
+    @strawberry.field
     async def jdbc_source_setup(self, info: StrawberryInfo) -> JdbcSourceSetupType:  # REQ-2191
         """What a JDBC source's form offers: the engine its capabilities are set for, the
         standard drivers (with whether that engine attaches each), the SQL dialects it may be
@@ -3410,12 +3425,18 @@ async def resolve_available_columns_metadata(
     if source_type is not None:
         from types import SimpleNamespace
 
-        from provisa.core.registration_tags import offered
+        from provisa.core.registration_tags import offered, offered_by
+        from provisa.core.source_type_descriptor import descriptor
 
         table = SimpleNamespace(
             source_id=source_id, schema_name=schema_name, table_name=table_name, columns=columns
         )
-        supplied = offered(source_type, table).columns
+        if descriptor(source_type).brand_tags is None:
+            supplied = offered(source_type, table).columns
+        else:  # the source's row says its brand
+            pool = await _get_pool()
+            async with pool.acquire() as conn:
+                supplied = (await offered_by(conn, source_type, table)).columns
         for column in columns:
             column.supplied_tags = list(supplied.get(column.name, ()))
     return columns
@@ -3457,6 +3478,36 @@ def _spec_queries(source_id: str, spec: dict) -> list:
         held = (spec, parse_spec(spec)[0])
         _parsed_specs[source_id] = held
     return held[1]
+
+
+async def _jira_columns(
+    source_id: str, schema_name: str, table_name: str
+) -> list[AvailableColumnType]:
+    """One Jira form's columns (REQ-2069), each with the field it reads as its path: what the
+    column is tagged with at registration goes by its field, not by its name."""
+    from provisa.api.admin.introspect import jira_form_columns
+    from provisa.core.ir_types import column_typing
+    from provisa.federation.jira import PRIMARY_KEY
+
+    columns: list[AvailableColumnType] = []
+    for name, data_type, field_id, _read_only in await jira_form_columns(
+        source_id, schema_name, table_name
+    ):
+        typing = column_typing(data_type, "jira")
+        columns.append(
+            AvailableColumnType(
+                name=name,
+                data_type=typing.data_type,
+                comment=None,
+                is_primary_key=name in PRIMARY_KEY,
+                path=field_id,
+                array_depth=typing.array_depth,
+                element_type=typing.element_type,
+                native_type=typing.native_type,
+                native_platform=typing.native_platform,
+            )
+        )
+    return columns
 
 
 async def _introspect_available_columns(
@@ -3551,6 +3602,8 @@ async def _introspect_available_columns(
         ]
     if source_type == "logs":
         return await _logs_columns(source_id)
+    if source_type == "jira":
+        return await _jira_columns(source_id, schema_name, table_name)
     if source_type == "quickbooks":
         # REQ-2197: an entity's columns are the catalog's, typed as QuickBooks' schema types them.
         from provisa.api_source.persist import data_type_for_api_column

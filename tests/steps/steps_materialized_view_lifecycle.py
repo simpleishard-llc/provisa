@@ -20,9 +20,12 @@ from unittest.mock import MagicMock
 import pytest
 from pytest_bdd import given, scenarios, then, when
 
+from provisa.executor.result import QueryResult
+from provisa.federation.execution_auth import verify_execution_authorization
 from provisa.mv.models import JoinPattern, MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
 from provisa.mv import refresh as mv_refresh
+from tests.helpers import RegisteredNames, engine_statement
 
 # Reaches a Trino coordinator: the CI side (tests/local_platform.py).
 pytestmark = [pytest.mark.requires_trino]
@@ -97,33 +100,21 @@ def _make_mock_conn(schema_tables: list[str]) -> tuple[MagicMock, list[str]]:
     return conn, executed
 
 
-def _make_mock_engine(schema_tables: list[str], executed: list[str]) -> MagicMock:
-    """A mock federation engine whose async ``execute_engine`` records every SQL into ``executed`` and
-    reports ``schema_tables`` as result rows — the MV lifecycle uses ``engine.execute_engine`` (REQ-234)."""
-    engine = MagicMock()
+class _StoreEngine(RegisteredNames):
+    """An engine terminal (``EngineRuntime``) that writes its store as SQL (the scenario's target
+    is an Iceberg catalog, so it has no embedded-store broker): it verifies each call's
+    authorization as the terminal does (REQ-2302), records the SQL into ``executed`` and reports
+    ``schema_tables`` as result rows (REQ-234)."""
 
-    async def _execute_engine(statement, *args, **kwargs):
-        # The engine terminal takes a physical tree (REQ-913): recorded as the engine writes it.
-        from tests.helpers import ran
+    def __init__(self, schema_tables: list[str], executed: list[str]) -> None:
+        self._schema_tables = schema_tables
+        self._executed = executed
 
-        executed.append(ran(statement, "trino"))
-        result = MagicMock()
-        result.rows = [(t,) for t in schema_tables]
-        return result
-
-    def _authored(sql: str):
-        # A statement Provisa authors in the engine's own SQL, read once as its tree (REQ-913).
-        import sqlglot
-
-        return sqlglot.parse_one(sql, read="trino")
-
-    engine.execute_engine = _execute_engine
-    engine.authored = _authored
-    # This engine writes its store as SQL (the scenario's target is an Iceberg catalog): it has
-    # no embedded-store broker. A bare MagicMock answers every attribute, so the lifecycle would
-    # take it for a broker-backed engine and send the DROP to the mock instead of here.
-    engine.mv_store_broker = lambda: None
-    return engine
+    async def execute_engine(self, statement, *, authorization=None) -> QueryResult:
+        bound = engine_statement(statement, self.dialect)
+        verify_execution_authorization(authorization, bound)
+        self._executed.append(bound.text)
+        return QueryResult(rows=[(t,) for t in self._schema_tables], column_names=["Table"])
 
 
 def _invoke(func, **available):
@@ -168,7 +159,7 @@ def given_removed_mv(shared_data: dict) -> None:
     #  - an orphan table (mv_ghost) present in schema but absent from registry
     schema_tables = ["mv_active", "mv_removed", "mv_ghost"]
     conn, executed = _make_mock_conn(schema_tables)
-    engine = _make_mock_engine(schema_tables, executed)
+    engine = _StoreEngine(schema_tables, executed)
 
     shared_data["registry"] = registry
     shared_data["active_mv"] = active_mv

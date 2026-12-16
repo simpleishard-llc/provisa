@@ -168,7 +168,11 @@ def test_the_stub_names_what_the_module_holds(name):
     served = {n for n in dir(module) if not n.startswith("_")}
     body = _stub(name).body
     classes = {n.name: n for n in body if isinstance(n, ast.ClassDef)}
-    assert served == {*classes, *(n.name for n in body if isinstance(n, ast.FunctionDef))}
+    functions = {n.name for n in body if isinstance(n, ast.FunctionDef)}
+    constants = {
+        n.target.id for n in body if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
+    }
+    assert served == {*classes, *functions, *constants}
     for cls, node in classes.items():
         written = {n.name for n in node.body if isinstance(n, ast.FunctionDef)}
         held = {n for n in vars(getattr(module, cls)) if not n.startswith("_")}

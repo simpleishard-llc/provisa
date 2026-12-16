@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Iterator
+from datetime import time
 from decimal import Decimal
 from itertools import islice
 from typing import Any, Callable
@@ -26,8 +27,10 @@ from typing import Any, Callable
 from provisa.core.read_refusal import ReadRefused
 from provisa.core import request_deadline
 from provisa.core.session_time_zone import carrying_zone
-from provisa.core.ir_arrow import column_values
+from provisa.core.ir_arrow import text_of
 from provisa.executor.result import (
+    ArrowResult,
+    ArrowStreamResult,
     QueryResult,
     ResultStream,
     StreamingQueryResult,
@@ -164,13 +167,49 @@ def _exact_decimals(values: list) -> Any:
     return pa.array(values, type=pa.decimal128(_DECIMAL128_MAX_PRECISION, scale))
 
 
-def _as_double(decimals: Any) -> Any:
-    """An Arrow decimal column as the nearest double of each value, column-wise. Through text:
-    Arrow's direct decimal-to-double cast is not correctly rounded (0.3 becomes
-    0.30000000000000004); its text-to-double parse is."""
+def _doubles(values: list) -> Any:
+    """Decimals and None as the nearest double of each. Through text: Arrow's direct
+    decimal-to-double cast is not correctly rounded (0.3 becomes 0.30000000000000004), its
+    text-to-double parse is, and text holds what no Arrow decimal does: PostgreSQL's NaN and
+    infinities, and a number of any digits."""
     import pyarrow as pa
 
-    return decimals.cast(pa.string()).cast(pa.float64())
+    texts = [None if v is None else str(v) for v in values]
+    return pa.array(texts, pa.string()).cast(pa.float64())
+
+
+def _holds_time(t: Any) -> bool:
+    """Whether an Arrow type is a time of day or nests one at any depth."""
+    import pyarrow as pa
+
+    return pa.types.is_time(t) or any(_holds_time(t.field(i).type) for i in range(t.num_fields))
+
+
+def _zoned_time_text(value: Any) -> Any:
+    """``value`` with each time that has an offset, at any depth, as its text."""
+    if isinstance(value, time) and value.tzinfo is not None:
+        return text_of(value, None)
+    if isinstance(value, (list, tuple)):
+        return [_zoned_time_text(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _zoned_time_text(v) for k, v in value.items()}
+    return value
+
+
+def _array_of(values: list, t: Any = None) -> Any:
+    """``values`` as an Arrow array, of type ``t`` or of the type Arrow infers. Arrow's time has no
+    offset, and pyarrow drops a Python time's without saying so: a time with one is its text
+    (REQ-2171), and refused where ``t`` is a time."""
+    import pyarrow as pa
+
+    try:
+        array = pa.array(values, type=t)
+        if not _holds_time(array.type):
+            return array
+    except (pa.ArrowInvalid, pa.ArrowTypeError):
+        array = None
+    texts = [_zoned_time_text(v) for v in values]
+    return array if array is not None and texts == values else pa.array(texts, type=t)
 
 
 def _array_as(values: list, locked: Any) -> Any:
@@ -180,8 +219,8 @@ def _array_as(values: list, locked: Any) -> Any:
     import pyarrow as pa
 
     if pa.types.is_floating(locked) and any(isinstance(v, Decimal) for v in values):
-        return _as_double(_exact_decimals(values)).cast(locked)
-    return pa.array(values, type=locked)
+        return _doubles(values).cast(locked)
+    return _array_of(values, locked)
 
 
 def arrow_array_for_rows(values: list, declared: str | None) -> Any:  # REQ-1219, REQ-1897
@@ -195,17 +234,18 @@ def arrow_array_for_rows(values: list, declared: str | None) -> Any:  # REQ-1219
     ``float64``. Its type therefore never depends on how many digits the rows at hand happen to
     have — typing it by the first batch's widest scale failed the read on a later, wider value.
     A statement that wants such a column exact states its size: ``CAST(... AS numeric(p,s))``.
-    Anything else is pyarrow's inference (an aware datetime keeps its zone)."""
+    Anything else is pyarrow's inference (an aware datetime keeps its zone, and a time with an
+    offset is its text: ``_array_of``)."""
     import pyarrow as pa
 
     m = _DECLARED_DECIMAL.match(declared) if declared else None
     if m is not None:
         return pa.array(values, type=pa.decimal128(int(m.group(1)), int(m.group(2))))
     if any(isinstance(v, Decimal) for v in values):
-        return _as_double(_exact_decimals(values))
+        return _doubles(values)
     if declared and _UNSIZED_DECIMAL.match(declared):
         return pa.array(values, type=pa.float64())
-    return pa.array(values)
+    return _array_of(values)
 
 
 class ColumnTypeMismatch(ReadRefused):
@@ -241,13 +281,13 @@ def typed_arrow_array(values: list, target: Any, column: str) -> Any:  # REQ-196
     import pyarrow as pa
 
     try:
-        return pa.array(values, type=target)
+        return _array_of(values, target)
     except (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError):
         decimals = any(isinstance(v, Decimal) for v in values)
-        found = _exact_decimals(values) if decimals else pa.array(values)
-    try:
         if decimals and pa.types.is_floating(target):
-            return _as_double(found).cast(target)
+            return _doubles(values).cast(target)
+        found = _exact_decimals(values) if decimals else _array_of(values)
+    try:
         return found.cast(target)
     except (pa.ArrowInvalid, pa.ArrowNotImplementedError) as mismatch:
         raise ColumnTypeMismatch(column, target, found.type) from mismatch
@@ -380,8 +420,13 @@ def arrow_batches_from_rows(
     the schema is LOCKED from the first batch (pyarrow type inference) and every later batch is cast
     to it, so all record batches share one schema. An incompatible later value (e.g. a column that was
     all-``NULL`` in the first batch but typed afterward) raises loudly rather than silently corrupting.
-    A zero-row result yields a null type for such a column."""
+    A zero-row result types such a column from the column type its driver described, by the
+    one rule (``core.catalog_types.column_arrow_type``), as an uncached read of it is typed; a
+    column with no described type, or one neither vocabulary names, has nothing to type it by
+    and is Arrow null."""
     import pyarrow as pa
+
+    from provisa.core.catalog_types import column_arrow_type
 
     def _to_batch(rows: list[tuple], schema: Any | None) -> Any:
         cols = [[r[i] for r in rows] for i in range(len(names))]
@@ -408,8 +453,13 @@ def arrow_batches_from_rows(
     names = result.column_names
     targets = read_targets(names, shape)
     if not first_rows:
+        # REQ-1961: a column nothing describes has no type to give it: Arrow null, as before.
+        described = result.column_types or [None] * len(names)
         empty = pa.schema(
-            [pa.field(n, pa.null() if t is None else t) for n, t in zip(names, targets)]
+            [
+                pa.field(n, t if t is not None else column_arrow_type(d) or pa.null())
+                for n, t, d in zip(names, targets, described)
+            ]
         )
         return empty, iter(())
     first_batch = _to_batch(first_rows, None)
@@ -430,30 +480,23 @@ def stream_rows_from_arrow(
     schema: Any,
     batches: Iterator[Any],
     *,
-    on_close: Callable[[StreamStats], None] | None = None,
-    column_types: list[str] | None = None,
-) -> ResultStream:
-    """Adapt a lazy Arrow ``(schema, RecordBatch iterator)`` into a row-based ``StreamingQueryResult``
-    — the inverse of :func:`arrow_batches_from_rows`. An engine whose only lazy primitive is Arrow
-    (Snowflake, Databricks, BigQuery, ClickHouse, MSSQL) builds its streaming ROWS terminal
-    (``run_sync``) on this, so the pgwire ENGINE route stays memory-bounded instead of materializing the
-    whole result (REQ-1217, streaming-uniformity-gap Defect 3). Each Arrow batch is converted to row
-    tuples on demand — peak memory is one batch — and draining the row stream drains (and closes) the
-    underlying Arrow generator. Column names come from the Arrow schema; a zero-row result yields the
-    columns and no rows. Column types are declared from the Arrow schema (``arrow_type_name``), unless
-    the caller gives the engine's own (``column_types``)."""
-    names = list(schema.names)
-    types = column_types if column_types is not None else [arrow_type_name(f.type) for f in schema]
+    on_release: Callable[[], None] | None = None,
+    declared: Any | None = None,
+) -> ArrowStreamResult:
+    """A lazy Arrow ``(schema, RecordBatch iterator)`` as the engine's streamed result: the
+    ``run_sync`` of an engine whose one lazy primitive is Arrow (Snowflake, Databricks, BigQuery,
+    ClickHouse, MSSQL). The batches reach an encoder, and the response cache, as the engine gave
+    them (REQ-2194): what any protocol's miss keeps is the one read every other is answered from
+    (REQ-1867). A consumer of rows has each batch turned into row tuples as it pulls it
+    (``arrow_table_rows``), so peak memory is one batch and draining the stream drains, and closes,
+    the batches' own generator (REQ-1217). Column names and declared types come from the Arrow
+    schema (``arrow_type_name``), the types from ``declared``'s where the engine's own differs from
+    the batches' (ClickHouse's String of bytes); a zero-row result has the columns and no rows."""
+    from provisa.executor.drivers.arrow_result import arrow_table_rows
 
-    def _batches() -> Iterator[list[tuple]]:
-        for rb in batches:
-            if not rb.num_rows:
-                continue
-            cols = [column_values(col) for col in rb.columns]
-            yield list(zip(*cols, strict=True))
-
-    return StreamingQueryResult(
-        _batches(), column_names=names, column_types=types, on_close=on_close
+    types = [arrow_type_name(f.type) for f in (schema if declared is None else declared)]
+    return ArrowStreamResult(
+        schema, batches, types, to_rows=arrow_table_rows, on_release=on_release
     )
 
 
@@ -480,7 +523,8 @@ def arrow_type_name(t: Any) -> str:
     if pa.types.is_floating(t):
         return "DOUBLE"
     if pa.types.is_decimal(t):
-        return "DECIMAL"
+        # With its size, as DuckDB and Trino name one: a view's store column is created from it.
+        return f"DECIMAL({t.precision},{t.scale})"
     if pa.types.is_timestamp(t):
         return "TIMESTAMP"
     if pa.types.is_date(t):
@@ -546,6 +590,12 @@ async def run_async_materialized[P: (list, dict[str, object])](
 
     def _drain() -> QueryResult:
         rs = run_sync(sql, params)
+        if isinstance(rs, ArrowStreamResult):
+            import pyarrow as pa
+
+            table = pa.Table.from_batches(rs.arrow_batches(), schema=rs.schema)
+            # Rows are built here, off the event loop, as the DuckDB runtime's are.
+            return ArrowResult(table, rs.column_types, to_rows=rs._to_rows).with_rows()
         return QueryResult(
             rows=list(rs.iter_rows()),
             column_names=rs.column_names,

@@ -298,6 +298,9 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
     # Runtime state
     status: MVStatus = MVStatus.STALE
     last_refresh_at: float | None = None
+    # REQ-1920: when the build its stored rows are from completed; ``last_refresh_at`` moves on when
+    # a check finds its inputs unchanged.
+    built_at: float | None = None
     row_count: int | None = None
     last_error: str | None = None
     last_input_token: str | None = None  # REQ-881: source version token at last materialization
@@ -315,6 +318,9 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
     # REQ-2131: the kept input columns its stored table holds, as read from the table, with the
     # (last_refresh_at, rules generation) they were read for (transform_view_rules).
     stored_rule_inputs: tuple[tuple[float | None, int], frozenset[str]] | None = None
+    # REQ-826: whether each float column asked about of its stored rows holds NaN or an infinity,
+    # with the ``last_refresh_at`` of the rows that were read (``mv.exactness``).
+    special_floats: tuple[float | None, dict[str, bool]] | None = None
     # REQ-913: ``sql`` as a tree (:attr:`tree`): the physical plan schema rebuild lowers the view
     # to, kept as it was built (:meth:`lower`). Cleared whenever ``sql`` is set.
     _tree: exp.Expr | None = field(default=None, init=False, repr=False, compare=False)
@@ -344,6 +350,12 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
         from provisa.compiler.view_expand import view_key
 
         return view_key(self.view_schema, self.view_table)
+
+    @property
+    def name(self) -> str:
+        """What a record calls it (REQ-1920): its view's key, or its own id when it was declared
+        on its own."""
+        return self.id if self.view is None else self.view
 
     def holds(self, view: str, semantic_sql: str) -> bool:
         """Whether the rows stored here were built for ``view`` as ``semantic_sql`` defines it."""

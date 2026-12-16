@@ -116,22 +116,22 @@ class TestTheDatabaseOrgBindsTheSession:
             return None
 
         monkeypatch.setattr("provisa.api.app.ensure_org_runtime", _noop, raising=False)
-        session = BoltSession.__new__(BoltSession)
-        session._org_resolved = False
-        session.org_id = None
-        session.user_id = "u1"
-        session.roles = ["analyst"]
-        session._identity = AuthIdentity(
+        session = BoltSession(None, (5, 4))  # type: ignore[arg-type]
+        session._sign_in.org_resolved = False
+        session._sign_in.org_id = None
+        session._sign_in.user_id = "u1"
+        session._sign_in.roles = ["analyst"]
+        session._sign_in.identity = AuthIdentity(
             user_id="u1", email=None, display_name=None, roles=["analyst"]
         )
-        session._credential_org = None
+        session._sign_in.credential_org = None
         monkeypatch.setattr(session, "_requested_org", lambda: sni_org)
         return session
 
     async def test_the_database_org_is_bound(self, monkeypatch):
         session = self._session(monkeypatch)
         await session._ensure_org("beta")
-        assert session.org_id == "beta"
+        assert session._sign_in.org_id == "beta"
 
     async def test_a_hostname_and_database_naming_different_orgs_are_refused(self, monkeypatch):
         session = self._session(monkeypatch, sni_org="acme")
@@ -159,8 +159,8 @@ class TestRoleSetDatabase:
         from provisa.bolt.session import BoltSession
 
         session = BoltSession(SimpleNamespace(), (5, 4))  # type: ignore[arg-type]
-        session.roles = roles
-        session.org_id = org_id
+        session._sign_in.roles = roles
+        session._sign_in.org_id = org_id
         return session
 
     def test_a_set_of_held_roles_is_named_whole(self):

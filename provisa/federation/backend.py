@@ -945,6 +945,7 @@ class EngineBackend:
             file_glob_tables=getattr(source, "file_glob_tables", []) or [],
             # REQ-1909: read directly by DuckDBPostgresConnector.details.
             max_live_concurrency=source.max_live_concurrency,
+            pool_max=source.pool_max,  # REQ-1909: read directly by DuckDBPostgresConnector.details
             # REQ-1997: read by the sandbox check every attach passes (engine.resolve).
             download_from=source.download_from,
             schema_name=schema_name,
@@ -1211,6 +1212,14 @@ class EngineBackend:
         )
 
     def execute_stream(self, state: Any, statement: BoundStatement):
+        raise NotImplementedError(
+            f"engine {self.engine.name!r} does not implement an Arrow stream transport"
+        )
+
+    def execute_read(self, state: Any, statement: BoundStatement, *, kept: bool) -> ResultStream:
+        """The statement's answer, streamed: the engine's own Arrow batches with what reads rows
+        from them, or rows, for an engine with no Arrow of its own. ``kept``: the response cache
+        keeps it (``EngineRuntime.execute_engine_read``)."""
         raise NotImplementedError(
             f"engine {self.engine.name!r} does not implement an Arrow stream transport"
         )
@@ -1843,10 +1852,11 @@ class TrinoBackend(EngineBackend):
         """A fresh, thread-isolated Trino dbapi connection, closed on exit. Yields an
         :class:`EngineSession`, never the raw ``trino.dbapi`` connection."""
         from provisa.executor.session import EngineSession
+        from provisa.executor.statement_cancel import trino_cancellable
         from provisa.federation import trino_lifecycle
 
         conn = trino_lifecycle.connect(state.engine_conn_kwargs)
-        session = EngineSession(conn, dialect=self.dialect)
+        session = EngineSession(conn, dialect=self.dialect, cancellable=trino_cancellable)
         try:
             yield session
         finally:
@@ -2063,3 +2073,7 @@ class TrinoBackend(EngineBackend):
             statement,
             context=self._flight_context(state, None, None),
         )
+
+    def execute_read(self, state: Any, statement: BoundStatement, *, kept: bool) -> ResultStream:
+        del kept  # every read of this engine is the one
+        return self.execute_sync(state, statement)

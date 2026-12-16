@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Protocol
 from provisa.core import model_epochs
 from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.source_type_descriptor import dialects
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream, RegistryDriver
 from provisa.executor.drivers.registry import create_driver
 from provisa.executor.result import QueryResult
@@ -77,7 +78,7 @@ class SourcePool:  # REQ-052, REQ-053
         user: str,
         password: str,
         min_size: int = 1,
-        max_size: int = 5,
+        max_size: int = SOURCE_POOL_MAX,
         use_pgbouncer: bool = False,
         pgbouncer_port: int = 6432,
         extra: dict[str, str] | None = None,

@@ -137,6 +137,7 @@ class TestClickHouseDriverSessions:
 
         class _Session:
             server_version = _SERVER_VERSION
+            server_settings: dict = {}
 
             def __init__(self) -> None:
                 self.in_flight = 0
@@ -216,6 +217,7 @@ def test_a_pooled_client_names_no_server_session(monkeypatch):
 
     class _Client:
         server_version = _SERVER_VERSION
+        server_settings: dict = {}
 
         def command(self, *_a, **_k):
             return None
@@ -251,6 +253,7 @@ class TestServerVersionAtConnect:
         class _Client:
             def __init__(self) -> None:
                 self.server_version = version
+                self.server_settings: dict = {}
                 self.closed = False
 
             def close(self):

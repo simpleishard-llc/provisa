@@ -62,6 +62,7 @@ from sqlalchemy import (
 )
 
 from provisa.core.pgvector import Vector
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 
 metadata = MetaData()
 
@@ -192,7 +193,7 @@ sources = Table(
     # REQ-1919: the rest of a source's settings, held here so the store alone owns the model.
     Column("base_url", Text),
     Column("pool_min", Integer, nullable=False, server_default="1"),
-    Column("pool_max", Integer, nullable=False, server_default="5"),
+    Column("pool_max", Integer, nullable=False, server_default=str(SOURCE_POOL_MAX)),
     Column("use_pgbouncer", Boolean, nullable=False, server_default=false()),
     Column("pgbouncer_port", Integer, nullable=False, server_default="6432"),
     Column("producer_command", JSON(none_as_null=True)),
@@ -334,6 +335,9 @@ registered_tables = Table(
     # REQ-1375 (amended 2026-12-09): the tags the table's source supplies are applied; a code
     # table registered from config waits for its code's first read (schema.sql).
     Column("source_tags_applied", Boolean, nullable=False, server_default=false()),
+    # REQ-1375, REQ-2282: the tags the source supplied, {table: [...], columns: {name: [...]}}:
+    # one no longer held was removed. NULL: none recorded (schema.sql).
+    Column("source_tags", JSON(none_as_null=True)),
     Column("materialize", Boolean, nullable=False, server_default=false()),
     Column("row_materialize", Boolean, nullable=False, server_default=false()),  # REQ-1865
     # REQ-413: when the table was registered; a discovery form names the tables registered since
@@ -1430,6 +1434,9 @@ mv_build_state = Table(
     Column("region", Text, nullable=False),
     Column("status", Text, nullable=False, server_default="stale"),
     Column("last_refresh_at", DateTime(timezone=True)),
+    # REQ-1920: when the build its stored rows are from completed. ``last_refresh_at`` moves on
+    # when a check finds the view's inputs unchanged; this does not.
+    Column("built_at", DateTime(timezone=True)),
     Column("row_count", Integer),
     Column("last_error", Text),
     Column("writer", Text),
@@ -2743,7 +2750,8 @@ query_audit_log = Table(
     Column("sources", JSON(none_as_null=True)),
     Column("data_age", JSON(none_as_null=True)),
     # REQ-1922: the region whose data answered the statement — the answering node's, unless the
-    # statement read only what another region keeps, in place there (its replicas, its views).
+    # statement read only what another region keeps, in place there (its replicas, its views). A
+    # response-cache hit's is the node's; its entry's region is ``data_age``'s ``cached_region``.
     Column("region", Text, nullable=False),
     # REQ-1163: the times the statement read bitemporal views as of (on their clock; a range as
     # ``start/end``) and as recorded at, ISO 8601; NULL where it read them now.
@@ -2981,6 +2989,10 @@ replica_state = Table(
     # (REQ-855: an unchanged token keeps the rows). The copy is current as of then; cleared by
     # each completed build. NULL: not verified since the build.
     Column("verified_at", DateTime(timezone=True)),
+    # REQ-855: the token the source's probe gave just before the build this copy came from read
+    # it, for a source whose reads are gated on freshness (REQ-860). A read past its tolerance
+    # asks the probe again: the same token keeps the copy. NULL: the probe gave none.
+    Column("source_token", Text),
     Column("failed_at", DateTime(timezone=True)),
     # Builds that have failed in a row since the last one that completed. A replica that keeps
     # failing is retried for as long as it is declared, after ``replication.retry_interval``

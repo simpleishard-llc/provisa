@@ -118,6 +118,7 @@ function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     productIds: ["orders-product", "returns-product"], // the products the checker table is in
     enableAggregates: false,
     enableGroupBy: false,
+    approvalHook: false,
     canDeployToDb: false,
     writeOps: ["delete", "insert", "update"],
     live: null,

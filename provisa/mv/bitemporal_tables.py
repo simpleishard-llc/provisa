@@ -136,6 +136,7 @@ def read_versions(
     tables = versioned_tables(state)
     if not tables:
         return False
+    from provisa.compiler.governed_relation import read_name  # noqa: PLC0415
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
 
     found = [
@@ -148,7 +149,7 @@ def read_versions(
         alias = node.alias or node.name
         bare = node.copy()
         bare.set("alias", None)
-        read = version_read(bare, table, columns, travel.at(alias))
+        read = version_read(bare, table, columns, travel.at(read_name(node)))
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
     return bool(found)
 

@@ -36,6 +36,7 @@ from provisa.core.schema_org import mv_build_state
 from provisa.federation import replica_state
 from provisa.federation.engine import build_duckdb_engine, build_pg_engine
 from provisa.federation.replica_indexes import IndexSpec
+from provisa.federation.replica_address import ReplicaRoutes
 from provisa.federation.replica_target import PostgresIndexer
 from provisa.federation.runtime import EngineRuntime
 from tests.bound_statements import handed
@@ -71,6 +72,15 @@ def _read(con) -> dict:
     return found
 
 
+def _indexed(con) -> dict:
+    """The columns of each index, by its table, of the tables that have one that counts."""
+    return {
+        table: tuple(tuple(c.name for c in index) for index in told.indexes)
+        for table, told in _read(con).items()
+        if told.indexes
+    }
+
+
 @pytest.mark.parametrize(
     "ddl, columns",
     [
@@ -89,16 +99,16 @@ def _read(con) -> dict:
 def test_an_index_counts_that_covers_every_row_and_is_looked_up_by_its_columns(
     source, ddl, columns
 ):
-    assert _read(source) == {}
+    assert _indexed(source) == {}
     source.execute(ddl)
-    assert _read(source).get(("public", "trips"), ()) == ((columns,) if columns else ())
+    assert _indexed(source).get(("public", "trips"), ()) == ((columns,) if columns else ())
 
 
 def test_an_index_that_is_not_valid_does_not_count(source):
     """As a CREATE INDEX CONCURRENTLY that failed leaves one."""
     source.execute("CREATE INDEX i ON trips (zone)")
     source.execute("UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'i'::regclass")
-    assert _read(source) == {}
+    assert _indexed(source) == {}
 
 
 def test_every_table_and_schema_is_told_apart(source):
@@ -106,10 +116,102 @@ def test_every_table_and_schema_is_told_apart(source):
     source.execute("CREATE TABLE other.trips (id int PRIMARY KEY, zone int)")
     source.execute("CREATE INDEX ON trips (zone)")
     source.execute("CREATE INDEX ON trips (day)")
-    assert _read(source) == {
+    assert _indexed(source) == {
         ("other", "trips"): (("id",),),
         ("public", "trips"): (("zone",), ("day",)),
     }
+
+
+#: A type of each family of operators PostgreSQL compares keys by, and two texts of other orders.
+_TYPES = [
+    "smallint", "integer", "bigint", "numeric(20,2)", "real", "double precision", "oid", "money",
+    "text", "varchar(40)", "char(40)", "name", 'text COLLATE "C"', 'varchar(40) COLLATE "POSIX"',
+    "date", "timestamp", "timestamptz", "time", "timetz", "interval",
+    "uuid", "boolean", "bytea", "inet", "cidr", "bit(8)", "bit varying(8)", "jsonb", "integer[]",
+    "mood", "counted", "noted",
+]  # fmt: skip
+
+
+def _is_looked_up(con, table: str, value: str) -> bool | None:
+    """Whether PostgreSQL finds the rows of ``table`` whose ``k`` equals the parent's ``value`` by
+    the index of ``k``; None where it compares no such two."""
+    try:
+        plan = con.execute(
+            f"EXPLAIN SELECT (SELECT count(*) FROM {table} c WHERE c.k = p.{value}) FROM p"
+        ).fetchall()
+    except (
+        psycopg.errors.UndefinedFunction,
+        psycopg.errors.IndeterminateCollation,
+        psycopg.errors.AmbiguousFunction,
+    ):
+        return None
+    return any("Index Cond" in line["QUERY PLAN"] for line in plan)
+
+
+@pytest.mark.parametrize("method", ["btree", "hash"])
+def test_an_index_finds_the_values_postgresql_looks_up_in_it(source, method):
+    """Every type against every other: the index is told to find exactly what the planner finds."""
+    source.execute("CREATE TYPE mood AS ENUM ('ok')")
+    source.execute("CREATE DOMAIN counted AS integer")
+    source.execute("CREATE DOMAIN noted AS text")
+    source.execute(f"CREATE TABLE p ({', '.join(f'v{i} {t}' for i, t in enumerate(_TYPES))})")
+    source.execute("SET enable_seqscan = off")
+    held = []
+    for i, typed in enumerate(_TYPES):
+        if method == "hash" and typed.startswith(("money", "bit")):
+            continue  # PostgreSQL has no hash index of one
+        source.execute(f"CREATE TABLE c{i} (k {typed})")
+        source.execute(f"CREATE INDEX ON c{i} USING {method} (k)")
+        held.append(i)
+    told = _read(source)
+    values = told["public", "p"].types
+    wrong = []
+    for i in held:
+        for j, typed in enumerate(_TYPES):
+            looked_up = _is_looked_up(source, f"c{i}", f"v{j}")
+            found = told["public", f"c{i}"].finds([("k", values[f"v{j}"])])
+            if looked_up is not None and looked_up != found:
+                wrong.append((_TYPES[i], typed, looked_up))
+    assert not wrong
+    both = {t: told["public", f"c{_TYPES.index(t)}"] for t in ("bigint", "text")}
+    of = {t: values[f"v{_TYPES.index(t)}"] for t in ("integer", "numeric(20,2)")}
+    assert both["bigint"].finds([("k", of["integer"])])
+    assert not both["bigint"].finds([("k", of["numeric(20,2)"])])
+    assert not both["text"].finds([("k", of["integer"])])
+
+
+@pytest.mark.parametrize(
+    "index, values, found",
+    [
+        ("(note)", ("note",), True),
+        # Ordered by another collation than the two columns are compared under.
+        ('(note COLLATE "C")', ("note",), False),
+        ("(note text_pattern_ops)", ("note",), True),
+        ("(zone, id)", ("id", "zone"), True),
+        ("(zone, note)", ("zone", "note"), True),
+        ('(zone, note COLLATE "C")', ("zone", "note"), False),
+        # A hash index is of one column, so it finds no key of two.
+        ("USING hash (zone)", ("zone",), True),
+        ("USING hash (zone)", ("zone", "id"), False),
+    ],
+)
+def test_every_column_of_a_key_is_looked_up_in_the_index(source, index, values, found):
+    source.execute(f"CREATE INDEX ON trips {index}")
+    told = _read(source)["public", "trips"]
+    assert told.finds([(name, told.types[name]) for name in values]) is found
+    source.execute("SET enable_seqscan = off")
+    equal = " AND ".join(f"c.{name} = p.{name}" for name in values)
+    plan = source.execute(
+        f"EXPLAIN SELECT (SELECT count(*) FROM trips c WHERE {equal}) FROM trips p"
+    ).fetchall()
+    conditions = [line["QUERY PLAN"] for line in plan if "Index Cond" in line["QUERY PLAN"]]
+    assert any(all(f"c.{name}" in c or f"({name} =" in c for name in values) for c in conditions) is found  # fmt: skip
+
+
+def test_a_column_the_table_does_not_have_is_found_by_no_index(source):
+    source.execute("CREATE INDEX ON trips (zone)")
+    told = _read(source)["public", "trips"]
+    assert not told.finds([("gone", told.types["zone"])])
 
 
 # --- What states a nested list as rows -----------------------------------------------------------
@@ -269,6 +371,59 @@ async def test_a_source_s_plans_are_made_again_only_when_its_own_indexes_changed
     assert source_indexes.values_of(worker.state, "a") == {}
 
 
+class _Answers:
+    """A driver of a dialect told by its NOT NULL columns: it answers the one query they are
+    read in."""
+
+    def __init__(self, rows: list[tuple[str, str, str]] | Exception) -> None:
+        self.rows = rows
+        self.asked: list[str] = []
+
+    async def execute(self, statement) -> SimpleNamespace:
+        self.asked.append(statement.text)
+        if isinstance(self.rows, Exception):
+            raise self.rows
+        return SimpleNamespace(rows=self.rows)
+
+
+@pytest.mark.parametrize(
+    "dialect, catalog", [("tsql", "sys.columns"), ("mysql", "information_schema.columns")]
+)
+async def test_the_not_null_columns_of_a_source_move_its_own_plans(
+    worker, dialect, catalog, caplog
+):
+    for source_id, said in (("a", dialect), ("b", "oracle"), ("d", dialect)):
+        worker.runtime.source_types[source_id] = worker.runtime.source_dialects[source_id] = said
+    # ``d`` has no connection of its own: the engine reads it, in the engine's dialect.
+    source = worker.drivers["a"] = _Answers([("s", "trips", "id"), ("s", "trips", "zone")])
+    other = worker.drivers["b"] = _Answers([("s", "trips", "id")])
+    await source_indexes.read_sources(worker.state)
+    assert source_indexes.required_of(worker.state, "a") == {("s", "trips"): {"id", "zone"}}
+    assert len(source.asked) == 1 and catalog in source.asked[0]
+    assert source_indexes.required_of(worker.state, "b") == {} and not other.asked
+    assert source_indexes.required_of(worker.state, "d") == {}
+    a, b = _turns(worker.state)
+
+    held = worker.runtime.source_indexes
+    await source_indexes.read_sources(worker.state)
+    assert worker.runtime.source_indexes is held
+
+    # One may be null now: the statements that ordered by it alone are made again.
+    source.rows = [("s", "trips", "id")]
+    await source_indexes.read_sources(worker.state)
+    assert source_indexes.required_of(worker.state, "a") == {("s", "trips"): {"id"}}
+    assert _turns(worker.state) == (a + 1, b)
+
+    # Unread, none is known not to be null, and the log says why, once.
+    source.rows = PermissionError("the catalog was denied")
+    caplog.clear()
+    await source_indexes.read_sources(worker.state)
+    await source_indexes.read_sources(worker.state)
+    assert source_indexes.required_of(worker.state, "a") == {}
+    assert _turns(worker.state) == (a + 2, b)
+    assert caplog.text.count("the catalog was denied") == 1
+
+
 def _turns(state: Any) -> tuple[int, int]:
     return source_indexes.turn(state, "a"), source_indexes.turn(state, "b")
 
@@ -314,6 +469,89 @@ async def test_they_are_read_again_every_five_minutes_in_every_worker(worker, mo
     assert source_indexes.of_source(worker.state, "a") == _TRIPS
 
 
+# --- Only a source in use is read again ----------------------------------------------------------
+
+
+@pytest.fixture
+def ticks(worker, monkeypatch):
+    """The scheduled read, as each worker runs it every five minutes."""
+    worker.runtime.model_db = object()
+    worker.state.org_registry = SimpleNamespace(runtimes=lambda: [worker.runtime])
+    monkeypatch.setattr("provisa.api.app.state", worker.state)
+    return source_indexes.read_every_runtime
+
+
+async def test_a_source_nobody_queries_is_read_once_and_never_again(worker, ticks):
+    """One that pauses when idle and bills while awake is not woken by Provisa alone."""
+    worker.register("a", _TRIPS)
+    warehouse = worker.drivers["w"] = _Answers([("s", "trips", "id")])
+    worker.runtime.source_types["w"] = worker.runtime.source_dialects["w"] = "tsql"
+    await source_indexes.read_sources(worker.state)  # the build's read
+    assert worker.drivers["a"].reads == 1 and len(warehouse.asked) == 1
+    a, w = (worker.runtime.source_indexes.turns[sid] for sid in ("a", "w"))
+
+    for _ in range(3):
+        await ticks()
+    assert worker.drivers["a"].reads == 1 and len(warehouse.asked) == 1
+    # Quiet: what was read of it is dropped, and its plans are made again without it.
+    assert source_indexes.of_source(worker.state, "a") == {}
+    assert source_indexes.required_of(worker.state, "w") == {}
+    held = worker.runtime.source_indexes
+    assert (held.turns["a"], held.turns["w"]) == (a + 1, w + 1)
+
+    # A build of the model wakes no quiet source.
+    await source_indexes.read_sources(worker.state)
+    assert worker.drivers["a"].reads == 1 and len(warehouse.asked) == 1
+
+
+async def test_a_source_in_use_is_read_on_its_five_minutes(worker, ticks):
+    worker.register("a", _TRIPS)
+    await ticks()  # one never read is read
+    assert worker.drivers["a"].reads == 1
+    for reads in (2, 3):
+        source_indexes.turn(worker.state, "a")  # a query of it
+        await ticks()
+        assert worker.drivers["a"].reads == reads
+        assert source_indexes.of_source(worker.state, "a") == _TRIPS
+    await ticks()
+    assert worker.drivers["a"].reads == 3
+
+
+async def test_the_first_query_after_a_quiet_time_reads_beside_it(worker, ticks, monkeypatch):
+    worker.register("a", _TRIPS)
+    worker.register("b", _TRIPS)
+    await ticks()
+    source_indexes.turn(worker.state, "b")
+    await ticks()  # ``a`` was not queried: it is quiet now
+    assert source_indexes.of_source(worker.state, "a") == {}
+    answered = asyncio.Event()
+    read = worker.drivers["a"].fetch_indexes
+
+    async def slow() -> dict:
+        await answered.wait()
+        return await read()
+
+    worker.drivers["a"].fetch_indexes = slow
+    started: list[asyncio.Task] = []
+    monkeypatch.setattr(
+        source_indexes,
+        "spawn_background",
+        lambda work, *, name: started.append(asyncio.create_task(work, name=name)),
+    )
+    before = source_indexes.turn(worker.state, "a")
+    # The query is not held up: its plan is made without the facts, in the form that needs none.
+    assert len(started) == 1 and source_indexes.of_source(worker.state, "a") == {}
+    assert source_indexes.turn(worker.state, "a") == before and len(started) == 1
+    answered.set()
+    await asyncio.gather(*started)
+    assert source_indexes.of_source(worker.state, "a") == _TRIPS
+    assert source_indexes.turn(worker.state, "a") == before + 1
+    assert worker.drivers["a"].reads == 2 and worker.drivers["b"].reads == 2
+    # In use again: the next five minutes read it again.
+    await ticks()
+    assert worker.drivers["a"].reads == 3
+
+
 def test_the_reason_is_shown_with_the_source_to_who_may_see_its_connection(monkeypatch, worker):
     from provisa.api.admin._row_mappers import _source_from_row
 
@@ -327,6 +565,7 @@ def test_the_reason_is_shown_with_the_source_to_who_may_see_its_connection(monke
         "dialect": "postgres",
         "withdrawn": False,
         "setup_outcomes": {},
+        "approval_hook": False,  # REQ-204: the stored column
         "cdc": None,
     }
     assert _source_from_row(row, connection=True).indexes_unread == "permission denied"
@@ -343,7 +582,10 @@ async def test_an_engine_form_is_made_again_when_a_copy_s_indexes_change():
         return next(forms)
 
     state = SimpleNamespace(
-        federation_engine=object(), hot_tables=None, source_indexes=source_indexes.SourceIndexes()
+        federation_engine=object(),
+        hot_tables=None,
+        source_indexes=source_indexes.SourceIndexes(),
+        replica_routes=ReplicaRoutes(),
     )
 
     async def kept(turn: int) -> Any:

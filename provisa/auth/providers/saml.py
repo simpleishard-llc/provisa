@@ -599,4 +599,5 @@ class SamlAuthProvider(AuthProvider):  # REQ-1265
                 "exp": claims["exp"],
             },
             proven_until=proven_until(claims),
+            credential_ends=proven_until(claims),
         )

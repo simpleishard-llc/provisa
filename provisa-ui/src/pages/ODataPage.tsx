@@ -13,9 +13,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Code, Group, Stack, Table, Text } from "@mantine/core";
-import { Sheet } from "lucide-react";
 import { CopyButton } from "../components/CopyButton";
-import { PageTitle } from "../components/PageTitle";
 import { ExploreMain, ExploreShell } from "../components/explore/ExploreShell";
 import { PageLoading } from "../components/PageLoading";
 import { SplitPane } from "../components/list/SplitPane";
@@ -180,16 +178,9 @@ export function ODataPage() {
   const sortGroup = useListSortGroup(sets, columns, "odata-sets", "name");
 
   return (
-    <ExploreShell
-      testId="odata-page"
-      className="odata-page"
-      toolbar={<PageTitle icon={Sheet}>{t("odataPage.title")}</PageTitle>}
-    >
+    <ExploreShell testId="odata-page" className="odata-page">
       <ExploreMain>
-        <Text size="sm" my="sm">
-          {t("odataPage.description")}
-        </Text>
-        <Group gap="xl" align="flex-start" mb="md" className="odata-addresses">
+        <Group gap="xl" align="flex-start" my="sm" className="odata-addresses">
           <Address
             testId="odata-service-root"
             label={t("odataPage.serviceRoot")}

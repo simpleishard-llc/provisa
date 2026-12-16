@@ -874,7 +874,7 @@
     "config": {
       "reload_interval": {
         "label": "Intervalle de rechargement des paramètres",
-        "help": "La fréquence à laquelle chaque worker vérifie si le modèle ou un paramètre a changé, et le recharge le cas échéant. Une modification faite dans un worker atteint les autres dans ce délai."
+        "help": "La fréquence à laquelle chaque worker vérifie si le modèle ou un paramètre a changé, et le recharge le cas échéant. Une modification faite dans un worker atteint les autres dans ce délai. La définition d'un rôle et ses filtres de lignes font partie du modèle. Une modification d'attribution de rôle, d'appartenance, de compte ou de jeton s'applique en 5 secondes au plus, quelle que soit cette valeur."
       }
     },
     "hot_tables": {
@@ -933,6 +933,12 @@
           "on": "Activer les décimaux exacts envoie chaque décimal sous forme de chaîne. Les clients qui attendent des nombres doivent les convertir, les réponses sont plus volumineuses et les valeurs imbriquées demandent plus de travail à écrire.",
           "off": "Désactiver les décimaux exacts envoie chaque décimal sous forme de nombre. Les chiffres envoyés restent exacts, mais un client qui lit les nombres en double précision, comme JavaScript, arrondit au-delà d'environ 15 chiffres."
         }
+      }
+    },
+    "search": {
+      "text_time_limit": {
+        "label": "Limite de temps de la recherche de texte",
+        "help": "Durée maximale d'une recherche de texte par SQL ou MCP pour donner son unique réponse classée. Une base de données qui n'a pas répondu d'ici là est signalée comme non interrogée. La page de recherche affiche les résultats de chaque base de données dès qu'elle a terminé et n'utilise pas cette limite."
       }
     }
   }

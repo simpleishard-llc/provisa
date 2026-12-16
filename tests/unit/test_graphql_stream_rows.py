@@ -210,6 +210,7 @@ async def test_govern_graphql_stream_is_never_a_buffered_read(monkeypatch):
     assert plan is governed and plan.answer_parts
     assert seen["buffered"] is False  # no auto_deliver: the threshold lands nothing
     assert seen["serve_cached"] is False  # no raw-SQL entry is read for it
+    assert seen["hold_for_cache"] is True  # its answer is looked for before it is routed
     assert seen["sdl_joins"] is True
 
 

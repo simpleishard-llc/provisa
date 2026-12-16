@@ -22,12 +22,15 @@ or ``@vector.<name>`` for a named one). A column reads a payload field by its pa
 point by these.
 """
 
-# Requirements: REQ-1983
+# Requirements: REQ-1905, REQ-1983
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
+
+from provisa.core import request_deadline
 
 ID_PATH = "@id"
 SCORE_PATH = "@score"
@@ -84,6 +87,18 @@ class QdrantConnection:  # REQ-1983
             },
             event_hooks=sandbox_egress.named_request_hooks(name, url),
         )
+
+
+#: The seconds a read may take: Qdrant's client waits no longer for one by default.
+CALL_SECONDS = 5
+
+
+def read_limit() -> int | None:
+    """The time limit a request's read carries, in whole seconds: Qdrant stops the read at it. Its
+    API has no cancel, so this is what ends the read of a request that has ended (REQ-1905,
+    ``executor.statement_cancel.NO_CANCEL``). None outside a request."""
+    left = request_deadline.remaining()
+    return None if left is None else max(1, min(CALL_SECONDS, math.ceil(left)))
 
 
 def document(point: Any) -> dict:
@@ -146,7 +161,11 @@ def collection_shape(conn: QdrantConnection, collection: str) -> CollectionShape
 
 def sample(conn: QdrantConnection, collection: str, n: int) -> list[dict]:
     points, _ = conn.client().scroll(
-        collection_name=collection, limit=n, with_payload=True, with_vectors=False
+        collection_name=collection,
+        limit=n,
+        with_payload=True,
+        with_vectors=False,
+        timeout=read_limit(),
     )
     return [document(p) for p in points]
 
@@ -164,6 +183,7 @@ def iter_collection_batches(
             offset=offset,
             with_payload=True,
             with_vectors=vectors,
+            timeout=read_limit(),
         )
         if points:
             yield [document(p) for p in points]
@@ -175,7 +195,11 @@ def retrieve(
     conn: QdrantConnection, collection: str, ids: list[Any], vectors: bool | list[str]
 ) -> list[dict]:
     points = conn.client().retrieve(
-        collection_name=collection, ids=ids, with_payload=True, with_vectors=vectors
+        collection_name=collection,
+        ids=ids,
+        with_payload=True,
+        with_vectors=vectors,
+        timeout=read_limit(),
     )
     return [document(p) for p in points]
 
@@ -201,6 +225,7 @@ def scroll_matching(
             offset=offset,
             with_payload=True,
             with_vectors=vectors,
+            timeout=read_limit(),
         )
         found.extend(document(p) for p in points)
         if offset is None:
@@ -230,6 +255,7 @@ def search(
         score_threshold=score_threshold,
         with_payload=True,
         with_vectors=vectors,
+        timeout=read_limit(),
     )
     return [document(p) for p in response.points]
 
@@ -259,5 +285,6 @@ def search_each(
             )
             for r in requests
         ],
+        timeout=read_limit(),
     )
     return [[document(p) for p in response.points] for response in responses]

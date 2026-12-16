@@ -50,6 +50,7 @@ from provisa.api.admin._text_proposal import apply_stated_tags, stated_tags_refu
 from provisa.api.admin._table_settings import (
     TableSaveRefused,
     carried,
+    keep_uncarried,
     label_clash_result,
     load_protection_refusal,
     save_row_rules,
@@ -359,12 +360,13 @@ async def _embeddings_follow_registration(
     supplied and those the registration ``stated``."""
     from provisa.api.admin.schema_mutation import _embedding_follows_tag
     from provisa.core.models import TagAssignment
-    from provisa.core.registration_tags import offered
+    from provisa.core.registration_tags import offered_by
     from provisa.core.schema_org import tag_assignments
 
     if source_type is None:  # a derived view: no source supplies tags for it
         return
-    supplied = offered(source_type, model).columns
+    async with pool.acquire() as conn:
+        supplied = (await offered_by(conn, source_type, model)).columns
     prose = [*(c for c, tags in supplied.items() if PROSE_TAG in tags), *stated]
     if not prose:
         return
@@ -441,7 +443,7 @@ async def register_table(
     if _stated_refusal is not None:
         return _stated_refusal
     # REQ-1531/REQ-433: a registration names its domain, on every path; refused before anything else.
-    _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias)
+    _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias, input.columns)
     if _no_domain is not None:
         return _no_domain
     from provisa.api.admin._dbt_table_registration import read_through_warehouse
@@ -569,6 +571,12 @@ async def register_table(
     await record_table_format(model, _reg_state.source_types.get(input.source_id))
     # REQ-2230: its definition, from the source, contributes its lineage.
     await record_source_definition(model, _reg_state.source_types.get(input.source_id))
+    from provisa.api.admin._import_set import jira_form_refusal
+
+    # REQ-2069: a Jira form's project, issue type and fields, before its tags are supplied by them.
+    _form_refusal = await jira_form_refusal(_reg_state.source_types.get(input.source_id), model)
+    if _form_refusal is not None:
+        return _form_refusal
 
     from provisa.federation.replica_routing import NO_REPLICA_TYPES
 
@@ -833,15 +841,9 @@ async def register_table(
                 if await stored_table(_conn, model) is None:
                     model = with_read_grant(model, acting_role_of(info))
                 try:
-                    _carried_grants = model.write_grants  # REQ-2074, REQ-2109
-                    _carried_root_fields = model.root_fields  # REQ-627
-                    model = await table_repo.keep_unedited(_conn, model)  # REQ-1919
+                    model = await keep_uncarried(_conn, input, model)  # REQ-1919, REQ-2109
                     if golden_record is not None:
                         model = model.model_copy(update={"golden_record": golden_record})
-                    if carried(input.write_grants):
-                        model = model.model_copy(update={"write_grants": _carried_grants})
-                    if carried(input.root_fields):
-                        model = model.model_copy(update={"root_fields": _carried_root_fields})
                     from provisa.api.admin._declared_keys import registration_keys
 
                     # REQ-433: a removed source table registered again is that table restored.

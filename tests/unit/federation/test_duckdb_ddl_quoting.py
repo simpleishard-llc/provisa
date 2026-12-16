@@ -60,6 +60,7 @@ def _source(**fields) -> Any:
         "federation_hints": {},
         "mapping": {},
         "max_live_concurrency": None,
+        "pool_max": 10,  # REQ-1909: a sources row always carries it
         "download_from": None,
     }
     return SimpleNamespace(**{**base, **fields})

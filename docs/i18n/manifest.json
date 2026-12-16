@@ -14,6 +14,7 @@
     "python-client.md",
     "admin.md",
     "deployment.md",
+    "how-to-scale.md",
     "sizing.md",
     "replicas.md",
     "import.md",

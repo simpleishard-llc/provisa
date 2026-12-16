@@ -37,12 +37,14 @@ from typing import TYPE_CHECKING, Any
 import sqlglot.expressions as exp
 
 from provisa.audit.context import SystemReader, read_as
+from provisa.compiler.temp_tables import in_no_session
 
 if TYPE_CHECKING:
     from provisa.mv.models import MVDefinition
 
 
 @read_as(SystemReader.VIEW_REFRESH)  # REQ-203: its rows are every reader's, whoever asked
+@in_no_session  # nor is a name in it what the session that asked holds under it (REQ-615)
 async def view_build_sql(mv: "MVDefinition", engine: Any) -> exp.Expr:
     """The engine statement a build of ``mv`` lands from (the landing itself is the system's
     write), as its physical tree (REQ-913): its definition through the one pipeline as the
@@ -75,11 +77,33 @@ async def view_build_sql(mv: "MVDefinition", engine: Any) -> exp.Expr:
     return plan.physical_tree
 
 
-async def _typed_columns(mv: "MVDefinition", plan: Any) -> list[tuple[str, str]]:
+async def _typed_columns(mv: "MVDefinition", plan: Any, dialect: str) -> list[tuple[str, str]]:
+    """The (name, type) each result column of ``plan`` lands as on an engine of ``dialect``, from
+    the model."""
     shape = await plan.result_shape()
     if shape is None:
         raise ViewNotBuildable(mv.id, "its result columns cannot be typed from the model")
-    return [(name, str(declared)) for name, declared in shape]
+    given = {name for call in plan.columns.calls for name, _ in call.outputs}
+    return [
+        (name, _declared_landing(declared, dialect, stated=name in given))
+        for name, declared in shape
+    ]
+
+
+def _declared_landing(declared: str, dialect: str, *, stated: bool) -> str:
+    """The type a result column the model types ``declared`` lands as on an engine of ``dialect``
+    (REQ-826): a decimal at its size where that size is a declaration -- a registered column's, a
+    CAST's, or ``stated`` by a column transform for its output -- and as one with no size where it
+    is the annotation of an expression, whose size is no engine's (``result_shape``)."""
+    from provisa.compiler.result_shape import RegisteredType, StatedType
+    from provisa.core.ir_types import landing_type, to_ir
+
+    if to_ir(declared) != "numeric":
+        return str(declared)
+    if isinstance(declared, RegisteredType):
+        return landing_type(str(declared), dialect, declared.native)
+    sized = stated or isinstance(declared, StatedType)
+    return landing_type(str(declared) if sized else "numeric", dialect)
 
 
 async def _transformed_shape_sql(mv: "MVDefinition", plan: Any, engine: Any) -> exp.Select:
@@ -96,7 +120,7 @@ async def _transformed_shape_sql(mv: "MVDefinition", plan: Any, engine: Any) -> 
             ),
             alias=exp.to_identifier(name, quoted=True),
         )
-        for name, ir in await _typed_columns(mv, plan)
+        for name, ir in await _typed_columns(mv, plan, engine.dialect)
     ]
     return exp.select(*items).where(exp.false())
 
@@ -117,7 +141,7 @@ async def _transformed_rows_sql(
     from provisa.pgwire._pipeline import _execute_plan
 
     result = await _execute_plan(plan)
-    columns = await _typed_columns(mv, plan)
+    columns = await _typed_columns(mv, plan, engine.dialect)
     rows = [dict(zip(result.column_names, row)) for row in result.rows]
     # Where a statement's own landed rows go -- a code table's among them -- not the view store.
     loc = cache_location(mv.id, resolved_cache_catalog(engine), org_cache_schema(state))
@@ -190,32 +214,89 @@ async def _staged_direct_build(
 async def _direct_columns(
     state: Any, mv: "MVDefinition", plan: Any, result: Any, engine: Any
 ) -> list[tuple[str, str]]:
-    """The staged table's (name, IR type) columns: the source driver's own result types where it
-    reports them (``plan.dialect`` spells them). A driver that reports none (the SQLAlchemy
+    """The staged table's (name, landing type) columns: the source driver's own result types where
+    it reports them (``plan.dialect`` spells them). A driver that reports none (the SQLAlchemy
     drivers) leaves the shape to the engine, which reads the same definition's shape with LIMIT 0
-    and no rows (REQ-2108)."""
-    from provisa.core.ir_types import to_ir
-    from provisa.federation.execution_auth import run_as_system
+    and no rows (REQ-2108).
 
-    if result.column_types is not None:
-        return [
-            (n, to_ir(t, plan.dialect))
-            for n, t in zip(result.column_names, result.column_types, strict=True)
-        ]
-    from provisa.mv.store_shape import shape_probe
+    A decimal the driver reports with no size (PostgreSQL's names every numeric alike) takes the
+    type the engine gives it in that shape, the one the event loop's reconcile keeps the view's
+    table at; where the engine reports no types, the size the model declares (REQ-826, A COPY
+    KEEPS A DECIMAL'S SIZE). An engine that holds a decimal of no size exactly is not asked."""
+    from provisa.core.ir_types import landing_type, to_ir
+    from provisa.core.numeric_type import numeric_size_of, numeric_type
 
-    shape = await run_as_system(
-        engine, shape_probe(await view_shape_sql(mv, engine)), f"mv_direct_shape:{mv.id}"
-    )
-    if shape.column_types is None:
-        raise ViewNotBuildable(mv.id, "neither its source nor the engine reports its column types")
+    dialect = engine.dialect
+    if result.column_types is None:
+        shape = await _engine_shape(mv, engine)
+        if shape is None:
+            raise ViewNotBuildable(
+                mv.id, "neither its source nor the engine reports its column types"
+            )
+        return shape
+    columns: list[tuple[str, str]] = []
+    unsized: set[int] = set()
+    for i, (name, reported) in enumerate(
+        zip(result.column_names, result.column_types, strict=True)
+    ):
+        # The source's spelling as the IR's, then as the engine lands it.
+        ir, size = to_ir(reported, plan.dialect), None
+        if ir == "numeric" and (size := numeric_size_of(reported)) is not None:
+            ir = numeric_type(*size)
+        landed = landing_type(ir, dialect)
+        if ir == "numeric" and landed != ir:
+            unsized.add(i)
+        columns.append((name, landed))
+    if not unsized:
+        return columns
+    sized = await _engine_shape(mv, engine) or await _model_shape(mv, plan, dialect)
     return [
-        (n, to_ir(t, engine.dialect))
-        for n, t in zip(shape.column_names, shape.column_types, strict=True)
+        (name, sized[i][1] if i in unsized else landed) for i, (name, landed) in enumerate(columns)
     ]
 
 
+async def _engine_shape(mv: "MVDefinition", engine: Any) -> list[tuple[str, str]] | None:
+    """The typed columns ``mv``'s definition has on the engine, read with no rows."""
+    from provisa.mv.store_shape import output_columns
+
+    return await output_columns(
+        engine, await view_shape_sql(mv, engine), reason=f"mv_direct_shape:{mv.id}"
+    )
+
+
+async def _model_shape(mv: "MVDefinition", plan: Any, dialect: str) -> list[tuple[str, str]]:
+    """The typed columns the model gives ``mv``'s definition (:func:`_declared_landing`). A total
+    of a sized decimal, in a view that answers statements by its totals, is a decimal of that
+    scale, as every engine that reports its types makes it: a double would not be the total
+    (REQ-882)."""
+    from provisa.core.numeric_type import numeric_size_of, numeric_type
+    from provisa.mv.aggregate_catalog import shape_of
+
+    shape = await plan.result_shape()
+    if shape is None:
+        raise ViewNotBuildable(mv.id, "its result columns cannot be typed from the model")
+    aggregates = shape_of(mv) if mv.sql is not None else None
+    totals = (
+        {name for (kind, _), name in aggregates.measures.items() if kind == "sum"}
+        if aggregates is not None
+        else set()
+    )
+    columns: list[tuple[str, str]] = []
+    for name, declared in shape:
+        size = numeric_size_of(declared) if name in totals else None
+        columns.append(
+            (
+                name,
+                numeric_type(max(size[0], 38), size[1])
+                if size is not None
+                else _declared_landing(declared, dialect, stated=False),
+            )
+        )
+    return columns
+
+
 @read_as(SystemReader.VIEW_REFRESH)
+@in_no_session
 async def view_shape_sql(mv: "MVDefinition", engine: Any) -> exp.Expr:
     """The engine statement of ``mv``'s definition as its physical tree, governed as
     :func:`view_build_sql`'s is: what
@@ -235,6 +316,7 @@ async def view_shape_sql(mv: "MVDefinition", engine: Any) -> exp.Expr:
 
 
 @read_as(SystemReader.VIEW_REFRESH)
+@in_no_session
 async def view_build_rows(mv: "MVDefinition", engine: Any) -> list[dict]:
     """The rows a build of ``mv`` holds, read with :func:`view_build_sql`'s governance through
     the one pipeline's terminal."""
@@ -306,13 +388,17 @@ def _with_kept_inputs(state: Any, mv: "MVDefinition", semantic: str) -> str:
     reads (``transform_view_rules``)."""
     from provisa.compiler.stage2 import context_table_map
     from provisa.mv.transform_view_rules import kept_inputs, roles_rules, with_rule_inputs
+    from provisa.mv.view_inputs import model_definition
     from provisa.mv.view_read import lands_stored_read
     from provisa.pgwire._pipeline import view_commands
 
     transforms = getattr(state, "column_transforms", None) or {}
-    if mv.view_table is None or not lands_stored_read(semantic, transforms, view_commands(state)):
+    commands = view_commands(state)
+    if mv.view_table is None or not lands_stored_read(semantic, transforms, commands):
         return semantic
-    kept = kept_inputs(semantic, context_table_map(state.view_context), roles_rules(state))
+    # The inputs its readers find in it: the same definition, named by the model as theirs is.
+    definition = model_definition(mv.id, semantic, state.view_context, commands)
+    kept = kept_inputs(definition, context_table_map(state.view_context), roles_rules(state))
     return with_rule_inputs(semantic, kept)
 
 

@@ -15,7 +15,7 @@
     "serverStarting": "Der Demo-Server wird gestartet …",
     "connecting": "Verbindung zum Server wird hergestellt …",
     "elapsed": "Bisher {{time}}",
-    "coldStart": "Eine inaktive Demo braucht etwa eine Minute zum Starten.",
+    "coldStart": "Eine inaktive Demo startet meist in weniger als einer Minute, bei ausgelastetem Demo-Server in bis zu drei Minuten.",
     "gaveUp": "Die Demo wurde nicht innerhalb von {{minutes}} Minuten geöffnet. Versuchen Sie es später erneut.",
     "queuedHeadline": "Unsere Demos sind gerade sehr gefragt.",
     "queuedPlaceEta_one": "Sie sind Nr. {{position}} in der Warteschlange – Ihre Demo startet von selbst in etwa {{count}} Minute.",

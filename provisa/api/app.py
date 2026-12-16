@@ -53,6 +53,7 @@ from provisa.api.data.redirect_file import router as redirect_file_router
 from provisa.api.data.signal import router as signal_router
 from provisa.api.data.redirect_unwrap import router as redirect_unwrap_router
 from provisa.api.data.endpoint_dev import router as dev_router
+from provisa.api.data.text_search_stream import router as text_search_stream_router
 from provisa.api.data.endpoint_explain import router as explain_router
 from provisa.api.data.endpoint_convert import router as convert_router
 from provisa.api.data.endpoint_grpc_proxy import router as grpc_proxy_router
@@ -2204,6 +2205,13 @@ async def _load_and_build(
 
     _mark("rebuild_schemas")
 
+    if _seeded_now:
+        # REQ-1619: the store is written through the engine, so a deferred boot declares them once
+        # it serves; no search runs before that.
+        if not defer_to_engine("text embedding tables", _declare_text_embeddings):
+            await _declare_text_embeddings()
+        _mark("text embedding tables")
+
     # Initialize hot tables (Phase AD6)
     from provisa.cache.hot_tables import init_hot_tables
 
@@ -2230,6 +2238,17 @@ async def _load_and_build(
         await _ensure_environment_baselines()
 
     _mark("prod-baseline")
+
+
+async def _declare_text_embeddings() -> None:  # REQ-2282
+    """Declare the embedding tables of the ``natural_language`` columns the configuration loaded
+    into the bound org, so a search before their first refresh finds them. The texts are embedded
+    by that refresh, so a start is not slowed by it."""
+    from provisa.api.startup_resilience import tolerate_startup_failure
+    from provisa.vector.text_runtime import configuration_applied
+
+    with tolerate_startup_failure("the embedding tables of natural_language columns"):
+        await configuration_applied(state)
 
 
 @model_change.commits_itself  # REQ-1524: commits the model it writes itself
@@ -3348,6 +3367,9 @@ async def _build_org_runtime(
             clock.mark("its schemas")
             rt.mv_registry.require_carried_registered()  # REQ-2006
         await _converge_after_seed(org_id, env)
+        configuration_loaded = reload_demo and state.raw_config is not None
+        if configuration_loaded and not engine_deferred:
+            await _declare_text_embeddings()
 
         # REQ-1882 (amended 2026-09-29): the wiring below starts process-lifetime scheduler jobs and
         # listener tasks. Inline on the process loop; from a connection-thread loop (this org built
@@ -3426,7 +3448,9 @@ async def _build_org_runtime(
     if engine_deferred:
         from provisa.federation.engine_wake import finish_deferred_build
 
-        finish_deferred_build(state, org_id, env)
+        finish_deferred_build(
+            state, org_id, env, then=_declare_text_embeddings if configuration_loaded else None
+        )
     return rt
 
 
@@ -4819,14 +4843,16 @@ def _after_answer_steps(
     async def warm_up() -> None:
         from provisa.api.app_loaders import warm_role_surfaces
         from provisa.api.sandbox_tier import own_org
+        from provisa.core.org_ids import is_sandbox_tier_org
 
-        if own_org() is not None:
-            # REQ-2006 (amended 2026-11-30): a demo template's or visitor sandbox's own process
-            # builds a role's surface when a request first acts as it (LazySurface), as every
-            # process does before this pass reaches the role. Built for every role here, the
-            # surfaces of roles no request of its one org acts as -- every role in a template's
-            # process, which no visitor queries -- were ~100 MB of each of the sandbox VM's ~40
-            # processes; a sandbox's tour roles are built by its tour's warm-up (demo_warmup).
+        if own_org() is not None or is_sandbox_tier_org(runtime.org_id):
+            # REQ-2006 (amended 2026-11-30): a demo template's or visitor sandbox's role surfaces
+            # are built when a request first acts as the role (LazySurface), as every role's are
+            # before this pass reaches it. Built for every role here, the surfaces of roles no
+            # request of its org acts as -- every role of a template, which no visitor queries --
+            # were ~100 MB of each of the sandbox VM's ~40 processes, and of each org of a tier
+            # that serves them all in one process; a sandbox's tour roles are built by its tour's
+            # warm-up (demo_warmup).
             return
         await warm_role_surfaces(runtime, warm_inputs, build=build)
 
@@ -5144,6 +5170,13 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
 
     settings_registry.apply_changes()
     config_watch.start(model_reload.targets)
+
+    # REQ-2404: this worker reads the access stamps every second, whatever the reload interval is,
+    # for what it keeps of its callers.
+    if state.admin_db is not None:
+        from provisa.auth import access_watch
+
+        access_watch.start(state)
 
     # REQ-862: a native engine reads the trace records this process lands itself.
     from provisa.api.otel_setup import land_traces_natively
@@ -6275,6 +6308,7 @@ def create_app() -> FastAPI:
     app.include_router(redirect_file_router)  # REQ-1191
     app.include_router(signal_router)  # REQ-1149: the signal change signal's webhook
     app.include_router(dev_router)
+    app.include_router(text_search_stream_router)  # REQ-2282
     app.include_router(explain_router)  # REQ-2222
     app.include_router(convert_router)  # REQ-2377
     app.include_router(grpc_proxy_router)

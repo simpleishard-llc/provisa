@@ -39,14 +39,13 @@ import {
   ROOT,
   RUNNING_IN_CI,
   SINGLESTORE_AVAILABLE,
-  provisionRedshift,
-  provisionSynapse,
   provisionSwapSource,
   runRebootCase,
   sweepZombieSwapSources,
   waitForPort,
 } from "./engine-swap-helpers";
-import type { RedshiftConnection, SynapseConnection } from "./engine-swap-helpers";
+import { provisionRedshift, provisionSynapse } from "./paid-clusters";
+import type { RedshiftConnection, SynapseConnection } from "./paid-clusters";
 import {
   RDB_WIDGETS_SOURCES,
   registerBigquery,

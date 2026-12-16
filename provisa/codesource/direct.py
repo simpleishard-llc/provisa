@@ -33,6 +33,7 @@ from collections import Counter
 from copy import copy
 from typing import TYPE_CHECKING, Any
 
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import TREE, BoundStatement
 from provisa.executor.drivers.base import RegistryDriver
 from provisa.executor.result import QueryResult
@@ -114,7 +115,7 @@ class CodeDriver(RegistryDriver):  # REQ-2100
         user: str,
         password: str,
         min_pool: int = 1,
-        max_pool: int = 5,
+        max_pool: int = SOURCE_POOL_MAX,
     ) -> None:
         """Nothing to connect: the source's worker is started on its first call."""
 

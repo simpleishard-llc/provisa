@@ -910,9 +910,11 @@ Google 在 `gmail.metadata` 下拒绝搜索，因此将 `mail_content: headers` 
 
 无法完成的检查会请求读取；它绝不会报告“unchanged”。日历表和任务表在每次刷新时整体读取。Microsoft 365 或 Google Workspace 数据源的邮件副本就地保存：邮箱的每个部分在到达时写入，可立即查询。 通过 `mail_search` 缩小范围的 Google Workspace 数据源在每次刷新时都要重新整体读取，因为只有 Google 才能说明一次搜索匹配了什么。
 
-**写入。** 对 `events`、`event_attendees` 和 `tasks` 的 `INSERT`、`UPDATE` 和 `DELETE` 通过两种类型共用的同一条写入路径发送给提供商。`UPDATE` 或 `DELETE` 通过 `provider`、`account` 和 `id` 指定其行；参与者通过 `event_id` 和 `address` 指定。系列中的某一次出现通过 `series_id` 和 `original_start_at` 指定。设置了表的可写集合之外的列的写入会按名称被拒绝。`calendar_send_updates` 开启时，Google 以 `sendUpdates=all` 写入；关闭时以 `sendUpdates=none` 写入。Microsoft Graph 无法静默地做出这样的变更，因此对会议参与者的变更会被拒绝，并指明该设置。
+**写入。** 对 `events`、`event_attendees` 和 `tasks` 的 `INSERT`、`UPDATE` 和 `DELETE` 通过两种类型共用的同一条写入路径发送给提供商。`UPDATE` 或 `DELETE` 通过 `provider`、`account` 和 `id` 指定其行；参与者通过 `event_id` 和 `address` 指定。系列中的某一次出现通过 `series_id` 和 `original_start_at` 指定。Google 给全天系列的某一次出现只有日期、没有时间，因此它通过 `series_id` 和 `original_start_date` 指定。Microsoft 给每一次出现都提供 `original_start_at`，全天的也一样，并会按名称拒绝 `original_start_date`。设置了表的可写集合之外的列的写入会按名称被拒绝。`calendar_send_updates` 开启时，Google 以 `sendUpdates=all` 写入；关闭时以 `sendUpdates=none` 写入。Microsoft Graph 无法静默地做出这样的变更，因此对会议参与者的变更会被拒绝，并指明该设置。
 
 **排除项。** 邮件只读；没有任何语句会更改邮箱。`calendars`、`task_lists` 和所有邮件表都不接受写入。除非开启 `mail_include_spam_trash`，否则 Gmail 的 Spam 和 Trash 会被排除。Google 的 Tasks API 只保存任务的到期日期，没有提醒。
+
+Google 的 `tasks` 表除了账户自己的任务，还包含从 Google Docs 或 Google Chat 分配给它的任务。`assignment_info` 说明已分配任务的来源。
 
 #### QuickBooks Online {: #quickbooks }
 
@@ -1399,7 +1401,7 @@ sources:
 | `path` | No | `null` | 基于文件及对象/湖类数据源的文件路径或云 URI |
 | `base_url` | No | `null` | OpenAPI 数据源的基础 URL |
 | `pool_min` | No | `1` | 最小连接池大小 |
-| `pool_max` | No | `5` | 最大连接池大小 |
+| `pool_max` | No | `10` | 每个 worker 进程向此数据源打开的最多连接数；参见[到数据源的连接](how-to-scale.md#connections-to-a-source) |
 | `use_pgbouncer` | No | `false` | 通过 PgBouncer 路由连接 |
 | `pgbouncer_port` | No | `6432` | PgBouncer 端口 |
 | `cache_enabled` | No | `true` | 启用 API 响应缓存 |

@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from provisa.cache.values_cte import InlineRows
+from provisa.core import identity_caches
 from provisa.core.connection_loop import spawn_background
 from provisa.core.read_refusal import SourceUnavailable
 from provisa.federation.model_answers import answers_in_force
@@ -303,7 +304,7 @@ def statement_reads(
 
 # The indexes of the lists recently published, by the list's id: one per runtime serving reads
 # (an org each), the oldest dropped past the bound.
-_TABLE_INDEXES: dict[int, _TableIndex] = {}
+_TABLE_INDEXES: dict[int, _TableIndex] = identity_caches.registered({})
 _TABLE_INDEXES_HELD = 16
 _TABLE_INDEXES_LOCK = threading.Lock()
 
@@ -317,7 +318,7 @@ def _table_index(state) -> _TableIndex:
     index = _TableIndex(tables)
     with _TABLE_INDEXES_LOCK:  # request threads publish indexes side by side
         while len(_TABLE_INDEXES) >= _TABLE_INDEXES_HELD:
-            del _TABLE_INDEXES[next(iter(_TABLE_INDEXES))]
+            _TABLE_INDEXES.pop(next(iter(_TABLE_INDEXES)), None)
         _TABLE_INDEXES[id(tables)] = index
     return index
 
@@ -505,7 +506,8 @@ async def _join_keys(join, ctx, role_id: str) -> list:
     row rules choose the rows and its masks the values the source is asked for."""
     from provisa.compiler.governed_relation import relations
     from provisa.core.request_context import current_session_vars
-    from provisa.pgwire._pipeline import _execute_plan, _govern_and_route
+    from provisa.pgwire._pipeline import _execute_plan
+    from provisa.pgwire.own_statement import govern_own_statement
 
     # The binder's tree (REQ-913), copied: ``join`` keys the values handed back, so its own tree
     # is never rewritten.
@@ -524,9 +526,8 @@ async def _join_keys(join, ctx, role_id: str) -> list:
                 f"{table.name!r}, read for a parameter's values, is not in the role's model"
             )
         relation.relation.replace(_semantic_table(metas[0], relation.alias))
-    plan = await _govern_and_route(
-        tree.sql(dialect="postgres"), role_id, session_vars=current_session_vars.get()
-    )
+    # A view's own rules stay in it, under governance's names: Provisa's own (REQ-266).
+    plan = await govern_own_statement(tree, role_id, session_vars=current_session_vars.get())
     result = await _execute_plan(plan)
     return [row[0] for row in result.rows]
 

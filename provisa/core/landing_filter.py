@@ -28,12 +28,16 @@ from sqlglot.errors import ParseError
 
 
 def _parsed(table_name: str, predicate: str) -> exp.Expr:
+    from provisa.core.domain_policy import refuse_reserved_names_of
+
     try:
-        return sqlglot.parse_one(predicate, read="postgres")
+        tree = sqlglot.parse_one(predicate, read="postgres")
     except ParseError as exc:
         raise ValueError(
             f"table {table_name!r}: landing_filter is not a SQL predicate: {exc}"
         ) from exc
+    refuse_reserved_names_of(tree, "Landing filter")  # REQ-266
+    return tree
 
 
 class NotOverColumns(ValueError):

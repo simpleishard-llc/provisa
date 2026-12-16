@@ -23,15 +23,23 @@ from collections.abc import Callable, Sequence
 import sqlglot
 from sqlglot.dialects.postgres import Postgres
 
-from provisa.compiler.cte_utils import cte_in_scope, names_a_cte_in_scope
+from provisa.compiler.cte_utils import (
+    cte_in_scope,
+    names_a_cte_in_scope,
+    relation_named,
+    relations_of,
+)
 from provisa.core.pg_error import MARK, raising
 from provisa.transpiler import (
     bigquery_lists,
     clickhouse_case_fold,
+    clickhouse_quantified,
     dialects,
     distinct_rows,
+    duckdb_quantified,
     function_macros,
     json_standard,
+    null_order,
     opengauss_bytea_like,
     opengauss_regexp,
     pg_forms_enum,
@@ -41,6 +49,7 @@ from provisa.transpiler import (
     pg_held_types,
     pg_money,
     pg_syntax,
+    quantified_lists,
     row_numbers,
     sqlglot_ext,
     zoned_instants,
@@ -64,6 +73,7 @@ from provisa.transpiler.duckdb_json_once import json_written_once
 from provisa.transpiler.kept_on_tree import kept_on
 from provisa.transpiler.pg_forms_json import json_member
 from provisa.transpiler.polyfill import ported as polyfill_ported
+from provisa.transpiler.polyfill.notation import Refused
 from provisa.transpiler.polyfill.regex import ENGINE_PATTERN
 from provisa.transpiler.pg_literals import (
     ROOM,
@@ -772,30 +782,37 @@ def rewrite_prometheus_labels_for_trino(
     populated at registration time — to that table's label column names; every other table's
     columns pass through untouched. A single-table query need not alias its label references; a
     multi-table query needs the label qualified by that table's alias to disambiguate."""
-    alias_labels: dict[str | None, set[str]] = {}
+    labelled: dict[int, set[str]] = {}  # each prometheus table read, by identity
     for tbl in tree.find_all(exp.Table):
         catalog = tbl.args.get("catalog")
         if catalog is None:
             continue
         labels = label_columns.get((catalog.name, tbl.name))
         if labels:
-            alias_labels[tbl.alias_or_name] = labels
-    if not alias_labels:
+            labelled[id(tbl)] = labels
+    if not labelled:
         return tree
-    single_alias = next(iter(alias_labels)) if len(alias_labels) == 1 else None
 
-    def _rewrite(node: exp.Expression) -> exp.Expression:
-        if isinstance(node, exp.Column) and not isinstance(node.parent, exp.Bracket):
-            tbl_alias = node.table or single_alias
-            labels = alias_labels.get(tbl_alias) if tbl_alias else None
-            if labels and node.name in labels:
-                return exp.Bracket(
-                    this=exp.Column(this=exp.to_identifier("labels"), table=node.args.get("table")),
-                    expressions=[exp.Literal.string(node.name)],
-                )
-        return node
+    def _labels_of(column: exp.Column) -> set[str]:
+        """The labels of the prometheus table ``column`` reads: the one it names where it stands
+        (every governed relation reads its table by the same name, REQ-039), or, unqualified, the
+        one its own SELECT reads."""
+        if column.table:
+            return labelled.get(id(relation_named(column)), set())
+        select = column.find_ancestor(exp.Select)
+        found = [] if select is None else [id(t) for t in relations_of(select) if id(t) in labelled]
+        return labelled[found[0]] if len(found) == 1 else set()
 
-    return tree.transform(_rewrite, copy=False)
+    for column in list(tree.find_all(exp.Column)):
+        if isinstance(column.parent, exp.Bracket) or column.name not in _labels_of(column):
+            continue
+        column.replace(
+            exp.Bracket(
+                this=exp.Column(this=exp.to_identifier("labels"), table=column.args.get("table")),
+                expressions=[exp.Literal.string(column.name)],
+            )
+        )
+    return tree
 
 
 def _rewrite_to_json_for_trino(tree: exp.Expr) -> exp.Expr:
@@ -2320,7 +2337,7 @@ def clickhouse_try_casts(tree: exp.Expr) -> exp.Expr:  # REQ-778
 
 #: The targets whose own null-on-failure cast sqlglot does not write (REQ-778).
 #: The dialects whose cast does not read an array's text form ('{1,2}'), array_in's.
-_ARRAY_TEXT_UNREAD = ("trino", "presto", "athena", "clickhouse")
+_ARRAY_TEXT_UNREAD = ("trino", "presto", "athena", "clickhouse", "bigquery")
 
 _OWN_TRY_CASTS = {
     "postgres": postgres_try_casts,
@@ -2509,6 +2526,7 @@ class Lowered:  # REQ-913
                 style, values, wrap=outer if inner is None else (lambda t: outer(inner(t)))
             )
 
+        wrap = _with_lists_told(self.tree, self.dialect, values, wrap)
         if wrap is None or wrap is execute_immediate:
             written, wrapped = _written_once(
                 self.tree, self.dialect, self.identify, style, len(values), wrap
@@ -2537,6 +2555,45 @@ class Lowered:  # REQ-913
         answers None when the edit does not apply: then None)."""
         changed = edit(self.tree.copy())
         return None if changed is None else dataclasses.replace(self, tree=changed)
+
+
+#: Where a comparison with ANY or ALL is written otherwise than as it is said (polyfill.quantified).
+_QUANTIFIED = {
+    "bigquery": bigquery_lists,
+    "clickhouse": clickhouse_quantified,
+    "duckdb": duckdb_quantified,
+}
+
+
+def _with_lists_told(
+    tree: exp.Expr,
+    dialect: str,
+    values: Sequence[object],  # object-ok: the statement's bound values, of any bindable type
+    wrap: Callable[[exp.Expr], exp.Expr] | None,
+) -> Callable[[exp.Expr], exp.Expr] | None:
+    """``wrap`` after ``tree``'s comparisons with a bound list whose values change their form (one
+    that holds none, most of all) are written as it is of them (REQ-913); ``wrap`` itself for every
+    other statement, whose one text is kept."""
+    if dialect not in _QUANTIFIED:
+        return wrap
+    told = _QUANTIFIED[dialect].without_values(values)
+    if told is None or not _lists_of(tree).intersection(range(1, len(values) + 1)):
+        return wrap
+    if wrap is None:
+        return told
+    return lambda tree: wrap(told(tree))
+
+
+_LISTS = "lists"  # what _lists_of holds on a tree (kept_on)
+
+
+def _lists_of(tree: exp.Expr) -> frozenset[int]:
+    """:func:`quantified_lists.lists_of`, read once for a tree."""
+    kept = kept_on(tree)
+    lists = kept.get(_LISTS)
+    if lists is None:
+        lists = kept[_LISTS] = quantified_lists.lists_of(tree)
+    return lists
 
 
 _WRITTEN = "written"  # what _written_once holds on a tree (kept_on): {shape: what is written of it}
@@ -2627,6 +2684,7 @@ def transpile_bound(
         engine_kind=engine_kind,
         json_build_object=json_build_object,
     )
+    wrap = _with_lists_told(tree, target_dialect, values, wrap)
     if wrap is not None:
         # The wrapper becomes the root, so a root a step lifted out of its parent is wrapped as
         # its own copy, its parent left as it was.
@@ -2821,7 +2879,8 @@ def _lowered(
         tree = distinct_result_names(tree)
         # REQ-2236: a NULL column typed, for the server's Arrow output has no type for Nothing.
         tree = typed_null_columns(tree, given, given_said)
-    if target_dialect == "exasol":
+    if target_dialect == "exasol" and engine_kind is None:
+        # A source read directly (REQ-1731). An engine's own tables are landed in quoted lower case.
         tree = _exasol_stored_case(tree)
     if target_dialect == "tsql":
         tree = _map_tsql_reserved_schemas(tree)
@@ -2846,12 +2905,19 @@ def _lowered(
     if target_dialect == "postgres":
         tree = pg_syntax.overlaps_restored(tree)
     tree = ported.restored(tree)
-    if target_dialect == "bigquery":
-        tree = bigquery_lists.memberships(tree)  # REQ-913: after every step that writes one
+    if target_dialect in _QUANTIFIED:
+        try:  # REQ-913: after every step that writes one
+            tree = quantified_lists.rewritten(
+                tree, target_dialect, _QUANTIFIED[target_dialect].quantified
+            )
+        except Refused as refused:
+            raise function_macros.RowRefused("any", target_dialect, refused.refusal) from refused
     if target_dialect == "clickhouse":
         # REQ-2236: last, so a lower() or upper() any step wrote folds every letter as PostgreSQL's
         # does, in the form the ClickHouse product (engine_kind) runs.
         tree = clickhouse_case_fold.folded(tree, engine_kind)
+    # REQ-2404: after every step that writes an ORDER BY or a relation it reads.
+    tree = null_order.plain_keys(tree, target_dialect)
     if json_build_object:
         if target_dialect != "postgres":
             raise ValueError(f"json_build_object is PostgreSQL's; the target is {target_dialect}")
@@ -2864,6 +2930,11 @@ def _lowered(
         target_dialect == "postgres" and generated and engine_kind in BUILDS_WITH_CALLS
     ):  # REQ-2404
         tree = json_objects_built(tree)
+    if target_dialect == "exasol" and engine_kind is not None:
+        # REQ-1730: last, so every name is written as the engine's tables are made (build_table).
+        # Here and not in identifies(), which a source's statement, read by stored case, reads too.
+        for name in tree.find_all(exp.Identifier):
+            name.set("quoted", True)
     return tree, identify
 
 

@@ -42,7 +42,7 @@ As the Python path wrote it, with the values REQ-1965 (amended 2026-11-02, J502)
   interval as ISO 8601; bytes as PostgreSQL's hex (`\x6162`); PostgreSQL's infinities as
   `infinity` / `-infinity`; an array, struct or map as compact JSON (a decimal inside as its exact
   text, a date or time as PostgreSQL's json writes it, bytes as hex, an interval as ISO 8601, NaN
-  and the infinities refused by name; a map an object keyed by `str(key)`, an empty one `[]`);
+  and the infinities refused by name; a map an object keyed by `str(key)`, an empty one `{}`);
 - a bytes field: bytes as they are, anything else as the string field's text;
 - a Timestamp field: the instant (naive is UTC), PostgreSQL's infinities as
   9999-12-31T23:59:59.999999Z and 0001-01-01T00:00:00Z, text through `datetime.fromisoformat`;
@@ -92,10 +92,14 @@ These are the intentional differences:
    `10000-07-01 08:00:00-04`) and inside an array, struct or map the text PostgreSQL's JSON writes
    (`10000-07-01T12:00:00+00:00`), the same from Arrow and from rows (REQ-1908, REQ-2171).
    PostgreSQL's infinities are read at any depth. A Timestamp or number field still refuses one.
+6. Inside an array, struct or map, a value is written as REST and pgwire write it, the same from
+   Arrow and from rows: a REAL is its shortest text (`0.1`, not `0.10000000149011612`), a
+   nanosecond timestamp is at microseconds, truncated, and a map keyed by a list or a struct is an
+   object keyed by the key's compact JSON. `24:00:00` is a time at any depth.
 
 Refused where the Python path sent something, each a Python repr or a rare input: a map key that
-is bytes, an interval or nested (`str()` of it is a repr); a JSON text with a lone surrogate
-escape; `fromisoformat` text with a UTC offset that has a fraction of a second.
+is bytes or an interval (`str()` of it is a repr); a JSON text with a lone surrogate escape;
+`fromisoformat` text with a UTC offset that has a fraction of a second.
 
 ## Tests
 

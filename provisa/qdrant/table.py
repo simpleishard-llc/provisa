@@ -349,10 +349,9 @@ async def read(state: Any, table: dict, given: dict | None) -> Any:
     import asyncio
 
     from provisa.api.org_runtime import sources_of
-    from provisa.core.ir_types import to_ir
     from provisa.federation.registry_view import registered_source
     from provisa.mongodb.pipeline_rows import OutputColumn, project
-    from provisa.mongodb.pipeline_table import PipelineRead
+    from provisa.mongodb.pipeline_table import PipelineRead, landed_columns
     from provisa.qdrant.fetch import QdrantConnection, search, vectors_read
 
     name = table["table_name"]
@@ -382,7 +381,7 @@ async def read(state: Any, table: dict, given: dict | None) -> Any:
         return [project(name, doc, outputs, dates_as_text=True) for doc in docs]
 
     rows = await asyncio.to_thread(_run)
-    return PipelineRead(rows=rows, columns=[(c.name, to_ir(c.data_type)) for c in outputs])
+    return PipelineRead(rows=rows, columns=landed_columns(state, table["columns"]))
 
 
 #: The searches one Query API batch request carries.
@@ -433,10 +432,10 @@ async def read_each(
     import asyncio
 
     from provisa.api.org_runtime import sources_of
-    from provisa.core.ir_types import to_ir
+    from provisa.core.ir_types import landing_type
     from provisa.federation.registry_view import registered_source
     from provisa.mongodb.pipeline_rows import OutputColumn, project
-    from provisa.mongodb.pipeline_table import PipelineRead
+    from provisa.mongodb.pipeline_table import PipelineRead, landed_columns
     from provisa.qdrant.fetch import QdrantConnection, search_each, vectors_read
 
     name = table["table_name"]
@@ -445,8 +444,10 @@ async def read_each(
         for c in table["columns"]
         if c["native_filter_type"] is None
     ]
-    columns = [(c.name, to_ir(c.data_type)) for c in outputs] + [
-        (column, to_ir(data_type)) for column, (_parameter, data_type) in carried.items()
+    dialect = state.federation_engine.dialect
+    columns = landed_columns(state, table["columns"]) + [
+        (column, landing_type(data_type, dialect))
+        for column, (_parameter, data_type) in carried.items()
     ]
     if not argument_sets:
         return PipelineRead(rows=[], columns=columns)

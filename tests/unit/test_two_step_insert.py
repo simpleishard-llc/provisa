@@ -99,7 +99,7 @@ async def test_the_rows_read_are_written_in_batches_keeping_the_on_conflict(monk
     two = _pipeline._two_step_write(_governed(), 1, None)
     assert two is not None
     two.batch = 2
-    two.read = SimpleNamespace()
+    two.read = stand_in_plan()
     monkeypatch.setattr(
         _pipeline,
         "_execute_plan_bound",
@@ -141,7 +141,7 @@ async def test_the_rows_read_are_written_in_batches_keeping_the_on_conflict(monk
 async def test_no_rows_read_is_no_write(monkeypatch):
     two = _pipeline._two_step_write(_governed(), 1, None)
     assert two is not None
-    two.read = SimpleNamespace()
+    two.read = stand_in_plan()
     monkeypatch.setattr(
         _pipeline,
         "_execute_plan_bound",

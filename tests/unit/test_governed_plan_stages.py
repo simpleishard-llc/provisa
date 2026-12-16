@@ -118,8 +118,9 @@ def test_a_kept_plan_has_no_time_expiry(monkeypatch):
         "compiled_query_cache"
     ].default_factory()
     _slot(state, "sql", "analyst", _SQL).keep("plan")
-    real = _time.monotonic
-    monkeypatch.setattr(cqc.time, "monotonic", lambda: real() + 7 * 24 * 3600)
+    monkeypatch.setattr(
+        cqc, "time", SimpleNamespace(monotonic=lambda: _time.monotonic() + 7 * 24 * 3600)
+    )
     assert _slot(state, "sql", "analyst", _SQL).cached() == "plan"
 
 

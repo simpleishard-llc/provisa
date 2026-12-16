@@ -1660,11 +1660,12 @@ async def complete_jira_form(model: Any) -> None:
             column.description = READ_ONLY_NOTE
 
 
-async def _native_columns_jira(
+async def jira_form_columns(
     source_id: str, schema_name: str, table_name: str
-) -> list[tuple[str, str]]:
-    """One Jira form's columns (REQ-2069): its fixed columns, then a column per field Jira
-    reports for its project and issue type, read only when the steward selects the form."""
+) -> list[tuple[str, str, str | None, bool]]:
+    """One Jira form's columns (REQ-2069), each ``(column, data_type, field_id, read_only)``: its
+    fixed columns, then a column per field Jira reports for its project and issue type, read only
+    when the steward selects the form."""
     from provisa.federation.jira import form_columns
     from provisa.federation.pgwire_replica import jira_fields
 
@@ -1673,7 +1674,15 @@ async def _native_columns_jira(
     async with _adapter_bound():
         project_key, issue_type = await jira_form(source, schema, table_name)
         fields = await jira_fields(source, schema, project_key, issue_type)
-    return [(name, data_type) for name, data_type, _field, _read_only in form_columns(fields)]
+    return form_columns(fields)
+
+
+async def _native_columns_jira(
+    source_id: str, schema_name: str, table_name: str
+) -> list[tuple[str, str]]:
+    """One Jira form's columns by name and type (:func:`jira_form_columns`)."""
+    listed = await jira_form_columns(source_id, schema_name, table_name)
+    return [(name, data_type) for name, data_type, _field, _read_only in listed]
 
 
 async def _native_columns_servicenow(
@@ -1876,13 +1885,15 @@ def _bigquery_spelling(data_type: str) -> str:
     return data_type.removeprefix("BIG") if data_type.startswith("BIGNUMERIC(") else data_type
 
 
-def _oracle_spelling(data_type: str, precision: int | None, scale: int | None) -> str:
+def _oracle_spelling(data_type: str, precision: float | None, scale: float | None) -> str:
     """An Oracle column's type as one spelling: ALL_TAB_COLUMNS reports a NUMBER's size beside its
     name, not in it (REQ-1961). A NUMBER with a scale of 0 and no precision is an INTEGER
-    (NUMBER(*,0): 38 digits); one with neither is unsized."""
+    (NUMBER(*,0): 38 digits); one with neither is unsized. The view's own size columns are unsized
+    NUMBERs, which the driver reads as floats (REQ-2194): each is the whole number it is."""
     if data_type.upper() != "NUMBER" or (precision is None and scale is None):
         return data_type
-    return f"NUMBER({precision if precision is not None else 38},{scale or 0})"
+    digits = 38 if precision is None else int(precision)
+    return f"NUMBER({digits},{0 if scale is None else int(scale)})"
 
 
 async def native_columns(  # REQ-1732

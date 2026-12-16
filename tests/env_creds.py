@@ -24,8 +24,12 @@ the developer's dev environment and break the config-default tests. Only externa
 provider prefixes load. An already-exported value always wins, so a caller can override.
 """
 
+import json
 import os
+import re
 from pathlib import Path
+
+from tests.store_credentials import STORE_ENV
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -173,6 +177,56 @@ def load_provider_creds(path: Path | None = None) -> list[str]:
         loaded.append("PROVISA_GSHEETS_LIVE")
 
     return loaded
+
+
+# The providers whose credentials a CI lane exports under names .env does not use.
+_LANE_PREFIXES = (
+    "AZURE_",
+    "ANTHROPIC_",
+    "ASKAMERICA_",
+    "ATHENA_",
+    "OPENROUTER_",
+    "PROVISA_E2E_DATAZONE_",
+    "SHAREPOINT_",
+    "SPLUNKBASE_",
+)
+_CREDENTIAL_NAME = re.compile(r"PASSWORD|SECRET|TOKEN|API_KEY|CONSUMER_KEY")
+# Each names a Google credential file: a service account's key, or a person's own sign-in.
+_KEY_FILE_NAMES = (
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GWS_SERVICE_ACCOUNT_KEY_FILE",
+    "CLOUDOPS_GCP_CREDENTIALS_PATH",
+)
+_KEY_FILE_SECRETS = ("private_key", "refresh_token", "client_secret")
+# A shorter value (a local store's "test") is a word of ordinary failure text.
+_LEAST_CREDENTIAL = 8
+
+
+def credential_values() -> list[str]:
+    """Every external provider's password, secret and token in this process's environment. The
+    test instance's own store credentials (tests/store_credentials.py) are no secret and are not
+    among them."""
+    own = set(STORE_ENV.values())
+    return [
+        value
+        for name, value in os.environ.items()
+        if name.startswith((*_CRED_PREFIXES, *_LANE_PREFIXES))
+        and _CREDENTIAL_NAME.search(name)
+        and len(value) >= _LEAST_CREDENTIAL
+        and value not in own
+    ]
+
+
+def key_file_secrets() -> list[str]:
+    """What is secret in each Google credential file this run is given. The runner masks the
+    file's own text, the repository secret, and not the key a client parses out of it."""
+    keys: list[str] = []
+    for name in _KEY_FILE_NAMES:
+        path = Path(os.environ.get(name, "")).expanduser()
+        if path.is_file():
+            held = json.loads(path.read_text())
+            keys += [held[field] for field in _KEY_FILE_SECRETS if field in held]
+    return keys
 
 
 def unset(*names: str) -> str:

@@ -89,6 +89,13 @@ def control_plane_template(embedded_postgres):
 
 
 @pytest.fixture
+def no_access_stamps(monkeypatch):
+    """A test whose control plane is a stand-in has no access stamps for a wire sign-in to keep.
+    What a connection does with them is held in test_wire_standing.py, on a control plane."""
+    monkeypatch.setattr("provisa.auth.standing.begin", lambda _state: None)
+
+
+@pytest.fixture
 def exact_decimals(monkeypatch):
     """The setting on (REQ-2171): each decimal of an answer is the string of its exact digits. Off,
     the default, it is the JSON number of them."""
@@ -297,6 +304,17 @@ def _deployment_org_bound(request: pytest.FixtureRequest, monkeypatch):
         monkeypatch.undo()
     finally:
         reset_current_org(token)
+
+
+@pytest.fixture(autouse=True)
+def _no_test_reads_the_config_another_test_held():
+    """The API layer holds the platform config it last read until the file is loaded or written
+    (provisa.api.app ``_read_platform_config``): a process has one PROVISA_CONFIG. A test points
+    it at a file of its own, and putting the variable back is neither, so the next test built its
+    engine from that file. Each test starts with nothing held, and reads the config it runs on."""
+    app = sys.modules.get("provisa.api.app")
+    if app is not None:
+        app._platform_config_held = None
 
 
 @pytest.fixture(autouse=True)

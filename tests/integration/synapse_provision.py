@@ -75,6 +75,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from tests.integration.cloud_run_tag import az_tag_args
+from tests.workflow_log import masked
 
 # Regions tried, in order, when SYNAPSE_AZ_LOCATION is unset. US-first for round-trip latency from
 # the developer host; the European entries exist so a US-wide capacity block cannot strand the lane.
@@ -138,7 +139,7 @@ def _sql_password() -> str:
     runtime uses, so it connects only to say why an AAD login is refused (``_who_is_refused``).
     A weak literal would be a standing account."""
     body = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(24))
-    return f"Pv{body}9x"
+    return masked(f"Pv{body}9x")
 
 
 def _seed_parquet(directory: Path) -> Path:
@@ -265,7 +266,9 @@ def _who_is_refused(
         "--workspace-name", workspace, "-g", resource_group,
         "--query", "{login:login, sid:sid, tenantId:tenantId, type:administratorType}", "-o", "json",
     )  # fmt: skip
-    token = DefaultAzureCredential().get_token("https://database.windows.net/.default").token
+    token = masked(
+        DefaultAzureCredential().get_token("https://database.windows.net/.default").token
+    )
     payload = token.split(".")[1]
     claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
     shown = {k: claims.get(k) for k in ("oid", "appid", "azp", "tid", "aud", "idtyp", "sub")}
@@ -364,6 +367,21 @@ def _create_database(server: str) -> None:
             rt.close()
 
 
+def _gone(exc: Exception) -> bool:
+    """Whether az answered that what it was asked about does not exist."""
+    return "NotFound" in str(exc) or "Not Found" in str(exc)
+
+
+def _az_delete(*args: str) -> None:
+    """A delete of what may be gone already (an earlier teardown got that far): the caller reads
+    back whether it is. Any other refusal is raised."""
+    try:
+        _az(*args)
+    except RuntimeError as exc:
+        if not _gone(exc):
+            raise
+
+
 def _wait_gone(workspace: str, group: str) -> None:
     """Block until the workspace no longer exists (its delete is long-running), bounded."""
     deadline = time.monotonic() + _AZ_TIMEOUT_S
@@ -382,7 +400,7 @@ def _wait_gone(workspace: str, group: str) -> None:
                 timeout=120,
             )
         except RuntimeError as exc:
-            if "NotFound" in str(exc) or "Not Found" in str(exc) or "ResourceNotFound" in str(exc):
+            if _gone(exc):
                 return
             raise
         time.sleep(15)
@@ -404,11 +422,13 @@ def _teardown(lane: dict[str, str]) -> None:
         # --no-wait, then poll the workspace itself: az's own wait reads the operation's status at
         # subscription scope, which the CI principal (rights on the group only) may not, so the
         # delete went through while the step reported a failure.
-        _az("synapse", "workspace", "delete", "-n", workspace, "-g", group, "--yes", "--no-wait")
+        _az_delete(
+            "synapse", "workspace", "delete", "-n", workspace, "-g", group, "--yes", "--no-wait"
+        )
         _wait_gone(workspace, group)
 
     def delete_storage() -> None:
-        _az("storage", "account", "delete", "-n", storage, "-g", group, "--yes")
+        _az_delete("storage", "account", "delete", "-n", storage, "-g", group, "--yes")
         _storage_gone(storage, group)
 
     steps = [(f"delete workspace {workspace}", delete_workspace)]
@@ -417,7 +437,9 @@ def _teardown(lane: dict[str, str]) -> None:
         steps.append(
             (
                 f"delete role assignments on {storage}",
-                lambda: _az("role", "assignment", "delete", "--scope", lane["storage_scope"]),
+                lambda: _az_delete(
+                    "role", "assignment", "delete", "--scope", lane["storage_scope"]
+                ),
             )
         )
     steps.append((f"delete storage account {storage}", delete_storage))
@@ -430,7 +452,7 @@ def _storage_gone(storage: str, group: str) -> None:
     try:
         _az("storage", "account", "show", "-n", storage, "-g", group, "-o", "none", timeout=120)
     except RuntimeError as exc:
-        if "NotFound" in str(exc) or "Not Found" in str(exc) or "ResourceNotFound" in str(exc):
+        if _gone(exc):
             return
         raise
     raise RuntimeError(f"storage account {storage} still exists after its delete")
@@ -555,19 +577,21 @@ def _provision() -> tuple[dict[str, str], str, str, str]:
             "-o",
             "none",
         )
-        key = _az(
-            "storage",
-            "account",
-            "keys",
-            "list",
-            "-n",
-            storage,
-            "-g",
-            resource_group,
-            "--query",
-            "[0].value",
-            "-o",
-            "tsv",
+        key = masked(
+            _az(
+                "storage",
+                "account",
+                "keys",
+                "list",
+                "-n",
+                storage,
+                "-g",
+                resource_group,
+                "--query",
+                "[0].value",
+                "-o",
+                "tsv",
+            )
         )
         # The account key -- not --auth-mode login -- for the filesystem and upload: those run
         # seconds after the role assignment, well inside its propagation window. The key never

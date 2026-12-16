@@ -146,8 +146,7 @@ async def read(state: Any, table: dict, given: dict | None, tree: exp.Expr) -> A
     they land. ``tree`` is the statement the read is for (the caller's, REQ-913), which may set
     its row limit: read before the first await, so a later change to it cannot reach the read."""
     from provisa.api.org_runtime import sources_of
-    from provisa.core.ir_types import to_ir
-    from provisa.mongodb.pipeline_table import PipelineRead
+    from provisa.mongodb.pipeline_table import PipelineRead, landed_columns
 
     source_id = table["source_id"]
     driver = state.source_pools.of(sources_of(state)).get(source_id)
@@ -167,9 +166,7 @@ async def read(state: Any, table: dict, given: dict | None, tree: exp.Expr) -> A
         await stream.close()
     if limit is not None:
         rows = rows[:limit]
-    return PipelineRead(
-        rows=rows, columns=[(c["column_name"], to_ir(c["data_type"])) for c in outputs]
-    )
+    return PipelineRead(rows=rows, columns=landed_columns(state, outputs))
 
 
 def parameters_of(columns: list[dict]) -> list[dict]:

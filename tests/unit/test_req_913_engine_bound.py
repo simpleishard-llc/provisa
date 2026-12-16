@@ -275,15 +275,62 @@ def test_a_url_engine_binds_as_its_driver_does(
 
 
 @pytest.mark.parametrize("dialect", ["saphana", "db2"])
-def test_hana_and_db2_bind_their_values_in_order(dialect: str) -> None:
+def test_hana_and_db2_bind_a_value_used_twice_and_out_of_order(dialect: str) -> None:
     """hdbcli and ibm_db declare ``qmark``, each in an extra of its own, so the form is written
-    here without its driver. Both dialects refuse a value used twice or out of order by name."""
+    here without its driver: each ``?`` takes the value its parameter names."""
     from provisa.transpiler.transpile import Lowered
 
-    tree = _tree("SELECT a FROM t WHERE a = $1 AND b > $2 AND d <> 'x%'")
-    text, params = runtime_args(Lowered(tree, dialect).bound(bind_style.QMARK, ["x", 7]))
-    assert text.replace('"', "") == "SELECT a FROM t WHERE a = ? AND b > ? AND d <> 'x%'"
-    assert params == ["x", 7]
+    text, params = runtime_args(
+        Lowered(_tree(_TWO_VALUES), dialect).bound(bind_style.QMARK, [7, "x"])
+    )
+    assert text.replace('"', "").replace(" ESCAPE '\\'", "") == (
+        "SELECT a FROM t WHERE a = ? AND b > ? AND c <> '$2' AND d LIKE 'x%' AND e <> '?' AND f = ?"
+    )
+    assert params == ["x", 7, "x"]
+
+
+@pytest.mark.parametrize(
+    ("dialect", "paged", "bound"),
+    [
+        ("saphana", "LIMIT ? OFFSET ?", ["x", 3, 2]),
+        ("db2", "OFFSET ? ROWS FETCH FIRST ? ROWS ONLY", ["x", 2, 3]),
+    ],
+)
+def test_hana_and_db2_bind_a_paging_clauses_values(
+    dialect: str, paged: str, bound: list[object]
+) -> None:
+    """Db2 writes the offset before the count, so each marker takes the value its parameter names."""
+    from provisa.transpiler.transpile import Lowered
+
+    tree = _tree("SELECT a FROM t WHERE a = $3 ORDER BY a LIMIT $1 OFFSET $2")
+    text, params = runtime_args(Lowered(tree, dialect).bound(bind_style.QMARK, [3, 2, "x"]))
+    assert text.endswith(paged)
+    assert params == bound
+
+
+def test_hanas_null_safe_comparison_binds_its_value_at_each_marker() -> None:
+    """The form names each operand more than once, so its parameter is bound more than once."""
+    from provisa.transpiler.transpile import Lowered
+
+    tree = _tree("SELECT a FROM t WHERE b > $2 AND a IS NOT DISTINCT FROM $1")
+    text, params = runtime_args(Lowered(tree, "saphana").bound(bind_style.QMARK, ["x", 7]))
+    assert text.count("?") == 4
+    assert params == [7, "x", "x", "x"]
+
+
+@pytest.mark.parametrize("dialect", ["saphana", "db2"])
+def test_hana_and_db2_text_names_each_parameter(dialect: str) -> None:
+    """The text written without values (a plan's kept text) tells ``$1`` from ``$2``."""
+    from provisa.transpiler.transpile import Lowered
+
+    one, other = (
+        Lowered(_tree(sql), dialect).text()
+        for sql in (
+            "SELECT a FROM t WHERE a = $1 AND b = $2",
+            "SELECT a FROM t WHERE a = $2 AND b = $1",
+        )
+    )
+    assert one != other
 
 
 def test_a_url_engine_statement_without_values_is_run_as_its_text(
@@ -409,7 +456,9 @@ class _TypingBigQuery:
 
         del sql
         dry = bool(job_config.dry_run)
-        self.sent.append((dry, [p.to_api_repr() for p in job_config.query_parameters]))
+        # The request as it leaves: read back as objects, a null array is an empty one. A dry run
+        # sent no parameter has no such key.
+        self.sent.append((dry, job_config.to_api_repr()["query"].get("queryParameters", [])))
         if not dry:
             return _BigQueryJob()
         if self.refusal is not None:
@@ -464,21 +513,55 @@ def test_bigquery_sends_a_null_and_an_empty_list_with_the_statements_own_type() 
     ]
 
 
+def test_bigquery_sends_a_null_for_a_list_as_a_null_list() -> None:
+    """A null where the statement takes a list is sent as a null array of the statement's own
+    type, which answers as PostgreSQL's null array does; the client's own form is an empty one."""
+    bigquery = pytest.importorskip("google.cloud.bigquery")
+    client = _TypingBigQuery([bigquery.ArrayQueryParameter("p1", "STRING", [])])
+    _bigquery_runtime(client).run_arrow("SELECT ARRAY_LENGTH(@p1)", {"p1": None})
+    null_list = {
+        "name": "p1",
+        "parameterType": {"type": "ARRAY", "arrayType": {"type": "STRING"}},
+        "parameterValue": {},
+    }
+    assert client.sent == [(True, []), (False, [null_list])]
+
+
 @pytest.mark.parametrize("value", [None, []], ids=["null", "empty list"])
-@pytest.mark.parametrize("answer", ["no type", "the other kind", "refused"])
+def test_bigquery_is_not_sent_a_value_the_statement_does_not_hold(value: object) -> None:
+    """The list of a comparison written as its answer (``bigquery_lists.without_values``) has no
+    parameter left in the statement: it is not sent, and no type is asked for it. Its name in a
+    text is no parameter."""
+    pytest.importorskip("google.cloud.bigquery")
+    client = _TypingBigQuery([])
+    _bigquery_runtime(client).run_arrow("SELECT FALSE, '@p1', @p2", {"p1": value, "p2": "x"})
+    two = {
+        "name": "p2",
+        "parameterType": {"type": "STRING"},
+        "parameterValue": {"value": "x"},
+    }
+    assert client.sent == [(False, [two])]
+
+
+@pytest.mark.parametrize(
+    ("answer", "value"),
+    [
+        pytest.param("no type", None, id="no type-null"),
+        pytest.param("no type", [], id="no type-empty list"),
+        pytest.param("the other kind", [], id="the other kind-empty list"),
+        pytest.param("refused", None, id="refused-null"),
+        pytest.param("refused", [], id="refused-empty list"),
+    ],
+)
 def test_bigquery_refuses_by_name_a_value_the_statement_gives_no_type(
     value: object, answer: str
 ) -> None:
-    """A null or an empty list whose type the statement does not say is refused, the parameter
-    named, as a statement the engine refuses; the statement is never run."""
+    """A null or an empty list whose type the statement does not say, or an empty list where it
+    takes a single value, is refused, the parameter named, as a statement the engine refuses; the statement is never run."""
     bigquery = pytest.importorskip("google.cloud.bigquery")
     from provisa.federation.engine import build_bigquery_engine
 
-    other = (
-        bigquery.ArrayQueryParameter("p2", "STRING", [])
-        if value is None
-        else bigquery.ScalarQueryParameter("p2", "STRING", None)
-    )
+    other = bigquery.ScalarQueryParameter("p2", "STRING", None)
     client = _TypingBigQuery(
         [other] if answer == "the other kind" else [],
         refusal="UNNEST of an untyped parameter" if answer == "refused" else None,

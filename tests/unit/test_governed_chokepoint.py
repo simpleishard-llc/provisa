@@ -173,6 +173,7 @@ _ENGINE_TERMINALS = frozenset(
         "execute_engine_sync",
         "execute_engine_arrow",
         "execute_engine_stream",
+        "execute_engine_read",
         "execute_pg_engine_passthrough",
         "ctas_redirect",
         "write_result_file",
@@ -270,7 +271,8 @@ class _Backend:
     def _run(self, _state, statement, *_a, **_kw):
         raise _Ran(getattr(statement, "text", statement))
 
-    execute_sync = execute_arrow = execute_stream = ctas_redirect = write_result_file = _run
+    execute_sync = execute_arrow = execute_stream = execute_read = _run
+    ctas_redirect = write_result_file = _run
 
 
 def _runtime():
@@ -289,6 +291,8 @@ async def _call(terminal: str, statement, **kw):
     tree = sqlglot.parse_one(statement, read="duckdb")
     if terminal == "execute_engine":
         return await rt.execute_engine(tree, **kw)
+    if terminal == "execute_engine_read":
+        return rt.execute_engine_read(tree, kept=True, **kw)
     return getattr(rt, terminal)(tree, **kw)
 
 
@@ -297,6 +301,7 @@ _READ_TERMINALS = (
     "execute_engine_sync",
     "execute_engine_arrow",
     "execute_engine_stream",
+    "execute_engine_read",
 )
 
 

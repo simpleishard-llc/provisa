@@ -267,25 +267,31 @@ def test_a_repeated_statement_is_lowered_and_keyed_once_not_per_execution(pgwire
     """Lowering the governed statement to catalog-physical SQL and deriving its routing key are
     functions of the statement text and the role's compilation context — not of the bound values —
     so a statement executed again with other values re-derives neither."""
+    import provisa.compiler.prepared as prepared
     import provisa.compiler.sql_rewrite as sql_rewrite
-    import provisa.compiler.compiled_query_cache as compiled_query_cache
+    import provisa.observability.stage_trace as stage_trace
 
     b = pgwire_pg_backend
     sql = f"SELECT id, region FROM {b['schema']}.{b['table']} WHERE id = $1 AND 7 = 7"
     lowered: list[str] = []
     digested: list[str] = []
     first_run: list[tuple[int, int]] = []
-    real_normalize = sql_rewrite.normalized_tables
-    real_digest = compiled_query_cache.sql_shape_digest
+    real_normalize, real_redact = sql_rewrite.normalized_tables, stage_trace.redact_sql
+    real_digest = prepared._shape_digest_from_tree
 
     def _normalize(tree, ctx):
         lowered.append(tree.sql(dialect="postgres"))
         return real_normalize(tree, ctx)
 
-    def _digest(text, tree=None):
-        if not compiled_query_cache.digest_held(text):  # derived now, not answered from the memo
-            digested.append(text)
-        return real_digest(text, tree)
+    # A shape digest is derived from the statement's tree, or from its text where there is no tree
+    # (``compiled_query_cache.sql_shape_digest``): both are counted.
+    def _digest(tree):
+        digested.append(tree.sql(dialect="postgres"))
+        return real_digest(tree)
+
+    def _redact(text):
+        digested.append(text)
+        return real_redact(text)
 
     async def _run():
         conn = await _client(b["port"])
@@ -297,14 +303,17 @@ def test_a_repeated_statement_is_lowered_and_keyed_once_not_per_execution(pgwire
             await conn.close()
 
     sql_rewrite.normalized_tables = _normalize
-    compiled_query_cache.sql_shape_digest = _digest
+    prepared._shape_digest_from_tree = _digest
+    stage_trace.redact_sql = _redact
     try:
         rows = asyncio.run(_run())
     finally:
         sql_rewrite.normalized_tables = real_normalize
-        compiled_query_cache.sql_shape_digest = real_digest
+        prepared._shape_digest_from_tree = real_digest
+        stage_trace.redact_sql = real_redact
     assert rows == [[(1, "us-east")], [(3, "eu-west")], [(2, "us-west")]]
     # The first execution lowers the statement (its catalog-physical and its direct form) and
-    # digests its shape for the routing key; the two that follow, with other values, do neither.
-    assert first_run[0][0] == 2 and first_run[0][1] >= 1
-    assert [(len(lowered), len(digested))] == first_run
+    # digests its shape twice: as written, for its parsed form, and as lowered, for the routing
+    # key. The two that follow, with other values, do neither.
+    assert first_run == [(2, 2)], digested
+    assert (len(lowered), len(digested)) == first_run[0], digested

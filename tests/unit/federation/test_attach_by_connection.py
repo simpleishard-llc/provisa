@@ -61,6 +61,7 @@ def _row(source_id: str, path: str, **other) -> dict:
         "federation_hints": {},
         "mapping": {},
         "max_live_concurrency": None,
+        "pool_max": 10,  # REQ-1909: a sources row always carries it
         "download_from": None,
         **other,
     }

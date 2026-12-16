@@ -10,10 +10,21 @@
 
 """The QuickBooks Online source type (REQ-2251)."""
 
-# Requirements: REQ-2251
+# Requirements: REQ-2251, REQ-2282
 from __future__ import annotations
 
+from typing import Any
+
+from provisa.core.registration_tags import SuppliedTags, declared_prose
 from provisa.core.source_type_descriptor import SourceDescriptor
+
+
+def _supplied_tags(table: Any, manifest: Any) -> SuppliedTags:  # no code: manifest is None
+    """An entity's prose columns are natural language (REQ-2282)."""
+    from provisa.quickbooks.entities import PROSE, entity
+
+    return declared_prose(table, PROSE, entity(table.table_name).name)
+
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
     SourceDescriptor(
@@ -23,5 +34,6 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         adapter_fetch=True,
         materialize_only=True,
         path_columns="resolved",
+        supplied_tags=_supplied_tags,
     ),
 )

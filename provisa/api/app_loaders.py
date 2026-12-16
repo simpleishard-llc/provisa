@@ -636,6 +636,12 @@ async def apply_configuration(
         await _resolve_pk_from_sources()
         await _track_config_foreign_keys(config)  # REQ-2400
         await _rebuild_schemas()
+        # REQ-2282: its natural_language columns can be searched from now on, and are embedded in the
+        # background.
+        from provisa.vector import text_runtime
+
+        if await text_runtime.configuration_applied(state):
+            text_runtime.start(state, None)
         # REQ-2185 (TERMS ARE EMBEDDED AS THEY CHANGE): the glossary terms the configuration declared,
         # approved, retired or redefined are embedded in the background.
         from provisa.api.admin.glossary_router import embed_terms

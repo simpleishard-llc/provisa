@@ -222,11 +222,10 @@ def _partition(name: str, arguments: dict[str, tuple[Any, Any]]) -> Any:
 async def read(state: Any, table: dict, given: dict | None) -> Any:
     """Read ``table`` with the arguments ``given`` and return its checked rows."""
     from provisa.api.org_runtime import sources_of
-    from provisa.core.ir_types import to_ir
     from provisa.cosmosdb.fetch import CosmosConnection, iter_query_batches
     from provisa.federation.registry_view import registered_source
     from provisa.mongodb.pipeline_rows import OutputColumn, project
-    from provisa.mongodb.pipeline_table import PipelineRead
+    from provisa.mongodb.pipeline_table import PipelineRead, landed_columns
 
     name = table["table_name"]
     container, query, parameters, partition = plan(table, given)
@@ -250,4 +249,4 @@ async def read(state: Any, table: dict, given: dict | None) -> Any:
         ]
 
     rows = await asyncio.to_thread(_run)
-    return PipelineRead(rows=rows, columns=[(c.name, to_ir(c.data_type)) for c in outputs])
+    return PipelineRead(rows=rows, columns=landed_columns(state, table["columns"]))

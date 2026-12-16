@@ -12,9 +12,10 @@
 
 The postgres extension gives each attached database a pool of up to 18 connections that connects
 past its limit ('force'), so a worker could hold far more connections to a source than its
-max_live_concurrency allows: the live permits cap queries, not connections. A capped source's pool
-holds ``max_live_concurrency // workers`` and waits for a free connection; a cap below the worker
-count is refused by name, at save and at attach.
+max_live_concurrency allows: the live permits cap queries, not connections. Every source's pool
+holds ``min(pool_max, max_live_concurrency // workers)`` (``pool_max`` with no cap) and waits for a
+free connection (amended 2026-12-15); a cap below the worker count is refused by name, at save and
+at attach.
 """
 
 # Requirements: REQ-1909
@@ -41,7 +42,7 @@ def workers(monkeypatch):
     return _set
 
 
-def _pg(cap: int | None) -> Source:
+def _pg(cap: int | None, pool_max: int = 10) -> Source:
     return Source(
         id="orders-pg",
         type=SourceType.postgresql,
@@ -50,6 +51,7 @@ def _pg(cap: int | None) -> Source:
         database="orders",
         username="reader",
         max_live_concurrency=cap,
+        pool_max=pool_max,
     )
 
 
@@ -78,9 +80,16 @@ def test_a_capped_source_is_attached_with_its_share_and_waits(workers):
     assert details["pool_max_connections"] == 3
 
 
-def test_an_uncapped_source_is_attached_as_the_extension_builds_it(workers):
+def test_an_uncapped_source_is_attached_with_its_pool_max(workers):
+    """Amended 2026-12-15: the extension's own pool opens one connection per engine thread on a
+    parallel scan; an uncapped source's pool is its pool_max, and waits."""
     workers(2)
-    assert "pool_max_connections" not in DuckDBPostgresConnector().details(_pg(None))
+    assert DuckDBPostgresConnector().details(_pg(None, pool_max=7))["pool_max_connections"] == 7
+
+
+def test_a_capped_source_never_holds_more_than_its_pool_max(workers):
+    workers(2)
+    assert DuckDBPostgresConnector().details(_pg(8, pool_max=3))["pool_max_connections"] == 3
 
 
 def test_the_attach_refuses_a_cap_below_the_worker_count(workers):
@@ -231,6 +240,7 @@ def _walk_attaches(monkeypatch, row_cap: int | None) -> list[dict]:
         "replicate": None,
         "load_protected": False,
         "max_live_concurrency": row_cap,
+        "pool_max": 10,
         "download_from": None,
         "cache_ttl": None,
     }
@@ -266,9 +276,8 @@ def test_a_runtime_registered_capped_source_is_attached_with_its_pool_capped(wor
     assert attached["pool_max_connections"] == 2
 
 
-def test_a_runtime_registered_uncapped_source_is_attached_as_the_extension_builds_it(
-    workers, monkeypatch
-):
+def test_a_runtime_registered_uncapped_source_is_attached_with_its_pool_max(workers, monkeypatch):
+    """Amended 2026-12-15: the shims carry the row's pool_max, the uncapped source's pool."""
     workers(2)
     [attached] = _walk_attaches(monkeypatch, None)
-    assert "pool_max_connections" not in attached
+    assert attached["pool_max_connections"] == 10

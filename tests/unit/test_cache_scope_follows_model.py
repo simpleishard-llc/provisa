@@ -37,6 +37,7 @@ from provisa.cache.raw_sql import encode_rows_entry
 from provisa.cache.tenancy import cache_tenant, invalidate_tables
 from provisa.core.request_context import current_env, current_org
 from tests.unit.test_response_cache_shared import FakeCacheStore
+from tests.helpers import live_read
 
 VIEW_READ = 'SELECT "id", "amount" FROM "sales"."open_orders"'
 ROLE = "analyst"
@@ -49,8 +50,10 @@ class _IndexedStore(FakeCacheStore):
         super().__init__()
         self._by_table: dict[tuple[str | None, int], set[str]] = {}
 
-    async def set(self, key, data, ttl, tenant_id=None, table_ids=None) -> bool:
-        kept = await super().set(key, data, ttl, tenant_id=tenant_id, table_ids=table_ids)
+    async def set(self, key, data, ttl, tenant_id=None, table_ids=None, reads=()) -> bool:
+        kept = await super().set(
+            key, data, ttl, tenant_id=tenant_id, table_ids=table_ids, reads=reads
+        )
         for table_id in table_ids or ():
             self._by_table.setdefault((tenant_id, table_id), set()).add(self._k(key, tenant_id))
         return kept
@@ -79,6 +82,7 @@ async def _write(worker: _Worker, key: str, rows: list[dict]) -> None:
         ttl=60,
         table_ids={7},
         org_id=cache_tenant(worker),
+        reads=[live_read()],
     )
 
 

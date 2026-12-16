@@ -308,6 +308,7 @@ class _StagingEngine(_Engine):
 
     def __init__(self) -> None:
         self.landed: list[dict] = []
+        self.engine = self  # the connected engine, whose dialect types its shape
         self.runs: list[str] = []
 
     async def land_source_table(self, **kw):
@@ -363,6 +364,6 @@ async def test_a_source_that_reports_no_types_takes_its_shape_from_the_engine(pi
     pipeline.route = Route.DIRECT
     engine = _StagingEngine()
     await view_build_sql(_view(), engine)
-    assert engine.runs == ["SELECT * FROM (SELECT id, home FROM governed) AS _shape LIMIT 0"]
+    assert engine.runs == ["SELECT * FROM (SELECT id, home FROM governed) AS _mv_probe LIMIT 0"]
     assert pipeline.routed[-1][2]["route_hint"] == "engine"
     assert engine.landed[0]["columns"] == [("id", "integer"), ("home", "text")]

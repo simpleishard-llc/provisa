@@ -39,8 +39,9 @@ Where the paths DISAGREE today (the findings; the one rule's answer is the regis
    values on the row stream, and ``double`` whatever the driver said on the other two).
 2. A 32-bit integer column: the row stream and the materialised path give ``int64`` (inferred
    from Python ints); Airport gives ``int32`` (from the driver's type).
-3. A result with no rows: the row stream and the materialised path give every column the
-   ``null`` type; Airport gives the same types as a result with rows.
+3. A result with no rows: the materialised path gives every column the ``null`` type; Airport
+   gives the same types as a result with rows. The row stream types each column from the type
+   its driver described (``null`` only for a column with no described type).
 """
 
 # Requirements: REQ-1961
@@ -355,9 +356,42 @@ def test_the_row_stream_without_a_shape(reported, money):
     }
 
 
-@pytest.mark.parametrize("reported", ["postgres", "duckdb", "none"])
-def test_the_row_stream_of_a_result_with_no_rows_without_a_shape(reported):
-    schema, _batches = arrow_batches_from_rows(_Stream([], _DRIVER_TYPES[reported]))
+@pytest.mark.parametrize(
+    "reported, money",
+    [("postgres", pa.float64()), ("duckdb", pa.decimal128(18, 2))],
+)
+def test_the_row_stream_of_a_result_with_no_rows_is_typed_from_its_described_columns(
+    reported, money
+):
+    """A result with no rows is typed from the column types its driver described, by the one
+    rule (``core.catalog_types.column_arrow_type``), as an uncached read of it is: never Arrow
+    null for a column the driver typed."""
+    schema, batches = arrow_batches_from_rows(_Stream([], _DRIVER_TYPES[reported]))
+    assert _types(schema) == {
+        **_AGREED,
+        "i": pa.int32(),
+        "money": money,
+        "ratio": pa.float64(),
+    }
+    assert list(batches) == []
+
+
+def test_a_kept_postgres_read_with_no_rows_types_the_columns_the_shape_does_not():
+    """A governed read whose shape types only some columns: the rest are typed from the
+    column types Postgres described, not Arrow null."""
+
+    class _Kept(_Stream):
+        def __init__(self) -> None:
+            super().__init__([], ["int4", "numeric", "text"])
+            self.column_names = ["id", "total", "label"]
+
+    schema, _batches = arrow_batches_from_rows(_Kept(), shape=[("id", RegisteredType("bigint"))])
+    assert _types(schema) == {"id": pa.int64(), "total": pa.float64(), "label": pa.string()}
+
+
+def test_the_row_stream_of_a_result_with_no_rows_and_no_described_types():
+    """With no rows and no type described for a column, nothing says what it is: Arrow null."""
+    schema, _batches = arrow_batches_from_rows(_Stream([], None))
     assert _types(schema) == _NULLS  # finding 3
 
 
@@ -469,7 +503,12 @@ def test_the_engine_streams_of_flight_and_airport_are_read_as_declared():
     from provisa.api.flight import server
 
     flat = " ".join(inspect.getsource(server).split())  # whatever the call's line breaks
-    assert "declared_arrow_stream( arrow_schema, batch_gen, self._result_shape_of(plan)" in flat
+    assert flat.count("self._as_declared_arrow(plan, ") == 2  # the direct stream and the engine's
+    assert "shape = self._result_shape_of(plan)" in flat
+    # The engine's batches are cast to the declared shape, then only an undeclared unsized
+    # decimal the engine gives as text is read as floating point (REQ-1867).
+    assert "schema, batches = declared_arrow_stream(schema, batches, shape)" in flat
+    assert "return decimal_text_as_doubles(schema, batches, stream.column_types)" in flat
     assert inspect.getsource(query).count("= _declared_engine_stream(state, plan)") == 2
 
 
@@ -598,9 +637,10 @@ def test_flights_direct_stream_is_typed_by_the_plans_result_shape():
 
     source = " ".join(inspect.getsource(server).split())  # whatever the calls' line breaks
     assert "return None if kept is None else kept.now()" in source  # no loop crossing
-    assert "stream, shape=self._result_shape_of(plan)" in source  # the direct stream
-    # and both buffered reads, and the engine stream's column transform answer (REQ-2131)
-    assert source.count("shape=self._result_shape_of(plan)") == 4
+    # the direct stream and the engine's, a column transform's answer among them (REQ-2131)
+    assert "shape = self._result_shape_of(plan)" in source
+    assert "arrow_batches_from_rows(stream, shape=shape, " in source
+    assert source.count("shape=self._result_shape_of(plan)") == 2  # both buffered reads
 
 
 # --- the catalog lists what a read returns -----------------------------------------------------------

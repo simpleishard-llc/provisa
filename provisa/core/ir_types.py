@@ -754,6 +754,14 @@ class CalendarText(str):
 
     iso_text: str
 
+    @property
+    def ir_type(self) -> str:
+        """``date``, ``timestamp`` or, where its clock is followed by an offset, ``timestamptz``."""
+        _day, _, clock = self.removesuffix(" BC").partition(" ")
+        if not clock:
+            return "date"
+        return "timestamptz" if "+" in clock or "-" in clock else "timestamp"
+
 
 #: PostgreSQL's ISO DateStyle text of a date or timestamp: year, month, day, then the clock, the
 #: UTC offset (``+00``, ``+05:30``, ``-04:56:02``) and the era.

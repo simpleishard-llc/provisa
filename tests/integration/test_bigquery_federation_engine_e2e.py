@@ -15,6 +15,7 @@ zero-copy. Skipped without GCP creds (GOOGLE_CLOUD_PROJECT + GOOGLE_APPLICATION_
 
 from __future__ import annotations
 
+import asyncio
 import os
 from types import SimpleNamespace
 
@@ -49,6 +50,14 @@ from provisa.federation.bigquery_runtime import BigQueryFederationRuntime  # noq
 from provisa.transpiler.transpile import transpile  # noqa: E402
 from tests.integration.live_teardown import none_remain, run_every, run_name  # noqa: E402
 from tests.helpers import ALL_DATA_CAPABILITIES, registry_write_ops, registry_write_returns_rows  # noqa: E402
+from tests.quantified import (  # noqa: E402
+    COMPARED,
+    QUANTIFIED,
+    asked_of,
+    in_postgresql,
+    named,
+    wrong_answers,
+)
 
 _PROJ = os.environ.get("GOOGLE_CLOUD_PROJECT", "")
 _ADMIN = {
@@ -232,8 +241,15 @@ async def test_bigquery_types_a_null_and_an_empty_list_by_the_statement(runtime)
     assert ids("id NOT IN UNNEST(@p1) AND id < @p2", {"p1": [], "p2": 3}) == [1, 2]
     with pytest.raises(BadRequest, match="parameter p1"):
         runtime.run_arrow("SELECT x FROM UNNEST(@p1) AS x", {"p1": []})
+    # A null list is sent as one, which UNNEST reads as an empty one.
+    assert ids("region IN UNNEST(@p1)", {"p1": None}) == []
+    assert ids("CAST(@p1 AS ARRAY<STRING>) IS NULL", {"p1": None}) == [1, 2, 3]
+    # BigQuery reads an empty list sent to it as a null one (bigquery_lists.without_values tells
+    # the two apart before it is sent).
+    assert ids("CAST(@p1 AS ARRAY<STRING>) IS NULL", {"p1": []}) == [1, 2, 3]
+    assert ids("id IN UNNEST(@p1)", {"p1": [None, 3]}) == [3]
     with pytest.raises(BadRequest, match="parameter p1"):
-        ids("region IN UNNEST(@p1)", {"p1": None})
+        ids("region = @p1", {"p1": []})
 
 
 #: A bound list, what it holds, and PostgreSQL's answer over ``_listed``'s rows (1 west, 2 a null,
@@ -326,6 +342,92 @@ async def test_bigquery_reads_a_bound_list_as_postgresql_does(
         assert [row[3] for row in rows] == [a is None for a in said_all]
     finally:
         await driver.close()
+
+
+async def _in_bigquery(runtime, reader: str, statements: list[str], values: list) -> list:
+    """What BigQuery answers each statement over ``COMPARED``, run as the engine runs it or as
+    the source's own driver does; a refusal is its message."""
+    from provisa.executor.drivers.bigquery import BigQueryDriver
+    from provisa.federation.engine import build_bigquery_engine
+    from provisa.transpiler.bind_style import BIGQUERY
+    from provisa.transpiler.transpile import transpile_bound
+
+    backend = build_bigquery_engine().backend
+    backend._runtime = runtime
+    driver = BigQueryDriver()
+    await driver.connect("", 0, _PROJ, "", "")
+
+    async def run(statement: str) -> list[tuple] | str:
+        said = named(statement, f'"{_PROJ}"."{_DS}"."quantified_{{}}"')
+        try:
+            if reader == "source":
+                bound = transpile_bound(said, "bigquery", BIGQUERY, values, generated=False)
+                return [tuple(row) for row in (await driver.execute(bound)).rows]
+            tree = backend.lower_physical(backend.statement(said), generated=False)
+            bound = backend.bound_physical(tree, values)
+            table = await asyncio.to_thread(
+                backend.execute_arrow, SimpleNamespace(config=None), bound
+            )
+            return [tuple(row.values()) for row in table.to_pylist()]
+        except Exception as refused:  # noqa: BLE001 -- shown beside the answer it was to give
+            return f"{type(refused).__name__}: {str(refused).split('Location:')[0]}"
+
+    try:
+        return list(await asyncio.gather(*map(run, statements)))
+    finally:
+        await driver.close()
+
+
+@pytest.fixture(scope="module")
+def compared(runtime):
+    """The runtime, ``COMPARED``'s tables landed in it."""
+    asyncio.run(_land_compared(runtime))
+    return runtime
+
+
+async def _land_compared(runtime) -> None:
+    for table, (columns, rows) in COMPARED.items():
+        names = [name for name, _ in columns]
+        await runtime.land_table(
+            schema=_DS,
+            table=f"quantified_{table}",
+            columns=columns,
+            rows=[dict(zip(names, row)) for row in rows],
+        )
+
+
+async def _answers_alike(runtime, reader: str, statements: list[str], values: list) -> None:
+    expected = await in_postgresql(statements, values)
+    answered = await _in_bigquery(runtime, reader, statements, values)
+    assert not (wrong := wrong_answers(statements, expected, answered)), wrong
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reader", ["engine", "source"])
+@pytest.mark.parametrize(("predicates", "values"), QUANTIFIED)
+async def test_bigquery_answers_a_quantified_comparison_as_postgresql_does(
+    compared, predicates, values, reader
+):
+    """REQ-913: each comparison with ANY and ALL of a list or of a query's rows says of every row,
+    and keeps as a filter and as its negation, what PostgreSQL does of the same rows."""
+    statements = asked_of(predicates)
+    if reader == "source":
+        statements = statements[:1]
+    await _answers_alike(compared, reader, statements, values)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reader", ["engine", "source"])
+async def test_bigquery_compares_an_aggregate_with_a_list_as_postgresql_does(compared, reader):
+    """REQ-913: an aggregate is compared with the elements of a written list, and is a member of a
+    bound one, as PostgreSQL says."""
+    statements = [
+        "SELECT k, max(n) > ANY(ARRAY[2, 3]) AS a, max(n) <= ALL(ARRAY[2, NULL]::bigint[]) AS b, "
+        "max(n) = ANY($1) AS c FROM {p} AS p GROUP BY k ORDER BY k",
+        "SELECT k FROM {p} AS p GROUP BY k HAVING max(n) >= ALL(ARRAY[1, 3]) ORDER BY k",
+    ]
+    await _answers_alike(compared, reader, statements[:1], [[1, 5]])
+    await _answers_alike(compared, reader, statements[1:], [])
 
 
 @pytest.mark.asyncio
@@ -421,3 +523,39 @@ async def test_whether_a_table_is_landed_is_read_from_the_regions_listing(runtim
             await broken.landed_table_exists(schema=_DS, table="lte_landed")
     finally:
         broken.close()
+
+
+@pytest.mark.parametrize("reader", ["engine", "source"])
+def test_a_request_that_ends_early_cancels_its_bigquery_job(runtime, reader):
+    """REQ-2282, REQ-1905: the job its deadline cut is stopped, as BigQuery's own record of it
+    says. The statement reads no table, so it bills nothing."""
+    import time
+
+    from provisa.core.connection_loop import connection_loop
+    from provisa.executor.drivers.bigquery import BigQueryDriver
+    from tests.bound_statements import authored
+
+    each = "UNNEST(GENERATE_ARRAY(1, 1000000))"
+    sql = f"SELECT COUNT(*) AS held_{reader} FROM {each} AS a, {each} AS b, {each} AS c"
+    driver = BigQueryDriver()
+    driver._client = runtime.connection
+
+    async def read() -> None:
+        if reader == "engine":
+            runtime.run_arrow(sql)
+        else:
+            await driver.execute(authored(sql, "bigquery", driver.bind_style))
+
+    with connection_loop() as loop, pytest.raises(TimeoutError):
+        loop.run(read(), timeout=6)
+    ends = time.monotonic() + 30
+    while True:
+        [job, *_] = [
+            j
+            for j in runtime.connection.list_jobs(max_results=50)
+            if f"held_{reader}" in (getattr(j, "query", None) or "")
+        ]
+        if job.state == "DONE" or time.monotonic() > ends:
+            break
+        time.sleep(0.5)
+    assert job.state == "DONE" and job.error_result["reason"] == "stopped"

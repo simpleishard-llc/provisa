@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
@@ -78,6 +78,7 @@ def _mock_httpx_response(status_code: int, body: dict) -> MagicMock:
     """Build a minimal mock httpx.Response."""
     resp = MagicMock()
     resp.status_code = status_code
+    resp.headers = {}
     resp.json.return_value = body
     if status_code >= 400:
         resp.raise_for_status.side_effect = httpx.HTTPStatusError(
@@ -104,7 +105,7 @@ class TestABACHook:
 
         mock_resp = _mock_httpx_response(200, {"approved": True, "reason": "ok"})
 
-        with patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=mock_resp):
+        with patch("httpx.Client.post", return_value=mock_resp):
             response = await hook.evaluate(request)
 
         assert response.approved is True
@@ -118,7 +119,7 @@ class TestABACHook:
 
         mock_resp = _mock_httpx_response(200, {"approved": False, "reason": "policy violation"})
 
-        with patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=mock_resp):
+        with patch("httpx.Client.post", return_value=mock_resp):
             response = await hook.evaluate(request)
 
         assert response.approved is False
@@ -131,8 +132,7 @@ class TestABACHook:
         request = _make_request()
 
         with patch(
-            "httpx.AsyncClient.post",
-            new_callable=AsyncMock,
+            "httpx.Client.post",
             side_effect=httpx.ConnectError("connection refused"),
         ):
             response = await hook.evaluate(request)
@@ -147,8 +147,7 @@ class TestABACHook:
         request = _make_request()
 
         with patch(
-            "httpx.AsyncClient.post",
-            new_callable=AsyncMock,
+            "httpx.Client.post",
             side_effect=httpx.ConnectError("connection refused"),
         ):
             response = await hook.evaluate(request)
@@ -171,11 +170,11 @@ class TestABACHook:
         captured_payload: dict = {}
         mock_resp = _mock_httpx_response(200, {"approved": True, "reason": ""})
 
-        async def _capture_post(url, *, json=None, timeout=None):  # noqa: A002
+        def _capture_post(url, *, json=None, headers=None, timeout=None):  # noqa: A002
             captured_payload.update(json or {})
             return mock_resp
 
-        with patch("httpx.AsyncClient.post", new_callable=AsyncMock, side_effect=_capture_post):
+        with patch("httpx.Client.post", side_effect=_capture_post):
             await hook.evaluate(request)
 
         assert captured_payload.get("user") == "bob"
@@ -229,7 +228,7 @@ class TestABACHook:
 
         mock_resp = _mock_httpx_response(403, {"approved": False})
 
-        with patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=mock_resp):
+        with patch("httpx.Client.post", return_value=mock_resp):
             response = await hook.evaluate(request)
 
         # HTTP error triggers exception path → fallback=allow
@@ -248,8 +247,7 @@ class TestABACHook:
 
         # Trigger three consecutive failures to open the breaker
         with patch(
-            "httpx.AsyncClient.post",
-            new_callable=AsyncMock,
+            "httpx.Client.post",
             side_effect=httpx.ConnectError("refused"),
         ):
             for _ in range(3):

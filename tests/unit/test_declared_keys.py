@@ -345,6 +345,7 @@ _DRIVERS = {
     "mysql": (bind_style.FORMAT, "mysql"),
     "mariadb": (bind_style.FORMAT, "mysql"),
     "sqlserver": (bind_style.QMARK, "tsql"),
+    "oracle": (bind_style.NUMERIC, "oracle"),
 }
 
 
@@ -404,6 +405,27 @@ async def test_mysql_sql_server_and_cockroachdb_declare_their_keys_in_informatio
     # Only a one-column unique key is an alternate key of its own.
     assert keys is not None and keys.alternate_columns == frozenset({"tag"})
     assert catalog.statements
+
+
+async def test_oracle_declares_its_keys_in_its_dictionary_views():
+    catalog = _Catalog(
+        {
+            "IN ('P', 'U')": [
+                ("P", "SYS_C001", "ID"),
+                ("U", "PETS_PAIR", "A"),
+                ("U", "PETS_PAIR", "B"),
+            ],
+            "constraint_type = 'R'": [("OWNER_ID", "OWNERS", "ID")],
+            "nullable = 'N'": [("ID",)],
+        },
+        "oracle",
+    )
+    assert await declared_keys(catalog, "oracle", "src", "zoo", "pets") == DeclaredKeys(
+        primary_key=("ID",),
+        unique=(UniqueKey("PETS_PAIR", ("A", "B")),),
+        foreign=(ForeignKey("OWNER_ID", "OWNERS", "ID"),),
+        not_null=frozenset({"ID"}),
+    )
 
 
 async def test_a_composite_primary_key_is_read_in_key_order_and_a_unique_index_is_not_a_key(

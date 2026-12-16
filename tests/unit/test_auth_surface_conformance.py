@@ -40,6 +40,8 @@ from provisa.auth.models import AuthIdentity
 from provisa.auth.wiring import build_auth_provider
 from tests.platform_plane import platform_db
 
+pytestmark = pytest.mark.usefixtures("no_access_stamps")
+
 _JWT_SECRET = "conformance-signing-key-at-least-32-bytes"
 _PASSWORD = "s3cret"
 _USERNAME = "alice"

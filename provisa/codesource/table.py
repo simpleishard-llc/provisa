@@ -113,7 +113,7 @@ async def apply_at_first_read(model_db: Any, org_id: str, source_id: str, manife
     from sqlalchemy import select
 
     from provisa.core import model_change
-    from provisa.core.registration_tags import apply_supplied
+    from provisa.core.registration_tags import apply_supplied, recorded
     from provisa.core.repositories import table as table_repo
     from provisa.core.schema_org import registered_tables
 
@@ -127,7 +127,11 @@ async def apply_at_first_read(model_db: Any, org_id: str, source_id: str, manife
     ):
         waiting = (
             await conn.execute_core(
-                select(registered_tables.c.id, registered_tables.c.table_name).where(
+                select(
+                    registered_tables.c.id,
+                    registered_tables.c.table_name,
+                    registered_tables.c.source_tags,
+                ).where(
                     registered_tables.c.source_id == source_id,
                     registered_tables.c.source_tags_applied.is_(False),
                 )
@@ -135,9 +139,14 @@ async def apply_at_first_read(model_db: Any, org_id: str, source_id: str, manife
         ).fetchall()
         for row in waiting:
             async with conn.transaction():
-                if await table_repo.claim_source_tags(conn, row.id):
-                    table = {"source_id": source_id, "table_name": row.table_name}
-                    await apply_supplied(conn, row.id, source_id, supplied_by(manifest, table), ())
+                table = {"source_id": source_id, "table_name": row.table_name}
+                supplied = supplied_by(manifest, table)
+                # REQ-2282: what its configuration said was removed, recorded until now.
+                removed = recorded(row.source_tags)
+                if await table_repo.claim_source_tags(
+                    conn, row.id, supplied.recorded_with(removed)
+                ):
+                    await apply_supplied(conn, row.id, source_id, supplied.without(removed), ())
     _settled.add((org_id, source_id))
 
 
@@ -270,10 +279,9 @@ async def read_each(
     a read of it with its own arguments calls it without one."""
     from provisa.api.org_runtime import sources_of
     from provisa.codesource.source import context_for, prepare
-    from provisa.core.ir_types import to_ir
     from provisa.federation.registry_view import registered_source
     from provisa.mongodb.pipeline_rows import OutputColumn, project
-    from provisa.mongodb.pipeline_table import PipelineRead
+    from provisa.mongodb.pipeline_table import PipelineRead, landed_columns
 
     name = table["table_name"]
     source = await registered_source(state, table["source_id"], sources_of(state))
@@ -313,7 +321,7 @@ async def read_each(
         ]
 
     rows = await asyncio.to_thread(_run)
-    return PipelineRead(rows=rows, columns=[(c.name, to_ir(c.data_type)) for c in outputs])
+    return PipelineRead(rows=rows, columns=landed_columns(state, table["columns"]))
 
 
 def _loaded(

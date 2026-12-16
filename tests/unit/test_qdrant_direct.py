@@ -522,7 +522,10 @@ def test_the_padded_side_of_a_governed_outer_join_reads_its_join_conditions():
 def _state(driver):
     from types import SimpleNamespace
 
-    return SimpleNamespace(source_pools=handed(SimpleNamespace(get=lambda source_id: driver)))
+    return SimpleNamespace(
+        source_pools=handed(SimpleNamespace(get=lambda source_id: driver)),
+        federation_engine=SimpleNamespace(dialect="duckdb"),
+    )
 
 
 async def test_a_part_is_read_live_as_rows_for_the_engine(qdrant):

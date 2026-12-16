@@ -136,10 +136,9 @@ def governed_table_scan_stream(
             # the engine executes — mirrors the identical fixes in provisa/pgwire/server.py,
             # provisa/api/flight/server.py, provisa/api/rest/cypher_router.py, provisa/grpc/server.py.
             from provisa.federation.query_residency import (
-                ensure_resident,
                 ensure_rows_resident,
+                make_resident,
                 pushdown_row_materialize,
-                put_on_plan,
             )
 
             async def _prep_residency() -> set[str]:
@@ -152,14 +151,7 @@ def governed_table_scan_stream(
                 )
 
             run_on_connection_loop(_prep_residency())
-            put_on_plan(
-                plan,
-                run_on_connection_loop(
-                    ensure_resident(
-                        state, plan.sources, reader_role=plan.role_id, table_ids=plan.table_ids
-                    )
-                ),
-            )
+            run_on_connection_loop(make_resident(state, plan))
             # REQ-1909: the permits ride the batch generator until the scan is fully pulled.
             permits = acquire_plan_permits(state, plan)
             schema, batch_gen = _declared_engine_stream(state, plan)
@@ -261,9 +253,8 @@ def governed_table_scan_schema(
         # row_materialize source not yet landed fails here identically to the streaming path above
         # — same fix required.
         from provisa.federation.query_residency import (
-            ensure_resident,
-            put_on_plan,
             ensure_rows_resident,
+            make_resident,
             pushdown_row_materialize,
         )
 
@@ -277,14 +268,7 @@ def governed_table_scan_schema(
             )
 
         run_on_connection_loop(_prep_residency())
-        put_on_plan(
-            plan,
-            run_on_connection_loop(
-                ensure_resident(
-                    state, plan.sources, reader_role=plan.role_id, table_ids=plan.table_ids
-                )
-            ),
-        )
+        run_on_connection_loop(make_resident(state, plan))
         from provisa.federation.live_concurrency import acquire_plan_permits
 
         # REQ-1909: binding the probe reads the live source too; held only while it opens.

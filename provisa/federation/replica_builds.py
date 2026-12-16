@@ -231,6 +231,31 @@ async def build_replica(state: Any, key: ReplicaKey, progress: Progress) -> Buil
 async def _build_own(state: Any, key: ReplicaKey, progress: Progress) -> BuildOutcome:
     """:func:`build_replica` for a table's own replica."""
     from provisa.api.org_runtime import sources_of
+    from provisa.federation.replica_probe import gated_by_probe, source_token
+
+    read = sources_of(state)  # REQ-1914: as the model this build reads its source by has them
+    source, table, sources = await _model_row(state, key)
+    await refuse_moved_source(read, source.id)
+    if not gated_by_probe(source):
+        return await _build_whole_copy(state, key, progress, source, table, sources, read)
+    # REQ-855: asked before the source is read, so a change made while it is read is one a later
+    # probe finds. Kept with the copy: a gated read compares the probe's answer with it.
+    token = await source_token(state, source, table, sources)
+    outcome = await _build_whole_copy(state, key, progress, source, table, sources, read)
+    return replace(outcome, source_token=token)
+
+
+async def _build_whole_copy(
+    state: Any,
+    key: ReplicaKey,
+    progress: Progress,
+    source: Any,
+    table: Any,
+    sources: list[Any],
+    read: "SourcesRead | None",
+) -> BuildOutcome:
+    """The build of :func:`build_replica`, for the table's own replica in this region; its source
+    read as the model ``read`` is of."""
     from provisa.events.app_wiring import build_adapter_loaders, build_keyed_adapter_loaders
     from provisa.events.land_lock import land_lock
     from provisa.events.nodes import source_node
@@ -239,9 +264,6 @@ async def _build_own(state: Any, key: ReplicaKey, progress: Progress) -> BuildOu
     from provisa.federation.residency import resolve_landing_args
     from provisa.federation.source_vault import org_vault
 
-    read = sources_of(state)  # REQ-1914: as the model this build reads its source by has them
-    source, table, sources = await _model_row(state, key)
-    await refuse_moved_source(read, source.id)
     # REQ-2113: a source given its file by download reads the org's copy; the copy is fetched
     # again first when the table's TTL has lapsed since it was made.
     from provisa.core.source_downloads import refetched

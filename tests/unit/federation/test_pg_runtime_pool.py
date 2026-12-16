@@ -38,6 +38,10 @@ class _FakeCursor:
         self.con.executed.append(sql)
         if self.con.raise_on_execute:
             raise self.con.raise_on_execute
+        if sql == "SHOW TimeZone":  # psycopg2: the session's TimeZone, one text row
+            self.description = [("TimeZone", 25)]
+            self._rows = [("UTC",)]
+            return
         self.description = [("id", 23)]  # psycopg2: (name, type_code OID, ...) — int4
         self._rows = [(1,), (2,)]
 
@@ -55,6 +59,12 @@ class _FakeCursor:
     def close(self) -> None:
         self.closed = True
 
+    def __enter__(self) -> "_FakeCursor":  # psycopg2: a cursor is a context manager
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.close()
+
 
 class _FakeConnection:
     def __init__(self, dsn: str) -> None:
@@ -71,6 +81,9 @@ class _FakeConnection:
 
     def commit(self) -> None:
         self.committed = True
+
+    def rollback(self) -> None:
+        pass
 
     def cancel(self) -> None:  # psycopg2 connection.cancel(), used by the request deadline
         self.cancelled = True
@@ -92,7 +105,7 @@ def fake_psycopg2(monkeypatch):
 
     monkeypatch.setattr(pg_runtime_mod.psycopg2, "connect", _connect)
     # A fake cursor is no psycopg2 cursor, which is all register_type accepts.
-    monkeypatch.setattr(pg_runtime_mod, "_read_as_postgresql_writes", lambda _cur: None)
+    monkeypatch.setattr(pg_runtime_mod, "read_as_postgresql_writes", lambda _cur: None)
     monkeypatch.setattr(pg_runtime_mod.psycopg2.pool.AbstractConnectionPool, "_connect", None)
     # psycopg2.pool.AbstractConnectionPool._connect calls the real psycopg2.connect internally
     # (module-level, not through our patched attribute lookup on psycopg2), so patch it directly
@@ -163,8 +176,8 @@ def test_run_sync_discards_connection_on_setup_failure(fake_psycopg2) -> None:
 
     # Force the borrowed connection's cursor.execute to raise.
     borrowed = rt._read_pool.getconn()
-    borrowed.raise_on_execute = RuntimeError("boom")
     rt._read_pool.putconn(borrowed)
+    borrowed.raise_on_execute = RuntimeError("boom")
 
     with pytest.raises(RuntimeError, match="boom"):
         rt.run_sync(pg("SELECT id FROM t"))
@@ -265,8 +278,8 @@ def test_run_discards_connection_on_failure(fake_psycopg2) -> None:
     made_after_init = len(fake_psycopg2)
 
     borrowed = rt._read_pool.getconn()
-    borrowed.raise_on_execute = RuntimeError("boom")
     rt._read_pool.putconn(borrowed)
+    borrowed.raise_on_execute = RuntimeError("boom")
 
     with pytest.raises(RuntimeError, match="boom"):
         asyncio.run(rt.run(pg("SELECT id FROM t")))
@@ -346,8 +359,8 @@ def test_a_raise_that_is_not_an_exception_during_a_read_still_gives_the_slot_bac
     rt = _runtime(fake_psycopg2)
     for call in (lambda sql: rt.run_sync(pg(sql)), lambda sql: asyncio.run(rt.run(pg(sql)))):
         borrowed = rt._read_pool.getconn()
-        borrowed.raise_on_execute = _KeyboardStop()  # type: ignore[assignment]
         rt._read_pool.putconn(borrowed)
+        borrowed.raise_on_execute = _KeyboardStop()  # type: ignore[assignment]
         with pytest.raises(_KeyboardStop):
             call("SELECT id FROM t")
         assert borrowed.closed  # cut mid-statement: discarded, never reused
@@ -373,21 +386,20 @@ def test_a_borrowed_raw_connection_goes_back_when_its_handle_cannot_be_built(
 ) -> None:
     rt = _runtime(fake_psycopg2)
     borrowed = rt._read_pool.getconn()
-    rt._read_pool.putconn(borrowed)  # this fake has no backend pid: building the handle fails
+    rt._read_pool.putconn(borrowed)  # this fake has no socket: building the handle fails
     with pytest.raises(AttributeError):
         rt.borrow_raw()
     assert borrowed.closed and _all_slots_free(rt)
 
 
-def test_the_arrow_pool_keeps_its_count_when_a_connect_fails() -> None:
-    from provisa.federation.pg_runtime import _AdbcConnectionPool
+def test_the_arrow_pool_keeps_its_count_when_a_connect_fails(monkeypatch) -> None:
+    from adbc_driver_postgresql import dbapi as adbc_pg
 
-    pool = _AdbcConnectionPool.__new__(_AdbcConnectionPool)
-    import threading
+    from provisa.federation.pg_runtime import _AdbcConnectionPool
 
     made: list[object] = []
 
-    def _connect() -> object:
+    def _connect(*_: Any, **__: Any) -> object:
         if not made:
             made.append(None)
             raise RuntimeError("server unreachable")
@@ -395,12 +407,8 @@ def test_the_arrow_pool_keeps_its_count_when_a_connect_fails() -> None:
         made.append(con)
         return con
 
-    pool._connect = _connect  # type: ignore[attr-defined]
-    pool._maxconn = 1
-    pool._pool = []
-    pool._created = 0
-    pool._lock = threading.Lock()
-    pool._not_empty = threading.Condition(pool._lock)
+    monkeypatch.setattr(adbc_pg, "connect", _connect)
+    pool = _AdbcConnectionPool("postgresql://fake/db", minconn=0, maxconn=1)
     with pytest.raises(RuntimeError, match="server unreachable"):
         pool.getconn()
     con = pool.getconn()  # the failed connect did not use up the pool's one connection
@@ -464,6 +472,9 @@ class _FakeAdbcCursor:
         # ADBC dbapi: a statement outside autocommit opens a transaction
         if not self.con.autocommit:
             self.con.in_transaction = True
+
+    def executescript(self, operation: str) -> None:
+        self.execute(operation)
 
     def fetch_arrow_table(self) -> Any:
         import pyarrow as pa

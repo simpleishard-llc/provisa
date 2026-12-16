@@ -351,6 +351,12 @@ Use the configured LLM to generate a one-sentence description of a single column
 
 Pending creation requests, visible to callers holding the relevant create capability. Used when a member without `create_relationship` or `create_view` submits a request that a rights-holder must approve. A relationship request is listed for the users whose `create_relationship` right reaches the domain of its source or target table, and for the user who made it.
 
+### Approval hook
+
+#### `approvalHook → ApprovalHookStatusType!`
+
+Whether an [approval hook](security.md#abac-approval-hook) is in force (`configured`) and whether its scope is every registered table (`coversAll`). The table and source forms show it beside the approval flag. Requires `table_registration` or `source_registration`.
+
 ---
 
 ## Mutations
@@ -363,7 +369,7 @@ Register a new data source. An id that exists is refused (`schema.source_id_take
 
 #### `updateSource(input: SourceInput!) → MutationResult`
 
-Update an existing source's connection details, description, and config, then provision it again on the bound engine, rebuild the schemas and reconcile its landed tables, so a source saved under one engine is served by one swapped to since. Tears down and re-attaches the pgwire endpoint for file/SharePoint sources so a path change takes effect immediately. Requires `source_registration`.
+Update an existing source's connection details, description, and config, then provision it again on the bound engine, rebuild the schemas and reconcile its landed tables, so a source saved under one engine is served by one swapped to since. Tears down and re-attaches the pgwire endpoint for file/SharePoint sources so a path change takes effect immediately. `approvalHook` left out keeps the stored flag; null is refused (`schema.source_setting_null`). Requires `source_registration`.
 
 #### `deleteSource(id: String!) → MutationResult`
 
@@ -389,9 +395,9 @@ Mark a source load-protected (scheduled-refresh-only). Requires at least one gat
 
 Set the per-source GraphQL naming convention.
 
-#### `updateSourceAllowedDomains(sourceId: String!, allowedDomains: [String!]!) → MutationResult`
+#### `updateSourceAllowedDomains(sourceId: String!, allowedDomains: [String!]!, approvalHook: Boolean) → MutationResult`
 
-Set which domains may use a source (empty list = unrestricted). Requires `source_registration`.
+Set which domains may use a source (empty list = unrestricted) and, when `approvalHook` is given, whether its tables require approval from the [approval hook](security.md#abac-approval-hook). Requires `source_registration`.
 
 #### `stageKaggleDataset(token, owner, ref, idPrefix) → KaggleStageResultType`
 
@@ -419,7 +425,7 @@ Register several tables in one action. Each input is registered by `registerTabl
 
 #### `updateTable(input: TableInput!) → MutationResult`
 
-Update an existing table's alias, description, column metadata, MV settings, live-delivery config and the settings the input carries (`gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules`, `draft`), in one transaction, so a refusal of any one saves nothing. A setting left out, of the table or of one of its columns, keeps its stored value. Null, or an empty list, clears it; null for a setting that cannot be empty (`enableAggregates`, `materialize`) is refused by name (`schema.table_setting_null`). Requires `table_registration`.
+Update an existing table's alias, description, column metadata, MV settings, live-delivery config and the settings the input carries (`gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules`, `approvalHook`, `draft`), in one transaction, so a refusal of any one saves nothing. A setting left out, of the table or of one of its columns, keeps its stored value. Null, or an empty list, clears it; null for a setting that cannot be empty (`enableAggregates`, `materialize`, `approvalHook`) is refused by name (`schema.table_setting_null`). Requires `table_registration`.
 
 The input carries the `version` the table was read at (the `version` field of `tables`). The update is refused, and stores nothing, when it names no version (`schema.version_missing`) or when the table changed after that version (`schema.version_stale`, whose `params.changed` names what changed). A change to the table's write grants refuses only an update that carries `writeGrants`. The answer's `params.version` is the version to send with the next update.
 

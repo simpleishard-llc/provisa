@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from typing import Any
 
-_STATS_ALIAS = "_provisa_stats"
+_STATS_ALIAS = "_stats_over"
 
 
 def _stats_max_rows() -> int:

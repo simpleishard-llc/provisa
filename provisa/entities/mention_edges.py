@@ -36,6 +36,7 @@ from sqlalchemy import select
 from provisa.core.schema_org import entity_text_edges
 from provisa.entities.edge_derivation import ROW_ROLES, row_key_columns
 from provisa.entities.graph import MENTIONS, EdgeType
+from provisa.entities.reading import once
 from provisa.entities.text.patterns import ENTITY
 
 if TYPE_CHECKING:
@@ -160,6 +161,7 @@ async def stating_mentions(conn: "Connection") -> list[dict]:
     return mention_rows(documents, await _mentioned(conn)) if documents else []
 
 
+@once
 async def stating(conn: "Connection") -> list[dict]:
     """Everything that states entity edges: the relationships under a confirmed term edge
     (``edge_derivation.stating_relationships``) and the document texts."""

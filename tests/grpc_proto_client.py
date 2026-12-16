@@ -57,11 +57,20 @@ def compile_proto(proto_text: str) -> DescriptorPool:
     return pool
 
 
-def role_descriptor_pool(base_url: str, role: str) -> tuple[DescriptorPool, ServiceDescriptor]:
-    """Fetch ``role``'s published ``.proto`` and return its pool and data service descriptor."""
-    resp = httpx.get(f"{base_url}/data/proto/{role}", headers={"X-Provisa-Role": role}, timeout=30)
+def role_descriptor_pool(
+    base_url: str, role: str, credential: dict[str, str] | None = None
+) -> tuple[DescriptorPool, ServiceDescriptor]:
+    """Fetch ``role``'s published ``.proto`` and return its pool and data service descriptor.
+    ``credential``: the headers of a caller a secured deployment signed in."""
+    headers = {"X-Provisa-Role": role, **(credential or {})}
+    resp = httpx.get(f"{base_url}/data/proto/{role}", headers=headers, timeout=30)
     resp.raise_for_status()
-    pool = compile_proto(resp.text)
+    return data_service(resp.text)
+
+
+def data_service(proto_text: str) -> tuple[DescriptorPool, ServiceDescriptor]:
+    """A published ``.proto``'s pool and its data service descriptor."""
+    pool = compile_proto(proto_text)
     fdp = descriptor_pb2.FileDescriptorProto()
     pool.FindFileByName("provisa.proto").CopyToProto(fdp)
     service_name = next(s.name for s in fdp.service if s.name.endswith("Service"))

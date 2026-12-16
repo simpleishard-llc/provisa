@@ -160,6 +160,7 @@ class SourceType:  # REQ-012
     sentinel_path: str | None = None  # REQ-1148: freshness marker URL
     download_from: str | None = None  # REQ-2113: where its file is downloaded from
     freshness_gate: bool = False  # REQ-860: gate reads on the source's freshness decision
+    approval_hook: bool = False  # REQ-204: the approval hook is asked for its every table
     gql_naming_convention: str | None = None
     path: str | None = None
     allowed_domains: list[str] = strawberry.field(default_factory=list)
@@ -497,6 +498,16 @@ class RoleTtlType:  # REQ-1907
 
 
 @strawberry.type
+class ApprovalHookStatusType:  # REQ-204, REQ-247
+    """What the table and source forms say beside the approval flag: whether the deployment has an
+    approval hook configured (a flag set without one is kept for when it has), and whether the
+    hook's scope is every table, flagged or not."""
+
+    configured: bool
+    covers_all: bool
+
+
+@strawberry.type
 class RootFieldsType:  # REQ-194, REQ-627
     """The custom root fields a table served in a Hasura preset is read by, each served under
     that exact name; null = the name composed from the table's root field."""
@@ -669,6 +680,7 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     stored_product_ids: strawberry.Private[list[str] | None] = None
     enable_aggregates: bool = False
     enable_group_by: bool = False
+    approval_hook: bool = False  # REQ-204: the approval hook is asked for it
     can_deploy_to_db: bool = False
     live: LiveDeliveryConfigType | None = None
     delta: DeltaConfigType | None = None  # REQ-874: incremental-reload declaration
@@ -1131,7 +1143,7 @@ class AvailableColumnType:  # REQ-533
     # registering it applies; ColumnInput.suppliedTags keeps only some of them.
     supplied_tags: list[str] = strawberry.field(default_factory=list)
     # REQ-1982: where a document source's nested field is read from (dot notation); None for a
-    # top-level field.
+    # top-level field. REQ-2069: the field a Jira form's column reads; None for a fixed column.
     path: str | None = None
     # REQ-1965: the hidden attributes of a natively array/struct/map column, recorded with the
     # column at registration. Not part of the API: the registration form is not offered them.
@@ -1406,6 +1418,9 @@ class SourceInput:  # REQ-012
     register_table_from_file: bool = False
     table_domain_id: str | None = None
     freshness_gate: bool = False  # REQ-860
+    # REQ-204: the approval hook is asked for its every table. Left out (UNSET), a create has it off
+    # and an update keeps the stored one; null is refused.
+    approval_hook: bool | None = strawberry.UNSET
     cdc: SourceCdcConfigInput | None = None  # REQ-824: source-level CDC transport
 
 
@@ -1829,6 +1844,7 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     gql_naming_convention: str | None = strawberry.UNSET
     role_ttl: list[RoleTtlInput] | None = strawberry.UNSET  # REQ-1907: the whole list
     root_fields: RootFieldsInput | None = strawberry.UNSET  # REQ-194, REQ-627: the whole set
+    approval_hook: bool | None = strawberry.UNSET  # REQ-204: the approval hook is asked for it
     replicate: int | None = strawberry.UNSET  # REQ-826: null inherits the source's value
     write_grants: list[WriteGrantInput] | None = strawberry.UNSET  # REQ-2074: the whole set
     # REQ-1934, REQ-2109: row rules of this table (table_id is the table being saved), saved with

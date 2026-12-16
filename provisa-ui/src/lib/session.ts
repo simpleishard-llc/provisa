@@ -39,7 +39,7 @@ export const SESSION_KEYS = [
 /** UI state saved per control plane and org (REQ-2008) that must not outlive the session that
  * saved it either: on sign-out it goes from every control plane and org it was saved under. */
 export const SESSION_SCOPED_KEYS = [
-  // REQ-1349: the remembered subnav item is one identity's preference. Two people sharing a browser
+  // REQ-1349: the remembered page of each section is one identity's preference. Two people sharing a browser
   // profile sign in one at a time, so the key needs no per-login namespace — but it must not survive
   // the handover: the previous identity's remembered tab can name a route the next one has no right
   // to, and entering the group on it lands on the denial page.

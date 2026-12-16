@@ -899,7 +899,21 @@ Google refuses a search under `gmail.metadata`, so `mail_content: headers` with 
 | `tasks` | `tasks` | `Tasks.ReadWrite` |
 | every source | `userinfo.email` | `offline_access`, `User.Read` |
 
-For the organisation shape, Microsoft needs the application permissions `Mail.Read` and `User.Read.All`, plus `Calendars.ReadWrite` and `Tasks.ReadWrite.All` for calendars and tasks. Google's service account is authorised for the scopes in `DELEGATED_SCOPES`, which also include directory user and group-member read.
+For the organisation shape, Microsoft needs the application permissions `Mail.Read` and `User.Read.All`, plus `Calendars.ReadWrite` and `Tasks.ReadWrite.All` for calendars and tasks.
+
+For Google, a super administrator authorises the service account's client ID in the Admin console, under Security → Access and data control → API controls → Manage Domain Wide Delegation. Enter the scopes that the organisation's sources use, separated by commas:
+
+| Used for | Scope to authorise |
+| --- | --- |
+| Mail, `mail_content: full` | `https://www.googleapis.com/auth/gmail.readonly` |
+| Mail, `mail_content: headers` | `https://www.googleapis.com/auth/gmail.metadata` |
+| Calendar | `https://www.googleapis.com/auth/calendar.calendarlist.readonly` and `https://www.googleapis.com/auth/calendar.events` |
+| Tasks | `https://www.googleapis.com/auth/tasks` |
+| `mailboxes: everyone` | `https://www.googleapis.com/auth/admin.directory.user.readonly` |
+| `mailboxes: group` | `https://www.googleapis.com/auth/admin.directory.group.member.readonly` |
+| A file source that reads a user's Google Drive (`gdrive_subject`) with the same service account | `https://www.googleapis.com/auth/drive.readonly` |
+
+Google matches each scope exactly. A broader scope does not cover a narrower one: with only `https://www.googleapis.com/auth/drive` authorised, a source that asks for `drive.readonly` is refused. A new authorisation can take up to 24 hours to apply.
 
 **Refresh and freshness.** The probe types these sources take are `hash` and `none`, and their loader supplies the change token:
 
@@ -910,9 +924,11 @@ For the organisation shape, Microsoft needs the application permissions `Mail.Re
 
 A check that cannot be made asks for a read; it never reports "unchanged". Calendar and task tables are read whole at each refresh. The mail replicas of a Microsoft 365 or Google Workspace source are kept in place: each part of a mailbox is written as it arrives and can be queried at once. A Google Workspace source that narrows by `mail_search` is read again whole on every refresh, because only Google can say what a search matches.
 
-**Writes.** `INSERT`, `UPDATE` and `DELETE` on `events`, `event_attendees` and `tasks` go to the provider through one write path for both types. An `UPDATE` or `DELETE` names its rows by `provider`, `account` and `id`; an attendee is named by `event_id` and `address`. One occurrence of a series is named by `series_id` and `original_start_at`. A write that sets a column outside the table's writable set is refused by name. Google writes with `sendUpdates=all` when `calendar_send_updates` is on and `sendUpdates=none` when it is off. Microsoft Graph cannot make such a change silently, so a change to a meeting's attendees is refused, naming the setting.
+**Writes.** `INSERT`, `UPDATE` and `DELETE` on `events`, `event_attendees` and `tasks` go to the provider through one write path for both types. An `UPDATE` or `DELETE` names its rows by `provider`, `account` and `id`; an attendee is named by `event_id` and `address`. One occurrence of a series is named by `series_id` and `original_start_at`. Google gives an occurrence of an all-day series a day and no time, so it is named by `series_id` and `original_start_date`. Microsoft gives every occurrence an `original_start_at`, all-day ones included, and refuses `original_start_date` by name. A write that sets a column outside the table's writable set is refused by name. Google writes with `sendUpdates=all` when `calendar_send_updates` is on and `sendUpdates=none` when it is off. Microsoft Graph cannot make such a change silently, so a change to a meeting's attendees is refused, naming the setting.
 
 **Exclusions.** Mail is read only; no statement changes a mailbox. `calendars`, `task_lists` and every mail table take no writes. Gmail's Spam and Trash are left out unless `mail_include_spam_trash` is on. Google's Tasks API keeps only the day a task is due, and has no reminder.
+
+Google's `tasks` table holds the tasks assigned to the account from Google Docs or Google Chat as well as its own. `assignment_info` says where an assigned task came from.
 
 #### QuickBooks Online {: #quickbooks }
 
@@ -1415,8 +1431,8 @@ All sources share a common set of fields.
 | `password` | No | `""` | Password; use `${env:VAR}` or `${secret:NAME}` rather than a literal (see below) |
 | `path` | No | `null` | File path or cloud URI for file-based and object/lake sources |
 | `base_url` | No | `null` | Base URL for OpenAPI sources |
-| `pool_min` | No | `1` | Minimum connection pool size |
-| `pool_max` | No | `5` | Maximum connection pool size |
+| `pool_min` | No | `1` | Fewest connections each worker process keeps open to this source |
+| `pool_max` | No | `10` | Most connections each worker process opens to this source; see [Connections to a source](how-to-scale.md#connections-to-a-source) |
 | `use_pgbouncer` | No | `false` | Route connections through PgBouncer |
 | `pgbouncer_port` | No | `6432` | PgBouncer port |
 | `cache_enabled` | No | `true` | Enable API response caching |

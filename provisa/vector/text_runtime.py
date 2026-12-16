@@ -13,6 +13,7 @@
 * :func:`tag_changed` -- the tag hook: tagging a column declares its companion table and starts
   embedding it in the background, removing the tag drops it.
 * :func:`table_registered` -- the registration hook: a table that comes with the tag starts too.
+* :func:`configuration_applied` -- the same for the tables a configuration loads.
 * :func:`refresh_all` -- one refresh of every companion: reconciled against the tags (any route
   that removed a tag or a table is caught here), then the rows new or changed since the last one
   read and embedded (:mod:`provisa.vector.text_refresh`). Run by the scheduler every
@@ -39,7 +40,10 @@ from __future__ import annotations
 import functools
 import logging
 import threading
-from collections.abc import Sequence
+import time
+from collections import Counter
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
@@ -82,6 +86,14 @@ _DOING: dict[tuple[str, str], threading.Lock] = {}
 FULL_CHECK_AGAIN_S = 60.0
 
 
+@dataclass(frozen=True)
+class _StoreTable:
+    """A store table by the names it is looked up by."""
+
+    schema_name: str
+    table_name: str
+
+
 class MaterializationStore:
     """The org's materialization store, as the entity hubs and link tables are written to it
     (``provisa.api._entity_tables.entity_store``): each statement a tree (REQ-913).
@@ -105,6 +117,10 @@ class MaterializationStore:
         if self._pgvector:
             statement = lower(statement, "postgres", pgvector=True)
         return await self._inner.read(statement)
+
+    async def exists(self, schema_name: str, table_name: str) -> bool:
+        """Whether the store holds the table, from its own catalog."""
+        return await self._inner.exists(_StoreTable(schema_name, table_name))
 
     @property
     def takes_arrow(self) -> bool:
@@ -211,13 +227,28 @@ async def table_registered(state: Any, pool: Any, table_id: int) -> None:  # REQ
         start(state, table_id)
 
 
-def start(state: Any, table_id: int, *, full: bool = False) -> None:  # REQ-2282
-    """Start a refresh of table ``table_id``'s companions in the background, a ``full`` check of
-    every text when asked; the caller never waits for it."""
+async def configuration_applied(state: Any) -> bool:  # REQ-2282
+    """The configuration's registration hook: every ``natural_language`` column of the tables it
+    loaded has its companion declared, as a table registered in the admin does, so it can be
+    searched at once. Whether there is one; the caller starts its embedding, or leaves it to the
+    org's next scheduled refresh."""
+    from provisa.entities.text.scope import load_targets
+
+    async with state.model_db.acquire() as conn:
+        tagged = await load_targets(conn)
+    if tagged:
+        await _reconcile(state, companion_store(state), tagged)
+    return bool(tagged)
+
+
+def start(state: Any, table_id: int | None, *, full: bool = False) -> None:  # REQ-2282
+    """Start a refresh of table ``table_id``'s companions (None: every table's) in the
+    background, a ``full`` check of every text when asked; the caller never waits for it."""
     from provisa.core.connection_loop import spawn_background
 
     _ask(table_id, full=full)
-    spawn_background(_do_asked(state), name=f"{JOB_ID}:table_{table_id}")
+    of = "every_table" if table_id is None else f"table_{table_id}"
+    spawn_background(_do_asked(state), name=f"{JOB_ID}:{of}")
 
 
 def _bound() -> tuple[str, str]:
@@ -695,6 +726,7 @@ async def searchable(  # REQ-2282
                     column_sql=_quoted(column),
                     key_sql=tuple(_quoted(s) for s in key_sql if s is not None),
                     state="faked" if state_of == "faked" else "plain",
+                    source=None if target.sections else target.source_id,
                     link=_link_ref(ctx, metas, target.domain_id),
                 ),
             )
@@ -713,6 +745,145 @@ def caller_read(state: Any, role: str) -> Any:
     return read
 
 
+def caller_admit(state: Any, role: str) -> Any:
+    """Raises the refusal ``role`` would get for a statement, which is not run."""
+    from provisa.pgwire._pipeline import admit_read
+
+    async def admit(sql: str) -> None:
+        await admit_read(sql, role, state)
+
+    return admit
+
+
+async def source_kinds(conn: Any, ids: Sequence[str]) -> dict[str, tuple[str, dict]]:
+    """The type and the federation hints of each of the sources ``ids`` in service, as registered.
+    One deleted (REQ-2248: retired, under a key of its own) is not among them."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import sources
+
+    rows = await conn.execute_core(
+        select(sources.c.id, sources.c.type, sources.c.federation_hints).where(
+            sources.c.id.in_(ids) & sources.c.retired.is_(False)
+        )
+    )
+    return {r.id: (r.type, r.federation_hints) for r in rows.fetchall()}
+
+
+#: How the sources every org is seeded with are named: Provisa's own tables and its views.
+_OWN_SOURCE = "Provisa"
+
+
+def display_names(kinds: dict[str, tuple[str, dict]]) -> dict[str, str]:
+    """What each of a search's sources is called: the label of its brand or type in the source
+    picker, numbered in the order given where two have the same one (REQ-2282, HOW A DATABASE IS
+    NAMED)."""
+    from provisa.api.admin.source_types import shown_label
+    from provisa.core.models import BUILT_IN_SOURCE_IDS
+
+    labels = {
+        source: _OWN_SOURCE if source in BUILT_IN_SOURCE_IDS else shown_label(kind, hints)
+        for source, (kind, hints) in kinds.items()
+    }
+    alike = Counter(labels.values())
+    given: Counter[str] = Counter()
+    names = {}
+    for source, label in labels.items():
+        given[label] += 1
+        names[source] = label if alike[label] == 1 else f"{label} {given[label]}"
+    return names
+
+
+async def _names_of(state: Any, columns: Sequence["SearchColumn"]) -> dict[str | None, str | None]:
+    """The name of each source of ``columns``, in their order; None for the reference library. A
+    source deleted while this process still serves the model that holds it has none."""
+    found = list(dict.fromkeys(c.source for c in columns))
+    ids = [s for s in found if s is not None]
+    if not ids:
+        return dict.fromkeys(found)
+    async with state.model_db.acquire() as conn:
+        kinds = await source_kinds(conn, ids)
+    named = display_names({source: kinds[source] for source in ids if source in kinds})
+    return {s: None if s is None else named[s] for s in found if s is None or s in named}
+
+
+@dataclass(frozen=True)
+class _Search:
+    """One question as ``role`` asks it: the columns it is searched in, those not searched with
+    why, the hits asked for and the vector model set, None for none."""
+
+    state: Any
+    role: str
+    question: str
+    k: int
+    columns: list["SearchColumn"]
+    skipped: list["NotSearched"]
+    model: Any
+
+    async def inputs(self, seconds: float) -> dict[str, Any]:
+        """What ``text_search`` searches with, the question embedded within ``seconds``. With no
+        vector model set the question has no vector, and every column is searched by keyword
+        alone (REQ-2282, A SEARCH PAGE)."""
+        import asyncio
+
+        from provisa.vector.providers import get_provider
+        from provisa.vector.text_search import SearchFailed
+
+        if self.model is None:
+            # ``faked`` is search()'s keyword-only reading of a column: no vector of it is read,
+            # and its hits say they were ranked by keyword.
+            columns = [replace(c, state="faked") for c in self.columns]
+            model_id, vector = "", []
+        else:
+            columns, model_id = self.columns, self.model.id
+            provider = get_provider(self.model.provider)
+            try:
+                async with asyncio.timeout(seconds):
+                    (vector,) = await provider.embed([self.question], self.model)
+            except TimeoutError as exc:
+                raise SearchFailed(
+                    "the embedding service did not answer within the search's time limit"
+                ) from exc
+        return {
+            "question": self.question,
+            "columns": columns,
+            "k": self.k,
+            "store": companion_store(self.state),
+            "model_id": model_id,
+            "question_vector": vector,
+            "read": caller_read(self.state, self.role),
+        }
+
+
+async def _asked(
+    state: Any,
+    role: str,
+    question: str,
+    *,
+    domains: frozenset[str] | None,
+    tables: frozenset[str] | None,
+    k: int,
+) -> _Search:
+    from provisa.api.mcp.tools import enabled_embedding_model
+    from provisa.vector.text_search import read_forms
+
+    if not question or not question.strip():
+        raise ValueError("search_text needs a question")
+    if k <= 0:
+        raise ValueError("k must be a positive integer")
+    columns, skipped = await searchable(state, role, domains=domains, tables=tables)
+    await read_forms(question)
+    return _Search(
+        state,
+        role,
+        question.strip(),
+        k,
+        [c.column for c in columns],
+        skipped,
+        await enabled_embedding_model(state),
+    )
+
+
 async def search_as(  # REQ-2282
     state: Any,
     role: str,
@@ -724,37 +895,17 @@ async def search_as(  # REQ-2282
 ) -> dict:
     """``question`` searched over every ``natural_language`` column ``role`` reads (only those
     of ``domains`` and ``tables`` when given, :func:`searchable`), by meaning and by keyword; the
-    ``k`` best hits and the columns not searched (:func:`provisa.vector.text_search.search`).
-    With no vector model set the question has no vector, and every column is searched by keyword
-    alone (REQ-2282, A SEARCH PAGE)."""
-    from provisa.api.mcp.tools import enabled_embedding_model
-    from provisa.vector.providers import get_provider
-    from provisa.vector.text_search import search
+    ``k`` best hits and the columns not searched (:func:`provisa.vector.text_search.search`),
+    within the operator's time limit (``text_search.answer_seconds``), the question's embedding
+    included."""
+    from provisa.vector.text_search import answer_seconds, search
 
-    if not question or not question.strip():
-        raise ValueError("search_text needs a question")
-    if k <= 0:
-        raise ValueError("k must be a positive integer")
-    columns, skipped = await searchable(state, role, domains=domains, tables=tables)
-    model = await enabled_embedding_model(state)
-    if model is None:
-        # ``faked`` is search()'s keyword-only reading of a column: no vector of it is read, and
-        # its hits say they were ranked by keyword.
-        read_columns = [replace(c.column, state="faked") for c in columns]
-        model_id, question_vector = "", []
-    else:
-        read_columns = [c.column for c in columns]
-        (question_vector,) = await get_provider(model.provider).embed([question.strip()], model)
-        model_id = model.id
+    asked = await _asked(state, role, question, domains=domains, tables=tables, k=k)
+    seconds = answer_seconds()
+    began = time.monotonic()
+    inputs = await asked.inputs(seconds)
     return await search(
-        question.strip(),
-        read_columns,
-        skipped,
-        k,
-        store=companion_store(state),
-        model_id=model_id,
-        question_vector=question_vector,
-        read=caller_read(state, role),
+        **inputs, not_searched=asked.skipped, seconds=seconds - (time.monotonic() - began)
     )
 
 
@@ -883,3 +1034,78 @@ async def search_text_command(args: dict, state: Any, role_id: str) -> list[dict
         k=int(args["k"]),
     )
     return as_rows(found)
+
+
+#: The command a text search is, whichever way it answers.
+SEARCH_TEXT = "provisa.search_text"
+
+
+async def search_text_stream(  # REQ-2282
+    state: Any, role_id: str, given: dict
+) -> AsyncGenerator[dict, None]:
+    """The call ``provisa.search_text(given...)`` answered source by source: the same command, with
+    the same admission, record and rows (:data:`ROW_COLUMNS`) as a SQL call of it, and the same
+    hits. A message as it is known:
+
+    * ``start``: the ``sources`` searched, by display name (:func:`display_names`; None: the
+      reference library), without those whose every read the role is refused and those deleted
+      since the model was built, and the ``rows`` of the columns not searched;
+    * ``source``, once for each, in the order they finish: the ``source``, its ``rows`` (its best
+      hits, then its columns not searched) and the sources ``remaining``;
+    * ``done``, the last.
+
+    It runs until every source has finished or its request's time is nearly up, and then names what
+    had not; closing it stops the statements still running. Refused before the first message where
+    the call would be."""
+    from provisa.api.data.action_exec import admitted_call, answered_rows
+    from provisa.core import request_deadline
+    from provisa.vector.text_search import ANSWER_SHARE, admitted, stream
+
+    command, args = await admitted_call(SEARCH_TEXT, given, state, role_id)
+
+    async def rows(found: dict) -> list[dict]:
+        return await answered_rows(as_rows({"hits": [], **found}), command, role_id, state)
+
+    asked = await _asked(
+        state,
+        role_id,
+        str(args["question"]),
+        domains=names_list(args["domains"]),
+        tables=names_list(args["tables"]),
+        k=int(args["k"]),
+    )
+    columns = await admitted(asked.columns, asked.question, asked.k, caller_admit(state, role_id))
+    names = await _names_of(state, columns)
+    asked = replace(asked, columns=[c for c in columns if c.source in names])
+    remaining = list(names.values())
+    yield {
+        "type": "start",
+        "sources": list(remaining),
+        "rows": await rows({"not_searched": [n.as_dict() for n in asked.skipped]}),
+    }
+
+    def seconds() -> float:
+        left = request_deadline.remaining()
+        assert left is not None  # the route is a transport of its own: its request has a timeout
+        return left * (1 - ANSWER_SHARE)
+
+    if remaining:
+        inputs = await asked.inputs(seconds())
+        async with aclosing(stream(**inputs, seconds=seconds())) as sources:
+            async for found in sources:
+                name = names[found.source]
+                remaining.remove(name)
+                if found.refused:  # since the search began: it is named no more
+                    continue
+                yield {
+                    "type": "source",
+                    "source": name,
+                    "rows": await rows(
+                        {
+                            "hits": found.hits,
+                            "not_searched": [n.as_dict() for n in found.not_searched],
+                        }
+                    ),
+                    "remaining": list(remaining),
+                }
+    yield {"type": "done"}

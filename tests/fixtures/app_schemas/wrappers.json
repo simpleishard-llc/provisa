@@ -1,0 +1,613 @@
+{
+ "_source": "github.com/supabase/wrappers at 8e571f25b5df4546791a7ee4612e70331a5dcada: each wrapper's own table list (import_foreign_schema in wasm-wrappers/fdw/<name>_fdw/src/lib.rs); gravatar's is docs/catalog/gravatar.md.",
+ "clerk": {
+  "allowlist_identifiers": {
+   "id": "text",
+   "invitation_id": "text",
+   "identifier": "text",
+   "identifier_type": "text",
+   "instance_id": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "blocklist_identifiers": {
+   "id": "text",
+   "identifier": "text",
+   "identifier_type": "text",
+   "instance_id": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "domains": {
+   "id": "text",
+   "name": "text",
+   "is_satellite": "boolean",
+   "frontend_api_url": "text",
+   "accounts_portal_url": "text",
+   "attrs": "jsonb"
+  },
+  "invitations": {
+   "id": "text",
+   "email_address": "text",
+   "url": "text",
+   "revoked": "boolean",
+   "status": "text",
+   "expires_at": "timestamp",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "jwt_templates": {
+   "id": "text",
+   "name": "text",
+   "lifetime": "bigint",
+   "allowed_clock_skew": "bigint",
+   "custom_signing_key": "boolean",
+   "signing_algorithm": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "oauth_applications": {
+   "id": "text",
+   "name": "text",
+   "instance_id": "text",
+   "client_id": "text",
+   "public": "boolean",
+   "scopes": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "organizations": {
+   "id": "text",
+   "name": "text",
+   "slug": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "organization_invitations": {
+   "id": "text",
+   "email_address": "text",
+   "role": "text",
+   "role_name": "text",
+   "organization_id": "text",
+   "status": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "organization_memberships": {
+   "id": "text",
+   "role": "text",
+   "role_name": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "redirect_urls": {
+   "id": "text",
+   "url": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "saml_connections": {
+   "id": "text",
+   "name": "text",
+   "domain": "text",
+   "active": "boolean",
+   "provider": "text",
+   "user_count": "bigint",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "users": {
+   "id": "text",
+   "external_id": "text",
+   "username": "text",
+   "first_name": "text",
+   "last_name": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "user_billing_subscriptions": {
+   "user_id": "text",
+   "id": "text",
+   "status": "text",
+   "payer_id": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "organization_billing_subscriptions": {
+   "organization_id": "text",
+   "id": "text",
+   "status": "text",
+   "payer_id": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "billing_plans": {
+   "id": "text",
+   "name": "text",
+   "description": "text",
+   "slug": "text",
+   "is_default": "boolean",
+   "is_recurring": "boolean",
+   "attrs": "jsonb"
+  },
+  "billing_subscription_items": {
+   "id": "text",
+   "status": "text",
+   "plan_id": "text",
+   "plan_period": "text",
+   "payer_id": "text",
+   "is_free_trial": "boolean",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "billing_statements": {
+   "id": "text",
+   "status": "text",
+   "timestamp": "timestamp",
+   "attrs": "jsonb"
+  },
+  "billing_statement": {
+   "statement_id": "text",
+   "id": "text",
+   "status": "text",
+   "timestamp": "timestamp",
+   "attrs": "jsonb"
+  },
+  "billing_payment_attempts": {
+   "statement_id": "text",
+   "id": "text",
+   "status": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  }
+ },
+ "gravatar": {
+  "profiles": {
+   "hash": "text",
+   "email": "text",
+   "display_name": "text",
+   "profile_url": "text",
+   "avatar_url": "text",
+   "avatar_alt_text": "text",
+   "location": "text",
+   "description": "text",
+   "job_title": "text",
+   "company": "text",
+   "verified_accounts": "jsonb",
+   "pronunciation": "text",
+   "pronouns": "text",
+   "timezone": "text",
+   "languages": "jsonb",
+   "first_name": "text",
+   "last_name": "text",
+   "is_organization": "boolean",
+   "links": "jsonb",
+   "interests": "jsonb",
+   "payments": "jsonb",
+   "contact_info": "jsonb",
+   "number_verified_accounts": "integer",
+   "last_profile_edit": "timestamp without time zone",
+   "registration_date": "timestamp without time zone",
+   "json": "jsonb"
+  }
+ },
+ "hubspot": {
+  "companies": {
+   "id": "text",
+   "name": "text",
+   "domain": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "contacts": {
+   "id": "text",
+   "email": "text",
+   "firstname": "text",
+   "lastname": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "deals": {
+   "id": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "feedback_submissions": {
+   "id": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "goals": {
+   "id": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "leads": {
+   "id": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "line_items": {
+   "id": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "partner_clients": {
+   "id": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "products": {
+   "id": "text",
+   "name": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "tickets": {
+   "id": "text",
+   "subject": "text",
+   "created_at": "timestamp",
+   "updated_at": "timestamp",
+   "attrs": "jsonb"
+  }
+ },
+ "orb": {
+  "alerts": {
+   "id": "text",
+   "type": "text",
+   "enabled": "boolean",
+   "customer_id": "text",
+   "external_customer_id": "text",
+   "subscription_id": "text",
+   "created_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "coupons": {
+   "id": "text",
+   "redemption_code": "text",
+   "times_redeemed": "bigint",
+   "duration_in_months": "bigint",
+   "archived_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "credit_notes": {
+   "id": "text",
+   "type": "text",
+   "total": "numeric(18,2)",
+   "created_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "customers": {
+   "id": "text",
+   "name": "text",
+   "email": "text",
+   "created_at": "timestamp",
+   "auto_collection": "boolean",
+   "attrs": "jsonb"
+  },
+  "credits": {
+   "id": "text",
+   "customer_id": "text",
+   "external_customer_id": "text",
+   "balance": "numeric(18,2)",
+   "status": "text",
+   "effective_date": "timestamp",
+   "expiry_date": "timestamp",
+   "attrs": "jsonb"
+  },
+  "credits_ledger": {
+   "id": "text",
+   "customer_id": "text",
+   "external_customer_id": "text",
+   "amount": "numeric(18,2)",
+   "created_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "dimensional_price_groups": {
+   "id": "text",
+   "name": "text",
+   "attrs": "jsonb"
+  },
+  "events_backfills": {
+   "id": "text",
+   "status": "text",
+   "events_ingested": "bigint",
+   "created_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "events_volume": {
+   "count": "bigint",
+   "timeframe_start": "timestamp",
+   "timeframe_end": "timestamp",
+   "attrs": "jsonb"
+  },
+  "invoices": {
+   "id": "text",
+   "invoice_number": "text",
+   "customer_id": "text",
+   "external_customer_id": "text",
+   "subscription_id": "text",
+   "status": "text",
+   "amount_due": "numeric(18,2)",
+   "currency": "text",
+   "due_date": "timestamp",
+   "issued_at": "timestamp",
+   "created_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "items": {
+   "id": "text",
+   "name": "text",
+   "created_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "metrics": {
+   "id": "text",
+   "name": "text",
+   "description": "text",
+   "status": "text",
+   "created_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "plans": {
+   "id": "text",
+   "name": "text",
+   "description": "text",
+   "status": "text",
+   "maximum_amount": "numeric(18,2)",
+   "minimum_amount": "numeric(18,2)",
+   "created_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "prices": {
+   "id": "text",
+   "name": "text",
+   "external_price_id": "text",
+   "price_type": "text",
+   "maximum_amount": "numeric(18,2)",
+   "minimum_amount": "numeric(18,2)",
+   "created_at": "timestamp",
+   "attrs": "jsonb"
+  },
+  "subscriptions": {
+   "id": "text",
+   "customer_id": "text",
+   "external_customer_id": "text",
+   "billing_cycle_day": "bigint",
+   "status": "text",
+   "start_date": "timestamp",
+   "end_date": "timestamp",
+   "created_at": "timestamp",
+   "attrs": "jsonb"
+  }
+ },
+ "paddle": {
+  "customers": {
+   "id": "text",
+   "name": "text",
+   "email": "text",
+   "status": "text",
+   "marketing_consent": "boolean",
+   "locale": "text",
+   "custom_data": "jsonb",
+   "created_at": "timestamptz",
+   "updated_at": "timestamptz",
+   "attrs": "jsonb"
+  },
+  "products": {
+   "id": "text",
+   "name": "text",
+   "description": "text",
+   "type": "text",
+   "tax_category": "text",
+   "status": "text",
+   "image_url": "text",
+   "custom_data": "jsonb",
+   "created_at": "timestamptz",
+   "updated_at": "timestamptz",
+   "attrs": "jsonb"
+  },
+  "prices": {
+   "id": "text",
+   "product_id": "text",
+   "description": "text",
+   "type": "text",
+   "name": "text",
+   "tax_mode": "text",
+   "status": "text",
+   "custom_data": "jsonb",
+   "created_at": "timestamptz",
+   "updated_at": "timestamptz",
+   "attrs": "jsonb"
+  },
+  "subscriptions": {
+   "id": "text",
+   "status": "text",
+   "customer_id": "text",
+   "address_id": "text",
+   "business_id": "text",
+   "currency_code": "text",
+   "collection_mode": "text",
+   "scheduled_change_action": "text",
+   "started_at": "timestamptz",
+   "first_billed_at": "timestamptz",
+   "next_billed_at": "timestamptz",
+   "paused_at": "timestamptz",
+   "canceled_at": "timestamptz",
+   "created_at": "timestamptz",
+   "updated_at": "timestamptz",
+   "custom_data": "jsonb",
+   "attrs": "jsonb"
+  },
+  "transactions": {
+   "id": "text",
+   "status": "text",
+   "customer_id": "text",
+   "address_id": "text",
+   "business_id": "text",
+   "subscription_id": "text",
+   "invoice_id": "text",
+   "invoice_number": "text",
+   "collection_mode": "text",
+   "discount_id": "text",
+   "origin": "text",
+   "currency_code": "text",
+   "custom_data": "jsonb",
+   "billed_at": "timestamptz",
+   "revised_at": "timestamptz",
+   "created_at": "timestamptz",
+   "updated_at": "timestamptz",
+   "attrs": "jsonb"
+  },
+  "discounts": {
+   "id": "text",
+   "status": "text",
+   "description": "text",
+   "code": "text",
+   "type": "text",
+   "mode": "text",
+   "amount": "text",
+   "currency_code": "text",
+   "recur": "boolean",
+   "times_used": "integer",
+   "enabled_for_checkout": "boolean",
+   "discount_group_id": "text",
+   "expires_at": "timestamptz",
+   "created_at": "timestamptz",
+   "updated_at": "timestamptz",
+   "custom_data": "jsonb",
+   "attrs": "jsonb"
+  },
+  "adjustments": {
+   "id": "text",
+   "action": "text",
+   "type": "text",
+   "transaction_id": "text",
+   "subscription_id": "text",
+   "customer_id": "text",
+   "reason": "text",
+   "currency_code": "text",
+   "status": "text",
+   "credit_applied_to_balance": "boolean",
+   "created_at": "timestamptz",
+   "updated_at": "timestamptz",
+   "attrs": "jsonb"
+  }
+ },
+ "slack": {
+  "messages": {
+   "ts": "text",
+   "user_id": "text",
+   "channel_id": "text",
+   "text": "text",
+   "thread_ts": "text",
+   "reply_count": "integer"
+  },
+  "channels": {
+   "id": "text",
+   "name": "text",
+   "is_private": "boolean",
+   "created": "timestamp",
+   "creator": "text"
+  },
+  "users": {
+   "id": "text",
+   "name": "text",
+   "real_name": "text",
+   "display_name": "text",
+   "display_name_normalized": "text",
+   "real_name_normalized": "text",
+   "email": "text",
+   "phone": "text",
+   "skype": "text",
+   "is_admin": "boolean",
+   "is_owner": "boolean",
+   "is_primary_owner": "boolean",
+   "is_bot": "boolean",
+   "is_app_user": "boolean",
+   "is_restricted": "boolean",
+   "is_ultra_restricted": "boolean",
+   "deleted": "boolean",
+   "status_text": "text",
+   "status_emoji": "text",
+   "status_expiration": "bigint",
+   "title": "text",
+   "team_id": "text",
+   "team": "text",
+   "tz": "text",
+   "tz_label": "text",
+   "tz_offset": "integer",
+   "locale": "text",
+   "image_24": "text",
+   "image_48": "text",
+   "image_72": "text",
+   "image_192": "text",
+   "image_512": "text",
+   "color": "text",
+   "updated": "bigint"
+  },
+  "usergroups": {
+   "id": "text",
+   "team_id": "text",
+   "name": "text",
+   "handle": "text",
+   "description": "text",
+   "is_external": "boolean",
+   "date_create": "bigint",
+   "date_update": "bigint",
+   "date_delete": "bigint",
+   "auto_type": "text",
+   "created_by": "text",
+   "updated_by": "text",
+   "deleted_by": "text",
+   "user_count": "integer",
+   "channel_count": "integer"
+  },
+  "usergroup_members": {
+   "usergroup_id": "text",
+   "usergroup_name": "text",
+   "usergroup_handle": "text",
+   "user_id": "text"
+  },
+  "files": {
+   "id": "text",
+   "name": "text",
+   "title": "text",
+   "mimetype": "text",
+   "size": "bigint",
+   "url_private": "text",
+   "user_id": "text",
+   "created": "timestamp"
+  },
+  "team_info": {
+   "id": "text",
+   "name": "text",
+   "domain": "text",
+   "email_domain": "text"
+  }
+ }
+}

@@ -258,6 +258,9 @@ def _authenticate529(shared_data: dict, control_plane, *, user: str = "alice") -
         org_id="default",
         # The simple provider keeps its users' ids on the platform plane.
         admin_db=platform_db(control_plane),
+        # REQ-2404: the planes whose access stamps the sign-in is kept under.
+        platform_model_db=control_plane.org(),
+        auth_reconfig_generation=0,
         # the bound org's settings and config, as every org runtime carries them (REQ-2078)
         settings_overrides={},
         config=None,

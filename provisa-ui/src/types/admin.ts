@@ -62,6 +62,7 @@ export interface Source {
   sentinelPath: string | null; // REQ-1148: freshness sentinel marker URL
   downloadFrom: string | null; // REQ-2113: where its file is downloaded from
   freshnessGate: boolean; // REQ-860: gate reads on a freshness decision
+  approvalHook: boolean; // REQ-204: the approval hook is asked for its every table
   maxLiveConcurrency: number | null; // cap on concurrent live reads; null = no cap
   gqlNamingConvention: string | null;
   path: string | null;
@@ -422,6 +423,8 @@ export interface TableColumn {
   // the column and those of them the person removed; a registered column's are its assignments.
   suppliedTags?: string[];
   declinedTags?: string[];
+  // REQ-2282 (amended 2026-12-12): of a table not yet registered, the text tags stated for it.
+  tags?: string[];
 }
 
 // REQ-1360: metadata-only Kimball measure annotation for a table's implicit_measures.
@@ -635,6 +638,7 @@ export interface RegisteredTable {
   productIds: string[]; // REQ-1634: the products it is a member of, read-only: set on the product
   enableAggregates: boolean;
   enableGroupBy: boolean;
+  approvalHook: boolean; // REQ-204: the approval hook is asked for it
   canDeployToDb: boolean;
   writeOps: string[]; // the data writes the table's source can take (insert, update, delete)
   live: LiveDeliveryConfig | null;

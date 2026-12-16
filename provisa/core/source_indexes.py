@@ -15,9 +15,13 @@ A nested field is read per row of its parent only where the child's key is index
 
 * a PostgreSQL source's own tables, in one catalog query of the source. It is read after every
   build of the model -- at startup, when a table is registered, when its schema is refreshed -- and
-  again every :data:`MINUTES` minutes, so an index added or dropped at the source is followed. An
-  index counts if it is valid, covers every row and is one equality is looked up in; the columns it
-  includes beyond its key, and those after an expression, do not;
+  again every :data:`MINUTES` minutes while the source is in use, so an index added or dropped at
+  the source is followed. An index counts if it is valid, covers every row and is one equality is
+  looked up in; the columns it includes beyond its key, and those after an expression, do not.
+  Beside each column of it is read which types a value may have to be looked up there
+  (:class:`IndexedColumn`): a text index finds no integer, and a bigint one no numeric, for
+  PostgreSQL compares those as the other type; and, of a B-tree of the column's own operator class,
+  the order it keeps the column in, which a list ordered by it and limited is walked in per parent;
 * a copy of Provisa's own in the PostgreSQL engine's store (a replica, a materialized view,
   REQ-2015), from the copy's own record: its indexes are built after it lands, and only one
   recorded as built counts. Each change of a record moves the ``indexes`` stamp, which every
@@ -30,6 +34,19 @@ any of it. A source whose indexes cannot be read has none, and :func:`unread` sa
 Beside its indexes, each table of a PostgreSQL source is read for what states a nested list as rows
 (:class:`TableValues`): which of its columns the encoder reads as PostgreSQL sends them, and which
 of its keys name one row.
+
+A source whose dialect has no words for the place of nulls in an order (SQL Server's and MySQL's
+families) is read, on the same schedule, for the columns of its own tables that are declared NOT
+NULL: an ORDER BY of one needs no key for its nulls, and so can follow an index
+(``transpiler.null_order``). No view's column counts: both families keep a view's columns as they
+were when it was made. Where they cannot be read none counts, and the log says why.
+
+A source is read on the schedule only when it answered a query since it was last read (each direct
+statement of it asks its :func:`turn`): one that pauses when idle and bills while awake (Azure SQL,
+Synapse, Fabric, a warehouse) is not woken by Provisa alone. A source nobody queried in a period
+is quiet: what was read of it is dropped, so a plan keeps the form that needs none of it, and the
+next query of it reads it again beside itself, detached; the plans made before that read lands keep
+that form, and its landing makes them again. A build of the model reads no quiet source.
 """
 
 # Requirements: REQ-2404, REQ-2015
@@ -38,8 +55,9 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from itertools import takewhile
 from typing import TYPE_CHECKING, Any, Protocol
 
 from provisa.core import config_stamp
@@ -52,13 +70,98 @@ from provisa.core.request_context import (
     set_current_org,
 )
 
+
 if TYPE_CHECKING:
     from provisa.api.org_runtime import OrgRuntime
+    from provisa.executor.drivers.base import DirectDriver
+    from provisa.transpiler.null_order import Required
 
 log = logging.getLogger(__name__)
 
-#: The columns of each index of a table, in the index's order, by the table's (schema, name).
-Indexes = Mapping[tuple[str, str], tuple[tuple[str, ...], ...]]
+
+@dataclass(frozen=True)
+class ColumnType:
+    """What decides the operator a column is compared by: its type (a domain's is the one it is
+    over) and its collation, 0 for a type that has none, both as ``pg_catalog`` numbers them."""
+
+    oid: str
+    collation: int
+
+
+#: The collation ``default``, which yields to any other a comparison is given.
+_DEFAULT_COLLATION = 100
+
+
+@dataclass(frozen=True)
+class IndexedColumn:
+    """A column of an index's key, and what it is looked up by."""
+
+    name: str
+    #: The types whose values PostgreSQL compares with the column through the index's operators.
+    types: frozenset[str]
+    #: The collation the index is ordered by; 0 for one that has none.
+    collation: int
+    #: Whether a B-tree keeps the column descending and its nulls first, read forward
+    #: (``pg_index.indoption``), where its order is the column's own (its type's default operator
+    #: class); None for an index that keeps no order an ORDER BY of the column reads (a hash).
+    order: tuple[bool, bool] | None = None
+
+    def finds(self, own: ColumnType, value: ColumnType) -> bool:
+        """Whether ``column = value`` is looked up in the index, ``own`` being the column's type."""
+        return value.oid in self.types and self.collation in (0, _compared_under(own, value))
+
+
+def _compared_under(own: ColumnType, value: ColumnType) -> int | None:
+    """The collation two columns are compared under; None where PostgreSQL refuses to choose."""
+    told = {c for c in (own.collation, value.collation) if c not in (0, _DEFAULT_COLLATION)}
+    if len(told) > 1:
+        return None
+    return told.pop() if told else _DEFAULT_COLLATION
+
+
+@dataclass(frozen=True)
+class TableIndexes:
+    """The indexes of one table of a source, and the types of its columns."""
+
+    #: The columns of each index, in the index's order.
+    indexes: tuple[tuple[IndexedColumn, ...], ...]
+    types: Mapping[str, ColumnType]
+
+    def finds(self, keys: Iterable[tuple[str, ColumnType]]) -> bool:
+        """Whether one index begins with the columns of ``keys`` and is looked up by the value
+        each is compared with."""
+        values = dict(keys)
+        for index in self.indexes:
+            first = {column.name: column for column in index[: len(values)]}
+            if first.keys() == values.keys() and all(
+                first[name].finds(self.types[name], value) for name, value in values.items()
+            ):
+                return True
+        return False
+
+    def exact(self, keys: Iterable[tuple[str, ColumnType]]) -> bool:
+        """Whether no value ``keys`` are compared with equals two of a column's that differ, as a
+        double equals every bigint it rounds."""
+        return all(_exact(self.types[name], value) for name, value in keys)
+
+
+#: The types, as ``pg_catalog`` numbers them, whose values are equal across them by one rule that
+#: loses nothing: int8, int2, int4 and numeric; text and varchar.
+_EXACT = (frozenset({"20", "21", "23", "1700"}), frozenset({"25", "1043"}))
+#: The first number PostgreSQL gives to what a user makes. Every collation below it tells apart any
+#: two texts that differ; one a user made may not.
+_FIRST_MADE = 16384
+
+
+def _exact(own: ColumnType, value: ColumnType) -> bool:
+    if own.oid != value.oid and not any({own.oid, value.oid} <= alike for alike in _EXACT):
+        return False
+    return own.collation == value.collation or max(own.collation, value.collation) < _FIRST_MADE
+
+
+#: What is known of the indexes of each table, by its (schema, name): a source's tables with their
+#: columns' types, a copy of Provisa's own by the columns of each index alone.
+Indexes = Mapping[tuple[str, str], TableIndexes | tuple[tuple[str, ...], ...]]
 
 #: How often the indexes are read again (REQ-2404, amended 2026-12-13).
 MINUTES = 5
@@ -67,22 +170,80 @@ JOB_ID = "source_indexes"
 #: The turn of Provisa's own copies, beside each source's by its id.
 _COPIES = ""
 
+#: Each column of each table (``index_id`` null), then the key of each index, column by column. The
+#: types looked up in an index's column are those PostgreSQL compares with it by an operator of the
+#: index's family: one the family names, the column's own, or one that is turned into the column's.
+#: Of two types each turned into the other and each with an equality (text and char), the preferred
+#: one is compared.
 _CATALOG = """
-SELECT n.nspname::text AS schema_name, c.relname::text AS table_name,
-       i.indexrelid::bigint AS index_id, a.attname::text AS column_name
-FROM pg_catalog.pg_index i
-JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
-JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WITH tables AS (
+  SELECT c.oid, n.nspname::text AS schema_name, c.relname::text AS table_name
+  FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+    AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+), columns AS (
+  SELECT a.attrelid, a.attnum, a.attname::text AS column_name, a.attcollation AS collation_id,
+         CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.oid END AS type_id
+  FROM pg_catalog.pg_attribute a
+  JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+  WHERE a.attnum > 0 AND NOT a.attisdropped
+), equal AS (
+  SELECT e.amopfamily, e.amoplefttype, e.amoprighttype
+  FROM pg_catalog.pg_amop e
+  JOIN pg_catalog.pg_am m ON m.oid = e.amopmethod
+  JOIN pg_catalog.pg_operator o ON o.oid = e.amopopr
+  WHERE e.amoppurpose = 's' AND o.oprname = '='
+    AND (m.amname, e.amopstrategy) IN (('btree', 3), ('hash', 1))
+)
+SELECT r.schema_name, r.table_name, NULL::bigint AS index_id, 0::bigint AS place,
+       a.column_name, a.type_id::text AS types, a.collation_id::bigint AS collation_id,
+       NULL::bigint AS options
+FROM tables r
+JOIN columns a ON a.attrelid = r.oid
+UNION ALL
+SELECT r.schema_name, r.table_name, i.indexrelid::bigint, k.place, a.column_name,
+       (SELECT string_agg(DISTINCT f.type_id::text, ' ')
+        FROM (
+          SELECT e.amoprighttype
+          FROM equal e
+          WHERE e.amopfamily = p.opcfamily AND e.amoplefttype = p.opcintype
+          UNION ALL
+          SELECT a.type_id
+          FROM equal e
+          WHERE e.amopfamily = p.opcfamily
+            AND e.amoplefttype = p.opcintype AND e.amoprighttype = p.opcintype
+          UNION ALL
+          SELECT t.castsource
+          FROM pg_catalog.pg_cast t
+          JOIN pg_catalog.pg_type own ON own.oid = t.casttarget
+          JOIN equal e ON e.amopfamily = p.opcfamily
+            AND e.amoplefttype = p.opcintype AND e.amoprighttype = p.opcintype
+          WHERE t.casttarget = p.opcintype AND t.castcontext = 'i' AND a.type_id = p.opcintype
+            AND (own.typispreferred OR NOT EXISTS (
+              SELECT 1 FROM pg_catalog.pg_cast back
+              JOIN pg_catalog.pg_operator o ON o.oprname = '='
+                AND o.oprleft = t.castsource AND o.oprright = t.castsource
+              WHERE back.castsource = t.casttarget AND back.casttarget = t.castsource
+                AND back.castcontext = 'i'))
+            AND NOT EXISTS (
+              SELECT 1 FROM pg_catalog.pg_operator o
+              WHERE o.oprname = '=' AND o.oprleft = t.casttarget AND o.oprright = t.castsource)
+        ) AS f(type_id)),
+       i.indcollation[(k.place - 1)::int]::bigint,
+       CASE WHEN m.amname = 'btree' AND p.opcdefault
+            THEN i.indoption[(k.place - 1)::int]::bigint END
+FROM tables r
+JOIN pg_catalog.pg_index i ON i.indrelid = r.oid
 JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid
 JOIN pg_catalog.pg_am m ON m.oid = x.relam
 CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, place)
-LEFT JOIN pg_catalog.pg_attribute a
-  ON a.attrelid = c.oid AND a.attnum = k.attnum AND k.attnum > 0
+LEFT JOIN columns a ON a.attrelid = r.oid AND a.attnum = k.attnum
+LEFT JOIN pg_catalog.pg_opclass p ON p.oid = i.indclass[(k.place - 1)::int]
 WHERE i.indisvalid AND i.indisready AND i.indpred IS NULL
   AND m.amname IN ('btree', 'hash')
   AND k.place <= i.indnkeyatts
-  AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
-ORDER BY n.nspname, c.relname, i.indexrelid, k.place
+ORDER BY schema_name, table_name, index_id, place
 """
 
 
@@ -161,8 +322,45 @@ class TableValues:
 Values = Mapping[tuple[str, str], TableValues]
 
 
+#: The columns declared NOT NULL of each table of the source's own, by its dialect. An external
+#: table's are declared of data the source does not check.
+_REQUIRED_TSQL = """
+SELECT s.name, t.name, c.name
+FROM sys.columns AS c
+JOIN sys.tables AS t ON t.object_id = c.object_id
+JOIN sys.schemas AS s ON s.schema_id = t.schema_id
+WHERE c.is_nullable = 0 AND t.is_external = 0
+"""
+_REQUIRED_MYSQL = """
+SELECT c.table_schema, c.table_name, c.column_name
+FROM information_schema.columns AS c
+JOIN information_schema.tables AS t
+  ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+WHERE c.is_nullable = 'NO' AND t.table_type = 'BASE TABLE'
+  AND c.table_schema NOT IN ('mysql', 'sys', 'information_schema', 'performance_schema')
+"""
+_REQUIRED = {
+    **dict.fromkeys(("tsql", "fabric"), _REQUIRED_TSQL),
+    **dict.fromkeys(("mysql", "doris", "starrocks"), _REQUIRED_MYSQL),
+}
+
+
 class _Fetches(Protocol):
     async def fetch(self, sql: str) -> list[dict[str, Any]]: ...
+
+
+@dataclass
+class _Use:
+    """Which sources were queried and read, by id, as the schedule follows them (REQ-2404)."""
+
+    #: Those that answered a query since their last read began.
+    answered: set[str] = field(default_factory=set)
+    #: Those read at least once.
+    read: set[str] = field(default_factory=set)
+    #: Those whose facts were dropped for want of a query; the next query reads them again.
+    quiet: set[str] = field(default_factory=set)
+    #: The quiet ones a query has started a read of.
+    reading: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -175,10 +373,16 @@ class SourceIndexes:
     values: Mapping[str, Values] = field(default_factory=dict)
     #: source id -> why its indexes could not be read.
     unread: Mapping[str, str] = field(default_factory=dict)
+    #: source id -> the columns of its tables that hold no null.
+    required: Mapping[str, Required] = field(default_factory=dict)
+    #: source id -> why those could not be read.
+    required_unread: Mapping[str, str] = field(default_factory=dict)
     #: The indexes built on Provisa's own copies, by the copy's address in the engine's store.
     copies: Indexes = field(default_factory=dict)
     #: How many times each of these changed, by source id (``_COPIES``: the copies).
     turns: Mapping[str, int] = field(default_factory=dict)
+    #: Which sources are in use; carried by every replacement of these, the runtime's own.
+    use: _Use = field(default_factory=_Use, compare=False, repr=False)
 
 
 _NONE = SourceIndexes()
@@ -201,6 +405,12 @@ def values_of(state: Any, source_id: str) -> Values:
     return _held(state).values.get(source_id, {})
 
 
+def required_of(state: Any, source_id: str) -> Required:
+    """The columns of ``source_id``'s tables that hold no null, by the names the source gives
+    them, where its dialect needs told (:func:`read_required`)."""
+    return _held(state).required.get(source_id, {})
+
+
 def of_copies(state: Any) -> Indexes:
     """The indexes built on Provisa's own copies, by their address in the engine's store. A copy
     with none built yet is there with none."""
@@ -209,8 +419,37 @@ def of_copies(state: Any) -> Indexes:
 
 def turn(state: Any, source_id: str | None) -> int:
     """What a plan's statement is kept under beside its text: moved when the indexes it was stated
-    by changed. ``source_id`` None: a statement of the engine, stated by the copies' indexes."""
-    return _held(state).turns.get(_COPIES if source_id is None else source_id, 0)
+    by changed. ``source_id`` None: a statement of the engine, stated by the copies' indexes.
+
+    Asked for each direct statement of ``source_id``, it counts the source as in use; one that was
+    quiet is read again, detached, while this statement goes on without its facts."""
+    held = _held(state)
+    if source_id is None:
+        return held.turns.get(_COPIES, 0)
+    # A state that carries no runtime reads no source, so none is in use there (``_held``).
+    if held is not _NONE:
+        _answered(state, held.use, source_id)
+    return held.turns.get(source_id, 0)
+
+
+def _answered(state: Any, use: _Use, source_id: str) -> None:
+    use.answered.add(source_id)
+    if source_id not in use.quiet:
+        return
+    with _replacing:
+        if source_id in use.reading:
+            return
+        use.reading.add(source_id)
+    spawn_background(_read_quiet(state, source_id), name="source-indexes")
+
+
+async def _read_quiet(state: Any, source_id: str) -> None:
+    runtime = state._active_runtime()
+    try:
+        await _read_chosen(state, runtime, lambda sid: sid == source_id)
+    finally:
+        with _replacing:
+            runtime.source_indexes.use.reading.discard(source_id)
 
 
 def unread(state: Any, source_id: str) -> str | None:
@@ -218,17 +457,49 @@ def unread(state: Any, source_id: str) -> str | None:
     return _held(state).unread.get(source_id)
 
 
-async def read_catalog(conn: _Fetches) -> dict[tuple[str, str], tuple[tuple[str, ...], ...]]:
-    """The indexes of every table of a PostgreSQL database, in one query."""
-    indexes: dict[tuple[str, str], dict[int, list[str | None]]] = {}
+#: The bits of ``pg_index.indoption``: the column is kept descending; its nulls come first.
+_DESCENDING, _NULLS_FIRST = 1, 2
+
+
+def _order_of(options: int | None) -> tuple[bool, bool] | None:
+    """The order a B-tree keeps its column in, from its options; None for an index that keeps none
+    an ORDER BY of the column reads."""
+    if options is None:
+        return None
+    return bool(options & _DESCENDING), bool(options & _NULLS_FIRST)
+
+
+async def read_catalog(conn: _Fetches) -> dict[tuple[str, str], TableIndexes]:
+    """The indexes of every table of a PostgreSQL database, and its columns' types, in one query."""
+    types: dict[tuple[str, str], dict[str, ColumnType]] = {}
+    indexes: dict[tuple[str, str], dict[int, list[IndexedColumn | None]]] = {}
     for row in await conn.fetch(_CATALOG):
-        table = indexes.setdefault((row["schema_name"], row["table_name"]), {})
-        table.setdefault(row["index_id"], []).append(row["column_name"])
-    return {
-        table: tuple(
-            columns for named in by_index.values() if (columns := _before_expression(named))
+        table, name = (row["schema_name"], row["table_name"]), row["column_name"]
+        if row["index_id"] is None:
+            types.setdefault(table, {})[name] = ColumnType(row["types"], row["collation_id"])
+            continue
+        # No name: an expression. No types: an operator class with no equality of its own.
+        key = (
+            None
+            if name is None or row["types"] is None
+            else IndexedColumn(
+                name,
+                frozenset(row["types"].split()),
+                row["collation_id"],
+                _order_of(row["options"]),
+            )
         )
-        for table, by_index in indexes.items()
+        indexes.setdefault(table, {}).setdefault(row["index_id"], []).append(key)
+    return {
+        table: TableIndexes(
+            tuple(
+                columns
+                for key in indexes.get(table, {}).values()
+                if (columns := tuple(c for c in takewhile(lambda c: c is not None, key) if c))
+            ),
+            columns_types,
+        )
+        for table, columns_types in types.items()
     }
 
 
@@ -264,31 +535,89 @@ async def read_values(conn: _Fetches) -> dict[tuple[str, str], TableValues]:
     }
 
 
-def _before_expression(columns: list[str | None]) -> tuple[str, ...]:
-    held: list[str] = []
-    for column in columns:
-        if column is None:
-            break
-        held.append(column)
-    return tuple(held)
+async def read_required(
+    driver: DirectDriver, dialect: str
+) -> dict[tuple[str, str], frozenset[str]]:
+    """The NOT NULL columns of every table of a ``dialect`` database, in one query."""
+    from provisa.transpiler.bind_style import BoundStatement
+
+    found = await driver.execute(BoundStatement(_REQUIRED[dialect], (), None))
+    columns: dict[tuple[str, str], set[str]] = {}
+    for schema, table, column in found.rows:
+        columns.setdefault((schema, table), set()).add(column)
+    return {table: frozenset(named) for table, named in columns.items()}
 
 
 async def read_sources(state: Any) -> None:
-    """Read the indexes of each PostgreSQL source of the bound runtime, and put in force what
-    changed."""
+    """Read the indexes of each PostgreSQL source of the bound runtime, and the NOT NULL columns
+    of each whose dialect needs told, and put in force what changed. A quiet source is not read:
+    its next query reads it."""
+    runtime = state._active_runtime()
+    use = runtime.source_indexes.use
+    await _read_chosen(state, runtime, lambda sid: sid not in use.quiet)
+
+
+async def read_answered(state: Any) -> None:
+    """The scheduled read: each source that answered a query since it was last read, and each never
+    read. One read before and not queried since is quiet from now: its facts are dropped and its
+    next query reads it again."""
+    runtime = state._active_runtime()
+    use = runtime.source_indexes.use
+    with _replacing:
+        asked = set(use.answered)
+        idle = use.read - asked - use.quiet
+
+    def chosen(source_id: str) -> bool:
+        return source_id in asked or (source_id not in use.read and source_id not in use.quiet)
+
+    await _read_chosen(state, runtime, chosen, quieted=idle)
+
+
+async def _read_chosen(
+    state: Any,
+    runtime: OrgRuntime,
+    chosen: Callable[[str], bool],
+    quieted: set[str] | frozenset[str] = frozenset(),
+) -> None:
     from provisa.api.org_runtime import sources_of
 
-    runtime = state._active_runtime()
+    use = runtime.source_indexes.use
     handles = state.source_pools.of(sources_of(state))
+    present: set[str] = set()
+    taken: set[str] = set()
     found: dict[str, Indexes] = {}
     values: dict[str, Values] = {}
     failed: dict[str, str] = {}
+    required: dict[str, Required] = {}
+    required_failed: dict[str, str] = {}
+    for source_id, dialect in list(runtime.source_dialects.items()):
+        # One with no connection of its own is answered by the engine, in the engine's dialect.
+        if dialect not in _REQUIRED or not state.source_pools.has(source_id):
+            continue
+        present.add(source_id)
+        if not chosen(source_id) or source_id in quieted:
+            continue
+        taken.add(source_id)
+        use.answered.discard(source_id)
+        try:
+            required[source_id] = await read_required(handles.get(source_id), dialect)
+        except Exception as error:  # allow-ble: REQ-2404 keeps the nulls' key for such a source, with the reason logged
+            required_failed[source_id] = str(error) or type(error).__name__
+            if runtime.source_indexes.required_unread.get(source_id) != required_failed[source_id]:
+                log.warning(
+                    "the NOT NULL columns of source %s could not be read", source_id, exc_info=True
+                )
     for source_id, kind in list(runtime.source_types.items()):
         if kind != "postgresql":
             continue
+        present.add(source_id)
         if not state.source_pools.has(source_id):
             failed[source_id] = "the source has no connection of its own"
             continue
+        if not chosen(source_id) or source_id in quieted:
+            continue
+        taken.add(source_id)
+        use.answered.discard(source_id)
         try:
             driver = handles.get(source_id)
             found[source_id], values[source_id] = (
@@ -299,7 +628,32 @@ async def read_sources(state: Any) -> None:
             failed[source_id] = str(error) or type(error).__name__
             if runtime.source_indexes.unread.get(source_id) != failed[source_id]:
                 log.warning("the indexes of source %s could not be read", source_id, exc_info=True)
-    _put(runtime, sources=found, values=values, unread=failed)
+    fresh = {
+        "sources": found,
+        "values": values,
+        "unread": failed,
+        "required": required,
+        "required_unread": required_failed,
+    }
+    # What was read replaces what was held of those sources alone; a quiet one's is dropped, and so
+    # is that of one no longer read here. Under the lock: another read may have landed meanwhile.
+    gone = taken | quieted
+
+    def merged(held: SourceIndexes) -> dict[str, Any]:
+        use.read |= taken
+        use.quiet -= taken
+        use.quiet |= set(quieted)
+        out: dict[str, Any] = {}
+        for name, read in fresh.items():
+            kept = getattr(held, name)
+            out[name] = {
+                sid: was
+                for sid, was in kept.items()
+                if sid in present and sid not in gone and sid not in read
+            } | read
+        return out
+
+    _put_from(runtime, merged)
 
 
 async def read_copies(state: Any) -> None:
@@ -321,26 +675,31 @@ async def read_copies(state: Any) -> None:
 
 
 def _put(runtime: OrgRuntime, **read: Any) -> None:
+    _put_from(runtime, lambda _held: read)
+
+
+def _put_from(runtime: OrgRuntime, reading: Callable[[SourceIndexes], dict[str, Any]]) -> None:
     with _replacing:
         held = runtime.source_indexes
+        read = reading(held)
         changed = {name: value for name, value in read.items() if value != getattr(held, name)}
         if not changed:
             return
         turns = dict(held.turns)
-        sources = changed.get("sources", held.sources)
-        values = changed.get("values", held.values)
-        for source_id in sources.keys() | held.sources.keys():
-            if sources.get(source_id) != held.sources.get(source_id) or values.get(
-                source_id
-            ) != held.values.get(source_id):
-                turns[source_id] = turns.get(source_id, 0) + 1
+        moved: set[str] = set()
+        for name in ("sources", "values", "required"):
+            was = getattr(held, name)
+            now = changed.get(name, was)
+            moved |= {sid for sid in now.keys() | was.keys() if now.get(sid) != was.get(sid)}
+        for source_id in moved:
+            turns[source_id] = turns.get(source_id, 0) + 1
         if "copies" in changed:
             turns[_COPIES] = turns.get(_COPIES, 0) + 1
         runtime.source_indexes = replace(held, **changed, turns=turns)
 
 
-async def _read_logged(state: Any) -> None:
-    for read in (read_sources, read_copies):
+async def _read_logged(state: Any, reading: Callable[[Any], Any]) -> None:
+    for read in (reading, read_copies):
         try:
             await read(state)
         except (
@@ -351,11 +710,12 @@ async def _read_logged(state: Any) -> None:
 
 def start(state: Any) -> None:
     """Read the bound runtime's indexes after a build of its model, detached: no one waits."""
-    spawn_background(_read_logged(state), name="source-indexes")
+    spawn_background(_read_logged(state, read_sources), name="source-indexes")
 
 
 async def read_every_runtime() -> None:
-    """Read the indexes of each org environment this process serves."""
+    """Read the indexes of each org environment this process serves, of the sources in use
+    (:func:`read_answered`)."""
     from provisa.api.app import state
 
     for runtime in state.org_registry.runtimes():
@@ -364,14 +724,15 @@ async def read_every_runtime() -> None:
         org = set_current_org(runtime.org_id)
         env = set_current_env(None if runtime.env == PROD else runtime.env)
         try:
-            await _read_logged(state)
+            await _read_logged(state, read_answered)
         finally:
             reset_current_env(env)
             reset_current_org(org)
 
 
 def schedule(scheduler: Any) -> None:
-    """Read the indexes again every :data:`MINUTES` minutes, in every worker: each holds its own."""
+    """Read the indexes of the sources in use again every :data:`MINUTES` minutes, in every
+    worker: each holds its own."""
     from apscheduler.triggers.interval import IntervalTrigger
 
     scheduler.add_job(

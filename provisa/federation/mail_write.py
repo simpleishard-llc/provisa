@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from sqlglot import exp
 
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import TREE, BoundStatement
 from provisa.core import canonical_mail as cm
 from provisa.executor.drivers.base import RegistryDriver
@@ -238,7 +239,9 @@ class MailWriteDriver(RegistryDriver):
     def reading_as(self, versions: SourceVersions | None) -> MailWriteDriver:
         return self._of_version(versions)
 
-    async def connect(self, host, port, database, user, password, min_pool=1, max_pool=5) -> None:
+    async def connect(
+        self, host, port, database, user, password, min_pool=1, max_pool=SOURCE_POOL_MAX
+    ) -> None:
         self._connected = True
 
     @property

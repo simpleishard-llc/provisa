@@ -44,9 +44,9 @@ _ARROW_TYPE_MAP: dict[str, pa.DataType] = {
     "bytea": pa.binary(),
     "date": pa.date32(),
     "time": pa.time64("us"),
-    # Arrow has no zoned time: a read delivers the time of day.
-    "time with time zone": pa.time64("us"),
-    "timetz": pa.time64("us"),
+    # Arrow has no zoned time: it is held as its text, which keeps its offset (REQ-2171).
+    "time with time zone": pa.utf8(),
+    "timetz": pa.utf8(),
     "timestamp": pa.timestamp("us"),
     "timestamptz": pa.timestamp("us", tz="UTC"),
     "timestamp with time zone": pa.timestamp("us", tz="UTC"),

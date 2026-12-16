@@ -66,6 +66,7 @@ from provisa.federation.clickhouse_store import drop_table_ddl, system_rows
 from provisa.federation.sql_nodes import insert_select, select_all
 from provisa.federation.sql_nodes import table as table_node
 from provisa.federation.land_guard import LandGuard
+from provisa.executor.drivers import clickhouse_condition_cache
 from provisa.executor.drivers.clickhouse import result_names
 from provisa.executor.result import QueryResult, ResultStream
 
@@ -114,13 +115,84 @@ def _parameter_type(value: Any) -> str:
         return "Date"
     if isinstance(value, str):
         return "String"
+    if isinstance(value, (list, tuple)):
+        return _list_type(value)
     raise TypeError(f"ClickHouse cannot bind a value of type {type(value).__name__!r}")
+
+
+def _list_type(values: Sequence[Any]) -> str:
+    """The ClickHouse type a bound list is sent as: an array of the one type that holds each of
+    its values, nullable where one is null."""
+    from decimal import Decimal
+
+    held = [value for value in values if value is not None]
+    decimals = [value for value in held if isinstance(value, Decimal)]
+    if decimals and all(type(value) in (int, Decimal) for value in held):
+        # One scale holds each: that of the value with the most digits after its point.
+        types = {_parameter_type(min(decimals, key=lambda value: int(value.as_tuple().exponent)))}
+    else:
+        types = {_parameter_type(value) for value in held}
+    if len(types) > 1 and types <= {"Int64", "Float64"}:
+        types = {"Float64"}
+    if len(types) > 1:
+        raise TypeError(f"ClickHouse cannot bind a list of values of {', '.join(sorted(types))}")
+    # A list of no value has no type of its own: '[]' is read as one of text, which casts to any.
+    (element,) = types or {"String"}
+    of = exp.DataType.build(element, dialect="clickhouse")
+    of.set("nullable", len(held) < len(values))
+    listed = exp.DataType(this=exp.DataType.Type.ARRAY, expressions=[of], nested=True)
+    return listed.sql("clickhouse")
 
 
 #: How the engine takes a statement's values (REQ-913, REQ-1194): each parameter a typed
 #: ClickHouse server-side parameter (``{pN:Type}``), written at the one render, its value sent by
 #: name as data, never written into the text; a repeated parameter names its one value each time.
 TYPED_PARAMETERS = clickhouse_typed(_parameter_type, compiled=True)
+
+
+class _SentAsWritten:
+    """A value's text as the server reads it. Each client sends what it has no form for as its
+    ``str``."""
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+
+    def __str__(self) -> str:
+        return self._text
+
+
+def _list_text(values: Sequence[Any]) -> _SentAsWritten:
+    """A bound list as the text the server reads an array from. Neither client writes a list with
+    a null in it as the server reads one."""
+    import datetime as _dt
+
+    from clickhouse_connect.driver.binding import str_query_value
+
+    def written(value: Any) -> str:
+        if isinstance(value, _dt.datetime):  # to the microsecond its type holds
+            held = value if value.tzinfo is None else value.astimezone(_dt.UTC)
+            return f"'{held.strftime('%Y-%m-%d %H:%M:%S.%f')}'"
+        return str_query_value(value)
+
+    return _SentAsWritten(f"[{', '.join(map(written, values))}]")
+
+
+def _native_values(params: dict | None) -> dict | None:
+    """``params`` as clickhouse-driver takes them: it puts a value it has no form for within
+    quotes and escapes nothing in it, and writes a null as the text NULL, which the server reads
+    as that text."""
+    from clickhouse_driver.util.escape import escape_chars_map
+
+    if not params:
+        return None
+
+    def sent(value: Any) -> Any:
+        text = "\\N" if value is None else str(value)
+        if value is None or isinstance(value, _SentAsWritten):
+            return _SentAsWritten("".join(escape_chars_map.get(c, c) for c in text))
+        return value
+
+    return {name: sent(value) for name, value in params.items()}
 
 
 def _server_text(params: dict | None) -> dict[str, str] | None:
@@ -234,6 +306,7 @@ class _ServerBackend:
             "autogenerate_session_id": False,
         }
         self._client = clickhouse_connect.get_client(**self._conn_args)
+        clickhouse_condition_cache.turn_off(self._client)
 
     def _kill(self, query_id: str) -> None:
         # Request-deadline cancel (REQ-1882): the query's own HTTP connection is busy, so the KILL
@@ -365,7 +438,12 @@ class _NativeBackend:
         self._conn_args = {"host": host, "port": port, "user": username, "password": password}
         # server_side_params: the driver sends {pN:Type} values to the server as typed query
         # parameters instead of formatting them into the SQL text itself.
-        self._client = Client(**self._conn_args, settings={"server_side_params": True})
+        # The condition cache's setting goes with every statement. The driver does not mark it
+        # important, and a server that has no such setting (before 25.3) passes over one so sent.
+        self._client = Client(
+            **self._conn_args,
+            settings={"server_side_params": True, clickhouse_condition_cache.SETTING: 0},
+        )
         _engine_text_connections(self._client)
 
     def _kill(self, query_id: str) -> None:
@@ -380,14 +458,16 @@ class _NativeBackend:
             killer.disconnect()
 
     def command(self, sql: str, params: dict | None = None) -> None:
-        self._client.execute(sql, params or None)
+        self._client.execute(sql, _native_values(params))
 
     def query(self, sql: str, params: dict | None = None) -> tuple[list[tuple], list[str]]:
         # with_column_types=True → (rows, [(name, type), ...]); the driver stub types execute() as a
         # union (row-count int for DDL), so narrow it explicitly.
         qid = str(uuid.uuid4())
         with request_deadline.cancel_on_deadline(lambda: self._kill(qid)):
-            result = self._client.execute(sql, params or None, with_column_types=True, query_id=qid)
+            result = self._client.execute(
+                sql, _native_values(params), with_column_types=True, query_id=qid
+            )
         rows, cols = cast("tuple[list[tuple], list[tuple[str, str]]]", result)
         return [tuple(r) for r in rows], [c[0] for c in cols]
 
@@ -470,8 +550,16 @@ class _EmbeddedBackend:
         # chdb reads results in a named format; ArrowStream round-trips through pyarrow losslessly.
         self._session = session.Session(path) if path else session.Session()
         # Read before a statement is parsed, so a setting of the session, not of the statement.
-        size = exp.SetItem(this=exp.column("max_query_size").eq(exp.Literal.number(MAX_QUERY_SIZE)))
-        self._session.query(exp.Set(expressions=[size]).sql("clickhouse"))
+        self._set("max_query_size", str(MAX_QUERY_SIZE))
+        # A chdb older than the setting refuses its name. This process owns the engine, so nothing
+        # keeps it from being changed.
+        known = clickhouse_condition_cache.held("value").sql("clickhouse")
+        if self._session.query(known, "TabSeparated").bytes():
+            self._set(clickhouse_condition_cache.SETTING, "0")
+
+    def _set(self, name: str, value: str) -> None:
+        item = exp.SetItem(this=exp.column(name).eq(exp.Literal.number(value)))
+        self._session.query(exp.Set(expressions=[item]).sql("clickhouse"))
 
     # chdb binds {pN:Type} values as the server's typed query parameters (Session.query params).
     # It passes each value's text to the server as given, and the server reads parameter text in
@@ -994,6 +1082,11 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         named = statement.parameters if statement.values else None
         if named is not None and not isinstance(named, dict):
             raise TypeError(f"a ClickHouse statement's values are by name, not {type(named)}")
+        if named is not None:
+            named = {
+                name: _list_text(value) if isinstance(value, (list, tuple)) else value
+                for name, value in named.items()
+            }
         return statement.text, named
 
     def run_sync(self, statement: BoundStatement) -> ResultStream:
@@ -1003,15 +1096,23 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         Built on the lazy ``query_arrow_stream`` terminal (``run_arrow_stream``) so the pgwire ENGINE
         route stays memory-bounded — no full ``QueryResult`` materialization (REQ-1217, Defect 3)."""
         schema, batches = self.run_arrow_stream(statement)
-        return stream_rows_from_arrow(schema, (bytes_where_not_text(b) for b in batches))
+        return stream_rows_from_arrow(
+            *bytes_stream(schema, batches),
+            on_release=getattr(batches, "close", None),
+            declared=schema,
+        )
 
-    def _stream_text(self, sql: str, params: dict | None) -> ResultStream:
+    def _whole(self, sql: str, params: dict | None) -> ResultStream:
+        """The answer of ``sql`` read whole, so a String column is text or bytes in all of it."""
+        import pyarrow as pa
+
         schema, batches = self._backend.query_arrow_stream(sql, params)
-        return stream_rows_from_arrow(schema, (bytes_where_not_text(b) for b in batches))
+        table = table_bytes_where_not_text(pa.Table.from_batches(batches, schema=schema))
+        return stream_rows_from_arrow(table.schema, iter(table.to_batches()), declared=schema)
 
     async def run(self, statement: BoundStatement) -> QueryResult:
         sql, params = self._driven(statement)
-        return await run_async_materialized(self._stream_text, sql, params)
+        return await run_async_materialized(self._whole, sql, params)
 
     def run_arrow(self, statement: BoundStatement) -> pa.Table:
         """Execute a ClickHouse-dialect statement and return a native Arrow table — the ENGINE
@@ -1051,7 +1152,7 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         self._backend.close()
 
 
-def _utf8(column: pa.Array) -> bool:
+def _utf8(column: pa.Array | pa.ChunkedArray) -> bool:
     """Whether a utf8 column's bytes are UTF-8: Arrow's own full validation of it."""
     import pyarrow as pa
 
@@ -1062,25 +1163,77 @@ def _utf8(column: pa.Array) -> bool:
     return True
 
 
+def _retyped(schema: pa.Schema, columns: Iterable[int], to: pa.DataType) -> pa.Schema:
+    for i in columns:
+        schema = schema.set(i, schema.field(i).with_type(to))
+    return schema
+
+
+def _not_text(data: pa.RecordBatch | pa.Table) -> list[int]:
+    """The String columns of ``data`` whose bytes are not UTF-8."""
+    import pyarrow as pa
+
+    return [
+        i
+        for i, column in enumerate(data.columns)
+        if pa.types.is_string(column.type) and not _utf8(column)
+    ]
+
+
+def _as_bytes(batch: pa.RecordBatch, held: Iterable[int]) -> pa.RecordBatch:
+    import pyarrow as pa
+
+    columns = list(batch.columns)
+    for i in held:
+        columns[i] = columns[i].view(pa.binary())
+    return pa.RecordBatch.from_arrays(columns, schema=_retyped(batch.schema, held, pa.binary()))
+
+
 def bytes_where_not_text(batch: pa.RecordBatch) -> pa.RecordBatch:
     """``batch`` with each String column whose bytes are not UTF-8 read as the bytes it is
     (REQ-2167). A ClickHouse String is bytes, which chdb and the server write to Arrow as utf8
     (output_format_arrow_string_as_string), whatever they are: a send function's answer
     (int4send(255) is 00 00 00 ff) holds no text. The setting stays on, as a String written as
     binary is a bare NULL's type (Nothing) too. Every other column is as it came."""
+    held = _not_text(batch)
+    return _as_bytes(batch, held) if held else batch
+
+
+def table_bytes_where_not_text(table: pa.Table) -> pa.Table:
+    """:func:`bytes_where_not_text` of a whole answer: a column is bytes in all of it, or text."""
     import pyarrow as pa
 
-    columns = list(batch.columns)
-    held = [
-        i
-        for i, column in enumerate(columns)
-        if pa.types.is_string(column.type) and not _utf8(column)
-    ]
+    held = _not_text(table)
     if not held:
-        return batch
-    for i in held:
-        columns[i] = columns[i].view(pa.binary())
-    return pa.RecordBatch.from_arrays(columns, names=batch.schema.names)
+        return table
+    return pa.Table.from_batches(
+        [_as_bytes(batch, held) for batch in table.to_batches()],
+        schema=_retyped(table.schema, held, pa.binary()),
+    )
+
+
+def bytes_stream(
+    schema: pa.Schema, batches: Iterator[pa.RecordBatch]
+) -> tuple[pa.Schema, Iterator[pa.RecordBatch]]:
+    """A stream's batches, each :func:`bytes_where_not_text`, under the schema they have. The first
+    batch is read here, as its schema is said before any is sent: a column that is bytes in it is
+    bytes in every later one. One that is text in it and bytes in a later one is bytes there, in a
+    batch that is not of the schema, as no more of the stream than a batch is held."""
+    import pyarrow as pa
+
+    first = next(batches, None)
+    if first is None:
+        return schema, iter(())
+    first = bytes_where_not_text(first)
+    held = [i for i, field in enumerate(first.schema) if pa.types.is_binary(field.type)]
+
+    def rest() -> Iterator[pa.RecordBatch]:
+        yield first
+        for batch in batches:
+            text = [i for i in held if pa.types.is_string(batch.schema.field(i).type)]
+            yield bytes_where_not_text(_as_bytes(batch, text) if text else batch)
+
+    return first.schema, rest()
 
 
 def driver_errors() -> tuple[tuple[type[BaseException], ...], tuple[type[BaseException], ...]]:

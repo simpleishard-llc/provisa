@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS sources (
     -- model, so everything a configuration can say about a source is held here.
     base_url        TEXT,  -- OpenAPI sources
     pool_min        INTEGER NOT NULL DEFAULT 1,
-    pool_max        INTEGER NOT NULL DEFAULT 5,
+    pool_max        INTEGER NOT NULL DEFAULT 10,
     use_pgbouncer   BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-053
     pgbouncer_port  INTEGER NOT NULL DEFAULT 6432,  -- REQ-053
     producer_command JSONB,  -- REQ-861
@@ -89,7 +89,7 @@ ALTER TABLE sources ADD COLUMN IF NOT EXISTS gql_naming_convention TEXT;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS brand_setup JSONB NOT NULL DEFAULT '{}';
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS base_url TEXT;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS pool_min INTEGER NOT NULL DEFAULT 1;
-ALTER TABLE sources ADD COLUMN IF NOT EXISTS pool_max INTEGER NOT NULL DEFAULT 5;
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS pool_max INTEGER NOT NULL DEFAULT 10;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS use_pgbouncer BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS pgbouncer_port INTEGER NOT NULL DEFAULT 6432;
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS producer_command JSONB;
@@ -1330,6 +1330,10 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS technical_removed BOOLEAN
 -- code table registered from config (seed, rebuild) waits for the first read of its code, which
 -- applies them and sets this; it is never applied twice, so a person's removal sticks.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS source_tags_applied BOOLEAN NOT NULL DEFAULT FALSE;
+-- REQ-1375, REQ-2282: the tags the table's source supplied at its first registration, as
+-- {"table": [...], "columns": {"<column>": [...]}}, those removed before it included. One that is
+-- no longer assigned was removed, which a configuration export states.
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS source_tags JSONB;
 
 -- Closed, enum-typed relationship set (REQ-1387) — free-form edge types are not permitted.
 CREATE TABLE IF NOT EXISTS glossary_term_edges (
@@ -1757,11 +1761,13 @@ CREATE TABLE IF NOT EXISTS mv_build_state (
     -- REQ-2249: a view kept by its code resolver's @change function: the cursor stored after its
     -- last successful apply (JSON; NULL = none yet) and when it was last rebuilt whole.
     change_cursor     TEXT,
-    change_rebuilt_at TIMESTAMPTZ
+    change_rebuilt_at TIMESTAMPTZ,
+    built_at          TIMESTAMPTZ  -- REQ-1920: when the build its stored rows are from completed
 );
 ALTER TABLE mv_build_state ADD COLUMN IF NOT EXISTS index_state JSONB;
 ALTER TABLE mv_build_state ADD COLUMN IF NOT EXISTS change_cursor TEXT;
 ALTER TABLE mv_build_state ADD COLUMN IF NOT EXISTS change_rebuilt_at TIMESTAMPTZ;
+ALTER TABLE mv_build_state ADD COLUMN IF NOT EXISTS built_at TIMESTAMPTZ;
 
 -- REQ-1317: governed metric definitions — named aggregates with query-time grain.
 -- from_fact marks a metric auto-registered from a fact spec's measure (REQ-1320).
@@ -3270,6 +3276,7 @@ CREATE TABLE IF NOT EXISTS replica_state (
     last_error_params JSONB,        -- and its params
     build_notes      JSONB,         -- what the last completed build had to say of its copy: [{code, params}]
     verified_at      TIMESTAMPTZ,   -- REQ-855: when its probe last found the source unchanged since the build
+    source_token     TEXT,          -- REQ-855: the probe's token just before the build read the source
     failed_at        TIMESTAMPTZ,
     failed_attempts  INTEGER NOT NULL DEFAULT 0,  -- builds failed in a row since the last completed
     waiting_on       TEXT,          -- why a requested build did not start on the last pass (a code)
@@ -3308,6 +3315,7 @@ ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS last_error_code TEXT;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS last_error_params JSONB;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS build_notes JSONB;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS source_token TEXT;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS failed_at TIMESTAMPTZ;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS failed_attempts INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS waiting_on TEXT;

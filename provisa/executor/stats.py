@@ -12,6 +12,8 @@ import time as _time
 from contextvars import ContextVar
 from dataclasses import dataclass, field as _field
 
+from provisa.core.domain_policy import without_key_marks
+
 
 @dataclass
 class FieldStat:
@@ -58,7 +60,8 @@ class QueryStats:
                 elapsed_ms=elapsed_ms,
                 rows=rows,
                 cache_hit=cache_hit,
-                physical_sql=physical_sql,
+                # REQ-039: no internal name leaves in a request's statistics.
+                physical_sql=None if physical_sql is None else without_key_marks(physical_sql),
             )
         )
 

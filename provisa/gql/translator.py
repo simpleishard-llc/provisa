@@ -29,9 +29,8 @@ from __future__ import annotations
 
 import copy
 import dataclasses
-import itertools
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -82,6 +81,13 @@ from provisa.gql.path_walk import SessionWalkMixin
 from provisa.gql.select_builder import ELEMENTS_BUILT, SelectBuilderMixin
 from provisa.gql.correlated_call import CorrelatedCallMixin
 from provisa.gql.group_by import GroupByMixin, _has_aggregate
+from provisa.gql.readings import (
+    OptionalStep,
+    ReadingsMixin,
+    StageRows,
+    combines_rows,
+    refuse_aggregate_order,
+)
 from provisa.gql.translator_helpers import (
     _json_valued,
     _collects_maps,
@@ -668,19 +674,6 @@ def _from_carried(clause: MatchClause, carried: set[str]) -> MatchClause:
 _ISO_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?")
 
 
-def _refuse_combined_readings(items: Sequence[ReturnItem | OrderItem], picks: bool) -> None:
-    """The statement after a hop several relationships serve is read once per relationship
-    (_every_reading), so a WITH or RETURN that aggregates, or a WITH that ``picks`` rows
-    (DISTINCT, SKIP, LIMIT), would do so within each relationship's rows and not over them all: a
-    wrong answer, refused by name."""
-    if picks or any(_has_aggregate(i.expression) for i in items):
-        raise CypherTranslateError(
-            "An aggregate, or a WITH with DISTINCT, SKIP or LIMIT, over a hop that several "
-            "relationships serve is not supported: name one relationship, or aggregate the rows "
-            "returned"
-        )
-
-
 def _with_uncut_column(query: "exp.Select | exp.Union") -> "exp.Select | exp.Union":
     """A union part with the cut column added as 0, to line up with a part that carries it."""
     if isinstance(query, exp.Union):
@@ -739,8 +732,8 @@ def _timestamp_literal(node: exp.Expression) -> exp.Expression:  # pyright: igno
 
 
 #: A segment's WHEREs: the MATCHes' (filtering the rows) and each OPTIONAL MATCH's own, with the
-#: variables it introduces (_steps_where).
-_StageWheres = tuple["WhereClause | None", list[tuple[set[str], "WhereClause | None"]]]
+#: variables it introduces and the places of its patterns among the segment's (_steps_where).
+_StageWheres = tuple["WhereClause | None", list[tuple[set[str], "WhereClause | None", range]]]
 
 
 #: A column each reading of a statement adds to its select list for an ORDER BY's key
@@ -809,25 +802,28 @@ def _and(
 
 def _steps_where(
     steps: list,
-) -> tuple[WhereClause | None, list[tuple[set[str], "WhereClause | None"]]]:
+) -> _StageWheres:
     """A segment's MATCH steps' WHEREs, each its own clause's, as openCypher scopes it (REQ-345).
     A WHERE after a MATCH filters the rows: those WHEREs ANDed, none dropped for another, returned
     first. A WHERE after an OPTIONAL MATCH is that match's condition and never removes a row,
     whatever it names: returned with the variables the OPTIONAL MATCH introduces, whose join it
     conditions (_fold_where_into_optional_joins). Every OPTIONAL MATCH is returned, with its WHERE
-    or None: its pattern -- every comma-separated part of it -- matches whole or not at all
-    (_optional_step_matches_whole)."""
+    or None and the places of its patterns among the segment's: its pattern -- every
+    comma-separated part of it -- matches whole or not at all (_optional_step_matches_whole)."""
     required: list[CypherExpr] = []
-    optional: list[tuple[set[str], WhereClause | None]] = []
+    optional: list[tuple[set[str], WhereClause | None, range]] = []
     seen: set[str] = set()
+    read = 0
     for step in steps:
         new: set[str] = set()
+        clauses = range(read, read + len(step.matches))
+        read = clauses.stop
         for m in step.matches:
             mine = _clause_vars(m)
             new |= mine - seen
             seen |= mine
         if step.matches and step.matches[-1].optional:
-            optional.append((new, step.where))
+            optional.append((new, step.where, clauses))
         elif step.where is not None:
             required.append(step.where.expression)
     if not required:
@@ -888,6 +884,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
     _RelJoinMixin,
     _EveryRelMixin,
     _UnionMixin,
+    ReadingsMixin,
 ):
     def __init__(
         self,
@@ -912,9 +909,19 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # properties read of it): read where a MATCH draws it, or from a WITH carrying them.
         self._union_columns: dict[str, list[str]] = {}
         # Which of its candidates (_choose) each hop of several is read by here, in the order the
-        # statement reads them; the first of each where none is named. And how many each has.
+        # stage reads them; the first of each where none is named. And how many each has.
         self._choice: tuple[int, ...] = ()
         self._choice_sizes: list[int] = []
+        # The place of the pattern being read among the stage's, by such a place the names its
+        # joins are read under, and those of an OPTIONAL MATCH: each choice it made, and where
+        # the reading matched it (_optional_step).
+        self._clause = 0
+        # The place of the pattern whose first table is a CALL body's FROM, tied to its outer row.
+        self._clause_from_outer: int | None = None
+        self._clause_aliases: dict[int, set[str]] = {}
+        self._optional_picks: dict[int, list[tuple[int, exp.Expression]]] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        # Whether the WITH being read carries each node as its own row (WithClause.nodes_apart).
+        self._nodes_apart = False
         # #293: each node a WITH carries beside another node, by its variable: (the WITH's CTE,
         # the node's columns). Its columns are carried as "<var>.<column>", and a segment after
         # the WITH reads the node as its own row of them (_expose_split_nodes).
@@ -1076,28 +1083,26 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # varlen rel variable → outer path variable (e.g. c from [c*..5] → r from MATCH r = ...)
         self._varlen_rel_vars: dict[str, str] = {}
 
-    def _build_cte_segment(
+    def _with_rows(
         self,
-        n: int,
         match_steps: list,
         unwinds: list,
         with_clause: WithClause,
         carried: str | None,
-    ) -> tuple[str, exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        """Build one CTE (from, joins, select, where, group-by) for a WITH segment.
+    ) -> StageRows:
+        """The rows a WITH segment reads, and what the WITH selects of them.
 
         ``carried``: the CTE of the WITH before it, whose rows this segment goes on from.
         """
         all_matches = [
             _from_carried(m, self._cte_sources) for step in match_steps for m in step.matches
         ]
-        stage_where, optional_wheres = _steps_where(match_steps)
-        held: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        stage_where = _steps_where(match_steps)
+        self._held_end_conditions = []
         if all_matches:
-            self._stage_where = stage_where
+            self._stage_where = stage_where[0]
             from_clause, joins = self._build_from_joins(all_matches)
             self._stage_where = None
-            held = list(self._held_end_conditions)
             from_clause, joins = _optional_start(
                 from_clause, list(joins), all_matches, carried, self._lateral_bound
             )
@@ -1124,15 +1129,12 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         select_exprs = self._build_with_select_items(with_clause.items)
         if carried is not None and not all_matches:
             _order_collects(select_exprs, carried, self._stage_orders.get(carried))
-        where_expr = self._build_where(stage_where)
-        for step_vars, owned in optional_wheres:
-            step_vars = self._step_aliases(step_vars)
-            if owned is not None:
-                joins, kept = _fold_where_into_optional_joins(
-                    self._lower_where(owned), step_vars, joins
-                )
-                where_expr = _and(where_expr, kept)
-            joins = _optional_step_matches_whole(joins, step_vars)
+        where_expr, joins, optionals = self._apply_where_and_fold(stage_where, joins)
+        return StageRows(from_clause, joins, where_expr, [select_exprs], [], optionals)
+
+    def _with_query(self, with_clause: WithClause, rows: StageRows) -> exp.Select:
+        """A WITH segment's query over the ``rows`` it reads."""
+        select_exprs, where_expr = rows.selects[0], rows.where
         before_with = _reads_before_with(with_clause)
         aggregates = any(_has_aggregate(i.expression) for i in with_clause.items)
         filters_read_rows = bool(before_with) and not aggregates
@@ -1158,16 +1160,18 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             where_expr = _and(where_expr, self._lower_where(read_rows))
 
         stage_query = exp.select(*select_exprs)
-        if from_clause is not None:
-            stage_query = stage_query.from_(from_clause)
-        for join in joins:
+        if rows.from_clause is not None:
+            stage_query = stage_query.from_(rows.from_clause)
+        for join in rows.joins:
             stage_query = stage_query.join(
                 join["table"], on=join["on"], join_type=join["join_type"]
             )
         if where_expr:
             stage_query = stage_query.where(where_expr)
-        for cond in held:
+        for cond in [*self._lateral_conditions, *self._held_end_conditions]:
             stage_query = stage_query.where(cond)
+        # They are the pattern's, which this stage has read.
+        self._lateral_conditions, self._held_end_conditions = [], []
         if with_clause.distinct:
             stage_query = stage_query.distinct()
         with_group_exprs = self._build_group_by_for_with(with_clause.items)
@@ -1218,9 +1222,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     wrapper = wrapper.join(join["table"], join_type=join["join_type"])
                 stage_query = wrapper.where(with_where_expr)
 
-        cte_name = f"_w{n}"
-        self._stage_orders[cte_name] = _projected_order(with_clause)
-        return cte_name, stage_query
+        return stage_query
 
     def _split_node_joins(self) -> list[dict]:
         """Each node a WITH carries beside another, read from its row of the WITH's CTE as a table
@@ -1381,19 +1383,25 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self,
         stage_where: "_StageWheres",
         joins: list[dict],
-    ) -> tuple["exp.Expression | None", list[dict]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        """Build the WHERE of the MATCHes and fold each OPTIONAL MATCH's own WHERE into its join."""
+    ) -> tuple["exp.Expression | None", list[dict], list[OptionalStep]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """Build the WHERE of the MATCHes and fold each OPTIONAL MATCH's own WHERE into its join.
+        Returned with them: each OPTIONAL MATCH over a hop several relationships serve."""
         required, optional_wheres = stage_where
         where_expr = self._build_where(required)
-        for step_vars, owned in optional_wheres:
+        picked: list[tuple[range, set[str]]] = []
+        for step_vars, owned, clauses in optional_wheres:
             step_vars = self._step_aliases(step_vars)
+            if any(c in self._optional_picks for c in clauses):
+                # Every join of it, named by the pattern or not.
+                step_vars |= {a for c in clauses for a in self._clause_aliases[c]}
+                picked.append((clauses, step_vars))
             if owned is not None:
                 joins, kept = _fold_where_into_optional_joins(
                     self._lower_where(owned), step_vars, joins
                 )
                 where_expr = _and(where_expr, kept)
             joins = _optional_step_matches_whole(joins, step_vars)
-        return where_expr, joins
+        return where_expr, joins, [self._optional_step(*of, joins) for of in picked]
 
     def _build_main_query(
         self,
@@ -1617,34 +1625,17 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             columns.append(column)
         return columns
 
-    def _read_once(self) -> "tuple[exp.Select | exp.Union, list[exp.Expression]]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        """The statement with each hop read by the one relationship ``_choice`` names: its rows,
-        and the ORDER BY they are put in."""
-        segments = self._group_pipeline()
-        cte_defs: list[tuple[str, exp.Expression]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        # How many recursive CTEs the statement holds once each stage is built: a stage reads the
-        # walks it made, so each is defined ahead of it.
-        walks_by_stage: list[int] = []
-
-        for n, (match_steps, unwinds, with_clause) in enumerate(segments[:-1]):
-            assert with_clause is not None
-            cte_name, stage_query = self._build_cte_segment(
-                n, match_steps, unwinds, with_clause, cte_defs[-1][0] if cte_defs else None
-            )
-            cte_defs.append((cte_name, stage_query))
-            walks_by_stage.append(len(self._recursive_ctes))
-            self._update_var_table_for_with(with_clause.items, cte_name)
-            if self._choice_sizes:
-                _refuse_combined_readings(
-                    with_clause.items,
-                    with_clause.distinct
-                    or with_clause.skip is not None
-                    or with_clause.limit is not None,
-                )
-
-        final_match_steps, final_unwinds, _ = segments[-1]
-        from_clause, joins, all_matches, stage_where = self._build_final_from(
-            final_match_steps, final_unwinds, cte_defs
+    def _return_rows(
+        self,
+        match_steps: list,
+        unwinds: list,
+        stages: list[tuple[str, exp.Expression]],  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    ) -> StageRows:
+        """The rows the statement's last segment reads, and what its RETURN (or CONSTRUCT)
+        selects of them."""
+        self._held_end_conditions = []
+        from_clause, joins, _all_matches, stage_where = self._build_final_from(
+            match_steps, unwinds, stages
         )
 
         lateral_joins = self._translate_correlated_calls(self._ast.call_subqueries)
@@ -1660,7 +1651,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             cut = self._cut_column()
             for select_exprs in selects:
                 select_exprs.append(cut.copy())
-        where_expr, joins = self._apply_where_and_fold(stage_where, joins)
+        where_expr, joins, optionals = self._apply_where_and_fold(stage_where, joins)
 
         if self._choice_sizes and self._ast.order_by:
             order_exprs = self._order_across_readings(selects[0])
@@ -1669,18 +1660,68 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 self._ast.order_by,
                 self._ast.return_clause.items if self._ast.return_clause is not None else [],
             )
+        return StageRows(from_clause, joins, where_expr, selects, order_exprs, optionals)
 
+    def _return_query(self, rows: StageRows) -> "exp.Select | exp.Union":
+        """The statement's last segment over the ``rows`` it reads."""
         if self._ast.construct is not None:
             if not all(is_all for _, is_all in self._ast.union_parts):
                 raise CypherTranslateError("A CONSTRUCT's parts are put together with UNION ALL")
-            result: exp.Select | exp.Union = self._construct_union(
-                from_clause, joins, where_expr, selects
-            )
-        else:
-            result = self._build_main_query(from_clause, joins, where_expr, selects[0])
+            return self._construct_union(rows.from_clause, rows.joins, rows.where, rows.selects)
+        return self._build_main_query(rows.from_clause, rows.joins, rows.where, rows.selects[0])
+
+    def _every_reading(self) -> "tuple[exp.Select | exp.Union, list[exp.Expression]]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """The statement's rows and its ORDER BY: each WITH's rows a CTE, every stage read once
+        per combination of the relationships that serve its hops (readings). A statement with no
+        hop of several is read once."""
+        segments = self._group_pipeline()
+        stages: list[tuple[str, exp.Expression]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        # How many recursive CTEs the statement holds once each stage is built: a stage reads the
+        # walks it made, so each is defined ahead of it.
+        walks_by_stage: list[int] = []
+        returned = self._ast.return_clause
+        result: exp.Select | exp.Union | None = None
+        order_exprs: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        while segments:
+            matches, unwinds, clause = segments.pop(0)
+            refuse_aggregate_order(clause, self._ast)
+            walks = len(self._recursive_ctes)
+            carried = stages[-1][0] if stages else None
+            self._nodes_apart = clause is not None and clause.nodes_apart
+
+            def read(t: "_Translator") -> StageRows:
+                if clause is None:
+                    return t._return_rows(matches, unwinds, stages)
+                return t._with_rows(matches, unwinds, clause, carried)
+
+            readings = self._stage_readings(read, combines_rows(clause, self._ast))
+            if readings is None:
+                # The clause combines the rows of several readings: they are carried to it first.
+                segments[:0] = [
+                    (matches, unwinds, self._carrying(matches, unwinds, clause)),
+                    ([], [], clause),
+                ]
+                continue
+            if clause is None:
+                order_exprs = readings[0][1].order
+                result = self._put_together(
+                    [(t, t._return_query(rows)) for t, rows in readings],
+                    walks,
+                    distinct=returned is not None and returned.distinct,
+                )
+                continue
+            name = f"_w{len(stages)}"
+            queries: list[tuple[_Translator, exp.Select | exp.Union]] = []
+            for t, rows in readings:
+                queries.append((t, t._with_query(clause, rows)))
+                t._update_var_table_for_with(clause.items, name)
+            stages.append((name, self._put_together(queries, walks)))
+            walks_by_stage.append(len(self._recursive_ctes))
+            self._stage_orders[name] = _projected_order(clause)
+        assert result is not None, "a statement's last segment is its RETURN"
 
         defined = 0
-        for (cte_name, cte_query), made in zip(cte_defs, walks_by_stage, strict=True):
+        for (cte_name, cte_query), made in zip(stages, walks_by_stage, strict=True):
             for walk_name, walk_expr in self._recursive_ctes[defined:made]:
                 result = result.with_(walk_name, as_=walk_expr, recursive=True)
             defined = made
@@ -1690,63 +1731,6 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         if self._recursive_ctes:
             # The statement's WITH is recursive, whichever of its CTEs came first.
             result.args["with_"].set("recursive", True)
-        return result, order_exprs
-
-    def _choose(self, candidates: list) -> Any:
-        """The one of a hop's ``candidates`` this reading of the statement takes (_every_reading)."""
-        if len(candidates) == 1:
-            return candidates[0]
-        at = len(self._choice_sizes)
-        self._choice_sizes.append(len(candidates))
-        return candidates[self._choice[at] if self._choice else 0]
-
-    def _every_reading(self) -> "tuple[exp.Select | exp.Union, list[exp.Expression]]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        """The statement's rows and its ORDER BY. A hop several relationships serve is one edge of
-        each (#417, #418): the statement is read once per combination of one relationship for each
-        such hop, whole, so a reading holds the joins, properties and paths of the relationships
-        it reads and of no other; the readings are put together with UNION ALL (a RETURN DISTINCT
-        is distinct over them all). A statement with no such hop is read once."""
-        unread = {
-            name: copy.copy(value) if isinstance(value, (dict, list, set)) else value
-            for name, value in vars(self).items()
-        }
-        result, order_exprs = self._read_once()
-        if not self._choice_sizes:
-            return result, order_exprs
-        returned = self._ast.return_clause
-        if returned is not None:
-            _refuse_combined_readings([*returned.items, *self._ast.order_by], False)
-        distinct = returned is not None and returned.distinct
-        choices = itertools.product(*(range(n) for n in self._choice_sizes))
-        next(choices)  # the first of each, just read
-        held_with = result.args.get("with_")
-        for n, choice in enumerate(choices):
-            reading = object.__new__(_Translator)
-            vars(reading).update(
-                {
-                    k: copy.copy(v) if isinstance(v, (dict, list, set)) else v
-                    for k, v in unread.items()
-                }
-            )
-            reading._choice = choice
-            # One statement, one numbering of its parameters.
-            reading._param_order, reading._param_seen = self._param_order, self._param_seen
-            query, _ = reading._read_once()
-            own_with = query.args.get("with_")
-            if own_with is not None:
-                if own_with == held_with:
-                    query.set("with_", None)  # the union's own WITH, which heads every reading
-                else:
-                    query = exp.select(exp.Star()).from_(
-                        exp.alias_(exp.Subquery(this=query), alias=f"_reading{n}", table=True)
-                    )
-            result = exp.Union(this=result, expression=query, distinct=distinct)
-        if held_with is not None:
-            first = result
-            while isinstance(first, exp.Union) and first.args.get("with_") is None:
-                first = first.this
-            first.set("with_", None)
-            result.set("with_", held_with)
         return result, order_exprs
 
     def translate(self) -> tuple[exp.Select | exp.Union, list[str], dict[str, GraphVarKind]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -2471,7 +2455,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             and self._var_table[i.alias][1] is None
             for i in items
         )
-        return nodes if len(nodes) > 1 or (nodes and shadows) else {}
+        return nodes if len(nodes) > 1 or shadows or self._nodes_apart else {}
 
     def _carried_columns(self, items: list[ReturnItem]) -> dict[str, list[str]]:
         """Each node a WITH carries beside another (_carried_nodes), by its key: its columns."""
@@ -2507,10 +2491,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 if end not in (nm.label, nm.type_name):
                     continue
                 if expr is not None:
-                    raise CypherTranslateError(
-                        f"A WITH carrying {nm.label} beside another node: its relationship "
-                        f"{rel.rel_type} joins on an expression"
-                    )
+                    # A side computed from its table's columns (REQ-913): those it reads.
+                    cols.update(read.name for read in expr.find_all(exp.Column))
+                    continue
                 cols.add(column)
         return sorted(c for c in cols if c)
 
@@ -2521,6 +2504,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             expr = item.expression
             alias = item.alias
             bare = expr.name if isinstance(expr, Variable) else None
+            if bare is not None and bare in self._term_vars:
+                # REQ-2135: a variable a triple binds is the column of its term.
+                term = self._term_vars[bare].copy()
+                exprs.append(exp.alias_(term, alias or bare, quoted=True))
+                continue
             if bare is not None and (alias or bare) in split:
                 held_in = self._var_table[bare][0]
                 key = alias or bare
@@ -2554,6 +2542,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 # matches it again by it (translator_every_rel).
                 key = alias or bare
                 value = self._typed_rel_value(bare)
+                absent = self._temporal_context().relationship_absent(bare)
+                if absent is not None:
+                    # One an OPTIONAL MATCH matched none of goes on as null.
+                    none = exp.If(this=absent, true=exp.Null())
+                    value = exp.Case(ifs=[none], default=value)
                 exprs.append(exp.alias_(value, key, quoted=True))
                 exprs.append(
                     exp.alias_(
@@ -2644,6 +2637,13 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 bound_params[name] = self._param_vars[i.expression.name]
         split = self._carried_nodes(items)
         self._split_carried = {k: (cte_name, c) for k, c in self._carried_columns(items).items()}
+        self._term_vars = {
+            i.alias or i.expression.name: exp.column(
+                i.alias or i.expression.name, table=cte_name, quoted=True
+            )
+            for i in items
+            if isinstance(i.expression, Variable) and i.expression.name in self._term_vars
+        }
         carried_paths: set[str] = set()
         union_columns: dict[str, list[str]] = {}
         element_lists: dict[str, str] = {}

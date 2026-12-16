@@ -17,9 +17,11 @@ the table's output columns. The caller lands the rows for the engine to read.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from provisa.core.parameters import is_parameter
 from provisa.mongodb.native_query import QUERY_ARG
 
 # Documents fetched per round trip of the aggregate cursor.
@@ -29,7 +31,21 @@ _BATCH_ROWS = 1000
 @dataclass(frozen=True)
 class PipelineRead:
     rows: list[dict]
-    columns: list[tuple[str, str]]  # (name, IR type), as the rows land
+    columns: list[tuple[str, str]]  # (name, type), as the rows land (landed_columns)
+
+
+def landed_columns(state: Any, columns: Iterable[dict]) -> list[tuple[str, str]]:
+    """The (name, type) each value column of the registered ``columns`` lands as on the bound
+    engine: what a replica of the table lands it as (REQ-826, A COPY KEEPS A DECIMAL'S SIZE). A
+    parameter is an argument of the read, no column of its rows."""
+    from provisa.core.ir_types import landing_type
+
+    dialect = state.federation_engine.dialect
+    return [
+        (c["column_name"], landing_type(c["data_type"], dialect, c.get("native_type")))
+        for c in columns
+        if not is_parameter(c)
+    ]
 
 
 def _arguments(table: dict, given: dict | None) -> dict[str, tuple[Any, str]]:
@@ -61,7 +77,6 @@ def cache_arguments(table: dict, given: dict | None) -> dict[str, str]:
 async def read(state: Any, table: dict, given: dict | None) -> PipelineRead:
     """Run ``table``'s pipeline with the arguments ``given`` and return its checked rows."""
     from provisa.api.org_runtime import sources_of
-    from provisa.core.ir_types import to_ir
     from provisa.federation.registry_view import registered_source
     from provisa.mongodb.fetch import MongoConnection, aggregate_row_batches
     from provisa.mongodb.native_query import bind, check
@@ -95,10 +110,7 @@ async def read(state: Any, table: dict, given: dict | None) -> PipelineRead:
         ]
 
     rows = await asyncio.to_thread(_run)
-    return PipelineRead(
-        rows=rows,
-        columns=[(c.name, to_ir(c.data_type)) for c in outputs],
-    )
+    return PipelineRead(rows=rows, columns=landed_columns(state, table["columns"]))
 
 
 def whole_batches(conn: Any, database: str, table: Any, batch_rows: int):

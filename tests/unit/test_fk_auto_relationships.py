@@ -325,3 +325,27 @@ def test_keys_are_tracked_by_default():
 
     (setting,) = [s for s in DECLARED if s.key == "relationships.auto_track_fk"]
     assert setting.default is True
+
+
+@pytest.mark.asyncio
+async def test_a_start_reads_each_tables_keys_once(tmp_path, monkeypatch):
+    """Issue #428: a start over a few hundred tables of one source reads each table's declared
+    keys once, not every other table's keys again for each table (300 tables made ~90,000
+    catalog reads, and the start took minutes)."""
+    db = await _store(tmp_path, "sqlite")
+    extra = [f"t{i:03d}" for i in range(298)]
+    async with db.acquire() as conn:
+        for offset, name in enumerate(extra, start=_USERS + 1):
+            await conn.execute_core(
+                insert(so.registered_tables).values(
+                    id=offset, source_id="src", domain_id="shop", schema_name="s", table_name=name
+                )
+            )
+    read = _keys_declared_on_orders(monkeypatch)
+    monkeypatch.setattr(startup_seed, "state", SimpleNamespace(model_db=db, source_pools=_Pools()))
+    monkeypatch.setattr("provisa.core.deployment_settings.auto_track_fk", lambda: True)
+
+    tables = ["orders", "users", *extra]
+    assert await startup_seed._track_config_foreign_keys(_config(*tables)) == 2
+    assert _shape(await _relationships(db)) == _BOTH_WAYS
+    assert sorted(read) == sorted(tables)

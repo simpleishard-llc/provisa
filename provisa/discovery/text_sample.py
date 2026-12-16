@@ -47,6 +47,41 @@ from provisa.security.sandbox_egress import pinned_source
 Sample = dict[str, list[object]]
 
 
+#: The source kinds whose listing names a text type without the length it declares, each with the
+#: catalog read that states it: the column and its length in characters, for a schema and a table.
+_INFO_SCHEMA_LENGTHS = (
+    "SELECT column_name, character_maximum_length FROM information_schema.columns "
+    "WHERE table_schema = $1 AND table_name = $2 AND character_maximum_length > 0"
+)
+_LENGTHS: dict[str, str] = {
+    **{
+        kind: _INFO_SCHEMA_LENGTHS
+        for kind in ("mysql", "mariadb", "tidb", "singlestore", "sqlserver")
+    },
+    # CHAR_LENGTH is 0 for a type that declares none (a CLOB), as SQL Server's is -1.
+    "oracle": (
+        "SELECT column_name, char_length FROM all_tab_columns "
+        "WHERE owner = $1 AND table_name = $2 AND char_length > 0"
+    ),
+}
+
+
+async def catalog_lengths(
+    pools: Any, source_type: str, source_id: str, schema_name: str, table_name: str
+) -> dict[str, int]:
+    """The declared length of each text column, where the source's listing leaves it out of the
+    type (:data:`_LENGTHS`); empty for a source whose listing carries it, or with no driver."""
+    read = _LENGTHS.get(source_type)
+    if read is None or not pools.has(source_id):
+        return {}
+    from provisa.transpiler.catalog_read import catalog_read
+
+    result = await pools.execute(
+        source_id, catalog_read(pools, source_id, read, (schema_name, table_name))
+    )
+    return {row[0]: int(row[1]) for row in result.rows}
+
+
 def statement(
     columns: Sequence[SampledColumn],
 ) -> Callable[[exp.Table], exp.Select]:

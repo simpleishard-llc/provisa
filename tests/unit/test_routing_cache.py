@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import dataclasses
 
+import pytest
 import sqlglot
 
 from types import SimpleNamespace
@@ -396,3 +397,33 @@ async def test_hot_table_query_never_cached_and_route_tracks_live_state():
         )
         assert m_opt3.await_count == 0
     assert r3[1].route == r1[1].route == Route.DIRECT
+
+
+async def test_a_cached_route_is_not_used_for_a_source_with_no_connection():
+    """REQ-1491, REQ-1942: a source's connection goes with no version the cache is keyed by."""
+    from provisa.api.errors import ApiError
+
+    ctx, state = _ctx(), _state()
+    sql = "SELECT * FROM sales.orders"
+
+    async def routed():
+        return await _optimize_and_route_cached(
+            sqlglot.parse_one(sql, read="postgres"),
+            sql,
+            _gov_ctx(ctx),
+            ctx,
+            state,
+            "analyst",
+            governed_tree=sqlglot.parse_one(sql, read="postgres"),
+            table_ids=_ORDERS_IDS,
+            views_read=(),
+        )
+
+    assert (await routed())[1].source_id == PG_SOURCE_ID
+    assert len(state.routing_cache) == 1
+    state._active_runtime = lambda: SimpleNamespace(
+        unbound_sources=frozenset({PG_SOURCE_ID}), env="test"
+    )
+    with pytest.raises(ApiError) as refused:
+        await routed()
+    assert refused.value.code == "data.source_unbound"

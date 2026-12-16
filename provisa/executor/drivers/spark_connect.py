@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING, Any
 import grpc
 
 from provisa.core.spark_cluster import Endpoint, _field, _fields, parse
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.drivers.arrow_result import source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
@@ -164,7 +165,7 @@ class SparkConnectDriver(DirectDriver):  # REQ-2272
         user: str,  # pyright: ignore[reportUnusedParameter]
         password: str,  # pyright: ignore[reportUnusedParameter]
         min_pool: int = 1,  # pyright: ignore[reportUnusedParameter]
-        max_pool: int = 5,  # pyright: ignore[reportUnusedParameter]
+        max_pool: int = SOURCE_POOL_MAX,  # pyright: ignore[reportUnusedParameter]
     ) -> None:
         from provisa.security.redaction import note_secret_value
 

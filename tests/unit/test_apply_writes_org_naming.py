@@ -484,7 +484,7 @@ async def _org_with_a_table(rt: OrgRuntime, db, naming: dict | None, monkeypatch
     """The org ``naming`` describes, holding one table, on a node whose file states DEPLOYMENT."""
     from provisa.api.admin import config_export
 
-    monkeypatch.setattr(config_export, "read_config", lambda: {"naming": DEPLOYMENT})
+    monkeypatch.setattr(config_export, "deployment_file", lambda: {"naming": DEPLOYMENT})
     if naming is not None:
         await _org_has(rt, db, naming)
     mode = (naming or {}).get("use_domains")

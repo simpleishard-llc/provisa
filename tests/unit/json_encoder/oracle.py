@@ -336,8 +336,8 @@ def _calendar_values(a: pa.Array) -> list[Any]:
         ]
     if pa.types.is_map(t):
         flat = list(zip(_calendar_values(a.keys), _calendar_values(a.items), strict=True))
-    else:
-        flat = _calendar_values(a.values)
+        return [dict(flat[ends[i] : ends[i + 1]]) if ok else None for i, ok in enumerate(valid)]
+    flat = _calendar_values(a.values)
     return [flat[ends[i] : ends[i + 1]] if ok else None for i, ok in enumerate(valid)]
 
 
@@ -377,6 +377,8 @@ def _reals(t: pa.DataType, v: Any) -> Any:  # noqa: ANN401 — a column_values v
         return [_reals(t.value_type, x) for x in v]
     if pa.types.is_struct(t) and isinstance(v, dict):
         return {k: _reals(t.field(k).type, x) for k, x in v.items()}
+    if pa.types.is_map(t):
+        return {k: _reals(t.item_type, x) for k, x in v.items()}
     return v
 
 

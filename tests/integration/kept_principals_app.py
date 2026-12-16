@@ -14,7 +14,7 @@
 compiled adapter does (docs/arch/compiled-operations.md): a principal its store holds and the
 control plane's access stamps still bear out answers from there (``"kept": true``); every other
 request goes to the application, whose middleware resolves it and refuses it. ``/probe-cost``
-times the read the first needs."""
+times the lookup the first needs."""
 
 # Requirements: REQ-2404
 
@@ -74,9 +74,9 @@ async def app(scope, receive, send):
 
         async def started(message):
             if message["type"] == "lifespan.startup.complete":
-                await kept_principals.open_store(state)
+                kept_principals.open_store(state)
             elif message["type"] == "lifespan.shutdown.complete":
-                await kept_principals.close_store()
+                kept_principals.close_store()
             await send(message)
 
         return await provisa(scope, receive, started)

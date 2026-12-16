@@ -1721,3 +1721,165 @@ async def test_the_first_change_of_a_cloned_environments_source_is_followed(stat
         assert _asked(state, ORDERS, sent) == ("h2", False)
     finally:
         reset_current_env(token)
+
+
+# -- what is kept for a statement asked before -----------------------------------------------------
+
+
+async def _always_replicated(conn: Any) -> None:
+    await _replicated(conn, replicate=0, cache_ttl=300)
+
+
+async def _never_replicated(conn: Any) -> None:
+    await _replicated(conn, replicate=None, cache_ttl=None)
+
+
+async def _replicated(conn: Any, **how: int | None) -> None:
+    from sqlalchemy import update
+
+    from provisa.core.schema_org import sources
+
+    await conn.execute_core(update(sources).where(sources.c.id == "crm").values(**how))
+
+
+def _compiled(state: Any, statement: str) -> Any:
+    """``statement`` as a compiled surface (GraphQL, Cypher, gRPC) hands it to the pipeline."""
+    from sqlglot import parse_one
+
+    from provisa.compiler.directives import NO_CACHE_HINT
+    from provisa.compiler.params import entry_statement
+    from provisa.pgwire._pipeline import _govern_and_route_compiled
+
+    return _on_a_thread(
+        state,
+        lambda: _govern_and_route_compiled(
+            entry_statement(parse_one(statement, read="postgres"), None),
+            ROLE,
+            state=state,
+            cache_hint=NO_CACHE_HINT,
+            sdl_joins=True,
+        ),
+    )
+
+
+@pytest.fixture
+def store_stands(state, monkeypatch) -> None:
+    """Every replica stands in the engine's store, which is not opened here."""
+    runtime = type(state.federation_engine)
+
+    async def _reconciled(engine: Any, *_a: Any, **_k: Any) -> list[tuple[str, str]]:
+        engine.engine.backend.unreconciled.clear()
+        return []
+
+    monkeypatch.setattr(runtime, "reconcile_landed_tables", _reconciled)
+
+
+_PATHS = {"raw": _planned, "compiled": _compiled}
+
+
+def _engine_rows(state: Any, plan: Any) -> list[tuple]:
+    """What the engine answers ``plan``'s statement with: ``orders`` holds one row at its source and
+    one at each address it is read from in its place, each saying which it is."""
+    import duckdb
+    import sqlglot.expressions as exp
+
+    (table,) = plan.physical_tree.find_all(exp.Table)
+    at = (table.catalog, table.db, table.name)
+    routes = {route.target: route for route in state.replica_routes.routes.values()}
+    assert "orders" in table.name
+    if at in routes:
+        holds = "replica" if routes[at].dataset is None else "copy"
+    else:
+        holds = "source" if at[2] == "orders" else "a place it is no longer read from"
+    with duckdb.connect() as engine:
+        if table.catalog:
+            engine.execute(f"ATTACH ':memory:' AS \"{table.catalog}\"")
+        place = ".".join(f'"{part}"' for part in at if part)
+        engine.execute(f"CREATE SCHEMA {place.rpartition('.')[0]}")
+        engine.execute(f"CREATE TABLE {place} AS SELECT 1 AS id, '{holds}' AS ssn")
+        return engine.execute(plan.physical_sql).fetchall()
+
+
+@pytest.mark.usefixtures("store_stands")
+@pytest.mark.parametrize("state", ["prod"], indirect=True)
+@pytest.mark.parametrize("planned", _PATHS.values(), ids=_PATHS)
+@pytest.mark.parametrize(
+    ("before", "was", "after", "now"),
+    [
+        (_unchanged, "source", _into_dataset, "copy"),
+        (_always_replicated, "replica", _into_dataset, "copy"),
+        (_always_replicated, "replica", _never_replicated, "source"),
+        (_unchanged, "source", _always_replicated, "replica"),
+    ],
+    ids=["source to copy", "replica to copy", "replica to source", "source to replica"],
+)
+async def test_a_statement_asked_before_reads_a_table_where_a_new_one_does(
+    state, monkeypatch, planned, before, was, after, now
+) -> None:
+    """The engine answers it, and no build ends after the table moved."""
+    await _build(state, masked=False, then=before)
+    for _ in range(2):  # the second is planned from what the first kept
+        assert _engine_rows(state, planned(state, ORDERS)) == [(was,)]
+    in_force = state._active_runtime().served_model
+    _no_build_ends(monkeypatch)
+    await _write(state, after, None)
+    async with state.tenant_db.acquire() as conn:
+        await config_stamp.advance(conn, config_stamp.REPLICA)
+    await _watched()
+    assert state._active_runtime().served_model is in_force
+    asked_before, new = planned(state, ORDERS), planned(state, f"{ORDERS} WHERE id = 1")
+    assert _engine_rows(state, new) == [(now,)]
+    assert _engine_rows(state, asked_before) == [(now,)]
+    assert _engine_rows(state, planned(state, ORDERS)) == [(now,)]
+
+
+def _unbound(work: Callable[[], Any]) -> bool:
+    from provisa.api.errors import ApiError
+
+    try:
+        work()
+    except ApiError as refused:
+        assert (refused.status_code, refused.code) == (409, "data.source_unbound")
+        return True
+    return False
+
+
+@pytest.mark.parametrize("state", [ENV], indirect=True)
+@pytest.mark.parametrize("planned", _PATHS.values(), ids=_PATHS)
+@pytest.mark.parametrize("connected", [True, False], ids=["its driver", "the engine"])
+async def test_a_statement_asked_before_its_source_lost_its_connection_is_refused_as_a_new_one_is(
+    state, sent, planned, connected
+) -> None:
+    del sent
+    rt = state._active_runtime()
+    await _build(state, masked=False, then=_bind("own"))
+    if connected:
+        await _connected(state)
+    for _ in range(2):
+        assert (planned(state, ORDERS).source_id == "crm") is connected
+    planned(state, STOCK)
+    with rt.building():
+        rt.take_bindings(frozenset({"crm"}), {})
+        assert _unbound(lambda: planned(state, f"{ORDERS} WHERE id = 1"))
+        assert _unbound(lambda: planned(state, ORDERS))
+        assert not _unbound(lambda: planned(state, STOCK)), "its source has its connection"
+
+
+@pytest.mark.usefixtures("store_stands")
+@pytest.mark.parametrize("state", [ENV], indirect=True)
+@pytest.mark.parametrize("planned", _PATHS.values(), ids=_PATHS)
+async def test_a_statement_asked_before_a_replicated_source_lost_its_connection_is_refused(
+    state, monkeypatch, planned
+) -> None:
+    async def _own_and_replicated(conn: Any) -> None:
+        await _bind("own")(conn)
+        await _always_replicated(conn)
+
+    await _build(state, masked=False, then=_own_and_replicated)
+    for _ in range(2):
+        assert _engine_rows(state, planned(state, ORDERS)) == [("replica",)]
+    _no_build_ends(monkeypatch)
+    await _write(state, _bind("unbound"), None)
+    await _watched()
+    for statement in (f"{ORDERS} WHERE id = 1", ORDERS):
+        assert _refuses(lambda asked=statement: planned(state, asked))
