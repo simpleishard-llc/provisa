@@ -1,5 +1,6 @@
 // What Python publishes for the adapter to serve with, and what the adapter holds for Python.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::future::Future;
 use std::mem;
@@ -284,21 +285,31 @@ fn key(query: Digest, shape: Digest, role: &str) -> Key {
     Key { stage: Stage::GraphQl, query, shape, role: role.into(), entitlement: none, domains: none }
 }
 
+/// The document without the values written in it (written.rs): texts that differ only in them are
+/// one document, whose plan binds each, or holds it in its shape.
 fn document(ask: &Ask<'_>) -> Digest {
     let mut digester = Digester::default();
-    digester.part(b'q', ask.body.query.as_bytes());
+    let (query, mut from) = (ask.body.query.as_bytes(), 0);
+    for at in &ask.body.written {
+        digester.part(b'q', &query[from..at.start]);
+        digester.open(b'v', 0);
+        from = at.end;
+    }
+    digester.part(b'q', &query[from..]);
     if let Some(operation) = &ask.body.operation {
         digester.part(b'o', operation.as_bytes());
     }
     digester.finish()
 }
 
-/// Each variable by its value as it was sent, or by its kind when the plan binds it.
+/// Each variable, and each value written in the text, by its value as it was sent, or by its kind
+/// when the plan binds it.
 fn shape(ask: &Ask<'_>, bound: &[Box<str>]) -> Option<Digest> {
     let mut digester = Digester::default();
-    for (name, text) in &ask.body.variables {
+    let variables = ask.body.variables.iter().map(|(name, text)| (Cow::Borrowed(&**name), *text));
+    for (name, text) in variables.chain(ask.body.values_written()) {
         digester.part(b'n', name.as_bytes());
-        if bound.iter().any(|b| **b == **name) {
+        if bound.iter().any(|b| **b == *name) {
             bindable(text)?;
             digester.open(if text.starts_with('"') { b's' } else { b'i' }, 0);
         } else {
@@ -468,5 +479,89 @@ impl Adapter {
     /// The body bytes sent to each org's clients since the last call.
     pub fn take_egress(&self) -> HashMap<Arc<str>, u64> {
         mem::take(&mut *locked(&self.egress))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::json;
+    use ops_plans::{Destination, ModelVersion};
+
+    fn epochs() -> Epochs {
+        let model = ModelVersion { boot: "b".into(), schema: 1 };
+        Epochs { model, governance: 1, replicas: 1, hot: 1, views: 1, sources: 1, engine: 1 }
+    }
+
+    fn org() -> Org {
+        let org = Org::new("o".into(), Room { entries: 16, bytes: 1 << 20 });
+        org.publish(&epochs());
+        org
+    }
+
+    fn plan() -> Kept<Served> {
+        Kept {
+            epochs: Arc::new(epochs()),
+            valid_until: None,
+            destination: Destination { source_id: "s".into(), pool: "s".into() },
+            role_limit_ms: None,
+            served: Served { reads: Reads::Fields(Vec::new()), recorder: None, tracer: None },
+            bytes: 0,
+        }
+    }
+
+    fn body(query: &str) -> String {
+        format!(r#"{{"query":{}}}"#, json::quoted(query))
+    }
+
+    fn with<T>(query: &str, then: impl FnOnce(&Ask<'_>) -> T) -> T {
+        let sent = body(query);
+        then(&Ask::of(&[], json::body(sent.as_bytes()).unwrap()).unwrap())
+    }
+
+    const BY_ID: &str = "{ a(where: {id: {_eq: VALUE}, zone: {_neq: \"z\"}}) { id } }";
+
+    fn by_id(value: &str) -> String {
+        BY_ID.replace("VALUE", value)
+    }
+
+    #[test]
+    fn texts_that_differ_only_in_a_bound_value_share_one_plan() {
+        let org = org();
+        assert!(with(&by_id("5"), |ask| org.keep(ask, "r", vec!["0".into()], plan())));
+        let kept = with(&by_id("5"), |ask| org.find(ask, "r")).expect("kept");
+        for other in ["7", "-3", "2147483647"] {
+            let found = with(&by_id(other), |ask| org.find(ask, "r")).expect(other);
+            assert!(Arc::ptr_eq(&kept, &found), "{other}");
+        }
+        // The value it does not bind is its key's; another kind, or another text, another plan.
+        for other in [
+            by_id("\"5\""),
+            by_id("5.5"),
+            by_id("2147483648"),
+            by_id("5").replace("\"z\"", "\"y\""),
+            by_id("5").replace("id }", "zone }"),
+        ] {
+            assert!(with(&other, |ask| org.find(ask, "r")).is_none(), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_value_the_plan_reads_stays_in_its_key() {
+        let org = org();
+        assert!(with(&by_id("5"), |ask| org.keep(ask, "r", vec![], plan())));
+        assert!(with(&by_id("5"), |ask| org.find(ask, "r")).is_some());
+        assert!(with(&by_id("7"), |ask| org.find(ask, "r")).is_none());
+    }
+
+    #[test]
+    fn each_text_reads_its_own_values() {
+        with(&by_id("7"), |ask| {
+            assert_eq!(ask.body.variable("0"), Some("7"));
+            assert_eq!(ask.body.variable("1"), Some("\"z\""));
+            assert_eq!(ask.body.variable("2"), None);
+        });
+        let sent = r#"{"query":"{ a }","variables":{"0":1}}"#;
+        assert!(json::body(sent.as_bytes()).is_none(), "a variable named as a written value is");
     }
 }

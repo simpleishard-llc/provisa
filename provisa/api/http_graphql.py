@@ -31,10 +31,12 @@ psycopg's pool to close, the access log, the metered egress, and the requests' s
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import secrets
 import threading
+from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
@@ -865,7 +867,9 @@ def _check_cut(fields: list[Any], state: Any) -> None:
 @dataclass
 class _Binding:
     """The request's variables a kept read binds (``names``), and for each root field the values
-    of its statement, with the variable each bound one is."""
+    of its statement, with the variable each bound one is. A value written in the query's text is
+    one of its variables, named by its number as the adapter reads it (``http_graphql.written``,
+    REQ-1877): two texts that differ only in it share the read."""
 
     names: list[str]
     values: list[list[Any]]
@@ -876,40 +880,66 @@ class _Binding:
     def of(cls, request: Any, ctx: Any, compiled: list[Any]) -> _Binding:
         from graphql import parse
 
-        from provisa.compiler.params import recorded_uses
+        from provisa.compiler.params import ValueUse, recorded_uses
         from provisa.compiler.parser import coerce_variable_defaults
         from provisa.compiler.sql_gen import compile_query
 
         given = request.variables or {}
-        document = parse(request.query)
+        query = request.query
+        document = parse(query)
         statements = [_statement(c) for c in compiled]
 
-        def compiles(name: str, probe: Any) -> list[tuple[str, list[Any]]] | None:
-            """The statements with ``probe`` the value of ``name``; None when the compiler reads
-            that value at any place of it, though it binds it at others."""
-            variables = coerce_variable_defaults(document, {**given, name: probe})
+        def compiles(
+            text: Any, variables: dict[str, Any], reads: Callable[[ValueUse], bool]
+        ) -> list[tuple[str, list[Any]]] | None:
+            """The statements of ``text`` with ``variables``; None when the compiler reads the
+            value ``reads`` names at any place of it, though it binds it at others."""
+            variables = coerce_variable_defaults(text, variables)
             with recorded_uses() as uses:
                 try:
-                    fields = compile_query(document, ctx, variables)
+                    fields = compile_query(text, ctx, variables)
                 except (ValueError, TypeError):
                     return None
-            if any(use.variable == name for use in uses.deciding()):
+            if any(reads(use) for use in uses.deciding()):
                 return None
             return [_statement(c) for c in fields]
 
+        def variable(name: str, probe: Any) -> list[tuple[str, list[Any]]] | None:
+            return compiles(document, {**given, name: probe}, lambda use: use.variable == name)
+
+        def written(start: int, end: int, probe: Any) -> list[tuple[str, list[Any]]] | None:
+            text = parse(query[:start] + json.dumps(probe) + query[end:])
+            return compiles(
+                text,
+                given,
+                lambda use: (
+                    use.variable is None and type(use.value) is type(probe) and use.value == probe
+                ),
+            )
+
         binding = cls([], [list(values) for _, values in statements], [{} for _ in compiled], {})
-        for name, declared in _compared_variables(document).items():
-            value = given.get(name)
+
+        def bind_as(name: str, declared: str, value: Any, probed: Callable[[Any], Any]) -> None:
             probes = _PROBES.get(type(value))
             if probes is None or not http_graphql.bindable(json.dumps(value)):
-                continue
-            places = [_places(statements, value, compiles(name, probe), probe) for probe in probes]
+                return
+            places = [_places(statements, value, probed(probe), probe) for probe in probes]
             if places[0] is None or places[0] != places[1]:
-                continue
+                return
             binding.names.append(name)
             binding.types[name] = declared
             for at, place in places[0]:
                 binding.variables[at][place] = name
+
+        compared, literals = _compared(document)
+        for name, declared in compared.items():
+            bind_as(name, declared, given.get(name), functools.partial(variable, name))
+        for number, (start, end) in enumerate(http_graphql.written(query)):
+            if start not in literals:
+                continue
+            value = json.loads(query[start:end])
+            declared = "Int" if type(value) is int else "String"
+            bind_as(str(number), declared, value, functools.partial(written, start, end))
         return binding
 
 
@@ -944,14 +974,31 @@ def _places(
     return places or None
 
 
-def _compared_variables(document: Any) -> dict[str, str]:
+def _compared(document: Any) -> tuple[dict[str, str], set[int]]:
     """The variables of type Int, String or ID that ``document`` only compares a column with,
-    each with its type."""
+    each with its type; and where each Int or String written in its text that it compares a
+    column with begins."""
     from graphql import Visitor, visit
     from graphql.language import ast as gql
 
     declared: dict[str, str] = {}
     refused: set[str] = set()
+    literals: set[int] = set()
+
+    def compares(parent: Any, ancestors: Any) -> bool:
+        inside = [a for a in ancestors if isinstance(a, gql.Node)]
+        argument = next((a for a in inside if isinstance(a, gql.ArgumentNode)), None)
+        holder = next((a for a in reversed(inside) if isinstance(a, gql.FieldNode)), None)
+        if isinstance(parent, gql.ArgumentNode):
+            compared = holder is not None and holder.name.value.endswith(_BY_PK)
+        else:
+            compared = (
+                isinstance(parent, gql.ObjectFieldNode)
+                and parent.name.value in _COMPARISONS
+                and argument is not None
+                and argument.name.value == "where"
+            )
+        return compared and not any(isinstance(a, gql.DirectiveNode) for a in inside)
 
     class _Uses(Visitor):
         def enter_variable_definition(self, node: Any, *_: Any) -> None:
@@ -964,23 +1011,23 @@ def _compared_variables(document: Any) -> dict[str, str]:
         ) -> None:
             if isinstance(parent, gql.VariableDefinitionNode):
                 return
-            inside = [a for a in ancestors if isinstance(a, gql.Node)]
-            argument = next((a for a in inside if isinstance(a, gql.ArgumentNode)), None)
-            holder = next((a for a in reversed(inside) if isinstance(a, gql.FieldNode)), None)
-            if isinstance(parent, gql.ArgumentNode):
-                compared = holder is not None and holder.name.value.endswith(_BY_PK)
-            else:
-                compared = (
-                    isinstance(parent, gql.ObjectFieldNode)
-                    and parent.name.value in _COMPARISONS
-                    and argument is not None
-                    and argument.name.value == "where"
-                )
-            if not compared or any(isinstance(a, gql.DirectiveNode) for a in inside):
+            if not compares(parent, ancestors):
                 refused.add(node.name.value)
 
+        def enter_int_value(
+            self, node: Any, _key: Any, parent: Any, _path: Any, ancestors: Any
+        ) -> None:
+            if compares(parent, ancestors):
+                literals.add(node.loc.start)
+
+        def enter_string_value(
+            self, node: Any, _key: Any, parent: Any, _path: Any, ancestors: Any
+        ) -> None:
+            if not node.block and compares(parent, ancestors):
+                literals.add(node.loc.start)
+
     visit(document, _Uses())
-    return {name: kind for name, kind in declared.items() if name not in refused}
+    return {name: kind for name, kind in declared.items() if name not in refused}, literals
 
 
 # -- one root field, kept -------------------------------------------------------------------------

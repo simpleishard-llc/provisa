@@ -465,6 +465,51 @@ def test_a_limits_other_value_is_another_read(server):
     assert _state(server)["served"] == served
 
 
+@pytest.mark.parametrize(
+    ("form", "values"),
+    [
+        (
+            "{ s__orders(where: {id: {gte: VALUE}}, order_by: {id: asc}) { id } }",
+            ((1, [1, 2]), (2, [2]), (7, []), (-3, [1, 2])),
+        ),
+        (
+            "{ s__orders(where: {id: {gte: 1}, region: {neq: VALUE}}, order_by: {id: asc}) { id } }",
+            (("x", [1, 2]), ("y", [1, 2]), ("", [1, 2])),
+        ),
+        ("{ trips_by_pk(id: VALUE) { id } }", ((1, {"id": 1}), (3, {"id": 3}), (99, None))),
+    ],
+    ids=["an integer", "a string", "a key"],
+)
+def test_texts_that_differ_only_in_a_value_written_in_them_share_one_read(server, form, values):
+    """REQ-1877: a value written in the text is read as its variable is: bound in the read kept
+    for one text, which answers each other text of the query with its own value."""
+
+    def text(value: Any) -> str:
+        return form.replace("VALUE", json.dumps(value))
+
+    (first, _), *_ = values
+    _kept(server, text(first))
+    before = _state(server)
+    for value, rows in values:
+        pythons = _ask(server, text(value), **_PYTHONS)
+        answer = _ask(server, text(value))
+        assert answer == pythons, value
+        [(root, got)] = json.loads(answer.body)["data"].items()
+        assert (got if root.endswith("_by_pk") else [r["id"] for r in got]) == rows, value
+    after = _state(server)
+    assert after["kept"] == before["kept"]
+    assert after["served"] == before["served"] + len(values)
+
+
+def test_a_limit_written_in_the_text_is_another_read(server):
+    form = "{ s__orders(limit: VALUE, order_by: {id: asc}) { id } }"
+    _kept(server, form.replace("VALUE", "1"))
+    served = _state(server)["served"]
+    answer = _ask(server, form.replace("VALUE", "2"))
+    assert json.loads(answer.body)["data"]["s__orders"] == [{"id": 1}, {"id": 2}]
+    assert _state(server)["served"] == served
+
+
 _COMPARED = ("eq", "neq", "gt", "gte", "lt", "lte")
 #: ``$v`` in a condition on a column, which binds it, and in one on the virtual column COLUMN,
 #: which the compiler writes as TRUE or FALSE.
