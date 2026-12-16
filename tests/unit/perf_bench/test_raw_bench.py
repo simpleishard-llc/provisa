@@ -326,3 +326,15 @@ def test_a_statement_of_several_commands_is_one_compound_pgbench_statement() -> 
     assert defines == {}
     with pytest.raises(ValueError, match="2 commands"):
         rb.pgbench_script([st.Statement("SET x = 1; SELECT $1", ("1",), True)])
+
+
+def test_the_answer_is_the_last_result_holding_the_form_s_columns() -> None:
+    """A request's statements may include a pool's reset after the read: its result is not the
+    answer."""
+    results = [
+        (["trip_id", "vendorId"], [("1", "2")]),
+        (["pg_advisory_unlock_all"], [("",)]),
+    ]
+    assert rb.answer_rows(results, ["trip_id", "vendor_id"]) == [{"trip_id": "1", "vendor_id": "2"}]
+    with pytest.raises(ValueError, match="no result holds"):
+        rb.answer_rows(results[1:], ["trip_id"])

@@ -293,14 +293,26 @@ def _names_rows(result: Any) -> tuple[list[str], list[tuple[Any, ...]]]:
     return names, rows
 
 
-def read_raw(dsn: str, statements: Sequence[Any]) -> tuple[list[str], list[tuple[Any, ...]]]:
+def answer_rows(
+    results: Sequence[tuple[list[str], list[tuple[Any, ...]]]], columns: Sequence[str]
+) -> list[dict[str, Any]]:
+    """The rows of the last of ``results`` that holds the form's ``columns``: the answer among
+    the results of the other statements a request sends (a pool's reset, a setting)."""
+    for names, rows in reversed(results):
+        try:
+            return row_dicts(names, rows, columns)
+        except ValueError:
+            continue  # a result of another statement: not the answer
+    raise ValueError(f"no result holds the columns {list(columns)}: {[n for n, _ in results]}")
+
+
+def read_raw(dsn: str, statements: Sequence[Any]) -> list[tuple[list[str], list[tuple[Any, ...]]]]:
     """The statements run once on one connection with their values, each sent as pgbench sends
-    it: the last result's column names and rows, every value as PostgreSQL's text."""
+    it: every result's column names and rows, in order, every value as PostgreSQL's text."""
     import psycopg
     import statements as st
 
-    names: list[str] = []
-    rows: list[tuple[Any, ...]] = []
+    every: list[tuple[list[str], list[tuple[Any, ...]]]] = []
     with psycopg.connect(dsn, autocommit=True, application_name=st.MINE) as conn:
         pg = conn.pgconn
         for n, s in enumerate(statements):
@@ -319,10 +331,10 @@ def read_raw(dsn: str, statements: Sequence[Any]) -> tuple[list[str], list[tuple
                 results.append(pg.exec_prepared(name, values))
             for result in results:
                 if result.status == psycopg.pq.ExecStatus.TUPLES_OK:
-                    names, rows = _names_rows(result)
+                    every.append(_names_rows(result))
                 elif result.status != psycopg.pq.ExecStatus.COMMAND_OK:
                     raise RuntimeError(f"{result.error_message.decode()}: {s.sql[:400]}")
-    return names, rows
+    return every
 
 
 # --------------------------------------------------------------------------------------------
@@ -764,8 +776,7 @@ def run_all(args: argparse.Namespace) -> int:
                 why = ct.rows_failure(form, PROVISA, status, answer, want[form.id][PROVISA])
                 ww.warm(stack, PROVISA, body, headers, len(answer), ww.times_for(cell.rows))
                 sent = capture(stack, body, headers, log.of)
-                names, rows = read_raw(stack.dsn, sent)
-                got = cc_counter(row_dicts(names, rows, form.columns), form.columns)
+                got = cc_counter(answer_rows(read_raw(stack.dsn, sent), form.columns), form.columns)
                 same_raw = got == want[form.id][PROVISA]
                 result["checks"].append(
                     {

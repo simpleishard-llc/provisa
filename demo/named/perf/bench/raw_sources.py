@@ -495,9 +495,7 @@ def capture_oracle(login: Mapping[str, Any]) -> Callable[[Callable[[], None]], l
                 cur.execute(
                     "SELECT DISTINCT m.position, m.datatype FROM v$sql s "
                     "JOIN v$sql_bind_metadata m ON m.address = s.child_address "
-                    "WHERE s.parsing_schema_name = :owner "
-                    "AND DBMS_LOB.COMPARE(s.sql_fulltext, :sql) = 0 ORDER BY m.position",
-                    owner=owner,
+                    "WHERE DBMS_LOB.COMPARE(s.sql_fulltext, :sql) = 0 ORDER BY m.position",
                     sql=sql,
                 )
                 found = cur.fetchall()
@@ -900,10 +898,10 @@ def measure(stack: Any, binary: Path, target: str, args: argparse.Namespace) -> 
             ww.warm(stack, rb.PROVISA, body, headers, len(answer), ww.times_for(rows))
             sent = rb.capture(stack, body, headers, logged)
             if target == ENGINE:
-                names, got_rows = rb.read_raw(stack.engine_dsn, sent)
+                read = rb.answer_rows(rb.read_raw(stack.engine_dsn, sent), form.columns)
             else:
-                names, got_rows = read_source(target, login, sent)
-            got = cc.row_counter(rb.row_dicts(names, got_rows, form.columns), form.columns)
+                read = rb.row_dicts(*read_source(target, login, sent), form.columns)
+            got = cc.row_counter(read, form.columns)
             same_raw = got == want
             result["checks"].append(
                 {
