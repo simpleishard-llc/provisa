@@ -23,6 +23,7 @@ every Trino reference inside the Trino engine's own instance and out of the gene
 from __future__ import annotations
 
 from provisa.core.read_refusal import ReadRefused
+from provisa.core.secrets import note_entered
 from provisa.core.session_time_zone import carrying_zone
 import asyncio
 import logging
@@ -30,6 +31,7 @@ import re
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
+from provisa.security import redaction
 from provisa.transpiler.bind_style import DIALECT, BindStyle, BoundStatement
 
 if TYPE_CHECKING:
@@ -1795,7 +1797,17 @@ class TrinoBackend(EngineBackend):
             named = attach_type(source, self.engine)
             if named is not None:
                 source = attach_view(source, named)
-            catalog.create_catalog(conn, source, resolved_password, catalog_name=catalog_name)
+            with redaction.held_for(self._opened_with(source.id, catalog_name)):
+                note_entered(
+                    {"username": source.username, "password": resolved_password}, stored=True
+                )
+                catalog.create_catalog(conn, source, resolved_password, catalog_name=catalog_name)
+
+    @staticmethod
+    def _opened_with(source_id: str, catalog_name: str | None) -> tuple[str, str, str | None]:
+        """What central redaction knows the credentials of a source's catalog by: the coordinator
+        signs in with them, and may name them, for as long as the catalog stands (REQ-2087)."""
+        return ("trino catalog", source_id, catalog_name)
 
     def drop_source(self, state: Any, source_id: str, catalog_name: str | None = None) -> None:
         with self._provisioning_conn(state) as conn:
@@ -1803,6 +1815,7 @@ class TrinoBackend(EngineBackend):
                 from provisa.core import catalog
 
                 catalog.drop_catalog(conn, source_id, catalog_name=catalog_name)
+                redaction.release(self._opened_with(source_id, catalog_name))
 
     def analyze(
         self, state: Any, source: Any, tables: list, catalog_name: str | None = None

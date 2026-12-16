@@ -173,10 +173,10 @@ def is_registry_framed(raw: bytes) -> bool:
     return len(raw) > _HEADER.size and raw[0] == _MAGIC
 
 
-def _resolved(value: str | None) -> str:
+def _resolved(value: str | None, *, credential: bool = False) -> str:
     from provisa.core.secrets import resolve_secrets
 
-    return resolve_secrets(value) if value else ""
+    return resolve_secrets(value, credential=credential) if value else ""
 
 
 class SchemaRegistry:
@@ -196,9 +196,9 @@ class SchemaRegistry:
         s = self._settings
         options: dict[str, Any] = {"headers": {"Accept": "application/vnd.schemaregistry.v1+json"}}
         if s.auth == AUTH_BASIC:
-            options["auth"] = (_resolved(s.username), _resolved(s.password))
+            options["auth"] = (_resolved(s.username), _resolved(s.password, credential=True))
         elif s.auth == AUTH_BEARER:
-            options["headers"]["Authorization"] = f"Bearer {_resolved(s.token)}"
+            options["headers"]["Authorization"] = f"Bearer {_resolved(s.token, credential=True)}"
         elif s.auth == AUTH_MTLS:
             options["cert"] = (s.client_cert, s.client_key)
         if s.ca:

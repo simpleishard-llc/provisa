@@ -32,17 +32,18 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
-from provisa.audit.context import current_audit_identity
+from provisa.audit.context import AuditIdentity, current_audit_identity
 from provisa.core.read_refusal import ReadRefused
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
 
     from provisa.compiler.stage2 import GovernanceContext
+    from provisa.security.redaction import StatementLanguage
 
 log = logging.getLogger(__name__)
 
@@ -116,6 +117,18 @@ class PendingAudit:
     # stamp in force, and what was enforced — or a resolver the writer thread calls.
     model_stamp: int | None
     enforced: "dict[str, Any] | Callable[[], dict[str, Any]]"
+    # The language ``query_text`` is written in: only SQL's literals are read when it is redacted.
+    language: StatementLanguage = field(kw_only=True)
+
+
+def _audited_text(
+    identity: AuditIdentity, query_text: str, language: StatementLanguage
+) -> tuple[str, StatementLanguage]:
+    """The text a statement's row keeps, and its language: the SQL the client sent, where the
+    surface bound one (``AuditIdentity.statement``), else ``query_text``."""
+    if identity.statement is not None:
+        return identity.statement, "sql"
+    return query_text, language
 
 
 def resolve_table_ids(tree: "exp.Expr", gov_ctx: "GovernanceContext") -> list[int]:
@@ -174,11 +187,14 @@ def begin_audit(
     # REQ-596 / REQ-1386: every governed statement passes here, on every surface and on a kept or
     # cached plan, before it is answered: a report over the log, while the log is off, is refused.
     refuse_unlogged_reports(table_ids, gov_ctx)
+    # The pipeline governs SQL alone (REQ-913): ``query_text`` is the statement it governed.
+    text, language = _audited_text(identity, query_text, "sql")
     return PendingAudit(
         user_id=identity.user_id,
         surface=identity.surface,
         role_id=role_id,
-        query_text=identity.statement or query_text,
+        query_text=text,
+        language=language,
         table_ids=list(table_ids),
         started=time.monotonic(),
         model_stamp=model_stamp,
@@ -357,6 +373,7 @@ def build_audit_record(
         user_id=pending.user_id,
         role_id=pending.role_id,
         query_text=pending.query_text,
+        language=pending.language,
         table_ids=(pending.table_ids if callable(pending.table_ids) else tuple(pending.table_ids)),
         source=pending.surface,
         status_code=status_code,
@@ -403,6 +420,9 @@ async def write_denial(
     state: Any = None,
     *,
     named: Sequence[int] = (),
+    # The pipeline's statements are SQL (REQ-913); a surface that refuses a statement of its own
+    # language before translating it (Cypher's hops) names that language.
+    language: StatementLanguage = "sql",
 ) -> None:
     """Record a governance refusal (403) — what ``policy_denials`` reports on.
 
@@ -419,12 +439,14 @@ async def write_denial(
         table_ids = resolve_table_ids(tree, gov_ctx)
     if state is None:
         from provisa.api.app import state  # type: ignore[assignment]
+    text, language = _audited_text(identity, query_text, language)
     await write_audit(
         PendingAudit(
             user_id=identity.user_id,
             surface=identity.surface,
             role_id=role_id,
-            query_text=identity.statement or query_text,
+            query_text=text,
+            language=language,
             table_ids=table_ids,
             started=time.monotonic(),
             model_stamp=state.model_stamp,

@@ -334,7 +334,15 @@ def test_an_action_field_request_is_one_row_the_actions_governed_statement(audit
     async def _action_request(*args, **kwargs):
         # What action_governance._audit does when the action's governed statement has run.
         pending = PendingAudit(
-            "alice", "http", "analyst", "SELECT * FROM send_invoice", [], 0.0, 1, {}
+            "alice",
+            "http",
+            "analyst",
+            "SELECT * FROM send_invoice",
+            [],
+            0.0,
+            1,
+            {},
+            language="sql",
         )
         await write_audit(pending, 200, audited.harness.state, route="engine", row_count=2)
         note_statement_audited()

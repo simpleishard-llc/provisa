@@ -28,6 +28,7 @@ from pathlib import Path
 import grpc
 import pytest
 
+from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.core.secrets import resolve_secrets
 from provisa.security import redaction
 
@@ -47,6 +48,7 @@ PROVISA = Path(__file__).resolve().parents[2] / "provisa"
 @pytest.fixture(autouse=True)
 def _rules(monkeypatch: pytest.MonkeyPatch):
     redaction.reset()
+    bound = set_current_org("acme")  # the org the audit record below is of
     monkeypatch.setenv(VARIABLE, SECRET)
     assert resolve_secrets(f"${{env:{VARIABLE}}}", credential=True) == SECRET
     redaction.set_deployment_rules(
@@ -54,6 +56,7 @@ def _rules(monkeypatch: pytest.MonkeyPatch):
         lambda reference: reference,
     )
     yield
+    reset_current_org(bound)
     redaction.reset()
 
 
@@ -270,6 +273,7 @@ def _audit_text() -> str:
         user_id="alice",
         role_id="analyst",
         query_text=EVENT,
+        language="sql",
         table_ids=(),
         source="pgwire",
         status_code=500,
@@ -302,6 +306,32 @@ def test_a_client_is_sent_the_bare_marker_and_the_records_keep_the_named_one(sur
     assert _audit_text() == NAMED
 
 
+#: A credential of each class, and a guess at the second that is wrong.
+RANDOM, WORD, WRONG = "Kq7vZ2xWm4Rt", "harvest", "orchard"
+
+
+@pytest.mark.parametrize("surface", sorted(SURFACES))
+def test_each_surface_replaces_a_random_credential_anywhere_and_a_word_in_its_place(
+    surface: str, monkeypatch: pytest.MonkeyPatch
+):
+    """REQ-2087, amended 2026-12-14: the word stays where it is only a word, and what a client
+    reads is the same for a right guess at the server's own password as for a wrong one."""
+    for value in (RANDOM, WORD):
+        redaction.note_live_credential("database_login", value, holder=value, platform=True)
+
+    def told(text: str) -> str:
+        monkeypatch.setitem(globals(), "EVENT", text)
+        return SURFACES[surface]()
+
+    assert told(f"login failed for {RANDOM} on {WORD}, password={RANDOM}") == (
+        f"login failed for [REDACTED] on {WORD}, password=[REDACTED]"
+    )
+    for guess in (WORD, WRONG):
+        assert told(f"login failed for {guess}, password={guess} of postgresql://s:{guess}@h") == (
+            f"login failed for {guess}, password=[REDACTED] of postgresql://s:[REDACTED]@h"
+        )
+
+
 def test_the_admin_trail_and_a_span_keep_the_named_marker():
     from opentelemetry.sdk.trace import ReadableSpan
 
@@ -319,7 +349,9 @@ def test_the_client_form_matches_what_the_named_form_matches():
         f"relation [REDACTED:auto:env:{VARIABLE}].orders, {SECRET}_slot, "
         f"non{SECRET} and card [REDACTED:card_number]"
     )
-    assert redaction.client_redact(text) == (
+    # Told to a client, text is redacted with its org's values: a client of no org is told none
+    # (REQ-2087, amended 2026-12-14).
+    assert redaction.client_redact(text, "acme") == (
         f"relation [REDACTED].orders, {SECRET}_slot, non{SECRET} and card [REDACTED]"
     )
     # A card number that fails its check is no match in either form.
@@ -359,8 +391,9 @@ RECORDS = {
     ("core/org_membership.py", "record_admin_action"),
     ("codesource/service_ops.py", "_keys_redacted"),
     ("codesource/service_ops.py", "audit"),
+    ("observability/uncaught_redaction.py", "_write"),  # the process's stderr, as a log line
 }
-_NAMED_FORM = {"redact", "redact_value"}
+_NAMED_FORM = {"redact", "redact_value", "redact_statement"}
 _REDACTION = "provisa.security.redaction"
 
 
@@ -427,13 +460,17 @@ def test_only_the_records_use_the_form_that_names_the_rule():
     assert not RECORDS - found, f"listed as a record writer, and no longer one: {RECORDS - found}"
 
 
+#: Reads a marker, so as not to take one for a credential; it writes none.
+_READS_A_MARKER = "security/credential_positions.py"
+
+
 def test_no_surface_builds_a_marker_of_its_own():
     built = [
         path.relative_to(PROVISA).as_posix()
         for path in _modules()
         if "[REDACTED" in path.read_text()
     ]
-    assert built == [], (
+    assert built == [_READS_A_MARKER], (
         f"a redaction marker is written only by provisa/security/redaction.py: {built}"
     )
 

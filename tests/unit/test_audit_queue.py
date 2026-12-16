@@ -43,6 +43,7 @@ def _record(n: int, user: str = "alice") -> AuditRecord:
         user_id=user,
         role_id="analyst",
         query_text=f"SELECT {n}",
+        language="sql",
         table_ids=(),
         source="pgwire",
         status_code=200,
