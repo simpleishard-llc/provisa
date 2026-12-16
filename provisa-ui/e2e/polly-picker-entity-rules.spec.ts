@@ -212,16 +212,17 @@ test("Polly sets an entity's tax_id rules in the picker and saves them on the us
   await expect(page.getByTestId("entity-edit-company")).toBeVisible({ timeout: 90_000 });
 
   await ask(page, "Set the tax_id rules to trim and digits only, and save");
-  // Save changes the entity: the steps wait for the user's yes in the chat.
-  await expect(page.getByText('Press "Save"? It changes something.')).toBeVisible({
-    timeout: 30_000,
-  });
+  // Save changes the entity: the steps wait for the user's yes in the chat's choice modal (the
+  // transcript shows the question too).
+  const yes = page.getByRole("button", { name: "Yes", exact: true });
+  await expect(yes).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText('Press "Save"? It changes something.').first()).toBeVisible();
   // The picker is the ARIA combobox it is, holding both rules by the time Save is asked.
   const picker = page.getByRole("combobox", { name: RULES });
   await expect(picker).toBeVisible();
   await expect(page.getByTestId("entity-edit-kind-rules-tax_id")).toContainText("Trim spaces");
   await expect(page.getByTestId("entity-edit-kind-rules-tax_id")).toContainText("Digits only");
-  await page.getByRole("button", { name: "Yes", exact: true }).click();
+  await yes.click();
 
   await expect(page.getByTestId("chat-panel").getByText("Done.")).toBeVisible({ timeout: 30_000 });
   expect(saved).toHaveLength(1);
