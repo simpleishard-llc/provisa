@@ -92,17 +92,40 @@ async function deployment(context: BrowserContext) {
       },
     });
   });
-  await context.route("**/admin/graphql", (route) =>
-    route.fulfill({ json: { data: { roles: [], domains: [] } } }),
-  );
-  return { ended, bearers };
+  // Each admin operation the sandbox's pages ask is answered with its own fields (an empty
+  // model); one not listed here is recorded, and the test fails naming it.
+  const unanswered: string[] = [];
+  await context.route("**/admin/graphql", (route) => {
+    const op = (route.request().postDataJSON() as { operationName?: string }).operationName ?? "";
+    const data = ADMIN_ANSWERS[op];
+    if (data === undefined) {
+      unanswered.push(op);
+      return route.fulfill({ json: { errors: [{ message: `no stub for ${op}` }] } });
+    }
+    return route.fulfill({ json: { data } });
+  });
+  return { ended, bearers, unanswered };
 }
+
+/** The admin operations a sandbox visitor's pages ask, by operationName, each with its own fields
+ * (provisa-ui/src/hooks/admin.graphql): an empty model, and no region declared. */
+const ADMIN_ANSWERS: Record<string, Record<string, unknown>> = {
+  RolesQuery: { roles: [] },
+  DomainsQuery: { domains: [] },
+  SourcesQuery: { sources: [] },
+  TablesQuery: { tables: [] },
+  TableListQuery: { tables: [] },
+  TableRowsQuery: { tables: [] },
+  RelationshipsQuery: { relationships: [] },
+  RLSRulesQuery: { rlsRules: [] },
+  RegionChoices: { regionChoices: { regions: [], connected: null } },
+};
 
 test("a demo sandbox opened in another tab, or ended, offers the demo again and no sign-in", async ({
   page,
   context,
 }) => {
-  const { ended, bearers } = await deployment(context);
+  const { ended, bearers, unanswered } = await deployment(context);
   await page.goto(`${CONTROL_PLANE}/auth-relay.html`);
   await page.evaluate(() => localStorage.setItem("provisa_token", "tok-kim"));
 
@@ -129,4 +152,5 @@ test("a demo sandbox opened in another tab, or ended, offers the demo again and 
   expect(bearers).not.toContain("Bearer tok-kim");
   await page.goto(`${CONTROL_PLANE}/auth-relay.html`);
   expect(await page.evaluate(() => localStorage.getItem("provisa_token"))).toBe("tok-kim");
+  expect(unanswered, "admin operations with no stubbed answer").toEqual([]);
 });

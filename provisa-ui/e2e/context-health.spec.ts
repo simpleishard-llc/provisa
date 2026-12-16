@@ -70,13 +70,24 @@ for (const width of [1280, 1900]) {
     page,
     request,
   }, testInfo) => {
+    // The budget holds the page's consistency read (up to 120 s) besides the test's own.
+    test.setTimeout(180_000);
     const read = await request.get("/admin/relationships/consistency");
     if (!read.ok()) throw new Error(`consistency: ${read.status()} ${await read.text()}`);
     const counts = (await read.json()) as { uncovered: { count: number }; keyed: string[] };
     await page.setViewportSize({ width, height: 900 });
+    // The card's frame shows before its read answers, and the page asks every card's read at once:
+    // on a busy backend the consistency read answers well after the frame. The counts are
+    // checked once the page's own read has answered.
+    const pageRead = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === "/admin/relationships/consistency",
+      { timeout: 120_000 },
+    );
     await page.goto("/context/health");
     const card = page.getByTestId("health-relationships");
     await expect(card).toBeVisible({ timeout: 60_000 });
+    const answered = await pageRead;
+    expect(answered.ok(), `the page's consistency read: ${answered.status()}`).toBe(true);
     await expect(page.getByTestId("health-relationships-error")).toHaveCount(0);
     await expect(page.getByTestId("health-consistency")).toBeVisible();
     await expect(page.getByTestId("health-consistency-uncovered-total")).toHaveText(
