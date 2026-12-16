@@ -30,10 +30,10 @@ from tests.unit.asked_as import _a_person_asks  # noqa: F401
 from tests.unit.test_approval_hook_holds import _PATHS, two  # noqa: F401
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
 from tests.unit.test_row_rule_table_names_review_10 import (  # noqa: F401
-    _lowered,
     entitled,
     shadow,
 )
+from tests.unit.test_row_rule_table_names_review_9 import engine_bound
 from tests.write_governance import grants_over
 
 #: Each fixture's rule over the table outside the surface, the relation the engine must read for
@@ -76,7 +76,9 @@ def _writable(p, rule: str, by: str) -> None:
 @pytest.mark.parametrize("by", ["grant rows", "U or D rule"])
 @pytest.mark.parametrize("op", list(_WRITES))
 @pytest.mark.parametrize("fixture", list(_OUTSIDE))
-async def test_a_writes_rule_reads_the_table_outside_the_surface(fixture, op, by, path, request):
+async def test_a_writes_rule_reads_the_table_outside_the_surface(
+    fixture, op, by, path, request, monkeypatch
+):
     """A write's rule reading a table outside the role's surface: the write is refused (a write's
     rule is read as the role reads, and the role is served no column of that table), or the engine
     reads that table's own physical relation -- never a served table the name is the physical name
@@ -85,10 +87,9 @@ async def test_a_writes_rule_reads_the_table_outside_the_surface(fixture, op, by
     rule, own, never = _OUTSIDE[fixture]
     _writable(p, rule, by)
     try:
-        governed = await _PATHS[path](p, _WRITES[op])
+        _, lowered = await engine_bound(p, path, _WRITES[op], monkeypatch)
     except PermissionError:  # a refusal is the other acceptable answer
         return
-    lowered = _lowered(p.state, governed)
     assert own in lowered, lowered
     assert never not in lowered, lowered
 
@@ -100,6 +101,7 @@ async def test_a_write_target_named_as_the_unserved_table_never_writes_the_serve
     shadow,  # noqa: F811
     op,
     path,
+    monkeypatch,
 ):
     """``fin.payments`` names table 3 (governance and the save-time validator rank its domain name
     above table 2's physical name), which the analyst is not served: a write to it is refused, or
@@ -112,10 +114,9 @@ async def test_a_write_target_named_as_the_unserved_table_never_writes_the_serve
     shadow.state.contexts["analyst"].pk_columns[2] = ["id"]
     sql = _WRITES[op].replace("sales.orders", "fin.payments").replace("note = 'x'", "amount = 1")
     try:
-        governed = await _PATHS[path](shadow, sql)
+        _, lowered = await engine_bound(shadow, path, sql, monkeypatch)
     except (PermissionError, ValueError):  # refused: the table it names is not served
         return
-    lowered = _lowered(shadow.state, governed)
     assert '"other"."payments"' in lowered, lowered
     assert '"fin"."payments"' not in lowered, lowered
 
@@ -160,7 +161,7 @@ def test_the_registry_places_a_table_where_the_engine_reads_it():
         physical_table_map={("ent-pg", "grants"): "grants_view"},
     )
     assert _registry(si) == (
-        RegisteredTable(7, "ent", "secure", "grants", "org1_ent_pg", "grants_view"),
+        RegisteredTable(7, "ent", "secure", "grants", "org1_ent_pg", "grants_view", "ent-pg"),
     )
 
 
@@ -171,7 +172,7 @@ def test_a_name_only_the_registry_holds_is_ranked_to_its_table():
     from provisa.compiler.stage2 import context_relation_names
 
     ctx = CompilationContext()
-    ctx.registry = (RegisteredTable(7, "ent", "secure", "grants", "cat", "grants_view"),)
+    ctx.registry = (RegisteredTable(7, "ent", "secure", "grants", "cat", "grants_view", "src"),)
     ranked = context_relation_names(ctx)
     assert ranked.table_map["ent.grants"] == 7
     assert ranked.table_map["secure.grants"] == 7

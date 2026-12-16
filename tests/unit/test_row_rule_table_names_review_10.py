@@ -24,13 +24,13 @@ import copy
 import dataclasses
 
 import pytest
-import sqlglot
 
 from provisa.compiler.rls import RLSContext, read_rule
 from provisa.compiler.sql_types import RegisteredTable
 from tests.unit.asked_as import _a_person_asks  # noqa: F401
 from tests.unit.test_approval_hook_holds import _PATHS, _every_path, two  # noqa: F401
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
+from tests.unit.test_row_rule_table_names_review_9 import engine_bound
 
 #: Table 2, domain sales' payments, is physical ``fin.payments``.
 _SERVED = '"fin"."payments"'
@@ -40,7 +40,13 @@ def _registered(row: dict) -> RegisteredTable:
     """``row`` as the context build records a registered table (compiler.context._registry): its
     source ``pg`` is catalog ``pg``, and no physical table map names a view for it."""
     return RegisteredTable(
-        row["id"], row["domain_id"], row["schema_name"], row["table_name"], "pg", row["table_name"]
+        row["id"],
+        row["domain_id"],
+        row["schema_name"],
+        row["table_name"],
+        "pg",
+        row["table_name"],
+        row["source_id"],
     )
 
 
@@ -62,13 +68,6 @@ def shadow(two):  # noqa: F811
     return two
 
 
-def _lowered(state, governed: str) -> str:
-    from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
-
-    tree = sqlglot.parse_one(governed, read="postgres")
-    return lowered_to_catalog_physical(tree, state.contexts["analyst"]).sql(dialect="postgres")
-
-
 _READS = {
     "a column": "SELECT id FROM fin.payments",
     "a count": "SELECT count(*) FROM fin.payments",
@@ -79,16 +78,15 @@ _READS = {
 @pytest.mark.asyncio
 @_every_path
 @pytest.mark.parametrize("form", list(_READS))
-async def test_a_served_tables_physical_name_is_held_by_its_rule(shadow, path, form):
+async def test_a_served_tables_physical_name_is_held_by_its_rule(shadow, path, form, monkeypatch):
     """``fin.payments`` is table 2's physical name, and the only name of a table in the analyst's
     surface it can be lowered to: the engine reads table 2, so table 2's rule must hold the read,
     or the read is refused."""
     shadow.state.rls_contexts["analyst"] = RLSContext({2: read_rule("amount > 100")})
     try:
-        governed = await _PATHS[path](shadow, _READS[form])
+        governed, lowered = await engine_bound(shadow, path, _READS[form], monkeypatch)
     except PermissionError:  # a refusal is the other acceptable answer
         return
-    lowered = _lowered(shadow.state, governed)
     if _SERVED in lowered:
         assert "> 100" in governed, governed
 
@@ -129,7 +127,7 @@ def test_governance_and_the_validator_name_the_unserved_table(shadow):
 
 @pytest.mark.asyncio
 @_every_path
-async def test_a_rule_naming_the_unserved_table_reads_that_table(shadow, path):
+async def test_a_rule_naming_the_unserved_table_reads_that_table(shadow, path, monkeypatch):
     """A rule on orders reads ``fin.payments``, which governance and the save-time validator name
     as table 3 (domain fin's, physical ``other.payments``). The engine must read table 3 for it:
     read against table 2, a table the analyst is served, the rule admits the orders whose ids are
@@ -142,8 +140,7 @@ async def test_a_rule_naming_the_unserved_table_reads_that_table(shadow, path):
     saved = validate_rls_predicate(text, [state.tables[0]], state.tables, naming=PLAIN_NAMING)
     assert saved is None, saved
     state.rls_contexts["analyst"] = RLSContext({1: read_rule(text)})
-    governed = await _PATHS[path](shadow, "SELECT id FROM sales.orders")
-    lowered = _lowered(state, governed)
+    _, lowered = await engine_bound(shadow, path, "SELECT id FROM sales.orders", monkeypatch)
     assert _SERVED not in lowered, lowered
     assert _HIDDEN in lowered, lowered
 
@@ -166,7 +163,7 @@ def entitled(two):  # noqa: F811
 
 @pytest.mark.asyncio
 @_every_path
-async def test_a_rule_reading_a_table_outside_the_surface_reads_it(entitled, path):
+async def test_a_rule_reading_a_table_outside_the_surface_reads_it(entitled, path, monkeypatch):
     """A rule on orders reads domain ent's ``grants`` by its domain name: the engine reads that
     table's physical ``secure.grants``, or the read is refused -- never the text as written,
     which the engine resolves to whatever ``ent.grants`` is in its own catalogs."""
@@ -178,6 +175,5 @@ async def test_a_rule_reading_a_table_outside_the_surface_reads_it(entitled, pat
     saved = validate_rls_predicate(text, [state.tables[0]], state.tables, naming=PLAIN_NAMING)
     assert saved is None, saved
     state.rls_contexts["analyst"] = RLSContext({1: read_rule(text)})
-    governed = await _PATHS[path](entitled, "SELECT id FROM sales.orders")
-    lowered = _lowered(state, governed)
+    _, lowered = await engine_bound(entitled, path, "SELECT id FROM sales.orders", monkeypatch)
     assert '"secure"."grants"' in lowered, lowered

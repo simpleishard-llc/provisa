@@ -22,13 +22,14 @@ from __future__ import annotations
 import copy
 import dataclasses
 
+from unittest.mock import AsyncMock
+
 import pytest
-import sqlglot
 
 from provisa.compiler.rls import RLSContext, read_rule
 from tests.unit.asked_as import _a_person_asks  # noqa: F401
 from tests.unit.test_approval_hook_holds import _PATHS, _every_path, two  # noqa: F401
-from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
+from tests.unit.test_governed_plan_stages import _no_rebuild, _route, pipeline  # noqa: F401
 
 #: Domain sales' payments (table 2) is physical ``pg.public.payments``; domain hr's payments
 #: (table 3) is physical ``pg.sales.payments``.
@@ -60,37 +61,48 @@ def collide(two):  # noqa: F811
     return two
 
 
-def _lowered(state, governed: str) -> str:
-    """The governed statement as the engine is given it (sql_rewrite.lowered_to_catalog_physical)."""
-    from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
+async def engine_bound(p, path: str, sql: str, monkeypatch) -> tuple[str, str]:
+    """``sql`` governed on ``path`` for the analyst, and the statement the engine is handed for it:
+    the tree routing is given (``_optimize_and_route``'s ``exec_sql``), catalogs included, in
+    PostgreSQL text -- one line per statement routed. Read from the tree itself: the governed SQL
+    of a DIRECT route has lost its catalogs, and lowering it again reads its names afresh."""
+    bound: list[str] = []
 
-    tree = sqlglot.parse_one(governed, read="postgres")
-    return lowered_to_catalog_physical(tree, state.contexts["analyst"]).sql(dialect="postgres")
+    async def _capture(exec_sql, governed_sql, gov_ctx, ctx, state, **kwargs):
+        bound.append(exec_sql.sql(dialect="postgres"))
+        return await _route(exec_sql, governed_sql, gov_ctx, ctx, state, **kwargs)
+
+    monkeypatch.setattr(p.mod, "_optimize_and_route", AsyncMock(side_effect=_capture))
+    governed = await _PATHS[path](p, sql)
+    assert bound, "the statement was never routed"
+    return governed, "\n".join(bound)
 
 
 @pytest.mark.asyncio
 @_every_path
-async def test_a_read_held_by_the_domain_tables_rule_reads_the_domain_table(collide, path):
+async def test_a_read_held_by_the_domain_tables_rule_reads_the_domain_table(
+    collide, path, monkeypatch
+):
     """``SELECT id FROM sales.payments`` is held by table 2's rule (``amount > 100``); the engine
     must read table 2 (``public.payments``), not table 3 (``sales.payments``), which the analyst
     cannot reach and whose rows that rule was never written for."""
     collide.state.rls_contexts["analyst"] = RLSContext({2: read_rule("amount > 100")})
-    governed = await _PATHS[path](collide, "SELECT id FROM sales.payments")
+    governed, lowered = await engine_bound(
+        collide, path, "SELECT id FROM sales.payments", monkeypatch
+    )
     assert "> 100" in governed, governed  # governance read it as domain sales' table
-    lowered = _lowered(collide.state, governed)
     assert _SALES_PAYMENTS in lowered, lowered
     assert _HR_PAYMENTS not in lowered, lowered
 
 
 @pytest.mark.asyncio
 @_every_path
-async def test_a_rule_reading_the_domain_table_reads_it_at_the_engine(collide, path):
+async def test_a_rule_reading_the_domain_table_reads_it_at_the_engine(collide, path, monkeypatch):
     """A row rule on orders naming ``sales.payments`` is named as table 2 (governance); the
     engine must read table 2 for it, not hr's table 3."""
     collide.state.rls_contexts["analyst"] = RLSContext(
         {1: read_rule("id IN (SELECT id FROM sales.payments)")}
     )
-    governed = await _PATHS[path](collide, "SELECT id FROM sales.orders")
-    lowered = _lowered(collide.state, governed)
+    _, lowered = await engine_bound(collide, path, "SELECT id FROM sales.orders", monkeypatch)
     assert _SALES_PAYMENTS in lowered, lowered
     assert _HR_PAYMENTS not in lowered, lowered

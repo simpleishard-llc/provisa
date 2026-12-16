@@ -39,8 +39,8 @@ from tests.unit.test_row_rule_table_names_review_2 import _ORDERS_ROW, _row
 from tests.unit.test_row_rule_table_names_review_9 import (
     _HR_PAYMENTS,
     _SALES_PAYMENTS,
-    _lowered,
     collide,  # noqa: F401
+    engine_bound,
 )
 
 # --- the lowering reads a name as governance does ---------------------------------------------
@@ -69,16 +69,20 @@ _RULE_READS = {
 @pytest.mark.asyncio
 @_every_path
 @pytest.mark.parametrize("form", list(_READS))
-async def test_every_read_of_the_domain_name_reads_the_domain_table(collide, path, form):  # noqa: F811
+async def test_every_read_of_the_domain_name_reads_the_domain_table(
+    collide,  # noqa: F811
+    path,
+    form,
+    monkeypatch,
+):
     from provisa.security.rights import Capability
 
     # The join is no relationship of the model: the guard is lifted (REQ-693) for the read.
     role = collide.state.roles["analyst"]
     role["capabilities"] = [*role["capabilities"], Capability.IGNORE_RELATIONSHIPS.value]
     collide.state.rls_contexts["analyst"] = RLSContext({2: read_rule("amount > 100")})
-    governed = await _PATHS[path](collide, _READS[form])
+    governed, lowered = await engine_bound(collide, path, _READS[form], monkeypatch)
     assert "> 100" in governed, governed
-    lowered = _lowered(collide.state, governed)
     assert _SALES_PAYMENTS in lowered, lowered
     assert _HR_PAYMENTS not in lowered, lowered
 
@@ -86,10 +90,14 @@ async def test_every_read_of_the_domain_name_reads_the_domain_table(collide, pat
 @pytest.mark.asyncio
 @_every_path
 @pytest.mark.parametrize("form", list(_RULE_READS))
-async def test_every_rule_read_of_the_domain_name_reads_the_domain_table(collide, path, form):  # noqa: F811
+async def test_every_rule_read_of_the_domain_name_reads_the_domain_table(
+    collide,  # noqa: F811
+    path,
+    form,
+    monkeypatch,
+):
     collide.state.rls_contexts["analyst"] = RLSContext({1: read_rule(_RULE_READS[form])})
-    governed = await _PATHS[path](collide, "SELECT id FROM sales.orders")
-    lowered = _lowered(collide.state, governed)
+    _, lowered = await engine_bound(collide, path, "SELECT id FROM sales.orders", monkeypatch)
     assert _SALES_PAYMENTS in lowered, lowered
     assert _HR_PAYMENTS not in lowered, lowered
 

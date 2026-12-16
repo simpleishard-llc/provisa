@@ -260,7 +260,8 @@ class RegisteredTable:  # REQ-1366
     """A registered table, served to the role or not, as a statement names it by its stored names
     (its domain and physical schema, its stored pre-alias table name) and where the engine reads
     it: its catalog, physical schema and physical relation (a view the physical table map names
-    for it, compiler.schema_types.physical_table_name)."""
+    for it, compiler.schema_types.physical_table_name), and the source that holds it, which a
+    statement reading it is routed by (stage2.extract_sources)."""
 
     table_id: int
     domain_id: str
@@ -268,6 +269,7 @@ class RegisteredTable:  # REQ-1366
     table: str
     catalog: str
     physical: str
+    source_id: str
 
 
 @dataclass

@@ -1251,6 +1251,15 @@ async def _route_by_model(exec_tree: Any, governed_sql: str, gov_ctx, ctx, state
     from provisa.mv.view_rebuild import refuse_redefined
 
     await refuse_redefined(state, kw["governed_tree"], gov_ctx, building=kw.get("building"))
+    from provisa.compiler.stage2 import read_table_ids
+
+    # REQ-1366: a row rule may read a table the statement does not name, held hot, kept in a
+    # replica, an API source or a windowed view: the checks below and in the routing stage
+    # (replica, window, live, hot and API inlining) count every table the governed statement
+    # reads, as its routing does (stage2.extract_sources).
+    kw["table_ids"] = tuple(
+        dict.fromkeys((*kw["table_ids"], *read_table_ids(kw["governed_tree"], gov_ctx)))
+    )
     memo = kw.get("memo")
     answers = (
         answers_in_force(state)

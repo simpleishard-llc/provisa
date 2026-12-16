@@ -981,6 +981,7 @@ def _registry(
                 table=row["table_name"],
                 catalog=_catalog_of(si, row["source_id"], physical),
                 physical=physical,
+                source_id=row["source_id"],
             )
         )
     return tuple(registry)

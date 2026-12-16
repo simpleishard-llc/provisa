@@ -3607,19 +3607,34 @@ def extract_sources(
 ) -> set[str]:
     """The source_ids the governed statement ``tree`` reads (for routing); read, never changed.
 
-    Matches table names against the CompilationContext to find source_ids.
+    Each registered table the statement reads counts, a row rule's included: a rule may read a
+    table the role is not served, kept in another source, and the statement then federates
+    (REQ-1366) -- routed to the served tables' source alone, its catalogs would be dropped and
+    the rule would read whatever that source holds at the same ``schema.table``.
     """
-    sources: set[str] = set()
+    held = table_sources(ctx)
+    return {held[tid] for tid in read_table_ids(tree, gov_ctx)}
+
+
+def table_sources(ctx: CompilationContext) -> dict[int, str]:  # REQ-1366
+    """The source of each registered table by id: a table of the role's surface as its
+    ``TableMeta`` places it, every other registered table as ``ctx.registry`` does."""
+    held = {table.table_id: table.source_id for table in ctx.registry}
+    held.update((meta.table_id, meta.source_id) for meta in ctx.tables.values())
+    return held
+
+
+def read_table_ids(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    gov_ctx: GovernanceContext,
+) -> list[int]:
+    """The registered tables the governed statement ``tree`` reads, by id, rule tables included."""
+    ids: list[int] = []
     for tbl in physical_tables(tree):
         tid = _table_id_for_node(tbl, gov_ctx)
-        if tid is None:
-            continue
-        for meta in ctx.tables.values():
-            if meta.table_id == tid:
-                sources.add(meta.source_id)
-                break
-
-    return sources
+        if tid is not None and tid not in ids:
+            ids.append(tid)
+    return ids
 
 
 def reduce_sources_for_routing(  # REQ-863, REQ-913
@@ -3641,14 +3656,5 @@ def reduce_sources_for_routing(  # REQ-863, REQ-913
     under its semantic name where the optimizer has its physical one. ``tree`` is the governed
     statement, read, never changed.
     """
-    live: set[str] = set()
-    for tbl in physical_tables(tree):
-        tid = _table_id_for_node(tbl, gov_ctx)
-        if tid is None or tid in inlined_table_ids:
-            continue
-        for meta in ctx.tables.values():
-            if meta.table_id == tid:
-                live.add(meta.source_id)
-                break
-
-    return live
+    held = table_sources(ctx)
+    return {held[tid] for tid in read_table_ids(tree, gov_ctx) if tid not in inlined_table_ids}
