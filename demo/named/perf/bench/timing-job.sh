@@ -10,6 +10,8 @@
 #   nested: the nested reads against Hasura; nested-detail: over the tables of that stage, the
 #   slower cases taken apart, 1 to 8 CPUs, the check and the report
 #   raw: Provisa against the statement it sent, run straight against PostgreSQL by pgbench
+#   raw-sources: the same on MySQL, SQL Server and Oracle as direct sources and on PostgreSQL as
+#   the engine, a step a target (Microsoft's ODBC driver installed first, for SQL Server)
 #   cores: every product proven to use every CPU of its cpuset (cores.py), in the flat timing's
 #   smoke and in the nested forms two_lists and parents_children at 16 clients
 #   nested-smoke: the smoke of nested-index (every form up to 100 rows, with the child keys' indexes
@@ -34,6 +36,23 @@ setup() {
   { nproc; free -b; uname -r; cat /sys/fs/cgroup/cgroup.subtree_control; df -B1 /;
     grep -H . /sys/devices/system/cpu/cpu*/topology/thread_siblings_list; } > ~/out/setup/host.txt
 }
+
+odbc() {
+  # Microsoft's ODBC Driver 18, which pyodbc reads SQL Server with: Provisa's driver and the raw
+  # side's client alike
+  set -e
+  curl -fsSL https://packages.microsoft.com/keys/microsoft.asc |
+    sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/microsoft-prod.gpg
+  curl -fsSL "https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/prod.list" |
+    sudo tee /etc/apt/sources.list.d/mssql-release.list > /dev/null
+  sudo apt-get update -qq
+  sudo ACCEPT_EULA=Y DEBIAN_FRONTEND=noninteractive apt-get install -y -qq msodbcsql18 unixodbc \
+    > /dev/null
+  odbcinst -q -d -n "ODBC Driver 18 for SQL Server"
+}
+
+# The targets of the stage raw-sources (raw_sources.TARGETS), the published ones first.
+RAW_TARGETS="mysql pg-engine sqlserver oracle"
 
 profilers() {
   # perf and py-spy, for the breakdown of the slower cases
@@ -179,6 +198,16 @@ for stage in $STAGES; do
     step smoke-raw bench raw_bench.py smoke-raw --sizes 1 100 --clients 1 64 --rounds 1 \
       --warmup-s 0.5 --window-s 1
     step raw bench raw_bench.py raw;;
+  raw-sources)
+    step odbc odbc
+    # shellcheck disable=SC2046
+    step smoke-raw-sources bench raw_sources.py smoke-raw-sources \
+      $(for t in $RAW_TARGETS; do printf -- '--target %s ' "$t"; done) \
+      --sizes 1 100 --clients 1 64 --rounds 1 --warmup-s 0.5 --window-s 1
+    # A step each: what is finished is fetched, whatever becomes of the VM.
+    for target in $RAW_TARGETS; do
+      step "raw-$target" bench raw_sources.py "raw-$target" --target "$target"
+    done;;
   nested-scaling)
     smoke_scaling
     # shellcheck disable=SC2086

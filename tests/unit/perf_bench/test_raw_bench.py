@@ -69,7 +69,17 @@ def test_a_statement_pgbench_cannot_send_unchanged_is_refused() -> None:
 
 def test_pgbench_runs_prepared_on_the_harness_cores_with_a_connection_a_client() -> None:
     command = rb.pgbench_command(
-        "pg:16", "raw-x", Path("/w"), "8,9", 5432, 64, 6, 9.6, {"s0p2": "b", "s0p1": "a"}
+        "pg:16",
+        "raw-x",
+        Path("/w"),
+        "8,9",
+        5432,
+        64,
+        6,
+        9.6,
+        {"s0p2": "b", "s0p1": "a"},
+        "prepared",
+        "provisa_bench",
     )
     assert command[command.index("--cpuset-cpus") + 1] == "8,9"
     assert command[command.index("-M") + 1] == "prepared"

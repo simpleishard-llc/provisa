@@ -324,6 +324,10 @@ class Stack:
         self.urls: dict[str, str] = {}
         self.cgroups: dict[str, Path] = {}
         self.provisa_starts: list[float] = []
+        # The federation engine Provisa starts with (raw_sources.py starts it on PostgreSQL).
+        self.engine = "duckdb"
+        # The services more_services adds, each given a port of its own as the stack comes up.
+        self.more_names: tuple[str, ...] = ()
         self.hung_stops = 0  # of the Provisa servers already taken down or restarted
         self._server: Any = None
         # each candidate's cores as its last saturating warm-up proved them (cores.py)
@@ -340,7 +344,7 @@ class Stack:
         from provisa.core.port_lease import lease_ports
 
         os.sched_setaffinity(0, self.plan.harness)
-        names = ["postgresql", RECEIVER, *cc.PRODUCTS]
+        names = ["postgresql", RECEIVER, *cc.PRODUCTS, *self.more_names]
         self.ports = dict(zip(names, lease_ports(len(names)), strict=True))
         self._write_compose()
         try:
@@ -381,6 +385,7 @@ class Stack:
         for setting in self.postgresql_settings:
             services["services"]["postgresql"]["command"] += ["-c", setting]
         services["services"][RECEIVER] = receiver_service(self.ports[RECEIVER], self.plan)
+        services["services"].update(self.more_services())
         conf = self.confs.get("constellation")
         if conf is not None:
             services["services"]["constellation"]["volumes"] = [
@@ -632,6 +637,11 @@ class Stack:
     def declare_provisa(self, config: dict[str, Any], conf: cf.Configuration) -> None:
         """What a run's own stack adds to Provisa's config before the server starts."""
 
+    def more_services(self) -> dict[str, Any]:
+        """The services of ``more_names`` a run's own stack adds to the compose project, by name;
+        none is started with the stack."""
+        return {}
+
     # ---- Provisa, on the host
     def _start_provisa(self, conf: cf.Configuration) -> None:
         import local_proof as lp
@@ -646,7 +656,7 @@ class Stack:
         config.write_text(yaml.safe_dump(declared, sort_keys=False))
         self._server = lp._proof_server_class()(  # noqa: SLF001
             f"benchtiming{os.getpid()}",
-            engine="duckdb",
+            engine=self.engine,
             control_plane="own",
             config=str(config),
             env={
