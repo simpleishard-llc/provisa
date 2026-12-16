@@ -483,6 +483,7 @@
   "tests/integration/test_pg_direct_prepared.py": 1.2,
   "tests/integration/test_pg_direct_stream_deadline.py": 1.6,
   "tests/integration/test_pg_engine_attach_names_per_org.py": 8.8,
+  "tests/integration/test_pg_engine_clickhouse_date_bounds.py": 15.0,
   "tests/integration/test_pg_engine_landing_never_writes_source_e2e.py": 198.6,
   "tests/integration/test_pg_engine_nested_read_clickhouse_e2e.py": 19.4,
   "tests/integration/test_pg_ext_install.py": 9.3,
