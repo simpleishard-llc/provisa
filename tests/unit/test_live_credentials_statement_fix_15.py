@@ -94,10 +94,17 @@ def test_the_log_line_keeps_the_dollar_quotes_close(sql):
         "SELECT f(password, x) = ('a', 'zebra')",
         "SELECT * FROM t WHERE (password, u) IN (('a', 'b')) AND c = 'zebra'",
         "SELECT CAST(password AS text), 'zebra' FROM t",
-        'SELECT * FROM t WHERE password = CAST("zebra" AS text)',
     ],
 )
-def test_what_no_credential_position_holds_is_kept(sql):
-    """A value the credential column is not compared with or paired with, and a double-quoted
-    name inside a cast, are kept in the statement."""
+def test_every_literal_of_a_statement_naming_a_credential_field_is_hidden(sql):
+    """REQ-2087, amended 2026-12-16 (supersedes the per-form comparison list): a statement that
+    names a credential field anywhere hides every literal it writes, compared with the column or
+    not."""
+    for out in _kept(sql):
+        assert VALUE not in out, out
+
+
+def test_a_double_quoted_name_inside_a_cast_is_kept():
+    """A double-quoted name inside a cast is a column's name, kept in the statement."""
+    sql = 'SELECT * FROM t WHERE password = CAST("zebra" AS text)'
     assert VALUE in redaction.redact_statement(sql, "acme", "sql")

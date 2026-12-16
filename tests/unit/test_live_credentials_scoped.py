@@ -699,10 +699,11 @@ def test_a_statement_of_another_language_keeps_what_it_read(language, statement)
     ("sql", "kept"),
     [
         # The literal after password = is hidden whatever its length (REQ-2087, amended
-        # 2026-12-15); read as the dialect reads E'\\'', it is the only literal there.
+        # 2026-12-15); read as the dialect reads E'\\'', each literal is its own, and each is
+        # hidden in a statement naming a credential field (amended 2026-12-16).
         (
             "SELECT ssn FROM hr.payroll WHERE note = E'\\'' OR password = 'x'",
-            "SELECT ssn FROM hr.payroll WHERE note = E'\\'' OR password = "
+            "SELECT ssn FROM hr.payroll WHERE note = E'[REDACTED:credential_field]' OR password = "
             "'[REDACTED:credential_field]'",
         ),
         (

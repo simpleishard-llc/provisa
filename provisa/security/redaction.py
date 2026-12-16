@@ -69,6 +69,7 @@ from collections.abc import Callable, Hashable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from itertools import count
 from typing import Any, Literal, NamedTuple
 from urllib.parse import unquote
@@ -705,15 +706,80 @@ _MYSQL_PART = re.compile(
 )
 
 
+class _Edges(NamedTuple):
+    """What a SQL text writes that ends a comment or a dollar quote, read once for the text
+    however many readings of it begin past a quote or a comment never closed (REQ-2087, amended
+    2026-12-16: hiding costs time in proportion to the statement's length, a statement never
+    closed included): the block comment edges as one scan from the text's start reads them, the
+    depth after each, and the first later edge each one's depth falls below; where each ``*/`` is
+    written; and where each ``$tag$`` is written."""
+
+    starts: list[int]
+    ends: list[int]
+    depths: list[int]
+    lower: list[int]
+    closes: list[int]
+    tags: dict[str, list[int]]
+
+
+@lru_cache(maxsize=8)
+def _edges(text: str) -> _Edges:
+    starts: list[int] = []
+    ends: list[int] = []
+    depths: list[int] = []
+    depth = 0
+    for edge in _BLOCK_EDGE.finditer(text):
+        depth += 1 if edge.group() == "/*" else -1
+        starts.append(edge.start())
+        ends.append(edge.end())
+        depths.append(depth)
+    lower = [len(depths)] * len(depths)
+    waiting: list[int] = []
+    for i, value in enumerate(depths):
+        while waiting and depths[waiting[-1]] > value:
+            lower[waiting.pop()] = i
+        waiting.append(i)
+    closes = [m.start() for m in _BLOCK_CLOSE.finditer(text)]
+    tags: dict[str, list[int]] = {}
+    for tag in _DOLLAR_TAGS.finditer(text):
+        tags.setdefault(tag.group(1), []).append(tag.start())
+    return _Edges(starts, ends, depths, lower, closes, tags)
+
+
+#: Each ``$tag$`` written, overlapping ones included, as :meth:`str.find` finds a tag.
+_DOLLAR_TAGS = re.compile(r"(?=(\$(?:[^\W\d]\w*+)?\$))")
+#: Where ``*/`` is written, overlapping ones included, as :meth:`str.find` finds it.
+_BLOCK_CLOSE = re.compile(r"(?=\*/)")
+
+
 def _block_end(text: str, at: int) -> int:
     """Where the block comment opened before ``at`` ends, its nested ones read; -1 if never, as
-    :meth:`str.find` says it."""
-    depth = 1
-    for edge in _BLOCK_EDGE.finditer(text, at):
-        depth += 1 if edge.group() == "/*" else -1
-        if depth == 0:
-            return edge.end()
-    return -1
+    :meth:`str.find` says it. The edges are those one scan of the whole text reads, so each
+    reading costs a bounded number of steps."""
+    edges = _edges(text)
+    i = bisect_left(edges.starts, at)
+    if i == len(edges.starts):
+        return -1
+    floor = edges.depths[i - 1] if i else 0
+    # The first edge from ``i`` on whose depth is below ``floor``: each step down is one.
+    j = i
+    while j < len(edges.depths) and edges.depths[j] >= floor:
+        j = edges.lower[j]
+    return -1 if j == len(edges.depths) else edges.ends[j]
+
+
+def _next_close(text: str, at: int) -> int:
+    """Where the first ``*/`` from ``at`` begins; -1 if none, as :meth:`str.find` says it."""
+    closes = _edges(text).closes
+    i = bisect_left(closes, at)
+    return closes[i] if i < len(closes) else -1
+
+
+def _next_tag(text: str, tag: str, at: int) -> int:
+    """Where the first ``tag`` (a dollar quote's ``$tag$``) from ``at`` begins; -1 if none."""
+    ats = _edges(text).tags.get(tag, [])
+    i = bisect_left(ats, at)
+    return ats[i] if i < len(ats) else -1
 
 
 class _Parts(NamedTuple):
@@ -751,13 +817,13 @@ def _sql_parts(text: str, begin: int = 0, *, mysql: bool = False) -> _Parts:
             elif kind == "name":
                 names.append((start, end))
             elif kind == "block":
-                at = text.find("*/", end) + 2 if mysql else _block_end(text, end)
+                at = _next_close(text, end) + 2 if mysql else _block_end(text, end)
                 if at < (2 if mysql else 0):
                     return _Parts(literals, comments, names, start)
                 comments.append((start, at))
                 break  # the scan goes on after the comment, read by hand
             elif kind == "dollar":
-                closed = text.find(part.group(), end)
+                closed = _next_tag(text, part.group(), end)
                 if closed < 0:
                     return _Parts(literals, comments, names, start)
                 at = closed + end - start
@@ -839,9 +905,8 @@ _JOIN = re.compile(
     r"|(?:not\s++)?(?:i?like|rlike|regexp|glob|similar\s++to|in|between(?:\s++symmetric)?)(?![\w$])"
     r"|is\s++(?:not\s++)?distinct\s++from(?![\w$])"
 )
-#: The joins a comparison is written with the other way round, its value first: ``'x' = password``.
-_JOIN_BEFORE = re.compile(r"(?i)<=>|<>|!=|<=|>=|={1,2}|<|>|!?~~?\*?")
-_WORD_JOINS = frozenset({"like", "ilike", "rlike", "regexp", "glob"})
+#: The joins a comparison is written with the other way round, its value first: ``"x" = password``.
+_JOIN_BEFORE = re.compile(r"<=>|<>|!=|<=|>=|={1,2}|<|>|!?~~?\*?")
 #: A line break, as Postgres reads one (scan.l: newline [\n\r]).
 _LINE_BREAK = re.compile(r"[\n\r]")
 #: What may stand before the quote of a literal never closed: E, U&, and the bit and national forms.
@@ -891,6 +956,7 @@ class _Statements:
 
     def __init__(self, text: str, parts: _Parts, begin: int = 0, *, unclosed: bool = True) -> None:
         self.text = text
+        self.begin = begin
         self.parts = parts
         self.hides_unclosed = unclosed
         self.regions = sorted(
@@ -901,7 +967,6 @@ class _Statements:
         self.starts = [start for start, _ in self.regions]
         self.comment_at = dict(parts.comments)
         self.literal_at = {literal.start: literal for literal in parts.literals}
-        self.literal_ending = {literal.end: literal for literal in parts.literals}
         self.name_at = dict(parts.names)
         self.stop = len(text) if parts.open_from is None else parts.open_from
         self._openings: dict[int, str] = {}
@@ -952,12 +1017,6 @@ class _Statements:
         while self._unhidden[i] != root:
             self._unhidden[i], i = root, self._unhidden[i]
         return root
-
-    def literal_between(self, begin: int, end: int) -> bool:
-        """Whether a literal :meth:`hide_literals` has not handed out begins from ``begin`` to
-        ``end``."""
-        i = self._next_unhidden(bisect_left(self._literal_starts, begin))
-        return i < len(self._literal_starts) and self._literal_starts[i] < end
 
     def hide_literals(self, begin: int, end: int) -> list[tuple[int, int]]:
         """The value of each closed literal written from ``begin`` to ``end`` that no earlier call
@@ -1164,7 +1223,7 @@ class _Lists(NamedTuple):
         enclosing: dict[int, int] = {}
         commas: dict[int, list[int]] = {}
         stack: list[int] = []
-        for mark in _LIST_MARK.finditer(sql.text, 0, sql.stop):
+        for mark in _LIST_MARK.finditer(sql.text, sql.begin, sql.stop):
             at = mark.start()
             if sql.region_at(at) is not None:
                 continue
@@ -1354,6 +1413,10 @@ def _sql_credential_positions(
     """Where a credential stands in the SQL statement ``text`` (read into ``parts``), whether or not
     anything held is written there (REQ-2087, amended 2026-12-15):
 
+    - in a statement that names a credential field anywhere (a column, an option key, a setting or
+      a variable), every literal it writes, whatever form the comparison, list, row, call, cast or
+      expression takes, on either side (amended 2026-12-16; supersedes the per-form comparison
+      list); an option's key written as a string stays;
     - after PASSWORD, sslpassword or a quoted name of either, and after a credential's field name
       and ``=`` (or another join), the value of the literal that follows in any form Postgres reads
       (plain, ``E``, ``U&``, dollar-quoted), with each literal continued from it after a line break,
@@ -1409,8 +1472,8 @@ def _sql_credential_positions(
             triggers.append((literal.start, literal.end, name, literal.start, name, False))
     triggers.sort()
     read_to = 0  # a word inside a value already read is part of that value
-    swept_to = 0  # where the last side after a join that was read ends
-    rows: set[int] = set()  # the rows of names read for a credential column
+    named: set[int] = set()  # the statements that name a credential field, read once each
+    keys = {literal.opened for literal in parts.literals if _key_literal(sql, literal)}
     for start, end, name, first, whole, bare in triggers:
         if start < read_to or (bare and sql.region_at(start) is not None):
             continue
@@ -1426,19 +1489,21 @@ def _sql_credential_positions(
             continue
         if start in own or first in own:
             continue
-        joined_before = _join_before(sql, first)
-        if joined_before is not None:
-            before = _value_before(sql, joined_before)
-            if before is not None:
-                found.append(before)
-            # Every literal on the other side of a comparison with the field, whatever wraps it
-            # (REQ-2087, amended 2026-12-15): ``'x'::varchar(20) = password``.
-            if sql.literal_between(sql.head(joined_before), joined_before):
-                found += sql.hide_literals(_side_before(sql, joined_before), joined_before)
-        found += _row_sides(sql, first, end, rows)
-        # A row's credential column paired with a value by position (REQ-2087, amended
-        # 2026-12-15): ``(password, u) = ('x', 'u')``, ``SET (n, password) = ('a', 'x')``.
-        found += _paired_in_row(sql, first, end)
+        # A statement that names a credential field anywhere hides every literal it writes,
+        # whatever form the comparison, list, row, call, cast or expression takes, on either side
+        # (REQ-2087, amended 2026-12-16; supersedes the per-form comparison list). An option's key
+        # written as a string names the field and stays. Each statement is read once.
+        head = sql.head(start)
+        if head not in named:
+            named.add(head)
+            found += [
+                span for span in sql.hide_literals(head, sql.end(start)) if span[0] not in keys
+            ]
+        # A double-quoted value compared value first (``"x" = password``): the one exception to
+        # the PostgreSQL reading (REQ-2087, amended 2026-12-15).
+        before = _quoted_before(sql, first)
+        if before is not None:
+            found.append(before)
         is_password = name in _PASSWORD_KEYS
         at = sql.past_space(end)
         declared = bare and (text[first - 1 : first] == "@" or _declares(sql, first, depth))
@@ -1521,11 +1586,6 @@ def _sql_credential_positions(
             elif join is not None:  # BETWEEN's second bound, CASE's WHEN
                 value = _more_values(sql, value, join.group().lower())
             read_to = _with_replaced(sql, value, found)
-        if join is not None and at >= swept_to and sql.literal_between(at, sql.end(at)):
-            # Every literal on the other side, whatever wraps it: a typed literal, a nested
-            # array, an IN list's expression (REQ-2087, amended 2026-12-15).
-            swept_to = _side_after(sql, at)
-            found += sql.hide_literals(at, swept_to)
     for literal in parts.literals:
         dollar = text[literal.start] == "$"
         if not (dollar or _is_body(sql, literal)):
@@ -1578,8 +1638,9 @@ def _string_of(sql: _Statements, literal: _Literal) -> tuple[str, list[int]]:
 
 
 #: What a text holds where a string of SQL may be written in a form a reading as written misses:
-#: a U& literal, or a literal a line break may continue.
-_JOINED_STRINGS = re.compile(r"[Uu]&'|'[^\S\n\r]*+[\n\r]")
+#: a U& literal, or a literal a line break may continue, a ``--`` comment before the break
+#: included (scan.l: whitespace_with_newline takes one, REQ-2087 amended 2026-12-16).
+_JOINED_STRINGS = re.compile(r"[Uu]&'|'[^\S\n\r]*+(?:--[^\n\r]*+)?[\n\r]")
 
 
 def _held_found(
@@ -1717,171 +1778,6 @@ def _past_type(sql: _Statements, at: int) -> int | None:
     return here
 
 
-#: The words that end one side of a comparison where no parenthesis, bracket or CASE is open: a
-#: condition's connective, a clause's or a statement's first word, CASE's parts, an alias's AS.
-_SIDE_ENDS = frozenset(
-    {"and", "or", "then", "when", "else", "end", "as", "from", "where", "group", "order",
-     "having", "limit", "offset", "union", "intersect", "except", "returning", "on", "using",
-     "join", "inner", "left", "right", "full", "cross", "natural", "window", "fetch", "for",
-     "into", "values", "select", "set", "with", "do", "case", "not", "is", "between", "in",
-     "like", "ilike", "similar", "escape"}
-)  # fmt: skip
-#: How many parts of a side written before a credential's field are read back: a bound, so each
-#: field read costs no more than a fixed stretch of text.
-_SIDE_BACK = 256
-
-
-def _side_after(sql: _Statements, at: int) -> int:
-    """Where the side of a comparison that begins at ``at``, after a credential's field (or its
-    row) and the join, ends (REQ-2087, amended 2026-12-15: every form of a comparison with a
-    credential column hides its value): at a comma, a closing parenthesis or bracket, a semicolon
-    or another comparison where none it opened is open, or at a word that ends a side
-    (:data:`_SIDE_ENDS`) outside a CASE it opened. A parenthesis is passed in one step, so the
-    cost is in proportion to what the side writes at its own depth."""
-    text = sql.text
-    brackets = cases = 0
-    here = at
-    while True:
-        here = sql.past_space(here)
-        if here >= sql.stop:
-            return sql.stop
-        literal = sql.literal_at.get(here)
-        if literal is not None:
-            here = literal.end
-            continue
-        name_end = sql.name_at.get(here)
-        if name_end is not None:
-            here = name_end
-            continue
-        char = text[here]
-        if char == "(":
-            close = sql.lists.closing.get(here)
-            if close is None:
-                return sql.stop
-            here = close + 1
-            continue
-        if char == "[":
-            brackets += 1
-        elif char == "]":
-            if not brackets:
-                return here
-            brackets -= 1
-        elif char in ");" or (char == "," and not brackets):
-            return here
-        elif char in "=<>!" and not brackets and here > at:
-            return here
-        else:
-            word = _BARE_NAME.match(text, here)
-            if word is not None:
-                lowered = word.group().lower()
-                if lowered == "case":
-                    cases += 1
-                elif lowered == "end" and cases:
-                    cases -= 1
-                elif not (brackets or cases) and lowered in _SIDE_ENDS and here > at:
-                    return here
-                here = word.end()
-                continue
-        here += 1
-
-
-def _side_before(sql: _Statements, at: int) -> int:
-    """Where the side of a comparison that ends at ``at``, before the join and a credential's field
-    (or its row), begins: as :func:`_side_after` reads a side, read backwards, at most
-    :data:`_SIDE_BACK` parts of it."""
-    text = sql.text
-    begin = sql.head(at) if sql.heads else 0
-    brackets = cases = 0
-    here = at
-    for _ in range(_SIDE_BACK):
-        k = here
-        while k > begin and text[k - 1].isspace():
-            k -= 1
-        if k <= begin:
-            return begin
-        literal = sql.literal_ending.get(k)
-        if literal is not None:
-            here = literal.start
-            continue
-        name = sql.name_ending.get(k)
-        if name is not None:
-            here = name
-            continue
-        region = sql.region_at(k - 1)
-        if region is not None:  # a comment
-            here = region[0]
-            continue
-        char = text[k - 1]
-        if char == ")":
-            opening = sql.lists.opening.get(k - 1)
-            if opening is None:
-                return k
-            here = opening
-            continue
-        if char == "]":
-            brackets += 1
-        elif char == "[":
-            if not brackets:
-                return k
-            brackets -= 1
-        elif char in "(;" or (char == "," and not brackets):
-            return k
-        elif char in "=<>!" and not brackets:
-            return k
-        else:
-            word = sql.word_before(k)
-            if word:
-                if word == "end":
-                    cases += 1
-                elif word == "case" and cases:
-                    cases -= 1
-                elif not (brackets or cases) and word in _SIDE_ENDS:
-                    return k
-                here = k - len(word)
-                continue
-        here = k - 1
-    return here
-
-
-def _row_sides(sql: _Statements, first: int, end: int, rows: set[int]) -> list[tuple[int, int]]:
-    """Every literal on the other side of a comparison of a row that holds the credential column
-    whose name runs from ``first`` to ``end`` as a whole entry (REQ-2087, amended 2026-12-15: a
-    credential column paired with a value by position in a row constructor): ``(u, password) IN
-    (('u', 'x'))``, ``ROW(u, password) IN (ROW('u', 'x'))``, ``(u, (password)) = ('u', ('x'))``,
-    the column in parentheses of its own read out of them. Each row is read once: ``rows`` holds
-    those read."""
-    text = sql.text
-    start, finish = first, end
-    for _ in range(_FIELD_WRAPS):
-        entry = sql.entry_of(start)
-        if entry is None:
-            return []
-        opening = entry[0]
-        close = sql.lists.closing.get(opening)
-        if close is None or not _ENTRY_END.match(text, sql.past_space(finish)):
-            return []
-        if sql.lists.commas.get(opening) or sql.word_before(opening) == "row":
-            break
-        start, finish = opening, close + 1  # ``(password)`` inside the row
-    else:
-        return []
-    if opening in rows or sql.word_before(opening) not in _ROW_FOLLOWS:
-        return []
-    rows.add(opening)
-    found: list[tuple[int, int]] = []
-    join = _JOIN.match(text, sql.past_space(close + 1))
-    if join is not None:
-        side = sql.past_space(join.end())
-        found += sql.hide_literals(side, _side_after(sql, side))
-    mark = opening
-    if sql.word_before(mark) == "row":
-        mark -= _spaces_before(text, mark) + len("row")
-    joined = _join_before(sql, mark)
-    if joined is not None:
-        found += sql.hide_literals(_side_before(sql, joined), joined)
-    return found
-
-
 def _past_field(sql: _Statements, at: int, first: int) -> int:
     """Where the join of a comparison goes on after a credential's field whose name begins at
     ``first`` and is followed at ``at``: past the closing parentheses that match the ones opened
@@ -1924,85 +1820,33 @@ def _past_field(sql: _Statements, at: int, first: int) -> int:
     return here
 
 
-def _past_operand_before(sql: _Statements, at: int) -> int:
-    """Where a value written before a join ending at ``at`` ends, past the closing parentheses,
-    casts and COLLATE clauses written after it (``('x') = password``, ``'x'::text = password``),
-    each read backwards a bounded number of times."""
-    text = sql.text
-    for _ in range(_FIELD_WRAPS):
-        while at > 0 and text[at - 1].isspace():
-            at -= 1
-        if at > 0 and text[at - 1] == ")":
-            at -= 1
-            continue
-        region = sql.region_at(at - 1) if at > 0 else None
-        if region is not None and region[1] == at and region[0] in sql.name_at:
-            word_end = region[0]  # a quoted collation: COLLATE "C"
-        else:
-            word = sql.word_before(at)
-            if not word:
-                break
-            word_end = at - len(word)
-        mark = word_end
-        while mark > 0 and text[mark - 1].isspace():
-            mark -= 1
-        if text[max(0, mark - 2) : mark] == "::":
-            at = mark - 2
-        elif sql.word_before(mark) == "collate":
-            at = mark - len("collate")
-        else:
-            break
-    while at > 0 and text[at - 1].isspace():
-        at -= 1
-    return at
-
-
-def _join_before(sql: _Statements, first: int) -> int | None:
-    """Where the join of a comparison written value first begins, the field's name (or its row)
-    beginning at ``first``: ``'x' = password``, ``'x' IN (u, password)``, the parentheses around
-    the field read past; None where no join stands before it."""
+def _quoted_before(sql: _Statements, first: int) -> tuple[int, int] | None:
+    """The double-quoted value of a comparison written value first with the credential field whose
+    name begins at ``first``: ``"x" = password``, ``("x") <> (t.password)``; None where none
+    stands there. A literal there is hidden with every literal of its statement; a double-quoted
+    value is the one exception to the PostgreSQL reading (REQ-2087, amended 2026-12-15). Reads a
+    bounded number of parentheses."""
     text = sql.text
     at = first
-    if _char_before(text, first) == ",":
-        entry = sql.entry_of(first)
-        if entry is not None and sql.word_before(entry[0]) == "in":
-            at = entry[0]
     for _ in range(_FIELD_WRAPS):
-        while at > 0 and text[at - 1].isspace():
-            at -= 1
+        at -= _spaces_before(text, at)
         if at == 0 or text[at - 1] != "(":
             break
         at -= 1
     mark = at
-    while mark > 0 and at - mark < 4 and text[mark - 1] in "=<>!~*":
+    while mark > 0 and at - mark < 3 and text[mark - 1] in "=<>!~*":
         mark -= 1
-    if mark < at and _JOIN_BEFORE.fullmatch(text, mark, at) is not None:
-        at = mark
-    else:
-        word = sql.word_before(at)
-        if word not in _WORD_JOINS and word != "in":
-            return None
-        at -= len(word) + _spaces_before(text, at)
-        if word == "in" and sql.word_before(at) == "not":
-            at -= _spaces_before(text, at) + len("not")
-    return at
-
-
-def _value_before(sql: _Statements, joined: int) -> tuple[int, int] | None:
-    """The value of a comparison written value first, ``'x' = password``: the literal that ends
-    before the join that begins at ``joined`` (:func:`_join_before`), the parentheses, casts and
-    COLLATE clauses around either read past (``('x')::text = (password)``); a reversed IN's
-    value (``'x' IN (u, password)``); a double-quoted value as a single-quoted one (``"x" =
-    password``, REQ-2087 amended 2026-12-15: the one exception to the PostgreSQL reading)."""
-    text = sql.text
-    at = _past_operand_before(sql, joined)
-    literal = sql.literal_ending.get(at)
-    if literal is not None:
-        return None if literal.opened > literal.closed else (literal.opened, literal.closed)
-    name = sql.name_ending.get(at)
+    if mark == at or _JOIN_BEFORE.fullmatch(text, mark, at) is None:
+        return None
+    for _ in range(_FIELD_WRAPS):
+        mark -= _spaces_before(text, mark)
+        if mark == 0 or text[mark - 1] != ")":
+            break
+        mark -= 1
+    name = sql.name_ending.get(mark)
     if name is None or text[name] != '"' or text[name - 1 : name] == ".":
         return None
-    return name + 1, at - 1
+    return name + 1, mark - 1
 
 
 def _past_declared_type(sql: _Statements, at: int) -> int:
@@ -2076,67 +1920,6 @@ def _listed(sql: _Statements, value: _Read, opening: int) -> _Read:
             read_to = max(read_to, more[1])
     close = sql.lists.closing.get(opening)
     return spans, read_to if close is None else max(read_to, close + 1)
-
-
-#: What compares two rows: an equality, an inequality or a range, IS [NOT] DISTINCT FROM.
-_ROW_JOIN = re.compile(r"(?i)<>|!=|<=|>=|=|<|>|is\s++(?:not\s++)?distinct\s++from(?![\w$])")
-#: The words a row of names may follow: a clause's, a condition's, SET's, ROW.
-_ROW_FOLLOWS = frozenset({"", "where", "and", "or", "not", "on", "when", "having", "set", "row"})
-
-
-def _paired_in_row(sql: _Statements, first: int, end: int) -> list[tuple[int, int]]:
-    """The value a row pairs by position with the credential column whose name runs from ``first``
-    to ``end`` (REQ-2087, amended 2026-12-15): ``(password, u) = ('x', 'u')``, ``('x', 'u') =
-    (password, u)``, ``UPDATE t SET (n, password) = ('a', 'x')``; none where the column is no
-    whole entry of a row of names."""
-    text = sql.text
-    before = _char_before(text, first)
-    if not before or before not in "(," or not _ENTRY_END.match(text, sql.past_space(end)):
-        return []
-    entry = sql.entry_of(first)
-    if entry is None:
-        return []
-    opening, index = entry
-    if sql.word_before(opening) not in _ROW_FOLLOWS or not sql.lists.commas.get(opening):
-        return []
-    other: int | None = None
-    close = sql.lists.closing.get(opening)
-    if close is not None:
-        join = _ROW_JOIN.match(text, sql.past_space(close + 1))
-        if join is not None:
-            ahead = sql.past_space(join.end())
-            word = _BARE_NAME.match(text, ahead)
-            if word is not None and word.group().lower() == "row":
-                ahead = sql.past_space(word.end())
-            other = ahead if text.startswith("(", ahead) else None
-    if other is None:
-        mark = opening - _spaces_before(text, opening)
-        if sql.word_before(mark) == "row":
-            mark -= 3
-            mark -= _spaces_before(text, mark)
-        joined = mark
-        while joined > 0 and mark - joined < 3 and text[joined - 1] in "=<>!":
-            joined -= 1
-        if joined == mark or _JOIN_BEFORE.fullmatch(text, joined, mark) is None:
-            return []
-        joined -= _spaces_before(text, joined)
-        other = sql.lists.opening.get(joined - 1)
-    if other is None:
-        return []
-    at = sql.entry_at(other, index)
-    if at is None:
-        return []
-    inside = _inside(sql, at)
-    value = _value(
-        sql,
-        inside.at,
-        names=not inside.cast,
-        bare=False,
-        mysql=False,
-        qualified=True,
-        adjacent=True,
-    )
-    return [] if value is None else _concatenated(sql, value)[0]
 
 
 def _more_values(sql: _Statements, value: _Read, join: str) -> _Read:

@@ -40,7 +40,6 @@ def _one_org():
     "sql",
     [
         "SELECT password FROM users WHERE id = 1",
-        "INSERT INTO users (name, password) VALUES ('ann', 'x')",
         "ALTER ROLE app PASSWORD NULL",
         "GRANT SELECT ON password_history TO app",
     ],
@@ -48,6 +47,16 @@ def _one_org():
 def test_what_names_no_credential_after_password_stays(sql):
     """A column named password and NULL say no credential."""
     assert redaction.redact_statement(sql, "acme", "sql") == sql
+
+
+def test_a_statement_naming_a_password_column_hides_every_literal():
+    """REQ-2087, amended 2026-12-16: a statement that names a credential field anywhere hides every
+    literal it writes; its names stay."""
+    sql = "INSERT INTO users (name, password) VALUES ('ann', 'x')"
+    assert redaction.redact_statement(sql, "acme", "sql") == (
+        "INSERT INTO users (name, password) VALUES "
+        "('[REDACTED:credential_field]', '[REDACTED:credential_field]')"
+    )
 
 
 def test_a_reference_written_as_a_role_statements_password_is_replaced():
@@ -74,18 +83,24 @@ def test_the_statement_after_a_role_statement_keeps_its_words():
 
 def test_a_dollar_quoted_password_is_never_continued():
     """A dollar-quoted literal is not continued by the next line's literal: that one is the
-    statement's own."""
+    statement's own, hidden as its own literal since the statement names a password (REQ-2087,
+    amended 2026-12-16: a statement naming a credential field hides every literal)."""
     sql = f"ALTER ROLE app PASSWORD $${TYPED}$$\n'kept_value'"
     out = redaction.redact_statement(sql, "acme", "sql")
-    assert TYPED not in out, out
-    assert "kept_value" in out, out
+    assert out == (
+        "ALTER ROLE app PASSWORD $$[REDACTED:credential_field]$$\n'[REDACTED:credential_field]'"
+    ), out
 
 
 def test_a_literal_on_the_same_line_is_no_continuation():
+    """Each literal is its own: the user's is hidden as a literal of a statement naming a password
+    (REQ-2087, amended 2026-12-16), not as part of the password's."""
     sql = f"CREATE USER MAPPING FOR u SERVER s OPTIONS (password '{TYPED}', user 'kept_user')"
     out = redaction.redact_statement(sql, "acme", "sql")
-    assert TYPED not in out, out
-    assert "kept_user" in out, out
+    assert out == (
+        "CREATE USER MAPPING FOR u SERVER s OPTIONS (password '[REDACTED:credential_field]', "
+        "user '[REDACTED:credential_field]')"
+    ), out
 
 
 def test_password_positions_cost_time_in_proportion():
