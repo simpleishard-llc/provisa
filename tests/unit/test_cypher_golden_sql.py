@@ -233,13 +233,24 @@ def _with_pk_columns(value, keys):
 
 # REQ-2130 (2026-12-10): a shipped demo leaves no identity gap, so the perf model declares the
 # one-to-one same-entity relationships dim_pet.id -> pets.id (SAME_PET) and orders.order_id ->
-# Order.order_id (SAME_ORDER) that the split's model never had. These are the relationships each
-# model declared so, as (rel_type, source_label, target_label, source_column, target_column,
-# field_name); the comparison expects each as a single-valued edge and its alias.
+# Order.order_id (SAME_ORDER) that the split's model never had. The pet-store model declares the
+# one-to-many animal_breeds.name -> assignments.breed_name (BREED_ASSIGNMENTS), so a query rooted at
+# pets reaches the employees responsible for them through the breed. These are the relationships
+# each model declared so, as (rel_type, source_label, target_label, source_column, target_column,
+# field_name, many); the comparison expects each as an edge and its alias.
 _RELATIONSHIPS_DECLARED_AFTER_THE_SPLIT = {
     "bench:perf": [
-        ("SAME_PET", "PS__DimPet", "PS__Pets", "id", "id", "pet"),
-        ("SAME_ORDER", "PB__Orders", "PB__Order", "order_id", "order_id", "order"),
+        ("SAME_PET", "PS__DimPet", "PS__Pets", "id", "id", "pet", False),
+        ("SAME_ORDER", "PB__Orders", "PB__Order", "order_id", "order_id", "order", False),
+        (
+            "BREED_ASSIGNMENTS",
+            "S__AnimalBreeds",
+            "S__Assignments",
+            "name",
+            "breed_name",
+            "assignments",
+            True,
+        ),
     ],
 }
 
@@ -249,7 +260,7 @@ def _with_relationships(value, declared):
     name, fields = value
     relationships = dict(fields["relationships"])
     aliases = dict(fields["aliases"])
-    for rel_type, source, target, source_column, target_column, field_name in declared:
+    for rel_type, source, target, source_column, target_column, field_name, many in declared:
         mapping = (
             "RelationshipMapping",
             {
@@ -262,7 +273,7 @@ def _with_relationships(value, declared):
                 "source_constant": None,
                 "source_expr": None,
                 "target_expr": None,
-                "many": False,
+                "many": many,
                 "via": None,
             },
         )
