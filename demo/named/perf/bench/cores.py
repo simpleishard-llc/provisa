@@ -231,8 +231,8 @@ def pm2_profile(instances: int, pool: int) -> Profile:
     processes sharing one port, each with a pool of ``pool`` connections."""
     return Profile(
         "configured",
-        f"PM2 cluster mode (pm2-runtime -i {instances}): {instances} instances, one a CPU; "
-        f"pool {pool} each, {instances * pool} in all",
+        f"PM2 cluster mode (pm2-runtime, instances {instances} in pm2.config.cjs): {instances} "
+        f"instances, one a CPU; pool {pool} each, {instances * pool} in all",
         "process",
     )
 

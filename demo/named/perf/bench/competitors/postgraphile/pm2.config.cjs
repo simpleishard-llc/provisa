@@ -10,7 +10,7 @@
 // PostGraphile under PM2 in cluster mode (REQ-2396, amended 2026-12-15 81c82cd1a7), read by pm2-runtime
 // (start.sh). The instances are BENCH_INSTANCES, which start.sh sets to the logical CPUs of the
 // container's cpuset: PM2 takes the count of a file's app from the file, not from -i. Each instance
-// is started once: one that exits is not started again behind the bench's back. Its CLI with the bench's config.
+// is started once: one that exits is not started again behind the bench's back. server.mjs: PostGraphile as a library over the bench's preset.
 // BENCH_NODE_ARGS is what start.sh gives node (OpenTelemetry's --import when BENCH_OTEL is on).
 const instances = Number(process.env.BENCH_INSTANCES);
 if (!Number.isInteger(instances) || instances < 1) {
@@ -22,8 +22,8 @@ module.exports = {
   apps: [
     {
       name: "postgraphile",
-      script: "node_modules/.bin/postgraphile",
-      args: ["-C", "graphile.config.mjs"],
+      script: "server.mjs",
+      args: [],
       exec_mode: "cluster",
       instances,
       autorestart: false,

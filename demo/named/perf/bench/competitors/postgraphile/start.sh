@@ -9,7 +9,7 @@
 # permission from the copyright holder.
 #
 # PostGraphile at container start, under PM2 in cluster mode (REQ-2396, amended 2026-12-15
-# 81c82cd1a7): pm2-runtime with pm2.config.cjs and -i the logical CPUs of the container's cpuset
+# 81c82cd1a7): pm2-runtime with pm2.config.cjs, its instances (-i) the logical CPUs of the container's cpuset
 # (nproc reads the affinity mask), the instances sharing one port; an instance that exits is not
 # started again. Each instance's pool is BENCH_POOL_MAX connections (graphile.config.mjs), which the
 # bench sets so the instances together hold the pool the other products hold. With OpenTelemetry
@@ -24,5 +24,7 @@ esac
 BENCH_INSTANCES=$(nproc)
 export BENCH_INSTANCES BENCH_NODE_ARGS
 echo "PM2 cluster mode: $BENCH_INSTANCES instances, pool $BENCH_POOL_MAX each"
-# the count is pm2.config.cjs's (PM2 takes a file's count from the file); -i states the same one
-exec node_modules/.bin/pm2-runtime start pm2.config.cjs -i "$BENCH_INSTANCES"
+# The count is pm2.config.cjs's "instances", the setting -i gives on the command line: PM2 takes a
+# file's count from the file, and pm2-runtime 7.1.4 hands a -i given beside a file to the app as its
+# arguments (the fourth smoke: "Unknown arguments: i, start, pm2.config.cjs").
+exec node_modules/.bin/pm2-runtime start pm2.config.cjs

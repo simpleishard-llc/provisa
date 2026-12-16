@@ -319,13 +319,19 @@ def test_the_node_servers_run_under_pm2_cluster_mode_one_instance_a_cpu() -> Non
         assert package["dependencies"]["pm2"] == "7.1.4", name
         start = (cc.COMPETITORS / name / "start.sh").read_text()
         assert "BENCH_INSTANCES=$(nproc)" in start, name
-        assert 'pm2-runtime start pm2.config.cjs -i "$BENCH_INSTANCES"' in start, name
+        # a -i beside the file reaches the app as its arguments: the count is the file's
+        assert "exec node_modules/.bin/pm2-runtime start pm2.config.cjs\n" in start, name
         config = (cc.COMPETITORS / name / "pm2.config.cjs").read_text()
         assert 'exec_mode: "cluster"' in config and "autorestart: false" in config, name
         assert "instances = Number(process.env.BENCH_INSTANCES)" in config, name
         assert "pm2.config.cjs" in (cc.COMPETITORS / name / "Dockerfile").read_text(), name
         assert ': "${BENCH_POOL_MAX:?' in start, name
         assert not (cc.COMPETITORS / name / "cluster.mjs").exists(), name
+    # the postgraphile CLI would parse pm2-runtime's own arguments: the app is a library server
+    graphile_app = (cc.COMPETITORS / "postgraphile" / "pm2.config.cjs").read_text()
+    assert 'script: "server.mjs"' in graphile_app
+    graphile_server = (cc.COMPETITORS / "postgraphile" / "server.mjs").read_text()
+    assert "postgraphile(preset).createServ(grafserv)" in graphile_server
     server = (cc.COMPETITORS / "apollo" / "server.mjs").read_text()
     assert "new PrismaPg({ connectionString, max: poolMax })" in server
     graphile = (cc.COMPETITORS / "postgraphile" / "graphile.config.mjs").read_text()
@@ -336,7 +342,8 @@ def test_the_pm2_setting_names_cluster_mode_and_the_instances() -> None:
     profile = cores.pm2_profile(4, 10)
     assert profile == cores.Profile(
         "configured",
-        "PM2 cluster mode (pm2-runtime -i 4): 4 instances, one a CPU; pool 10 each, 40 in all",
+        "PM2 cluster mode (pm2-runtime, instances 4 in pm2.config.cjs): 4 instances, one a CPU; "
+        "pool 10 each, 40 in all",
         "process",
     )
 
