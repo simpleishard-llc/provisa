@@ -220,8 +220,11 @@ _TYPED = """
         ("bigint", "numeric", False),
         ("integer", "numeric(9,2)", False),
         ("text", 'text COLLATE "C"', False),
-        # Two bigints may equal one double: grouped, such a parent would be answered twice.
-        ("bigint", "double precision", True),
+        # Two bigints may equal one double, which no index of bigints finds: grouped by the
+        # parents' values, each parent is answered once.
+        ("bigint", "double precision", False),
+        ("numeric", "double precision", False),
+        ("varchar(9)", "char(9)", False),
     ],
 )
 def test_a_read_is_per_row_where_the_index_is_looked_up_by_the_parent_s_type(
@@ -229,7 +232,10 @@ def test_a_read_is_per_row_where_the_index_is_looked_up_by_the_parent_s_type(
 ):
     rows, sent, plan = typed(key, parent)
     assert ("LATERAL" in sent) is per_row, sent
-    assert ("Index Cond: (k = " in plan) is (per_row and parent != "double precision"), plan
+    assert ("Index Cond: (k = " in plan) is per_row, plan
+    # Grouped by the parent's values where the two compare inexactly (``TableIndexes.exact``).
+    inexact = parent in ("double precision", "char(9)")
+    assert ("_provisa_parent_keys" in sent) is inexact, sent
     held = {i: sorted(r["n"] for r in listed) for i, listed in rows}
     assert held == {i: [i, i + 1990, i + 3980, *([i + 5970] if i <= 30 else [])] for i in (1, 2, 3)}
 

@@ -893,13 +893,16 @@ async def test_both_retrievals_answer_which_deposits_need_a_report_with_the_aggr
 
 async def test_graph_retrieval_finds_structuring_where_nearness_finds_only_the_report(db):
     """A customer keeps depositing cash just under $10,000. No deposit needs a currency
-    transaction report, and the passages nearest the question are about cash and $10,000: the
-    exemption of businesses that deal in cash, the definitions of cash, and the suspicious activity
-    report's opening section (1020.320(a), a whole section since passages are searched as the
-    sections the domains' tables hold, REQ-2282). Why the bank must file it is in none of them: the
-    pattern is structuring (1010.100(xx)), which 1010.314 prohibits. The glossary relates deposits
-    under the threshold to structuring and structuring to the suspicious activity report, so the
-    walk reaches both, and the report's filing procedures beside them."""
+    transaction report, and the passages nearest the question are about cash, deposits and
+    $10,000: the aggregation of deposits (1010.313, which the keyword search finds by deposit's
+    word forms, REQ-2282), the exemption of businesses that deal in cash, the definitions of cash,
+    and the suspicious activity report's opening section (1020.320(a), a whole section since
+    passages are searched as the sections the domains' tables hold, REQ-2282). Why the bank must
+    file it is in none of them: the pattern is structuring (1010.100(xx)), which 1010.314
+    prohibits. Nearness reaches the definition only as a neighbour of the aggregation rule and the
+    prohibition not at all. The glossary relates deposits under the threshold to structuring and
+    structuring to the suspicious activity report, so the walk reaches both, and the report's
+    filing procedures beside them."""
     async with db.acquire() as conn:
         cited = await _demo_library(conn)
         by_passage, by_graph = await _both(
@@ -911,10 +914,14 @@ async def test_graph_retrieval_finds_structuring_where_nearness_finds_only_the_r
         sar = cited["1020.320 (a) General. (1) Every bank shall file"]
         filing = cited["1020.320 (b) Filing procedures"]
 
-        # Nearness alone gives the report's opening section, but neither structuring passage, not
-        # even as a neighbour.
+        # Nearness alone gives the report's opening section; of the structuring passages, never the
+        # prohibition, and the definition only as a neighbour of a passage nearest the question.
         assert sar in _keys(by_passage[:5])
-        assert {definition, prohibition}.isdisjoint(_keys(by_passage))
+        assert prohibition not in _keys(by_passage)
+        assert definition not in _keys(by_passage[:5])
+        assert [c.reached for c in by_passage if (c.document_id, c.ordinal) == definition] == [
+            "near passage 1 in '§ 1010.313 Aggregation.'"
+        ]
 
         # Graph retrieval gives each, labelled with the glossary path that reached it, beside the
         # question's own passages, which it keeps.

@@ -26,15 +26,13 @@ import ssl
 import threading
 
 import provisa.bolt.messages as msg
-from provisa.api.engine_error_names import client_text
-from provisa.bolt.framing import read_message, write_message
+from provisa.bolt.framing import read_message
 from provisa.bolt.messages import (
     MAGIC,
     SUPPORTED_VERSIONS,
     BoltMessage,
     encode_version,
 )
-from provisa.bolt.packstream import pack_message
 from provisa.bolt.session import BoltSession
 from provisa.bolt.websocket import BoltReader, BoltWriter
 from provisa.core.connection_loop import connection_loop
@@ -143,16 +141,8 @@ async def _serve(session: BoltSession, reader: BoltReader, writer: BoltWriter) -
             message = _decode_message(data)
         except Exception as exc:
             log.warning("[BOLT] decode error: %s", exc)
-            write_message(
-                writer,
-                pack_message(
-                    msg.FAILURE,
-                    {
-                        "code": "Neo.ClientError.Request.Invalid",
-                        "message": client_text(f"Decode error: {exc}"),
-                    },
-                ),
-            )
+            # A message too short to carry a tag names no message at all.
+            session.handle_undecodable(data[1] if len(data) >= 2 else None, str(exc))
             await writer.drain()
             continue
 

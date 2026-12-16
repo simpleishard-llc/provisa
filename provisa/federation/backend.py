@@ -945,6 +945,7 @@ class EngineBackend:
             file_glob_tables=getattr(source, "file_glob_tables", []) or [],
             # REQ-1909: read directly by DuckDBPostgresConnector.details.
             max_live_concurrency=source.max_live_concurrency,
+            pool_max=source.pool_max,  # REQ-1909: read directly by DuckDBPostgresConnector.details
             # REQ-1997: read by the sandbox check every attach passes (engine.resolve).
             download_from=source.download_from,
             schema_name=schema_name,
@@ -1851,10 +1852,11 @@ class TrinoBackend(EngineBackend):
         """A fresh, thread-isolated Trino dbapi connection, closed on exit. Yields an
         :class:`EngineSession`, never the raw ``trino.dbapi`` connection."""
         from provisa.executor.session import EngineSession
+        from provisa.executor.statement_cancel import trino_cancellable
         from provisa.federation import trino_lifecycle
 
         conn = trino_lifecycle.connect(state.engine_conn_kwargs)
-        session = EngineSession(conn, dialect=self.dialect)
+        session = EngineSession(conn, dialect=self.dialect, cancellable=trino_cancellable)
         try:
             yield session
         finally:

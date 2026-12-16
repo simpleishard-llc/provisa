@@ -666,16 +666,21 @@ def test_every_drivers_and_engines_reader_has_a_name():
     from provisa.cache.raw_sql import _READERS, _reader, _reader_named
     from provisa.executor.drivers.clickhouse import rows_reader
     from provisa.executor.drivers.oracle_arrow import oracle_rows
+    from provisa.federation.pg_runtime import postgres_rows
 
     plain = [arrow_table_rows, arrow_rows, engine_rows, trino_flight.trino_rows, oracle_rows]
     for reader in plain:
         assert _reader(_reader_named(reader)) is reader
-    bound = rows_reader([get_from_name("Nullable(UUID)"), get_from_name("Tuple(a IPv4)")])
-    name, arguments = _reader_named(bound)
-    back: Any = _reader((name, json.loads(json.dumps(arguments))))
-    assert isinstance(bound, functools.partial)
-    assert back.func is bound.func and back.keywords == bound.keywords
-    assert {_reader_named(r)[0] for r in [*plain, bound]} == set(_READERS)
+    bound_readers = [
+        rows_reader([get_from_name("Nullable(UUID)"), get_from_name("Tuple(a IPv4)")]),
+        functools.partial(postgres_rows, oids=[23, 1700, 1266], zone="America/New_York"),
+    ]
+    for bound in bound_readers:
+        name, arguments = _reader_named(bound)
+        back: Any = _reader((name, json.loads(json.dumps(arguments))))
+        assert isinstance(bound, functools.partial)
+        assert back.func is bound.func and back.keywords == bound.keywords
+    assert {_reader_named(r)[0] for r in [*plain, *bound_readers]} == set(_READERS)
 
 
 def test_a_reader_with_no_name_is_refused():

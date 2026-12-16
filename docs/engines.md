@@ -120,6 +120,20 @@ The functions Provisa ships for Cypher tools (the APOC set, see [Commands](comma
 | `snowflake` | `apoc.map.fromLists` |
 <!-- engine-function-anomalies:end -->
 
+## Statements that cannot be cancelled
+
+A request that reaches its time limit, or whose client closes it, cancels the statement it is running through that database's driver. Three drivers have no cancel:
+
+<!-- no-statement-cancel:begin -->
+| Driver | What ends its statement |
+| --- | --- |
+| IBM Db2 engine | Its Python driver has no cancel. The statement runs until Db2 finishes it. |
+| MonetDB engine | Its Python driver has no cancel. The statement runs until MonetDB finishes it. |
+| Qdrant source | Its API has no cancel. Each read carries a time limit of 5 seconds, or what is left of the request if that is less, and Qdrant stops the read at that limit. |
+<!-- no-statement-cancel:end -->
+
+A JDBC source is cancelled through its driver's `Statement.cancel`. A JDBC driver that does not support it raises an error, which Provisa logs, and its statement runs until the database finishes it.
+
 ## Engine lifecycle (hosted deployment only)
 
 On the hosted cloud deployment, engine shards scale to zero replicas when idle, and no pod means no bill. A desktop or self-hosted install runs the engine as an always-on process; none of the

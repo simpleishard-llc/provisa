@@ -597,10 +597,12 @@ def test_a_cursor_being_read_when_the_roles_change_ends_by_name(plane):
     assert fetch()[0] == "34000"
 
 
-def test_a_bolt_result_being_read_when_the_roles_change_ends_by_name(plane, monkeypatch):
+def _bolt_reading_two_of_five(plane, monkeypatch, *roles: str) -> tuple[Bolt, list[list]]:
+    """A Bolt session holding ``roles``, in a transaction, that has read two of a result's five
+    rows; the records it is sent from here on."""
     from tests.unit.test_bolt_show_databases import _held_in_memory
 
-    plane.grant("analyst", "steward")
+    plane.grant(*roles)
     connection = Bolt()
     session = connection.session
     records: list[list] = []
@@ -619,6 +621,13 @@ def test_a_bolt_result_being_read_when_the_roles_change_ends_by_name(plane, monk
     asyncio.run(session.handle_run(["MATCH (n) RETURN n", {}, {}]))
     session.handle_pull([{"n": 2}])
     assert connection.failures == []
+    records.clear()
+    return connection, records
+
+
+def test_a_bolt_result_being_read_when_the_roles_change_ends_by_name(plane, monkeypatch):
+    connection, _records = _bolt_reading_two_of_five(plane, monkeypatch, "analyst", "steward")
+    session = connection.session
     plane.revoke("steward")
     plane.watched()
     asyncio.run(session.handle_run(["MATCH (n) RETURN n", {}, {}]))
@@ -630,6 +639,23 @@ def test_a_bolt_result_being_read_when_the_roles_change_ends_by_name(plane, monk
             "the result ended when the roles this session holds changed; run the statement again",
         )
     ]
+    session.handle_reset()
+
+
+def test_a_bolt_result_being_read_when_a_role_is_added_goes_on(plane, monkeypatch):
+    """A role granted while a result is half read takes none of the roles it was read as."""
+    from provisa.bolt import messages as msg
+
+    connection, records = _bolt_reading_two_of_five(plane, monkeypatch, "analyst")
+    session = connection.session
+    plane.grant("steward")
+    plane.watched()
+    asyncio.run(session.handle_run(["MATCH (n) RETURN n", {}, {}]))
+    assert connection.failures == []
+    records.clear()
+    session.handle_pull([{"n": -1, "qid": 0}])
+    assert connection.failures == []
+    assert [fields for tag, *fields in records if tag == msg.RECORD] == [[[3]], [[4]], [[5]]]
     session.handle_reset()
 
 
