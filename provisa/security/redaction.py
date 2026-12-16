@@ -577,10 +577,9 @@ _PROSE_WRAP_OPEN = "('\"`["
 _PROSE_WRAP_CLOSE = ".,:;)'\"`]"
 
 
-#: A word of prose after which, in a clause holding a credential word, a value is written as one
-#: is after ``to``: ``is``, ``was``, ``=``; a colon too (REQ-2087, amended 2026-12-16 after
-#: review 20).
-_PROSE_VALUE_MARKS = frozenset({"is", "was", "="})
+#: A word of prose after which, in a clause holding a credential word, the next word is a value:
+#: ``to`` (review 19) and ``is``, ``was``, ``=`` (REQ-2087, amended 2026-12-16 after review 20).
+_PROSE_VALUE_MARKS = frozenset({"to", "is", "was", "="})
 
 
 def _prose_values(text: str) -> list[tuple[int, int]]:
@@ -588,41 +587,41 @@ def _prose_values(text: str) -> list[tuple[int, int]]:
     73914826``, ``token 73914826 executing: ...``), or follows ``to``, ``is``, ``was``, ``=`` or a
     colon after a credential word in the same clause (``password reset for 'bob' to 73914826``,
     ``password for bob = 73914826``, ``changed password: old 73914826``): hidden as a key=value
-    pair's value is (REQ-2087, amended 2026-12-16 after reviews 19 and 20). After ``to`` the value
-    is the next word; after the other marks it is the next word holding a digit in the clause. A
-    value holds a digit, so a word of prose (``password authentication failed``) is none. A clause
-    ends at a semicolon, a line break, or a word that ends with a period or a comma. Each word is
-    read once: linear."""
+    pair's value is (REQ-2087, amended 2026-12-16 after reviews 19 and 20). After ``to``, ``is``,
+    ``was`` and ``=`` the value is the next word; after a colon it is the next word holding a digit
+    in the clause. A value holds a digit, so a word of prose (``password authentication failed``)
+    is none. A word written with ``=`` in it (``max_tokens=4096``, ``pwd:=x``) is a key=value, read
+    by the key-value rule: it opens no clause. A clause ends at a semicolon, a line break, or a
+    word that ends with a period or a comma. Each word is read once: linear."""
     found: list[tuple[int, int]] = []
     after_word = False  # the word before named a credential
     in_clause = False  # a credential word was written earlier in this clause
-    after_to = False  # the word before was ``to``
-    after_mark = False  # ``=``, ``is``, ``was`` or a colon stood earlier in this credential clause
+    after_mark = False  # the word before was ``to``, ``is``, ``was`` or ``=``
+    after_colon = False  # a colon stood earlier in this credential clause, no value after it yet
     for token in _PROSE_TOKEN.finditer(text):
         word = token.group()
         if word in (";", "\n"):
-            after_word = in_clause = after_to = after_mark = False
+            after_word = in_clause = after_mark = after_colon = False
             continue
         start, end = token.span()
         while start < end and text[start] in _PROSE_WRAP_OPEN:
             start += 1
         while end > start and text[end - 1] in _PROSE_WRAP_CLOSE:
             end -= 1
-        holds_digit = any(ch.isdigit() for ch in text[start:end])
-        if (after_word or (in_clause and (after_to or after_mark))) and holds_digit:
+        if (after_word or (in_clause and (after_mark or after_colon))) and any(
+            ch.isdigit() for ch in text[start:end]
+        ):
             found.append((start, end))
-            after_mark = False
+            after_colon = False
         # A comma or a period after the word parts it from what follows: no value of it.
         parted = word.endswith((".", ","))
         after_word = not parted and any(
             m["marker"] is None for m in _CREDENTIAL_WORD.finditer(word)
         )
         bare = text[start:end].lower()
-        after_to = bare == "to"
-        in_clause = (in_clause or after_word) and not parted
-        after_mark = in_clause and (
-            after_mark or bare in _PROSE_VALUE_MARKS or ":" in text[end : token.end()]
-        )
+        after_mark = bare in _PROSE_VALUE_MARKS
+        in_clause = (in_clause or (after_word and "=" not in word)) and not parted
+        after_colon = in_clause and (after_colon or ":" in text[end : token.end()])
     return found
 
 
@@ -1678,7 +1677,7 @@ def _credential_word_statements(
     # reader reads it (REQ-2087, amended 2026-12-16 after review 20). Each literal is read in one
     # run only, so the cost stays in proportion to the statement.
     continued: set[int] = set()
-    for literal in sql.parts.literals if _JOINED_STRINGS.search(text, sql.begin) else ():
+    for literal in sql.parts.literals if _JOINED_STRINGS.search(text, sql.begin, sql.stop) else ():
         if literal.start in continued or literal.end > sql.stop or text[literal.start] == "$":
             continue
         group = sql.chain(literal)
