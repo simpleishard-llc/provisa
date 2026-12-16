@@ -1179,7 +1179,13 @@ async def _answer_of_parts(  # REQ-2399
 ) -> Response:
     """:func:`_streamed_answer`'s answer, each root field added to ``fields`` once governed."""
     from provisa.audit.provenance import read_from
-    from provisa.cache.parts import ListRoot, Unanswered, answer_keep, answer_parts
+    from provisa.cache.parts import (
+        HELD_ANSWER_BYTES,
+        ListRoot,
+        Unanswered,
+        answer_keep,
+        answer_parts,
+    )
     from provisa.pgwire._pipeline import (
         _response_cache_org_id,
         finalize_audit,
@@ -1243,7 +1249,9 @@ async def _answer_of_parts(  # REQ-2399
         else:
             roots.append(ListRoot(f.compiled.root_field, f.rows()))
     try:
-        landing = await parts.land(roots)
+        # An answer the cache will not keep is held in the process while it fits in one batch's
+        # room, and lands in Redis past it (REQ-2399: flat memory, status known before the body).
+        landing = await parts.land(roots, held_bytes=HELD_ANSWER_BYTES if keep is None else 0)
     except Unanswered as exc:
         raise exc.error from exc.__cause__  # the request's answer, as a buffered answer's
     landing.rows = sum(f.rows_written for f in fields)
