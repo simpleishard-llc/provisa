@@ -7,7 +7,7 @@
 [workspace]
 # The operations share this lock, and `cargo test -p ops_<name>` runs here on the versions shipped.
 # The encoders keep the lock of their own; rust/test.sh runs every crate's tests.
-members = ["../ops/token", "../ops/plans", "../ops/bind", "../ops/pgexec", "../ops/audit", "../ops/redis", "../ops/http_graphql", "../ops/listener"]
+members = ["../ops/token", "../ops/plans", "../ops/bind", "../ops/pgexec", "../ops/audit", "../ops/redis", "../ops/http_graphql", "../ops/listener", "../ops/mysqlexec"]
 exclude = ["grpc", "json"]
 
 [package]
