@@ -401,3 +401,18 @@ def test_an_audited_text_loses_its_terminating_nul_only() -> None:
     assert rs._unterminated("SELECT ' '") == "SELECT ' '"
     with pytest.raises(RuntimeError, match="without its text"):
         rs._unterminated(None)
+
+
+def test_a_stalled_worker_is_reported_with_what_each_process_is_doing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import types
+
+    import warm_workers as ww
+
+    ran = types.SimpleNamespace(stdout="LISTEN 3 4096 127.0.0.1:21107\n")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: ran)
+    told = ww.doing(frozenset({os.getpid()}))
+    assert told.startswith(f"{os.getpid()} ")
+    assert "threads" in told
+    assert told.endswith("LISTEN 3 4096 127.0.0.1:21107\n")
