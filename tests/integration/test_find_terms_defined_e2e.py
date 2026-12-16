@@ -263,7 +263,9 @@ def _scanned(srv, document_id: int) -> dict:
             break
         assert time.monotonic() < deadline, f"scan {scan_id} still running: {found['scan']}"
         time.sleep(1)
-    assert found["scan"]["status"] == "done", found["scan"]
+    assert found["scan"]["status"] == "done", (
+        f"{found['scan']['error']}\n{srv.dump_stderr_debug()[-6000:]}"
+    )
     return found
 
 
