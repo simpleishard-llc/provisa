@@ -561,8 +561,7 @@ def _sql_in_line(text: str) -> list[tuple[int, int]]:
     carries, read by the reader a kept statement is read by (REQ-2087, amended 2026-12-15, log
     lines read SQL too): :func:`_sql_positions`. What a rule has already replaced there is left as
     it stands."""
-    lowered = text.lower()
-    if not any(mark in lowered for mark in _TRIGGER_MARKS):
+    if not _may_name_credential(text, text.lower()):
         return []
     return [
         (start, end)
@@ -578,35 +577,52 @@ _PROSE_WRAP_OPEN = "('\"`["
 _PROSE_WRAP_CLOSE = ".,:;)'\"`]"
 
 
+#: A word of prose after which, in a clause holding a credential word, a value is written as one
+#: is after ``to``: ``is``, ``was``, ``=``; a colon too (REQ-2087, amended 2026-12-16 after
+#: review 20).
+_PROSE_VALUE_MARKS = frozenset({"is", "was", "="})
+
+
 def _prose_values(text: str) -> list[tuple[int, int]]:
     """Each value in prose that directly follows a credential word (``login failed password
-    73914826``, ``token 73914826 executing: ...``), or follows ``to`` after a credential word in the
-    same clause (``password reset for 'bob' to 73914826``): hidden as a key=value pair's value is
-    (REQ-2087, amended 2026-12-16 after review 19). A value holds a digit, so a word of prose
-    (``password authentication failed``) is none. A clause ends at a semicolon, a line break, or a
-    word that ends with a period or a comma. Each word is read once: linear."""
+    73914826``, ``token 73914826 executing: ...``), or follows ``to``, ``is``, ``was``, ``=`` or a
+    colon after a credential word in the same clause (``password reset for 'bob' to 73914826``,
+    ``password for bob = 73914826``, ``changed password: old 73914826``): hidden as a key=value
+    pair's value is (REQ-2087, amended 2026-12-16 after reviews 19 and 20). After ``to`` the value
+    is the next word; after the other marks it is the next word holding a digit in the clause. A
+    value holds a digit, so a word of prose (``password authentication failed``) is none. A clause
+    ends at a semicolon, a line break, or a word that ends with a period or a comma. Each word is
+    read once: linear."""
     found: list[tuple[int, int]] = []
     after_word = False  # the word before named a credential
     in_clause = False  # a credential word was written earlier in this clause
     after_to = False  # the word before was ``to``
+    after_mark = False  # ``=``, ``is``, ``was`` or a colon stood earlier in this credential clause
     for token in _PROSE_TOKEN.finditer(text):
         word = token.group()
         if word in (";", "\n"):
-            after_word = in_clause = after_to = False
+            after_word = in_clause = after_to = after_mark = False
             continue
         start, end = token.span()
         while start < end and text[start] in _PROSE_WRAP_OPEN:
             start += 1
         while end > start and text[end - 1] in _PROSE_WRAP_CLOSE:
             end -= 1
-        if (after_word or (in_clause and after_to)) and any(ch.isdigit() for ch in text[start:end]):
+        holds_digit = any(ch.isdigit() for ch in text[start:end])
+        if (after_word or (in_clause and (after_to or after_mark))) and holds_digit:
             found.append((start, end))
+            after_mark = False
         # A comma or a period after the word parts it from what follows: no value of it.
-        after_word = not word.endswith((".", ",")) and any(
+        parted = word.endswith((".", ","))
+        after_word = not parted and any(
             m["marker"] is None for m in _CREDENTIAL_WORD.finditer(word)
         )
-        after_to = text[start:end].lower() == "to"
-        in_clause = (in_clause or after_word) and not word.endswith((".", ","))
+        bare = text[start:end].lower()
+        after_to = bare == "to"
+        in_clause = (in_clause or after_word) and not parted
+        after_mark = in_clause and (
+            after_mark or bare in _PROSE_VALUE_MARKS or ":" in text[end : token.end()]
+        )
     return found
 
 
@@ -1166,7 +1182,9 @@ class _Statements:
             )
         return self._prose_pair
 
-    def numbers(self, begin: int, end: int, *, identifier: bool) -> list[tuple[int, int]]:
+    def numbers(
+        self, begin: int, end: int, *, identifier: bool, call: bool = False
+    ) -> list[tuple[int, int]]:
         """Each number written as code between ``begin`` and ``end``: a numeric literal, outside
         every literal, comment and quoted name (REQ-2087, amended 2026-12-16 after review 16:
         every literal of a statement naming a credential field is hidden, a number too). A kept
@@ -1174,7 +1192,11 @@ class _Statements:
         log line the statement begins at the line's first SQL word, once per line, so every
         statement after it hides its numbers and prose before it keeps them (``max_tokens=4096``);
         a line with no SQL word is a statement where it names a credential through an
-        ``identifier`` (``sp_password NULL, 7, 'sa'``) and writes no prose key=value. A digit
+        ``identifier`` (``sp_password NULL, 7, 'sa'``) and writes no prose key=value. A ``call``
+        whose name holds a credential word is a statement from its name on whatever prose
+        key=value the line writes and wherever its first SQL word stands (``request_id=7
+        sp_password NULL, 7``, ``password_reset(7) then SELECT 1``; REQ-2087, amended 2026-12-16
+        after review 20): ``begin`` is then where its name stands. A digit
         that ends a name (``password1``) or a parameter (``$1``) begins none. Called once per
         statement and read no further than the reading reached, so each part of the text is read
         once."""
@@ -1183,7 +1205,9 @@ class _Statements:
         end = min(end, self.stop)
         at = begin
         prose = False  # a line with no SQL word, read as a statement
-        if self.line:
+        if self.line and call:
+            prose = True  # a number a hyphen joins to a word is still a word of prose
+        elif self.line:
             first = self.first_sql_word()
             if first < 0:
                 if not identifier or self._holds_prose_pair():
@@ -1591,6 +1615,7 @@ def _credential_word_statements(
     text = sql.text
     found: list[tuple[int, int]] = []
     numbered: dict[int, bool] = {}  # each statement's numbers read: whether through an identifier
+    called: set[int] = set()  # each statement of a log line whose numbers a call's name hid
     # Whether a statement's numbers depend on what names its credential: in a log line with no SQL
     # word only.
     by_identifier = sql.line and sql.first_sql_word() < 0
@@ -1626,6 +1651,15 @@ def _credential_word_statements(
         if region is None:
             identifier = not _hyphenated(text, word.start(), word.end())
         end = name(word.start(), identifier)
+        if sql.line and region is None:
+            # A log line's statement may hold a call further on whose name holds a credential word
+            # (``token=x sp_password NULL, 7``): read on name by name, each once.
+            start, at = _name_around(sql, word.start(), word.end())
+            call = _call_name(sql, start, at) if identifier else None
+            if call is not None and sql.head(call) not in called:
+                called.add(sql.head(call))
+                found.extend(sql.numbers(call, end, identifier=True, call=True))
+            continue
         if identifier or not by_identifier:
             at = max(at, end + 1)
         elif region is not None:
@@ -1640,6 +1674,28 @@ def _credential_word_statements(
             and any(word["marker"] is None for word in _CREDENTIAL_WORD.finditer(value))
         ):
             name(literal.start, False)
+    # A run of continued literals is one string (``'tok'\n'en'``), read joined as the held-value
+    # reader reads it (REQ-2087, amended 2026-12-16 after review 20). Each literal is read in one
+    # run only, so the cost stays in proportion to the statement.
+    continued: set[int] = set()
+    for literal in sql.parts.literals if _JOINED_STRINGS.search(text, sql.begin) else ():
+        if literal.start in continued or literal.end > sql.stop or text[literal.start] == "$":
+            continue
+        group = sql.chain(literal)
+        continued.update(piece.start for piece in group[1:])
+        if (
+            len(group) > 1
+            and sql.head(literal.start) not in named
+            and literal.opened not in keys
+            and not any(_is_body(sql, piece) for piece in group)
+            and any(
+                word["marker"] is None
+                for word in _CREDENTIAL_WORD.finditer(
+                    "".join(_string_of(sql, piece)[0] for piece in group)
+                )
+            )
+        ):
+            name(literal.start, False)
     for start, end in sql.parts.names:  # a U& name may spell a credential word with escapes
         if end <= sql.stop and text[max(0, start - 2) : start].lower() == "u&":
             if numbered.get(sql.head(start)) is not True and any(
@@ -1648,6 +1704,39 @@ def _credential_word_statements(
             ):
                 name(start, True)
     return found
+
+
+#: What begins a call's argument after its name: an opening parenthesis, a literal, a number,
+#: NULL or a variable (``sp_password NULL, 7, 'sa'``, ``password_reset(7)``).
+_CALL_ARGUMENT = re.compile(r"(?i)[('\"\d@]|null(?![\w$])")
+
+
+def _name_around(sql: _Statements, start: int, end: int) -> tuple[int, int]:
+    """Where the bare, possibly dotted, name holding the word from ``start`` to ``end`` begins and
+    ends. Reads only that name."""
+    text = sql.text
+    while start > sql.begin and (text[start - 1].isalnum() or text[start - 1] in "_$."):
+        start -= 1
+    while end < sql.stop and (text[end].isalnum() or text[end] in "_$."):
+        end += 1
+    return start, end
+
+
+def _call_name(sql: _Statements, start: int, end: int) -> int | None:
+    """``start`` where the bare name from ``start`` to ``end``, which holds a credential word,
+    names a call: no word of prose a hyphen joins (``personal-token``) and no key of a prose
+    key=value (``max_tokens=4096``), with an argument after it (:data:`_CALL_ARGUMENT`); None where
+    it names none (REQ-2087, amended 2026-12-16 after review 20). Reads only what follows the
+    name."""
+    text = sql.text
+    if _hyphenated(text, start, end) or not (text[start].isalpha() or text[start] == "_"):
+        return None
+    after = end
+    while after < sql.stop and text[after] in " \t":
+        after += 1
+    if after >= sql.stop or _CALL_ARGUMENT.match(text, after) is None:
+        return None
+    return start
 
 
 def _hyphenated(text: str, start: int, end: int) -> bool:
@@ -2007,6 +2096,15 @@ def _string_of(sql: _Statements, literal: _Literal) -> tuple[str, list[int]]:
 #: a U& literal, or a literal a line break may continue, a ``--`` comment before the break
 #: included (scan.l: whitespace_with_newline takes one, REQ-2087 amended 2026-12-16).
 _JOINED_STRINGS = re.compile(r"[Uu]&'|'[^\S\n\r]*+(?:--[^\n\r]*+)?[\n\r]")
+
+
+def _may_name_credential(text: str, lowered: str) -> bool:
+    """Whether SQL ``text`` (``lowered`` its lower case) may write a credential or name one's field:
+    it holds a mark of one (:data:`_TRIGGER_MARKS`), or continued literals, which may spell a
+    credential word across them (``'tok'\n'en'``, REQ-2087 amended 2026-12-16 after review 20)."""
+    return any(mark in lowered for mark in _TRIGGER_MARKS) or (
+        "'" in text and _JOINED_STRINGS.search(text) is not None
+    )
 
 
 def _held_found(
@@ -2761,7 +2859,7 @@ def _in_sql(
     for name, pattern, check, marks in _LITERAL_PATTERNS:
         if any(mark in lowered for mark in marks):
             spans += [(m.span(), name) for m in pattern.finditer(text) if check is None or check(m)]
-    triggered = any(mark in lowered for mark in _TRIGGER_MARKS)
+    triggered = _may_name_credential(text, lowered)
     if not spans and not held and not triggered:
         return []
     if parts is None:

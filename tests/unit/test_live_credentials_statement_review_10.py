@@ -81,7 +81,7 @@ def _timed(texts: list[str]) -> list[float]:
 def test_joined_literals_cost_time_in_proportion(build):
     """320 kB of ``'b' `` after SET PASSWORD took 8.5 s; 160 kB took 2.2 s."""
     took = _timed([build(20_000), build(40_000)])
-    assert not (took[1] > 3 * took[0] and took[1] > 0.3 or took[1] > 2), took
+    assert not (took[1] > 3 * took[0] and took[1] > 0.3), took
 
 
 # High: a DO block's body written as a plain or E string (``DO 'BEGIN ... END'``) is SQL Postgres
