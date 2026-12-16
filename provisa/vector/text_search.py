@@ -70,12 +70,15 @@ from provisa.core import request_deadline
 from provisa.core.inflection import word_forms
 from provisa.entities.sql_tree import (
     and_all,
+    case,
     cast,
     eq,
     func,
     gt,
     in_values,
+    like,
     lit,
+    num,
     or_all,
     paren,
     select,
@@ -264,11 +267,17 @@ def _forms(term: str) -> tuple[tuple[str, ...], bool]:  # REQ-2282
     return (term,), False
 
 
+def _own_patterns(forms: Sequence[str]) -> list[str]:
+    """``forms`` less a form that holds another of them (refund's pattern finds refunds and
+    refunded)."""
+    every = list(dict.fromkeys(forms))
+    return [f for f in every if not any(o != f and o in f for o in every)]
+
+
 def _patterns(terms: Sequence[str]) -> list[str]:  # REQ-2282
     """What the keyword read looks for: every form of each of ``terms``, less a form that holds
-    another (refund's pattern finds refunds and refunded)."""
-    every = list(dict.fromkeys(f for t in terms for f in _forms(t)[0]))
-    return [f for f in every if not any(o != f and o in f for o in every)]
+    another (:func:`_own_patterns`)."""
+    return _own_patterns([f for t in terms for f in _forms(t)[0]])
 
 
 def _first_at(low: str, spans: Sequence[tuple[int, str]], term: str) -> int | None:
@@ -341,15 +350,42 @@ def _keys_condition(col: SearchColumn, keys: Sequence[str]) -> exp.Expr:
     return or_all(rows)
 
 
+def _holds(col: SearchColumn, patterns: Sequence[str]) -> exp.Expr:
+    """``LOWER(column) LIKE '%p%' OR ...``: the text holds one of ``patterns``."""
+    return or_all([like(func("lower", col.column_sql.copy()), "%" + p + "%") for p in patterns])
+
+
+def _words_held(col: SearchColumn, terms: Sequence[str]) -> exp.Expr:
+    """How many of ``terms`` the text holds, each in any of its forms: ``CASE WHEN LOWER(column)
+    LIKE '%form%' OR ... THEN 1 ELSE 0 END + ...``. A form is held anywhere in the text, so this
+    may count a word :func:`keyword_score` does not (pay in payroll); it orders what is read,
+    and :func:`keyword_score` scores it."""
+    held = [case([(_holds(col, _own_patterns(_forms(t)[0])), num(1))], num(0)) for t in terms]
+    total: exp.Expr = held[0]
+    for each in held[1:]:
+        total = exp.Add(this=total, expression=each)
+    return total
+
+
 def _keyword_read(col: SearchColumn, terms: Sequence[str], limit: int) -> exp.Select:
-    """The rows whose text holds a form of one of ``terms``: ``... WHERE (LOWER(column) LIKE
-    '%form%' OR ...) LIMIT limit``, one pattern to each form no other form is part of
-    (:func:`_patterns`)."""
-    likes = [
-        exp.Like(this=func("lower", col.column_sql.copy()), expression=lit("%" + t + "%"))
-        for t in _patterns(terms)
-    ]
-    statement = _select(col, paren(or_all(likes)))
+    """The ``limit`` rows whose text holds the most of ``terms``, in any of their forms: ``...
+    WHERE (LOWER(column) LIKE '%form%' OR ...) ORDER BY <words held> DESC, keys LIMIT limit``
+    (REQ-2282: the rows that match the most words first), one pattern to each form no other form
+    is part of (:func:`_patterns`). Ties go by the row key, so the same rows answer every time.
+
+    What it costs on a large table: a pattern that starts with ``%`` uses no index, so every row
+    is read and each pattern tested on its text, as before; and since the best rows may be
+    anywhere, every matching row is now counted and sorted for the top ``limit`` (a top-N sort
+    that holds ``limit`` rows), where the read without an order stopped at the first ``limit``
+    matches. So the read now always scans the whole table, whether its words are common or rare;
+    before, a word most rows hold let it stop early, with whichever rows came first.
+    tests/integration/test_search_text_on_stores.py measures it on each engine."""
+    statement = _select(col, paren(_holds(col, _patterns(terms))))
+    # Neither the count nor a row key is ever NULL: each engine's own order of NULLs is kept.
+    statement = statement.order_by(
+        exp.Ordered(this=_words_held(col, terms), desc=True),
+        *(exp.Ordered(this=k.copy(), desc=False) for k in col.key_sql),
+    )
     statement.set("limit", exp.Limit(expression=exp.Literal.number(limit)))
     return statement
 
