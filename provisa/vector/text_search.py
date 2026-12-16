@@ -806,6 +806,13 @@ async def stream(  # REQ-2282
         ) from failure
 
 
+async def read_forms(question: str) -> None:  # REQ-2282
+    """Find the dictionary forms of ``question``'s words, off the loop, for the reads of its search
+    to take as found (:func:`_forms`). Called before the search's time limit is taken: a process's
+    first search reads the dictionary, and that read is no database's answer."""
+    await asyncio.to_thread(_patterns, words(question))
+
+
 def answer_seconds() -> float:
     """How long a search with one final answer may take: the operator's limit
     (``search.text_time_limit``), or less where its request has less time left."""
@@ -833,6 +840,7 @@ async def search(  # REQ-2282
     :func:`answer_seconds`) to finish."""
     hits: list[dict] = []
     skipped: list[NotSearched] = []
+    await read_forms(question)
     async with aclosing(
         stream(
             question,
