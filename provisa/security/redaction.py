@@ -590,8 +590,10 @@ def _prose_values(text: str) -> list[tuple[int, int]]:
     pair's value is (REQ-2087, amended 2026-12-16 after reviews 19 and 20). After ``to``, ``is``,
     ``was`` and ``=`` the value is the next word; after a colon it is the next word holding a digit
     in the clause. A value holds a digit, so a word of prose (``password authentication failed``)
-    is none. A word written with ``=`` in it (``max_tokens=4096``, ``pwd:=x``) is a key=value, read
-    by the key-value rule: it opens no clause. A clause ends at a semicolon, a line break, or a
+    is none. An ``=`` written against a word in the clause marks the value as one standing alone
+    does (``bob=73914826``, ``bob= 73914826``, ``=73914826``; amended after review 21). A word
+    written with ``=`` in it (``max_tokens=4096``, ``pwd:=x``) is a key=value, read by the
+    key-value rule: it opens no clause. A clause ends at a semicolon, a line break, or a
     word that ends with a period or a comma. Each word is read once: linear."""
     found: list[tuple[int, int]] = []
     after_word = False  # the word before named a credential
@@ -608,7 +610,19 @@ def _prose_values(text: str) -> list[tuple[int, int]]:
             start += 1
         while end > start and text[end - 1] in _PROSE_WRAP_CLOSE:
             end -= 1
-        if (after_word or (in_clause and (after_mark or after_colon))) and any(
+        equals = text.rfind("=", start, end)
+        if in_clause and equals >= 0:
+            # An ``=`` written against a word is an ``=`` of the clause as one standing alone is
+            # (``bob=73914826``, ``bob= 73914826``, ``=73914826``; REQ-2087, amended 2026-12-16
+            # after review 21): what follows it in the word is the value, and a word ending with
+            # it marks the next.
+            value = equals + 1
+            while value < end and text[value] in _PROSE_WRAP_OPEN:
+                value += 1
+            if any(ch.isdigit() for ch in text[value:end]):
+                found.append((value, end))
+                after_colon = False
+        elif (after_word or (in_clause and (after_mark or after_colon))) and any(
             ch.isdigit() for ch in text[start:end]
         ):
             found.append((start, end))
@@ -619,7 +633,7 @@ def _prose_values(text: str) -> list[tuple[int, int]]:
             m["marker"] is None for m in _CREDENTIAL_WORD.finditer(word)
         )
         bare = text[start:end].lower()
-        after_mark = bare in _PROSE_VALUE_MARKS
+        after_mark = bare in _PROSE_VALUE_MARKS or (in_clause and bare.endswith("="))
         in_clause = (in_clause or (after_word and "=" not in word)) and not parted
         after_colon = in_clause and (after_colon or ":" in text[end : token.end()])
     return found
@@ -1650,11 +1664,15 @@ def _credential_word_statements(
         if region is None:
             identifier = not _hyphenated(text, word.start(), word.end())
         end = name(word.start(), identifier)
-        if sql.line and region is None:
-            # A log line's statement may hold a call further on whose name holds a credential word
-            # (``token=x sp_password NULL, 7``): read on name by name, each once.
-            start, at = _name_around(sql, word.start(), word.end())
-            call = _call_name(sql, start, at) if identifier else None
+        if sql.line and (region is None or region[0] in sql.name_at):
+            # A log line's statement may hold a call further on whose name holds a credential word,
+            # bare or quoted (``token=x sp_password NULL, 7``, ``"sp_password" NULL, 7``): read on
+            # name by name, each once.
+            if region is None:
+                start, at = _name_around(sql, word.start(), word.end())
+            else:
+                start, at = region[0], max(at, region[1])
+            call = _call_name(sql, start, at, quoted=region is not None) if identifier else None
             if call is not None and sql.head(call) not in called:
                 called.add(sql.head(call))
                 found.extend(sql.numbers(call, end, identifier=True, call=True))
@@ -1705,9 +1723,14 @@ def _credential_word_statements(
     return found
 
 
-#: What begins a call's argument after its name: an opening parenthesis, a literal, a number,
-#: NULL or a variable (``sp_password NULL, 7, 'sa'``, ``password_reset(7)``).
-_CALL_ARGUMENT = re.compile(r"(?i)[('\"\d@]|null(?![\w$])")
+#: What, written first after a name, continues or ends an expression, so the name names no call: an
+#: operator or a mark of punctuation. A sign or a dot before a digit begins a number, and a colon
+#: before a name or a number a parameter (``:old``, ``:1``), so neither is one.
+_NO_CALL_MARK = re.compile(r"[-+](?![\d.])|\.(?!\d)|:(?![\w$])|[=<>!*/|&^%~,;)\]}]")
+#: The words an argument may be written as: NULL and DEFAULT. Any other word after a name is a
+#: keyword that goes on with an expression or a word of prose (``token refreshed``), unless it is
+#: written against a quote, as a literal's prefix (``N'x'``, ``E'x'``, ``X'ab'``, ``_utf8'x'``).
+_ARGUMENT_WORDS = frozenset({"null", "default"})
 
 
 def _name_around(sql: _Statements, start: int, end: int) -> tuple[int, int]:
@@ -1721,19 +1744,40 @@ def _name_around(sql: _Statements, start: int, end: int) -> tuple[int, int]:
     return start, end
 
 
-def _call_name(sql: _Statements, start: int, end: int) -> int | None:
-    """``start`` where the bare name from ``start`` to ``end``, which holds a credential word,
-    names a call: no word of prose a hyphen joins (``personal-token``) and no key of a prose
-    key=value (``max_tokens=4096``), with an argument after it (:data:`_CALL_ARGUMENT`); None where
-    it names none (REQ-2087, amended 2026-12-16 after review 20). Reads only what follows the
-    name."""
+def _call_name(sql: _Statements, start: int, end: int, *, quoted: bool = False) -> int | None:
+    """``start`` where the name from ``start`` to ``end``, which holds a credential word, names a
+    call; None where it names none (REQ-2087, amended 2026-12-16 after reviews 20 and 21). The
+    name is bare, bracketed (``[sp_password]``) or ``quoted`` (``"sp_password"``); a bare one is
+    no word of prose a hyphen joins (``personal-token``) and no key of a prose key=value
+    (``max_tokens=4096``). It names a call where what is written first after it, past any space,
+    line break and comment, begins an argument: anything but an operator or a mark of punctuation
+    (:data:`_NO_CALL_MARK`) and a word, NULL and DEFAULT aside (:data:`_ARGUMENT_WORDS`), so a
+    literal in any dialect's form, a number, a parameter (``$1``, ``:old``, ``?``, ``@v``) or an
+    opening parenthesis. Reads only the space and comments that follow the name, which follow no
+    other name: linear."""
     text = sql.text
-    if _hyphenated(text, start, end) or not (text[start].isalpha() or text[start] == "_"):
-        return None
+    if not quoted:
+        if _hyphenated(text, start, end) or not (text[start].isalpha() or text[start] == "_"):
+            return None
+        if text[start - 1 : start] == "[" and text[end : end + 1] == "]":
+            end += 1  # T-SQL's bracketed name
     after = end
-    while after < sql.stop and text[after] in " \t":
-        after += 1
-    if after >= sql.stop or _CALL_ARGUMENT.match(text, after) is None:
+    while after < sql.stop:
+        if text[after].isspace():
+            after += 1
+        elif after in sql.comment_at:
+            after = sql.comment_at[after]
+        else:
+            break
+    if after >= sql.stop or _NO_CALL_MARK.match(text, after) is not None:
+        return None
+    word = _BARE_NAME.match(text, after)
+    if (
+        word is not None
+        and word.group().lower() not in _ARGUMENT_WORDS
+        and text[word.end() : word.end() + 1] != "'"
+        and text[word.end() : word.end() + 2] != "&'"
+    ):
         return None
     return start
 
