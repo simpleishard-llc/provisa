@@ -293,6 +293,7 @@
     "noTermEdge": "कोई शब्द किनारा नहीं",
     "rejectEdge": "अस्वीकार करें",
     "rejectedEdges": "अस्वीकृत",
-    "restoreEdge": "पुनर्स्थापित करें"
+    "restoreEdge": "पुनर्स्थापित करें",
+    "definedTitle": "इसमें परिभाषित"
   }
 }

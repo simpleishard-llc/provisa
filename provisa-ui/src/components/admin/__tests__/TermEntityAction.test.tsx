@@ -24,7 +24,7 @@
 // makes a keyed entity with no name or identifier grounding.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within } from "../../../test-utils/render";
+import { render, screen, waitFor, within } from "../../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import type { GlossaryTermDetail } from "../../../api/glossary";
 import type { IdentifierKind, TermGrounding } from "../../../api/entities";
@@ -222,6 +222,24 @@ describe("TermEntityAction", () => {
         "Term 'party' has no name or identifier grounding to make an entity of",
       ),
     ).toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  // REQ-2281 (amended 2026-12-16): a library table is no grounding the dialog lists, and the
+  // server's refusal of a term grounded only on one is shown by name.
+  it("shows the server's reason when the term's only grounding is a library table", async () => {
+    const reason =
+      "Term 'beneficial owner' is grounded only on library tables (crm_library_sections): they " +
+      "hold no records of it, so it cannot be an entity. Ground it to a table that holds its " +
+      "records first";
+    api.fetchTermGroundings.mockResolvedValue({ ...listing([]), hidden_groundings: 0 });
+    api.createEntity.mockRejectedValue(new Error(reason));
+    const user = userEvent.setup();
+    render(<TermEntityAction term={TERM} />);
+    await user.click(screen.getByTestId("term-make-entity"));
+    await waitFor(() => expect(screen.getByTestId("term-entity-submit")).toBeEnabled());
+    await user.click(screen.getByTestId("term-entity-submit"));
+    expect(await screen.findByText(reason)).toBeInTheDocument();
     expect(navigate).not.toHaveBeenCalled();
   });
 

@@ -293,6 +293,7 @@
     "noTermEdge": "keine Begriffskante",
     "rejectEdge": "Ablehnen",
     "rejectedEdges": "Abgelehnt",
-    "restoreEdge": "Wiederherstellen"
+    "restoreEdge": "Wiederherstellen",
+    "definedTitle": "Definiert in"
   }
 }
