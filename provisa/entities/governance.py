@@ -20,9 +20,11 @@ role's rules on the link table are derived from its inputs (the grounded columns
   is the column's value on a row the rule admits (a semi-join on the input);
 * a mask on an input column masks ``raw_value`` and ``norm_value`` on the links with that
   ``source_ref`` (a ``by_source`` mask: one CASE branch per masked input);
-* an input that is a view is read through the tables behind it: a row rule on one of them
-  withholds its links, and a mask on one masks them whole, as which of its columns a link's value
-  came from is not known here. A view whose tables cannot be told withholds its links.
+* an input that is a view is read through the tables behind it: a row rule on one of them, or
+  one of their columns the role is not served (by its grant or its domain's reach), withholds its
+  links, and a mask on one masks them whole, as which of their columns a link's value came from is
+  not known here. A view whose tables cannot be told, or that calls a command, withholds its
+  links.
 
 The derived rules replace any resolved for the link table itself: a domain rule names the
 domain's tables' columns, which a link table does not carry. Every front door reads the link
@@ -180,31 +182,40 @@ def link_inputs(
     return list(seen.values())
 
 
-def views_behind(tables: Iterable[dict]) -> dict[int, Behind]:
+def views_behind(tables: Iterable[dict], catalogs: Mapping[str, str]) -> dict[int, Behind]:
     """The registered tables behind each view among the build's ``tables`` (a row with
-    ``view_sql``), at any depth, each named by exactly one registered table; None for a view one
-    of whose references names none or several, which cannot be judged."""
+    ``view_sql``), at any depth: every registered table each of its references may name, by any
+    spelling a statement may use (``catalogs``: each source's engine catalog,
+    ``state.source_catalogs``). A reference several tables answer to is read as each of them, as
+    the one a reader's statement resolves it to is among them. None for a view one of whose
+    references names no registered table, or that calls a command (the tables a call is given are
+    told by the commands, which this build has not loaded yet), which cannot be judged."""
     from provisa.mv.view_inputs import row_spellings, table_refs
 
     rows = {int(t["id"]): t for t in tables}
     named: dict[str, set[int]] = {}
     for table_id, row in rows.items():
-        for parts in row_spellings(row, None):
+        # A view's own source (``__derived__``) has no engine catalog, as in the model index
+        # (``mv.view_inputs.ModelIndex``).
+        for parts in row_spellings(row, catalogs.get(row["source_id"])):
             named.setdefault(".".join(p.lower() for p in parts), set()).add(table_id)
 
     def read(view_id: int, seen: frozenset[int]) -> Behind:
+        sql = rows[view_id]["view_sql"]
+        if _makes_a_call(sql):
+            return None
         found: set[int] = set()
-        for parts in table_refs(rows[view_id]["view_sql"]):
-            ids = named.get(".".join(p.lower() for p in parts), set())
-            if len(ids) != 1:
+        for parts in table_refs(sql):
+            ids = named.get(".".join(p.lower() for p in parts))
+            if not ids:
                 return None
-            (table_id,) = ids
-            found.add(table_id)
-            if rows[table_id].get("view_sql") and table_id not in seen:
-                nested = read(table_id, seen | {table_id})
-                if nested is None:
-                    return None
-                found |= nested
+            found |= ids
+            for table_id in ids:
+                if rows[table_id].get("view_sql") and table_id not in seen:
+                    nested = read(table_id, seen | {table_id})
+                    if nested is None:
+                        return None
+                    found |= nested
         return frozenset(found)
 
     return {
@@ -212,6 +223,14 @@ def views_behind(tables: Iterable[dict]) -> dict[int, Behind]:
         for table_id, row in rows.items()
         if row.get("view_sql")
     }
+
+
+def _makes_a_call(sql: str) -> bool:
+    """Whether the view body ``sql`` reads a relation a function call returns (``FROM fn(...)``):
+    a registered command reads the tables it is given (REQ-2249), which its arguments name."""
+    from provisa.compiler.view_expand import parsed_view
+
+    return any(not isinstance(t.this, exp.Identifier) for t in parsed_view(sql).find_all(exp.Table))
 
 
 def value_inputs(
@@ -275,7 +294,7 @@ def reads_whole(table_id: int, columns: Collection[str], gov: "GovernanceContext
     return visible is None or set(columns) <= visible
 
 
-def _served(tables: Mapping[int, dict], inp: Any, role_id: str) -> bool:
+def _served(tables: Mapping[int, dict], inp: Any, role: dict) -> bool:
     table = tables.get(inp.table_id)
     if table is None:
         return False  # not served by this build: its links are no role's
@@ -286,9 +305,31 @@ def _served(tables: Mapping[int, dict], inp: Any, role_id: str) -> bool:
     visible = {
         c["column_name"]
         for c in table.get("columns") or []
-        if column_served({"id": role_id}, table["domain_id"], c, reaches=True)
+        if column_served(role, table["domain_id"], c, reaches=True)
     }
     return set(inp.columns) <= visible
+
+
+def _served_whole(tables: Mapping[int, dict], table_ids: Iterable[int], role: dict) -> bool:
+    """Whether ``role`` is served every column of each of ``table_ids``, the tables behind a view
+    input: which of their columns a view's value came from is not known here, so one the role is
+    not served, by its grant or its domain's reach, narrows every value of the view, as
+    ``mv.view_read.narrowed`` judges a view's inputs. A table this build does not serve is no
+    role's."""
+    from provisa.security.rights import column_served, reaches_domain
+
+    for table_id in table_ids:
+        table = tables.get(table_id)
+        if table is None:
+            return False
+        domain = table["domain_id"]
+        # A table registered with no domain is gated by none, as SQL governance reads it (stage2).
+        reaches = not domain or reaches_domain(role["domain_access"], domain)
+        # A parameter column is an argument, not data (REQ-1614): it publishes nothing.
+        data = [c for c in table["columns"] if not c.get("native_filter_type")]
+        if not all(column_served(role, domain, c, reaches=reaches) for c in data):
+            return False
+    return True
 
 
 def _not_from(inp: Any) -> exp.Expr:
@@ -313,30 +354,34 @@ def _semi_join(inp: Any, rule: exp.Expr) -> exp.Expr:
 
 
 def _role_rule(
-    inputs: list[Any], tables: Mapping[int, dict], rules: Mapping[Any, exp.Expr], role: str
+    inputs: list[Any], tables: Mapping[int, dict], rules: Mapping[Any, exp.Expr], role: dict
 ) -> exp.Expr | None:
+    role_id = role["id"]
     terms: list[exp.Expr | None] = []
     for inp in inputs:
-        # A row rule on a table behind a view input cannot be applied to the view's values.
+        # A row rule on a table behind a view input cannot be applied to the view's values, nor
+        # can a column of one the role is not served be told from the rest.
         if (
             not _served(tables, inp, role)
             or inp.behind is None
-            or any((role, table_id) in rules for table_id in inp.behind)
+            or any((role_id, table_id) in rules for table_id in inp.behind)
+            or not _served_whole(tables, inp.behind, role)
         ):
             terms.append(_not_from(inp))
             continue
-        rule = rules.get((role, inp.table_id))
+        rule = rules.get((role_id, inp.table_id))
         if rule is not None:
             terms.append(any_of([_not_from(inp), _semi_join(inp, rule)]))
     return all_of(terms)
 
 
 def with_link_rules(
-    resolved: list[dict], tables: Iterable[dict], inputs: Iterable[Any], role_ids: list[str]
+    resolved: list[dict], tables: Iterable[dict], inputs: Iterable[Any], roles: list[dict]
 ) -> list[dict]:
     """``resolved`` (``row_filters.resolve_rules_by_right``'s rows) with each link table's rules
-    derived from its ``inputs`` for every role of ``role_ids``, in place of any resolved for it.
-    ``tables`` are the build's tables, their column grants folded."""
+    derived from its ``inputs`` for every role of ``roles`` (each with its ``id`` and flattened
+    ``domain_access``), in place of any resolved for it. ``tables`` are the build's tables, their
+    column grants folded."""
     by_link: dict[int, list[Any]] = {}
     for inp in inputs:
         by_link.setdefault(inp.link_table_id, []).append(inp)
@@ -348,14 +393,14 @@ def with_link_rules(
     }
     served = {t["id"]: t for t in tables}
     for link_id, link_inputs_ in by_link.items():
-        for role in role_ids:
+        for role in roles:
             rule = _role_rule(link_inputs_, served, reads, role)
             if rule is None:
                 continue
             out.append(
                 {
                     "id": None,
-                    "role_id": role,
+                    "role_id": role["id"],
                     "table_id": link_id,
                     "domain_id": None,
                     "action_name": None,

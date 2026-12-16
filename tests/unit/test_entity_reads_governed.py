@@ -476,6 +476,19 @@ async def test_a_number_counted_over_an_entity_needs_every_domain_feeding_it(two
     assert KeptReads(two.state, "analyst", _gov(), sources, {"party": []}).entity("party", WEIGHED)
 
 
+async def test_a_names_weight_needs_the_identifiers_it_is_counted_over(two):  # noqa: F811
+    # m and m_pairs count the pairs of rows that share an identifier.
+    sources = [
+        {**_source(2, "crm", "name"), "column_name": "name"},
+        {**_source(1, "crm", "identifier"), "column_name": "name"},
+    ]
+    masked = _gov(**_NOT_AS_IT_IS["a mask"])
+    assert not KeptReads(two.state, "analyst", masked, sources, {"party": []}).entity(
+        "party", WEIGHED
+    )
+    assert KeptReads(two.state, "analyst", _gov(), sources, {"party": []}).entity("party", WEIGHED)
+
+
 @pytest.fixture
 async def two_domains(steward, plane):  # noqa: F811
     """The entity fed by billing's accounts as well, which the steward reaches not."""
@@ -519,3 +532,31 @@ async def test_an_alias_agreement_is_a_share_of_the_statements_shown(steward, mo
     monkeypatch.setattr(_entity_tables, "alias_evidence", alias_evidence)
     [shown] = (await _review())["suggestions"]
     assert [(o["canonical"], o["signals"]) for o in shown["options"]] == [("b", {"agreement": 1.0})]
+
+
+async def test_an_alias_conflict_judged_over_a_domain_the_steward_does_not_read_is_counted(
+    two_domains,
+):
+    assert (await _conflicts())["conflicts"]
+    two_domains.serve(**_HELD_BACK["a mask"](two_domains.accounts))
+    out = await _conflicts()
+    assert out["conflicts"] == [] and out["hidden_count"] == 2
+
+
+async def test_a_veto_names_no_node_matched_through_an_alias_list_the_steward_does_not_read(
+    steward, monkeypatch
+):
+    from provisa.api import _entity_admission
+
+    read = _entity_admission.kept_reads
+
+    async def with_a_list(conn, role_id):
+        reads = await read(conn, role_id)
+        listed = {"table_id": 987654, "canonical_column": "a", "alias_column": "b"}
+        reads._alias_lists = {name: [listed] for name in reads._alias_lists}
+        return reads
+
+    assert [p["joined_by"] for p in (await _vetoes())["vetoes"]] == ["n||bob"]
+    monkeypatch.setattr(_entity_admission, "kept_reads", with_a_list)
+    shown = (await _vetoes())["vetoes"]
+    assert [p["joined_by"] for p in shown] == [None] and shown[0]["rows"]

@@ -4352,9 +4352,7 @@ async def _rebuild_schemas_impl(
         # REQ-2281 GOVERNANCE: each entity link table's read rules, derived from its inputs'.
         from provisa.entities.governance import with_link_rules
 
-        rls_rules = with_link_rules(
-            rls_rules, tables, state.entity_link_inputs, [r["id"] for r in roles]
-        )
+        rls_rules = with_link_rules(rls_rules, tables, state.entity_link_inputs, roles)
         # REQ-2282 GOVERNANCE: a schema mention in a link table only for a role that sees the
         # table or column it names.
         from provisa.entities.served import link_table_id

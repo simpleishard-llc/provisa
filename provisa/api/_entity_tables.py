@@ -233,7 +233,7 @@ async def register_entity_tables(
     from provisa.entities.text.scope import link_input_rows, load_targets
 
     targets = await load_targets(conn)
-    behind = views_behind(tables)
+    behind = views_behind(tables, state.source_catalogs)
     state.entity_link_inputs = [
         *link_inputs(
             [*found.declared, *link_input_rows(targets)],

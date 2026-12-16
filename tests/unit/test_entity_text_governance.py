@@ -20,6 +20,7 @@ from __future__ import annotations
 import sqlglot
 
 from provisa.entities.governance import link_inputs, with_link_rules
+from tests.unit.test_entities_governance import _roles
 from provisa.entities.served import link_table_id
 from provisa.entities.text.governance import (
     visible_edge,
@@ -62,7 +63,7 @@ def test_a_scanned_column_is_an_input_of_its_domains_link_table():
     (inp,) = link_inputs(link_input_rows([target]), ["sales"], {})
     assert (inp.link_table_id, inp.source_ref) == (_LINK, "sales_notes.body")
     # A role not served the text reads none of its mentions.
-    rules = with_link_rules([], _tables(), [inp], ["reader", "outsider"])
+    rules = with_link_rules([], _tables(), [inp], _roles("reader", "outsider"))
     by_role = {r["role_id"]: _sql(r["filter_expr"]) for r in rules}
     assert "outsider" in by_role and "sales_notes.body" in by_role["outsider"]
     assert "reader" not in by_role
@@ -86,7 +87,7 @@ def test_each_roles_rule_admits_only_the_schema_mentions_it_sees():
 def test_the_schema_mention_rule_is_anded_with_the_rule_derived_from_the_inputs():
     target = ScanTarget(_NOTES, "pg", "public", "sales_notes", "sales", "body")
     derived = with_link_rules(
-        [], _tables(), link_inputs(link_input_rows([target]), ["sales"], {}), ["outsider"]
+        [], _tables(), link_inputs(link_input_rows([target]), ["sales"], {}), _roles("outsider")
     )
     rules = with_schema_mention_rules(derived, _tables(), [_LINK], [], ["outsider"])
     assert len(rules) == 1

@@ -37,9 +37,11 @@ if TYPE_CHECKING:
 
 #: The grounding roles each kind of kept row holds values of.
 VETOED = frozenset({"name", "identifier"})
-WEIGHED = frozenset({"name", "alias"})
 ALIASED = frozenset({"name", "alias"})
 BLOCKED = frozenset({"name", "alias", "identifier"})
+#: A name's weights: its frequencies count names and aliases, and its m and m_pairs the pairs of
+#: rows that share an identifier (``entities.build``).
+WEIGHED = BLOCKED
 NAMED = frozenset({"name"})
 
 #: The hub columns an alias review names a row by.

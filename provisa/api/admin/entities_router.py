@@ -418,7 +418,7 @@ async def vetoed_pairs(
     others are counted. REQ-2259 (amended 2026-12-04): only those of the navbar's selected
     ``domains``."""
     from provisa.api import _entity_tables
-    from provisa.api._entity_admission import VETOED, kept_reads
+    from provisa.api._entity_admission import BLOCKED, VETOED, kept_reads
 
     _require_steward(request)
     allowed = allowed_domains_request(request)
@@ -439,9 +439,10 @@ async def vetoed_pairs(
 
     out = _reached(rows, allowed, selection(domains), "vetoes", admits)
     # The node a pair would have joined by is the least of its whole merged group, which may be
-    # another domain's value: shown only to a reader of every value of the entity.
+    # another domain's value or a name matched as an alias: shown only to a reader of every value
+    # of the entity, its alias lists among them.
     for pair in out["vetoes"]:
-        if not reads.entity(pair["entity"], VETOED):
+        if not reads.entity(pair["entity"], BLOCKED):
             pair["joined_by"] = None
     await reads.approved("ENTITY VETOES")
     return out
@@ -505,7 +506,11 @@ async def alias_conflicts(request: Request) -> dict:
         )
 
     def admits(row: dict) -> bool:
-        return reads.table(row["entity"], row["domain_id"], row["table_name"], ALIASED)
+        # Whether an alias maps to two names is judged over every domain and alias list feeding
+        # the entity: shown only to a reader of every one of them.
+        return reads.table(
+            row["entity"], row["domain_id"], row["table_name"], ALIASED
+        ) and reads.entity(row["entity"], ALIASED)
 
     out = _reached(rows, allowed, None, "conflicts", admits)
     await reads.approved("ENTITY CONFLICTS")

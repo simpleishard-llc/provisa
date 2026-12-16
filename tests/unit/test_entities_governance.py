@@ -50,6 +50,11 @@ def _table(tid: int, name: str, readers: list[str]) -> dict:
     }
 
 
+def _roles(*ids: str, reach: tuple[str, ...] = ("*",)) -> list[dict]:
+    """Roles reaching ``reach``, as the schema build flattens them (every data domain: ``*``)."""
+    return [{"id": i, "domain_access": list(reach)} for i in ids]
+
+
 def _sql(rule: exp.Expr) -> str:
     return rule.sql(dialect="postgres")
 
@@ -73,13 +78,13 @@ def test_the_inputs_are_each_served_link_tables_tagged_columns():
 
 def test_a_role_that_cannot_see_an_input_column_reads_none_of_its_links():
     tables = [_table(_CUSTOMERS, "customers", ["a"]), _table(_LEADS, "leads", ["a", "b"])]
-    rules = with_link_rules([], tables, _INPUTS, ["a", "b"])
+    rules = with_link_rules([], tables, _INPUTS, _roles("a", "b"))
     assert _rule_of(rules, "a") is None
     assert _rule_of(rules, "b") == "source_ref <> 'customers.email'"
 
 
 def test_an_input_table_missing_from_the_build_reads_no_links():
-    rules = with_link_rules([], [_table(_LEADS, "leads", ["a"])], _INPUTS, ["a"])
+    rules = with_link_rules([], [_table(_LEADS, "leads", ["a"])], _INPUTS, _roles("a"))
     assert _rule_of(rules, "a") == "source_ref <> 'customers.email'"
 
 
@@ -89,7 +94,7 @@ def test_a_row_rule_on_an_input_table_is_a_semi_join_on_that_input():
         {"role_id": "a", "table_id": _CUSTOMERS, "right": "R",
          "filter_expr": sqlglot.parse_one("id > 1", read="postgres")},
     ]  # fmt: skip
-    rules = with_link_rules(resolved, tables, _INPUTS, ["a"])
+    rules = with_link_rules(resolved, tables, _INPUTS, _roles("a"))
     assert _rule_of(rules, "a") == (
         "(source_ref <> 'customers.email') OR (raw_value IN "
         '(SELECT "email" FROM "crm"."customers" WHERE id > 1))'
@@ -104,7 +109,7 @@ def test_a_write_rule_on_an_input_is_no_read_of_its_links():
         {"role_id": "a", "table_id": _CUSTOMERS, "right": "U",
          "filter_expr": sqlglot.parse_one("id > 1", read="postgres")},
     ]  # fmt: skip
-    assert _rule_of(with_link_rules(resolved, tables, _INPUTS, ["a"]), "a") is None
+    assert _rule_of(with_link_rules(resolved, tables, _INPUTS, _roles("a")), "a") is None
 
 
 def test_the_link_tables_own_resolved_rules_are_replaced_by_the_derived_ones():
@@ -115,7 +120,7 @@ def test_the_link_tables_own_resolved_rules_are_replaced_by_the_derived_ones():
         {"role_id": "a", "table_id": _LINK, "right": "R",
          "filter_expr": sqlglot.parse_one("region = 'eu'", read="postgres")},
     ]  # fmt: skip
-    assert with_link_rules(resolved, tables, _INPUTS, ["a"]) == []
+    assert with_link_rules(resolved, tables, _INPUTS, _roles("a")) == []
 
 
 def test_a_mask_on_an_input_column_masks_the_raw_values_drawn_from_it():
@@ -194,7 +199,7 @@ def test_the_tables_behind_a_view_are_told_at_any_depth():
         _registered(13, "w", "SELECT v.email FROM crm.v v JOIN crm.orders o ON o.id = v.id"),
         _registered(14, "x", "SELECT email FROM crm.nowhere"),
     ]
-    assert views_behind(tables) == {
+    assert views_behind(tables, {}) == {
         _V: frozenset({_CUSTOMERS}),
         13: frozenset({_V, _CUSTOMERS, _ORDERS}),
         14: None,
@@ -207,16 +212,16 @@ def test_a_row_rule_behind_a_view_input_withholds_its_links():
         {"role_id": "a", "table_id": _CUSTOMERS, "right": "R",
          "filter_expr": sqlglot.parse_one("id > 1", read="postgres")},
     ]  # fmt: skip
-    assert _rule_of(with_link_rules(resolved, tables, [_VIEW], ["a"]), "a") == (
+    assert _rule_of(with_link_rules(resolved, tables, [_VIEW], _roles("a")), "a") == (
         "source_ref <> 'v.email'"
     )
-    assert _rule_of(with_link_rules([], tables, [_VIEW], ["a"]), "a") is None
+    assert _rule_of(with_link_rules([], tables, [_VIEW], _roles("a")), "a") is None
 
 
 def test_a_view_input_whose_tables_cannot_be_told_reads_no_links():
     tables = [_table(_V, "v", ["a"])]
     unknown = LinkInput(_LINK, _V, "crm", "v", "email", None)
-    assert _rule_of(with_link_rules([], tables, [unknown], ["a"]), "a") == (
+    assert _rule_of(with_link_rules([], tables, [unknown], _roles("a")), "a") == (
         "source_ref <> 'v.email'"
     )
 
@@ -231,3 +236,100 @@ def test_a_mask_behind_a_view_input_masks_its_links_whole():
             dialect="postgres"
         )
         assert "'v.email' THEN '****'" in sql
+
+
+# --- a view input read through tables narrowed for the role ----------------------------------------
+
+_PEOPLE, _TAX = 21, 22
+_SALES_LINK = link_table_id("sales")
+
+
+def _people(domain: str = "sales", ssn_to: tuple[str, ...] = ("admin",)) -> dict:
+    return {
+        "id": _PEOPLE, "source_id": "pg", "domain_id": domain, "schema_name": "public",
+        "table_name": "people", "view_sql": None,
+        "columns": [
+            {"column_name": "id", "visible_to": ["analyst", "admin"]},
+            {"column_name": "ssn", "visible_to": list(ssn_to)},
+        ],
+    }  # fmt: skip
+
+
+def _tax_view(sql: str = "SELECT ssn AS tax_id FROM sales.people") -> dict:
+    """``sales.v``: a view whose ``tax_id`` every role is granted, read from ``people``."""
+    return {
+        "id": _TAX, "source_id": "__derived__", "domain_id": "sales", "schema_name": "public",
+        "table_name": "v", "view_sql": sql,
+        "columns": [{"column_name": "tax_id", "visible_to": ["analyst", "admin"]}],
+    }  # fmt: skip
+
+
+def _tax_rules(tables: list[dict], roles: list[dict]) -> dict[str, str | None]:
+    declared = [
+        {"table_id": _TAX, "domain_id": "sales", "table_name": "v", "column_name": "tax_id"},
+    ]
+    inputs = link_inputs(declared, ["sales"], views_behind(tables, {}))
+    rules = with_link_rules([], tables, inputs, roles)
+    out: dict[str, str | None] = {r["id"]: None for r in roles}
+    for r in rules:
+        assert r["table_id"] == _SALES_LINK
+        out[r["role_id"]] = _sql(r["filter_expr"])
+    return out
+
+
+def test_a_view_input_over_a_column_the_role_is_not_served_reads_no_links():
+    # The view renames people.ssn, which only admin is served, and grants it to analyst too.
+    assert _tax_rules([_people(), _tax_view()], _roles("analyst", "admin")) == {
+        "analyst": "source_ref <> 'v.tax_id'",
+        "admin": None,
+    }
+
+
+def test_a_view_input_over_a_domain_the_role_does_not_reach_reads_no_links():
+    tables = [_people("hr", ("analyst", "admin")), _tax_view("SELECT ssn AS tax_id FROM hr.people")]
+    assert _tax_rules(tables, _roles("analyst", reach=("sales",))) == {
+        "analyst": "source_ref <> 'v.tax_id'"
+    }
+    assert _tax_rules(tables, _roles("analyst", reach=("sales", "hr"))) == {"analyst": None}
+
+
+def test_a_view_input_over_a_table_the_build_does_not_serve_reads_no_links():
+    tables = [_tax_view()]
+    behind = LinkInput(_SALES_LINK, _TAX, "sales", "v", "tax_id", frozenset({_PEOPLE}))
+    [rule] = with_link_rules([], tables, [behind], _roles("admin"))
+    assert _sql(rule["filter_expr"]) == "source_ref <> 'v.tax_id'"
+
+
+def test_a_view_that_calls_a_command_cannot_be_told():
+    # A command reads the tables it is given: what a call returns may be any of them.
+    called = _tax_view("SELECT x AS tax_id FROM clips('people')")
+    assert views_behind([_people(ssn_to=("analyst", "admin")), called], {}) == {_TAX: None}
+    assert _tax_rules([_people(ssn_to=("analyst", "admin")), called], _roles("analyst")) == {
+        "analyst": "source_ref <> 'v.tax_id'"
+    }
+
+
+def _orders(tid: int, domain: str, source: str, sql: str | None = None, name: str = "orders"):
+    return {
+        "id": tid, "source_id": source, "domain_id": domain, "schema_name": "public",
+        "table_name": name, "view_sql": sql, "columns": [],
+    }  # fmt: skip
+
+
+def test_a_reference_is_read_as_every_table_it_may_name():
+    tables = [
+        _orders(1, "sales", "pg"),
+        _orders(4, "hr", "pg2"),
+        _orders(2, "sales", "__derived__", "SELECT * FROM sales.orders", "v1"),
+        _orders(3, "sales", "__derived__", "SELECT * FROM public.orders", "v2"),
+        _orders(5, "sales", "__derived__", 'SELECT * FROM "pg_prod"."public"."orders"', "v3"),
+        _orders(6, "sales", "__derived__", "SELECT * FROM v1", "v4"),
+    ]
+    assert views_behind(tables, {"pg": "pg_prod", "pg2": "pg2_prod"}) == {
+        2: frozenset({1}),
+        # Two sources hold a public.orders: a reader's statement reads one of them.
+        3: frozenset({1, 4}),
+        # By the source's engine catalog, as a lowered view body names it.
+        5: frozenset({1}),
+        6: frozenset({2, 1}),
+    }
