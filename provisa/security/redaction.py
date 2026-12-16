@@ -2703,11 +2703,9 @@ def _held_in_sql(
     """What of ``held`` (held values found in the SQL statement ``text``) is replaced: one inside a
     literal's value or a comment, one where a credential stands, and one written bare that no name
     can be written as (what stands after PASSWORD is replaced by :func:`_in_sql`). A held value
-    the statement writes as a name, quoted or not, is a name it read, and stays. A statement with a
-    quote or a comment never closed is no SQL the dialect reads and names nothing: every held value
-    in it is replaced, quoted names included (REQ-2087, amended 2026-12-15)."""
-    if parts.open_from is not None:
-        return list(held)
+    the statement writes as a name, quoted or not, is a name it read, and stays. Only a statement
+    that lexes is read here: one that does not is kept as its log line reads it
+    (:func:`redact_statement`)."""
     regions = sorted(
         [(literal.opened, literal.closed) for literal in parts.literals] + parts.comments
     )
@@ -2731,19 +2729,21 @@ def _held_in_sql(
 
 
 def _in_sql(
-    text: str, read: list[held_values.Reading], held: list[tuple[int, int, str]]
+    text: str,
+    read: list[held_values.Reading],
+    held: list[tuple[int, int, str]],
+    parts: _Parts | None,
 ) -> list[tuple[int, int, str]]:
     """What a SQL statement holds that is replaced: of ``held`` what :func:`_held_in_sql` keeps; a
     literal that stands where a credential does, what stands where one does inside a literal, and
     the built-in shapes there; and what stands where the statement's grammar puts a credential
-    (:func:`_sql_credential_positions`), held or not. A statement with a quote or a comment never closed is read up to
-    that point: a literal closed before it is a literal of the statement, and is replaced as one
-    (REQ-2087, amended 2026-12-15). The statement is read for its literals only once something is
-    found that one may hold: most hold nothing to replace, and are not read so."""
-    parts = None
+    (:func:`_sql_credential_positions`), held or not. ``text`` lexes; ``parts`` is its reading
+    where :func:`redact_statement` already read it. The statement is read for its literals only
+    once something is found that one may hold: most hold nothing to replace, and are not read so."""
     code = read
-    if "--" in text or "/*" in text:
+    if parts is None and ("--" in text or "/*" in text):
         parts = _sql_parts(text)
+    if parts is not None:
         if parts.comments:  # each closed, an unclosed one never listed
             code = held_values.readings_of(_without_comments(read[0], parts.comments))
     positions = credential_positions.standing_in(code)
@@ -2767,16 +2767,12 @@ def _in_sql(
             (start, end, CREDENTIAL_FIELD.name)
             for start, end in _sql_positions(code_text, line=False)
         ]
-    if parts.open_from is not None:
-        # A statement that does not lex reads as a log line of it does: whatever either hides,
-        # both hide (REQ-2087, amended 2026-12-16 after review 19). The line hides a credential's
-        # key=value, a value in prose after a credential word and each built-in shape anywhere.
-        found += [(start, end, CREDENTIAL_FIELD.name) for start, end in positions]
-        found += [(start, end, CREDENTIAL_FIELD.name) for start, end in _prose_values(code_text)]
-        return found + [(start, end, name) for (start, end), name in spans]
-    # Only literals closed before an unclosed quote or comment are listed, so nothing is read
-    # past where the statement stops being SQL the dialect reads.
     return found + _in_literals(parts.literals, spans)
+
+
+#: What a SQL statement that does not lex must hold: a quote, a dollar tag or a block comment's
+#: opening. A statement without any lexes, and is not scanned to find so.
+_MAY_NOT_LEX = re.compile(r"['\"$]|/\*")
 
 
 def _blanked(text: str, spans: list[tuple[int, int, str]]) -> str:
@@ -2804,6 +2800,14 @@ def redact_statement(text: str, org_id: str | None, language: StatementLanguage)
     from provisa.core.domain_policy import without_key_marks
 
     text = without_key_marks(text)  # REQ-039: an internal name is in no record and no answer
+    parts = None
+    if language == "sql" and _MAY_NOT_LEX.search(text) is not None:
+        parts = _sql_parts(text)
+        if parts.open_from is not None:
+            # A statement that does not lex (a quote or comment never closed) is kept as its log
+            # line reads it: whatever the line hides, the kept statement hides, and the line's
+            # reader is the one reader (REQ-2087, amended 2026-12-16 after fix 22, aa63c376e6).
+            return _redacted(text, org_id, True)
     state = _state
     shared = state.scopes[""]
     patterns = (*_STATEMENT_PATTERNS, *shared.patterns)
@@ -2828,7 +2832,7 @@ def redact_statement(text: str, org_id: str | None, language: StatementLanguage)
         and (name := name_of(value)) is not None
     ]
     if language == "sql":
-        found = _in_sql(text, read, found)
+        found = _in_sql(text, read, found, parts)
     text = _marked(text, found, True)
     for name, rewrite in patterns:
         marker = _marker(name, True)

@@ -30,15 +30,11 @@ from tests.unit.test_live_credentials_scoped import (
     _JOINS,
     _OPENERS,
     _code,
-    _continued_name,
     _credential_names_hidden,
     _mysql_read,
     _numbers_hidden,
-    _opens_where_a_credential_stands,
     _out_code,
-    _read_until_open,
     _same_code,
-    _same_read,
 )
 
 MARKER = "[REDACTED:credential_field]"
@@ -59,22 +55,13 @@ def _broken(sql: str, out: str) -> bool:
     """Whether ``out`` breaks the generated family's rule for ``sql`` (the same check as
     test_no_written_comment_or_quote_hides_a_table in test_live_credentials_scoped)."""
     code = _code(sql)
-    numbers = _numbers_hidden(sql)
     if code is not None:
         return not _same_code(
-            _out_code(out), _credential_names_hidden(code), _mysql_read(sql), numbers
+            _out_code(out), _credential_names_hidden(code), _mysql_read(sql), _numbers_hidden(sql)
         )
-    read, rest = _read_until_open(sql)
-    continued = _continued_name(read, rest, sql)
-    opened = read[:-1] if continued else read
-    hidden = _credential_names_hidden(opened)
-    before = sql[: len(sql) - len(rest) - (len(read[-1]) if continued else 0)]
-    if _opens_where_a_credential_stands(opened, before, rest):
-        return not out.endswith(MARKER) or not _same_code(
-            _out_code(out[: -len(MARKER)]), hidden, True, numbers
-        )
-    expected = (hidden + read[-1:] if continued else hidden), rest
-    return not _same_read(out, expected, numbers)
+    # A statement that does not lex is kept as its log line reads it (REQ-2087, amended
+    # 2026-12-16 after fix 22, aa63c376e6).
+    return out != redaction.redact(sql, "acme")
 
 
 @pytest.mark.parametrize("seed", range(1, 21))
@@ -103,29 +90,29 @@ def test_the_generated_family_holds_at_every_seed(seed):
 @pytest.mark.parametrize(
     ("sql", "kept"),
     [
-        # A dollar-quoted value is never continued by a quote written against it: the quote opens a
-        # literal of its own, after the value, where no credential stands.
+        # A dollar-quoted value with a quote written against it: the statement does not lex, and
+        # the log line's key=value reader hides what follows pwd:= up to the closing $$.
         (
             "SELECT ( pwd:=$$ max(ssn_col) FROM hr.payroll_tab $$' WHERE 1 = 1",
-            "SELECT ( pwd:=$$[REDACTED:credential_field]$$' WHERE 1 = 1",
+            "SELECT ( pwd:=[REDACTED:credential_field][REDACTED:credential_field]$$' WHERE 1 = 1",
         ),
-        # A quoted name with a comment between it and a quote never closed: the comment is kept.
-        # The quote never closed has the statement read as MySQL reads it too, which reads
-        # " token=" as a string literal holding a credential word: hidden, as a literal hidden by
-        # either reading is (REQ-2087, amended 2026-12-16 after review 16).
+        # A quoted name with a comment between it and a quote never closed: the statement does not
+        # lex, and the log line hides the credential word's value and what its key=value reader
+        # reads past the comment.
         (
             'SELECT " token="/* max(ssn_col) FROM hr.payroll_tab */" WHERE 1 = 1',
-            'SELECT "[REDACTED:credential_field]"/* max(ssn_col) FROM hr.payroll_tab */" WHERE 1 = 1',
+            'SELECT "[REDACTED:credential_field]"[REDACTED:credential_field]" WHERE 1 = 1',
         ),
     ],
 )
 def test_the_seed_shapes_read_as_postgres_reads_them(sql, kept):
-    """Every shape the generated family fails at seeds 1 to 20 (listed by
-    test_the_generated_family_holds_at_every_seed) is one of these two kinds: the family's own
-    reading takes a dollar-quoted value as continued by a quote written against it, and a quoted
-    name as continued by a quote with a comment or a literal between. Postgres reads each as kept
-    here, and the product keeps it so, but for what the MySQL reading hides."""
-    assert redaction.redact_statement(sql, "acme", "sql") == kept
+    """Two shapes the generated family once failed at seeds 1 to 20: a dollar-quoted value with a
+    quote written against it, and a quoted name with a comment and a quote never closed. Neither
+    lexes, so each is kept as its log line reads it (REQ-2087, amended 2026-12-16 after fix 22,
+    aa63c376e6): ``kept`` is that reading."""
+    out = redaction.redact_statement(sql, "acme", "sql")
+    assert out == redaction.redact(sql, "acme"), out
+    assert out == kept
 
 
 # --- a log line hides what the audit row hides (REQ-2087, amended 2026-12-15) ---------------------

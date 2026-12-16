@@ -380,13 +380,10 @@ def _opens_where_a_credential_stands(read: list[str], before: str, rest: str) ->
 @pytest.mark.parametrize("seed", range(1, 21))
 def test_no_written_comment_or_quote_hides_a_table(seed):
     """A generated family: every field name, join and opener before a read, every closer after.
-    What the statement says outside its literals is kept token for token; where the tokenizer
-    reads no statement, so up to the quote or comment it never closes, and what follows that is
-    kept as written (REQ-2087, amended 2026-12-15: a literal closed before it is a literal),
-    unless it opens where a credential stands: then everything from it to the end is hidden
-    (REQ-2087, amended 2026-12-15: an unclosed literal hides to the end everywhere). Run at
-    seeds 1 to 20."""
-    marker = "[REDACTED:credential_field]"
+    What a statement that lexes says outside its literals is kept token for token. A statement
+    that does not lex (a quote or comment never closed) is kept as its log line reads it:
+    whatever the log line hides, the kept statement hides, and nothing more (REQ-2087, amended
+    2026-12-16 after fix 22, aa63c376e6). Run at seeds 1 to 20."""
     r = random.Random(seed)
     for _ in range(3000):
         before = (
@@ -397,19 +394,7 @@ def test_no_written_comment_or_quote_hides_a_table(seed):
         out = redaction.redact_statement(sql, "acme", "sql")
         code = _code(sql)
         if code is None:
-            read, rest = _read_until_open(sql)
-            # A name the never-closed quote's "" continues is part of that quote, not a name read.
-            continued = _continued_name(read, rest, sql)
-            opened = read[:-1] if continued else read
-            hidden = _credential_names_hidden(opened)
-            before = sql[: len(sql) - len(rest) - (len(read[-1]) if continued else 0)]
-            numbers = _numbers_hidden(sql)
-            if _opens_where_a_credential_stands(opened, before, rest):
-                assert out.endswith(marker), (sql, out)
-                assert _same_code(_out_code(out[: -len(marker)]), hidden, True, numbers), (sql, out)
-                continue
-            expected = (hidden + read[-1:] if continued else hidden), rest
-            assert _same_read(out, expected, numbers), (sql, out)
+            assert out == redaction.redact(sql, "acme"), (sql, out)
         else:
             assert _same_code(
                 _out_code(out),
