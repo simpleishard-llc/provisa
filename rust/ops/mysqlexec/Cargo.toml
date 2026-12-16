@@ -23,4 +23,4 @@ pyo3 = { version = "0.25", optional = true }
 # TLS as the other operations have it (rustls, aws-lc), and aws-lc's SHA and RSA-OAEP for the
 # sign-in methods PyMySQL has (mysql_native_password, caching_sha2_password, sha256_password).
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
-aws-lc-rs = "1"
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
