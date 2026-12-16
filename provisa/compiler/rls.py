@@ -78,7 +78,10 @@ def _rows_function(node: exp.Expr) -> str | None:  # pyright: ignore[reportPriva
         if isinstance(node.this, (exp.Subquery, exp.Query)):
             return None
     elif isinstance(node, exp.Unnest):
-        if not isinstance(node.parent, (exp.From, exp.Join, exp.Lateral)):
+        holder = node.parent
+        while isinstance(holder, exp.Subquery):
+            holder = holder.parent  # ``FROM (unnest(..)) AS u`` is the FROM item, parenthesised
+        if not isinstance(holder, (exp.From, exp.Join, exp.Lateral)):
             return None  # an unnest in a select list returns no relation
     elif not isinstance(node, exp.Table):
         return None
