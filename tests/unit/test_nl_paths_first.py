@@ -352,3 +352,108 @@ async def test_the_job_gives_the_graphql_root_in_the_first_prompt():
     assert len(graphql_prompts) == 1
     assert "assignments.breed.pets reaches pets" in graphql_prompts[0]
     assert "assignments.employee reaches employees" in graphql_prompts[0]
+
+
+class _SelectorModel:
+    """ProvisaLLMClient stand-in: the table selector replies ``selection``; the SQL generator
+    answers a statement over pets; ``operations`` records every model role asked."""
+
+    operations: list[str] = []
+    selection = ""
+
+    def __init__(self, operation: str, **_kw: Any) -> None:
+        self.operation = operation
+        _SelectorModel.operations.append(operation)
+
+    async def complete(self, prompt: str, system: str = "", max_tokens: int = 1024) -> str:
+        if self.operation == "table_selection":
+            return _SelectorModel.selection
+        return "SELECT name FROM pet_store.pets"
+
+
+def _selector(reply: str):
+    _SelectorModel.operations = []
+    _SelectorModel.selection = reply
+    return patch("provisa.llm.client.ProvisaLLMClient", _SelectorModel)
+
+
+@pytest.mark.parametrize("reply", ["", "None of these tables answer it.", "unknown_table"])
+def test_a_selection_naming_no_table_says_so_and_never_substitutes_every_table(reply):
+    """REQ-603 (amended 2026-12-15): when the shared selection's reply names no table, the
+    selection says so explicitly; it never stands for every table."""
+    import asyncio
+
+    from provisa.api.data.endpoint_dev import _run_table_selection
+
+    nodes = {
+        "Pets": type("N", (), {"domain_id": "pet-store", "table_name": "pets"})(),
+        "Suppliers": type("N", (), {"domain_id": "pet-store", "table_name": "suppliers"})(),
+    }
+    with _selector(reply):
+        selected = asyncio.run(
+            _run_table_selection(
+                nodes,
+                _QUESTION,
+                lambda d: d or "default",
+                {"pets": "Pets", "suppliers": "Suppliers"},
+            )
+        )
+    assert selected == set()
+    assert _SelectorModel.operations == ["table_selection"]
+
+
+@pytest.mark.asyncio
+async def test_a_selection_naming_no_table_gives_no_path_hint_and_a_normal_generation():
+    """run_nl_job: a table selection whose reply parses to no table gives no path hint, and each
+    language is generated as usual -- never Not available for the tables no path connects."""
+    from provisa.nl.job import InMemoryJobStore, NlJob, new_job_id
+    from provisa.nl.runner import run_nl_job
+
+    graphql_prompts: list[str] = []
+
+    class _Model(LLMClient):
+        async def complete(self, prompt: str) -> str:
+            if "Generate a GraphQL query" not in prompt:
+                return "NOT_APPLICABLE"
+            graphql_prompts.append(prompt)
+            return _GRAPHQL
+
+    async def _execute(q, target, role, app_state, *, deliver):
+        return {"columns": [], "rows": []}
+
+    sql_schemas: list[str] = []
+
+    async def _sql_loop(question, schema_block, *_a: Any, **_k: Any):
+        sql_schemas.append(schema_block)
+        return "SELECT name FROM pet_store.pets", 1, None
+
+    store = InMemoryJobStore()
+    job_id = new_job_id()
+    await store.put(NlJob(job_id=job_id, nl_query=_QUESTION, role="default"))
+    with (
+        _selector("None of these tables answer it."),
+        patch("provisa.nl.executor.execute", side_effect=_execute),
+        # The SQL generator's own loop is covered elsewhere; here it records the schema it reads.
+        patch("provisa.pgwire.governed_plan.role_governance", return_value=None),
+        patch("provisa.api.data.endpoint_dev._run_sql_generation_loop", _sql_loop),
+    ):
+        await run_nl_job(
+            job_id, _QUESTION, "default", _job_state(set()), store, _Model(), False, deliver=None
+        )
+    job = await store.get(job_id)
+
+    assert _SelectorModel.operations.count("table_selection") == 1
+    for target in ("graphql", "sql", "cypher"):
+        error = job.branches[target].error or ""
+        assert "no registered relationship connects" not in error, (target, error)
+    assert job.branches["graphql"].query == _GRAPHQL, job.branches["graphql"].error
+    assert len(graphql_prompts) == 1
+    assert "Root the query at" not in graphql_prompts[0]
+    assert "reaches pets" not in graphql_prompts[0]
+    assert job.branches["sql"].query is not None, job.branches["sql"].error
+    # The SQL generation still reads a schema -- every table the role may query -- with no path.
+    assert len(sql_schemas) == 1
+    assert "pet_store.pets" in sql_schemas[0]
+    assert "pet_store.suppliers" in sql_schemas[0]
+    assert "Multi-hop" not in sql_schemas[0]
+    assert "CONNECTING PATH" not in sql_schemas[0]

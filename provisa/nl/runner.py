@@ -714,7 +714,7 @@ async def _generate_sql_from_nl(
             api_keys=llm_api_keys,
         )
     multihop_lines = _build_multihop_lines(selected_types, lm, _sql_domain)
-    relevant_type_names = _build_relevant_type_names(selected_types, lm)
+    relevant_type_names = _build_relevant_type_names(selected_types, lm, user_nodes)
     schema_block, table_columns = _build_schema_block(
         all_tables, relevant_type_names, ctx, _sql_domain, multihop_lines, scope
     )
@@ -958,7 +958,7 @@ def _question_paths(
     """REQ-603, paths first: the shortest registered path connecting every table of
     ``named_types`` (the tables the question names) in the role's graph narrowed to ``scope``,
     for each language's first prompt; Unconnected naming the tables no path connects; None when
-    fewer than two tables are named. ``schema``: the role's GraphQL schema as the job narrowed it
+    fewer than two tables are named, including a selection that named none (no path hint). ``schema``: the role's GraphQL schema as the job narrowed it
     (None: the role has none)."""
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.nl.paths import paths_first
