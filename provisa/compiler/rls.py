@@ -21,6 +21,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
+import functools
 from typing import Any
 
 import sqlglot
@@ -55,7 +56,7 @@ class RuleTableUnresolved(RuleNameUnanswered):  # REQ-039
 
 
 class RuleReadsRowsFunction(RuleTableUnresolved):  # REQ-1366
-    """A rule reads a function that returns rows in a FROM (:func:`rows_functions`): it reads no
+    """A rule calls a function that returns rows (:func:`rows_functions`): it reads no
     registered table, wherever the rule is applied."""
 
 
@@ -90,11 +91,52 @@ def _rows_function(node: exp.Expr) -> str | None:  # pyright: ignore[reportPriva
     return node.sql(dialect="postgres")
 
 
+@functools.cache
+def _set_returning_names() -> frozenset[str]:  # REQ-1366
+    """The name of every PostgreSQL function that returns rows (pg_proc's ``proretset``):
+    generate_series, unnest, json_each, regexp_matches and the rest."""
+    from provisa.pgcatalog_core.pg17_procs import PROCS
+
+    return frozenset(proc[1] for proc in PROCS if proc[12])
+
+
+#: The forms a function that returns rows is read as, rather than as a call by its name
+#: (``unnest(..)`` and ``generate_series(..)`` in a select list).
+_ROWS_FORMS = (exp.Explode, exp.ExplodingGenerateSeries, exp.Unnest)
+
+
+def _returns_rows(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``node`` is a call of a function that returns rows, wherever it stands."""
+    if isinstance(node, _ROWS_FORMS):
+        return True
+    return isinstance(node, exp.Anonymous) and node.name.lower() in _set_returning_names()
+
+
 def rows_functions(rule: Rule) -> list[str]:  # REQ-1366
-    """Each function that returns rows in a FROM of ``rule``, written out. A row rule reads only
-    registered tables and literal VALUES lists: such a function reads no registered table."""
-    found = (_rows_function(node) for node in rule.find_all(exp.Lateral, exp.Unnest, exp.Table))
-    return [said for said in found if said is not None]
+    """Each function that returns rows in ``rule``, written out: in a FROM, and anywhere else (a
+    subquery's select list). A row rule reads only registered tables and literal VALUES lists:
+    such a function reads no registered table."""
+    items = {
+        id(node): said
+        for node in rule.find_all(exp.Lateral, exp.Unnest, exp.Table)
+        if (said := _rows_function(node)) is not None
+    }
+    called = [
+        node.sql(dialect="postgres")
+        for node in rule.find_all(exp.Func)
+        if _returns_rows(node) and not _within(node, items)
+    ]
+    return [*items.values(), *called]
+
+
+def _within(node: exp.Expr, items: Mapping[int, str]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``node`` is, or stands in, one of the FROM items ``items`` holds."""
+    holder: exp.Expr | None = node  # pyright: ignore[reportPrivateImportUsage]
+    while holder is not None:
+        if id(holder) in items:
+            return True
+        holder = holder.parent
+    return False
 
 
 def _function_problem(said: str) -> str:
@@ -253,8 +295,8 @@ def written_as_said(rule: Rule) -> bool:
 
 def refuse_unresolved_tables(rule: Rule) -> None:  # REQ-039, REQ-1366
     """Refuse (:class:`RuleTableUnresolved`) ``rule`` where it reads a table it names no one
-    registered table by (:func:`name_tables_as_registered`), a function that returns rows in a
-    FROM (:func:`rows_functions`, REQ-1366) or a PIVOT or UNPIVOT (:func:`reshaped`): checked
+    registered table by (:func:`name_tables_as_registered`), a function that returns rows anywhere
+    in it (:func:`rows_functions`, REQ-1366) or a PIVOT or UNPIVOT (:func:`reshaped`): checked
     where every rule passes into a query, named or not."""
     functions = rows_functions(rule)
     if functions:

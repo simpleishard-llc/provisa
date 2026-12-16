@@ -20,10 +20,11 @@ subquery reads must be one the model registers, and the expression must be boole
 A column is named by its exposed SQL name (its alias when one is set, else the SQL-convention
 form of the physical name) or by its physical name: both are names the pipeline binds today
 (``CompilationContext.physical_to_sql``), and :mod:`provisa.api.admin.column_dependents` scans
-for both. A table is named the same way, bare or qualified by its domain's SQL schema name, and
-by its physical ``schema.table`` and ``catalog.schema.table``: every form the query path resolves
-(compiler.rls.name_tables_as_registered), compared without case as it compares them. Where a
-name is one table's domain name and another's physical one, it is the domain's table (REQ-1366).
+for both. A table is named exactly as the query path names it: governance's table map and this
+validator's are made by one function (stage2.rule_table_names) from the same names (the served
+SQL name, the stored table name, the field name with and without its domain's prefix, and the
+physical ``schema.table`` and ``catalog.schema.table``, at the same ranks), and a rule's table
+is resolved in both by one function (compiler.rls.rule_table_named), REQ-1366.
 
 Session-variable references (``current_setting('provisa.<var>')``) carry no column and are not
 resolved here; they are resolved per request by the pipeline.

@@ -6716,6 +6716,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         problem = validate_rls_predicate(
             input.filter_expr, targets, registry, state.source_catalogs
         )
+        if problem is None and input.domain_id:
+            problem = _domain_rule_action_problem(
+                input.filter_expr, input.domain_id, input.role_id, state
+            )
         if problem is not None:
             return MutationResult(
                 success=False,
@@ -8624,13 +8628,59 @@ async def _rebuild_if_tag_governs(tag_id: str, object_type: str) -> None:  # REQ
         await _rebuild_schemas()
 
 
+def _action_rule_target(action: dict) -> dict | None:  # REQ-1679
+    """``action``'s response contract as the relation a row rule over it binds to (a
+    registered-table row with ``columns``), or None when it declares no output columns: its rows
+    are then returned as they are (action_governance.govern_action_rows), and no rule binds."""
+    from provisa.api.data.action_governance import contract_columns
+
+    cols = contract_columns(action)
+    if cols is None:
+        return None
+    return {
+        "table_name": action["name"],
+        "alias": None,
+        "domain_id": action.get("domain_id") or "",
+        "columns": [
+            {"column_name": c["name"], "data_type": c.get("type"), "alias": None} for c in cols
+        ],
+    }
+
+
+def _domain_rule_action_problem(
+    filter_expr: str, domain_id: str, role_id: str, state: Any
+) -> str | None:  # REQ-1366, REQ-1679
+    """Why the row rule ``filter_expr`` of ``role_id`` on ``domain_id`` cannot be applied to an
+    action of the domain, naming the action, or None. Each action of the domain that has no rule
+    of its own for the role takes the domain's (action_governance._governance_context), so the
+    rule is validated against each such action's response contract at save, as an action's own
+    rule is."""
+    from provisa.api.governed_model import model_in_force
+    from provisa.compiler.rls_validate import validate_action_rls_predicate
+
+    model = model_in_force(state)
+    # A role holding no row rules has no context (state.rls_contexts): no action rule of its own.
+    held = model.rls_contexts.get(role_id)
+    own = set(held.action_rules) if held is not None else set()
+    actions = [*state.tracked_functions.values(), *state.tracked_webhooks.values()]
+    for action in sorted(actions, key=lambda a: a["name"]):
+        if action.get("domain_id") != domain_id or action["name"] in own:
+            continue
+        target = _action_rule_target(action)
+        if target is None:
+            continue
+        problem = validate_action_rls_predicate(filter_expr, target, state.source_catalogs)
+        if problem is not None:
+            return f"Action {action['name']!r} of the domain takes this rule: {problem}"
+    return None
+
+
 async def _upsert_action_rls_rule(
     info: StrawberryInfo, input: RLSRuleInput
 ) -> MutationResult:  # REQ-1679
     """An RLS rule over an action's response contract: validated against the contract the way
     a table rule is validated against the table (REQ-1676), gated on the action's domain."""
     from provisa.api.app import state
-    from provisa.api.data.action_governance import contract_columns
     from provisa.compiler.rls_validate import validate_action_rls_predicate
     from provisa.core.models import RLSRule as RLSRuleModel
 
@@ -8654,22 +8704,14 @@ async def _upsert_action_rls_rule(
         )
     if action.get("domain_id"):
         require_right_in_domains(info, "masking_config", {action["domain_id"]})
-    cols = contract_columns(action)
-    if cols is None:
+    target = _action_rule_target(action)
+    if target is None:
         return MutationResult(
             success=False,
             message=f"Action {name!r} declares no output columns; a row filter has nothing to bind to",
             code="schema.rls_rule_invalid",
             params={"reason": "no output contract"},
         )
-    target = {
-        "table_name": name,
-        "alias": None,
-        "domain_id": action.get("domain_id") or "",
-        "columns": [
-            {"column_name": c["name"], "data_type": c.get("type"), "alias": None} for c in cols
-        ],
-    }
     from provisa.api.app import state  # noqa: PLC0415
 
     # REQ-1366: the org's catalogs, as the query path names its tables by.
