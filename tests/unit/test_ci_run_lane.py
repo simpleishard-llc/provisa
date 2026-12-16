@@ -177,14 +177,95 @@ def test_no_suite_step_fetches_the_splunk_cim_add_on():
     assert not [r for r in runs if "fetch-splunk-cim" in r]
 
 
-def test_the_lane_gets_the_splunkbase_credentials_for_that_fetch():
-    lane = next(step for step in _suite_steps() if step.get("name") == "Run lane")
-    assert {"SPLUNKBASE_USERNAME", "SPLUNKBASE_PASSWORD"} <= set(lane["env"])
-    # ... which the suite passes by name; the lane workflow inherits no secret.
-    passed = _suite_job()["secrets"]
-    assert isinstance(passed, dict)
-    for name in ("SPLUNKBASE_USERNAME", "SPLUNKBASE_PASSWORD"):
-        assert passed[name] == f"${{{{ secrets.{name} }}}}"
+def _splunk_cim_image() -> str:
+    fetch = (REPO / "scripts" / "fetch-splunk-cim.sh").read_text()
+    found = re.search(
+        r'^IMAGE="(ghcr\.io/simpleishard-llc/splunk-cim@sha256:[0-9a-f]{64})"$', fetch, re.M
+    )
+    assert found, "scripts/fetch-splunk-cim.sh pins no ghcr.io/simpleishard-llc/splunk-cim digest"
+    return found.group(1)
+
+
+def test_the_splunk_cim_add_on_comes_from_the_pinned_ghcr_image():
+    """Maintainer 2026-12-16: the add-on is 8.9.0, read from the private image the lead pushed,
+    pinned by digest; Splunkbase is not reached and its account is not needed."""
+    fetch = (REPO / "scripts" / "fetch-splunk-cim.sh").read_text()
+    assert _splunk_cim_image().endswith(
+        "@sha256:ecf4323481ae45eb0f923e63a8ff95f8a3eaff54d60b39ac1118d2a4207f06ef"
+    )
+    assert 'VERSION="8.9.0"' in fetch
+    assert 'docker cp "$CID:/splunk-cim.tgz"' in fetch
+    assert "splunkbase" not in fetch.lower()
+
+
+def test_no_workflow_reads_a_splunkbase_credential():
+    places = [*(REPO / ".github").rglob("*.yml"), REPO / "packaging" / "nixos" / "vm-guest.nix"]
+    for path in places:
+        assert "SPLUNKBASE" not in path.read_text(), path.relative_to(REPO)
+
+
+def test_the_lane_logs_in_to_ghcr_before_the_fetch():
+    """tests/conftest.py runs the fetch inside the lane's command, so the login is a step before
+    it, taken only when the cached tarball was not restored; it uses the job's own token."""
+    steps = _suite_steps()
+    names = [s.get("name") for s in steps]
+    login = next(
+        s
+        for s in steps
+        if str(s.get("uses", "")).startswith("docker/login-action")
+        and s["with"]["registry"] == "ghcr.io"
+    )
+    assert names.index(login["name"]) < names.index("Run lane")
+    assert login["with"]["password"] == "${{ github.token }}"
+    assert "inputs.splunk-cim-cache" in login["if"]
+    assert "steps.splunk-cim.outputs.cache-hit != 'true'" in login["if"]
+
+
+def test_the_suite_token_can_read_the_splunk_cim_package():
+    """A called workflow is refused at start when it asks for more than its caller gives, so the
+    grant runs down the chain: integration-suite.yml's lanes job, the suite job, and lane.yml,
+    which sets no token permissions of its own and so takes its caller's."""
+    import yaml
+
+    workflows = REPO / ".github" / "workflows"
+    read = {"contents": "read", "packages": "read"}
+    top = yaml.safe_load((workflows / "integration-suite.yml").read_text())
+    assert top["jobs"]["lanes"]["permissions"] == read
+    assert _suite_job()["permissions"] == read
+    lane = yaml.safe_load((workflows / "lane.yml").read_text())
+    assert "permissions" not in lane
+    assert "permissions" not in lane["jobs"]["lane"]
+    # Every other caller of lane.yml still hands it a token that reads the repository only.
+    for path in sorted(workflows.glob("*.yml")):
+        doc = yaml.safe_load(path.read_text())
+        for job, body in (doc.get("jobs") or {}).items():
+            if body.get("uses") != LANE or (path.name, job) == (
+                "integration-suite-lanes.yml",
+                "suite",
+            ):
+                continue
+            granted = body.get("permissions", doc.get("permissions"))
+            assert granted == {"contents": "read"}, f"{path.name}:{job} grants {granted}"
+    nixos = yaml.safe_load((workflows / "nixos.yml").read_text())
+    assert nixos["jobs"]["lane"]["permissions"]["packages"] == "read"
+
+
+def test_the_splunk_cim_cache_is_keyed_on_the_pinned_digest():
+    digest = _splunk_cim_image().split("@", 1)[1]
+    steps = _suite_steps()
+    keys = [
+        s["with"]["key"]
+        for s in steps
+        if str(s.get("uses", "")).startswith("actions/cache/") and "splunk" in s["with"]["path"]
+    ]
+    assert len(keys) == 2
+    import yaml
+
+    lane = yaml.safe_load((REPO / ".github" / "workflows" / "lane.yml").read_text())
+    assert lane["env"]["SPLUNK_CIM_DIGEST"] == digest
+    assert lane["env"]["SPLUNK_CIM_VERSION"] == "8.9.0"
+    for key in keys:
+        assert key == "splunk-cim-${{ env.SPLUNK_CIM_VERSION }}-${{ env.SPLUNK_CIM_DIGEST }}"
 
 
 def test_a_tarball_fetched_inside_the_lane_is_saved_under_the_restored_key():

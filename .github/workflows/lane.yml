@@ -106,7 +106,7 @@ on:
         type: boolean
         default: false
       splunk-cim-cache:
-        description: Keep the Splunk CIM add-on tarball between runs.
+        description: Keep the Splunk CIM add-on tarball between runs, and log in to ghcr.io to pull it on a miss.
         type: boolean
         default: false
       env:
@@ -179,10 +179,6 @@ on:
         required: false
       OPENROUTER_API_KEY:
         required: false
-      SPLUNKBASE_USERNAME:
-        required: false
-      SPLUNKBASE_PASSWORD:
-        required: false
       SP_CERT_P12_BASE64:
         required: false
       # The live sources the UI lanes register: the cloud warehouses below only the nightly
@@ -252,8 +248,9 @@ on:
       SINGLESTORE_DATABASE:
         required: false
 
-permissions:
-  contents: read
+# No `permissions:` here: a called workflow that asks for more than its caller gives is refused at
+# start, so the lane takes its caller's token as it is. Every caller grants contents: read; the
+# suite's lanes add packages: read for the Splunk CIM image (scripts/fetch-splunk-cim.sh).
 
 # Naming the shell makes GitHub run every step with `bash -eo pipefail`. The default
 # (`bash -e`) gives a pipeline its LAST command's status: a failed download piped into an
@@ -263,8 +260,10 @@ defaults:
     shell: bash
 
 env:
-  # The Splunk CIM add-on release scripts/fetch-splunk-cim.sh vendors (and the cache key names).
-  SPLUNK_CIM_VERSION: "6.1.0"
+  # The Splunk CIM add-on scripts/fetch-splunk-cim.sh vendors, and the image digest it pins: the
+  # cache key names both, so a new image is a new key.
+  SPLUNK_CIM_VERSION: "8.9.0"
+  SPLUNK_CIM_DIGEST: "sha256:ecf4323481ae45eb0f923e63a8ff95f8a3eaff54d60b39ac1118d2a4207f06ef"
 
 jobs:
   lane:
@@ -403,18 +402,29 @@ jobs:
           phase: restore
 
       # The itest splunk service bind-mounts the Splunk CIM add-on (docker-compose.test.yml), which
-      # is licensed from Splunkbase and gitignored. tests/conftest.py fetches it
-      # (scripts/fetch-splunk-cim.sh) only when it is about to start splunk, so only a
-      # requires_splunk test needs it, and one that cannot get it fails by name while the rest of
-      # the lane runs. The tarball is cached by version: restored here, saved after the lane
-      # whatever the lane's outcome, so Splunkbase is hit once per version.
+      # is licensed and gitignored. tests/conftest.py fetches it (scripts/fetch-splunk-cim.sh, from
+      # the private image ghcr.io/simpleishard-llc/splunk-cim) only when it is about to start
+      # splunk, so only a requires_splunk test needs it, and one that cannot get it fails by name
+      # while the rest of the lane runs. The tarball is cached by version and digest: restored
+      # here, saved after the lane whatever the lane's outcome, so the image is pulled once per
+      # digest.
       - name: Restore Splunk CIM tarball
         id: splunk-cim
         if: inputs.splunk-cim-cache
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/provisa-splunk-cim
-          key: splunk-cim-${{ env.SPLUNK_CIM_VERSION }}
+          key: splunk-cim-${{ env.SPLUNK_CIM_VERSION }}-${{ env.SPLUNK_CIM_DIGEST }}
+
+      # The pull inside the lane reads the private package with the job's own token, which the
+      # caller grants packages: read. Only on a miss: a restored tarball extracts without it.
+      - name: Log in to ghcr.io for the Splunk CIM image
+        if: inputs.splunk-cim-cache && steps.splunk-cim.outputs.cache-hit != 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
 
       - name: Lane environment
         if: inputs.env != ''
@@ -452,9 +462,6 @@ jobs:
           # A lane that reaches the live model; the caller passes the key only to such a lane.
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          # For the Splunk CIM fetch tests/conftest.py runs before starting splunk.
-          SPLUNKBASE_USERNAME: ${{ secrets.SPLUNKBASE_USERNAME }}
-          SPLUNKBASE_PASSWORD: ${{ secrets.SPLUNKBASE_PASSWORD }}
           SP_CERT_P12_BASE64: ${{ secrets.SP_CERT_P12_BASE64 }}
           SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
           SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
@@ -533,7 +540,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/provisa-splunk-cim
-          key: splunk-cim-${{ env.SPLUNK_CIM_VERSION }}
+          key: splunk-cim-${{ env.SPLUNK_CIM_VERSION }}-${{ env.SPLUNK_CIM_DIGEST }}
 
       - name: What the lane left when it failed
         if: failure() && inputs.on-failure != ''

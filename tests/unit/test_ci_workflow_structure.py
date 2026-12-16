@@ -534,8 +534,6 @@ def test_a_lane_script_fails_loud(script):
 _LANE_SECRETS = {
     "ANTHROPIC_API_KEY",
     "OPENROUTER_API_KEY",
-    "SPLUNKBASE_USERNAME",
-    "SPLUNKBASE_PASSWORD",
     "SP_CERT_P12_BASE64",
 }
 _WAREHOUSE_SECRETS = {

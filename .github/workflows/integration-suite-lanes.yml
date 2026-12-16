@@ -18,8 +18,7 @@ name: Integration suite lanes
 # nightly against main and on demand, not on every push. A warehouse test that
 # cannot run because something is not set FAILS, naming what (tests/skip_is_failure.py).
 #
-# Secrets reach only the jobs and steps that need them (warehouse, e2e, the suite lane's
-# Splunk CIM fetch), and only on pushes to this repository's own branches and on schedule/dispatch;
+# Secrets reach only the jobs and steps that need them (warehouse, e2e), and only on pushes to this repository's own branches and on schedule/dispatch;
 # there is no pull_request trigger here.
 
 # Called by integration-suite.yml, which holds the triggers and the run queue. `github` here is
@@ -81,10 +80,6 @@ on:
       ANTHROPIC_API_KEY:
         required: false
       OPENROUTER_API_KEY:
-        required: false
-      SPLUNKBASE_USERNAME:
-        required: false
-      SPLUNKBASE_PASSWORD:
         required: false
       FREE_ASKAMERICA_KEY:
         required: false
@@ -255,8 +250,6 @@ defaults:
 env:
   # The harness tears its own stacks down at session end; nothing is kept between steps.
   PYTEST_DOCKER_KEEP: ""
-  # The Splunk CIM add-on release scripts/fetch-splunk-cim.sh vendors (and the cache key names).
-  SPLUNK_CIM_VERSION: "6.1.0"
   # A lane whose interpreter dies on a signal leaves its traceback and the output written before it:
   # without these the block-buffered pytest output was lost and the lane ended in a bare exit code.
   PYTHONFAULTHANDLER: "1"
@@ -382,6 +375,11 @@ jobs:
     name: ${{ matrix.lane }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }}
     needs: [plan, trino-plugins, pgwire-bundles]
     if: github.event_name != 'schedule' && needs.plan.outputs.suite == 'true'
+    # packages: read: the lane pulls the Splunk CIM add-on from the private image
+    # ghcr.io/simpleishard-llc/splunk-cim (scripts/fetch-splunk-cim.sh) with this token.
+    permissions:
+      contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -434,9 +432,6 @@ jobs:
       # The e2e lane's LLM-evaluation tests reach the live model.
       ANTHROPIC_API_KEY: ${{ matrix.lane == 'e2e' && secrets.ANTHROPIC_API_KEY || '' }}
       OPENROUTER_API_KEY: ${{ matrix.lane == 'e2e' && secrets.OPENROUTER_API_KEY || '' }}
-      # For the Splunk CIM fetch tests/conftest.py runs before starting splunk.
-      SPLUNKBASE_USERNAME: ${{ secrets.SPLUNKBASE_USERNAME }}
-      SPLUNKBASE_PASSWORD: ${{ secrets.SPLUNKBASE_PASSWORD }}
 
   cluster:
     name: cluster (helm on minikube)
