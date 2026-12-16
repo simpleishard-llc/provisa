@@ -333,6 +333,7 @@
   "tests/integration/test_hot_promotion_pg_engine_e2e.py": 38.3,
   "tests/integration/test_hot_replication_e2e.py": 143.0,
   "tests/integration/test_hot_tables_real.py": 0.0,
+  "tests/integration/test_http_graphql_direct_sources.py": 480.0,
   "tests/integration/test_infra.py": 0.5,
   "tests/integration/test_ingest_push_integration.py": 0.0,
   "tests/integration/test_insider_demo.py": 0.0,

@@ -8,14 +8,14 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
-use ops_bind::Template;
-use ops_pgexec::{After, Failure, RawResult, Session};
+use ops_bind::{Template, Value};
+use ops_pgexec::{After, Cancelled, Failure, RawResult, Session};
 use ops_plans::{Digest, Digester, Epochs, Kept, KeptPlans, Key, Registry, Room, Stage};
 use ops_redis::Store;
 use ops_token::Principals;
-use tokio::sync::Notify;
+use tokio::sync::{mpsc, Notify};
 
 use crate::http::{Ask, FAILURE_HEADER};
 use crate::json::bindable;
@@ -121,13 +121,97 @@ pub trait Recorder: Send + Sync {
     fn record(&self, record: Pending) -> Result<(), Option<Pending>>;
 }
 
+/// What a root field's statement is run by.
+pub enum Run {
+    /// A PostgreSQL connection the adapter drives itself, its rows written by `encoder`.
+    Pg { connections: Arc<dyn Connections>, encoder: Arc<dyn Encoder> },
+    /// The source's own Python driver and pool, which write the field's text (REQ-2404).
+    Python { statements: Arc<dyn Statements>, list: bool },
+}
+
+impl Run {
+    /// Whether it runs nothing more: its source was opened again, or closed.
+    pub fn closed(&self) -> bool {
+        match self {
+            Self::Pg { connections, .. } => connections.closed(),
+            Self::Python { statements, .. } => statements.closed(),
+        }
+    }
+
+    /// What ends the field's place in the document when its rows failed, `written` when some of
+    /// it is there: a list ends with the rows it has.
+    pub fn cut_short(&self, written: bool) -> &'static [u8] {
+        match self {
+            Self::Pg { encoder, .. } => encoder.cut_short(written),
+            Self::Python { list: true, .. } if written => b"]",
+            Self::Python { list: true, .. } => b"[]",
+            Self::Python { list: false, .. } => b"null",
+        }
+    }
+}
+
+/// What a statement run by Python gives, in order.
+#[derive(Debug)]
+pub enum Part {
+    /// More of the field's text, and how many rows the source has given so far.
+    Text(Vec<u8>, u64),
+    /// The end of the field's text. `read`: the rows the source gave; `rows`: those written;
+    /// `warnings`: what the answer must warn of, each as its `extensions.warnings` holds it.
+    Done { text: Vec<u8>, read: u64, rows: u64, warnings: Vec<Arc<str>> },
+    /// Its time ran out, by the clock or the server stopping.
+    Deadline,
+    /// Python's encoder refuses the rows, in these words, as it refuses them on Python's own path.
+    Refused(String),
+    /// Python's driver or encoder raised: what it said, and the exception itself.
+    Raised { said: String, error: Thrown },
+}
+
+/// The exception Python's driver or encoder raised, held for the request that raises it again: the
+/// core names no pyo3, so it is opaque here.
+pub type Thrown = Box<dyn std::any::Any + Send>;
+
+/// A run that has been asked for.
+pub struct Started {
+    pub parts: mpsc::Receiver<Part>,
+    pub run: Box<dyn Cancel>,
+    /// By when a thread of Python's must have taken it: as long as the source's pool has a
+    /// borrower wait for a connection, or the request's deadline if sooner (REQ-2404).
+    pub taken_by: Instant,
+}
+
+/// Ends a run the request no longer waits for.
+pub trait Cancel: Send {
+    /// Its statement is cancelled through its driver, as Python cancels one whose client left.
+    fn cancel(&self, why: Cancelled);
+    /// When no thread of Python's has taken it, none ever will: it is told, as its last part, the
+    /// exception the source's pool raises at a borrower that waited as long for a connection.
+    /// False once taken, or when a thread of the line is free to take it now (its wait ended at a
+    /// deadline that came first): Python's own wait for a connection bounds the rest. Python is
+    /// not called here.
+    fn untaken(&self) -> bool;
+}
+
+/// A source's statements run by its Python driver, on threads of Python's, through its own pool.
+pub trait Statements: Send + Sync {
+    /// Asks for the statement with `values`, to end by `until`. None when it runs no more.
+    fn start(&self, values: Vec<Value>, until: Instant) -> Option<Started>;
+    fn closed(&self) -> bool;
+}
+
+/// A failure handed to Python: a PostgreSQL statement's, or the exception Python's driver raised.
+#[derive(Debug)]
+pub enum Fault {
+    Statement(Failure),
+    /// The exception, given back to Python with the request that raises it.
+    Raised(Thrown),
+}
+
 /// One root field of a kept read.
 pub struct Field {
     /// Its place in the document: `"name":`.
     pub open: Box<[u8]>,
     pub template: Template,
-    pub connections: Arc<dyn Connections>,
-    pub encoder: Arc<dyn Encoder>,
+    pub run: Run,
     /// The row limit that bounds it, when the statement's own LIMIT does not: a read that fills
     /// it has Python look for the row after.
     pub cut_at: Option<u64>,
@@ -238,7 +322,7 @@ impl Org {
     /// Whether `ask` has a plan here that can be served.
     pub fn holds(&self, ask: &Ask<'_>, role: &str) -> bool {
         self.find(ask, role).is_some_and(|plan| match &plan.served.reads {
-            Reads::Fields(fields) => !fields.iter().any(|field| field.connections.closed()),
+            Reads::Fields(fields) => !fields.iter().any(|field| field.run.closed()),
             Reads::Cached(_) => true,
         })
     }
@@ -373,7 +457,7 @@ pub struct Adapter {
     hosts: Mutex<HashMap<Box<str>, Option<Arc<str>>>>,
     /// Proves that a failure's name is this adapter's.
     secret: Box<str>,
-    failures: Mutex<HashMap<u64, (usize, Failure)>>,
+    failures: Mutex<HashMap<u64, (usize, Fault)>>,
     failed: AtomicU64,
     served: AtomicU64,
     log: Mutex<Vec<LogLine>>,
@@ -432,7 +516,7 @@ impl Adapter {
 
     /// Holds the `failure` of the root field numbered `field` for Python to raise. The header that
     /// names it.
-    pub(crate) fn fail(&self, field: usize, failure: Failure) -> String {
+    pub(crate) fn fail(&self, field: usize, failure: Fault) -> String {
         let number = self.failed.fetch_add(1, Ordering::Relaxed);
         let mut failures = locked(&self.failures);
         // One Python never asked for: its request was refused before it read anything.
@@ -444,7 +528,7 @@ impl Adapter {
     }
 
     /// The failure `named` is the name of, once, and the number of the root field that failed.
-    pub fn take_failure(&self, named: &str) -> Option<(usize, Failure)> {
+    pub fn take_failure(&self, named: &str) -> Option<(usize, Fault)> {
         let number = named.strip_prefix(&*self.secret)?.parse().ok()?;
         locked(&self.failures).remove(&number)
     }
