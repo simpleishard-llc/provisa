@@ -44,7 +44,7 @@ import cores
 import margin as mg
 import nested_forms as nf
 from nested_report import table
-from statements import bounds_only
+from statements import planless
 
 Step = Mapping[str, Any]
 Rows = list[Sequence[Any]]
@@ -360,7 +360,7 @@ _READS = re.compile(r"\b(taxi_|bench_)")
 def read_plans(row: Mapping[str, Any]) -> list[tuple[str, Any, str]]:
     """Each statement of a request that reads a table, with its values and its plan."""
     planned = [
-        (q, v) for q, v in zip(row["sql"], row["parameters"], strict=True) if not bounds_only(q)
+        (q, v) for q, v in zip(row["sql"], row["parameters"], strict=True) if not planless(q)
     ]
     held = ((q, v, plan) for (q, v), plan in zip(planned, row["plans"], strict=True))
     return [(sql, values, plan) for sql, values, plan in held if _READS.search(sql)]

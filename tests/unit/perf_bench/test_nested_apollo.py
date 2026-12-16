@@ -368,3 +368,26 @@ def test_every_product_is_proven_on_cores_by_reads_of_primary_keys_alone() -> No
     (zone,) = read.under
     assert not zone.many and zone.name == "pickup_zone"
     assert max(c.size for c in nb.CORES_CELLS) <= 100
+
+
+def test_a_session_setting_has_no_plan_and_is_left_out_of_a_request_s_plans() -> None:
+    """PostGraphile sets jit_optimize_above_cost before some reads (smoke of 2026-12-16), which
+    EXPLAIN refuses."""
+    import statements
+
+    assert statements.planless("set jit_optimize_above_cost = -1;")
+    assert statements.planless("RESET ALL") and statements.planless("BEGIN")
+    assert not statements.planless("select * from taxi_zones")
+    assert not statements.planless("WITH settings AS (SELECT 1) SELECT * FROM bench_parents")
+    row = {
+        "sql": [
+            "begin",
+            "set jit_optimize_above_cost = -1;",
+            "select * from bench_parents",
+            "commit",
+        ],
+        "parameters": [[], [], [], []],
+        "plans": ["Seq Scan on bench_parents (actual rows=1 loops=1)"],
+    }
+    ((sql, _, plan),) = nr.read_plans(row)
+    assert sql == "select * from bench_parents" and plan.startswith("Seq Scan")
