@@ -617,10 +617,20 @@ def _domain_names_first(*ranks: Mapping[str, int | AbstractSet[int]]) -> dict[st
 
 def context_relation_names(ctx: Any) -> RelationNames:  # REQ-1366
     """:func:`relation_names` of the tables of ``ctx``, each named as governance names it (its
-    stored names from the context's own record of its stored name)."""
+    stored names from the context's own record of its stored name), beside every registered
+    table's stored names (``ctx.registry``): governance names a rule's tables among every
+    registered table (:func:`rule_table_names`), so a name is ranked here among the same tables,
+    and one governance reads as a table outside the role's surface is that table here too."""
     metas = list(ctx.tables.values())
     return relation_names(
-        [named_from_meta(meta) for meta in metas], [stored_from_meta(meta) for meta in metas]
+        [named_from_meta(meta) for meta in metas],
+        [
+            *(stored_from_meta(meta) for meta in metas),
+            *(
+                StoredTable(held.table_id, held.domain_id, held.schema, held.table)
+                for held in ctx.registry
+            ),
+        ],
     )
 
 

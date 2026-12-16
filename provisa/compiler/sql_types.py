@@ -255,6 +255,21 @@ class UnservedEnd:  # REQ-440, REQ-443, REQ-444
     field_name: str
 
 
+@dataclass(frozen=True)
+class RegisteredTable:  # REQ-1366
+    """A registered table, served to the role or not, as a statement names it by its stored names
+    (its domain and physical schema, its stored pre-alias table name) and where the engine reads
+    it: its catalog, physical schema and physical relation (a view the physical table map names
+    for it, compiler.schema_types.physical_table_name)."""
+
+    table_id: int
+    domain_id: str
+    schema: str
+    table: str
+    catalog: str
+    physical: str
+
+
 @dataclass
 class CompilationContext:
     """Maps GraphQL names to physical table/join metadata."""
@@ -279,6 +294,12 @@ class CompilationContext:
 
     # Root query field_name → TableMeta
     tables: dict[str, TableMeta] = field(default_factory=dict)
+    # REQ-1366: every registered table, the role's or not (compiler.context._registry). Governance
+    # names a rule's tables among all of them (stage2.rule_table_names), so the lowering ranks a
+    # name among the same tables (stage2.context_relation_names) and lowers a table outside the
+    # role's surface that a rule reads to its own physical relation, never to a served table the
+    # same text is the physical name of, nor as written.
+    registry: tuple[RegisteredTable, ...] = ()
     # REQ-1132: each name of a system domain's table the role holds no capability for -> the domain.
     missing_capability: dict[str, str] = field(default_factory=dict)
     # REQ-1132: each name of a table the role can only list -> the table.

@@ -53,6 +53,7 @@ from provisa.compiler.sql_types import (
     CompilationContext,
     JoinMeta,
     JunctionMeta,
+    RegisteredTable,
     TableMeta,
     UnservedEnd,
     WhereValues,
@@ -906,6 +907,7 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
 
     assert isinstance(si, SchemaInput)
     ctx = CompilationContext(role_id=si.role["id"], exact_decimals=si.exact_decimals)
+    ctx.registry = _registry(si)  # REQ-1366
 
     from provisa.compiler.naming import domain_alias_map as _domain_alias_map
 
@@ -956,6 +958,32 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
     _register_listed_only(si, ctx, domain_alias_map)
 
     return ctx
+
+
+def _registry(
+    si: object,  # object-ok: SchemaInput, imported inside build_context (circular boundary)
+) -> tuple[RegisteredTable, ...]:  # REQ-1366
+    """Every table of ``si``, served to the role or not, by its stored names and where the engine
+    reads it -- the catalog and relation a served table's ``TableMeta`` is given
+    (:func:`_register_table_in_ctx`)."""
+    from provisa.compiler.schema_gen import SchemaInput
+
+    assert isinstance(si, SchemaInput)
+    physical_map = si.physical_table_map or {}
+    registry: list[RegisteredTable] = []
+    for row in si.tables:
+        physical = physical_table_name(physical_map, row["source_id"], row["table_name"])
+        registry.append(
+            RegisteredTable(
+                table_id=row["id"],
+                domain_id=row.get("domain_id") or "",
+                schema=row.get("schema_name") or "",
+                table=row["table_name"],
+                catalog=_catalog_of(si, row["source_id"], physical),
+                physical=physical,
+            )
+        )
+    return tuple(registry)
 
 
 def _register_missing_capabilities(  # REQ-1132

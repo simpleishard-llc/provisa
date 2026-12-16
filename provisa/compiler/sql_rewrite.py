@@ -384,6 +384,7 @@ def _context_stamp(ctx: CompilationContext) -> tuple[Any, ...]:
         len(ctx.virtual_columns),
         id(ctx.row_virtual_columns),
         len(ctx.row_virtual_columns),
+        id(ctx.registry),
     )
 
 
@@ -581,10 +582,7 @@ def _governed_names(ctx: CompilationContext) -> dict[str, set[tuple[str, str, st
     ``(catalog, schema, table)`` of each table it is one of."""
     from provisa.compiler.stage2 import context_table_map
 
-    physical = {
-        meta.table_id: (meta.catalog_name, meta.schema_name, meta.table_name)
-        for meta in ctx.tables.values()
-    }
+    physical = physical_relations(ctx)
     names: dict[str, set[tuple[str, str, str]]] = {}
     for said, table_id in context_table_map(ctx).items():
         names.setdefault(said.lower(), set()).add(physical[table_id])
@@ -598,11 +596,20 @@ def _ranked_names(
     (stage2.context_relation_names), and each table's physical ``(catalog, schema, table)``."""
     from provisa.compiler.stage2 import context_relation_names
 
-    physical = {
-        meta.table_id: (meta.catalog_name, meta.schema_name, meta.table_name)
+    return context_relation_names(ctx), physical_relations(ctx)
+
+
+def physical_relations(ctx: CompilationContext) -> dict[int, tuple[str, str, str]]:  # REQ-1366
+    """Each table a name of ``ctx`` is ranked to (stage2.context_relation_names) by id, as the
+    physical ``(catalog, schema, relation)`` the engine reads it at: a table of the role's surface
+    as its ``TableMeta`` places it, every other registered table as ``ctx.registry`` does -- a
+    rule may read a table the role is not served, and it is read there, never as written."""
+    physical = {held.table_id: (held.catalog, held.schema, held.physical) for held in ctx.registry}
+    physical.update(
+        (meta.table_id, (meta.catalog_name, meta.schema_name, meta.table_name))
         for meta in ctx.tables.values()
-    }
-    return context_relation_names(ctx), physical
+    )
+    return physical
 
 
 def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # REQ-641, REQ-913
