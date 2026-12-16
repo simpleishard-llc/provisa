@@ -41,6 +41,17 @@ TITLES = {
 }
 
 
+def left_out_lines(part: Mapping[str, Any]) -> list[str]:
+    """What a table's requests leave out, and why: the masked column, where PostGraphile plays the
+    restricted role (nested_bench.UNNAMED_MASK)."""
+    left_out = part["left_out"]
+    if not left_out:
+        return []
+    columns = ", ".join(left_out)
+    said = f"The column {columns} is left out of every product's requests: PostGraphile's role"
+    return [f"{said} may not name it.", ""]
+
+
 def table(head: Sequence[str], rows: Iterable[Sequence[Any]]) -> list[str]:
     out = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     out += ["| " + " | ".join(_cell(c) for c in row) + " |" for row in rows]
@@ -356,6 +367,7 @@ def report(
         out += table(head, compiled)
     for name, part in parts.items():
         out += [f"## Each form: {TITLES[name].lower()}", ""]
+        out += left_out_lines(part)
         out += table(["Form", "Clients", *both_heads(FIGURES)], form_rows(part))
     if before is not None and (old := sl.part(before, "lean")) is not None:
         out += ["## Before and after", ""]

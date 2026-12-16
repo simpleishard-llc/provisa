@@ -38,8 +38,10 @@ With ``--no-child-index`` every part is played on the same database without the 
 relationships' child key columns (nested_index.py). ``--limit-s`` is how long a request may take:
 one that takes longer is a timeout of its step, and a percentile that falls among them is none.
 
-``flags``, ``carried`` and ``paths`` are of the comparison with Hasura alone, and ``restricted`` of
-Hasura and Apollo (``ONLY_WITH``): a run with another product refuses them.
+``flags``, ``carried`` and ``paths`` are of the comparison with Hasura alone (``ONLY_WITH``): a run
+with another product refuses them. PostGraphile's restricted role may not name the masked column (a
+column grant), so a restricted run that names PostGraphile leaves that column out of every
+product's forms (``Setup.left_out``), as the other benches do (maintainer 2026-12-15).
 
 Each part writes ``nested-PART.json`` as it goes. ``nested_report.py`` turns them into the tables,
 and its ``slower`` lists the slower cases and fails while one has no breakdown.
@@ -114,11 +116,6 @@ PARTS = (
 ASKED_FOR = ("wide", "plans", "reader", "aggregate", "pools")
 # The parts only some comparisons have: the products each is played with, and why no other.
 ONLY_WITH: dict[str, tuple[tuple[str, ...], str]] = {
-    "restricted": (
-        ("hasura", "apollo"),
-        "PostGraphile's role reads no fare at all (a column grant), where the forms select it as "
-        "null",
-    ),
     "flags": (
         ("hasura",),
         "of Hasura alone: the defaults compared are Provisa's and Hasura's (nested_flags.py)",
@@ -299,14 +296,22 @@ class NestedStack(cs.Stack):
         }
 
 
+# The products whose restricted role may not name the masked column: a column grant, where the
+# others read it as null. A restricted run with one of them leaves it out for every product.
+UNNAMED_MASK = ("postgraphile",)
+
+
 @dataclass(frozen=True)
 class Setup:
     """Who asks and what is on: one run of every form, on Provisa first and then each product it
-    is compared with."""
+    is compared with. ``forms`` are the forms as this run sends them, without the columns
+    ``left_out``."""
 
     name: str
     restricted: bool
     confs: Mapping[str, cf.Configuration]
+    left_out: tuple[str, ...]
+    forms: Mapping[str, nf.Kind]
 
     @property
     def products(self) -> tuple[str, ...]:
@@ -320,7 +325,11 @@ def setup(name: str, products: Sequence[str]) -> Setup:
     """``lean``, ``restricted`` or ``audited``: the last is each product's query log on."""
     base = {"lean": cf.LEAN, "restricted": cf.GOVERNANCE, "audited": cf.QUERY_LOG}[name]
     confs = {p: replace(cf.configuration(p, base), name=name) for p in products}
-    return Setup(name, name == "restricted", confs)
+    restricted = name == "restricted"
+    if not (restricted and set(products) & set(UNNAMED_MASK)):
+        return Setup(name, restricted, confs, (), nf.FORMS)
+    left_out = (cf.MASKED_COLUMN,)
+    return Setup(name, restricted, confs, left_out, nf.leaving_out(nf.FORMS, cf.MASKED_COLUMN))
 
 
 def competitors_of(args: argparse.Namespace) -> tuple[str, ...]:
@@ -409,7 +418,7 @@ def gate_failures(
     ran out of time; and the milliseconds of the slowest answer."""
     out, late, slowest = {}, [], 0.0
     for product in how.products:
-        body = nf.spelled(product, nf.FORMS[asked.cell.kind], asked.values, False)
+        body = nf.spelled(product, how.forms[asked.cell.kind], asked.values, False)
         try:
             slowest = max(slowest, ask(stack, product, body, how.headers(product), limit_s)[2])
         except Unanswered as exc:
@@ -435,7 +444,7 @@ def gate(
     stack.thaw()
     out = []
     for cell in cells:
-        kind = nf.FORMS[cell.kind]
+        kind = how.forms[cell.kind]
         rows = []
         first_draw = nf.alone(cell, keys, "timed", 1)[0]
         failed, late, slowest_ms = gate_failures(stack, how, first_draw, limit_s)
@@ -546,7 +555,7 @@ class Player:
         url, headers = self.stack.url(self.product), self.how.headers(self.product)
         out = []
         for a in asked:
-            kind = nf.FORMS[a.cell.kind]
+            kind = self.how.forms[a.cell.kind]
             body = nf.spelled(self.product, kind, a.values, how == TEXT)
             request = loadgen.request_bytes(url, body, headers)
             out.append(loadgen.Sent(request, 0, nf.marker(self.product, kind)))
@@ -764,10 +773,10 @@ class Run:
         sent = [
             loadgen.Sent(
                 loadgen.request_bytes(
-                    url, nf.spelled(product, nf.FORMS[a.cell.kind], a.values, False), headers
+                    url, nf.spelled(product, how.forms[a.cell.kind], a.values, False), headers
                 ),
                 0,
-                nf.marker(product, nf.FORMS[a.cell.kind]),
+                nf.marker(product, how.forms[a.cell.kind]),
             )
             for a in asked
         ]
@@ -789,7 +798,7 @@ class Run:
         if cell.size >= HUGE:
             player.warm_connections = HUGE_CLIENTS
         player.warm(warm, VARIABLES, self.args.warm_s * (2 if slow else 1))
-        body = nf.spelled(player.product, nf.FORMS[cell.kind], timed[0].values, False)
+        body = nf.spelled(player.product, player.how.forms[cell.kind], timed[0].values, False)
         base = self.args.window_s * (1.6 if slow else 1)
         headers, limit = player.how.headers(player.product), self.stack.limit_s
         try:
@@ -844,6 +853,7 @@ class Run:
             "settings": {k: v for k, v in vars(self.args).items() if k != "func"},
             "workers": self.stack.workers,
             "not_expressible": {f"{p}/{k}": v for (p, k), v in nf.NOT_EXPRESSIBLE.items()},
+            "left_out": list(how.left_out),
             "gate": gate(self.stack, how, keys, cells, self.args.gate_draws, gate_limit),
             "steps": [],
         }
@@ -961,7 +971,7 @@ class Run:
         """The statements ``product`` sends for ``asked``, read from PostgreSQL's log and timed
         with nothing but PostgreSQL in the way."""
         return self._alone(
-            [nf.spelled(product, nf.FORMS[a.cell.kind], a.values, False) for a in asked],
+            [nf.spelled(product, how.forms[a.cell.kind], a.values, False) for a in asked],
             how.headers(product),
             product,
             seconds,
@@ -989,9 +999,7 @@ class Run:
 
     def statements(self) -> None:
         out = []
-        # the restricted role's statements are of the products that play it alone
-        played = set(self.stack.competitors) <= set(ONLY_WITH["restricted"][0])
-        for name in ("lean", "restricted") if played else ("lean",):
+        for name in ("lean", "restricted"):
             how = self.setup(name)
             self.up(how)
             keys = self.keys(how.restricted)
@@ -1142,7 +1150,7 @@ class Run:
         """The request Provisa does not answer, sent once more: where its time goes until then."""
         kind, _, size = case.key.form.rpartition("_")
         (asked,) = nf.alone(nf.Cell(kind, int(size)), keys, "timed", 1)
-        body = nf.spelled("provisa", nf.KINDS[kind], asked.values, False)
+        body = nf.spelled("provisa", player.how.forms[kind], asked.values, False)
         profile = np.Profile(self.stack.cgroups["provisa"], self.stack.out.resolve())
 
         def used() -> dict[str, float]:
@@ -1229,7 +1237,7 @@ class Run:
         for cell in cells:
             (asked,) = nf.alone(cell, keys, "timed", 1)
             for product in how.products:
-                body = nf.spelled(product, nf.FORMS[cell.kind], asked.values, False)
+                body = nf.spelled(product, how.forms[cell.kind], asked.values, False)
                 ran, late = self.sent_for(product, body, how.headers(product))
                 rows.append(
                     {
@@ -1286,7 +1294,7 @@ class Run:
                 stack.settle("provisa")
                 for cell in READ_AS_READER:
                     (asked,) = nf.alone(cell, keys, "timed", 1)
-                    body = nf.spelled("provisa", nf.FORMS[cell.kind], asked.values, False)
+                    body = nf.spelled("provisa", how.forms[cell.kind], asked.values, False)
                     ran, _ = self.sent_for("provisa", body, how.headers("provisa"))
                     sql.setdefault(cell.key, {})[who] = [s.sql for s in ran]
                 sessions[who] = [r["usename"] for r in stack.rows(_SESSIONS)]

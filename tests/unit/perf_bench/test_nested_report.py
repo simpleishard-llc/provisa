@@ -86,7 +86,11 @@ def _step(product: str, form: str, p50: float, cpu: tuple[float, float], **more:
 
 
 def _written(tmp: Path, *steps: dict) -> str:
-    body = {"steps": list(steps), "not_expressible": {"provisa/zone_aggregate": "no field"}}
+    body = {
+        "steps": list(steps),
+        "not_expressible": {"provisa/zone_aggregate": "no field"},
+        "left_out": [],
+    }
     body["cores"] = CORES
     (tmp / "nested-lean.json").write_text(json.dumps(body))
     return nr.report(tmp)

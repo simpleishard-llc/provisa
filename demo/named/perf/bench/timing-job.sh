@@ -171,10 +171,9 @@ for stage in $STAGES; do
   nested-smoke)
     PRODUCTS=$(printf '%s' "$PRODUCTS" | sed -e 's/--product provisa//')
     index_smoke
-    # the restricted role is of the products that play it (nested_bench.ONLY_WITH)
-    RESTRICTED=$(printf '%s' "$PRODUCTS" | sed -e 's/--product postgraphile//')
+    # the restricted role on every product named: with PostGraphile the masked column is left out
     # shellcheck disable=SC2086
-    PRODUCTS=$RESTRICTED indexed smoke-restricted --parts restricted --largest 100 $INDEX_SMOKE;;
+    indexed smoke-restricted --parts restricted --largest 100 $INDEX_SMOKE;;
   raw)
     step smoke-raw bench raw_bench.py smoke-raw --sizes 1 100 --clients 1 64 --rounds 1 \
       --warmup-s 0.5 --window-s 1

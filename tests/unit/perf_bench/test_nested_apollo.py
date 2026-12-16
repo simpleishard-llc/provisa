@@ -211,9 +211,7 @@ def test_a_run_compares_provisa_with_apollo_too() -> None:
 def test_apollo_plays_the_restricted_role_with_the_same_row_and_column_rules() -> None:
     restricted = _run_args("--product", "hasura", "--parts", "restricted")
     assert nb.competitors_of(restricted) == ("hasura", "apollo")
-    assert "apollo" in nb.ONLY_WITH["restricted"][0]
-    with pytest.raises(SystemExit, match="PostGraphile's role reads no fare"):
-        nb.competitors_of(_run_args("--product", "postgraphile", "--parts", "restricted"))
+    assert "restricted" not in nb.ONLY_WITH
     assert cf.role_headers("apollo", True) == {"x-role": cf.RESTRICTED_ROLE}
     server = (APOLLO / "server.mjs").read_text()
     assert "payment_type: 1" in server and "fare_amount" in server
@@ -324,12 +322,10 @@ def test_constellation_s_database_url_holds_provisa_s_whole_pool(
     assert "pool_max_conns" not in services["hasura"]["environment"]["HASURA_GRAPHQL_DATABASE_URL"]
 
 
-def test_the_nested_smoke_plays_every_form_on_every_product_and_the_role_where_it_is_played(
-    tmp_path: Path,
-) -> None:
+def test_the_nested_smoke_plays_every_form_and_the_role_on_every_product(tmp_path: Path) -> None:
     """``timing.sh --stages nested-smoke``: one VM, the smoke of nested-index (every form up to 100
     rows with and without the child keys' indexes) against every product named, then the
-    restricted role's table against those that play it."""
+    restricted role's table against every one of them too."""
     out, home = tmp_path / "out", tmp_path / "home"
     home.mkdir()
     products = [a for p in ("provisa", *nf.COMPETITORS) for a in ("--product", p)]
@@ -351,7 +347,7 @@ def test_the_nested_smoke_plays_every_form_on_every_product_and_the_role_where_i
     assert "--parts lean wide plans reader aggregate pools --largest 100" in steps[1][0]
     assert "--no-child-index" in steps[2][0]
     assert "--parts restricted --largest 100" in steps[3][0]
-    assert steps[3][1].split() == ["--product", "hasura", "--product", "apollo"]
+    assert steps[3][1].split() == every
 
 
 def _unquiet_stack(alone: str | None, quiet: list[bool]) -> tuple[nb.NestedStack, list[str]]:
