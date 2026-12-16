@@ -284,9 +284,18 @@ def _text(value: bytes | None) -> str | None:
     return None if value is None else bytes(value).decode()
 
 
+def _names_rows(result: Any) -> tuple[list[str], list[tuple[Any, ...]]]:
+    names = [(result.fname(c) or b"").decode() for c in range(result.nfields)]
+    rows = [
+        tuple(_text(result.get_value(r, c)) for c in range(result.nfields))
+        for r in range(result.ntuples)
+    ]
+    return names, rows
+
+
 def read_raw(dsn: str, statements: Sequence[Any]) -> tuple[list[str], list[tuple[Any, ...]]]:
-    """The statements run once on one connection with their values, each prepared as pgbench
-    sends it: the last result's column names and rows, every value as PostgreSQL's text."""
+    """The statements run once on one connection with their values, each sent as pgbench sends
+    it: the last result's column names and rows, every value as PostgreSQL's text."""
     import psycopg
     import statements as st
 
@@ -295,25 +304,24 @@ def read_raw(dsn: str, statements: Sequence[Any]) -> tuple[list[str], list[tuple
     with psycopg.connect(dsn, autocommit=True, application_name=st.MINE) as conn:
         pg = conn.pgconn
         for n, s in enumerate(statements):
-            if (
-                not s.named and not s.values
-            ):  # sent whole, in the simple protocol, as pgbench -M simple
-                result = pg.exec_(s.sql.encode())
+            results = []
+            if not s.named and not s.values:
+                # sent whole in the simple protocol, as pgbench -M simple: one result a command
+                pg.send_query(s.sql.encode())
+                while (got := pg.get_result()) is not None:
+                    results.append(got)
             else:
                 name = f"raw_{n}".encode()
                 made = pg.prepare(name, s.sql.encode(), st.parameter_types(s))
                 if made.status != psycopg.pq.ExecStatus.COMMAND_OK:
                     raise RuntimeError(f"{made.error_message.decode()}: {s.sql[:400]}")
                 values = [None if v is None else v.encode() for v in s.values]
-                result = pg.exec_prepared(name, values)
-            if result.status == psycopg.pq.ExecStatus.TUPLES_OK:
-                names = [(result.fname(c) or b"").decode() for c in range(result.nfields)]
-                rows = [
-                    tuple(_text(result.get_value(r, c)) for c in range(result.nfields))
-                    for r in range(result.ntuples)
-                ]
-            elif result.status != psycopg.pq.ExecStatus.COMMAND_OK:
-                raise RuntimeError(f"{result.error_message.decode()}: {s.sql[:400]}")
+                results.append(pg.exec_prepared(name, values))
+            for result in results:
+                if result.status == psycopg.pq.ExecStatus.TUPLES_OK:
+                    names, rows = _names_rows(result)
+                elif result.status != psycopg.pq.ExecStatus.COMMAND_OK:
+                    raise RuntimeError(f"{result.error_message.decode()}: {s.sql[:400]}")
     return names, rows
 
 

@@ -906,7 +906,10 @@ def measure(stack: Any, binary: Path, target: str, args: argparse.Namespace) -> 
             )
             if not same_raw:
                 out_file.write_text(json.dumps(result, indent=1, default=str))
-                raise RuntimeError(f"{role} {form.id}: the rows differ: {result['checks'][-1]}")
+                texts = [s.sql[:600] for s in sent]
+                raise RuntimeError(
+                    f"{role} {form.id}: the rows differ: {result['checks'][-1]}; sent {texts}"
+                )
             recorded: dict[str, Any] = {"role": role, "rows": rows, "answer_bytes": len(answer)}
             if target == ENGINE:
                 script, defines = rb.pgbench_script(sent)
