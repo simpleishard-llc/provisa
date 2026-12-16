@@ -1,5 +1,5 @@
 # Copyright (c) 2026 SimpleIsHard LLC
-# Canary: placeholder
+# Canary: 3a46c96b-b6fa-47d6-b0e7-e1ea60197aca
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
