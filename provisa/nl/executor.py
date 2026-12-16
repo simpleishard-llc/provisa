@@ -246,19 +246,26 @@ async def _execute_sql(query: str, role: str, app_state: Any, deliver: "Delivery
 
 
 async def execute_own_sql(
-    tree: Any, role: str, app_state: Any, *, deliver: "Delivery | None"
+    tree: Any, role: str, app_state: Any, *, shown: str, deliver: "Delivery | None"
 ) -> dict:  # REQ-266, REQ-357
     """Run ``tree``, a SQL statement Provisa wrote from a request it judged (strict NL's compiled
     GraphQL, REQ-603), as :func:`execute` runs the SQL branch's text: governed as ``role`` in the
     one pipeline, its rows the answer. It is governed as Provisa's own statement, so the names
     governance wrote into it (its governed relations' ``_provisa_source``) are not refused as a
-    client's (REQ-266); its provisa-params values are bound, never written into it."""
+    client's (REQ-266); its provisa-params values are bound, never written into it. ``shown``:
+    its text as the panel shows it; the hints written ahead of it there are its hints, read as
+    the SQL branch reads them from that text (``own_statement.hint_lines``)."""
     from provisa.compiler.params import params_of
     from provisa.pgwire._pipeline import _execute_plan
-    from provisa.pgwire.own_statement import govern_own_statement
+    from provisa.pgwire.own_statement import govern_own_statement, hint_lines
 
     plan = await govern_own_statement(
-        tree, role, params=params_of(tree) or None, answer=True, deliver=deliver
+        tree,
+        role,
+        params=params_of(tree) or None,
+        answer=True,
+        deliver=deliver,
+        hints=hint_lines(shown),
     )
     result = await _execute_plan(plan, app_state)
     result.result_shape = plan.result_shape

@@ -24,6 +24,7 @@ import sqlglot
 from graphql import build_schema
 
 import provisa.api.app as app_mod
+from provisa.compiler.directives import cache_hint_for, extract_directives_from_sql_comments
 from provisa.compiler.governed_relation import SOURCE_NAME
 from provisa.compiler.sql_rewrite import lowered_to_physical
 from provisa.compiler.sql_validator import GovernanceRefused
@@ -43,7 +44,7 @@ def served(monkeypatch):
     entered: list[dict] = []
 
     async def _govern(sql, role_id, **given):
-        entered.append(dict(given))
+        entered.append({"sql": sql, **given})
         for key in ("params", "approved", "deliver", "buffered", "serve_cached"):
             given.pop(key, None)
         governed = await _pipeline.govern_statement(sql, role_id, **given)
@@ -80,7 +81,9 @@ async def _governed_tree():
 @pytest.mark.asyncio
 async def test_the_governed_statement_is_answered_as_provisas_own(served):
     tree = await _governed_tree()
-    answer = await executor.execute_own_sql(tree, "analyst", app_mod.state, deliver=None)
+    answer = await executor.execute_own_sql(
+        tree, "analyst", app_mod.state, shown=tree.sql(dialect="postgres"), deliver=None
+    )
     assert answer == {"columns": ["id"], "rows": [{"id": 2}]}
     # Its rows are an answer: buffered and served as the raw-SQL chokepoint serves one.
     given = served[-1]
@@ -110,9 +113,43 @@ async def test_a_forced_delivery_is_the_answer(served, monkeypatch):
     monkeypatch.setattr(_pipeline, "_execute_plan", _delivered)
     tree = await _governed_tree()
     forced = object()
-    answer = await executor.execute_own_sql(tree, "analyst", app_mod.state, deliver=forced)  # type: ignore[arg-type]
+    answer = await executor.execute_own_sql(
+        tree,
+        "analyst",
+        app_mod.state,
+        shown=tree.sql(dialect="postgres"),
+        deliver=forced,  # type: ignore[arg-type]
+    )
     assert answer == {"redirect": handle}
     assert served[-1]["deliver"] is forced
+
+
+_HINTS = "-- @provisa route=direct\n-- @provisa cache_ttl=30\n"
+
+
+@pytest.mark.asyncio
+async def test_the_hints_it_was_shown_with_are_read_as_the_sql_branch_reads_them(served):
+    """The SQL the panel shows carries the request's hints as ``-- @provisa`` lines ahead of the
+    statement; run as Provisa's own, its tree is run with those hints, read as a client's text of
+    the same words reads them: its route hint (REQ-030), its cache opt-in (REQ-544)."""
+    tree = await _governed_tree()
+    shown = _HINTS + "-- provisa-params: $1=2\n" + tree.sql(dialect="postgres")
+    await executor.execute_own_sql(tree, "analyst", app_mod.state, shown=shown, deliver=None)
+    ran = served[-1]["sql"]
+    assert extract_directives_from_sql_comments(ran) == extract_directives_from_sql_comments(shown)
+    assert extract_directives_from_sql_comments(ran).steward_hint == "direct"
+    assert cache_hint_for("sql", ran) == cache_hint_for("sql", shown)
+    # The values it binds are the tree's own (params_of), never read again from the text shown.
+    assert "provisa-params" not in ran and "params" not in served[-1]
+
+
+@pytest.mark.asyncio
+async def test_a_statement_shown_without_hints_runs_with_none(served):
+    tree = await _governed_tree()
+    await executor.execute_own_sql(
+        tree, "analyst", app_mod.state, shown=tree.sql(dialect="postgres"), deliver=None
+    )
+    assert served[-1]["sql"] == tree.sql(dialect="postgres")
 
 
 _SDL = "type Query { persons: [Person] }\ntype Person { id: ID! }"

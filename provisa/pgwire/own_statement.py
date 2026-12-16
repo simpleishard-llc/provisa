@@ -62,6 +62,7 @@ async def govern_own_statement(
     approved: bool = False,
     answer: bool = False,
     deliver: "Delivery | None" = None,
+    hints: str | None = None,
 ) -> "_Plan":
     """Govern and route ``tree``, a statement Provisa wrote from one it has judged, as ``role_id``.
     ``tree`` is read, never changed. Its plan is kept apart from that of a client's statement of
@@ -69,7 +70,10 @@ async def govern_own_statement(
     statement the approval hook was asked for (``_pipeline._route_bounded``); any other is asked
     for as a statement of its own. ``answer``: the statement's rows are a request's answer, buffered
     and served as the raw-SQL chokepoint serves one (``_pipeline._run_statements``, REQ-1897);
-    ``deliver`` is the delivery that request forced, or None (REQ-1194)."""
+    ``deliver`` is the delivery that request forced, or None (REQ-1194). ``hints``: the
+    ``-- @provisa`` lines the statement was shown with (:func:`hint_lines`), read ahead of it as
+    the pipeline reads a client's text of the same words: its route hint (REQ-030), cache opt-in
+    (REQ-544) and trace (REQ-1910); None: it was shown with none."""
     from provisa.pgwire import _pipeline
     from provisa.pgwire.governed_plan import OWN_STATEMENT
 
@@ -82,8 +86,9 @@ async def govern_own_statement(
         given |= {"deliver": deliver, "buffered": True, "serve_cached": True}
     token = OWN_STATEMENT.set(True)
     try:
+        text = tree.sql(dialect="postgres")
         return await _pipeline._govern_and_route(
-            tree.sql(dialect="postgres"),
+            text if hints is None else hints + text,
             role_id,
             parsed=lambda: own_tree(tree),
             approved=approved,
@@ -91,6 +96,23 @@ async def govern_own_statement(
         )
     finally:
         OWN_STATEMENT.reset(token)
+
+
+def hint_lines(shown: str) -> str | None:  # REQ-030, REQ-544, REQ-1910
+    """The ``-- @provisa`` hint lines ahead of ``shown``, a statement's text as Provisa showed it
+    (``dev_queries``' comment prefix), each ending in a newline; None when it has none. Only the
+    comment lines before the statement are its hints: its provisa-params line is not one (its
+    values ride on its tree, ``params_of``), and nothing inside the statement is read."""
+    from provisa.compiler.directives import _COMMENT_RE
+
+    lines: list[str] = []
+    for line in shown.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("--"):
+            break
+        if _COMMENT_RE.match(stripped):
+            lines.append(f"{stripped}\n")
+    return "".join(lines) if lines else None
 
 
 async def refuse_reserved_names(tree: exp.Expr, text: str, role_id: str, state: Any) -> None:

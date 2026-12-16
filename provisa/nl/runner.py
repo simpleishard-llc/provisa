@@ -1157,14 +1157,15 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
 
     async def _governed(target: NlTarget, query: str, own: Any = None) -> str | None:
         """``own``: the SQL tree Provisa wrote ``query`` from (strict's compiled GraphQL), run as
-        Provisa's own statement (REQ-266); None: ``query`` is run as a client's text."""
+        Provisa's own statement (REQ-266) with the hints ``query`` carries; None: ``query`` is
+        run as a client's text."""
         from provisa.compiler.sql_validator import GovernanceRefused
 
         try:
             checked[(target, query)] = (
                 await _execute(query, target, role, app_state, deliver=deliver)
                 if own is None
-                else await execute_own_sql(own, role, app_state, deliver=deliver)
+                else await execute_own_sql(own, role, app_state, shown=query, deliver=deliver)
             )
         except GovernanceRefused as refused:
             # Two tables joined outside a relationship: the retry is given the registered path
