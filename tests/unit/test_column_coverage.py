@@ -119,7 +119,8 @@ async def _conn(control_plane):
         c.exec_driver_sql('SET LOCAL search_path TO "org_default"')
         c.execute(insert(domains).values(id="d", description=""))
         c.execute(insert(domains).values(id="other", description=""))
-        c.execute(insert(sources).values(id="__derived__", type="postgresql"))
+        # REQ-1387 (amended 2026-12-15): Context Health reads no derived table, so these are a data source's.
+        c.execute(insert(sources).values(id="pg", type="postgresql"))
     async with control_plane.org().acquire() as conn:
         yield conn
 
@@ -129,7 +130,7 @@ _DESCRIBED = {"remarks": "Free text the clerk wrote", "notes": "What the buyer a
 
 def _tbl(name: str, columns: list[str], domain: str = "d") -> Table:
     return Table(
-        source_id="__derived__",
+        source_id="pg",
         domain_id=domain,
         schema_name="s",
         table_name=name,
@@ -137,7 +138,6 @@ def _tbl(name: str, columns: list[str], domain: str = "d") -> Table:
             Column(name=c, data_type="text", visible_to=[], description=_DESCRIBED.get(c))
             for c in columns
         ],
-        view_sql="SELECT 1",
     )
 
 
@@ -264,13 +264,13 @@ async def test_context_health_reads_the_four_counts_and_the_uncovered_columns(
         assert read["uncovered"] == [
             {
                 "tableId": table_id,
-                "tableRef": "__derived__.s.orders",
+                "tableRef": "pg.s.orders",
                 "column": "misc",
                 "described": False,
             },
             {
                 "tableId": table_id,
-                "tableRef": "__derived__.s.orders",
+                "tableRef": "pg.s.orders",
                 "column": "remarks",
                 "described": True,
             },

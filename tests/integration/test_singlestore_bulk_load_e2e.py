@@ -287,3 +287,29 @@ async def test_engine_runs_a_statement_with_its_values(monkeypatch):
     finally:
         _drop(runtime._sa, table)
         runtime.close()
+
+
+def test_a_request_that_ends_early_kills_its_singlestore_statement():
+    """REQ-2282, REQ-1905: the engine's statement is killed by its thread on a second connection,
+    and the server's own list no longer holds it."""
+    import time
+
+    from provisa.core import request_deadline
+    from provisa.federation.sqlalchemy_runtime import SqlAlchemyFederationRuntime
+
+    runtime = SqlAlchemyFederationRuntime(url=_dsn())
+    try:
+        started = time.monotonic()
+        with pytest.raises(TimeoutError), request_deadline.within(4):
+            list(runtime.run_sync("SELECT SLEEP(60) AS held").iter_rows())
+        assert time.monotonic() - started < 30
+        ends = time.monotonic() + 10
+        listed = (
+            "SELECT COUNT(*) FROM information_schema.PROCESSLIST "
+            "WHERE INFO LIKE 'SELECT SLEEP(60)%'"
+        )
+        while (running := list(runtime.run_sync(listed).iter_rows())) != [(0,)]:
+            assert time.monotonic() < ends, running
+            time.sleep(0.2)
+    finally:
+        runtime.close()

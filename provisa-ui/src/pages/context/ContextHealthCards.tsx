@@ -69,6 +69,7 @@ import { fetchReview, fetchSyncing, type SyncEntry } from "../../api/syncing";
 import { detailHref } from "../../components/list/useDetailParam";
 import { REVIEWS_DUE_PARAM } from "../library/libraryParts";
 import { inViewDomains, useViewDomains } from "../../lib/viewDomains";
+import { inContextHealth } from "../../lib/internalDomains";
 import { hasCapability } from "../../lib/capabilities";
 import { useAuth } from "../../context/AuthContext";
 import { BulkAcceptTermEdges } from "./BulkAcceptTermEdges";
@@ -595,14 +596,15 @@ async function waitingOf(entry: SyncEntry, within: ReadonlySet<string> | null): 
 }
 
 /** The entries working with a domain in view (an entry of no domain under every narrowing), each
- * with its differences of the domains in view waiting (REQ-2259, amended 2026-12-04). */
+ * with its differences of the domains in view waiting (REQ-2259, amended 2026-12-04); none of the
+ * system domains only (REQ-1387, amended 2026-12-15). */
 async function syncRows(
   within: ReadonlySet<string> | null,
 ): Promise<{ entry: SyncEntry; waiting: Waiting }[]> {
   const { entries } = await fetchSyncing();
   return Promise.all(
     entries
-      .filter((entry) => inViewDomains(within, entry.domains))
+      .filter((entry) => inContextHealth(entry.domains) && inViewDomains(within, entry.domains))
       .map(async (entry) => ({ entry, waiting: await waitingOf(entry, within) })),
   );
 }
@@ -1039,12 +1041,15 @@ const ENTITY_KINDS: { kind: EntityKind; label: string }[] = [
 ];
 
 /** The entities of the domains in view -- an entity's are its class term's (REQ-2281, amended
- * 2026-12-04) -- by kind. The list is every entity, so it is narrowed here. */
+ * 2026-12-04) -- by kind, none of the system domains only (REQ-1387, amended 2026-12-15). The list
+ * is every entity, so it is narrowed here. */
 async function entityKindCounts(
   within: ReadonlySet<string> | null,
 ): Promise<Record<EntityKind, number>> {
   const { entities } = await fetchEntities();
-  const viewed = entities.filter((e) => inViewDomains(within, e.domains));
+  const viewed = entities.filter(
+    (e) => inContextHealth(e.domains) && inViewDomains(within, e.domains),
+  );
   return {
     resolved: viewed.filter((e) => e.kind === "resolved").length,
     keyed: viewed.filter((e) => e.kind === "keyed").length,

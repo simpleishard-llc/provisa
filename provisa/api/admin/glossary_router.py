@@ -1964,16 +1964,24 @@ async def preview_impact(
         return await _named_readable(_conn, request, found)
 
 
-async def _named_readable(conn: "Connection", request: Request, found: dict) -> dict:
+async def _named_readable(
+    conn: "Connection", request: Request, found: dict, *, in_health: bool = False
+) -> dict:
     """``found`` with each list of ``{term_id, name}`` narrowed to the terms the caller reads; a
-    count stays a count."""
+    count stays a count. ``in_health``: Context Health's read, which also leaves out a term of the
+    system domains only (REQ-1387, amended 2026-12-15: provisa.core.health_scope)."""
     scopes = await glossary_repo.term_domains(conn)
     allowed = _authority(request)
 
     from provisa.core.glossary import readable_term
+    from provisa.core.health_scope import health_scope
+
+    def kept(term_id: int) -> bool:
+        scope = scopes.get(term_id, set())
+        return readable_term(allowed, scope) and (not in_health or health_scope(scope))
 
     def keep(items: list) -> list:
-        return [i for i in items if readable_term(allowed, scopes.get(i["term_id"], set()))]
+        return [i for i in items if kept(i["term_id"])]
 
     return {k: keep(v) if isinstance(v, list) else v for k, v in found.items()}
 
@@ -1982,13 +1990,16 @@ async def _named_readable(conn: "Connection", request: Request, found: dict) -> 
 async def stewardship(request: Request) -> dict:
     """The stewardship summary (REQ-2144): the terms agents can see, the grounded_pending terms
     each waiting on one approval, and the approved terms that reach no data -- each narrowed to
-    the terms the caller reads."""
+    the terms the caller reads. Context Health's summary: no term of the system domains only
+    (REQ-1387, amended 2026-12-15)."""
     _require_glossary_read(request)
     require_active_org_id(request)
     pool = await _pool()
     async with pool.acquire() as conn:
         _conn = cast("Connection", conn)
-        return await _named_readable(_conn, request, await glossary_repo.stewardship_summary(_conn))
+        return await _named_readable(
+            _conn, request, await glossary_repo.stewardship_summary(_conn), in_health=True
+        )
 
 
 @router.get("/entries")
@@ -2024,8 +2035,10 @@ async def ontology_drift(
     the caller reads, counts included. A term that no longer exists has no domains to read it by:
     only a caller limited to no domains is told of it. REQ-2259 (amended 2026-12-04): and to the
     terms of the navbar's selected ``domains``; a term that no longer exists has none to be
-    selected by, so it is told only with no narrowing."""
+    selected by, so it is told only with no narrowing. REQ-1387 (amended 2026-12-15): never a
+    term of the system domains only (provisa.core.health_scope)."""
     from provisa.api.admin.view_domains import in_view, selection
+    from provisa.core.health_scope import health_scope
 
     from provisa.core import term_drift
     from provisa.core.environments import PROD
@@ -2050,7 +2063,7 @@ async def ontology_drift(
         if name not in ids:
             return allowed is None and selected is None
         scope = scopes.get(ids[name], set())
-        return readable_term(allowed, scope) and in_view(selected, scope)
+        return health_scope(scope) and readable_term(allowed, scope) and in_view(selected, scope)
 
     rows = [{**t, "term_id": ids.get(t["name"])} for t in found["terms"] if told(t["name"])]
     return {**found, "terms": rows, "counts": term_drift.counted(rows)}

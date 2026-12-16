@@ -29,6 +29,7 @@ from typing import Any
 
 from provisa.core import request_deadline
 from provisa.executor.result import QueryResult, ResultStream, StreamingQueryResult
+from provisa.executor.statement_cancel import dbapi_cancel, driver_of
 from provisa.federation.runtime_support import (
     _STREAM_BATCH_ROWS,
     close_cursor,
@@ -98,54 +99,6 @@ def _is_row_returning(sql: str) -> bool:
     return s[:12].split(None, 1)[0].upper() in _ROW_RETURNING if s else False
 
 
-def _driver(dbapi_conn: Any) -> str:
-    return type(dbapi_conn).__module__.split(".")[0]
-
-
-def _mysql_kill(dbapi_conn: Any, open_side_conn: Callable[[], Any]) -> Callable[[], None]:
-    """PyMySQL/mysqlclient cancel: the query's own connection is busy, so ``KILL QUERY`` for its
-    server thread goes over a short-lived second connection with the same credentials."""
-    thread_id = dbapi_conn.thread_id()
-
-    def _kill() -> None:
-        side = open_side_conn()
-        try:
-            cur = side.cursor()
-            cur.execute(f"KILL QUERY {int(thread_id)}")
-            close_cursor(cur)
-        finally:
-            side.close()
-
-    return _kill
-
-
-def _dbapi_cancel(
-    dbapi_conn: Any, cur: Any | None, open_side_conn: Callable[[], Any]
-) -> Callable[[], None] | None:
-    """The request-deadline cancel for this store's DBAPI driver (REQ-1882).
-
-    psycopg2/psycopg/oracledb cancel the running statement from another thread via the
-    connection (psycopg2 also serves redshift, greenplum, yugabytedb, cockroachdb, openGauss);
-    pyodbc (mssql) via the cursor, created before execute; sqlite3 via ``interrupt()``;
-    PyMySQL/mysqlclient (mysql, mariadb, tidb) via ``KILL QUERY`` on a second connection; the
-    Exasol websocket DBAPI via its pyexasol connection's ``abort_query()`` (thread-safe by design,
-    pyexasol/connection.py)."""
-    driver = _driver(dbapi_conn)
-    if driver in ("psycopg2", "psycopg", "oracledb"):
-        return dbapi_conn.cancel
-    if driver == "pyodbc":
-        if cur is None:
-            raise RuntimeError("pyodbc cancel needs the cursor: create it before execute")
-        return cur.cancel
-    if driver == "sqlite3":
-        return dbapi_conn.interrupt
-    if driver in ("pymysql", "MySQLdb"):
-        return _mysql_kill(dbapi_conn, open_side_conn)
-    if driver == "exasol":
-        return dbapi_conn.connection.abort_query
-    return None
-
-
 def exasol_decimals(description: Sequence[Sequence[Any]]) -> Callable[[Sequence[Any]], tuple]:
     """A row of an Exasol result with each DECIMAL value a ``Decimal`` (REQ-2171, REQ-2236).
 
@@ -168,10 +121,7 @@ def exasol_decimals(description: Sequence[Sequence[Any]]) -> Callable[[Sequence[
 
 @contextlib.contextmanager
 def _deadline_bounded(cancel: Callable[[], None] | None) -> Iterator[None]:
-    if cancel is None:
-        # Drivers not wired above are not installed here, so their cancel API is unconfirmed:
-        # ibm_db (db2), vertica_python, hdbcli (SAP HANA), pymonetdb, fdb /
-        # firebird-driver, singlestoredb. Their statement ends at the driver's own timeout.
+    if cancel is None:  # a driver with none: statement_cancel.NO_CANCEL
         yield
         return
     with request_deadline.cancel_on_deadline(cancel):
@@ -264,9 +214,10 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         try:
             conn = conn.execution_options(stream_results=True, yield_per=_STREAM_BATCH_ROWS)
             dbapi_conn = conn.connection.dbapi_connection
-            if _driver(dbapi_conn) == "pyodbc":
+            if driver_of(dbapi_conn) == "pyodbc":
                 return self._run_sync_pyodbc(conn, dbapi_conn, sql, params)
-            with _deadline_bounded(_dbapi_cancel(dbapi_conn, None, self._open_side_conn)):
+            cancel = dbapi_cancel(dbapi_conn, None, self._open_side_conn)
+            with _deadline_bounded(cancel):
                 result = _exec_driver_sql(conn, sql, params)
         except BaseException:
             release_shielded(conn.close)
@@ -277,12 +228,15 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
 
         cols = list(result.keys())
         typed = (
-            exasol_decimals(result.cursor.description) if _driver(dbapi_conn) == "exasol" else tuple
+            exasol_decimals(result.cursor.description)
+            if driver_of(dbapi_conn) == "exasol"
+            else tuple
         )
 
         def _batches() -> Any:
             while True:
-                chunk = result.fetchmany(_STREAM_BATCH_ROWS)
+                with _deadline_bounded(cancel):
+                    chunk = result.fetchmany(_STREAM_BATCH_ROWS)
                 if not chunk:
                     return
                 yield [typed(r) for r in chunk]
@@ -297,7 +251,7 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         fetch incrementally from the server, so ``fetchmany`` bounds memory (REQ-1217)."""
         cur = open_cursor(dbapi_conn)
         try:
-            with _deadline_bounded(_dbapi_cancel(dbapi_conn, cur, self._open_side_conn)):
+            with _deadline_bounded(dbapi_cancel(dbapi_conn, cur, self._open_side_conn)):
                 # Omit the params argument when there are none — see run()'s pyodbc note.
                 cur.execute(sql, params) if params else cur.execute(sql)
         except BaseException:
@@ -358,7 +312,7 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
             # mssql engine raised `pyodbc.ProgrammingError: The SQL contains 0 parameter markers,
             # but 1 parameters were supplied`. Omit the argument entirely when there are none.
             with _deadline_bounded(
-                _dbapi_cancel(self._con.dbapi_connection, cur, self._open_side_conn)
+                dbapi_cancel(self._con.dbapi_connection, cur, self._open_side_conn)
             ):
                 if params:
                     cur.execute(sql, params)
@@ -366,7 +320,7 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
                     cur.execute(sql)
                 cols = [d[0] for d in cur.description] if cur.description else []
                 rows = list(cur.fetchall()) if cur.description else []
-            if rows and _driver(self._con.dbapi_connection) == "exasol":
+            if rows and driver_of(self._con.dbapi_connection) == "exasol":
                 typed = exasol_decimals(cur.description)
                 rows = [typed(r) for r in rows]
             self._con.commit()

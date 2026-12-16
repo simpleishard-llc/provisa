@@ -272,7 +272,7 @@ A row has the columns `provisa.search_text` returns; `mentions` is a JSON array 
 - **Slow and failing databases.** Neither fails the search. A column whose database answered with an error, or did not answer in time, is in that database's `rows` with the reason. The search ends in `error` when no database answered.
 - **Ranking.** Each database's hits are ranked among themselves. Order the hits of several databases by `score`.
 - **Time limit.** The search runs until its request's timeout is nearly reached, and then names what has not finished.
-- **Cancel.** Close the request. The statements still running are cancelled through their drivers.
+- **Cancel.** Close the request. The statements still running are cancelled through their drivers. [Three drivers have no cancel](engines.md#statements-that-cannot-be-cancelled).
 
 A call refused before the first message is an ordinary HTTP error. The text of an `error` message is redacted as an HTTP error's is.
 

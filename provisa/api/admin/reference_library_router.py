@@ -424,8 +424,10 @@ async def documents_reviews_due(
     """Context Health's documents card: each document the caller reads whose citations hold a
     review item (:func:`reviews_due`), with how many, among the citations the caller reads.
     REQ-2259 (amended 2026-12-04): only the documents of the navbar's selected ``domains``, a
-    whole-org (``*``) document under every selection."""
+    whole-org (``*``) document under every selection. REQ-1387 (amended 2026-12-15): never a
+    document of the system domains only (provisa.core.health_scope)."""
     from provisa.api.admin.view_domains import in_view, selection
+    from provisa.core.health_scope import health_scope
 
     scope = _read_scope(request)
     selected = selection(domains)
@@ -433,7 +435,9 @@ async def documents_reviews_due(
         readable = [
             d
             for d in await store.documents(conn)
-            if _may_read(scope, d.domains) and in_view(selected, d.domains)
+            if health_scope(d.domains)
+            and _may_read(scope, d.domains)
+            and in_view(selected, d.domains)
         ]
     due = []
     for d in readable:

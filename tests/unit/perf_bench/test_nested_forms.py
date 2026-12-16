@@ -8,7 +8,7 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 """The nested comparison's forms: what each product is sent, how its answer is read, and that the
-values come from the data's keys, the same for both."""
+values come from the data's keys, the same for every product."""
 
 # Requirements: REQ-2396, REQ-2404
 
@@ -64,11 +64,12 @@ def test_every_form_is_a_document_with_each_value_declared(product: str, cell: n
     parse(in_text["query"])
 
 
-def test_both_products_are_sent_the_same_values() -> None:
+def test_every_product_is_sent_the_same_values() -> None:
+    assert nf.PRODUCTS == ("provisa", "hasura", "postgraphile")
     for asked in nf.mixed(KEYS, "timed", 300):
         kind = nf.KINDS[asked.cell.kind]
         sent = [nf.spelled(p, kind, asked.values, False)["variables"] for p in nf.PRODUCTS]
-        assert sent[0] == sent[1]
+        assert sent[0] == sent[1] == sent[2]
 
 
 def test_a_sequence_is_the_seed_s_and_its_values_change() -> None:
@@ -105,21 +106,28 @@ def test_the_mix_is_cut_at_the_largest_size() -> None:
 
 def _trip(product: str, n: int, **more: object) -> dict[str, object]:
     row = {c: n for c in nf.TRIP_COLUMNS} | {"fare_amount": "1.50" if n % 2 else 1.5}
-    return {cv.camel(c) if product == "provisa" else c: v for c, v in row.items()} | more
+    return {c if product == "hasura" else cv.camel(c): v for c, v in row.items()} | more
 
 
-def test_two_products_answers_come_to_one_shape() -> None:
+def _listed(product: str, rows: list) -> object:
+    """A list as the product sends it: PostGraphile's is a connection."""
+    return {"nodes": rows} if product == "postgraphile" else rows
+
+
+def test_every_product_s_answer_comes_to_one_shape() -> None:
     kind = nf.KINDS["three_levels"]
     answers = []
     for product in nf.PRODUCTS:
         names = nf.NAMES[product]
         zone = {"location_id": 7, "zone": "A"}
-        if product == "provisa":
+        if product != "hasura":
             zone = {"locationId": 7, "zone": "A"}
         trips = [_trip(product, n, **{names["dropoff_zone"]: zone}) for n in (1, 2)]
-        data = {names["zones"]: [zone | {names["pickups"]: trips}]}
+        data = {
+            names["zones"]: _listed(product, [zone | {names["pickups"]: _listed(product, trips)}])
+        }
         answers.append(nf.answer_of(product, kind.read, data))
-    assert answers[0] == answers[1]
+    assert answers[0] == answers[1] == answers[2]
     assert nf.values_in(kind.read, answers[0], "trip_id") == [1, 2]
     assert nf.values_in(kind.read, answers[0], "location_id") == [7, 7, 7]
 
@@ -147,8 +155,44 @@ def test_the_aggregate_is_read_from_either_spelling() -> None:
     }
     total = {"aggregate": {"count": 3, "sum": {"total_amount": 9.5}}}
     hasura = {"taxi_zones": [{"location_id": 7, "zone": "A", "taxi_trips_aggregate": total}]}
+    trips = {"totalCount": 3, "aggregates": {"sum": {"totalAmount": "9.5"}}}
+    zone = {"locationId": 7, "zone": "A", "taxiTripsByPickupZoneId": trips}
+    postgraphile = {"allTaxiZones": {"nodes": [zone]}}
     assert nf.answer_of("provisa", read, provisa) == nf.answer_of("hasura", read, hasura)
+    assert nf.answer_of("postgraphile", read, postgraphile) == nf.answer_of("hasura", read, hasura)
     assert ("provisa", "zone_aggregate") in nf.NOT_EXPRESSIBLE
+    assert ("postgraphile", "zone_aggregate") not in nf.NOT_EXPRESSIBLE
+
+
+def test_postgraphile_is_sent_a_connection_with_its_filter_order_and_first() -> None:
+    values = {"after": 40, "n": 8}
+    assert nf.spelled("postgraphile", nf.KINDS["zones_page"], values, True)["query"] == (
+        "query { allTaxiZones(filter: {locationId: {greaterThan: 40}}, orderBy: [LOCATION_ID_ASC], "
+        "first: 20) { nodes { locationId zone taxiTripsByPickupZoneId(orderBy: "
+        "[PICKUP_DATETIME_ASC, TRIP_ID_ASC], first: 8) { nodes { tripId vendorId passengerCount "
+        "tripDistance pickupZoneId dropoffZoneId fareAmount totalAmount } } } } }"
+    )
+    dated = {"zone": 7, "since": "2024-01-02T00:00:00", "until": "2024-01-03T00:00:00", "n": 5}
+    dates = nf.spelled("postgraphile", nf.KINDS["child_filter"], dated, False)["query"]
+    assert dates.startswith("query($zone: Int!, $since: Datetime!, $until: Datetime!, $n: Int!)")
+    assert "filter: {pickupDatetime: {greaterThanOrEqualTo: $since, lessThan: $until}}" in dates
+
+
+def test_postgraphile_filters_the_parents_through_any_of_their_children() -> None:
+    query = nf.spelled("postgraphile", nf.KINDS["parent_filter"], {"first": 3, "last": 9}, True)
+    assert query["query"] == (
+        "query { allTaxiZones(filter: {taxiTripsByPickupZoneId: {some: {tripId: "
+        "{greaterThanOrEqualTo: 3, lessThan: 9}}}}, orderBy: [LOCATION_ID_ASC]) "
+        "{ nodes { locationId zone } } }"
+    )
+
+
+def test_postgraphile_reads_one_parent_row_as_an_object() -> None:
+    query = nf.spelled("postgraphile", nf.KINDS["trip_zone"], {"first": 3, "n": 2}, True)["query"]
+    assert "taxiZoneByPickupZoneId { locationId zone }" in query
+    data = {"allTaxiTrips": {"nodes": [_trip("postgraphile", 3, taxiZoneByPickupZoneId=None)]}}
+    (row,) = nf.answer_of("postgraphile", nf.KINDS["trip_zone"].read, data)
+    assert row[-1] is None
 
 
 def _models(name: str) -> tuple[dict, dict]:
@@ -177,6 +221,43 @@ def test_both_models_have_every_relationship_the_forms_walk() -> None:
         for r in t.get(k, [])
     }
     assert {nf.NAMES["hasura"][n] for n in (*walked, "pickups")} <= related
+
+
+POSTGRAPHILE = BENCH / "competitors" / "postgraphile"
+
+
+def _tags() -> dict:
+    """The smart tags file: its comment lines, then plain JSON."""
+    text = (POSTGRAPHILE / "postgraphile.tags.json5").read_text()
+    return json.loads("\n".join(x for x in text.splitlines() if not x.startswith("//")))
+
+
+def test_postgraphile_is_told_every_relationship_the_forms_walk() -> None:
+    classes = _tags()["config"]["class"]
+    assert classes["taxi_trips"]["tags"]["foreignKey"] == [
+        "(pickup_zone_id) references taxi_zones (location_id)",
+        "(dropoff_zone_id) references taxi_zones (location_id)",
+    ]
+    assert classes["bench_children"]["tags"]["foreignKey"] == (
+        "(of_parent) references bench_parents (parent_id)"
+    )
+
+
+def test_postgraphile_offers_the_same_order_and_filter_without_the_child_keys_indexes() -> None:
+    # bench_zone_time alone holds pickup_datetime, and it is dropped with the child keys' indexes
+    tagged = _tags()["config"]["class"]["taxi_trips"]["attribute"]
+    assert tagged == {nf.PICKED_UP_AT: {"tags": {"isIndexed": True}}}
+
+
+def test_postgraphile_filters_with_the_pinned_connection_filter_plugin() -> None:
+    package = json.loads((POSTGRAPHILE / "package.json").read_text())
+    assert package["dependencies"]["postgraphile-plugin-connection-filter"] == "4.0.1"
+    lock = json.loads((POSTGRAPHILE / "package-lock.json").read_text())
+    pinned = lock["packages"]["node_modules/postgraphile-plugin-connection-filter"]
+    assert pinned["version"] == "4.0.1"
+    config = (POSTGRAPHILE / "graphile.config.mjs").read_text()
+    assert "PostGraphileConnectionFilterPreset]" in config
+    assert "schema: { connectionFilterRelations: true }" in config
 
 
 def test_hasura_s_restricted_role_reads_the_masked_column_of_no_row() -> None:

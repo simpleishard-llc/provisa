@@ -641,6 +641,20 @@ pub(crate) async fn record(recorder: &dyn Recorder, mut pending: Pending, until:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ops_bind::{Coerce, Slot, Style, Template, Written};
+
+    #[test]
+    fn a_value_written_in_the_text_is_bound_as_its_own() {
+        let written = Arc::new(Written::new(&["SELECT 1 WHERE id = $1"], &[], Style::Dollar, 1, None, None).unwrap());
+        let slots: Arc<[Slot]> = [Slot::Variable { name: "0".into(), path: [].into(), coerce: Coerce::Int }].into();
+        let template = Template::new(written, slots).unwrap();
+        for value in [5, 7] {
+            let sent = format!(r#"{{"query":"{{ a(where: {{id: {{_eq: {value}}}}}) {{ id }} }}"}}"#);
+            let body = json::body(sent.as_bytes()).unwrap();
+            let bound = Binder.bind(&template, &Variables(&body)).unwrap();
+            assert_eq!(bound.values, [Value::Int(value.into())]);
+        }
+    }
 
     #[test]
     fn a_failure_is_worded_as_psycopg_words_it() {

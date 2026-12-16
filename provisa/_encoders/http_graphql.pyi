@@ -287,3 +287,8 @@ class Adapter:
 def bindable(text: str) -> bool:
     """Whether a kept read binds a variable whose JSON is ``text``, rather than being compiled
     for its value."""
+
+def written(query: str) -> list[tuple[int, int]]:
+    """Where each value written in ``query`` stands, in order: the start and the end of its text,
+    in characters. The adapter reads the one numbered ``n`` as the variable named ``str(n)``
+    (REQ-1877)."""
