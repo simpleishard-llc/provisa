@@ -112,7 +112,6 @@ def declare(config: dict[str, Any], target: str, port: int) -> None:
     the table, its columns those of the trips table with their visibility and masks, the
     restricted role's row rule on it, and PostgreSQL as the engine."""
     import competitor_check as cc
-    import competitor_volume as cv
     import direct_sources as ds
     import tlc
 
@@ -122,7 +121,7 @@ def declare(config: dict[str, Any], target: str, port: int) -> None:
         "domain_id": trips["domain_id"],
         "table": table_of(target),
         "description": "The first NYC TLC yellow-cab trips",
-        "columns": [copy.deepcopy(columns[c]) for c in cv.TRIP_FORM_COLUMNS],
+        "columns": [copy.deepcopy(columns[c]) for c in loaded_columns()],
     }
     if target == ENGINE:
         table |= {
@@ -694,7 +693,7 @@ def _stack_class() -> type:
             """``target``'s table, loaded with the first trips, and the source up for it."""
             import psycopg2
 
-            names = ", ".join(cv_columns())
+            names = ", ".join(loaded_columns())
             self.target = target
             if target == ENGINE:
                 self.execute(
@@ -715,7 +714,7 @@ def _stack_class() -> type:
             finally:
                 conn.close()
             db = ds.DATABASES[target]
-            ds.load(db, self.ports[target], table_of(target), rows)
+            load(db, self.ports[target], table_of(target), rows)
             if target == "oracle":
                 session = ds.connect(db, self.ports[target])
                 try:
@@ -749,10 +748,54 @@ def _stack_class() -> type:
     return SourcesStack
 
 
-def cv_columns() -> tuple[str, ...]:
+def loaded_columns() -> tuple[str, ...]:
+    """The columns of a target's table: the form's, and the one the row rule reads."""
     import competitor_volume as cv
+    import configurations as cf
 
-    return cv.TRIP_FORM_COLUMNS
+    return (*cv.TRIP_FORM_COLUMNS, cf.FILTER_COLUMN)
+
+
+def create_table(db: Any, table: str) -> str:
+    """``table`` on ``db`` (direct_sources.Database) with ``loaded_columns``, its names quoted so
+    the database keeps them as written."""
+    import direct_sources as ds
+    import tlc
+
+    left, right = db.quote
+    body = ", ".join(
+        f"{left}{c}{right} {db.money if c in ds.MONEY else db.integer}"
+        + (" NOT NULL PRIMARY KEY" if c == tlc.TRIP_KEY else "")
+        for c in loaded_columns()
+    )
+    return f"CREATE TABLE {left}{table}{right} ({body})"
+
+
+def load(db: Any, port: int, table: str, rows: Sequence[tuple[Any, ...]]) -> None:
+    """``rows`` into a new ``table`` on ``db``, as direct_sources.load loads its own."""
+    import direct_sources as ds
+
+    count = len(loaded_columns())
+    marks = {
+        "mysql": ["%s"] * count,
+        "oracle": [f":{i + 1}" for i in range(count)],
+        "sqlserver": ["?"] * count,
+    }[db.name]
+    left, right = db.quote
+    names = ", ".join(f"{left}{c}{right}" for c in loaded_columns())
+    insert = f"INSERT INTO {left}{table}{right} ({names}) VALUES ({', '.join(marks)})"
+    conn = ds.connect(db, port)
+    try:
+        cur = conn.cursor()
+        cur.execute(create_table(db, table))
+        if db.name == "sqlserver":
+            cur.fast_executemany = True
+        for at in range(0, len(rows), 5000):
+            cur.executemany(insert, rows[at : at + 5000])
+        conn.commit()
+        cur.close()
+    finally:
+        conn.close()
 
 
 def measure(stack: Any, binary: Path, target: str, args: argparse.Namespace) -> dict[str, Any]:

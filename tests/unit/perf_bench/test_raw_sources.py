@@ -200,7 +200,8 @@ def test_a_source_s_table_is_governed_as_the_trips_and_read_directly(target: str
     assert table["source_id"] == f"bench-{target}"
     assert table["replicate"] == -1  # never moved onto a replica: a direct read
     trips = next(t for t in config["tables"] if t["table"] == "taxi_trips")
-    assert [c["name"] for c in table["columns"]] == list(cv.TRIP_FORM_COLUMNS)
+    # the form's columns, and the one the row rule reads
+    assert [c["name"] for c in table["columns"]] == [*cv.TRIP_FORM_COLUMNS, cf.FILTER_COLUMN]
     by_name = {c["name"]: c for c in trips["columns"]}
     for column in table["columns"]:
         assert column == by_name[column["name"]]
@@ -209,6 +210,24 @@ def test_a_source_s_table_is_governed_as_the_trips_and_read_directly(target: str
     (rule,) = [r for r in config["rls_rules"] if r["table_id"] == f"trips_{target}"]
     assert rule["role_id"] == cf.RESTRICTED_ROLE
     assert rule["filter"] == f"{cf.FILTER_COLUMN} = {cf.FILTER_VALUE}"
+
+
+@pytest.mark.parametrize(
+    ("target", "spelled"),
+    [
+        ("mysql", "CREATE TABLE `trips_mysql` (`trip_id` int NOT NULL PRIMARY KEY, "),
+        ("sqlserver", "CREATE TABLE [trips_sqlserver] ([trip_id] int NOT NULL PRIMARY KEY, "),
+        ("oracle", 'CREATE TABLE "trips_oracle" ("trip_id" number(10) NOT NULL PRIMARY KEY, '),
+    ],
+)
+def test_a_source_s_table_holds_the_column_its_row_rule_reads(target: str, spelled: str) -> None:
+    import direct_sources as ds
+
+    made = rs.create_table(ds.DATABASES[target], rs.table_of(target))
+    assert made.startswith(spelled)
+    left, right = ds.DATABASES[target].quote
+    for column in (*cv.TRIP_FORM_COLUMNS, cf.FILTER_COLUMN):
+        assert made.count(f"{left}{column}{right} ") == 1
 
 
 def test_the_engine_s_table_is_a_fresh_replica_of_the_bench_postgresql_s() -> None:
