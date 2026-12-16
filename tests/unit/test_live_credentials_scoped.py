@@ -252,6 +252,37 @@ def _credential_names_hidden(code: list[str]) -> list[str]:
     return kept
 
 
+#: What has the product read a statement as MySQL reads it as well, beside a quote or a comment
+#: Postgres never closes: a ``#`` comment, a backquote, code MySQL runs, a backslash before a quote.
+_MYSQL_MARKS = ("#", "`", "/*!", "\\'", '\\"')
+_HIDDEN_NAME = '"[REDACTED:credential_field]"'
+
+
+def _mysql_read(sql: str) -> bool:
+    """Whether ``sql`` is read as MySQL reads it as well as Postgres does."""
+    return any(mark in sql for mark in _MYSQL_MARKS) or _code(sql) is None
+
+
+def _same_code(out: list[str] | None, expected: list[str], mysql: bool) -> bool:
+    """Whether ``out`` (what the kept statement says outside its literals) is ``expected``. Where
+    the statement is read as MySQL reads it too, a double-quoted name may be hidden whole: MySQL
+    reads a double-quoted string as a string literal, and a literal hidden by either reading is
+    hidden (REQ-2087, amended 2026-12-16 after review 16)."""
+    if out is None or len(out) != len(expected):
+        return False
+    return all(
+        got == want or (mysql and want.startswith('"') and got == _HIDDEN_NAME)
+        for got, want in zip(out, expected)
+    )
+
+
+def _same_read(out: str, expected: tuple[list[str], str]) -> bool:
+    """Whether what ``out`` says up to the quote or comment it never closes, and what follows
+    that, are ``expected``; a statement never closed is read as MySQL reads it as well."""
+    read, rest = _read_until_open(out)
+    return rest == expected[1] and _same_code(read, expected[0], True)
+
+
 def _read_until_open(sql: str) -> tuple[list[str], str]:
     """For a statement the tokenizer does not read: what it says outside its literals up to the
     quote or comment it never closes (the last place before a quote, a comment or a dollar sign
@@ -342,12 +373,15 @@ def test_no_written_comment_or_quote_hides_a_table(seed):
             before = sql[: len(sql) - len(rest) - (len(read[-1]) if continued else 0)]
             if _opens_where_a_credential_stands(opened, before, rest):
                 assert out.endswith(marker), (sql, out)
-                assert _code(out[: -len(marker)]) == hidden, (sql, out)
+                assert _same_code(_code(out[: -len(marker)]), hidden, True), (sql, out)
                 continue
             expected = (hidden + read[-1:] if continued else hidden), rest
-            assert _read_until_open(out) == expected, (sql, out)
+            assert _same_read(out, expected), (sql, out)
         else:
-            assert _code(out) == _credential_names_hidden(code), (sql, out)
+            assert _same_code(_code(out), _credential_names_hidden(code), _mysql_read(sql)), (
+                sql,
+                out,
+            )
 
 
 @pytest.mark.parametrize(
@@ -711,12 +745,14 @@ def test_a_statement_of_another_language_keeps_what_it_read(language, statement)
             "SELECT /* /* */ password = ' */ ssn FROM hr.payroll /* ' */",
         ),
         # The quote after password= never closes inside the dollar-quoted body, which is read
-        # as SQL: the rest of the body is hidden, and nothing outside it (REQ-2087, amended
-        # 2026-12-15: an unclosed literal hides to the end everywhere).
+        # as SQL: the rest of the body is hidden (REQ-2087, amended 2026-12-15: an unclosed
+        # literal hides to the end everywhere). The dollar-quoted literal holds a credential word,
+        # so the statement names a credential field and its other literal is hidden too (amended
+        # 2026-12-16 after review 16: any string literal holding a credential word).
         (
             "SELECT ssn FROM hr.payroll WHERE note = $q$ password=' $q$ AND x = '\\'",
             "SELECT ssn FROM hr.payroll WHERE note = $q$ password=[REDACTED:credential_field]$q$"
-            " AND x = '\\'",
+            " AND x = '[REDACTED:credential_field]'",
         ),
     ],
 )

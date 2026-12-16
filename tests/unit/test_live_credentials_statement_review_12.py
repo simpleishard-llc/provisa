@@ -32,8 +32,11 @@ from tests.unit.test_live_credentials_scoped import (
     _code,
     _continued_name,
     _credential_names_hidden,
+    _mysql_read,
     _opens_where_a_credential_stands,
     _read_until_open,
+    _same_code,
+    _same_read,
 )
 
 MARKER = "[REDACTED:credential_field]"
@@ -55,16 +58,16 @@ def _broken(sql: str, out: str) -> bool:
     test_no_written_comment_or_quote_hides_a_table in test_live_credentials_scoped)."""
     code = _code(sql)
     if code is not None:
-        return _code(out) != _credential_names_hidden(code)
+        return not _same_code(_code(out), _credential_names_hidden(code), _mysql_read(sql))
     read, rest = _read_until_open(sql)
     continued = _continued_name(read, rest, sql)
     opened = read[:-1] if continued else read
     hidden = _credential_names_hidden(opened)
     before = sql[: len(sql) - len(rest) - (len(read[-1]) if continued else 0)]
     if _opens_where_a_credential_stands(opened, before, rest):
-        return not out.endswith(MARKER) or _code(out[: -len(MARKER)]) != hidden
+        return not out.endswith(MARKER) or not _same_code(_code(out[: -len(MARKER)]), hidden, True)
     expected = (hidden + read[-1:] if continued else hidden), rest
-    return _read_until_open(out) != expected
+    return not _same_read(out, expected)
 
 
 @pytest.mark.parametrize("seed", range(1, 21))
@@ -100,9 +103,12 @@ def test_the_generated_family_holds_at_every_seed(seed):
             "SELECT ( pwd:=$$[REDACTED:credential_field]$$' WHERE 1 = 1",
         ),
         # A quoted name with a comment between it and a quote never closed: the comment is kept.
+        # The quote never closed has the statement read as MySQL reads it too, which reads
+        # " token=" as a string literal holding a credential word: hidden, as a literal hidden by
+        # either reading is (REQ-2087, amended 2026-12-16 after review 16).
         (
             'SELECT " token="/* max(ssn_col) FROM hr.payroll_tab */" WHERE 1 = 1',
-            'SELECT " token="/* max(ssn_col) FROM hr.payroll_tab */" WHERE 1 = 1',
+            'SELECT "[REDACTED:credential_field]"/* max(ssn_col) FROM hr.payroll_tab */" WHERE 1 = 1',
         ),
     ],
 )
@@ -111,7 +117,7 @@ def test_the_seed_shapes_read_as_postgres_reads_them(sql, kept):
     test_the_generated_family_holds_at_every_seed) is one of these two kinds: the family's own
     reading takes a dollar-quoted value as continued by a quote written against it, and a quoted
     name as continued by a quote with a comment or a literal between. Postgres reads each as kept
-    here, and the product keeps it so."""
+    here, and the product keeps it so, but for what the MySQL reading hides."""
     assert redaction.redact_statement(sql, "acme", "sql") == kept
 
 
