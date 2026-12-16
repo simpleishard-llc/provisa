@@ -877,11 +877,20 @@ def _sql_parts(text: str, begin: int = 0, *, mysql: bool = False) -> _Parts:
                 comments.append((start, at))
                 break  # the scan goes on after the comment, read by hand
             elif kind == "dollar":
-                closed = _next_tag(text, part.group(), end)
-                if closed < 0:
-                    return _Parts(literals, comments, names, start)
-                at = closed + end - start
-                literals.append(_Literal(start, end, closed, at))
+                tag = part.group()
+                while True:
+                    closed = _next_tag(text, tag, end)
+                    if closed < 0:
+                        return _Parts(literals, comments, names, start)
+                    at = closed + len(tag)
+                    literals.append(_Literal(start, end, closed, at))
+                    # A tag written against the one that closes opens a dollar quote of its
+                    # own: the closing tag's ``$`` is no identifier's, as Postgres reads
+                    # ``$$a$$$$b$$`` as two literals.
+                    follow = _DOLLAR_TAG.match(text, at)
+                    if follow is None:
+                        break
+                    start, end, tag = follow.start(), follow.end(), follow.group()
                 break  # the scan goes on after the literal, read by hand
             elif kind == "open":
                 return _Parts(literals, comments, names, start)
@@ -2770,9 +2779,14 @@ def _in_sql(
     return found + _in_literals(parts.literals, spans)
 
 
-#: What a SQL statement that does not lex must hold: a quote, a dollar tag or a block comment's
-#: opening. A statement without any lexes, and is not scanned to find so.
-_MAY_NOT_LEX = re.compile(r"['\"$]|/\*")
+#: A SQL statement this matches whole lexes, read by the regular expression engine alone: one
+#: whose single and double quotes all close (a doubled quote inside each, no backslash inside a
+#: single-quoted one) and that holds no ``$``, ``/*`` or backslash outside its quotes and its
+#: ``--`` comments, is read so by Postgres too. A statement it does not match whole is scanned
+#: (:func:`_sql_parts`) to say whether it lexes.
+_LEXES_PLAINLY = re.compile(
+    r"(?:[^'\"$/\\-]++|'(?:[^'\\]|'')*+'|\"(?:[^\"]|\"\")*+\"|--[^\n\r]*+|-|/(?!\*))*+"
+)
 
 
 def _blanked(text: str, spans: list[tuple[int, int, str]]) -> str:
@@ -2801,7 +2815,7 @@ def redact_statement(text: str, org_id: str | None, language: StatementLanguage)
 
     text = without_key_marks(text)  # REQ-039: an internal name is in no record and no answer
     parts = None
-    if language == "sql" and _MAY_NOT_LEX.search(text) is not None:
+    if language == "sql" and _LEXES_PLAINLY.fullmatch(text) is None:
         parts = _sql_parts(text)
         if parts.open_from is not None:
             # A statement that does not lex (a quote or comment never closed) is kept as its log
