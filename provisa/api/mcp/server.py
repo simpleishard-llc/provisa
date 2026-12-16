@@ -120,17 +120,6 @@ async def _resolve_token_role_async(token: str, state: Any) -> str:
     return (await _roles_for_identity(identity, state, org_id))[0]
 
 
-def _with_notices(result: Any, key: str, lines: list[str]) -> Any:
-    """``result`` with ``lines`` under ``key`` -- a dict result carries them beside its own keys,
-    any other is wrapped as ``{"result", key}`` (as :func:`_with_warnings` wraps). Nothing owed
-    leaves the result as it is."""
-    if not lines:
-        return result
-    if isinstance(result, dict):
-        return {**result, key: lines}
-    return {"result": result, key: lines}
-
-
 def _with_warnings(result: Any, found: list) -> Any:
     """``result`` with the call's warnings (REQ-1350) under ``warnings`` — a dict result carries
     them beside its own keys, any other is wrapped as ``{"result", "warnings"}``."""
@@ -528,9 +517,7 @@ def build_mcp_server(state: Any):
             with collecting() as found:
                 try:
                     result = await run_on_request_thread(
-                        lambda: _within_request(
-                            lambda: _as_principal(lambda: _noticed(make_coro)), f"MCP {name}"
-                        )
+                        lambda: _within_request(lambda: _as_principal(make_coro), f"MCP {name}")
                     )
                 except RoleNotHeld as refused:
                     raise await _probed(refused, name) from refused
@@ -540,17 +527,6 @@ def build_mcp_server(state: Any):
                         raise
                     raise said from None
             return json_decimals(_with_warnings(result, found))  # REQ-2171
-
-    async def _noticed(make_coro: Any) -> Any:
-        """The call's result with the channel notices its person is owed (REQ-2411): pending
-        invitations and unread posts, until acted on. Read as the call's principal, after the
-        call, so a call that acts on one (an accept elsewhere, a read) is reflected at once."""
-        from provisa.channels import notices as channel_notices
-        from provisa.channels import service as channel_service
-
-        result = await make_coro()
-        owed = await channel_service.owed_notices(state, _call_identity().user_id)
-        return _with_notices(result, channel_notices.KEY, owed)
 
     def _tool(fn, *, annotations: Any = None):
         """Register ``fn`` as an MCP tool run by :func:`_governed`."""
@@ -1612,7 +1588,17 @@ def build_mcp_server(state: Any):
 
     # REQ-2246: sip mode and the tools a session's principal is offered; before the titles go, so
     # the catalog tool loses its own.
-    _install_tool_groups(mcp, state, _offer, _rights, _call_command)
+    async def _notices() -> list[str]:
+        """REQ-2411: the channel notices the call's person is owed now, read on a request thread
+        as the call's principal."""
+        from provisa.channels import service as channel_service
+
+        async def _read() -> list[str]:
+            return await channel_service.owed_notices(state, _call_identity().user_id)
+
+        return await run_on_request_thread(lambda: _as_principal(_read))
+
+    _install_tool_groups(mcp, state, _offer, _rights, _call_command, _notices)
     # A client is sent every tool's schemas on every model call. Pydantic titles each schema and
     # property after its own name ("Role", "list_tablesArguments"), which says nothing the names
     # do not. A title is an annotation: arguments are validated by each tool's argument model and
@@ -1637,7 +1623,29 @@ def _session_mode(ctx: Any) -> str:
     return getattr(request.state, tool_groups.STATE_KEY)
 
 
-def _install_tool_groups(mcp: Any, state: Any, offer: Any, rights: Any, call_command: Any) -> None:
+def with_channel_notices(answer: Any, lines: list[str]) -> Any:
+    """A tools/call answer with the channel notices ``lines`` (REQ-2411): one more text block for
+    the agent, and the lines under ``channel_notices`` in the structured result, beside the tool's
+    own keys (an output schema allows other keys). Nothing owed leaves the answer as it is.
+
+    ``answer`` is what FastMCP's ``call_tool`` returns: the content blocks, or the content blocks
+    and the structured result."""
+    from mcp import types
+
+    from provisa.channels import notices as channel_notices
+
+    if not lines:
+        return answer
+    said = types.TextContent(type="text", text=channel_notices.text(lines))
+    if isinstance(answer, tuple):
+        content, structured = answer
+        return [*content, said], {**structured, channel_notices.KEY: lines}
+    return [*answer, said]
+
+
+def _install_tool_groups(
+    mcp: Any, state: Any, offer: Any, rights: Any, call_command: Any, notices: Any
+) -> None:
     """REQ-2246: register ``tool_groups``, check every tool has one group and one rights entry,
     and answer each session's tools/list and tools/call.
 
@@ -1646,7 +1654,9 @@ def _install_tool_groups(mcp: Any, state: Any, offer: Any, rights: Any, call_com
     sees) within its mode and the groups it added, and, in full mode, each command's tool.
     tools/call runs a
     built-in tool the principal's rights allow (``rights``) as before, listed in the mode or not,
-    and a command's tool through ``call_command``; any other name is refused by name."""
+    and a command's tool through ``call_command``; any other name is refused by name. Every
+    answer carries the channel notices ``notices`` reads for the call's person (REQ-2411,
+    :func:`with_channel_notices`)."""
     import functools as _functools
 
     from mcp import types
@@ -1700,12 +1710,17 @@ def _install_tool_groups(mcp: Any, state: Any, offer: Any, rights: Any, call_com
         listed_commands = commands if mode == tool_groups.FULL else []
         return types.ListToolsResult(tools=[*builtins, *listed_commands])
 
-    async def _called(name: str, arguments: dict[str, Any]) -> Any:
+    async def _answered(name: str, arguments: dict[str, Any]) -> Any:
         if mcp._tool_manager.get_tool(name) is not None:
             if not tool_groups.offered(name, await rights()):
                 raise ToolError(f"Tool {name} is not offered to your roles")
             return await mcp.call_tool(name, arguments)
         return list(_convert_to_content(await call_command(name, arguments)))
+
+    async def _called(name: str, arguments: dict[str, Any]) -> Any:
+        # REQ-2411: every tool result carries the channel notices its person is owed, read after
+        # the call (so a read or an accept is reflected at once).
+        return with_channel_notices(await _answered(name, arguments), await notices())
 
     low = mcp._mcp_server
     low.list_tools()(_listed)

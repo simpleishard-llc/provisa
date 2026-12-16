@@ -51,6 +51,11 @@ def _unread_line(channel: str, count: int) -> str:
     return f"{count} new {posts} in #{channel}: read them with read_channel."
 
 
+def text(lines: list[str]) -> str:
+    """The notices as the one text block an agent reads beside a tool's answer."""
+    return "Provisa channels: " + " ".join(lines)
+
+
 async def for_person(model_db: "Database", user_id: str) -> list[str]:
     """The notices ``user_id`` is owed now: pending invitations first, then unread posts. Empty
     when there is nothing to act on."""
