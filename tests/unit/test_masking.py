@@ -122,12 +122,12 @@ class TestBuildMaskExpression:
         # REQ-2131 (amended 77da388aa6): a masked value keeps its column's type.
         rule = MaskingRule(mask_type=MaskType.constant, value=0)
         expr = build_mask_expression(rule, '"t0"."amount"', "integer")
-        assert expr == "NULL"
+        assert expr == "CAST(NULL AS INT)"
 
     def test_constant_null(self):
         rule = MaskingRule(mask_type=MaskType.constant, value=None)
         expr = build_mask_expression(rule, '"t0"."email"', "varchar")
-        assert expr == "NULL"
+        assert expr == "CAST(NULL AS VARCHAR)"
 
     def test_constant_string(self):
         rule = MaskingRule(mask_type=MaskType.constant, value="***@***.***")
@@ -152,12 +152,12 @@ class TestBuildMaskExpression:
     def test_constant_max_on_integer_reads_null(self):
         rule = MaskingRule(mask_type=MaskType.constant, value="MAX")
         expr = build_mask_expression(rule, '"amount"', "integer")
-        assert expr == "NULL"
+        assert expr == "CAST(NULL AS INT)"
 
     def test_constant_min_on_bigint_reads_null(self):
         rule = MaskingRule(mask_type=MaskType.constant, value="MIN")
         expr = build_mask_expression(rule, '"id"', "bigint")
-        assert expr == "NULL"
+        assert expr == "CAST(NULL AS BIGINT)"
 
     def test_constant_max_non_integer_falls_through(self):
         rule = MaskingRule(mask_type=MaskType.constant, value="MAX")
@@ -167,12 +167,12 @@ class TestBuildMaskExpression:
     def test_constant_true_on_boolean_reads_null(self):
         rule = MaskingRule(mask_type=MaskType.constant, value=True)
         expr = build_mask_expression(rule, '"flag"', "boolean")
-        assert expr == "NULL"
+        assert expr == "CAST(NULL AS BOOLEAN)"
 
     def test_constant_false_on_boolean_reads_null(self):
         rule = MaskingRule(mask_type=MaskType.constant, value=False)
         expr = build_mask_expression(rule, '"flag"', "boolean")
-        assert expr == "NULL"
+        assert expr == "CAST(NULL AS BOOLEAN)"
 
 
 class TestApplyMaskToValue:

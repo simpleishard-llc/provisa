@@ -277,7 +277,7 @@ class TestNumericConstantMasking:
             }
         }
         result = governed_for_role(compiled.sql, ctx, "masked_viewer", masking_rules=rules)
-        assert 'NULL AS "amount"' in result
+        assert 'CAST(NULL AS INT) AS "amount"' in result
 
 
 class TestDateTruncateMasking:
