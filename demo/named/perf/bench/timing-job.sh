@@ -126,6 +126,12 @@ index_smoke() {
   no_index smoke-no-index --parts lean plans reader --largest 100 $INDEX_SMOKE
 }
 
+compared() {
+  # The products the nested comparison names, of PRODUCTS: Provisa is the one compared, and
+  # Constellation plays the flat timing alone (nested_forms.COMPETITORS)
+  printf '%s' "$PRODUCTS" | sed -e 's/--product provisa//' -e 's/--product constellation//'
+}
+
 up_for() {
   # up_for MINUTES: whether the VM has been up for less
   [ "$(cut -d. -f1 /proc/uptime)" -lt $(($1 * 60)) ]
@@ -183,13 +189,11 @@ for stage in $STAGES; do
   cores)
     step cores-timing bench competitor_timing.py cores-timing --configuration lean \
       --sizes 1 10 --concurrency 1 4 --restarts 1 --warmup-s 0.5 --window-s 1 --compile-shapes 20
-    # the nested comparison names the products Provisa is compared with
-    NESTED=$(printf '%s' "$PRODUCTS" | sed -e 's/--product provisa//')
     # shellcheck disable=SC2086
-    PRODUCTS=$NESTED indexed cores-nested --parts lean wide --forms two_lists --largest 100 \
+    PRODUCTS=$(compared) indexed cores-nested --parts lean wide --forms two_lists --largest 100 \
       --clients 16 --gate-draws 1;;
   nested-smoke)
-    PRODUCTS=$(printf '%s' "$PRODUCTS" | sed -e 's/--product provisa//')
+    PRODUCTS=$(compared)
     index_smoke
     # the restricted role on every product named: with PostGraphile the masked column is left out
     # shellcheck disable=SC2086

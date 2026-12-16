@@ -32,7 +32,6 @@ import subprocess
 import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -694,27 +693,20 @@ class Stack:
         return self.out / "provisa-supervisor.sock"
 
     def _time_provisa(self, begin: Callable[[], None]) -> None:
-        """Run ``begin``, which starts the server, until every worker answers. The server's first
-        process is put in Provisa's cgroup as soon as it exists, before it imports anything: memory
-        is charged to the cgroup a process is in when it takes it and does not move with it."""
+        """Run ``begin``, which starts the server, until every worker answers. The server starts
+        inside Provisa's cgroup (``cl.join_cgroup``), so every process of it begins there: memory
+        is charged to the cgroup a process is in when it takes it, and a worker forked before its
+        parent was moved in stayed outside (the nested smoke of 2026-12-16, pool 10)."""
         # uvicorn with one worker dies of its signal before it removes its socket, and with more it
         # fails to bind over the file: "Address already in use"
         self._supervisor_socket().unlink(missing_ok=True)
         # a new launch id a start, so each start applies the config (REQ-1900)
         self._server._extra_env["PROVISA_LAUNCH_ID"] = str(uuid.uuid4())  # noqa: SLF001
-        before = self._server._proc  # noqa: SLF001
+        path = cl.make_cgroup(PROJECT, self._mem_bytes, cpuset_text(self.plan.product))
+        self.cgroups["provisa"] = path
+        self._server.launch_prefix = cl.join_cgroup(path)
         began = time.perf_counter()
-        with ThreadPoolExecutor(1) as pool:
-            starting = pool.submit(begin)
-            while not starting.done():
-                started = self._server._proc  # noqa: SLF001
-                if started is not None and started is not before:
-                    self.cgroups["provisa"] = cl.place_in_cgroup(
-                        PROJECT, started.pid, self._mem_bytes, cpuset_text(self.plan.product)
-                    )
-                    break
-                time.sleep(0.002)
-            starting.result()
+        begin()
         wait_workers(self._server.base_url, self.workers)
         self.provisa_starts.append(time.perf_counter() - began)
 
