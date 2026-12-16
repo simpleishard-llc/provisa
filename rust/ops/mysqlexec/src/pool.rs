@@ -358,4 +358,34 @@ mod tests {
         assert_eq!(pool.counts(), (1, 0));
         pool.give_back(c);
     }
+
+    fn tls_opts(port: u16, trusted: Vec<Vec<u8>>) -> Opts {
+        Opts { host: "localhost".into(), trusted: Some(trusted), ..opts(port, PASSWORD) }
+    }
+
+    #[test]
+    fn over_tls_the_certificate_is_checked_and_caching_sha2_signs_in_in_full() {
+        let server = fake::start_tls(numbers(3));
+        let pool = Pool::new(tls_opts(server.port, vec![fake::tls::CA.to_vec()]), 1, 1).unwrap();
+        let mut conn = pool.lend(Duration::from_secs(1)).unwrap();
+        assert_eq!(conn.query(b"SELECT n, s FROM t").unwrap().unwrap().rows(), 3);
+        pool.give_back(conn);
+    }
+
+    #[test]
+    fn a_certificate_no_trusted_authority_signed_is_refused() {
+        let server = fake::start_tls(HashMap::new());
+        let Err(Error::Client { code, .. }) = Pool::new(tls_opts(server.port, vec![]), 1, 1) else { panic!("trusted") };
+        assert_eq!(code, crate::cr::SSL_CONNECTION_ERROR);
+    }
+
+    #[test]
+    fn tls_from_a_server_that_offers_none_is_refused() {
+        let server = fake::start("mysql_native_password", HashMap::new());
+        let Err(Error::Client { code, message }) = Pool::new(tls_opts(server.port, vec![fake::tls::CA.to_vec()]), 1, 1)
+        else {
+            panic!("connected without TLS")
+        };
+        assert_eq!((code, message.as_str()), (crate::cr::SSL_CONNECTION_ERROR, "SSL is required but the server doesn't support it"));
+    }
 }
