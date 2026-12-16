@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: e13cf07b-b74f-4578-b64c-b9f2d2c25610
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -229,12 +230,18 @@ def _every_type() -> Any:
     return authored(f"SELECT * FROM {_TABLE} ORDER BY id", "mysql", FORMAT)
 
 
-def _governed() -> Any:
+def _governed(regex: bool = True) -> Any:
     """A read as governance writes it: a regex mask, a constant mask and a truncate mask (the
-    masking module's own expressions), and row rules with string, date and decimal values."""
-    email = build_mask_expression(
-        MaskingRule(MaskType.regex, pattern="^[^@]+", replace="***"), '"t"."email"', "varchar"
+    masking module's own expressions), and row rules with string, date and decimal values.
+    ``regex`` False reads the email through a constant mask: MySQL's lowering of a regex mask
+    calls REGEXP_LIKE, which MariaDB does not have (issue #433, a transpiler defect both drivers
+    meet)."""
+    email_rule = (
+        MaskingRule(MaskType.regex, pattern="^[^@]+", replace="***")
+        if regex
+        else MaskingRule(MaskType.constant, value="***")
     )
+    email = build_mask_expression(email_rule, '"t"."email"', "varchar")
     region = build_mask_expression(
         MaskingRule(MaskType.constant, value="hidden"), '"t"."region"', "varchar"
     )
@@ -262,7 +269,7 @@ def test_every_type_answers_as_pymysql_on_mysql(mysql_port):
 
 @pytest.mark.requires_mariadb
 def test_a_governed_read_answers_as_pymysql_on_mariadb(mariadb_port):
-    _assert_same_answers(mariadb_port, _governed())
+    _assert_same_answers(mariadb_port, _governed(regex=False))
 
 
 def test_a_governed_read_answers_as_pymysql_on_mysql(mysql_port):
