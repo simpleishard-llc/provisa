@@ -40,7 +40,7 @@ from provisa.core.schema_admin import metadata as admin_metadata
 from provisa.core.schema_admin import org_invites, orgs
 from provisa.core.schema_org import metadata as org_metadata
 from tests.integration.test_auth_integration import _FirebaseLikeProvider
-from tests.integration.signin_tables import SIGN_IN_TABLES
+from tests.integration.signin_tables import SIGN_IN_TABLES, stamp_plane
 
 # The middleware here is built without the wiring, so it serves its own default org, root; the app
 # serves root as its own org to match (REQ-1266) -- every request reads that org's runtime.
@@ -70,6 +70,7 @@ def _prepare_sync():
         # tenant tables must exist even though this endpoint reads only the platform plane.
         conn.execute(text(f"SET search_path TO {_TENANT_SCHEMA}"))
         org_metadata.create_all(conn, tables=SIGN_IN_TABLES)
+        stamp_plane(conn)
         conn.execute(text(f"SET search_path TO {_ADMIN_SCHEMA}"))
         admin_metadata.create_all(conn, tables=REGISTRY_TABLES)
         conn.execute(insert(orgs).values(id="acme", name="Acme", created_by="super"))
