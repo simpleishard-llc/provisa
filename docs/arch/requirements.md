@@ -28973,3 +28973,15 @@ Maintainer 2026-12-16, relayed by session 'Yes, send it (Branch)'; post 518 (rel
 **Code:** —
 
 **Tests:** —
+
+## 10. UI & Admin Surfaces
+
+### REQ-2417 · Admin UI {#REQ-2417}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-16, relayed by session 'Yes, send it (Branch)'; post 518 (relates to [REQ-2239](#REQ-2239), [REQ-2408](#REQ-2408), [REQ-2368](#REQ-2368), [REQ-524](#REQ-524), [REQ-2411](#REQ-2411), [REQ-2414](#REQ-2414), [REQ-2416](#REQ-2416)). DIAGRAM AND CHART COMMANDS. Today the UI draws diagrams (Mermaid for query plans; Cytoscape through the one shared component of [REQ-2239](#REQ-2239)) but there are no commands for them and no charting library. Diagram commands are built-in system commands on every query surface, each with an MCP tool of the same name that only calls it, exposing views the UI already draws: lineage (upstream or downstream of a table or column, to a chosen depth); term (a glossary term with its definition, synonyms, related terms and bound columns and tables); erd (tables and relationships for chosen domains or tables, optionally with a saved layout, [REQ-2189](#REQ-2189)); cypher_graph (a network from a Cypher statement's results laid out by Provisa: grouping by label or domain, collapsing large groups, coloring and sizing from graph analytics results, [REQ-2408](#REQ-2408), automatic layout; above the size limit refused by name, never cut short, as [REQ-2368](#REQ-2368)); path (the shortest path between two things); query_plan (how a statement runs); role_rights (a role's effective rights and the grants behind them, as [REQ-2161](#REQ-2161)); product_graph (a data product with its tables, commands and terms, as [REQ-2128](#REQ-2128), in 2D). A chart command takes a query and a description (type line, bar, area, scatter, pie or heatmap; which columns go on which axis; series), and proposes a type from the column types when none is given. All are drawn under the caller's access: only objects the caller can see and rows they can read; masked values stay masked in labels; hidden objects follow the UI's existing rule. What is returned is a drawing description tied to the request, not a picture of the data; in a channel it is a post like any other and each reader sees their own version. Output formats: interactive (the shared component's own format for diagrams, Vega-Lite for charts; Polly draws diagrams with the [REQ-2239](#REQ-2239) component, so they look exactly like the UI); an image (SVG or PNG in the same visual style, drawn in Provisa, for email, documents and image-only clients); Mermaid for small diagrams; and a link to open the view in Provisa. Interactive views reach Claude and ChatGPT through MCP's app extension once current client support is confirmed. The commands are usable in Polly, from any MCP client, by bots and as content for the send email command ([REQ-2416](#REQ-2416)).
+
+**Code:** —
+
+**Tests:** —
