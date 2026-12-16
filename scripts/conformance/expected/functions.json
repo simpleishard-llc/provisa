@@ -13,7 +13,7 @@
     "refused_by_name": 203
    },
    "edge": {
-    "served": 1990,
+    "served": 1999,
     "wrong_answer": 0,
     "engine_error": 103,
     "documented_limit": 0
@@ -28,7 +28,7 @@
     "refused_by_name": 203
    },
    "edge": {
-    "served": 1986,
+    "served": 1995,
     "wrong_answer": 0,
     "engine_error": 103,
     "documented_limit": 0
@@ -112,13 +112,13 @@
   "mariadb": {
    "total": 3319,
    "base": {
-    "passed": 899,
+    "passed": 908,
     "wrong_answer": 126,
     "engine_error": 424,
     "refused_by_name": 781
    },
    "edge": {
-    "served": 636,
+    "served": 641,
     "wrong_answer": 233,
     "engine_error": 34,
     "documented_limit": 0
@@ -142,13 +142,13 @@
   "mysql": {
    "total": 3319,
    "base": {
-    "passed": 915,
+    "passed": 924,
     "wrong_answer": 124,
     "engine_error": 410,
     "refused_by_name": 781
    },
    "edge": {
-    "served": 620,
+    "served": 625,
     "wrong_answer": 256,
     "engine_error": 43,
     "documented_limit": 0
@@ -232,13 +232,13 @@
   "tidb": {
    "total": 3319,
    "base": {
-    "passed": 918,
+    "passed": 927,
     "wrong_answer": 123,
     "engine_error": 408,
     "refused_by_name": 781
    },
    "edge": {
-    "served": 621,
+    "served": 626,
     "wrong_answer": 256,
     "engine_error": 45,
     "documented_limit": 0
