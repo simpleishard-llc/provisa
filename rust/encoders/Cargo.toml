@@ -1,7 +1,8 @@
 # REQ-2194: provisa._encoders, the one extension module provisa's wheel carries. Each encoder crate is a
 # submodule of it: pgwire (rust/pgwire), grpc (rust/encoders/grpc) and json (rust/encoders/json:
 # GraphQL, REST, JSON:API and OData). REQ-2404: each compiled operation of the warm request path is
-# one too (rust/ops: token, plans, bind, pgexec, audit, redis, http_graphql, listener; docs/arch/compiled-operations.md).
+# one too (rust/ops: token, plans, bind, pgexec, audit, redis, http_graphql, listener, mysqlexec;
+# docs/arch/compiled-operations.md).
 # setuptools-rust builds it (pyproject.toml [tool.setuptools-rust]); this crate is the build root,
 # so its profile and its Cargo.lock are the ones every wheel is built with.
 [workspace]
@@ -36,6 +37,8 @@ ops_audit = { path = "../ops/audit", features = ["python"] }
 ops_redis = { path = "../ops/redis", features = ["python"] }
 ops_http_graphql = { path = "../ops/http_graphql", features = ["python"] }
 ops_listener = { path = "../ops/listener", features = ["python"] }
+# REQ-2415: the MySQL driver in Rust, provisa._encoders.mysqlexec.
+ops_mysqlexec = { path = "../ops/mysqlexec", features = ["python"] }
 
 [profile.release]
 lto = "fat"

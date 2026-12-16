@@ -16,6 +16,7 @@ pub mod auth;
 pub mod conn;
 pub mod pool;
 pub mod result;
+pub mod value;
 pub mod wire;
 
 #[cfg(test)]

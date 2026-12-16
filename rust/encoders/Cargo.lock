@@ -920,6 +920,7 @@ dependencies = [
  "ops_bind",
  "ops_http_graphql",
  "ops_listener",
+ "ops_mysqlexec",
  "ops_pgexec",
  "ops_plans",
  "ops_redis",

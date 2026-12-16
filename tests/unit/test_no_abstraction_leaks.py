@@ -225,6 +225,9 @@ OWNERS: dict[str, set[str]] = {
     # thread-safe pool per source (every request runs on its own thread).
     "pymysql": {
         "provisa/executor/drivers/mysql.py",
+        # REQ-2415: the Rust driver writes a statement's values with PyMySQL's escaping and
+        # raises PyMySQL's errors, so its answers and failures are the PyMySQL driver's.
+        "provisa/executor/drivers/mysql_rust.py",
     },
     "pyodbc": {
         "provisa/executor/drivers/sqlserver.py",
