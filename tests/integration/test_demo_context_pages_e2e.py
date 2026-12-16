@@ -188,10 +188,12 @@ def test_a_search_by_meaning_finds_rows_and_a_document_passage(instance: Instanc
         )
 
     answered("people worried about noise", "animal_breeds", "vocal temperament")
+    # The snippet opens at the first question word the passage holds in any dictionary form
+    # (REQ-2282): "best", a form of "good", in the placing rule's sentence on Siamese cats.
     answered(
         "good choice for someone who has never owned a pet",
         "shelter_library_sections",
-        "Match the adopter",
+        "settle best with someone who has kept cats before",
     )
 
 
