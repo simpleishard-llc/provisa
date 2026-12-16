@@ -758,11 +758,23 @@ RULE_FREE = trusted_mark("provisa_rule_free")  # REQ-039: keyed
 
 
 def _registered_relations(ctx: CompilationContext) -> frozenset[tuple[str, str]]:
-    """Each registered table's ``(schema, name)``, physical and semantic, in lower case."""
+    """Each registered table's ``(schema, name)``, physical and semantic, in lower case: every
+    table of the role's surface, and every table of ``ctx.registry`` -- served to the role or not
+    -- at its physical relation and its stored names. The lowering lowers a table outside the
+    surface to its own physical relation (:func:`physical_relations`), so one a later stage brings
+    in bare is judged as a served one is, never read there with no rule (REQ-1366)."""
+    from provisa.compiler.naming import domain_to_sql_name
+
     keys = [
         k for m in _all_table_metas(ctx) for k in (_key(m, use_catalog=False), _semantic_key(m))
     ]
-    return frozenset((schema.lower(), name.lower()) for _, schema, name in keys)
+    pairs = {(schema, name) for _, schema, name in keys}
+    for held in ctx.registry:
+        pairs.add((held.schema, held.physical))
+        pairs.add((held.schema, held.table))
+        if held.domain_id:
+            pairs.add((domain_to_sql_name(held.domain_id), held.table))
+    return frozenset((schema.lower(), name.lower()) for schema, name in pairs)
 
 
 def refuse_ungoverned_reads(tree: exp.Expr, ctx: CompilationContext) -> None:  # REQ-039, REQ-203
