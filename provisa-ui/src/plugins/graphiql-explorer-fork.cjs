@@ -1151,6 +1151,11 @@ var AbstractArgView = function (_React$PureComponent4) {
             style: { cursor: 'pointer' },
             onClick: function onClick(event) {
               var shouldAdd = !argValue;
+              // A required argument (or input field) stays given: the schema refuses the field
+              // without it, so the explorer never builds that query.
+              if (!shouldAdd && isRequiredArgument(arg)) {
+                return;
+              }
               if (shouldAdd) {
                 _this6.props.addArg(true);
               } else {
