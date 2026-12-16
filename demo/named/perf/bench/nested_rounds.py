@@ -40,6 +40,7 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
+import cores
 import margin as mg
 import nested_forms as nf
 from nested_report import table
@@ -443,6 +444,7 @@ def report(
         cpus, rows = scaling_rows(scaling)
         out += [f"## By CPUs, indexed ({len(scaling)} rounds)", ""]
         out += table(["Form", "Clients", "", "", *(f"{n} CPUs" for n in cpus)], rows)
+        out += ["", *cores.lines(r for p in scaling for r in p["cores_by_cpus"].values())]
     if before is not None and after is not None:
         rows = []
         for case, rates in slower_then(before, after).items():
@@ -477,6 +479,9 @@ def report(
     out += ["## The SQL Provisa sends as the tables' owner and as a role that may only read", ""]
     readers = {d: read(directories[d], "reader") for d in DATABASES}
     out += table(["Database", "Form", "Children are read", "The same SQL"], reader_rows(readers))
+    proven = [*every, *[p for parts in wide.values() for p in parts], *aggregate, *pools]
+    proven += [p for parts in (*plans.values(), *readers.values()) for p in parts]
+    out = cores.under_tables(out, cores.lines(cores.of_part(p) for p in proven))
     return "\n".join(out) + "\n"
 
 

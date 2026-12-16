@@ -33,6 +33,13 @@ if (!connectionString) {
   throw new Error("DATABASE_URL is not set: PostGraphile has no database to serve");
 }
 
+// Each PM2 instance's pool: the bench sizes it so the instances together hold the pool the other
+// products hold (REQ-2396, amended 81c82cd1a7; start.sh refuses to start without it).
+const poolMax = Number(process.env.BENCH_POOL_MAX);
+if (!Number.isInteger(poolMax) || poolMax < 1) {
+  throw new Error(`BENCH_POOL_MAX is "${process.env.BENCH_POOL_MAX}": expected a whole number of connections`);
+}
+
 const governed = switchOn("BENCH_GOVERNANCE");
 
 /** @type {GraphileConfig.Plugin} */
@@ -69,7 +76,7 @@ const preset = {
     makePgSmartTagsFromFilePlugin(new URL("./postgraphile.tags.json5", import.meta.url).pathname),
     ...(switchOn("BENCH_QUERY_LOG") ? [queryLogPlugin] : []),
   ],
-  pgServices: [makePgService({ connectionString, schemas: ["public"] })],
+  pgServices: [makePgService({ connectionString, schemas: ["public"], poolConfig: { max: poolMax } })],
   schema: { connectionFilterRelations: true },
   grafserv: { host: "0.0.0.0", port: 5678, graphiql: false, watch: false },
   grafast: { explain: false, ...(governed ? { context: governedContext } : {}) },
