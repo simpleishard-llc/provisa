@@ -346,13 +346,17 @@ class _Serving:
 
     def _cancel(self) -> None:
         """Until the adapter stops: the statement of each run of Python's whose client left is
-        cancelled through its driver, as Python's own request's is (``ClientWatch``)."""
+        cancelled through its driver, as Python's own request's is (``ClientWatch``), and each run
+        no thread took in time is told what its source's pool says (:func:`_untaken`), off the
+        listener's thread."""
         from provisa.core.request_deadline import CLIENT_DISCONNECTED
 
         while True:
             last = self._stopping.is_set()
             for deadline in self.adapter.take_cancelled(0.0 if last else _TEND_S):
                 deadline.expire(CLIENT_DISCONNECTED)
+            for job, wait_s in self.adapter.take_untaken():
+                _untaken(job, wait_s)
             if last:
                 return
 
@@ -1244,6 +1248,18 @@ class _DriverRead:
         """What the source's pool tells a borrower that waited ``wait_s`` for a connection: a
         run no thread took in as long is answered so (REQ-2404), as Python's own path is."""
         return self.driver.no_connection(wait_s)
+
+
+def _untaken(job: Any, wait_s: float) -> None:  # noqa: ANN401 -- http_graphql.Job
+    """A run no thread of its line took in ``wait_s``, as long as its source's pool has a borrower
+    wait for a connection: its request raises what the pool raises at such a borrower
+    (``_DriverRead.no_connection``), as Python's own path does (REQ-2404)."""
+    read: _DriverRead = job.reader
+    try:
+        error = read.no_connection(wait_s)
+    except Exception as exc:  # noqa: BLE001 -- what failed in saying it is what the request raises
+        error = exc
+    job.raised(str(error), error)
 
 
 class _Unwritten(Exception):  # noqa: N818 -- what it says, not an error's name

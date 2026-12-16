@@ -238,7 +238,12 @@ class Adapter:
 
     def take_cancelled(self, timeout_s: float) -> list[Any]:
         """The deadlines of the runs of Python's whose clients left, for Python to end: waiting
-        at most ``timeout_s`` for one."""
+        at most ``timeout_s`` for one, or for a run to tell (:meth:`take_untaken`)."""
+
+    def take_untaken(self) -> list[tuple[Job, float]]:
+        """Each run no thread of its line took in as long as its source's pool has a borrower
+        wait, with the seconds it waited: Python tells it what the pool says to such a borrower
+        (:meth:`Job.raised`)."""
 
     def take_returned(self, timeout_s: float) -> list[Any]:
         """The connections to give back to psycopg's pool, waiting at most ``timeout_s`` for

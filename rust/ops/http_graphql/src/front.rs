@@ -182,11 +182,12 @@ pub struct Started {
 pub trait Cancel: Send {
     /// Its statement is cancelled through its driver, as Python cancels one whose client left.
     fn cancel(&self, why: Cancelled);
-    /// When no thread of Python's has taken it, none ever will: the exception the source's pool
-    /// raises at a borrower that waited as long for a connection, and what it says. None once
-    /// taken, or when a thread of the line is free to take it now (its wait ended at a deadline
-    /// that came first): Python's own wait for a connection bounds the rest.
-    fn untaken(&self) -> Option<(String, Thrown)>;
+    /// When no thread of Python's has taken it, none ever will: it is told, as its last part, the
+    /// exception the source's pool raises at a borrower that waited as long for a connection.
+    /// False once taken, or when a thread of the line is free to take it now (its wait ended at a
+    /// deadline that came first): Python's own wait for a connection bounds the rest. Python is
+    /// not called here.
+    fn untaken(&self) -> bool;
 }
 
 /// A source's statements run by its Python driver, on threads of Python's, through its own pool.

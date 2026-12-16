@@ -81,6 +81,13 @@ impl Stopped {
         }
     }
 
+    /// Whether it is the field's own failure, which Python's own path answers in the answer's
+    /// errors once the field's first batch of rows is read (cache/parts.py, `_guarded`); any other
+    /// ends the request.
+    fn is_fields(&self) -> bool {
+        matches!(self, Self::Refused(_) | Self::Raised(..) | Self::Source(Failure::Server(_) | Failure::Lost(_)))
+    }
+
     /// What the answer says of the field, in Python's words; None when the request itself is over.
     fn said(self) -> Option<String> {
         match self {
@@ -198,6 +205,7 @@ impl Adapter {
         let mut source = Source {
             connection: None,
             batch_rows: front.batch_rows,
+            read: 0,
             // Whether a row limit cut the answer is said in its head, once every row is read: one
             // that may be cut is held whole. Python keeps none whose rows may pass a batch.
             holds: fields.iter().any(|field| field.cut_at.is_some()),
@@ -215,6 +223,7 @@ impl Adapter {
             }
             sending.text.extend_from_slice(&field.open);
             let from = sending.document();
+            source.read = 0;
             let answered = match (ready, &field.run) {
                 (Ready::Pg(statement, values), Run::Pg { connections, encoder }) => {
                     source.answered(field, connections, encoder, statement, values, limits, sending).await
@@ -234,7 +243,10 @@ impl Adapter {
                     }
                     (200, Some(read))
                 }
-                Err(stopped) if !sending.begun => return Err(stopped.short(at)),
+                // Python's own path fails the request at a failure before the field's first
+                // batch of rows is read whole (`Unanswered`), and answers one after it in the
+                // answer's errors, sent or not.
+                Err(stopped) if !(sending.begun || source.past_first(&stopped)) => return Err(stopped.short(at)),
                 Err(stopped) => {
                     match stopped.said() {
                         Some(said) => {
@@ -367,6 +379,8 @@ struct Source {
     /// an answer already begun does not wait for another.
     connection: Option<Connection>,
     batch_rows: u64,
+    /// The rows of the field being read that were given and written.
+    read: u64,
     /// Nothing is sent before the last row is read.
     holds: bool,
 }
@@ -429,7 +443,7 @@ impl Source {
     /// Writes the statement's rows as they arrive, sending what is written once the answer can no
     /// longer be taken back. How many there were.
     async fn rows<C: Client>(
-        &self,
+        &mut self,
         running: &mut Running,
         mut writer: Box<dyn Writing>,
         limits: &mut Limits<'_, C>,
@@ -443,6 +457,7 @@ impl Source {
             };
             read += writer.count(&rows);
             writer = push(writer, Arc::new(rows), sending).await?;
+            self.read = read;
             if last {
                 return Ok((writer, read));
             }
@@ -489,12 +504,11 @@ impl Source {
                 }
                 // It waited for a connection as long as Python's pool has a borrower wait: it is
                 // answered as Python's own path answers that borrower.
+                // Untaken, it is told so as its last part.
                 () = sleep_until(taken_by.into()), if waiting => {
                     waiting = false;
-                    match run.untaken() {
-                        Some((said, error)) => return Err(Stopped::Raised(said, error)),
-                        None => continue,
-                    }
+                    run.untaken();
+                    continue;
                 }
                 // Taken, it is not ended here at its deadline: Python runs it under that deadline
                 // (its statement cancelled, its thread raised in) and says how it ended, as its own
@@ -503,6 +517,7 @@ impl Source {
             };
             match part {
                 Some(Part::Text(text, read)) => {
+                    self.read = read;
                     sending.text.extend_from_slice(&text);
                     if !self.holds && sending.is_due(read > self.batch_rows) {
                         sending.send(limits).await.map_err(|why| {
@@ -533,6 +548,11 @@ impl Source {
                 None => return Err(Stopped::Python),
             }
         }
+    }
+
+    /// Whether `stopped` is the field's own failure after its first batch of rows was read whole.
+    fn past_first(&self, stopped: &Stopped) -> bool {
+        self.read >= self.batch_rows && stopped.is_fields()
     }
 
     /// The request reads nothing more.

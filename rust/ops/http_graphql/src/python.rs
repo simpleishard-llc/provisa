@@ -40,7 +40,7 @@ mod here {
 
     use crate::{
         json, Adapter, Ask, Cached, Cancel, Connection, Connections, Encoder, Fault, Field, Front, HitHeaders, Org,
-        Part, Pending, Reads, Recorder, Run, Said, Secured, Seen, Served, Started, Statements, Thrown, Tracer,
+        Part, Pending, Reads, Recorder, Run, Said, Secured, Seen, Served, Started, Statements, Tracer,
         Unwritten, Writing,
     };
 
@@ -138,23 +138,46 @@ mod here {
         }
     }
 
-    /// The deadlines of Python's runs whose clients left, for Python to end (`take_cancelled`).
+    /// What Python's cancelling thread does for the adapter: end the deadlines of Python's runs
+    /// whose clients left (`take_cancelled`), and tell each run no thread took in time what the
+    /// source's pool says to a borrower that waited as long (`take_untaken`), with the seconds it
+    /// waited. Neither is done on the listener's thread, which never takes the GIL.
     #[derive(Default)]
     struct Cancels {
-        held: Mutex<Vec<Py<PyAny>>>,
+        held: Mutex<Ended>,
         any: Condvar,
     }
 
+    #[derive(Default)]
+    struct Ended {
+        deadlines: Vec<Py<PyAny>>,
+        untaken: Vec<(Job, f64)>,
+    }
+
     impl Cancels {
+        fn held(&self) -> std::sync::MutexGuard<'_, Ended> {
+            self.held.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
         fn put(&self, deadline: Py<PyAny>) {
-            self.held.lock().unwrap_or_else(PoisonError::into_inner).push(deadline);
+            self.held().deadlines.push(deadline);
             self.any.notify_one();
         }
 
+        fn tell(&self, job: Job, wait_s: f64) {
+            self.held().untaken.push((job, wait_s));
+            self.any.notify_one();
+        }
+
+        /// The deadlines to end, waiting at most `timeout` for one or a run to tell.
         fn take(&self, timeout: Duration) -> Vec<Py<PyAny>> {
-            let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-            let waited = self.any.wait_timeout_while(held, timeout, |held| held.is_empty());
-            mem::take(&mut *waited.unwrap_or_else(PoisonError::into_inner).0)
+            let held = self.held();
+            let waited = self.any.wait_timeout_while(held, timeout, |held| held.deadlines.is_empty() && held.untaken.is_empty());
+            mem::take(&mut waited.unwrap_or_else(PoisonError::into_inner).0.deadlines)
+        }
+
+        fn take_untaken(&self) -> Vec<(Job, f64)> {
+            mem::take(&mut self.held().untaken)
         }
     }
 
@@ -182,9 +205,8 @@ mod here {
         begun: Arc<Mutex<Begun>>,
         /// The line it waits in.
         line: Arc<Runs>,
-        /// What runs the statement: http_graphql._DriverRead, which says what its source's pool
-        /// raises at a borrower that waited `wait_s` for a connection.
-        reader: Arc<Py<PyAny>>,
+        /// How long it waits to be taken: what its source's pool says to a borrower that waited
+        /// as long names it.
         wait_s: f64,
     }
 
@@ -208,12 +230,12 @@ mod here {
             }
         }
 
-        fn untaken(&self) -> Option<(String, Thrown)> {
-            {
-                let jobs = self.line.held();
+        fn untaken(&self) -> bool {
+            let told = {
+                let mut jobs = self.line.held();
                 let mut begun = self.begun.lock().unwrap_or_else(PoisonError::into_inner);
                 if begun.taken {
-                    return None;
+                    return false;
                 }
                 // A thread of the line is free for it, and takes it now: its wait ended only
                 // because the request's deadline came before any thread could, the request having
@@ -223,22 +245,19 @@ mod here {
                 let free = self.line.free.load(Ordering::Relaxed);
                 let at = jobs.iter().position(|job| Arc::ptr_eq(&job.begun, &self.begun));
                 if at.is_some_and(|at| at < free) {
-                    return None;
+                    return false;
                 }
                 begun.left = true;
+                // Not in the line: the line was closed, and the run's parts end without a word.
+                at.and_then(|at| jobs.remove(at))
+            };
+            match told {
+                Some(job) => {
+                    self.line.cancels.tell(job, self.wait_s);
+                    true
+                }
+                None => false,
             }
-            Python::with_gil(|py| {
-                let error = match self.reader.call_method1(py, "no_connection", (self.wait_s,)) {
-                    Ok(error) => error,
-                    // What failed in saying it is what the request raises.
-                    Err(failed) => failed.into_value(py).into_any(),
-                };
-                let said = match error.bind(py).str() {
-                    Ok(said) => said.to_string(),
-                    Err(failed) => failed.to_string(),
-                };
-                Some((said, Box::new(error) as Thrown))
-            })
         }
     }
 
@@ -295,7 +314,7 @@ mod here {
             }
             line.any.notify_one();
             let wait_s = taken_by.saturating_duration_since(Instant::now()).as_secs_f64();
-            let asked = Asked { begun, line: line.clone(), reader: self.reader.clone(), wait_s };
+            let asked = Asked { begun, line: line.clone(), wait_s };
             Some(Started { parts: given, run: Box::new(asked), taken_by })
         }
 
@@ -946,11 +965,18 @@ mod here {
         }
 
         /// The deadlines of the runs of Python's whose clients left, for Python to end: waiting at
-        /// most `timeout_s` for one.
+        /// most `timeout_s` for one, or for a run to tell (`take_untaken`).
         fn take_cancelled(&self, py: Python<'_>, timeout_s: f64) -> PyResult<Vec<Py<PyAny>>> {
             let timeout = seconds("timeout_s", timeout_s)?;
             let cancels = self.3.clone();
             Ok(py.allow_threads(move || cancels.take(timeout)))
+        }
+
+        /// Each run no thread of its line took in as long as its source's pool has a borrower
+        /// wait, with the seconds it waited: Python tells it what the pool says to such a borrower
+        /// (`PyJob.raised`).
+        fn take_untaken(&self) -> Vec<(PyJob, f64)> {
+            self.3.take_untaken().into_iter().map(|(job, wait_s)| (PyJob(Mutex::new(Some(job))), wait_s)).collect()
         }
 
         /// The connections to give back to psycopg's pool, waiting at most `timeout_s` for one.
@@ -1021,7 +1047,7 @@ mod here {
             let until = Instant::now() + Duration::from_secs(30);
             let reader = Arc::new(py.None());
             let job = Job { reader: reader.clone(), values: Vec::new(), until, parts, begun: begun.clone() };
-            let asked = Asked { begun, line, reader, wait_s: 10.0 };
+            let asked = Asked { begun, line, wait_s: 10.0 };
             (PyJob(Mutex::new(Some(job))), asked, cancels, given)
         }
 
@@ -1074,15 +1100,32 @@ mod here {
         }
 
         #[test]
-        fn a_run_no_thread_took_in_time_runs_nothing_and_its_request_is_given_an_exception() {
+        fn a_run_no_thread_took_in_time_runs_nothing_and_is_told_so_without_the_gil() {
             pyo3::prepare_freethreaded_python();
             Python::with_gil(|py| {
-                let (job, asked, _cancels, _given) = asked(py);
-                // The reader here says nothing of a pool: what failed in asking it is given.
-                let (said, thrown) = py.allow_threads(|| asked.untaken()).expect("never taken");
-                assert!(said.contains("no_connection"), "{said}");
-                assert!(thrown.downcast::<Py<PyAny>>().is_ok());
-                assert!(!job.begin(py.None()));
+                let line = runs();
+                let lined = Lined { line: line.clone(), reader: Arc::new(py.None()) };
+                let started = lined.start(Vec::new(), Instant::now() + Duration::from_secs(30)).expect("the line is open");
+                let (run, mut parts) = (started.run, started.parts);
+                // Told on the listener's thread while Python holds the GIL here, and never lets it go.
+                let (sent, got) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let told = run.untaken();
+                    sent.send((told, run)).expect("sent");
+                });
+                let (told, run) = got.recv_timeout(Duration::from_secs(5)).expect("untaken waited for the GIL");
+                assert!(told, "never taken");
+                assert!(PyLine(line.clone()).take(py, 0.0).expect("take").is_none(), "left in its line");
+                // Python's cancelling thread tells it what the pool says, as its last part.
+                let mut untaken = line.cancels.take_untaken();
+                let (job, wait_s) = untaken.pop().expect("told");
+                assert!(untaken.is_empty());
+                assert!((9.0..=10.0).contains(&wait_s), "{wait_s}");
+                let job = PyJob(Mutex::new(Some(job)));
+                let error = PyValueError::new_err("no connection returned").into_value(py).into_any();
+                assert!(job.raised(py, "no connection returned".into(), error));
+                assert!(matches!(parts.try_recv(), Ok(Part::Raised { said, .. }) if said == "no connection returned"));
+                drop(run);
             });
         }
 
@@ -1092,7 +1135,7 @@ mod here {
             Python::with_gil(|py| {
                 let (job, asked, _cancels, _given) = asked(py);
                 job.held().as_ref().expect("held").begun.lock().expect("begun").taken = true;
-                assert!(py.allow_threads(|| asked.untaken()).is_none());
+                assert!(!py.allow_threads(|| asked.untaken()));
                 assert!(job.begin(py.None()));
             });
         }
@@ -1111,7 +1154,7 @@ mod here {
                 assert!(started.taken_by <= Instant::now(), "its wait ends at its deadline");
                 let run = started.run;
                 let (untaken, run) = py.allow_threads(move || (run.untaken(), run));
-                assert!(untaken.is_none(), "told no connection");
+                assert!(!untaken, "told no connection");
                 line.free.fetch_sub(1, Ordering::Relaxed);
                 let taken = PyLine(line).take(py, 0.0).expect("take").expect("the run is still given");
                 assert!(taken.begin(py.None()));
@@ -1128,8 +1171,8 @@ mod here {
                 let started = lined.start(Vec::new(), Instant::now()).expect("the line is open");
                 let run = started.run;
                 let (untaken, run) = py.allow_threads(move || (run.untaken(), run));
-                let (said, _) = untaken.expect("never taken");
-                assert!(said.contains("no_connection"), "{said}");
+                assert!(untaken, "never taken");
+                assert_eq!(line.cancels.take_untaken().len(), 1);
                 assert!(PyLine(line).take(py, 0.0).expect("take").is_none());
                 drop(run);
             });
