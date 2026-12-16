@@ -65,10 +65,21 @@ _TEND_S = 0.5
 
 _FAILURE_HEADER = "x-provisa-kept-failure"
 
-#: Two values no compiler special-cases, for each kind of value a kept read binds.
+#: Two values of each kind a kept read binds. A text's second is an ISO timestamp (REQ-1877,
+#: amended 2026-12-14): a place where the compiler reads a date apart from other text, a column
+#: of no registered type, compiles it apart from the first, so a value there is never bound.
 _PROBES: dict[type, tuple[Any, Any]] = {
     int: (1_073_741_789, 1_073_741_783),
-    str: ("provisa first probe", "provisa second probe"),
+    str: ("provisa first probe", "2001-02-03T04:05:06.7+08:00"),
+}
+#: The types of a variable a kept read may bind, each with the type the binder holds its value
+#: as: a date or a timestamp is sent as text, which the statement casts to its column's type.
+_BOUND_TYPES = {
+    "Int": "Int",
+    "String": "String",
+    "ID": "ID",
+    "Date": "String",
+    "DateTime": "String",
 }
 #: The conditions whose value reaches the statement as one bound parameter and nowhere else, under
 #: the name each naming convention gives them.
@@ -966,17 +977,26 @@ def _places(
         for place, (own, other) in enumerate(zip(values, others)):
             if type(own) is type(other) and own == other:
                 continue
-            if type(own) is not type(value) or own != value:
-                return None
-            if type(other) is not type(probe) or other != probe:
+            if not _spells(own, value) or not _spells(other, probe):
                 return None
             places.append((at, place))
     return places or None
 
 
+def _spells(bound: Any, value: Any) -> bool:
+    """Whether the compiler bound ``value`` as ``bound``: itself, or a timestamp with a space for
+    its 'T' (``sql_where.timestamp_text``). A kept read binds the value as it is sent: it runs on
+    PostgreSQL, whose cast reads the two alike."""
+    from provisa.compiler.sql_where import timestamp_text
+
+    if type(bound) is not type(value):
+        return False
+    return bound == value or (isinstance(value, str) and bound == timestamp_text(value))
+
+
 def _compared(document: Any) -> tuple[dict[str, str], set[int]]:
-    """The variables of type Int, String or ID that ``document`` only compares a column with,
-    each with its type; and where each Int or String written in its text that it compares a
+    """The variables of a type a kept read binds (``_BOUND_TYPES``) that ``document`` only
+    compares a column with, each with the type its value is bound as; and where each Int or String written in its text that it compares a
     column with begins."""
     from graphql import Visitor, visit
     from graphql.language import ast as gql
@@ -1003,8 +1023,8 @@ def _compared(document: Any) -> tuple[dict[str, str], set[int]]:
     class _Uses(Visitor):
         def enter_variable_definition(self, node: Any, *_: Any) -> None:
             kind = node.type.type if isinstance(node.type, gql.NonNullTypeNode) else node.type
-            if isinstance(kind, gql.NamedTypeNode) and kind.name.value in ("Int", "String", "ID"):
-                declared[node.variable.name.value] = kind.name.value
+            if isinstance(kind, gql.NamedTypeNode) and kind.name.value in _BOUND_TYPES:
+                declared[node.variable.name.value] = _BOUND_TYPES[kind.name.value]
 
         def enter_variable(
             self, node: Any, _key: Any, parent: Any, _path: Any, ancestors: Any

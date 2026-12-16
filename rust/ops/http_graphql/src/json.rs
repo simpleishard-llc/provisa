@@ -65,24 +65,19 @@ pub fn body(text: &[u8]) -> Option<Body<'_>> {
     Some(Body { query, operation, variables, written })
 }
 
-/// The value of a variable that is bound, not compiled into the statement: a GraphQL Int, or a
-/// text the compiler does not read as a date. None: the statement depends on the value itself.
+/// The value of a variable that may be bound, not compiled into the statement: a GraphQL Int, or
+/// a text, a date's included (REQ-1877, amended 2026-12-14: one the compiler reads apart from
+/// other text is in the plan's key, never bound). None: the statement depends on the value itself.
 pub fn bindable(text: &str) -> Option<Value> {
     if text.starts_with('"') {
         let text = Reader { text, at: 0 }.string()?;
-        return (!dated(&text)).then(|| Value::Text(text.into()));
+        return Some(Value::Text(text.into()));
     }
     let whole = text.strip_prefix('-').unwrap_or(text);
     if text == "-0" || !whole.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     text.parse::<i32>().ok().map(|n| Value::Int(n.into()))
-}
-
-/// Whether the compiler may write the text as a TIMESTAMP literal (sql_where._ISO_DATE_RE, whose
-/// digits are any script's): four characters and a hyphen begin every one.
-pub(crate) fn dated(text: &str) -> bool {
-    text.chars().nth(4) == Some('-')
 }
 
 /// `text` as a JSON string, as orjson writes one.
@@ -413,7 +408,8 @@ mod tests {
         assert_eq!(bindable("142"), Some(Value::Int(142)));
         assert_eq!(bindable("-7"), Some(Value::Int(-7)));
         assert_eq!(bindable(r#""a\nb""#), Some(Value::Text("a\nb".into())));
-        for text in ["-0", "-", "2147483648", "1.0", "1e3", "null", "true", "[1]", r#""2024-01-01""#] {
+        assert_eq!(bindable(r#""2024-01-01T10:00:00Z""#), Some(Value::Text("2024-01-01T10:00:00Z".into())));
+        for text in ["-0", "-", "2147483648", "1.0", "1e3", "null", "true", "[1]"] {
             assert_eq!(bindable(text), None, "{text}");
         }
     }

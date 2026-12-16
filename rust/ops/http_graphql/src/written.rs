@@ -7,11 +7,10 @@
 // `_LITERAL` and `_value_of`): a string with no quote, backslash or control character but a tab,
 // a number as GraphQL's grammar writes one that is not part of a name, an integer within 32 bits.
 // A document with a block string has none: what one says is not the text between its quotes. A
-// string the compiler may write as a TIMESTAMP literal stays in the text (json.rs, `dated`).
+// date, a timestamp or a UUID is a value too (amended 2026-12-14, DATES, TIMESTAMPS AND UUIDS ARE
+// VALUES TOO): the compiler binds it as its column's type, and one it reads is in the plan's key.
 
 use std::ops::Range;
-
-use crate::json::dated;
 
 /// Where each value written in `query` stands, in order.
 pub fn written(query: &str) -> Vec<Range<usize>> {
@@ -30,7 +29,7 @@ pub fn written(query: &str) -> Vec<Range<usize>> {
             }
             b'"' => {
                 let (end, clean) = string(text, at);
-                if clean && !dated(&query[at + 1..end - 1]) {
+                if clean {
                     out.push(at..end);
                 }
                 at = end;
@@ -135,7 +134,6 @@ mod tests {
             r#"{ a(z: "a\"b") { id } }"#,
             r#"{ a(z: "a\nb") { id } }"#,
             "{ a(z: \"a\u{1}b\") { id } }",
-            r#"{ a(z: "2024-01-01") { id } }"#,
             "{ a(n: 2147483648) { id } }",
             "{ a(n: 007) { id } }",
             "{ a(n: 1x) { id } }",
@@ -150,5 +148,14 @@ mod tests {
         }
         assert_eq!(values("{ a(n: 2147483647, m: -2147483648) { id } }"), ["2147483647", "-2147483648"]);
         assert_eq!(values(r#"{ a(z: "a\"b", n: 3) { id } }"#), ["3"]);
+    }
+
+    #[test]
+    fn a_date_a_timestamp_and_a_uuid_are_values() {
+        let query = r#"{ a(where: {d: {_lt: "2024-01-01"}, t: {_gte: "2024-01-01T10:00:00.5+05:30"}, u: {_eq: "00000000-0000-0000-0000-000000000007"}}) { id } }"#;
+        assert_eq!(
+            values(query),
+            [r#""2024-01-01""#, r#""2024-01-01T10:00:00.5+05:30""#, r#""00000000-0000-0000-0000-000000000007""#]
+        );
     }
 }
