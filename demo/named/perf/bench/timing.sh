@@ -19,6 +19,8 @@
 # with it and one or two without, the many parents, every statement's plan, the pool sizes and three rounds
 # of the table by CPUs. nested_rounds.py makes its tables. "raw" is raw_bench.py: Provisa's HTTP
 # GraphQL read against the statement it sent PostgreSQL, run straight against PostgreSQL by pgbench.
+# "raw-sources" is raw_sources.py, the same on MySQL, SQL Server and Oracle as direct sources and on
+# PostgreSQL as the engine, one step a target (SQL Server's and Oracle's figures stay internal).
 # "cores" is the smoke of every core used (REQ-2396, amended 2026-12-15; cores.py): the flat timing
 # smoke over the products named, each proven in a saturating warm-up to use every CPU of its cpuset
 # before it is timed, then the nested forms two_lists and parents_children at 16 clients against
@@ -33,8 +35,9 @@
 #                                   [--months '2024-01'] [--product P ...]
 #                                   [--stages 'lean observed' | features | roles | pgjson | scaling | nested |
 #                                             nested-detail | nested-scaling | nested-index | raw |
-#                                             cores | nested-smoke]
+#                                             raw-sources | cores | nested-smoke]
 #                                   [--product-ref SHA] [--parts 'restricted audited']
+#                                   [--targets 'pg-engine oracle'] (raw-sources: some targets)
 #
 # --product-ref times the product of another commit (provisa/, rust/ and what they depend on) with
 # the bench of --ref: the same run before and after a change. --parts makes only some tables of the
@@ -53,7 +56,7 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 SPOT_BENCH=${SPOT_BENCH:-$HOME/.provisa-agent/lead/spot-template/spot-bench.sh}
-REF=""; MACHINE=n2-standard-16; MEM_LIMIT=16g; MONTHS="2024-01"; PRODUCTS=""; PRODUCT_REF=""; STAGES="lean observed"
+RAW_TARGETS=""; REF=""; MACHINE=n2-standard-16; MEM_LIMIT=16g; MONTHS="2024-01"; PRODUCTS=""; PRODUCT_REF=""; STAGES="lean observed"
 PARTS="lean restricted audited compile flags statements"
 SOME=""  # --parts was given
 while [ $# -gt 0 ]; do case $1 in
@@ -61,10 +64,11 @@ while [ $# -gt 0 ]; do case $1 in
   --product-ref) PRODUCT_REF=$2; shift 2;;
   --parts) PARTS=$2; SOME=1; shift 2;;
   --stages) STAGES=$2; shift 2;;
+  --targets) RAW_TARGETS=$2; shift 2;;
   --months) MONTHS=$2; shift 2;; --product) PRODUCTS="$PRODUCTS --product $2"; shift 2;;
   *) echo "bad arg $1"; exit 2;; esac; done
 [ -n "$REF" ] || { echo "--ref SHA is required (a pushed commit)"; exit 2; }
-for stage in $STAGES; do case $stage in lean|observed|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling|nested-index|raw|cores|nested-smoke) ;; *) echo "bad stage $stage"; exit 2;; esac; done
+for stage in $STAGES; do case $stage in lean|observed|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling|nested-index|raw|raw-sources|cores|nested-smoke) ;; *) echo "bad stage $stage"; exit 2;; esac; done
 [ -n "$STAGES" ] || { echo "--stages names no stage"; exit 2; }
 case " $STAGES " in *" nested"*)
   [ -n "$PRODUCTS" ] || { echo "a nested stage needs one or more of --product hasura, --product postgraphile, --product apollo"; exit 2; }
@@ -80,6 +84,7 @@ vm() {
   local out=$1 stages=$2 also=${3:-}
   mkdir -p "$out"
   { printf 'PARTS=%q\n' "$PARTS"
+    [ -z "$RAW_TARGETS" ] || printf 'RAW_TARGETS=%q\n' "$RAW_TARGETS"
     printf 'MEM_LIMIT=%q\nMONTHS=%q\nPRODUCTS=%q\nSTAGES=%q\nPRODUCT_REF=%q\n' \
       "$MEM_LIMIT" "$MONTHS" "$PRODUCTS" "$stages" "$PRODUCT_REF"
     cat "$HERE/timing-job.sh"; } > "$out/timing-job.sh"
