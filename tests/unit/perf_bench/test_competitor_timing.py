@@ -368,7 +368,7 @@ CORES = {
         "cpus": 4,
         "mode": "automatic",
         "setting": "GHC RTS -N, built in (-N -I2)",
-        "unit": "thread",
+        "unit": "cpu",
         "busy": 4,
         "idle": [],
         "outside": {},
@@ -380,7 +380,7 @@ CORES_LINES = (
     "- Cores, Provisa: CPUs 2,3,18,19 (4); configured: PROVISA_WORKERS=4: one uvicorn worker "
     "process a CPU; 4 busy processes in the warm-up",
     "- Cores, Hasura v2 Community Edition: CPUs 2,3,18,19 (4); automatic: GHC RTS -N, built in "
-    "(-N -I2); 4 busy threads in the warm-up",
+    "(-N -I2); 4 busy cpus in the warm-up",
 )
 
 

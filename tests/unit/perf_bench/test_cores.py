@@ -178,15 +178,31 @@ def test_a_cpu_no_busy_task_ran_on_stops_the_run_by_name(tmp_path: Path) -> None
         cores.require(record)
 
 
-def test_a_threaded_runtime_is_counted_by_its_threads(tmp_path: Path) -> None:
-    """Hasura's one process runs a thread a capability: its threads are what is counted."""
-    profile = cores.Profile("automatic", "GHC RTS -N (built in)", "thread")
-    first = [(300 + c, 300, "ghc_worker", "R", 0, c) for c in range(4)]
-    then = [(300 + c, 300, "ghc_worker", "R", 30, c) for c in range(4)]
-    record = _record(tmp_path, [first, then], (0, 1, 2, 3), profile)
+def test_a_runtime_of_one_process_is_counted_by_the_cpus_its_time_ran_on(tmp_path: Path) -> None:
+    """Hasura's capabilities move between hundreds of OS threads as its calls into libpq block
+    them, so no thread is busy alone (the smoke of 2026-12-15 saw 775, none past 0.09 s): its time
+    is put on the CPU each interval ended on, and the CPUs are what is counted."""
+    profile = cores.Profile("automatic", "GHC RTS -N (built in)", "cpu")
+    # forty threads on four CPUs, each running every interval: each thread is under the busy
+    # share of a ten-second window, the CPUs are well past it
+    rounds = [
+        [(300 + t, 300, "ghc_worker", "S", 3 * i, t % 4) for t in range(40)] for i in range(8)
+    ]
+    record = _record(tmp_path, rounds, (0, 1, 2, 3), profile, window_s=10.0)
+    assert all(u["cpu_s"] == 2.1 for u in record["units"])
     assert record["busy"] == 4
-    assert {u["name"] for u in record["units"]} == {"ghc_worker"}
+    assert record["idle"] == []
+    assert sorted(u["id"] for u in record["units"]) == [0, 1, 2, 3]
     cores.require(record)
+
+
+def test_a_runtime_of_one_process_on_fewer_cpus_names_the_idle_one(tmp_path: Path) -> None:
+    profile = cores.Profile("automatic", "GHC RTS -N (built in)", "cpu")
+    first = [(300 + t, 300, "ghc_worker", "R", 0, t % 3) for t in range(6)]
+    then = [(300 + t, 300, "ghc_worker", "R", 20, t % 3) for t in range(6)]
+    record = _record(tmp_path, [first, then], (0, 1, 2, 3), profile)
+    with pytest.raises(cores.CoresIdle, match=r"postgraphile left CPU 3 "):
+        cores.require(record)
 
 
 def test_a_task_under_the_busy_share_is_not_a_worker(tmp_path: Path) -> None:
@@ -211,7 +227,7 @@ def test_hasura_with_a_bare_n_in_its_built_in_options_is_automatic() -> None:
     profile, env = cores.hasura_profile(info, 8)
     assert profile.mode == "automatic"
     assert "-N" in profile.setting and "built in" in profile.setting
-    assert profile.unit == "thread"
+    assert profile.unit == "cpu"
     assert env == {}
 
 
@@ -278,7 +294,7 @@ def test_every_table_gets_the_cores_lines_once_and_a_table_with_its_own_keeps_th
 
 
 def test_the_lines_of_several_parts_are_one_line_a_product_and_cpuset() -> None:
-    hasura = cores.Profile("automatic", "GHC RTS -N (built in)", "thread")
+    hasura = cores.Profile("automatic", "GHC RTS -N (built in)", "cpu")
     records = [
         {"provisa": _passed("provisa", (4, 5), NODE), "hasura": _passed("hasura", (4, 5), hasura)},
         {"provisa": _passed("provisa", (4, 5), NODE)},
@@ -295,20 +311,31 @@ def test_a_part_without_its_cores_stops_the_report() -> None:
         cores.lines([cores.of_part({"steps": []})])
 
 
-def test_the_node_servers_start_one_worker_a_cpu_by_the_cluster_module() -> None:
-    cluster = {
-        name: (cc.COMPETITORS / name / "cluster.mjs").read_text()
-        for name in ("postgraphile", "apollo")
-    }
-    assert cluster["postgraphile"] == cluster["apollo"]
-    script = cluster["apollo"]
-    assert 'from "node:cluster"' in script
-    assert "availableParallelism()" in script
-    assert "cluster.fork(" in script
+def test_the_node_servers_run_under_pm2_cluster_mode_one_instance_a_cpu() -> None:
+    """REQ-2396, amended 81c82cd1a7: pm2-runtime with -i the CPUs of the cpuset, each instance's
+    pool the bench's BENCH_POOL_MAX, nothing restarted behind the bench's back."""
     for name in ("postgraphile", "apollo"):
+        package = json.loads((cc.COMPETITORS / name / "package.json").read_text())
+        assert package["dependencies"]["pm2"] == "7.1.4", name
         start = (cc.COMPETITORS / name / "start.sh").read_text()
-        assert "node cluster.mjs" in start, name
-        assert "cluster.mjs" in (cc.COMPETITORS / name / "Dockerfile").read_text(), name
+        assert "instances=$(nproc)" in start, name
+        assert "node_modules/.bin/pm2-runtime start" in start, name
+        assert '-i "$instances"' in start and "--no-autorestart" in start, name
+        assert ': "${BENCH_POOL_MAX:?' in start, name
+        assert not (cc.COMPETITORS / name / "cluster.mjs").exists(), name
+    server = (cc.COMPETITORS / "apollo" / "server.mjs").read_text()
+    assert "new PrismaPg({ connectionString, max: poolMax })" in server
+    graphile = (cc.COMPETITORS / "postgraphile" / "graphile.config.mjs").read_text()
+    assert "poolConfig: { max: poolMax }" in graphile
+
+
+def test_the_pm2_setting_names_cluster_mode_and_the_instances() -> None:
+    profile = cores.pm2_profile(4, 10)
+    assert profile == cores.Profile(
+        "configured",
+        "PM2 cluster mode (pm2-runtime -i 4): 4 instances, one a CPU; pool 10 each, 40 in all",
+        "process",
+    )
 
 
 def test_the_record_round_trips_as_json(tmp_path: Path) -> None:
@@ -352,7 +379,7 @@ def test_hasura_s_capabilities_are_read_from_its_runtime_summary() -> None:
 
 
 def test_capabilities_other_than_its_cpus_stop_the_run() -> None:
-    profile = cores.Profile("automatic", "GHC RTS -N, built in (-N -I0)", "thread")
+    profile = cores.Profile("automatic", "GHC RTS -N, built in (-N -I0)", "cpu")
     said = cores.with_capabilities(profile, 4, 4)
     assert said.setting == "GHC RTS -N, built in (-N -I0); 4 capabilities, read back (+RTS -s)"
     assert said.mode == "automatic"

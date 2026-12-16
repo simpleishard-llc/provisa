@@ -13,15 +13,25 @@
 # relate.mjs), generate the Prisma client, serve. The tables must exist first, as for PostGraphile.
 # Any step that fails stops the container; an unset BENCH_DATASETS fails it (set -u). The server
 # runs with OpenTelemetry (otel.mjs) when BENCH_OTEL is on (REQ-2403; unset is off, as in
-# switches.mjs). The server runs as one process a CPU of the container's cpuset, by Node's cluster
-# module (cluster.mjs; REQ-2396, every core it is given), after the client is generated once.
+# switches.mjs). The server runs under PM2 in cluster mode (REQ-2396, amended 2026-12-15 81c82cd1a7):
+# pm2-runtime with -i the logical CPUs of the container's cpuset (nproc reads the affinity mask), the
+# instances sharing one port, after the client is generated once; an instance that exits is not
+# started again. Each instance's pool is BENCH_POOL_MAX connections (server.mjs), which the bench
+# sets so the instances together hold the pool the other products hold.
 set -eu
+: "${BENCH_POOL_MAX:?BENCH_POOL_MAX is not set: each instance's pool is the bench's to size}"
 cp schema.base.prisma schema.prisma
 node_modules/.bin/prisma db pull
 node relate.mjs schema.prisma "$BENCH_DATASETS"
 node_modules/.bin/prisma generate
+instances=$(nproc)
+echo "PM2 cluster mode: $instances instances, pool $BENCH_POOL_MAX each"
+run() {
+  exec node_modules/.bin/pm2-runtime start server.mjs --name apollo -i "$instances" \
+    --no-autorestart "$@"
+}
 case "${BENCH_OTEL:-off}" in
-  on) exec node cluster.mjs --import ./otel.mjs -- server.mjs ;;
-  off) exec node cluster.mjs -- server.mjs ;;
+  on) run --node-args="--import ./otel.mjs" ;;
+  off) run ;;
   *) echo "BENCH_OTEL is \"$BENCH_OTEL\": expected on or off" >&2; exit 2 ;;
 esac

@@ -45,7 +45,13 @@ if (!connectionString) {
 }
 const port = Number(process.env.PORT ?? "4000"); // the port the bench maps; 4000 is Apollo's own
 
-const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+// Each PM2 instance's pool: the bench sizes it so the instances together hold the pool the other
+// products hold (REQ-2396, amended 81c82cd1a7; start.sh refuses to start without it).
+const poolMax = Number(process.env.BENCH_POOL_MAX);
+if (!Number.isInteger(poolMax) || poolMax < 1) {
+  throw new Error(`BENCH_POOL_MAX is "${process.env.BENCH_POOL_MAX}": expected a whole number of connections`);
+}
+const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString, max: poolMax }) });
 
 // ------------------------------------------------------------------------------------------------
 // Scalars: bigint and numeric as strings (exact, as PostGraphile sends them), date and timestamp in

@@ -47,8 +47,10 @@ import configurations as cf
 import cores
 
 PROJECT = "provisa-benchtiming"
+# The servers that run on Node, each under PM2 in cluster mode, one instance a CPU (start.sh).
+NODE_SERVERS = ("postgraphile", "apollo")
 # Above every connection of the largest step: 16 workers' reads, engines and control planes, and
-# the pools of the Node servers' processes, one a CPU each (cluster.mjs).
+# the pools of the Node servers' processes, one a CPU each (PM2 cluster mode).
 MAX_CONNECTIONS = 1000
 # The OTLP receiver's service: the stock Python image runs the bench's own script.
 RECEIVER, RECEIVER_IMAGE, RECEIVER_PORT = "otlp", "python:3.12.12-alpine", 4318
@@ -386,6 +388,10 @@ class Stack:
                 f"{self._constellation_metadata(conf)}:/metadata:ro"
             ]
         configured = configured_services(services, self.confs.values(), self.extra_env)
+        for name in NODE_SERVERS:
+            if name in configured["services"]:
+                env = configured["services"][name]["environment"]
+                env["BENCH_POOL_MAX"] = str(self.node_pool())
         hasura = configured["services"].get("hasura")
         if hasura is not None:
             _, env = self.hasura_cores(hasura["image"])
@@ -437,6 +443,21 @@ class Stack:
             profile, self._hasura_capabilities[cpus], len(self.plan.product)
         ), env
 
+    def node_pool(self) -> int:
+        """The pool of each instance of a Node server (REQ-2396, amended 81c82cd1a7): its instances,
+        one a CPU, hold together the pool Provisa's workers hold together, the size a run gives
+        Provisa's source or else Provisa's own default for a source's pool."""
+        from provisa.core.sync_pool import SOURCE_POOL_MAX
+
+        each = self.provisa_source.get("pool_max", SOURCE_POOL_MAX)
+        total, instances = self.workers * each, len(self.plan.product)
+        pool, left = divmod(total, instances)
+        if left or not pool:
+            raise ValueError(
+                f"Provisa's {total} connections are no whole pool for {instances} Node instances"
+            )
+        return pool
+
     def core_profile(self, product: str) -> cores.Profile:
         if product == "provisa":
             return cores.provisa_profile(self.workers)
@@ -444,7 +465,7 @@ class Stack:
             return self.hasura_cores()[0]
         if product == "constellation":
             return cores.CONSTELLATION
-        return cores.NODE_CLUSTER
+        return cores.pm2_profile(len(self.plan.product), self.node_pool())
 
     def prove_cores(self, product: str, load: Callable[[], Mapping[str, Any]]) -> dict[str, Any]:
         """Run ``load``, a saturating warm-up of ``product`` alone that says what it sent, while

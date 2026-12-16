@@ -11,16 +11,20 @@
 
 Each product runs on the same cpuset (competitor_stack.CpuPlan), and uses all of it: automatically
 where its runtime does so on its own (Hasura's GHC runtime with ``-N``, Constellation's), or by the
-setting its own documentation gives (PostGraphile and Apollo Server: one Node process a CPU by
-Node's cluster module, ``competitors/*/cluster.mjs``; Provisa: one worker process a CPU). Before
-timing, a saturating warm-up proves it. ``Watch`` reads every task of the product's cgroup from
-``/proc/TID/stat`` while the warm-up runs: the CPU time each task used and the logical CPU it ran on
-in each interval in which it used some. ``examine`` makes the record: the product's workers (its
-processes, or its threads for a runtime that runs one process: ``Profile.unit``) that were busy, a
-twentieth of a CPU or more over the warm-up, and the CPUs they were seen on. ``require`` stops the
-run when a CPU of the cpuset had no busy worker on it, naming the product and the CPU, or when fewer
-workers were busy than the product has CPUs: one event loop that the scheduler moved over every CPU
-in turn is seen on each of them, yet uses one at a time. A busy worker's task seen on a CPU outside
+setting its own documentation gives (PostGraphile and Apollo Server: PM2 in cluster mode, one
+instance a CPU, ``competitors/*/start.sh``, amended 2026-12-15 81c82cd1a7; Provisa: one worker
+process a CPU). Before timing, a saturating warm-up proves it. ``Watch`` reads every task of the
+product's cgroup from ``/proc/TGID/task/TID/stat`` while the warm-up runs: the CPU time each task
+used and the logical CPU it ran on in each interval in which it used some. ``examine`` makes the
+record by ``Profile.unit``. For a product that runs a process a CPU (``process``) the workers are its
+processes: those busy, a twentieth of a CPU or more over the warm-up, and the CPUs they were seen on.
+For a runtime that runs one process (``cpu``: GHC's, whose capabilities move between the OS threads
+as calls into C block them, so no thread stands for a CPU) its time is put on the CPU each interval
+ended on, and the workers are its CPUs; its capabilities are read back apart
+(``ghc_capabilities``). ``require`` stops the run when a CPU of the cpuset had no busy worker on it,
+naming the product and the CPU, or when fewer workers were busy than the product has CPUs: one event
+loop that the scheduler moved over every CPU in turn is seen on each of them, yet uses one at a
+time. A busy worker's task seen on a CPU outside
 the cpuset (an io_uring polling thread, which the kernel may let run on any CPU) is kept in the record
 and said in the cores line, by CPU and task name.
 
@@ -50,8 +54,6 @@ import competitor_check as cc
 BUSY_SHARE = 0.05
 # How often the tasks are read during the warm-up.
 SAMPLE_S = 0.01
-# The products whose runtime runs one process with a thread a CPU: their threads are the workers.
-THREADED = ("hasura", "constellation")
 
 
 class CoresIdle(RuntimeError):
@@ -125,6 +127,8 @@ class Seen:
     comm: str
     ticks: int
     cpus: frozenset[int]
+    # the ticks it used in the intervals that ended with it last on each CPU
+    per_cpu: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass
@@ -133,7 +137,7 @@ class _Held:
     comm: str
     first: int
     last: int
-    cpus: set[int] = field(default_factory=set)
+    cpus: dict[int, int] = field(default_factory=dict)
 
 
 class Watch:
@@ -156,7 +160,8 @@ class Watch:
                 self._held[tid] = _Held(task.tgid, task.stat.comm, task.stat.ticks, task.stat.ticks)
                 continue
             if task.stat.ticks > held.last:
-                held.cpus.add(task.stat.processor)
+                cpu = task.stat.processor
+                held.cpus[cpu] = held.cpus.get(cpu, 0) + task.stat.ticks - held.last
             held.last = task.stat.ticks
             held.comm = task.stat.comm
         self.samples += 1
@@ -191,7 +196,14 @@ class Watch:
 
     def tasks(self) -> list[Seen]:
         return [
-            Seen(tid, h.tgid, h.comm, h.last - h.first, frozenset(h.cpus))
+            Seen(
+                tid,
+                h.tgid,
+                h.comm,
+                h.last - h.first,
+                frozenset(h.cpus),
+                tuple(sorted(h.cpus.items())),
+            )
             for tid, h in sorted(self._held.items())
         ]
 
@@ -204,19 +216,25 @@ class Watch:
 @dataclass(frozen=True)
 class Profile:
     """``mode``: automatic (the product does so on its own) or configured (by ``setting``).
-    ``unit``: what one worker is, a process or a thread."""
+    ``unit``: what one worker is, a ``process`` or a ``cpu`` (its time on that CPU)."""
 
     mode: str
     setting: str
     unit: str
 
 
-NODE_CLUSTER = Profile(
-    "configured",
-    "Node cluster module (cluster.mjs): one worker process a CPU, os.availableParallelism()",
-    "process",
-)
-CONSTELLATION = Profile("automatic", "its runtime's own threads; no setting", "thread")
+CONSTELLATION = Profile("automatic", "its runtime's own threads; no setting", "cpu")
+
+
+def pm2_profile(instances: int, pool: int) -> Profile:
+    """The Node servers (PostGraphile, Apollo Server) under PM2 in cluster mode: ``instances``
+    processes sharing one port, each with a pool of ``pool`` connections."""
+    return Profile(
+        "configured",
+        f"PM2 cluster mode (pm2-runtime -i {instances}): {instances} instances, one a CPU; "
+        f"pool {pool} each, {instances * pool} in all",
+        "process",
+    )
 
 
 def provisa_profile(workers: int) -> Profile:
@@ -241,10 +259,10 @@ def hasura_profile(info: Mapping[str, str], cpus: int) -> tuple[Profile, dict[st
         raise CoresIdle(f"hasura's runtime is not threaded ({info['RTS way']}): it runs on one CPU")
     built_in = info.get("Flag -with-rtsopts", "")
     if "-N" in built_in.split():
-        return Profile("automatic", f"GHC RTS -N, built in ({built_in})", "thread"), {}
+        return Profile("automatic", f"GHC RTS -N, built in ({built_in})", "cpu"), {}
     said = f"built in: {built_in}" if built_in else "none built in"
     setting = f"GHCRTS=-N{cpus} (GHC RTS options {said})"
-    return Profile("configured", setting, "thread"), {"GHCRTS": f"-N{cpus}"}
+    return Profile("configured", setting, "cpu"), {"GHCRTS": f"-N{cpus}"}
 
 
 def ghc_capabilities(text: str) -> int:
@@ -285,8 +303,8 @@ def examine(
     profile: Profile,
     hz: int | None = None,
 ) -> dict[str, Any]:
-    """The record of the warm-up: each worker (a process's tasks together, or one thread), the CPU
-    seconds it used and the CPUs it was seen on; how many were busy, and the CPUs of ``cpuset``
+    """The record of the warm-up: each worker (a process's tasks together, or a CPU with the time
+    of every task put on it), the CPU seconds it used and the CPUs it was seen on; how many were busy, and the CPUs of ``cpuset``
     that no busy worker was seen on."""
     hz = hz or os.sysconf("SC_CLK_TCK")
     ticks: dict[int, int] = defaultdict(int)
@@ -294,17 +312,22 @@ def examine(
     names: dict[int, set[str]] = defaultdict(set)
     held = list(tasks)
     for t in held:
-        unit = t.tgid if profile.unit == "process" else t.tid
-        ticks[unit] += t.ticks
-        cpus[unit] |= t.cpus
-        names[unit].add(t.comm)
+        if profile.unit == "cpu":  # every task's time, put on the CPU it ran on
+            for cpu, used in t.per_cpu:
+                ticks[cpu] += used
+                cpus[cpu].add(cpu)
+                names[cpu].add(t.comm)
+            continue
+        ticks[t.tgid] += t.ticks
+        cpus[t.tgid] |= t.cpus
+        names[t.tgid].add(t.comm)
     least = BUSY_SHARE * window_s * hz
     busy = [u for u in ticks if ticks[u] >= least]
     seen = set().union(*(cpus[u] for u in busy)) if busy else set()
     # the tasks of busy workers seen on a CPU the product was not given, by CPU
     outside: dict[str, list[str]] = defaultdict(list)
     for t in held:
-        if (t.tgid if profile.unit == "process" else t.tid) in busy:
+        if profile.unit == "cpu" or t.tgid in busy:
             for cpu in sorted(t.cpus - set(cpuset)):
                 outside[str(cpu)].append(t.comm)
     units = [
@@ -332,23 +355,27 @@ def examine(
     }
 
 
+def _counted(n: int, unit: str) -> str:
+    if n == 1:
+        return f"1 busy {unit}"
+    return f"{n} busy {'processes' if unit == 'process' else unit + 's'}"
+
+
 def require(record: Mapping[str, Any]) -> None:
     """Stop the run when the product left a CPU of its cpuset idle, by the product's name."""
     product, n, unit = record["product"], record["cpus"], record["unit"]
-    idle = record["idle"]
+    idle, busy = record["idle"], _counted(record["busy"], unit)
     if idle:
         which = "CPU" if len(idle) == 1 else "CPUs"
         raise CoresIdle(
             f"{product} left {which} {cpuset_text(idle)} of its cpuset {record['cpuset']} idle in "
-            f"the saturating warm-up: no busy {unit} of it ran there ({record['busy']} busy "
-            f"{unit}{'es' if unit == 'process' else 's'}, {record['setting']})"
+            f"the saturating warm-up: no busy {unit} of it ran there ({busy}, "
+            f"{record['setting']})"
         )
     if record["busy"] < n:
         raise CoresIdle(
-            f"{product} used {record['busy']} busy {unit}"
-            f"{'' if record['busy'] == 1 else ('es' if unit == 'process' else 's')} for the "
-            f"{n} CPUs of its cpuset {record['cpuset']} in the saturating warm-up: the others "
-            f"were idle ({record['setting']})"
+            f"{product} used {busy} for the {n} CPUs of its cpuset {record['cpuset']} in the "
+            f"saturating warm-up: the others were idle ({record['setting']})"
         )
 
 
@@ -358,13 +385,10 @@ def require(record: Mapping[str, Any]) -> None:
 
 
 def line(record: Mapping[str, Any]) -> str:
-    unit = record["unit"]
-    plural = "processes" if unit == "process" else "threads"
-    busy = record["busy"]
     said = (
         f"- Cores, {cc.LABEL[record['product']]}: CPUs {record['cpuset']} ({record['cpus']}); "
-        f"{record['mode']}: {record['setting']}; {busy} busy "
-        f"{plural if busy != 1 else unit} in the warm-up"
+        f"{record['mode']}: {record['setting']}; {_counted(record['busy'], record['unit'])} "
+        "in the warm-up"
     )
     outside = record["outside"]
     if outside:
