@@ -388,6 +388,42 @@ def test_the_cores_stage_smokes_every_product_then_the_two_nested_forms(tmp_path
     ]
 
 
+def _job_steps(tmp_path: Path, stage: str, products: list[str]) -> list[list[str]]:
+    """The steps ``timing.sh --stages STAGE`` with ``products`` runs, each its words and then the
+    products it was given."""
+    out, home = tmp_path / "out", tmp_path / "home"
+    home.mkdir()
+    asked = ["--ref", "abc", "--stages", stage, *products]
+    env = os.environ | {"SPOT_BENCH": "true", "OUT": str(out)}
+    subprocess.run(["bash", str(BENCH / "timing.sh"), *asked], check=True, env=env)
+    (home / "step.sh").write_text('step() { echo "$* |$PRODUCTS" >> ~/steps; }; finish() { :; }\n')
+    job = ["bash", str(out / "timing-job.sh")]
+    subprocess.run(job, check=True, env=os.environ | {"HOME": str(home), "REF": "abc"})
+    return [line.split(" |") for line in (home / "steps").read_text().splitlines()]
+
+
+def _as_args(*names: str) -> list[str]:
+    return [a for p in names for a in ("--product", p)]
+
+
+def test_constellation_is_proven_in_the_cores_stage_and_left_out_of_the_nested_part(
+    tmp_path: Path,
+) -> None:
+    """Constellation plays the flat timing, so its cores are proven there; the nested comparison is
+    with ``nf.COMPETITORS`` alone, so the nested part is given the products without it."""
+    products = _as_args("provisa", "hasura", "constellation")
+    steps = _job_steps(tmp_path, "cores", products)
+    assert [s[0].split()[0] for s in steps] == ["setup", "cores-timing", "cores-nested"]
+    assert steps[1][1].split() == products
+    assert steps[2][1].split() == _as_args("hasura")
+
+
+def test_the_nested_smoke_leaves_constellation_out(tmp_path: Path) -> None:
+    steps = _job_steps(tmp_path, "nested-smoke", _as_args("provisa", "constellation", "apollo"))
+    nested = [s for s in steps if s[0].split()[0] != "setup"]
+    assert nested and all(s[1].split() == _as_args("apollo") for s in nested)
+
+
 def test_hasura_s_capabilities_are_read_from_its_runtime_summary() -> None:
     summary = "  TASKS: 6 (1 bound, 5 peak workers (5 total), using -N2)\n\n  SPARKS: 0\n"
     assert cores.ghc_capabilities(summary) == 2
