@@ -33,7 +33,9 @@ from tests.unit.test_live_credentials_scoped import (
     _continued_name,
     _credential_names_hidden,
     _mysql_read,
+    _numbers_hidden,
     _opens_where_a_credential_stands,
+    _out_code,
     _read_until_open,
     _same_code,
     _same_read,
@@ -57,17 +59,22 @@ def _broken(sql: str, out: str) -> bool:
     """Whether ``out`` breaks the generated family's rule for ``sql`` (the same check as
     test_no_written_comment_or_quote_hides_a_table in test_live_credentials_scoped)."""
     code = _code(sql)
+    numbers = _numbers_hidden(sql)
     if code is not None:
-        return not _same_code(_code(out), _credential_names_hidden(code), _mysql_read(sql))
+        return not _same_code(
+            _out_code(out), _credential_names_hidden(code), _mysql_read(sql), numbers
+        )
     read, rest = _read_until_open(sql)
     continued = _continued_name(read, rest, sql)
     opened = read[:-1] if continued else read
     hidden = _credential_names_hidden(opened)
     before = sql[: len(sql) - len(rest) - (len(read[-1]) if continued else 0)]
     if _opens_where_a_credential_stands(opened, before, rest):
-        return not out.endswith(MARKER) or not _same_code(_code(out[: -len(MARKER)]), hidden, True)
+        return not out.endswith(MARKER) or not _same_code(
+            _out_code(out[: -len(MARKER)]), hidden, True, numbers
+        )
     expected = (hidden + read[-1:] if continued else hidden), rest
-    return not _same_read(out, expected)
+    return not _same_read(out, expected, numbers)
 
 
 @pytest.mark.parametrize("seed", range(1, 21))

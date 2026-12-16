@@ -171,7 +171,7 @@ def test_a_wrapped_or_concatenated_value_after_a_credential_field_is_hidden(sql)
 @pytest.mark.parametrize(
     "sql",
     [
-        "SELECT password_policy FROM t WHERE x = 1",
+        "SELECT password_policy FROM t WHERE x = y",
         "SELECT * FROM t WHERE password IS NULL",
         "SET search_path = public",
     ],

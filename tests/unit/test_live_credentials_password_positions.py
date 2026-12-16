@@ -39,13 +39,13 @@ def _one_org():
 @pytest.mark.parametrize(
     "sql",
     [
-        "SELECT password FROM users WHERE id = 1",
+        "SELECT password FROM users WHERE id = $1",
         "ALTER ROLE app PASSWORD NULL",
         "GRANT SELECT ON password_history TO app",
     ],
 )
 def test_what_names_no_credential_after_password_stays(sql):
-    """A column named password and NULL say no credential."""
+    """A column named password and NULL say no credential; a parameter is no literal."""
     assert redaction.redact_statement(sql, "acme", "sql") == sql
 
 
@@ -56,6 +56,14 @@ def test_a_statement_naming_a_password_column_hides_every_literal():
     assert redaction.redact_statement(sql, "acme", "sql") == (
         "INSERT INTO users (name, password) VALUES "
         "('[REDACTED:credential_field]', '[REDACTED:credential_field]')"
+    )
+
+
+def test_a_statement_naming_a_password_column_hides_its_numbers():
+    """REQ-2087, amended 2026-12-16 after review 16: a number is a literal too; the names stay."""
+    sql = "SELECT password FROM users WHERE id = 1"
+    assert redaction.redact_statement(sql, "acme", "sql") == (
+        "SELECT password FROM users WHERE id = [REDACTED:credential_field]"
     )
 
 

@@ -957,6 +957,12 @@ _NUMBER_VALUE = re.compile(r"\d[^\s;,()'\"]*+")
 #: prefix and digit separators (``73914826``, ``1.5e3``, ``.5``, ``0x0100``, ``1_000``); none
 #: begins inside a name or after a parameter's ``$``.
 _NUMBER_LITERAL = re.compile(r"(?<![\w$.])(?:\d|\.\d)[\w.]*+")
+#: A word that begins SQL, after which a log line's text is read as a statement whose numbers are
+#: literals.
+_SQL_WORD = re.compile(
+    r"(?i)(?<![\w$.])(?:select|insert|update|delete|with|merge|values|set|alter|create|call"
+    r"|exec|execute|do|upsert|replace|grant|revoke|prepare|if|while|declare|begin|where)(?![\w$])"
+)
 #: MySQL's character set introducer before a string: ``_utf8mb4'x'``, ``_binary 'x'``.
 _INTRODUCER = re.compile(r"_[A-Za-z0-9]++(?=\s*+['\"])")
 #: A plain literal as MySQL reads one: a backslash escapes the character after it.
@@ -1073,18 +1079,27 @@ class _Statements:
         return found
 
     def numbers(self, begin: int, end: int) -> list[tuple[int, int]]:
-        """Each number written as code from ``begin`` to ``end``: a numeric literal, outside every
-        literal, comment and quoted name (REQ-2087, amended 2026-12-16 after review 16: every
-        literal of a statement naming a credential field is hidden, a number too). A digit that
-        ends a name (``password1``) or a parameter (``$1``) begins none. Called once per
-        statement, so each part of the text is read once."""
+        """Each number written as code from the statement's first SQL word (:data:`_SQL_WORD`)
+        between ``begin`` and ``end`` on: a numeric literal, outside every literal, comment and
+        quoted name (REQ-2087, amended 2026-12-16 after review 16: every literal of a statement
+        naming a credential field is hidden, a number too). Prose a log line carries with no SQL
+        word in it is no statement, so its numbers stay (``max_tokens=4096``, ``token-99``). A
+        digit that ends a name (``password1``) or a parameter (``$1``) begins none. Called once
+        per statement and read no further than the reading reached, so each part of the text is
+        read once."""
         text = self.text
         found: list[tuple[int, int]] = []
+        end = min(end, self.stop)
         at = begin
-        i = bisect_right(self.starts, begin) - 1
-        if i >= 0 and begin < self.regions[i][1]:
-            at = self.regions[i][1]
-        i += 1
+        while (word := _SQL_WORD.search(text, at, end)) is not None:
+            region = self.region_at(word.start())
+            if region is None:
+                break
+            at = region[1]
+        if word is None:
+            return found
+        at = word.start()
+        i = bisect_right(self.starts, at)
         while at < end:
             gap_end = min(end, self.regions[i][0]) if i < len(self.regions) else end
             found += [m.span() for m in _NUMBER_LITERAL.finditer(text, at, gap_end)]

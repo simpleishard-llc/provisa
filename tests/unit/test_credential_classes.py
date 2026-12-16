@@ -176,8 +176,8 @@ POSITIONS = {
 }
 
 #: What a client is shown of each text of :data:`POSITIONS` read as SQL that names a credential
-#: field: every literal of it is hidden, a key written as a string and the other arguments of a
-#: call included (REQ-2087, amended 2026-12-16 after reviews 15 and 16: a statement names a
+#: field: every literal of it is hidden, a number, a key written as a string and the other
+#: arguments of a call included (REQ-2087, amended 2026-12-16 after reviews 15 and 16: a statement names a
 #: credential field when any name or literal in it contains a credential word, and every literal
 #: in it is hidden, the log line included). The rest show only the credential hidden.
 HIDDEN_WHOLE = {
@@ -186,6 +186,7 @@ HIDDEN_WHOLE = {
     "headers pair": "[('[REDACTED]', '[REDACTED]')]",
     "item": "headers['[REDACTED]'] = '[REDACTED]'",
     "sql secret": "CREATE SECRET (TYPE s3, KEY_ID '[REDACTED]', SECRET '[REDACTED]')",
+    "sql comparison": "SELECT [REDACTED] FROM t WHERE api_key = '[REDACTED]'",
 }
 
 

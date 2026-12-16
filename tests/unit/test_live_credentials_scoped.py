@@ -19,6 +19,7 @@ import asyncio
 import base64
 import json
 import random
+import re
 import time
 from urllib.parse import quote, quote_plus
 
@@ -263,24 +264,55 @@ def _mysql_read(sql: str) -> bool:
     return any(mark in sql for mark in _MYSQL_MARKS) or _code(sql) is None
 
 
-def _same_code(out: list[str] | None, expected: list[str], mysql: bool) -> bool:
+#: A credential word anywhere in a statement, which makes every literal of it hidden, a number
+#: too (REQ-2087, amended 2026-12-16 after review 16).
+_CREDENTIAL_WORD = re.compile(
+    r"(?i)passw|passphrase|pass(?![a-z])|pwd|(?<![a-z])pw(?![a-z])|secret|token|credential"
+    r"|(?:api|access|private|account|master|signing)[_.\- ]?key"
+)
+#: A number written as code, and the bare marker that stands for one hidden.
+_NUMBER = re.compile(r"(?<![\w$.])(?:\d|\.\d)[\w.]*")
+_BARE_MARKER = re.compile(r"(?<![\w'\"$])\[REDACTED:credential_field\](?![\w'\"$])")
+_HIDDEN_NUMBER = "0"
+
+
+def _numbers_hidden(sql: str) -> bool:
+    """Whether the numbers ``sql`` writes may be hidden: it writes a credential word."""
+    return _CREDENTIAL_WORD.search(sql) is not None
+
+
+def _out_code(out: str) -> list[str] | None:
+    """:func:`_code` of a kept statement, a number hidden there read as one number."""
+    return _code(_BARE_MARKER.sub(_HIDDEN_NUMBER, out))
+
+
+def _same_code(
+    out: list[str] | None, expected: list[str], mysql: bool, numbers: bool = False
+) -> bool:
     """Whether ``out`` (what the kept statement says outside its literals) is ``expected``. Where
     the statement is read as MySQL reads it too, a double-quoted name may be hidden whole: MySQL
     reads a double-quoted string as a string literal, and a literal hidden by either reading is
-    hidden (REQ-2087, amended 2026-12-16 after review 16)."""
+    hidden (REQ-2087, amended 2026-12-16 after review 16). Where ``numbers``, the statement
+    names a credential, and a number of it may be hidden (:func:`_out_code` reads one so)."""
     if out is None or len(out) != len(expected):
         return False
     return all(
-        got == want or (mysql and want.startswith('"') and got == _HIDDEN_NAME)
+        got == want
+        or (mysql and want.startswith('"') and got == _HIDDEN_NAME)
+        or (numbers and got == _HIDDEN_NUMBER and _NUMBER.fullmatch(want) is not None)
         for got, want in zip(out, expected)
     )
 
 
-def _same_read(out: str, expected: tuple[list[str], str]) -> bool:
+def _same_read(out: str, expected: tuple[list[str], str], numbers: bool = False) -> bool:
     """Whether what ``out`` says up to the quote or comment it never closes, and what follows
-    that, are ``expected``; a statement never closed is read as MySQL reads it as well."""
-    read, rest = _read_until_open(out)
-    return rest == expected[1] and _same_code(read, expected[0], True)
+    that, are ``expected``; a statement never closed is read as MySQL reads it as well. Where
+    ``numbers``, a number may be hidden in either part."""
+    read, rest = _read_until_open(_BARE_MARKER.sub(_HIDDEN_NUMBER, out))
+    same_rest = rest == expected[1] or (
+        numbers and rest == _NUMBER.sub(_HIDDEN_NUMBER, expected[1])
+    )
+    return same_rest and _same_code(read, expected[0], True, numbers)
 
 
 def _read_until_open(sql: str) -> tuple[list[str], str]:
@@ -371,17 +403,20 @@ def test_no_written_comment_or_quote_hides_a_table(seed):
             opened = read[:-1] if continued else read
             hidden = _credential_names_hidden(opened)
             before = sql[: len(sql) - len(rest) - (len(read[-1]) if continued else 0)]
+            numbers = _numbers_hidden(sql)
             if _opens_where_a_credential_stands(opened, before, rest):
                 assert out.endswith(marker), (sql, out)
-                assert _same_code(_code(out[: -len(marker)]), hidden, True), (sql, out)
+                assert _same_code(_out_code(out[: -len(marker)]), hidden, True, numbers), (sql, out)
                 continue
             expected = (hidden + read[-1:] if continued else hidden), rest
-            assert _same_read(out, expected), (sql, out)
+            assert _same_read(out, expected, numbers), (sql, out)
         else:
-            assert _same_code(_code(out), _credential_names_hidden(code), _mysql_read(sql)), (
-                sql,
-                out,
-            )
+            assert _same_code(
+                _out_code(out),
+                _credential_names_hidden(code),
+                _mysql_read(sql),
+                _numbers_hidden(sql),
+            ), (sql, out)
 
 
 @pytest.mark.parametrize(
