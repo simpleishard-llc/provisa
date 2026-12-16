@@ -54,9 +54,16 @@ _AUTH = {
 def _role(role_id: str) -> dict[str, Any]:
     return {
         "id": role_id,
-        "parents": ["developer"],
+        "parents": ["developer", "data_writer"],
         "description": "Test role.",
-        "capabilities": ["catalog_read", "query_development", "usage", "full_results"],
+        "capabilities": [
+            "catalog_read",
+            "data_product_read",
+            "glossary_read",
+            "query_development",
+            "usage",
+            "full_results",
+        ],
         "domain_access": ["*"],
     }
 
