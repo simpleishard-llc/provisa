@@ -233,3 +233,70 @@ def test_a_pgwire_session_ends_once_its_role_is_revoked_in_production(grants, mo
     the harness tells a session that re-checks from one that does not."""
     served = _pgwire_after_revoke(monkeypatch, grants, org_schema(_ORG, PROD))
     assert served is not True
+
+
+def test_an_airport_call_of_a_pinned_member_is_served_the_pinned_environment(monkeypatch):
+    """REQ-1596 (amended 2026-12-15, THE PIN HOLDS ON A SINGLE-TENANT DEPLOYMENT TOO): every wire
+    protocol serves a pinned member the pinned environment exactly as HTTP does. The DuckDB
+    airport listener (REQ-1120) is a wire protocol of a single-tenant deployment: a sandbox visitor
+    who ATTACHes it with their credential is served the sandbox, never the org's production data,
+    which is the one thing the pin exists to prevent."""
+    from provisa.api.airport import server as airport
+    from provisa.api.env_routing import resolve_selected_env
+    from provisa.core.connection_loop import connection_loop
+    from provisa.core.request_context import active_env
+
+    state = SimpleNamespace(
+        org_id=_ORG,
+        multitenancy=False,
+        admin_db=_Memberships(),
+        auth_config={"assignments_source": "provisa", "default_role": "analyst"},
+        contexts={"analyst": object()},
+        roles={},
+        platform_roles={},
+        meta_qualifiers={},
+    )
+
+    async def _validated(_state, _credential, _who):
+        return _member()
+
+    async def _get_env(_db, org_id, name):
+        assert (org_id, name) == (_ORG, _PIN)
+        return {"org_id": _ORG, "name": _PIN, "expires_at": None, "idle_ttl_seconds": None}
+
+    monkeypatch.setattr("provisa.auth.bearer.auth_active", lambda _state, _transport: True)
+    monkeypatch.setattr("provisa.auth.bearer.validate_bearer_credential", _validated)
+    monkeypatch.setattr("provisa.auth.bearer.authorize_role_or_probe", lambda *_a, **_kw: "analyst")
+    monkeypatch.setattr(
+        "provisa.auth.derived_roles.bind_principal_session_vars", lambda *_a, **_kw: None
+    )
+    monkeypatch.setattr(airport, "bind_call_principal", lambda _who: None)
+    monkeypatch.setattr("provisa.core.env_store.get_env", _get_env)
+    monkeypatch.setattr("provisa.core.env_store.renew_idle_expiry", AsyncMock(return_value=None))
+    monkeypatch.setattr("provisa.api.app.ensure_serving_runtime", AsyncMock(return_value=None))
+    monkeypatch.setattr("provisa.api.app.state", state, raising=False)
+    monkeypatch.setattr(
+        "provisa.auth.held_assignments.read_held",
+        AsyncMock(return_value=[RoleAssignment("analyst", "*")]),
+    )
+
+    server = airport.ProvisaAirportServer.__new__(airport.ProvisaAirportServer)
+    server._state = state
+    headers = {"authorization": ["Bearer a-credential"]}
+    context = SimpleNamespace(get_middleware=lambda _name: SimpleNamespace(headers=headers))
+
+    def _call() -> str:
+        # As every airport RPC runs: the serving org bound, the caller authorized, then served.
+        def _body() -> str:
+            server._role(context)
+            return active_env()
+
+        with connection_loop():
+            return server._in_serving_org(_body)
+
+    wire = contextvars.copy_context().run(_call)
+    http = asyncio.run(resolve_selected_env(state.admin_db, _ORG, _member(), None, None))
+    assert http == _PIN
+    assert wire == http, (
+        f"HTTP serves the pinned member environment {http!r}; an airport call is served {wire!r}"
+    )
