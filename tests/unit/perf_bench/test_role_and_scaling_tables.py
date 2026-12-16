@@ -109,7 +109,8 @@ def test_both_products_get_the_same_connections_in_all() -> None:
     stack = types.SimpleNamespace(workers=16)
     st.budget(stack, 64)  # type: ignore[arg-type]
     assert stack.provisa_source == {"pool_min": 1, "pool_max": 4}
-    assert stack.hasura_pool == 64
+    # every other product's pool totals the same (Stack.pool_total)
+    assert cs.pool_total(stack.workers, stack.provisa_source) == 64
     with pytest.raises(ValueError, match="whole share"):
         st.budget(stack, 60)  # type: ignore[arg-type]
 

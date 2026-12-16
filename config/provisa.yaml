@@ -219,6 +219,14 @@ relationships:
   source_table_id: assignments
   target_column: name
   target_table_id: animal_breeds
+- alias: BREED_ASSIGNMENTS
+  cardinality: one-to-many
+  id: shelter-breed-to-assignments
+  relation_kind: related
+  source_column: name
+  source_table_id: animal_breeds
+  target_column: breed_name
+  target_table_id: assignments
 - cardinality: one-to-many
   id: pets-bonded-pair
   relation_kind: related

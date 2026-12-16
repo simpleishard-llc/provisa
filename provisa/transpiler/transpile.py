@@ -86,6 +86,7 @@ from provisa.transpiler.pg_literals import (
 )
 from provisa.transpiler.pg_input_refusals import refuse_past_inputs
 from provisa.transpiler.polyfill.duckdb_literals import refuse_past_stamps
+from provisa.transpiler import row_sample
 from provisa.transpiler.row_fields import answered_rows_named
 from provisa.transpiler.to_char import to_char_tree
 from provisa.transpiler.typed_columns import TYPED_DIALECTS, ColumnTypes, typed
@@ -2798,6 +2799,9 @@ def _lowered(
         from provisa.compiler.sql_rewrite import write_target_unaliased
 
         tree = write_target_unaliased(tree)
+    if row_sample.mentioned(said):
+        # REQ-478: a per-row sample, on a dialect whose writer has none, as a per-row filter.
+        tree = row_sample.rows_sampled(tree, target_dialect)
     tree = row_numbers.ordered(said, tree, target_dialect)  # REQ-2405
     said, before = _said_now(tree, said, before)
     tree = _every_match_unflagged(said, tree, target_dialect)

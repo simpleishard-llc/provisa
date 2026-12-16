@@ -169,7 +169,7 @@ pub enum Part {
 }
 
 /// The exception Python's driver or encoder raised, held for the request that raises it again: the
-/// core names no pyo3, so it is opaque here.
+/// core names no Python binding, so it is opaque here.
 pub type Thrown = Box<dyn std::any::Any + Send>;
 
 /// A run that has been asked for.

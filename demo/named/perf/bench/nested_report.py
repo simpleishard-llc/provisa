@@ -27,6 +27,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import cores
 import nested_bench as nb
 import nested_forms as nf
 import nested_slower as sl
@@ -38,6 +39,17 @@ TITLES = {
     "restricted": "Audit and tracing off, role with a row filter and a masked column",
     "audited": "Each product's query log on, unrestricted caller",
 }
+
+
+def left_out_lines(part: Mapping[str, Any]) -> list[str]:
+    """What a table's requests leave out, and why: the masked column, where PostGraphile plays the
+    restricted role (nested_bench.UNNAMED_MASK)."""
+    left_out = part["left_out"]
+    if not left_out:
+        return []
+    columns = ", ".join(left_out)
+    said = f"The column {columns} is left out of every product's requests: PostGraphile's role"
+    return [f"{said} may not name it.", ""]
 
 
 def table(head: Sequence[str], rows: Iterable[Sequence[Any]]) -> list[str]:
@@ -355,6 +367,7 @@ def report(
         out += table(head, compiled)
     for name, part in parts.items():
         out += [f"## Each form: {TITLES[name].lower()}", ""]
+        out += left_out_lines(part)
         out += table(["Form", "Clients", *both_heads(FIGURES)], form_rows(part))
     if before is not None and (old := sl.part(before, "lean")) is not None:
         out += ["## Before and after", ""]
@@ -387,6 +400,7 @@ def report(
         cpus = sorted({s["cpus"] for s in wide["steps"]})
         head = ["Form", "Clients", "", *(f"{n} CPUs" for n in cpus), "First to last", "Also full"]
         out += table(head, scaling_rows(wide))
+        out += ["", *cores.lines(wide["cores_by_cpus"].values())]
     out += ["## Bytes of the answer", ""]
     out += table(["Form", "Rows", "Provisa bytes", "Hasura bytes"], size_rows(lean))
     out += ["## Memory at the largest size of each form", ""]
@@ -406,6 +420,7 @@ def report(
     out += ["## What a product cannot express", ""]
     out += [f"- {k.replace('/', ', ')}: {v}" for k, v in lean["not_expressible"].items()]
     out += [f"- {k}: {v}" for k, v in nf.NOT_COMPARED.items()]
+    out = cores.under_tables(out, cores.lines(cores.of_part(p) for p in parts.values()))
     return "\n".join(out) + "\n"
 
 

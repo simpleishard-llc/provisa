@@ -153,16 +153,21 @@ def build_prompt(  # REQ-355, REQ-356
     prior_error: str | None = None,
     relevant_entities: str = "",
     best_effort: bool = False,
+    paths: str = "",
 ) -> str:
     """Build the full LLM prompt for a single generation iteration. ``best_effort`` (non-strict):
     a retry whose error says part of the question cannot be expressed in the language is answered
-    with the closest query it can express; every other error is fixed."""
+    with the closest query it can express; every other error is fixed. ``paths``: the registered
+    path connecting the tables the question names, in this language (REQ-603, paths first)."""
     instructions = _TARGET_INSTRUCTIONS[target]
 
     parts = [f"INSTRUCTIONS:\n{instructions}"]
 
     if relevant_entities:
         parts.append(f"\n{relevant_entities}")
+
+    if paths:
+        parts.append(f"\nCONNECTING PATH (registered relationships):\n{paths}")
 
     parts.append(f"\nSCHEMA CONTEXT (GraphQL SDL, role-scoped):\n{schema_sdl}")
     parts.append(f"\nQUESTION:\n{nl_query}")
