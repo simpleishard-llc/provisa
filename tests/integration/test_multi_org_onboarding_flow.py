@@ -65,6 +65,7 @@ from provisa.core.schema_org import metadata as org_metadata
 from provisa.core.schema_org import domains, roles, sources, user_role_assignments
 from provisa.transpiler.metadata_settings import CLIENT_ROLE
 from tests.helpers import create_pgvector
+from tests.integration.signin_tables import stamp_plane
 
 pytestmark = [pytest.mark.integration]
 
@@ -139,6 +140,7 @@ def _prepare_sync():
         # root org-registry view (REQ-1301), which registers itself in registered_tables/
         # table_columns of the root tenant schema.
         org_metadata.create_all(conn)
+        stamp_plane(conn)
         conn.execute(insert(roles).values(id="org_admin"))
         conn.execute(insert(roles).values(id="analyst"))
         # REQ-1297: the bootstrap claim also grants platform_admin, a system role schema.sql seeds

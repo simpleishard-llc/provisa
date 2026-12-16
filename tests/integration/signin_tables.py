@@ -21,11 +21,19 @@ relationships with the names a model build stored, model_names; REQ-2219), the t
 keys reach among them (registered_tables, sources, glossary_terms). Account deletion clears the same copies of who the person was in
 every org they belong to (REQ-1312), user_idp_roles among them. A test that lays out a partial tenant schema starts from this list, so a table the
 sign-in path comes to need is added here once.
+
+A sign-in saves the entitlement lists it read at the plane's ``build`` stamp (REQ-1914,
+``governed_model.save_idp_lists``), so the plane holds ``config_stamp`` and its rows:
+:func:`stamp_plane` puts them there as a laid-out org schema has them (``config_stamp.install``).
 """
 
 from __future__ import annotations
 
+from sqlalchemy import text
+
+from provisa.core import config_stamp as stamps
 from provisa.core.schema_org import (
+    config_stamp,
     data_products,
     domains,
     effective_entitlements,
@@ -46,6 +54,7 @@ from provisa.core.schema_org import (
 )
 
 SIGN_IN_TABLES = [
+    config_stamp,
     roles,
     user_role_assignments,
     user_directory,
@@ -65,3 +74,21 @@ SIGN_IN_TABLES = [
     model_names,
     object_owners,
 ]
+
+
+def stamp_plane(conn) -> None:
+    """Seed the stamp rows of the tenant plane on ``conn``'s search path and create the triggers
+    that advance them, on the tables of ``config_stamp.TENANT_TABLES`` the plane holds: what
+    ``db`` lays out for an org schema (``config_stamp.install``), over a plane a test laid out in
+    part. ``config_stamp`` and the tables are created first."""
+    held = {
+        row[0]
+        for row in conn.execute(
+            text("SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = current_schema()")
+        )
+    }
+    stamps.install(
+        conn,
+        {table: kind for table, kind in stamps.TENANT_TABLES.items() if table in held},
+        advanced=stamps.TENANT_ADVANCED,
+    )
