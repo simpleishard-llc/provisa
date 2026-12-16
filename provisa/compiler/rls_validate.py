@@ -35,15 +35,28 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import cast
+from typing import Any, cast
 
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from provisa.compiler.cte_utils import names_a_cte_in_scope
-from provisa.compiler.naming import apply_sql_name, domain_to_sql_name, lowered_catalog
-from provisa.compiler.rls import reshaped, rows_functions, unanswered, unnameable
+from provisa.compiler.naming import (
+    active_gql_convention,
+    apply_sql_name,
+    bare_field_name,
+    generate_name,
+    lowered_catalog,
+)
+from provisa.compiler.rls import (
+    reshaped,
+    rows_functions,
+    rule_table_named,
+    unanswered,
+    unnameable,
+)
+from provisa.compiler.stage2 import NamedTable, field_name_forms, rule_table_names
 from provisa.core.domain_policy import ReservedPrefixName, refuse_reserved_names_of
 
 
@@ -52,30 +65,44 @@ class _Table:
     """A registered table as the validator sees it: its accepted names and its columns."""
 
     label: str  # the name reported in an error message
-    names: frozenset[str]  # bare names this table answers to, lower case
-    bare: frozenset[
-        str
-    ]  # the bare names its domain gives it, lower case: as a statement reads them
-    stored: str  # its physical table name, lower case: the one name under its schema or catalog
-    schemas: frozenset[str]  # its domain's SQL schema name, lower case
-    physical: tuple[str, str] = ("", "")  # its catalog and physical schema, lower case
+    names: frozenset[str]  # bare names the rule's own table answers to, lower case
     columns: dict[str, str] = field(default_factory=dict)  # accepted column name → data_type
     boolean_columns: frozenset[str] = frozenset()
 
 
-def _table_from_row(row: dict, source_catalogs: Mapping[str, str] | None) -> _Table:
-    """``row`` as the validator sees it. Its catalog is the one its source is lowered under in the
-    serving org (``source_catalogs``, org- and environment-prefixed; naming.lowered_catalog): the
-    catalog-physical name governance's table map holds for it."""
-    exposed = row.get("alias") or row["table_name"]
-    bare = {name.lower() for name in (exposed, apply_sql_name(exposed))}
-    names = bare | {row["table_name"].lower()}
+def _field_name(row: Mapping[str, Any]) -> str:  # REQ-471, REQ-1366
+    """The GraphQL field name the schema build gives ``row`` without its domain's prefix: its
+    alias, else its stored name, in the active convention (naming.generate_name, as
+    compiler.context names a table it serves)."""
+    return generate_name(
+        row["table_name"], [], alias=row.get("alias"), convention=active_gql_convention()
+    )
+
+
+def _named(row: Mapping[str, Any], source_catalogs: Mapping[str, str] | None) -> NamedTable:
+    """``row`` as a statement names it, as governance names the table compiled from it
+    (stage2.named_from_meta): its semantic name is its alias, else its field name, in the SQL
+    convention (sql_rewrite.semantic_table_name). Its catalog is the one its source is lowered
+    under in the serving org (``source_catalogs``, org- and environment-prefixed;
+    naming.lowered_catalog): the catalog-physical name governance's table map holds for it."""
     domain_id = row.get("domain_id") or ""
-    # A domain is qualified by its SQL name alone (naming.semantic_relation_names); its id, where
-    # that is no SQL name ("sales-eu"), names nothing at run time.
-    schemas = {domain_to_sql_name(domain_id).lower()} if domain_id else set()
+    field_name = _field_name(row)
     source_id = row.get("source_id") or ""
-    catalog = lowered_catalog(source_catalogs, source_id).lower() if source_id else ""
+    return NamedTable(
+        table_id=row["id"],
+        domain_id=domain_id,
+        semantic=apply_sql_name(row.get("alias") or bare_field_name(field_name, domain_id)),
+        field_names=field_name_forms(domain_id, field_name),
+        catalog=lowered_catalog(source_catalogs, source_id) if source_id else "",
+        schema=row.get("schema_name") or "",
+        table=row["table_name"],
+    )
+
+
+def _table_from_row(row: Mapping[str, Any]) -> _Table:
+    """``row`` as the validator sees it: the names a rule's own table goes by and its columns."""
+    exposed = row.get("alias") or row["table_name"]
+    names = {name.lower() for name in (exposed, apply_sql_name(exposed), row["table_name"])}
     columns: dict[str, str] = {}
     booleans: set[str] = set()
     for col in row.get("columns") or []:
@@ -88,56 +115,33 @@ def _table_from_row(row: dict, source_catalogs: Mapping[str, str] | None) -> _Ta
     return _Table(
         label=exposed,
         names=frozenset(names),
-        bare=frozenset(bare),
-        stored=row["table_name"].lower(),
-        schemas=frozenset(schemas),
-        physical=(catalog, (row.get("schema_name") or "").lower()),
         columns=columns,
         boolean_columns=frozenset(booleans),
     )
 
 
-def _names(ref: exp.Table, table: _Table) -> bool:
-    """Whether ``ref`` names ``table`` as governance's table map does (stage2._context_names):
-    bare or by its domain under any of its names, and by its physical schema, or its catalog and
-    physical schema, under its physical table name alone."""
-    catalog, schema = table.physical
-    name = ref.name.lower()
-    if ref.catalog:
-        return (ref.catalog.lower(), ref.db.lower(), name) == (catalog, schema, table.stored) and (
-            bool(schema)
-        )
-    if not ref.db:
-        return name in table.names
-    db = ref.db.lower()
-    return (db in table.schemas and name in table.names) or (
-        bool(schema) and (db, name) == (schema, table.stored)
-    )
+@dataclass(frozen=True)
+class _Registry:
+    """Every registered table, named as governance names them at run time
+    (stage2.rule_table_names): a rule's table is resolved here exactly as it is when the rule is
+    applied (compiler.rls.rule_table_named)."""
 
+    table_map: dict[str, int]
+    domain_names: frozenset[str]
+    tables: dict[int, _Table]
 
-def _named_by(ref: exp.Table, registry: list[_Table]) -> list[_Table]:
-    """The tables ``ref`` names. A name a domain gives a table, qualified or bare, is the domain's
-    table alone, whatever table's physical schema.table it also is or ends with (REQ-1366)."""
-    named = [t for t in registry if _names(ref, t)]
-    if not ref.db:
-        by_domain = [t for t in named if ref.name.lower() in t.bare]
-        if by_domain:
-            return by_domain
-    if ref.db and not ref.catalog:
-        in_domain = [t for t in named if ref.db.lower() in t.schemas]
-        # REQ-1366: a table's semantic name in its domain ranks above another table's stored name
-        # there (stage2._domain_names_first).
-        by_domain = [t for t in in_domain if ref.name.lower() in t.bare]
-        if by_domain:
-            return by_domain
-        if in_domain:
-            return in_domain
-    return named
+    @classmethod
+    def of(cls, registry: list[dict], source_catalogs: Mapping[str, str] | None) -> _Registry:
+        named = [_named(row, source_catalogs) for row in registry]
+        table_map, domain_names = rule_table_names(named, registry)
+        return cls(table_map, domain_names, {row["id"]: _table_from_row(row) for row in registry})
 
+    def named(self, ref: exp.Table) -> tuple[set[int], tuple[str, str] | None]:
+        return rule_table_named(ref, self.table_map, self.domain_names)
 
-def _resolve_table(ref: exp.Table, registry: list[_Table]) -> _Table | None:
-    named = _named_by(ref, registry)
-    return named[0] if len(named) == 1 else None
+    def resolve(self, ref: exp.Table) -> _Table | None:
+        _, full = self.named(ref)
+        return None if full is None else self.tables[self.table_map[".".join(full)]]
 
 
 def _unwrap(node: exp.Expression) -> exp.Expression:
@@ -169,13 +173,13 @@ def _enclosing_select(node: exp.Expression, root: exp.Expression) -> exp.Select 
     return None
 
 
-def _scope_of(select: exp.Select, registry: list[_Table]) -> dict[str, _Table]:
+def _scope_of(select: exp.Select, registry: _Registry) -> dict[str, _Table]:
     """Qualifier → table for every relation a subquery SELECT reads."""
     scope: dict[str, _Table] = {}
     for ref in select.find_all(exp.Table):
         if ref.parent_select is not select:
             continue
-        resolved = _resolve_table(ref, registry)
+        resolved = registry.resolve(ref)
         if resolved is None:
             continue
         scope[ref.alias or ref.name] = resolved
@@ -200,7 +204,7 @@ def _check_column(  # allow-cc: one branch per scope the column can bind in
     col: exp.Column,
     root: exp.Expression,
     targets: list[_Table],
-    registry: list[_Table],
+    registry: _Registry,
 ) -> str | None:
     select = _enclosing_select(col, root)
     scope = _scope_of(select, registry) if select is not None else {}
@@ -272,8 +276,8 @@ def validate_rls_predicate(  # REQ-1676
     if pivots:
         return f"RLS predicate {pivots[0]}"  # REQ-1366: refused, never dropped
 
-    target_tables = [_table_from_row(r, source_catalogs) for r in targets]
-    registry_tables = [_table_from_row(r, source_catalogs) for r in registry]
+    target_tables = [_table_from_row(r) for r in targets]
+    registry_tables = _Registry.of(registry, source_catalogs)
 
     if not _is_boolean(tree, target_tables):
         return (
@@ -289,10 +293,10 @@ def validate_rls_predicate(  # REQ-1676
         if problem is not None:
             return f"RLS predicate {problem}"
         shown = ".".join(part for part in (ref.catalog, ref.db, ref.name) if part)
-        named = _named_by(ref, registry_tables)
-        if not named:
+        ids, full = registry_tables.named(ref)
+        if not ids:
             return f"RLS predicate reads table {shown!r}, which the model does not register"
-        if len(named) > 1:
+        if full is None:
             # REQ-039: the rule is named against the model when it is read, and a name more than
             # one table has names none of them (compiler.rls.name_tables_as_registered).
             return (
@@ -306,7 +310,7 @@ def validate_rls_predicate(  # REQ-1676
             return f"RLS predicate: {problem}"
 
     def columns_of(ref: exp.Table) -> set[str] | None:
-        table = _resolve_table(ref, registry_tables)
+        table = registry_tables.resolve(ref)
         return None if table is None else {name.lower() for name in table.columns}
 
     names = {name for table in target_tables for name in table.names}

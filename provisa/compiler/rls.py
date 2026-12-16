@@ -179,6 +179,25 @@ def unnameable(table: exp.Table) -> str | None:  # REQ-1366
     return None
 
 
+def rule_table_named(  # REQ-039, REQ-1366
+    table: exp.Table, table_map: Mapping[str, int], domain_names: AbstractSet[str]
+) -> tuple[set[int], tuple[str, str] | None]:
+    """The registered tables a rule's ``table`` is named as by ``table_map``, and the qualified
+    name it is read under: None unless exactly one table, with a name of its own, is. How every
+    rule's table is named, when it is applied (:func:`name_tables_as_registered`) and when it is
+    saved (rls_validate)."""
+    from provisa.compiler.ontology_classes import is_class_table_id
+
+    said = ".".join(part for part in (table.catalog, table.db, table.name) if part)
+    ids = registered_under(said, table_map, domain_names)
+    if not table.db:
+        # REQ-2163: a Class is named only under the ontology schema; the bare name is the
+        # table's that is grounded in it.
+        ids = {table_id for table_id in ids if not is_class_table_id(table_id)}
+    full = _full_name(next(iter(ids)), table_map, domain_names) if len(ids) == 1 else None
+    return ids, full
+
+
 def name_tables_as_registered(
     rule: Rule, table_map: Mapping[str, int], domain_names: AbstractSet[str]
 ) -> list[str]:  # REQ-039
@@ -189,8 +208,6 @@ def name_tables_as_registered(
     table is named, or more than one is, is left as written and marked (:data:`UNRESOLVED`);
     returned is why, for each such table. The one resolver of every rule an administrator writes
     and of an approval hook's filter (compiler.approval_filter)."""
-    from provisa.compiler.ontology_classes import is_class_table_id
-
     # Which are the rule's own CTEs is read before any name changes.
     tables = [table for table in rule.find_all(exp.Table) if not names_a_cte_in_scope(table)]
     # A LATERAL function or an unnest is no table; a function held as one is refused below.
@@ -209,12 +226,7 @@ def name_tables_as_registered(
             problems.append(problem)
             continue
         said = ".".join(part for part in (table.catalog, table.db, table.name) if part)
-        ids = registered_under(said, table_map, domain_names)
-        if not table.db:
-            # REQ-2163: a Class is named only under the ontology schema; the bare name is the
-            # table's that is grounded in it.
-            ids = {table_id for table_id in ids if not is_class_table_id(table_id)}
-        full = _full_name(next(iter(ids)), table_map, domain_names) if len(ids) == 1 else None
+        ids, full = rule_table_named(table, table_map, domain_names)
         if full is None:
             problem = (
                 f"reads {said!r}, which is no registered table"
