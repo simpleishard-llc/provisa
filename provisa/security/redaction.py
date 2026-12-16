@@ -1276,6 +1276,15 @@ def _sql_credential_positions(
         if bare and text[first - 1 : first] == "@":
             at = _past_declared_type(sql, at)  # T-SQL's DECLARE @password nvarchar(50) = ...
         join: re.Match[str] | None = _JOIN.match(text, at)
+        if join is None and not setting:
+            # ``(password) = 'x'``, ``password::text = 'x'``, ``password COLLATE "C" = 'x'``
+            past = _past_field(sql, at, first)
+            join = _JOIN.match(text, past) if past != at else None
+            if join is not None:
+                at = past
+            elif sql.word_before(first) == "case":  # CASE password WHEN 'x' THEN ...
+                when = sql.word(at)
+                join = when if when is not None and when.group().lower() == "when" else None
         if join is None and setting:
             to = _BARE_NAME.match(text, at)  # SET name TO value
             join = to if to is not None and to.group().lower() == "to" else None
@@ -1359,12 +1368,97 @@ def _words_name_credential(name: str) -> bool:
     )
 
 
+#: How many parentheses, casts and COLLATE clauses around a credential's field are read past to
+#: its join: a bound, so a field read costs no more than a fixed stretch of text.
+_FIELD_WRAPS = 8
+
+
+def _past_field(sql: _Statements, at: int, first: int) -> int:
+    """Where the join of a comparison goes on after a credential's field whose name begins at
+    ``first`` and is followed at ``at``: past the closing parentheses that match the ones opened
+    before it (``(password) = 'x'``), a cast (``password::text``) and a COLLATE clause
+    (``password COLLATE "C"``), REQ-2087 amended 2026-12-15: a credential column's value in any
+    comparison. ``at`` where none of those follows."""
+    text = sql.text
+    opened = 0
+    k = first
+    for _ in range(_FIELD_WRAPS):
+        while k > 0 and text[k - 1].isspace():
+            k -= 1
+        if k == 0 or text[k - 1] != "(":
+            break
+        opened += 1
+        k -= 1
+    here = at
+    for _ in range(_FIELD_WRAPS):
+        if opened and text.startswith(")", here):
+            opened -= 1
+            here = sql.past_space(here + 1)
+            continue
+        if text.startswith("::", here):
+            cast = _BARE_NAME.match(text, sql.past_space(here + 2))
+            if cast is None:
+                break
+            here = sql.past_space(cast.end())
+            continue
+        word = _BARE_NAME.match(text, here)
+        if word is None or word.group().lower() != "collate":
+            break
+        collation = sql.past_space(word.end())
+        named = sql.name_at.get(collation)
+        if named is None:
+            bare = _BARE_NAME.match(text, collation)
+            named = None if bare is None else bare.end()
+        if named is None:
+            break
+        here = sql.past_space(named)
+    return here
+
+
+def _past_operand_before(sql: _Statements, at: int) -> int:
+    """Where a value written before a join ending at ``at`` ends, past the closing parentheses,
+    casts and COLLATE clauses written after it (``('x') = password``, ``'x'::text = password``),
+    each read backwards a bounded number of times."""
+    text = sql.text
+    for _ in range(_FIELD_WRAPS):
+        while at > 0 and text[at - 1].isspace():
+            at -= 1
+        if at > 0 and text[at - 1] == ")":
+            at -= 1
+            continue
+        region = sql.region_at(at - 1) if at > 0 else None
+        if region is not None and region[1] == at and region[0] in sql.name_at:
+            word_end = region[0]  # a quoted collation: COLLATE "C"
+        else:
+            word = sql.word_before(at)
+            if not word:
+                break
+            word_end = at - len(word)
+        mark = word_end
+        while mark > 0 and text[mark - 1].isspace():
+            mark -= 1
+        if text[max(0, mark - 2) : mark] == "::":
+            at = mark - 2
+        elif sql.word_before(mark) == "collate":
+            at = mark - len("collate")
+        else:
+            break
+    while at > 0 and text[at - 1].isspace():
+        at -= 1
+    return at
+
+
 def _value_before(sql: _Statements, first: int) -> tuple[int, int] | None:
     """The value of a comparison written value first, ``'x' = password``: the literal that ends
-    before the join that ends before the field's name at ``first``."""
+    before the join that ends before the field's name at ``first``, the parentheses, casts and
+    COLLATE clauses around either read past (``('x')::text = (password)``)."""
     text = sql.text
     at = first
-    while at > 0 and text[at - 1].isspace():
+    for _ in range(_FIELD_WRAPS):
+        while at > 0 and text[at - 1].isspace():
+            at -= 1
+        if at == 0 or text[at - 1] != "(":
+            break
         at -= 1
     mark = at
     while mark > 0 and at - mark < 4 and text[mark - 1] in "=<>!~*":
@@ -1376,8 +1470,7 @@ def _value_before(sql: _Statements, first: int) -> tuple[int, int] | None:
         if word not in _WORD_JOINS:
             return None
         at -= len(word)
-    while at > 0 and text[at - 1].isspace():
-        at -= 1
+    at = _past_operand_before(sql, at)
     literal = sql.literal_ending.get(at)
     if literal is None or literal.opened > literal.closed:
         return None
@@ -1416,6 +1509,27 @@ def _more_values(sql: _Statements, value: _Read, join: str) -> _Read:
             more = _value(
                 sql,
                 sql.past_space(after + 1),
+                names=True,
+                bare=False,
+                mysql=False,
+                qualified=True,
+                adjacent=True,
+            )
+            if more is None:
+                break
+            spans += more[0]
+            read_to = more[1]
+    elif joins[-1] == "when":  # CASE password WHEN 'a' THEN ... WHEN 'b' THEN ...
+        while (
+            then := sql.word(_past_operand(sql, read_to))
+        ) is not None and then.group().lower() == "then":
+            result = _operand_end(sql, sql.past_space(then.end()))
+            when = sql.word(result) if result is not None else None
+            if when is None or when.group().lower() != "when":
+                break
+            more = _value(
+                sql,
+                _opened(sql, sql.past_space(when.end())),
                 names=True,
                 bare=False,
                 mysql=False,
@@ -1558,13 +1672,27 @@ def _opened(sql: _Statements, at: int) -> int:
             at = sql.past_space(at + 1)
             continue
         word = _BARE_NAME.match(text, at)
-        if word is None or word.group().lower() not in ("cast", "try_cast"):
+        if word is None:
             return at
+        if word.group().lower() not in ("cast", "try_cast"):
+            # A typed literal, ``text 'x'``: the type's name a literal follows.
+            typed = sql.past_space(word.end())
+            return typed if typed in sql.literal_at and typed > word.end() else at
         bracket = sql.past_space(word.end())
         if not text.startswith("(", bracket):
             return at
         at = sql.past_space(bracket + 1)
     return at
+
+
+def _operand_end(sql: _Statements, at: int) -> int | None:
+    """Where the single operand at ``at`` (a literal with those continued from it, or a bare word
+    or number) ends; None where none begins there."""
+    literal = sql.literal_at.get(at)
+    if literal is not None:
+        return sql.chain(literal)[-1].end
+    word = _BARE_VALUE.match(sql.text, at)
+    return None if word is None else word.end()
 
 
 def _past_operand(sql: _Statements, at: int) -> int:
