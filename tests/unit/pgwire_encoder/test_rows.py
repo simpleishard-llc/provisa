@@ -205,3 +205,27 @@ def test_a_row_results_timestamptz_is_written_in_the_session_zone():
     written = in_session_zone(qr, zone)
     out = _sent(written)
     assert b"2024-07-01 14:00:00+02" in out and b"infinity" in out
+
+
+#: A timestamp an engine holds in a zone past Python's calendar (ir_types.CalendarText, as
+#: ir_arrow writes ClickHouse's DateTime64 in UTC), and its wall clock as a timestamp.
+_PAST_ZONED = [
+    ("4713-01-01 00:00:00+00 BC", "4713-01-01 00:00:00 BC"),
+    ("4714-12-30 21:56:56.5+00 BC", "4714-12-30 21:56:56.5 BC"),
+    ("10000-01-01 04:00:00+05:30", "10000-01-01 04:00:00"),
+    ("0044-03-15 BC", "0044-03-15 BC"),
+]
+
+
+@pytest.mark.parametrize("zoned,wall", _PAST_ZONED)
+def test_a_timestamp_past_the_calendar_in_a_zone_is_its_wall_clock(zoned, wall):
+    from provisa.core.ir_types import CalendarText, calendar_text
+    from provisa.pgwire import cast_types
+
+    message = encoder.encode_rows([(calendar_text(zoned),)], ["TIMESTAMP"], [0], [["no_zone"]])
+    assert message == encoder.encode_rows([(calendar_text(wall),)], ["TIMESTAMP"], [0])
+    binary = encoder.encode_rows([(calendar_text(zoned),)], ["TIMESTAMP"], [1], [["no_zone"]])
+    assert binary == encoder.encode_rows([(calendar_text(wall),)], ["TIMESTAMP"], [1])
+    python = cast_types._of_no_zone(calendar_text(zoned))
+    assert isinstance(python, CalendarText) and python == wall
+    assert python.iso_text == calendar_text(wall).iso_text

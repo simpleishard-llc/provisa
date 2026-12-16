@@ -364,7 +364,12 @@ def _shifted_left(own: str, sql_type: str, bits: int) -> str:
     count = f"(CAST(b AS INTEGER) & {width - 1})"
     size = 1 << bits
     # REQ-913: template an operator function's form authored of constants, parsed once by its row
-    product = f"CAST({own} AS DECIMAL(38, 0)) * CAST(POWER(2, {count}) AS DECIMAL(38, 0))"
+    # 2 to the count as factors of at most 2**32 each: a dialect's POWER is a double, and MySQL's
+    # cast of a double to DECIMAL keeps 17 digits, so 2**57 read whole loses its last ones.
+    counts = [f"{count} & 31", f"{count} & 32"] if width > 32 else [count]
+    product = f"CAST({own} AS DECIMAL(38, 0))" + "".join(
+        f" * CAST(POWER(2, {part}) AS DECIMAL(38, 0))" for part in counts
+    )
     # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return _bound(
         f"(({product}) % {size} + {size}) % {size}",
