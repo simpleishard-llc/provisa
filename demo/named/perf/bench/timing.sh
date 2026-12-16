@@ -23,8 +23,8 @@
 # smoke over the products named, each proven in a saturating warm-up to use every CPU of its cpuset
 # before it is timed, then the nested forms two_lists and parents_children at 16 clients against
 # the same products. "nested-smoke" is the smoke of "nested-index" and the restricted role's table
-# over the products named (Apollo Server with Prisma among them, PostGraphile left out of the
-# restricted role's), on one VM:
+# over the products named (Apollo Server with Prisma among them; with PostGraphile the restricted
+# role's forms leave the masked column out for every product), on one VM:
 #
 #   demo/named/perf/bench/timing.sh --ref SHA --stages cores --product provisa --product hasura \
 #     --product postgraphile --product apollo

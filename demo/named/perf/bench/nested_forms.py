@@ -54,7 +54,7 @@ import json
 import random
 from bisect import bisect_left
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import cache, cached_property
 from itertools import accumulate
@@ -678,6 +678,17 @@ WIDE: dict[str, Kind] = {
 }
 # Every form a cell may name. The mix and the tables of every form are of KINDS alone.
 FORMS = KINDS | WIDE
+
+
+def leaving_out(kinds: Mapping[str, Kind], column: str) -> dict[str, Kind]:
+    """Every form of ``kinds`` with ``column`` selected at none of its levels."""
+
+    def kept(columns: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(c for c in columns if c != column)
+
+    return {name: replace(kind, read=kind.read.selecting(kept)) for name, kind in kinds.items()}
+
+
 # The flat and nested reads of the 2026-12-13 run, as that run sent them (its slower cases are
 # measured again beside these): no value changes but the zone's, which is the busiest one.
 CARRIED: dict[str, Kind] = {
