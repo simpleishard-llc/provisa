@@ -76,6 +76,16 @@ class Job:
     def remaining_s(self) -> float:
         """The seconds left before the request's deadline."""
 
+    @property
+    def pool_wait_left_s(self) -> float:
+        """The seconds left of its source's pool wait for a connection, which began as it was
+        put in the line (REQ-2404)."""
+
+    @property
+    def pool_wait_s(self) -> float:
+        """The whole of that wait: what the pool names to a borrower no connection was returned
+        to."""
+
     def begin(self, deadline: Any) -> bool:
         """The run begins under ``deadline``, which is ended if the client leaves; False when it
         has already, and nothing is to be run."""
