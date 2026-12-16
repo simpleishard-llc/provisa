@@ -77,6 +77,7 @@ from provisa.transpiler.pg_literals import (
     array_inputs,
     duckdb_eras,
     exact_inputs,
+    numeric_operands,
     postgres_literals_tree,
 )
 from provisa.transpiler.pg_input_refusals import refuse_past_inputs
@@ -2714,6 +2715,10 @@ def _lowered(
         # REQ-2171; on Trino a literal's decimal of its digits alone (pg_literals.TIGHT)
         room = TIGHT if target_dialect in ("trino", "presto", "athena") else ROOM
         tree = exact_inputs(said, tree, room)
+        said, before = _said_now(tree, said, before)
+    if target_dialect == "clickhouse":
+        # REQ-2171 (issue #429): a decimal literal computed or compared in as PostgreSQL's numeric.
+        tree = numeric_operands(said, tree)
         said, before = _said_now(tree, said, before)
     # REQ-2320: the standard's JSON functions, before the steps that read what their forms call.
     tree = json_standard.resolved(said, tree, target_dialect)
