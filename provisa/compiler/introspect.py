@@ -158,7 +158,10 @@ def introspect_tables(  # REQ-008, REQ-393, REQ-421
         _src_type = sources.get(table["source_id"], {}).get("type", "")
         if _src_type in from_registration:
             # Synthesize ColumnMetadata from registered columns: no engine catalog describes a
-            # table of this type (its type's ``columns_from_registration``, REQ-2251).
+            # table of this type (its type's ``columns_from_registration``, REQ-2251). A parameter
+            # column is typed too, as a SQL table's is: its argument takes the registered type
+            # (REQ-1986), so an integer parameter is an Int the schema checks, not a String the
+            # remote refuses.
             result[table["id"]] = [
                 ColumnMetadata(
                     column_name=c["column_name"],
@@ -166,7 +169,6 @@ def introspect_tables(  # REQ-008, REQ-393, REQ-421
                     is_nullable=True,
                 )
                 for c in table.get("columns", [])
-                if not c.get("native_filter_type")
             ]
             _intro_synth_count += 1
             continue
