@@ -277,7 +277,7 @@ def rls_injected_columns_stripped(shared_data: dict) -> None:
     import sqlglot
     import sqlglot.expressions as exp
 
-    from tests.rules import holds
+    from provisa.compiler.governed_relation import SOURCE_NAME
 
     enforced_sql = shared_data["enforced_sql"]
     allowed = shared_data["allowed_columns"]
@@ -290,9 +290,10 @@ def rls_injected_columns_stripped(shared_data: dict) -> None:
     (relation,) = [s for s in tree.find_all(exp.Subquery) if s.alias == "orders"]
     assert relation.this.named_selects == ["id", "region"], enforced_sql
     where = relation.this.args.get("where")
-    assert where is not None and holds(where.this, '"_provisa_source"."region" = \'us\''), (
-        enforced_sql
-    )
+    # The emitted predicate, not a row rule: the rule names the table; the relation reads it as
+    # SOURCE_NAME, a name a rule may not use (REQ-266).
+    region = sqlglot.parse_one(f'"{SOURCE_NAME}"."region" = \'us\'', read="postgres")
+    assert where is not None and any(n == region for n in where.this.walk()), enforced_sql
     assert all(t.find_ancestor(exp.Subquery) is relation for t in tree.find_all(exp.Table))
 
     # Unauthorized column is never exposed to the restricted role.
@@ -655,7 +656,10 @@ def _ctx_740() -> CompilationContext:
 
 # REQ-2142: the universal call, lowered per engine with every match replaced; a value the pattern
 # does not match reads as the full mask.
-_MASK_740 = "PROVISA_REGEX_REPLACE(\"customers\".\"email\", '^(.{2}).*(@.*)$', '$1***$2', '****')"
+# Written inside the governed relation, so it reads the column under its source name (REQ-266).
+_MASK_740 = (
+    "PROVISA_REGEX_REPLACE(\"_provisa_source\".\"email\", '^(.{2}).*(@.*)$', '$1***$2', '****')"
+)
 
 
 @given("a column masked for a role and referenced in the select list and in a JOIN ON")
@@ -967,6 +971,8 @@ def role_specific_masks_applied(shared_data: dict) -> None:
     import sqlglot
     import sqlglot.expressions as exp
 
+    from provisa.compiler.governed_relation import SOURCE_NAME
+
     sql_admin = shared_data["sql_admin"]
     sql_analyst = shared_data["sql_analyst"]
     sql_viewer = shared_data["sql_masked_viewer"]
@@ -978,7 +984,7 @@ def role_specific_masks_applied(shared_data: dict) -> None:
     ]
     (salary,) = admin_users.this.expressions
     assert salary.alias == "salary" and salary.this == exp.column(
-        "salary", table="users", quoted=True
+        "salary", table=SOURCE_NAME, quoted=True
     )
     assert "PROVISA_REGEX_REPLACE" not in sql_admin
     assert '"salary"' in sql_admin
