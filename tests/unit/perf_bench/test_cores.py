@@ -318,9 +318,12 @@ def test_the_node_servers_run_under_pm2_cluster_mode_one_instance_a_cpu() -> Non
         package = json.loads((cc.COMPETITORS / name / "package.json").read_text())
         assert package["dependencies"]["pm2"] == "7.1.4", name
         start = (cc.COMPETITORS / name / "start.sh").read_text()
-        assert "instances=$(nproc)" in start, name
-        assert "node_modules/.bin/pm2-runtime start" in start, name
-        assert '-i "$instances"' in start and "--no-autorestart" in start, name
+        assert "BENCH_INSTANCES=$(nproc)" in start, name
+        assert 'pm2-runtime start pm2.config.cjs -i "$BENCH_INSTANCES"' in start, name
+        config = (cc.COMPETITORS / name / "pm2.config.cjs").read_text()
+        assert 'exec_mode: "cluster"' in config and "autorestart: false" in config, name
+        assert "instances = Number(process.env.BENCH_INSTANCES)" in config, name
+        assert "pm2.config.cjs" in (cc.COMPETITORS / name / "Dockerfile").read_text(), name
         assert ': "${BENCH_POOL_MAX:?' in start, name
         assert not (cc.COMPETITORS / name / "cluster.mjs").exists(), name
     server = (cc.COMPETITORS / "apollo" / "server.mjs").read_text()
