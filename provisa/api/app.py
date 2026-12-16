@@ -806,15 +806,27 @@ class AppState:
         """Source id → its GraphQL remote registration."""
         return self._active_runtime().graphql_remote_sources
 
+    @graphql_remote_sources.setter
+    def graphql_remote_sources(self, value: RemoteEntries) -> None:
+        self._active_runtime().graphql_remote_sources = value
+
     @property
     def openapi_specs(self) -> RemoteEntries:
         """Source id → its OpenAPI spec registration."""
         return self._active_runtime().openapi_specs
 
+    @openapi_specs.setter
+    def openapi_specs(self, value: RemoteEntries) -> None:
+        self._active_runtime().openapi_specs = value
+
     @property
     def grpc_remote_sources(self) -> RemoteEntries:
         """Source id → its gRPC remote registration."""
         return self._active_runtime().grpc_remote_sources
+
+    @grpc_remote_sources.setter
+    def grpc_remote_sources(self, value: RemoteEntries) -> None:
+        self._active_runtime().grpc_remote_sources = value
 
     @property
     def ingest_engines(self) -> dict[str, Engine]:

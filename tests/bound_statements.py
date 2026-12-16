@@ -154,6 +154,25 @@ def handed(pool: Any) -> Any:  # noqa: ANN401 -- a SimpleNamespace or a Mock
     return pool
 
 
+def held_remote(entries: dict[str, Any], version: int = 0) -> Any:  # noqa: ANN401
+    """``entries``, each a remote's registration by its source's id, held as a runtime holds them
+    (``pool.RemoteEntries``) at ``version`` of its source."""
+    from provisa.executor.pool import RemoteEntries
+
+    registrations = RemoteEntries()
+    for source_id, entry in entries.items():
+        registrations.hold(source_id, entry, version=version)
+    return registrations
+
+
+def remote_state(**kinds: dict[str, Any]) -> Any:  # noqa: ANN401
+    """A state holding each kind of remote registration given (``graphql_remote_sources=...``), as
+    a runtime holds them (:func:`held_remote`)."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(**{kind: held_remote(entries) for kind, entries in kinds.items()})
+
+
 def mock_pool() -> Any:  # noqa: ANN401
     """A mock of a ``SourcePool`` and of what it hands out, in one."""
     from unittest.mock import MagicMock

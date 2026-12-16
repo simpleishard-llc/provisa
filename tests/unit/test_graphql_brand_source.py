@@ -35,6 +35,7 @@ from provisa.graphql_remote.brands import (
 from provisa.graphql_remote.mapper import map_schema
 from provisa.graphql_remote.probe import QueryTooComplex
 from provisa.graphql_remote.executor import column_selection, execute_remote, table_query
+from tests.bound_statements import held_remote
 
 
 @pytest.fixture(autouse=True)
@@ -129,7 +130,7 @@ def test_no_github_column_is_a_connection_or_needs_an_argument():
 
 
 async def test_the_picker_is_offered_every_table_by_its_registered_name():
-    state = SimpleNamespace(graphql_remote_sources={"my-github": _reg()})
+    state = SimpleNamespace(graphql_remote_sources=held_remote({"my-github": _reg()}))
     offered = await registration.source_offer(state, "my-github")
     assert offered is not None and offered[0] is GITHUB
     tables = {t["name"]: t for t in registration.offered_tables(*offered)}

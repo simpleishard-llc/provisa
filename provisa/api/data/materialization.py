@@ -1221,7 +1221,7 @@ def _called_gql_remote_table(state, table_name: str, source_id: str):
     registration taken for the version of the model the read is governed by (REQ-1914)."""
     from provisa.api.org_runtime import sources_of
 
-    if source_id not in state.graphql_remote_sources:
+    if source_id not in getattr(state, "graphql_remote_sources", {}):
         return None, None
     reg = state.graphql_remote_sources.of(sources_of(state)).get(source_id)
     tbl = _gql_table_in(reg, table_name)
@@ -1265,7 +1265,7 @@ def _called_grpc_remote_table(state, table_name: str, source_id: str):
     registration taken for the version of the model the read is governed by (REQ-1914)."""
     from provisa.api.org_runtime import sources_of
 
-    if source_id not in state.grpc_remote_sources:
+    if source_id not in getattr(state, "grpc_remote_sources", {}):
         return None, None
     reg = state.grpc_remote_sources.of(sources_of(state)).get(source_id)
     q = _grpc_query_in(reg, table_name)

@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+from provisa.federation.execution_auth import before_kept
 from provisa.federation.attach_connection import (
     AttachedElsewhere,
     MovedOn,
@@ -1448,6 +1449,8 @@ class NativeEngineBackend(EngineBackend):
             # as an empty-message ~120s timeout with zero server-side trace. Off-loaded via the
             # default executor, matching every other REQ-1882 fix site.
             runtime = await self._attached_runtime(state, statement)
+            # REQ-1914: a write waited for the walk of its sources, which may have moved one.
+            before_kept()()
             return await runtime.run(*self._runtime_call(statement))
 
     def describe_sync(self, state: Any, statement: BoundStatement) -> ResultStream | None:
@@ -1465,7 +1468,9 @@ class NativeEngineBackend(EngineBackend):
         # A native runtime ignores session_hints exactly as its async ``execute`` does — the
         # hints (FTE retry_policy etc.) are Trino session properties with no native analogue.
         del session_hints
-        return self._reading(state, statement).run_sync(*self._runtime_call(statement))
+        runtime = self._reading(state, statement)
+        before_kept()()  # REQ-1914: a write waited for the walk of its sources
+        return runtime.run_sync(*self._runtime_call(statement))
 
     def refresh_live_relations(self, state: Any, sql: str) -> None:
         """REQ-1867: re-point the in-place reads ``sql`` names at their sources' current data,

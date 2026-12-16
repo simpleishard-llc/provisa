@@ -28,6 +28,7 @@ import pytest
 from provisa.api.data import materialization as mat
 from provisa.cache.values_cte import InlineRows
 from tests.helpers import stand_in_plan
+from tests.bound_statements import held_remote
 
 _TABLE = {
     "table_name": "movie_hits",
@@ -340,7 +341,7 @@ async def test_a_grpc_remote_tables_ttl_is_the_first_one_set(
         server_streaming=False,
     )
     state = _state(source_ttl=source_ttl, source="grpc_src")
-    state.grpc_remote_sources = {}
+    state.grpc_remote_sources = held_remote({})
     hot = SimpleNamespace(hold=lambda *_a, **_k: "held")
     inline: dict = {}
     await mat._mat_grpc_remote_table(
@@ -389,7 +390,7 @@ async def test_a_grpc_remote_table_with_arguments_keeps_only_for_its_own_ttl(
         server_streaming=False,
     )
     state = _state(source_ttl=300, source="grpc_src")
-    state.grpc_remote_sources = {}
+    state.grpc_remote_sources = held_remote({})
     hot = SimpleNamespace(hold=lambda *_a, **_k: "held")
     for _ in range(2):
         engine_cache["known_live"] = bool(calls) and expected > 0
@@ -434,7 +435,7 @@ async def test_a_grpc_remote_tables_failed_landing_fails_the_read(monkeypatch, e
         server_streaming=False,
     )
     state = _state(source="grpc_src")
-    state.grpc_remote_sources = {}
+    state.grpc_remote_sources = held_remote({})
     hot = SimpleNamespace(hold=lambda *_a, **_k: "held")
     rewrites: dict = {}
     inline: dict = {}

@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 from provisa.federation.execution_auth import (
     answer,
     answer_stream,
+    asked_before_kept,
     refuse_moved,
     verify_execution_authorization,
     verify_governed_authorization,
@@ -406,15 +407,16 @@ class EngineRuntime:  # REQ-825, REQ-840
         bound = self._statement(statement)
         verify_execution_authorization(authorization, bound)
         refuse_moved(authorization)
-        result = await self._backend.execute(
-            self._state,
-            bound,
-            session_hints=session_hints,
-            fresh=fresh,
-            conn_kwargs=conn_kwargs,
-            span_attrs=span_attrs,
-            extra_table_attrs=extra_table_attrs,
-        )
+        with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
+            result = await self._backend.execute(
+                self._state,
+                bound,
+                session_hints=session_hints,
+                fresh=fresh,
+                conn_kwargs=conn_kwargs,
+                span_attrs=span_attrs,
+                extra_table_attrs=extra_table_attrs,
+            )
         return answer(result, authorization)
 
     def execute_engine_sync(
@@ -435,7 +437,8 @@ class EngineRuntime:  # REQ-825, REQ-840
         bound = self._statement(statement)
         verify_execution_authorization(authorization, bound)
         refuse_moved(authorization)
-        result = self._backend.execute_sync(self._state, bound, session_hints=session_hints)
+        with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
+            result = self._backend.execute_sync(self._state, bound, session_hints=session_hints)
         return answer(result, authorization)
 
     def describe_engine_sync(self, statement: "exp.Expr | BoundStatement") -> ResultStream | None:

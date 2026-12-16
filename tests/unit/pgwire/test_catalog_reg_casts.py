@@ -31,6 +31,7 @@ from provisa.pgwire.server import _sqlstate_of
 from provisa.transpiler.bind_style import DOLLAR
 from provisa.pgwire.client_statement import ClientStatement
 from tests.bound_statements import handed
+from tests.bound_statements import held_remote
 
 
 def _state():
@@ -397,7 +398,7 @@ async def test_metabase_select_1_reaches_the_engine_named_question_column():
         mv_registry=MVRegistry(),
         hot_manager=None,
         api_endpoints={},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         source_types={},
         source_dialects={},
         source_dsns={},

@@ -46,6 +46,7 @@ from provisa.core.models import Source, SourceType
 from provisa.core.repositories import source as source_repo
 from provisa.core.repositories.retirement import RETIRED_MARK
 from provisa.core.schema_org import sources
+from tests.bound_statements import held_remote
 
 
 def _row(sid: str, host: str = "db1") -> dict:
@@ -91,7 +92,7 @@ def worker(monkeypatch):
         source_pools=runtime.source_pools,
         source_catalogs=runtime.source_catalogs,
         federation_engine=engine,
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         config=None,
     )
     built: list[list[Source]] = []
@@ -261,7 +262,7 @@ def test_a_source_another_worker_deleted_loses_its_pool_and_entries(worker):
     _reconcile([_row("a"), _row("b")])
     worker.runtime.source_types.update(a="postgresql", b="postgresql")
     worker.runtime.source_catalogs.update(a="a", b="b")
-    worker.state.graphql_remote_sources["b"] = object()
+    worker.state.graphql_remote_sources.hold("b", {}, version=0)
     worker.runtime.pg_enums_by_source.update(a=({"mood": ["sad"]}, {}), b=({"size": ["s"]}, {}))
     _reconcile([_row("a")])
     worker.runtime.source_pools.remove.assert_awaited_once_with("b")

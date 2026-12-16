@@ -36,6 +36,7 @@ from provisa.storage.quota import (
 )
 from tests.helpers import RegisteredNames, build_through_a_stand_in_pipeline
 from tests.role_state import RoleState
+from tests.bound_statements import held_remote
 
 _GB = 1024**3
 _PLATFORM_STORE = "postgresql://platform/store"
@@ -67,7 +68,7 @@ def app_state(monkeypatch):
         federation_engine=SimpleNamespace(materialize_store_dsn=lambda: _PLATFORM_STORE),
         # What a refreshed view's inputs are checked against (provisa/mv/readable_inputs.py).
         api_endpoints={},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         tables=[{"id": 1, "source_id": "pg", "schema_name": "public", "table_name": "orders"}],
         source_catalogs={},
         contexts={},

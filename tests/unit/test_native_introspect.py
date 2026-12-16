@@ -25,6 +25,7 @@ from provisa.executor.result import QueryResult
 from provisa.openapi.mapper import parse_spec
 from provisa.transpiler.bind_style import BoundStatement
 from tests.bound_statements import Binds
+from tests.bound_statements import held_remote
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -594,7 +595,7 @@ async def test_native_tables_openapi_filters_non_array():
     q_single.response_schema = {"type": "object", "properties": {"id": {"type": "string"}}}
 
     with patch("provisa.openapi.mapper.parse_spec", return_value=([q_array, q_single], [])):
-        state.openapi_specs = {"src": {"spec": {}}}
+        state.openapi_specs = held_remote({"src": {"spec": {}}})
         result = await native_tables("src", "openapi", "openapi", _empty_pool(), _no_conn(), state)
 
     assert result is not None
@@ -614,7 +615,7 @@ async def test_native_tables_openapi_pagination_wrapper_included():
     }
 
     with patch("provisa.openapi.mapper.parse_spec", return_value=([q], [])):
-        state.openapi_specs = {"src": {"spec": {}}}
+        state.openapi_specs = held_remote({"src": {"spec": {}}})
         result = await native_tables("src", "openapi", "openapi", _empty_pool(), _no_conn(), state)
 
     assert result is not None
@@ -628,14 +629,16 @@ async def test_native_tables_graphql_offers_every_table_the_schema_maps():
     schema maps to, a single-object field included (it registers as a table whose required
     argument is its filter), under the name it registers with."""
     state = MagicMock()
-    state.graphql_remote_sources = {
-        "src": {
-            "source_id": "src",
-            "url": "http://example.com/graphql",
-            "auth": None,
-            "namespace": "shop",
+    state.graphql_remote_sources = held_remote(
+        {
+            "src": {
+                "source_id": "src",
+                "url": "http://example.com/graphql",
+                "auth": None,
+                "namespace": "shop",
+            }
         }
-    }
+    )
     config_conn = AsyncMock()
     schema = {
         "queryType": {"name": "Query"},
@@ -674,7 +677,7 @@ async def test_native_tables_graphql_offers_every_table_the_schema_maps():
 @pytest.mark.asyncio
 async def test_native_tables_graphql_source_this_process_does_not_hold_offers_nothing():
     state = MagicMock()
-    state.graphql_remote_sources = {}
+    state.graphql_remote_sources = held_remote({})
     result = await native_tables("src", "graphql", "graphql", _empty_pool(), AsyncMock(), state)
     assert result == []
 
@@ -696,9 +699,9 @@ async def test_native_tables_grpc_offers_every_query_method_by_its_registered_na
         )
 
     state = MagicMock()
-    state.grpc_remote_sources = {
-        "src": {"namespace": "pets", "queries": [_query("StreamPets"), _query("ListPets")]}
-    }
+    state.grpc_remote_sources = held_remote(
+        {"src": {"namespace": "pets", "queries": [_query("StreamPets"), _query("ListPets")]}}
+    )
     result = await native_tables("src", "grpc", "grpc_remote", _empty_pool(), _no_conn(), state)
     assert result is not None
     assert [t.name for t in result] == [

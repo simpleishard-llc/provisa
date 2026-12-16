@@ -14,6 +14,7 @@ one ``body`` argument, a JSON object sent as given (REQ-1954), for every OpenAPI
 from __future__ import annotations
 
 from provisa.openapi.mapper import UNTYPED_BODY, parse_spec
+from tests.bound_statements import held_remote
 
 
 def _spec(request_body: dict | None) -> dict:
@@ -64,7 +65,7 @@ def test_the_untyped_body_is_offered_as_the_body_argument():
 
     spec = _spec({"content": {"application/json": {}}})
     state = SimpleNamespace(
-        openapi_specs={"notes": {"spec": spec}},
+        openapi_specs=held_remote({"notes": {"spec": spec}}),
         source_types={"notes": "openapi"},
     )
     (operation,) = so._openapi_operations(state, "notes")

@@ -30,6 +30,7 @@ from provisa.transpiler.metadata_views import catalog_view_name
 from provisa.transpiler.router import Route
 from provisa.pgwire.client_statement import ClientStatement
 from tests.bound_statements import handed
+from tests.bound_statements import held_remote
 
 _REQUEST = CatalogRequest(
     role_id="reader",
@@ -328,7 +329,7 @@ def _two_stores():
         mv_registry=MVRegistry(),
         hot_manager=None,
         api_endpoints={},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         source_types={"provisa-admin": "postgresql", "sales": "postgresql"},
         source_dialects={"provisa-admin": "postgres", "sales": "postgres"},
         source_dsns={},

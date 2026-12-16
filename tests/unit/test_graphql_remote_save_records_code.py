@@ -37,6 +37,7 @@ from provisa.api.errors import ApiError
 from provisa.api.org_runtime import OrgRuntime
 from provisa.core.schema_org import sources
 from provisa.graphql_remote import brands, mapper
+from tests.bound_statements import held_remote
 
 URL = "http://remote.test:4000/graphql"
 RECORDED = {"code": {"kind": "builtin"}, "secrets": [], "content_hash": "c0de"}
@@ -61,7 +62,7 @@ def org(control_plane, monkeypatch):
         model_db=db,
         admin_db=control_plane.platform,
         active_org_id="default",
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         multitenancy=False,
     )
     monkeypatch.setattr(app, "state", state)

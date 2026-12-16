@@ -43,6 +43,7 @@ from provisa.transpiler.router import Route
 from provisa.mv.registry import MVRegistry
 from tests.helpers import unscoped_role
 from tests.bound_statements import handed
+from tests.bound_statements import held_remote
 
 PG_SOURCE_ID = "pgsrc"
 API_SOURCE_ID = "petstore-api"
@@ -98,7 +99,7 @@ def _state(hot_manager=None) -> SimpleNamespace:
         mv_registry=MVRegistry(),
         hot_manager=hot_manager,
         api_endpoints={},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         source_types={PG_SOURCE_ID: "postgresql"},
         source_dialects={PG_SOURCE_ID: "postgres"},
         source_dsns={},

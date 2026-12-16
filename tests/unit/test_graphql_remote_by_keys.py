@@ -30,6 +30,7 @@ from graphql import build_schema, graphql_sync
 from provisa.graphql_remote.by_keys import key_fetches
 from provisa.graphql_remote.introspect import INTROSPECTION_QUERY
 from provisa.graphql_remote.mapper import map_schema
+from tests.bound_statements import held_remote
 
 _URL = "http://remote.test/graphql"
 
@@ -169,7 +170,9 @@ def _loaded(schema, field: str):
     table = _table(schema, field)
     table["by_keys"] = key_fetches(_introspected(schema), table)
     state = SimpleNamespace(
-        graphql_remote_sources={"remote": {"url": _URL, "auth": None, "tables": [table]}}
+        graphql_remote_sources=held_remote(
+            {"remote": {"url": _URL, "auth": None, "tables": [table]}}
+        )
     )
     return (
         make_graphql_remote_keyed_loader(state),

@@ -22,11 +22,26 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 import pytest
 
 from provisa.api import startup_seed
+from provisa.api.org_runtime import OrgRuntime
+from provisa.executor.pool import RemoteEntries
+
+
+def _holds_registrations(runtime: SimpleNamespace) -> None:
+    """REQ-1914: ``runtime``, a stand-in ``OrgRuntime``, holds remote registrations as one does,
+    and hands them to a cloned environment as one does."""
+    if not hasattr(runtime, "source_versions_now"):
+        runtime.source_versions_now = {}
+    for kind in ("graphql_remote_sources", "openapi_specs", "grpc_remote_sources"):
+        if not isinstance(getattr(runtime, kind, None), RemoteEntries):
+            setattr(runtime, kind, RemoteEntries())
+    for method in ("registrations", "registrations_behind", "take_registrations_of"):
+        setattr(runtime, method, MethodType(getattr(OrgRuntime, method), runtime))
+
 
 _ROW_STEPS = (
     "_seed_tag_param_values",
@@ -423,6 +438,7 @@ def _run_install_cloned(
     )
     _rt.watch_sources = _watched_alone(_rt)
     _rt.publish_source_rows = _publishes(_rt)
+    _holds_registrations(_rt)
     # prod_rt supplies the PROD-compiled state; keep it simple.
     prod_rt = SimpleNamespace(
         surfaces={},
@@ -487,9 +503,9 @@ def _run_install_cloned(
         pg_enum_types=None,
         pg_source_enums=None,
         pg_enums_by_source=None,
-        graphql_remote_sources=None,
-        openapi_specs=None,
-        grpc_remote_sources=None,
+        graphql_remote_sources=RemoteEntries(),
+        openapi_specs=RemoteEntries(),
+        grpc_remote_sources=RemoteEntries(),
         ingest_engines=None,
         ingest_tables=None,
         websocket_sources=None,
@@ -506,6 +522,7 @@ def _run_install_cloned(
         model_stamp="ms1",
     )
     prod_rt.model = prod_rt  # the stand-in holds its model's parts itself
+    _holds_registrations(prod_rt)
 
     class _SchemaVersionGuard:
         def __enter__(self):
@@ -824,9 +841,9 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
         pg_enum_types=None,
         pg_source_enums=None,
         pg_enums_by_source=None,
-        graphql_remote_sources=None,
-        openapi_specs=None,
-        grpc_remote_sources=None,
+        graphql_remote_sources=RemoteEntries(),
+        openapi_specs=RemoteEntries(),
+        grpc_remote_sources=RemoteEntries(),
         ingest_engines=None,
         ingest_tables=None,
         websocket_sources=None,
@@ -843,6 +860,7 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
         model_stamp="ms2",
     )
     prod_rt.model = prod_rt  # the stand-in holds its model's parts itself
+    _holds_registrations(prod_rt)
 
     db = _DbClone([_Row(id="zoo-db", binding="own")])
     _rt = SimpleNamespace(
@@ -854,6 +872,7 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
     )
     _rt.watch_sources = _watched_alone(_rt)
     _rt.publish_source_rows = _publishes(_rt)
+    _holds_registrations(_rt)
 
     class _Guard:
         def __enter__(self) -> "_Guard":
@@ -1089,6 +1108,7 @@ def _prod_rt_for_clone_test():
     ):
         if not hasattr(prod_rt, _field):
             setattr(prod_rt, _field, None)
+    _holds_registrations(prod_rt)
     return prod_rt
 
 

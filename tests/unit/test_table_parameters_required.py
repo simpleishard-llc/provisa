@@ -26,6 +26,7 @@ from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_t
 from provisa.api_source.models import ApiColumn, ApiColumnType, ApiEndpoint, ParamType
 from provisa.core.parameter_binding import ParameterRequired
 from provisa.federation.replica_address import ReplicaRoutes
+from tests.bound_statements import held_remote
 
 TABLE = 7
 
@@ -72,8 +73,10 @@ def _openapi_state(*params: dict) -> SimpleNamespace:
         api_endpoints={("src", "orders"): endpoint},
         replica_routes=ReplicaRoutes(),
         source_types={"src": "openapi"},
-        openapi_specs={"src": {"spec": {}}},  # its spec, with no table read by keys (REQ-2100)
-        graphql_remote_sources={},
+        openapi_specs=held_remote(
+            {"src": {"spec": {}}}
+        ),  # its spec, with no table read by keys (REQ-2100)
+        graphql_remote_sources=held_remote({}),
         tables=[_table("orders", *params)],
     )
 
@@ -97,7 +100,7 @@ def _graphql_state(*params: dict) -> SimpleNamespace:
         hot_manager=None,
         api_endpoints={},
         replica_routes=ReplicaRoutes(),
-        graphql_remote_sources={"src": reg},
+        graphql_remote_sources=held_remote({"src": reg}),
         source_types={"src": "graphql_remote"},
         tables=[_table("pets", *params)],
     )
@@ -109,8 +112,8 @@ def _grpc_state(*params: dict) -> SimpleNamespace:
         hot_manager=None,
         api_endpoints={},
         replica_routes=ReplicaRoutes(),
-        graphql_remote_sources={},
-        grpc_remote_sources={"src": {"namespace": "", "queries": [query]}},
+        graphql_remote_sources=held_remote({}),
+        grpc_remote_sources=held_remote({"src": {"namespace": "", "queries": [query]}}),
         source_types={"src": "grpc_remote"},
         tables=[_table("Accounts__List", *params)],
     )

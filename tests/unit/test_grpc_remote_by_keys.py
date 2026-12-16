@@ -32,6 +32,7 @@ from provisa.grpc_remote.by_keys import (
 )
 from provisa.grpc_remote.loader import parse_proto_text
 from provisa.grpc_remote.mapper import map_proto
+from tests.bound_statements import held_remote
 
 PROTO = """
 syntax = "proto3";
@@ -238,7 +239,9 @@ async def test_the_keyed_loader_fetches_a_page_of_keys_per_call(pb2, monkeypatch
     channel = _Channel(pb2)
     monkeypatch.setattr("provisa.grpc_remote.executor.channel_for", lambda _reg: channel)
     reg = {"namespace": "", "pb2": pb2, "queries": [_queries()["GetOrder"]]}
-    load = make_grpc_remote_keyed_loader(SimpleNamespace(grpc_remote_sources={"shop": reg}))
+    load = make_grpc_remote_keyed_loader(
+        SimpleNamespace(grpc_remote_sources=held_remote({"shop": reg}))
+    )
     rows = await load(SimpleNamespace(id="shop"), _table(2), ["id"], [(5,), (7,), (6,), (5,)])
     assert channel.asked == [[5, 7], [6]]
     assert rows == [
@@ -254,7 +257,9 @@ async def test_a_table_with_no_paging_of_its_own_is_read_at_the_default_page(pb2
     channel = _Channel(pb2)
     monkeypatch.setattr("provisa.grpc_remote.executor.channel_for", lambda _reg: channel)
     reg = {"namespace": "", "pb2": pb2, "queries": [_queries()["GetOrder"]]}
-    load = make_grpc_remote_keyed_loader(SimpleNamespace(grpc_remote_sources={"shop": reg}))
+    load = make_grpc_remote_keyed_loader(
+        SimpleNamespace(grpc_remote_sources=held_remote({"shop": reg}))
+    )
     keys = [(i,) for i in range(PAGE_SIZE + 1)]
     await load(SimpleNamespace(id="shop"), _table(None), ["id"], keys)
     assert [len(batch) for batch in channel.asked] == [PAGE_SIZE, 1]
@@ -264,7 +269,9 @@ async def test_a_table_without_a_fetch_by_its_key_is_refused_by_name(pb2):
     from provisa.events.source_loader import UnsupportedSourceFetch, make_grpc_remote_keyed_loader
 
     reg = {"namespace": "", "pb2": pb2, "queries": [_queries()["GetTag"]]}
-    load = make_grpc_remote_keyed_loader(SimpleNamespace(grpc_remote_sources={"shop": reg}))
+    load = make_grpc_remote_keyed_loader(
+        SimpleNamespace(grpc_remote_sources=held_remote({"shop": reg}))
+    )
     table = SimpleNamespace(table_name="Shop__GetTag", columns=[], pagination=None)
     with pytest.raises(UnsupportedSourceFetch, match="no method returning its rows"):
         await load(SimpleNamespace(id="shop"), table, ["id"], [(1,)])

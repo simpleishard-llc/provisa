@@ -41,7 +41,9 @@ from __future__ import annotations
 import secrets
 import threading
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Union
 
@@ -231,6 +233,42 @@ def answer[T](result: T, auth: ExecutionAuthorization | None) -> T:
     else:
         refuse_moved(auth)
     return result
+
+
+#: REQ-1914: the governed write the engine call under way runs, asked again once its terminal holds
+#: what no attach passes while it is held (:func:`asked_before_kept`).
+_WRITING: ContextVar[GovernedPlanAuth | None] = ContextVar("provisa_governed_write", default=None)
+
+
+def _no_write() -> None:
+    """:func:`before_kept`'s answer for a call that runs no governed write: the system's own work
+    has no model, and a read is asked at the head of its answer (:func:`answer`)."""
+
+
+@contextmanager
+def asked_before_kept(auth: ExecutionAuthorization | None) -> Iterator[None]:
+    """The block an engine terminal runs ``auth``'s statement in. A governed write may wait in it
+    (the attach walk of its sources, the engine's own connection) while a source it writes moves;
+    once a terminal stops waiting and before the write's rows are kept, it asks
+    :func:`refuse_moved` again through :func:`before_kept`."""
+    if not isinstance(auth, GovernedPlanAuth) or not auth.writes:
+        yield
+        return
+    token = _WRITING.set(auth)
+    try:
+        yield
+    finally:
+        _WRITING.reset(token)
+
+
+def before_kept() -> Callable[[], None]:
+    """What asks the governed write of the call under way (:func:`asked_before_kept`) again:
+    :func:`refuse_moved` for it. Read on the call's own context; what it returns may be called on
+    any thread."""
+    auth = _WRITING.get()
+    if auth is None:
+        return _no_write
+    return lambda: refuse_moved(auth)
 
 
 def answer_stream(batches: Iterator[Any], auth: ExecutionAuthorization | None) -> Iterator[Any]:

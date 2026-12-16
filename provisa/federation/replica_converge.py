@@ -60,9 +60,35 @@ from provisa.federation.replica_state import ReplicaKey
 
 log = logging.getLogger(__name__)
 
-#: The columns of a source that are its identity: a change of any moves the table elsewhere.
-#: (The same set a worker's per-source state is built from, without credentials.)
-_SOURCE_IDENTITY = ("type", "host", "port", "database", "path")
+#: The columns of a source that are its place: a change of any moves the table elsewhere
+#: (REQ-1914). What a read of the source reaches, and as whom (``source_version.READS_FROM``), of
+#: what a source holds; never a credential itself.
+_SOURCE_IDENTITY = (
+    "type",
+    "host",
+    "port",
+    "database",
+    "username",
+    "path",
+    "base_url",
+    "download_from",
+    "use_pgbouncer",
+    "pgbouncer_port",
+)
+
+
+def _place(source: Any) -> str:
+    """A digest of ``source``'s place (:data:`_SOURCE_IDENTITY`)."""
+    identity = {name: _plain(getattr(source, name, None)) for name in _SOURCE_IDENTITY}
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+
+def built_at_place(definition: str | None) -> str | None:
+    """The place of the source a replica of digest ``definition`` (:func:`definition_hash`) was
+    built from; None for one recorded before its place was."""
+    if definition is None or ":" not in definition:
+        return None
+    return definition.split(":", 1)[0]
 
 
 def definition_hash(
@@ -74,10 +100,11 @@ def definition_hash(
     landing_filter: str | None,
 ) -> str:
     """What a replica is built from, as a digest: the address it is written at, its columns in
-    order with their types, its key, its source's connection identity and, where it has one, its
-    landing filter (REQ-2062). A model that gives a different digest than the last build recorded
-    asks for a rebuild."""
-    identity = {name: _plain(getattr(source, name, None)) for name in _SOURCE_IDENTITY}
+    order with their types, its key, its source's place and, where it has one, its landing filter
+    (REQ-2062). A model that gives a different digest than the last build recorded asks for a
+    rebuild. It leads with the digest of the place alone (:func:`built_at_place`), so a move is
+    told from any other change (REQ-1914)."""
+    place = _place(source)
     from provisa.federation.commit_time import SOURCE_COMMITTED_AT, reads_commit_time
 
     # REQ-1163: a table carrying its commit time is built anew when its source starts or stops
@@ -91,12 +118,12 @@ def definition_hash(
         "address": [address.schema, address.table],
         "columns": [[name, ir_type] for name, ir_type in columns],
         "key": list(pk_columns),
-        "source": identity,
+        "source": place,
         # Only where it is set: a table without one keeps the digest it always had.
         **({"landing_filter": landing_filter} if landing_filter is not None else {}),
         **commit_time,
     }
-    return hashlib.sha256(json.dumps(described, sort_keys=True).encode()).hexdigest()
+    return f"{place}:{hashlib.sha256(json.dumps(described, sort_keys=True).encode()).hexdigest()}"
 
 
 def _plain(value: Any) -> Any:
@@ -292,9 +319,14 @@ async def converge_replicas(state: Any) -> Converged:
                 done.not_serving.append(key)
             if built and record.definition_hash == wanted_hash:  # type: ignore[union-attr]
                 continue
-            if built and key in kept_for_good:
+            if (
+                built
+                and key in kept_for_good
+                and built_at_place(record.definition_hash) == built_at_place(wanted_hash)  # type: ignore[union-attr]
+            ):
                 # REQ-2031: a table that never expires lands once; its source is not asked again,
-                # not even for a definition the model changed since.
+                # not even for a definition the model changed since. REQ-1914: unless its source
+                # has moved, which is always a reason to build it again.
                 continue
             reason = replica_state.REASON_DEFINITION if built else replica_state.REASON_MODEL
             if await replica_state.request_build(

@@ -23,6 +23,7 @@ from provisa.api.admin import table_search_router
 from provisa.discovery import table_search
 from provisa.graphql_remote.brands import BRANDS
 from tests.bound_statements import handed
+from tests.bound_statements import held_remote
 
 SHOPIFY = BRANDS["shopify"]
 
@@ -59,7 +60,7 @@ def shop_state(monkeypatch):
     """A process holding a Shopify source ``shop``, its catalog not yet indexed, no model key."""
     state = SimpleNamespace(
         source_types={"shop": "graphql_remote"},
-        graphql_remote_sources={"shop": _shopify_reg()},
+        graphql_remote_sources=held_remote({"shop": _shopify_reg()}),
         source_pools=handed(SimpleNamespace(has=lambda _source_id: False)),
         tenant_db=None,
         model_db=object(),

@@ -32,6 +32,7 @@ from provisa.core import org_files, secrets_providers
 from provisa.core.parameters import PARAMETER_KINDS
 from provisa.federation.replica_address import ReplicaRoutes
 from provisa.jdbc_source import table as floor
+from tests.bound_statements import held_remote
 
 pytestmark = pytest.mark.unit
 
@@ -128,7 +129,7 @@ def _state(table: dict, **kw) -> SimpleNamespace:
     return SimpleNamespace(
         hot_manager=None,
         api_endpoints={},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         source_types={"shop": "jdbc"},
         source_dialects={"shop": "sqlite"},
         replica_routes=ReplicaRoutes(),

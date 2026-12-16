@@ -346,6 +346,8 @@ async def ensure_filtered_rows_resident(
         _ensure_row_cache_table,
         _node,
         _row_cache_ttls,
+        row_cache_address,
+        row_cache_version,
     )
     from provisa.api.org_runtime import refuse_moved
     from provisa.federation.registry_view import registered_sources, registered_tables
@@ -365,8 +367,13 @@ async def ensure_filtered_rows_resident(
             continue
         args = resolve_landing_args(source, table, platform=backend.dialect)
         reader_ttl, reap = _row_cache_ttls(table, source, reader_role)
-        address = backend.replica_address(
-            state, source_id=source.id, schema_name=table.schema_name, table_name=table.table_name
+        address = row_cache_address(
+            state,
+            backend,
+            source_id=source.id,
+            schema_name=table.schema_name,
+            table_name=table.table_name,
+            version=row_cache_version(state, source.id),
         )
         schema, name = address.schema, address.table
         digest = filter_hash(bound.predicate)
