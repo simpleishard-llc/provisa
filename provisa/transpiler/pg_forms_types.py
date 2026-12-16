@@ -22,6 +22,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import sqlglot.expressions as exp
+
 from provisa.core.pg_error import END, MARK
 
 
@@ -355,24 +357,47 @@ def integer_of(value: str, stem: str) -> str:
     return _in_range(value, sql_type, pg_name, bits)
 
 
-def _shifted_left(own: str, sql_type: str, bits: int) -> str:
+def _shifted_left(sql_type: str, bits: int) -> str:
     """int2shl and its kin: C's shift of the promoted operand, its count taken modulo the promoted
     width, the result cut to the type's bits. Written in numbers: a dialect's shift refuses what
     leaves the type, or a negative operand."""
     width = max(bits, 32)
-    # REQ-913: template an operator function's form authored of constants, parsed once by its row
-    count = f"(CAST(b AS INTEGER) & {width - 1})"
     size = 1 << bits
-    # REQ-913: template an operator function's form authored of constants, parsed once by its row
+    exact = exp.DataType.build("DECIMAL(38, 0)")
+    count = exp.paren(
+        exp.BitwiseAnd(
+            this=exp.cast(exp.column("b"), exp.DataType.Type.INT),
+            expression=exp.Literal.number(width - 1),
+        )
+    )
     # 2 to the count as factors of at most 2**32 each: a dialect's POWER is a double, and MySQL's
     # cast of a double to DECIMAL keeps 17 digits, so 2**57 read whole loses its last ones.
-    counts = [f"{count} & 31", f"{count} & 32"] if width > 32 else [count]
-    product = f"CAST({own} AS DECIMAL(38, 0))" + "".join(
-        f" * CAST(POWER(2, {part}) AS DECIMAL(38, 0))" for part in counts
+    parts = (
+        [
+            exp.BitwiseAnd(this=count.copy(), expression=exp.Literal.number(mask))
+            for mask in (31, 32)
+        ]
+        if width > 32
+        else [count]
+    )
+    product: exp.Expr = exp.cast(exp.cast(exp.column("a"), sql_type), exact)
+    for part in parts:
+        product = exp.Mul(
+            this=product,
+            expression=exp.cast(exp.Pow(this=exp.Literal.number(2), expression=part), exact),
+        )
+    wrapped = exp.Mod(
+        this=exp.paren(
+            exp.Add(
+                this=exp.Mod(this=exp.paren(product), expression=exp.Literal.number(size)),
+                expression=exp.Literal.number(size),
+            )
+        ),
+        expression=exp.Literal.number(size),
     )
     # REQ-913: template an operator function's form authored of constants, parsed once by its row
     return _bound(
-        f"(({product}) % {size} + {size}) % {size}",
+        wrapped.sql(dialect="postgres"),
         f"CAST(CASE WHEN _m >= {1 << (bits - 1)} THEN _m - {size} ELSE _m END AS {sql_type})",
         "_m",
     )
@@ -427,7 +452,7 @@ def _integer(stem: str, sql_type: str, pg_name: str, wide: str, bits: int) -> li
             f"{stem}xor", "a, b", f"CAST(({own_a} | {own_b}) - ({own_a} & {own_b}) AS {sql_type})"
         ),
         Form(f"{stem}not", "a", f"CAST(~{own_a} AS {sql_type})"),
-        Form(f"{stem}shl", "a, b", _shifted_left(own_a, sql_type, bits)),
+        Form(f"{stem}shl", "a, b", _shifted_left(sql_type, bits)),
         # A negative operand through its complement: not every dialect's >> keeps the sign.
         Form(
             f"{stem}shr",
