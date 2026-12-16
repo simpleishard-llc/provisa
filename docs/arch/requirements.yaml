@@ -70853,7 +70853,7 @@
     THE ATTACH USES THE DECLARED PORT:) The pg engine attaches ClickHouse with pg_clickhouse''s http driver,
     not binary, at the source''s declared port (8123, or 8443 when secure, if none is declared). A source''s
     port is ClickHouse''s HTTP port, as on the direct driver and DuckDB. secure comes from federation_hints.secure
-    and is always stated.'
+    and is always stated. (Amended 2026-12-15 by the lead, recommended option applied, issue #432:) A ClickHouse source may declare its native port (optional setting native_port, in config, the settings API and the source form). When declared, the PostgreSQL engine attaches pg_clickhouse with its binary driver at that port, which keeps its connections; otherwise the http driver stays, with its stated limit: it opens a connection per remote statement, so a per-row subquery under concurrency can exhaust the engine''s local ports at about 470 new connections a second to one ClickHouse address. The benchmark declares the native port.'
   use_case: ClickHouse sources currently require a full materialized replica on every pg-engine query. Live verification showed this closes the gap correctly with real predicate/aggregate pushdown, not just a naive
     full-table pull. Unlike mongo_fdw (REQ-1869, rejected as non-functional), this one is ready to bundle
     as soon as REQ-1873's install-script work lands.
