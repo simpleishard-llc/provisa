@@ -509,7 +509,7 @@ def _redacted(text: str, org_id: str | None, named: bool) -> str:
             text,
             [
                 (start, end, name)
-                for start, end, value in held_values.found_in(read, indexes)
+                for start, end, value in _held_found(text, read, indexes)
                 if (name := name_of(value)) is not None
             ],
             named,
@@ -939,6 +939,36 @@ class _Statements:
         self.set_values: dict[int, int] = {}
         self.name_ending = {end: start for start, end in parts.names}
         self._lists: _Lists | None = None
+        self._literal_starts = [literal.start for literal in parts.literals]
+        # For each literal, the first literal from it on not yet hidden by :meth:`hide_literals`
+        # (a path-compressed pointer), so each literal is handed out once however many sides of
+        # comparisons cover it.
+        self._unhidden = list(range(len(parts.literals) + 1))
+
+    def _next_unhidden(self, i: int) -> int:
+        root = i
+        while self._unhidden[root] != root:
+            root = self._unhidden[root]
+        while self._unhidden[i] != root:
+            self._unhidden[i], i = root, self._unhidden[i]
+        return root
+
+    def hide_literals(self, begin: int, end: int) -> list[tuple[int, int]]:
+        """The value of each closed literal written from ``begin`` to ``end`` that no earlier call
+        handed out: each literal once, so sides of comparisons that overlap cost no more than the
+        literals they hold."""
+        literals = self.parts.literals
+        found: list[tuple[int, int]] = []
+        i = self._next_unhidden(bisect_left(self._literal_starts, begin))
+        while i < len(literals) and literals[i].start < end:
+            literal = literals[i]
+            if literal.end > end:
+                break  # literals never overlap: none after it is inside either
+            if literal.opened <= literal.closed:
+                found.append((literal.opened, literal.closed))
+            self._unhidden[i] = i + 1
+            i = self._next_unhidden(i + 1)
+        return found
 
     @property
     def lists(self) -> _Lists:
@@ -1373,6 +1403,8 @@ def _sql_credential_positions(
             triggers.append((literal.start, literal.end, name, literal.start, name, False))
     triggers.sort()
     read_to = 0  # a word inside a value already read is part of that value
+    swept_to = 0  # where the last side after a join that was read ends
+    rows: set[int] = set()  # the rows of names read for a credential column
     for start, end, name, first, whole, bare in triggers:
         if start < read_to or (bare and sql.region_at(start) is not None):
             continue
@@ -1391,6 +1423,12 @@ def _sql_credential_positions(
         before = _value_before(sql, first)
         if before is not None:
             found.append(before)
+        # Every literal on the other side of a comparison with the field, whatever wraps it
+        # (REQ-2087, amended 2026-12-15): ``'x'::varchar(20) = password``.
+        joined_before = _join_before(sql, first)
+        if joined_before is not None:
+            found += sql.hide_literals(_side_before(sql, joined_before), joined_before)
+        found += _row_sides(sql, first, end, rows)
         # A row's credential column paired with a value by position (REQ-2087, amended
         # 2026-12-15): ``(password, u) = ('x', 'u')``, ``SET (n, password) = ('a', 'x')``.
         found += _paired_in_row(sql, first, end)
@@ -1476,6 +1514,11 @@ def _sql_credential_positions(
             elif join is not None:  # BETWEEN's second bound, CASE's WHEN
                 value = _more_values(sql, value, join.group().lower())
             read_to = _with_replaced(sql, value, found)
+        if join is not None and at >= swept_to:
+            # Every literal on the other side, whatever wraps it: a typed literal, a nested
+            # array, an IN list's expression (REQ-2087, amended 2026-12-15).
+            swept_to = _side_after(sql, at)
+            found += sql.hide_literals(at, swept_to)
     for literal in parts.literals:
         dollar = text[literal.start] == "$"
         if not (dollar or _is_body(sql, literal)):
@@ -1525,6 +1568,52 @@ def _string_of(sql: _Statements, literal: _Literal) -> tuple[str, list[int]]:
     chars.append(body[at:])
     where += origin[at:]
     return "".join(chars), where
+
+
+#: What a text holds where a string of SQL may be written in a form a reading as written misses:
+#: a U& literal, or a literal a line break may continue.
+_JOINED_STRINGS = re.compile(r"[Uu]&'|'[^\S\n\r]*+[\n\r]")
+
+
+def _held_found(
+    text: str, read: list[held_values.Reading], indexes: tuple[held_values.Index, ...]
+) -> list[held_values.Found]:
+    """Each held value ``text`` (read into ``read``) writes, as written and in the strings of SQL
+    it writes (:func:`_held_in_strings`)."""
+    return [*held_values.found_in(read, indexes), *_held_in_strings(text, indexes)]
+
+
+def _held_in_strings(text: str, indexes: tuple[held_values.Index, ...]) -> list[held_values.Found]:
+    """Each held value a SQL text writes across literals continued after a line break, or with a
+    U& literal's escapes, read as the one string PostgreSQL reads (REQ-2087, amended 2026-12-15:
+    a held value is replaced in every form PostgreSQL reads it in, as ``E'..\\x51..'`` is): each
+    part of it, in each literal it is written in. Each literal is read once, so the cost stays in
+    proportion to the text."""
+    if "'" not in text or _JOINED_STRINGS.search(text) is None:
+        return []
+    parts = _sql_parts(text)
+    sql = _Statements(text, parts)
+    found: list[held_values.Found] = []
+    continued: set[int] = set()
+    for literal in parts.literals:
+        if literal.start in continued or text[literal.start] == "$":
+            continue
+        group = sql.chain(literal)
+        continued.update(piece.start for piece in group[1:])
+        if len(group) == 1 and text[literal.start] not in "Uu":
+            continue  # a single plain string is read as written
+        pieces = [_string_of(sql, piece) for piece in group]
+        value = "".join(piece for piece, _ in pieces)
+        for held in held_values.found_in(held_values.readings(value), indexes):
+            offset = 0
+            for piece, origin in pieces:
+                low, high = max(held.start, offset), min(held.end, offset + len(piece))
+                if low < high:
+                    found.append(
+                        held_values.Found(origin[low - offset], origin[high - offset], held.value)
+                    )
+                offset += len(piece)
+    return found
 
 
 def _strings_read(sql: _Statements) -> list[tuple[int, int]]:
@@ -1579,6 +1668,213 @@ def _words_name_credential(name: str) -> bool:
 _FIELD_WRAPS = 8
 
 
+#: The words a type's name may go on with after its first: ``character varying``, ``double
+#: precision``, ``timestamp with time zone``, ``national character``, ``bit varying``.
+_TYPE_WORDS = frozenset(
+    {"varying", "precision", "with", "without", "time", "zone", "char", "character", "varchar",
+     "national", "large", "object", "local"}
+)  # fmt: skip
+
+
+def _past_type(sql: _Statements, at: int) -> int | None:
+    """Where a cast's type that begins at ``at`` ends, in any form PostgreSQL reads one: a bare word
+    or a quoted name, schema-qualified (``pg_catalog.text``, ``"text"``), of several words
+    (``character varying``), with a modifier (``varchar(20)``, ``numeric(10,2)``) and array marks
+    (``text[]``); None where no type begins there. Read a bounded number of parts."""
+    text = sql.text
+    here: int | None = None
+    first_word = True
+    for _ in range(_FIELD_WRAPS):
+        name_end = sql.name_at.get(at)
+        if name_end is not None and text[at] == '"':
+            end = name_end
+        else:
+            word = _BARE_NAME.match(text, at)
+            if word is None or not (first_word or word.group().lower() in _TYPE_WORDS):
+                break
+            end = word.end()
+        after = sql.past_space(end)
+        if text.startswith("(", after):
+            close = sql.lists.closing.get(after)
+            if close is None:
+                break
+            after = sql.past_space(close + 1)
+        while text.startswith("[", after):
+            close = text.find("]", after, after + 16)
+            if close < 0:
+                break
+            after = sql.past_space(close + 1)
+        here = after
+        first_word = text.startswith(".", after)
+        at = sql.past_space(after + 1) if first_word else after
+    return here
+
+
+#: The words that end one side of a comparison where no parenthesis, bracket or CASE is open: a
+#: condition's connective, a clause's or a statement's first word, CASE's parts, an alias's AS.
+_SIDE_ENDS = frozenset(
+    {"and", "or", "then", "when", "else", "end", "as", "from", "where", "group", "order",
+     "having", "limit", "offset", "union", "intersect", "except", "returning", "on", "using",
+     "join", "inner", "left", "right", "full", "cross", "natural", "window", "fetch", "for",
+     "into", "values", "select", "set", "with", "do", "case", "not", "is", "between", "in",
+     "like", "ilike", "similar", "escape"}
+)  # fmt: skip
+#: How many parts of a side written before a credential's field are read back: a bound, so each
+#: field read costs no more than a fixed stretch of text.
+_SIDE_BACK = 256
+
+
+def _side_after(sql: _Statements, at: int) -> int:
+    """Where the side of a comparison that begins at ``at``, after a credential's field (or its
+    row) and the join, ends (REQ-2087, amended 2026-12-15: every form of a comparison with a
+    credential column hides its value): at a comma, a closing parenthesis or bracket, a semicolon
+    or another comparison where none it opened is open, or at a word that ends a side
+    (:data:`_SIDE_ENDS`) outside a CASE it opened. A parenthesis is passed in one step, so the
+    cost is in proportion to what the side writes at its own depth."""
+    text = sql.text
+    brackets = cases = 0
+    here = at
+    while True:
+        here = sql.past_space(here)
+        if here >= sql.stop:
+            return sql.stop
+        literal = sql.literal_at.get(here)
+        if literal is not None:
+            here = literal.end
+            continue
+        name_end = sql.name_at.get(here)
+        if name_end is not None:
+            here = name_end
+            continue
+        char = text[here]
+        if char == "(":
+            close = sql.lists.closing.get(here)
+            if close is None:
+                return sql.stop
+            here = close + 1
+            continue
+        if char == "[":
+            brackets += 1
+        elif char == "]":
+            if not brackets:
+                return here
+            brackets -= 1
+        elif char in ");" or (char == "," and not brackets):
+            return here
+        elif char in "=<>!" and not brackets and here > at:
+            return here
+        else:
+            word = _BARE_NAME.match(text, here)
+            if word is not None:
+                lowered = word.group().lower()
+                if lowered == "case":
+                    cases += 1
+                elif lowered == "end" and cases:
+                    cases -= 1
+                elif not (brackets or cases) and lowered in _SIDE_ENDS and here > at:
+                    return here
+                here = word.end()
+                continue
+        here += 1
+
+
+def _side_before(sql: _Statements, at: int) -> int:
+    """Where the side of a comparison that ends at ``at``, before the join and a credential's field
+    (or its row), begins: as :func:`_side_after` reads a side, read backwards, at most
+    :data:`_SIDE_BACK` parts of it."""
+    text = sql.text
+    begin = sql.head(at) if sql.heads else 0
+    brackets = cases = 0
+    here = at
+    for _ in range(_SIDE_BACK):
+        k = here
+        while k > begin and text[k - 1].isspace():
+            k -= 1
+        if k <= begin:
+            return begin
+        literal = sql.literal_ending.get(k)
+        if literal is not None:
+            here = literal.start
+            continue
+        name = sql.name_ending.get(k)
+        if name is not None:
+            here = name
+            continue
+        region = sql.region_at(k - 1)
+        if region is not None:  # a comment
+            here = region[0]
+            continue
+        char = text[k - 1]
+        if char == ")":
+            opening = sql.lists.opening.get(k - 1)
+            if opening is None:
+                return k
+            here = opening
+            continue
+        if char == "]":
+            brackets += 1
+        elif char == "[":
+            if not brackets:
+                return k
+            brackets -= 1
+        elif char in "(;" or (char == "," and not brackets):
+            return k
+        elif char in "=<>!" and not brackets:
+            return k
+        else:
+            word = sql.word_before(k)
+            if word:
+                if word == "end":
+                    cases += 1
+                elif word == "case" and cases:
+                    cases -= 1
+                elif not (brackets or cases) and word in _SIDE_ENDS:
+                    return k
+                here = k - len(word)
+                continue
+        here = k - 1
+    return here
+
+
+def _row_sides(sql: _Statements, first: int, end: int, rows: set[int]) -> list[tuple[int, int]]:
+    """Every literal on the other side of a comparison of a row that holds the credential column
+    whose name runs from ``first`` to ``end`` as a whole entry (REQ-2087, amended 2026-12-15: a
+    credential column paired with a value by position in a row constructor): ``(u, password) IN
+    (('u', 'x'))``, ``ROW(u, password) IN (ROW('u', 'x'))``, ``(u, (password)) = ('u', ('x'))``,
+    the column in parentheses of its own read out of them. Each row is read once: ``rows`` holds
+    those read."""
+    text = sql.text
+    start, finish = first, end
+    for _ in range(_FIELD_WRAPS):
+        entry = sql.entry_of(start)
+        if entry is None:
+            return []
+        opening = entry[0]
+        close = sql.lists.closing.get(opening)
+        if close is None or not _ENTRY_END.match(text, sql.past_space(finish)):
+            return []
+        if sql.lists.commas.get(opening) or sql.word_before(opening) == "row":
+            break
+        start, finish = opening, close + 1  # ``(password)`` inside the row
+    else:
+        return []
+    if opening in rows or sql.word_before(opening) not in _ROW_FOLLOWS:
+        return []
+    rows.add(opening)
+    found: list[tuple[int, int]] = []
+    join = _JOIN.match(text, sql.past_space(close + 1))
+    if join is not None:
+        side = sql.past_space(join.end())
+        found += sql.hide_literals(side, _side_after(sql, side))
+    mark = opening
+    if sql.word_before(mark) == "row":
+        mark -= _spaces_before(text, mark) + len("row")
+    joined = _join_before(sql, mark)
+    if joined is not None:
+        found += sql.hide_literals(_side_before(sql, joined), joined)
+    return found
+
+
 def _past_field(sql: _Statements, at: int, first: int) -> int:
     """Where the join of a comparison goes on after a credential's field whose name begins at
     ``first`` and is followed at ``at``: past the closing parentheses that match the ones opened
@@ -1602,10 +1898,10 @@ def _past_field(sql: _Statements, at: int, first: int) -> int:
             here = sql.past_space(here + 1)
             continue
         if text.startswith("::", here):
-            cast = _BARE_NAME.match(text, sql.past_space(here + 2))
+            cast = _past_type(sql, sql.past_space(here + 2))
             if cast is None:
                 break
-            here = sql.past_space(cast.end())
+            here = sql.past_space(cast)
             continue
         word = _BARE_NAME.match(text, here)
         if word is None or word.group().lower() != "collate":
@@ -1654,12 +1950,10 @@ def _past_operand_before(sql: _Statements, at: int) -> int:
     return at
 
 
-def _value_before(sql: _Statements, first: int) -> tuple[int, int] | None:
-    """The value of a comparison written value first, ``'x' = password``: the literal that ends
-    before the join that ends before the field's name at ``first``, the parentheses, casts and
-    COLLATE clauses around either read past (``('x')::text = (password)``); a reversed IN's
-    value (``'x' IN (u, password)``); a double-quoted value as a single-quoted one (``"x" =
-    password``, REQ-2087 amended 2026-12-15: the one exception to the PostgreSQL reading)."""
+def _join_before(sql: _Statements, first: int) -> int | None:
+    """Where the join of a comparison written value first begins, the field's name (or its row)
+    beginning at ``first``: ``'x' = password``, ``'x' IN (u, password)``, the parentheses around
+    the field read past; None where no join stands before it."""
     text = sql.text
     at = first
     if _char_before(text, first) == ",":
@@ -1684,6 +1978,19 @@ def _value_before(sql: _Statements, first: int) -> tuple[int, int] | None:
         at -= len(word) + _spaces_before(text, at)
         if word == "in" and sql.word_before(at) == "not":
             at -= _spaces_before(text, at) + len("not")
+    return at
+
+
+def _value_before(sql: _Statements, first: int) -> tuple[int, int] | None:
+    """The value of a comparison written value first, ``'x' = password``: the literal that ends
+    before the join that ends before the field's name at ``first``, the parentheses, casts and
+    COLLATE clauses around either read past (``('x')::text = (password)``); a reversed IN's
+    value (``'x' IN (u, password)``); a double-quoted value as a single-quoted one (``"x" =
+    password``, REQ-2087 amended 2026-12-15: the one exception to the PostgreSQL reading)."""
+    text = sql.text
+    at = _join_before(sql, first)
+    if at is None:
+        return None
     at = _past_operand_before(sql, at)
     literal = sql.literal_ending.get(at)
     if literal is not None:
@@ -2349,7 +2656,7 @@ def redact_statement(text: str, org_id: str | None, language: StatementLanguage)
     read = held_values.readings(text)
     found = [
         (start, end, name)
-        for start, end, value in held_values.found_in(read, indexes)
+        for start, end, value in _held_found(text, read, indexes)
         if any(scope.matches_anywhere(value) for scope in scopes)
         and (name := name_of(value)) is not None
     ]
