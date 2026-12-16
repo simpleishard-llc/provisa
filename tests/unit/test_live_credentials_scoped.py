@@ -744,14 +744,12 @@ def test_a_statement_of_another_language_keeps_what_it_read(language, statement)
             "SELECT /* /* */ password = ' */ ssn FROM hr.payroll /* ' */",
             "SELECT /* /* */ password = ' */ ssn FROM hr.payroll /* ' */",
         ),
-        # The quote after password= never closes inside the dollar-quoted body, which is read
-        # as SQL: the rest of the body is hidden (REQ-2087, amended 2026-12-15: an unclosed
-        # literal hides to the end everywhere). The dollar-quoted literal holds a credential word,
-        # so the statement names a credential field and its other literal is hidden too (amended
+        # The dollar-quoted literal holds a credential word, so the statement names a credential
+        # field and every literal of it is hidden, the dollar-quoted one whole (REQ-2087, amended
         # 2026-12-16 after review 16: any string literal holding a credential word).
         (
             "SELECT ssn FROM hr.payroll WHERE note = $q$ password=' $q$ AND x = '\\'",
-            "SELECT ssn FROM hr.payroll WHERE note = $q$ password=[REDACTED:credential_field]$q$"
+            "SELECT ssn FROM hr.payroll WHERE note = $q$[REDACTED:credential_field]$q$"
             " AND x = '[REDACTED:credential_field]'",
         ),
     ],
