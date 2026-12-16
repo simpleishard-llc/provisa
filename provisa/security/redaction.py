@@ -604,7 +604,9 @@ def _sql_positions(text: str) -> list[tuple[int, int]]:
         begin = 0
         while True:
             parts = _sql_parts(text, begin, mysql=mysql)
-            spans = _sql_credential_positions(text, parts, begin=begin, unclosed=not mysql)
+            spans = _sql_credential_positions(
+                text, parts, begin=begin, unclosed=not mysql, mysql=mysql
+            )
             found += [span for span in spans if span[0] < mysql_until] if mysql else spans
             if not mysql:
                 dollar = next((lit.start for lit in parts.literals if text[lit.start] == "$"), None)
@@ -692,13 +694,13 @@ _BLOCK_EDGE = re.compile(r"/\*|\*/")
 #: The same parts as MySQL (and Spark, which reads strings as it does) reads them: a backslash escapes
 #: the character after it in a string, ``#`` begins a line comment as ``--`` does, a block comment
 #: does not nest, and ``/*! ... */`` is code MySQL runs (mysqldump writes it), so only its opening
-#: and its close are comments. A double-quoted string is listed as a quoted name, as the Postgres
-#: reading lists one, and is read as a value where a credential stands; a backquoted name (MySQL,
+#: and its close are comments. A double-quoted string is a string literal, as MySQL's default mode
+#: and Spark read one (REQ-2087, amended 2026-12-16 after review 16); a backquoted name (MySQL,
 #: Spark, Databricks) is a quoted name, an option's key among them.
 _MYSQL_PART = re.compile(
     r"(?P<line>(?:--|#)[^\n\r]*+)"
-    r"|(?P<quote>(?:(?<![\w$])[XxBbNn])?'(?:[^'\\]|\\.|'')*+')"
-    r'|(?P<name>"(?:[^"\\]|\\.|"")*+"|`(?:[^`]|``)*+`)'
+    r"|(?P<quote>(?:(?<![\w$])[XxBbNn])?(?:'(?:[^'\\]|\\.|'')*+'|\"(?:[^\"\\]|\\.|\"\")*+\"))"
+    r"|(?P<name>`(?:[^`]|``)*+`)"
     r"|(?P<run>/\*!\d*+)"
     r"|(?P<block>/\*)"
     r"|(?P<close>\*/)"
@@ -807,7 +809,11 @@ def _sql_parts(text: str, begin: int = 0, *, mysql: bool = False) -> _Parts:
         for part in (_MYSQL_PART if mysql else _SQL_PART).finditer(text, at):
             kind, start, end = part.lastgroup, part.start(), part.end()
             if kind == "escaped" or kind == "quote":
-                literals.append(_Literal(start, text.index("'", start) + 1, end - 1, end))
+                # A prefix (E, U&, X, B, N) is at most two characters before the quote.
+                opened = start + next(
+                    i for i, c in enumerate(text[start : start + 3]) if c in "'\""
+                )
+                literals.append(_Literal(start, opened + 1, end - 1, end))
             elif kind == "line" or kind == "run":
                 comments.append((start, end))
                 running += kind == "run"
@@ -891,9 +897,11 @@ _TRIGGER = re.compile(
 )
 #: What a statement holds in lower case wherever a credential may be written in it (a U& name may
 #: spell one with escapes: ``U&"p\\0061ssword"``; an address split across continued strings,
-#: ``'postgresql://u:x' 'y@h/d'``, holds ``://``).
+#: ``'postgresql://u:x' 'y@h/d'``, holds ``://``; a literal may spell a credential word with
+#: backslash escapes, an E literal's or MySQL's: ``E'p\\x61ssword'``, ``'p\\assword'``).
 _TRIGGER_MARKS = (
     "pass", "pw", "secret", "token", "key", "credential", "authoriz", "identified", "u&", "://",
+    "\\",
 )  # fmt: skip
 #: The keys a password follows with nothing between, in a role statement, an OPTIONS list
 #: (postgres_fdw's password and libpq's sslpassword, a key file's passphrase) or anywhere else.
@@ -949,6 +957,16 @@ _INTRODUCER = re.compile(r"_[A-Za-z0-9]++(?=\s*+['\"])")
 #: A plain literal as MySQL reads one: a backslash escapes the character after it.
 _MYSQL_LITERAL = re.compile(r"'(?:[^'\\]|\\.|'')*+'", re.DOTALL)
 _MYSQL_STRING = re.compile(r'"(?:[^"\\]|\\.|"")*+"', re.DOTALL)
+#: What an expression stands after when written just before it: an operator, an opening
+#: parenthesis, a comma, a dot, a bracket.
+_EXPRESSION_MARKS = frozenset("(,=<>!+-*/|&~^%:.[@#?")
+#: The words an expression follows (a WHERE condition, a selected column, a function's argument).
+_EXPRESSION_WORDS = frozenset(
+    {"select", "where", "and", "or", "not", "on", "when", "then", "else", "having", "by", "in",
+     "is", "like", "ilike", "between", "returning", "values", "case", "exists", "any", "all",
+     "some", "distinct", "return", "from", "join", "lateral", "default", "check", "limit",
+     "offset", "filter", "over", "into", "perform", "raise", "execute", "using", "call"}
+)  # fmt: skip
 #: How deep a dollar-quoted body inside another is read as SQL. A deeper one that holds a mark of a
 #: credential is replaced whole, so the cost stays in proportion to the statement's length.
 _BODY_DEPTH = 4
@@ -958,11 +976,20 @@ class _Statements:
     """The statements of a SQL text read into ``parts``: where each begins, the kind of each (read
     from its first words once), and what is a literal, a comment or a quoted name in it."""
 
-    def __init__(self, text: str, parts: _Parts, begin: int = 0, *, unclosed: bool = True) -> None:
+    def __init__(
+        self,
+        text: str,
+        parts: _Parts,
+        begin: int = 0,
+        *,
+        unclosed: bool = True,
+        mysql: bool = False,
+    ) -> None:
         self.text = text
         self.begin = begin
         self.parts = parts
         self.hides_unclosed = unclosed
+        self.mysql = mysql  # the parts are read as MySQL reads them (:data:`_MYSQL_PART`)
         self.regions = sorted(
             [(literal.start, literal.end) for literal in parts.literals]
             + parts.comments
@@ -970,6 +997,7 @@ class _Statements:
         )
         self.starts = [start for start, _ in self.regions]
         self.comment_at = dict(parts.comments)
+        self.comment_ending = {end: start for start, end in parts.comments}
         self.literal_at = {literal.start: literal for literal in parts.literals}
         self.name_at = dict(parts.names)
         self.stop = len(text) if parts.open_from is None else parts.open_from
@@ -1083,7 +1111,30 @@ class _Statements:
             entry = self.entry_of(first - len(word) - _spaces_before(self.text, first))
             if entry is None:
                 return False
-        return self.word_before(entry[0]) in ("options", "with")
+        opening = entry[0]
+        keyword = self.word_before(opening)
+        if keyword not in ("options", "with"):
+            return False
+        # Only after the keyword in a DDL's or a command's option position: ``options(...)`` where
+        # an expression stands is a call of a function so named, no property list (REQ-2087,
+        # amended 2026-12-16 after review 16: only a quoted key inside a property list is kept).
+        return not self._in_expression(opening - _spaces_before(self.text, opening) - len(keyword))
+
+    def _in_expression(self, at: int) -> bool:
+        """Whether the word at ``at`` stands where an expression does: after an operator, an
+        opening parenthesis, a comma, a dot, or a word that an expression follows."""
+        text = self.text
+        while True:
+            at -= _spaces_before(text, at)
+            comment = self.comment_ending.get(at)
+            if comment is None:
+                break
+            at = comment
+        if at == 0:
+            return False
+        if text[at - 1] in _EXPRESSION_MARKS:
+            return True
+        return self.word_before(at) in _EXPRESSION_WORDS
 
     def _opening_word(self, head: int) -> str:
         """The first bare word of the statement that begins at ``head``, in lower case; empty
@@ -1386,11 +1437,24 @@ def _credential_word_statements(
     """Every literal of each statement that names a credential field: one where a credential word
     (:data:`_CREDENTIAL_WORD`) is written in a name or a literal, bare or quoted, a comment aside
     (REQ-2087, amended 2026-12-16 after review 16); an option's key written as a string stays. A
-    body the server runs (a dollar-quoted body, a DO block's, EXECUTE's string) is read as SQL of
-    its own, so a word inside it names a field of the statement it holds, not of this one. Each
-    statement is read from its head once, and the search goes on past its end: linear."""
+    literal is read as the dialect reads it: a word spelled with an E literal's, a U& literal's or
+    MySQL's escapes counts (``E'p\\x61ssword'``, ``U&'p\\0061ssword'``, MySQL's
+    ``'p\\assword'``). A dollar-quoted literal is a literal like any other, a body the server runs
+    among them, which is also read as SQL of its own; a DO block's or EXECUTE's body written as a
+    plain or E string is read only as SQL of its own. Each statement is read from its head once,
+    and the search goes on past its end: linear."""
     text = sql.text
     found: list[tuple[int, int]] = []
+
+    def name(at: int) -> int:
+        """The statement ``at`` is in names a credential field; where it ends."""
+        head = sql.head(at)
+        end = sql.end(at)
+        if head not in named:
+            named.add(head)
+            found.extend(span for span in sql.hide_literals(head, end) if span[0] not in keys)
+        return end
+
     at = sql.begin
     while (word := _CREDENTIAL_WORD.search(text, at, sql.stop)) is not None:
         at = word.end()
@@ -1402,15 +1466,20 @@ def _credential_word_statements(
                 at = max(at, region[1])
                 continue
             literal = sql.literal_at.get(region[0])
-            if literal is not None and (text[literal.start] == "$" or _is_body(sql, literal)):
+            if literal is not None and _is_body(sql, literal):
                 at = max(at, region[1])
                 continue
-        head = sql.head(word.start())
-        end = sql.end(word.start())
-        if head not in named:
-            named.add(head)
-            found += [span for span in sql.hide_literals(head, end) if span[0] not in keys]
-        at = max(at, end + 1)
+        at = max(at, name(word.start()) + 1)
+    for literal in sql.parts.literals:  # a word spelled with a dialect's escapes
+        if (
+            literal.end <= sql.stop
+            and sql.head(literal.start) not in named
+            and literal.opened not in keys
+            and not _is_body(sql, literal)
+            and (value := _escapes_read(sql, literal)) is not None
+            and any(word["marker"] is None for word in _CREDENTIAL_WORD.finditer(value))
+        ):
+            name(literal.start)
     for start, end in sql.parts.names:  # a U& name may spell a credential word with escapes
         if end <= sql.stop and text[max(0, start - 2) : start].lower() == "u&":
             head = sql.head(start)
@@ -1473,6 +1542,50 @@ def _literal_body(text: str, literal: _Literal) -> tuple[str, list[int]]:
     return "".join(chars), origin
 
 
+#: A backslash escape of an E literal (Postgres): ``\\x61``, ``\\141``, ``\\u0061``,
+#: ``\\U00000061``, or any character after a backslash.
+_E_ESCAPE = re.compile(
+    r"\\(?:x([0-9A-Fa-f]{1,2})|([0-7]{1,3})|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|(.))", re.DOTALL
+)
+#: A backslash escape of a MySQL string: the character after the backslash.
+_MYSQL_ESCAPE = re.compile(r"\\(.)", re.DOTALL)
+#: The escapes a backslash before a letter writes for another character; any other character after
+#: a backslash is itself (MySQL keeps the backslash before ``%`` and ``_``).
+_E_LETTERS = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
+_MYSQL_LETTERS = {
+    "b": "\b", "n": "\n", "r": "\r", "t": "\t", "0": "\0", "Z": "\x1a", "%": "\\%", "_": "\\_"
+}  # fmt: skip
+
+
+def _e_char(match: re.Match[str]) -> str:
+    code = match.group(1) or match.group(3) or match.group(4)
+    if code is not None or match.group(2) is not None:
+        value = int(code, 16) if code is not None else int(match.group(2), 8) & 0xFF
+        return chr(value) if value <= 0x10FFFF else match.group()
+    return _E_LETTERS.get(match.group(5), match.group(5))
+
+
+def _escapes_read(sql: _Statements, literal: _Literal) -> str | None:
+    """The value of ``literal`` as the dialect reads it where its escapes make it other than as
+    written: an E literal's backslash escapes (Postgres), a U& literal's (with the escape
+    character its UESCAPE names), and a backslash in a string MySQL reads. None where the literal
+    writes none of these."""
+    text = sql.text
+    first = text[literal.start]
+    if first == "$":
+        return None
+    body = text[literal.opened : literal.closed]
+    if first in "Uu":
+        return _string_of(sql, literal)[0]
+    if "\\" not in body:
+        return None
+    if first in "Ee" and not sql.mysql:
+        return _E_ESCAPE.sub(_e_char, body.replace("''", "'"))
+    if sql.mysql:
+        return _MYSQL_ESCAPE.sub(lambda m: _MYSQL_LETTERS.get(m.group(1), m.group(1)), body)
+    return None
+
+
 def _is_body(sql: _Statements, literal: _Literal) -> bool:
     """Whether ``literal`` holds SQL the server runs: a DO block's body written as a plain or E
     string, or the string PL/pgSQL's EXECUTE runs (REQ-2087, amended 2026-12-15)."""
@@ -1482,7 +1595,13 @@ def _is_body(sql: _Statements, literal: _Literal) -> bool:
 
 
 def _sql_credential_positions(
-    text: str, parts: _Parts, depth: int = 0, begin: int = 0, *, unclosed: bool = True
+    text: str,
+    parts: _Parts,
+    depth: int = 0,
+    begin: int = 0,
+    *,
+    unclosed: bool = True,
+    mysql: bool = False,
 ) -> list[tuple[int, int]]:
     """Where a credential stands in the SQL statement ``text`` (read into ``parts``), whether or not
     anything held is written there (REQ-2087, amended 2026-12-15):
@@ -1526,7 +1645,7 @@ def _sql_credential_positions(
     a quoted name is none, nor one past where the statement stops being SQL the dialect reads. Each
     part of the text is read a bounded number of times, so the cost is in proportion to its
     length."""
-    sql = _Statements(text, parts, begin, unclosed=unclosed)
+    sql = _Statements(text, parts, begin, unclosed=unclosed, mysql=mysql)
     found: list[tuple[int, int]] = []
     # Each: where the word begins and ends, the word, where its dotted name begins, the whole name
     # as read, and whether it is written bare.
