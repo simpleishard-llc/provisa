@@ -24,7 +24,7 @@ engine. Each target is a table of the first ``SOURCE_ROWS`` trips of the bench P
 The raw side sends the statements the database logged while Provisa answered the request after its
 warm-up, with the values Provisa bound: MySQL's general log, SQL Server's Extended Events
 (``rpc_completed``, ``sql_batch_completed``), Oracle's unified audit trail with each value's type
-from ``V$SQL_BIND_CAPTURE``, and the engine's PostgreSQL statement log (statements.Log). On the
+from ``V$SQL_BIND_METADATA``, and the engine's PostgreSQL statement log (statements.Log). On the
 sources it is source_client.py: the driver Provisa reads the source with, one process a client, on
 the harness's cores. On the engine it is pgbench, as raw_bench.py runs it, in the protocol Provisa's
 engine used (prepared by name, or parsed each time). Both sides read every result whole.
@@ -70,6 +70,8 @@ ENGINE_DATABASE = "provisa_engine"
 REPLICA_TABLE = "trips_replica"
 REPLICA_TTL_S = 86_400  # past the run: the replica stays fresh
 CAPTURE_NAME = "provisa_bench_capture"
+# V$SQL_BIND_METADATA's type codes of the binds a statement is sent here with.
+ORACLE_TYPES = {1: "VARCHAR2", 2: "NUMBER", 96: "CHAR", 100: "BINARY_FLOAT", 101: "BINARY_DOUBLE"}
 # The procedures a driver calls around a statement without running one of its own.
 _HOUSEKEEPING = frozenset({"sp_unprepare", "sp_reset_connection"})
 _INTEGERS = frozenset({"bigint", "int", "smallint", "tinyint"})
@@ -343,7 +345,7 @@ def oracle_binds(text: str | None) -> list[str | None]:
 
 
 def oracle_typed(kind: str, value: str | None) -> Any:
-    """A bind's text as the value of its type (``V$SQL_BIND_CAPTURE.DATATYPE_STRING``)."""
+    """A bind's text as the value of its type (``ORACLE_TYPES``)."""
     if value is None:
         return None
     base = kind.split("(")[0].upper()
@@ -418,7 +420,12 @@ def capture_sqlserver(login: Mapping[str, Any]) -> Callable[[Callable[[], None]]
         try:
             cur = conn.cursor()
             (mine,) = cur.execute("SELECT @@SPID").fetchone()
-            other = f"WHERE ([sqlserver].[session_id] <> ({int(mine)}))"
+            # neither this session nor the container's health check (sqlcmd, every few seconds)
+            other = (
+                f"WHERE ([sqlserver].[session_id] <> ({int(mine)}) "
+                "AND NOT [sqlserver].[like_i_sql_unicode_string]"
+                "([sqlserver].[client_app_name], N'%sqlcmd%'))"
+            )
             cur.execute(
                 f"IF EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = "
                 f"'{CAPTURE_NAME}') DROP EVENT SESSION {CAPTURE_NAME} ON SERVER"
@@ -486,18 +493,16 @@ def capture_oracle(login: Mapping[str, Any]) -> Callable[[Callable[[], None]], l
                     continue
                 cur.setinputsizes(sql=oracledb.DB_TYPE_CLOB)
                 cur.execute(
-                    "SELECT DISTINCT c.position, c.datatype_string FROM v$sql s "
-                    "JOIN v$sql_bind_capture c ON c.address = s.address "
-                    "AND c.child_number = s.child_number WHERE s.parsing_schema_name = :owner "
-                    "AND dbms_lob.compare(s.sql_fulltext, :sql) = 0 ORDER BY c.position",
-                    owner=owner,
+                    "SELECT DISTINCT m.position, m.datatype FROM v$sql s "
+                    "JOIN v$sql_bind_metadata m ON m.address = s.child_address "
+                    "WHERE s.sql_id = DBMS_SQL_TRANSLATOR.SQL_ID(:sql) ORDER BY m.position",
                     sql=sql,
                 )
                 found = cur.fetchall()
                 positions = [position for position, _ in found]
                 if len(set(positions)) != len(positions):
                     raise RuntimeError(f"the cursors of one statement bind other types: {found}")
-                kinds[sql] = [kind for _, kind in found]
+                kinds[sql] = [ORACLE_TYPES[int(code)] for _, code in found]
         finally:
             conn.close()
         out = []

@@ -102,8 +102,31 @@ def pgbench_script(statements: Sequence[Any]) -> tuple[str, dict[str, str]]:
                 raise ValueError(f"statement {i}: ${n} is NULL, which pgbench cannot bind")
             defines[f"s{i}p{n}"] = value
         text = _PARAMETER.sub(lambda m, i=i: f":s{i}p{m.group(1)}", s.sql.strip().rstrip(";"))
+        parts = commands(text)
+        if len(parts) > 1:
+            if s.named or s.values:
+                raise ValueError(f"statement {i} holds {len(parts)} commands: {s.sql[:300]}")
+            text = " \\; ".join(parts)  # one compound statement, sent as one query
         lines.append(" ".join(text.split("\n")) + ";")
     return "\n".join(lines) + "\n", defines
+
+
+def commands(sql: str) -> list[str]:
+    """The commands of a statement sent whole in the simple protocol, split at each semicolon
+    outside a quoted text or name."""
+    out, part, quote = [], [], ""
+    for ch in sql:
+        if quote:
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch == ";":
+            out.append("".join(part).strip())
+            part = []
+            continue
+        part.append(ch)
+    out.append("".join(part).strip())
+    return [c for c in out if c]
 
 
 def pgbench_command(
@@ -272,12 +295,17 @@ def read_raw(dsn: str, statements: Sequence[Any]) -> tuple[list[str], list[tuple
     with psycopg.connect(dsn, autocommit=True, application_name=st.MINE) as conn:
         pg = conn.pgconn
         for n, s in enumerate(statements):
-            name = f"raw_{n}".encode()
-            made = pg.prepare(name, s.sql.encode(), st.parameter_types(s))
-            if made.status != psycopg.pq.ExecStatus.COMMAND_OK:
-                raise RuntimeError(f"{made.error_message.decode()}: {s.sql[:400]}")
-            values = [None if v is None else v.encode() for v in s.values]
-            result = pg.exec_prepared(name, values)
+            if (
+                not s.named and not s.values
+            ):  # sent whole, in the simple protocol, as pgbench -M simple
+                result = pg.exec_(s.sql.encode())
+            else:
+                name = f"raw_{n}".encode()
+                made = pg.prepare(name, s.sql.encode(), st.parameter_types(s))
+                if made.status != psycopg.pq.ExecStatus.COMMAND_OK:
+                    raise RuntimeError(f"{made.error_message.decode()}: {s.sql[:400]}")
+                values = [None if v is None else v.encode() for v in s.values]
+                result = pg.exec_prepared(name, values)
             if result.status == psycopg.pq.ExecStatus.TUPLES_OK:
                 names = [(result.fname(c) or b"").decode() for c in range(result.nfields)]
                 rows = [

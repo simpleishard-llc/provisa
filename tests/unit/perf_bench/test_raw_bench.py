@@ -315,3 +315,14 @@ def test_postgresql_has_room_for_pgbench_beside_provisa_s_open_connections() -> 
     assert set(st.SETTINGS) <= set(settings)
     (limit,) = [s for s in settings if s.startswith("max_connections=")]
     assert int(limit.split("=")[1]) >= 133 + 64 + 20
+
+
+def test_a_statement_of_several_commands_is_one_compound_pgbench_statement() -> None:
+    """psycopg2 sends a statement and its settings as one query; pgbench sends it as one too."""
+    script, defines = rb.pgbench_script(
+        [st.Statement("SET statement_timeout = 30000; SELECT 'a;b' AS \"c;d\" LIMIT 1;")]
+    )
+    assert script == "SET statement_timeout = 30000 \\; SELECT 'a;b' AS \"c;d\" LIMIT 1;\n"
+    assert defines == {}
+    with pytest.raises(ValueError, match="2 commands"):
+        rb.pgbench_script([st.Statement("SET x = 1; SELECT $1", ("1",), True)])
