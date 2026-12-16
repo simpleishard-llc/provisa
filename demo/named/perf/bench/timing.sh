@@ -67,7 +67,7 @@ while [ $# -gt 0 ]; do case $1 in
 for stage in $STAGES; do case $stage in lean|observed|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling|nested-index|raw|cores|nested-smoke) ;; *) echo "bad stage $stage"; exit 2;; esac; done
 [ -n "$STAGES" ] || { echo "--stages names no stage"; exit 2; }
 case " $STAGES " in *" nested"*)
-  [ -n "$PRODUCTS" ] || { echo "a nested stage needs one or more of --product hasura, postgraphile, apollo"; exit 2; }
+  [ -n "$PRODUCTS" ] || { echo "a nested stage needs one or more of --product hasura, --product postgraphile, --product apollo"; exit 2; }
   case "$PRODUCTS" in *postgraphile*|*apollo*) case " $STAGES " in *" nested "*|*" nested-detail "*)
     echo "the stages nested and nested-detail are of Hasura alone (nested_bench.ONLY_WITH)"; exit 2;;
   esac;; esac;;
