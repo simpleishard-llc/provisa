@@ -464,7 +464,6 @@ def test_a_load_that_began_first_does_not_replace_the_one_after_it():
         quote(quote(f"postgresql://svc:{PW}@db/x", safe=""), safe=""),
         quote_plus(f"UID=svc;PWD={PW};"),
         repr(f"\0svc\0{PW}".encode()),
-        repr(f"password:\n{PW}"),
         repr(PW.encode("utf-16-le")),
         repr(PW.encode("utf-16-be")),
         "Basic " + base64.b64encode(f"svc:{PW}".encode()).decode(),
@@ -478,7 +477,6 @@ def test_a_load_that_began_first_does_not_replace_the_one_after_it():
         "address in an address in an address",
         "odbc_connect",
         "sasl repr",
-        "repr newline",
         "utf-16-le repr",
         "utf-16-be repr",
         "basic header",
@@ -494,6 +492,14 @@ def test_a_value_is_matched_beside_an_escape_and_in_base64(text):
     assert "[REDACTED:auto:credential]" in said
     assert "Kestrel7" not in said and "K\\x00e" not in said
     assert said.startswith("refused: ") and said.endswith(" .")
+
+
+def test_a_value_beside_an_escape_in_a_literal_naming_a_password_is_hidden_whole():
+    """A literal that writes the word password names a credential field, so the literal is hidden
+    whole, the held value inside it with it (REQ-2087, amended 2026-12-16 after review 16)."""
+    redaction.note_secret_value("credential", PW)
+    said = redaction.redact(f"refused: {repr(f'password:\n{PW}')} .", "acme")
+    assert said == "refused: '[REDACTED:credential_field]' ."
 
 
 @pytest.mark.parametrize(

@@ -175,12 +175,30 @@ POSITIONS = {
     "environment": "PGPASSWORD={}",
 }
 
+#: What a client is shown of each text of :data:`POSITIONS` read as SQL that names a credential
+#: field: every literal of it is hidden, a key written as a string and the other arguments of a
+#: call included (REQ-2087, amended 2026-12-16 after reviews 15 and 16: a statement names a
+#: credential field when any name or literal in it contains a credential word, and every literal
+#: in it is hidden, the log line included). The rest show only the credential hidden.
+HIDDEN_WHOLE = {
+    "repr of a mapping": "{'[REDACTED]': '[REDACTED]', '[REDACTED]': 1}",
+    "call": "connect(host='[REDACTED]', password='[REDACTED]')",
+    "headers pair": "[('[REDACTED]', '[REDACTED]')]",
+    "item": "headers['[REDACTED]'] = '[REDACTED]'",
+    "sql secret": "CREATE SECRET (TYPE s3, KEY_ID '[REDACTED]', SECRET '[REDACTED]')",
+}
 
-@pytest.mark.parametrize("text", POSITIONS.values(), ids=POSITIONS)
+
+def _shown(name: str) -> str:
+    return HIDDEN_WHOLE.get(name, POSITIONS[name].format("[REDACTED]"))
+
+
+@pytest.mark.parametrize("name", POSITIONS, ids=POSITIONS)
 @pytest.mark.parametrize("value", [RANDOM, WORD], ids=["random", "word"])
-def test_both_classes_are_replaced_where_a_credential_stands(value, text):
+def test_both_classes_are_replaced_where_a_credential_stands(value, name):
+    text = POSITIONS[name]
     redaction.note_secret_value("credential", value)
-    assert redaction.client_redact(text.format(value), "acme") == text.format("[REDACTED]")
+    assert redaction.client_redact(text.format(value), "acme") == _shown(name)
     named = redaction.redact(text.format(value), "acme")
     assert value not in named and "[REDACTED:" in named
 
@@ -220,7 +238,6 @@ OUTSIDE = [
     'FATAL: password authentication failed for user "{}"',
     "did not accept the access token: {} Unauthorized",
     "wrong password: {} again",
-    "Unexpected token: '{}'",
     "role credential={} key={}",
     "http://db.example.test:5432/{}",
 ]
@@ -290,11 +307,20 @@ def test_an_error_bodys_entry_is_a_position():
     }
 
 
+def test_a_literal_in_text_naming_a_token_is_hidden():
+    """A line read as SQL that writes the word token names a credential field, so each literal in
+    it is hidden, a parser's message included (REQ-2087, amended 2026-12-16 after review 16)."""
+    for value in (RANDOM, WORD):
+        redaction.note_secret_value("credential", value)
+        text = f"Unexpected token: '{value}'"
+        assert redaction.client_redact(text, "acme") == "Unexpected token: '[REDACTED]'"
+
+
 def test_redacting_twice_changes_nothing():
-    for text in POSITIONS.values():
+    for name, text in POSITIONS.items():
         once = redaction.redact(text.format(WORD), "acme")
-        assert redaction.redact(once, "acme") == once
-        assert redaction.client_redact(once, "acme") == text.format("[REDACTED]")
+        assert redaction.redact(once, "acme") == once, name
+        assert redaction.client_redact(once, "acme") == _shown(name), name
 
 
 # --- what a client can learn ----------------------------------------------------------------------

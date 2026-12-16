@@ -572,11 +572,12 @@ def _sql_in_line(text: str) -> list[tuple[int, int]]:
 
 
 #: What a text holds where MySQL (or Spark) may read it otherwise than Postgres does even where
-#: Postgres reads every quote and comment of it closed: a ``#`` comment, a backquoted name, and code
-#: MySQL runs inside ``/*! ... */``. A backslash in a string and a block comment nested, which MySQL
-#: also reads otherwise, are read so only where the Postgres reading meets a quote or a comment
-#: never closed: where it closes each, the statement is Postgres's and keeps what Postgres read.
-_MYSQL_MARKS = ("#", "`", "/*!")
+#: Postgres reads every quote and comment of it closed: a ``#`` comment, a backquoted name, code
+#: MySQL runs inside ``/*! ... */``, and a backslash before a quote (REQ-2087, amended 2026-12-16
+#: after review 16: a literal hidden by either reading is hidden). A block comment nested, which
+#: MySQL also reads otherwise, is read so only where the Postgres reading meets a quote or a comment
+#: never closed.
+_MYSQL_MARKS = ("#", "`", "/*!", "\\'", '\\"')
 
 
 def _sql_positions(text: str) -> list[tuple[int, int]]:
@@ -924,9 +925,12 @@ _STATEMENT_START = re.compile(r"(?i)(?<![\w$.\"])(?:alter|create)(?![\w$\"])")
 _CLAUSE_START = re.compile(r"(?i)(?<![\w$.\"])(?:set|do)(?![\w$\"])")
 #: The first words of the statements that take SET or DO as a clause: UPDATE's SET, ALTER ROLE's
 #: SET, INSERT's ON CONFLICT DO, CREATE RULE's DO INSTEAD, MERGE's UPDATE SET, GRANT SET.
+#: A dialect's control words (T-SQL's and MySQL's IF, WHILE and ELSE, Postgres's PREPARE ... AS)
+#: take a statement as their body, which is part of the statement they begin (REQ-2087, amended
+#: 2026-12-16 after review 16).
 _TAKES_CLAUSE = frozenset(
     {"alter", "update", "insert", "merge", "create", "with", "grant", "revoke", "explain",
-     "upsert", "replace"}
+     "upsert", "replace", "if", "while", "else", "prepare"}
 )  # fmt: skip
 
 
@@ -1362,9 +1366,70 @@ def _dotted_before(text: str, at: int, begin: int) -> int:
     return start
 
 
+#: A credential word anywhere in a name or a literal, in any case or spelling (REQ-2087, amended
+#: 2026-12-16 after review 16): ``password_hash``, ``password1``, ``passwords``, ``userpass``,
+#: ``dbPass``, ``pw_hash``, a literal ``'password'`` or ``'... password = %L'``. ``pass`` and ``pw``
+#: count where no letter follows (``passenger``, ``passing`` and ``bypassrls`` are none). What says
+#: of itself that it is no value is matched whole and names nothing: a marker a rule has already
+#: written (``[REDACTED:credential_field]``), so redacting twice changes nothing, and a reference
+#: to a value (``${secret:NAME}``), which names a vault's entry, not a field.
+_CREDENTIAL_WORD = re.compile(
+    r"(?P<marker>\[REDACTED(?::[^\]\n]*)?\]|\$\{(?:secret|env|user):[\w.\-]{1,128}\})"
+    r"|(?i:passw|passphrase|pass(?![a-z])|pwd|(?<![a-z])pw(?![a-z])|secret|token"
+    r"|(?:api|access|private|account|master|signing)[_.\-]?key|credential)"
+)
+
+
+def _credential_word_statements(
+    sql: _Statements, keys: set[int], named: set[int]
+) -> list[tuple[int, int]]:
+    """Every literal of each statement that names a credential field: one where a credential word
+    (:data:`_CREDENTIAL_WORD`) is written in a name or a literal, bare or quoted, a comment aside
+    (REQ-2087, amended 2026-12-16 after review 16); an option's key written as a string stays. A
+    body the server runs (a dollar-quoted body, a DO block's, EXECUTE's string) is read as SQL of
+    its own, so a word inside it names a field of the statement it holds, not of this one. Each
+    statement is read from its head once, and the search goes on past its end: linear."""
+    text = sql.text
+    found: list[tuple[int, int]] = []
+    at = sql.begin
+    while (word := _CREDENTIAL_WORD.search(text, at, sql.stop)) is not None:
+        at = word.end()
+        if word["marker"] is not None:
+            continue
+        region = sql.region_at(word.start())
+        if region is not None:
+            if region[0] in sql.comment_at:
+                at = max(at, region[1])
+                continue
+            literal = sql.literal_at.get(region[0])
+            if literal is not None and (text[literal.start] == "$" or _is_body(sql, literal)):
+                at = max(at, region[1])
+                continue
+        head = sql.head(word.start())
+        end = sql.end(word.start())
+        if head not in named:
+            named.add(head)
+            found += [span for span in sql.hide_literals(head, end) if span[0] not in keys]
+        at = max(at, end + 1)
+    for start, end in sql.parts.names:  # a U& name may spell a credential word with escapes
+        if end <= sql.stop and text[max(0, start - 2) : start].lower() == "u&":
+            head = sql.head(start)
+            if head not in named and any(
+                word["marker"] is None
+                for word in _CREDENTIAL_WORD.finditer(_name_read(sql, start, end)[0])
+            ):
+                named.add(head)
+                spans = sql.hide_literals(head, sql.end(start))
+                found += [span for span in spans if span[0] not in keys]
+    return found
+
+
 def _key_literal(sql: _Statements, literal: _Literal) -> bool:
     """Whether ``literal`` is an option's key written as a string (Spark's ``OPTIONS ('password'
-    'x')``): it begins an entry of a list and a value or ``=`` follows it."""
+    'x')``): it begins an entry of an OPTIONS or WITH property list and a value or ``=`` (no other
+    comparison) follows it. Only there is a quoted key a key; a literal elsewhere, value first in
+    a comparison or a row (``WHERE ('x' = password)``, ``VALUES ('bob', 'x' '')``), is a value
+    (REQ-2087, amended 2026-12-16 after review 16)."""
     text = sql.text
     if text[literal.start] != "'" or literal.closed - literal.opened > 64:
         return False
@@ -1374,7 +1439,16 @@ def _key_literal(sql: _Statements, literal: _Literal) -> bool:
     if before == 0 or text[before - 1] not in "(,":
         return False
     after = sql.past_space(literal.end)
-    return after in sql.literal_at or text.startswith("=", after)
+    if not (
+        after in sql.literal_at or (text.startswith("=", after) and _is_assignment(text, after))
+    ):
+        return False
+    return sql.in_property_list(literal.start)
+
+
+def _is_assignment(text: str, at: int) -> bool:
+    """Whether the ``=`` at ``at`` stands alone, no part of ``==``, ``=>`` or ``=<``."""
+    return not text.startswith(("==", "=>", "=<"), at)
 
 
 #: An escape a plain or E literal's value is read with when it is read as SQL: a doubled quote,
@@ -1474,6 +1548,7 @@ def _sql_credential_positions(
     read_to = 0  # a word inside a value already read is part of that value
     named: set[int] = set()  # the statements that name a credential field, read once each
     keys = {literal.opened for literal in parts.literals if _key_literal(sql, literal)}
+    found += _credential_word_statements(sql, keys, named)
     for start, end, name, first, whole, bare in triggers:
         if start < read_to or (bare and sql.region_at(start) is not None):
             continue
