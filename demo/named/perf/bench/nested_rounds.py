@@ -16,7 +16,9 @@ Each DIR is one round: the output of one run of nested_bench.py, and every ``nes
 it is read. The products are those the rounds played: Provisa and the ones it was compared with
 (any of Hasura, PostGraphile and Apollo Server + Prisma), each case on every one of them. A figure is the median of its rounds with the lowest and the highest beside it. A
 percentile past the request's time limit is written as that, and every step in which a request timed
-out or failed is listed with how many did. ``--before`` and ``--after`` are the two tables of
+out or failed is listed with how many did. A product that gives no answer within the time limit for
+a case, at the gate (where it is then not timed) or in every request it was sent, is shown as "no
+answer within limit" for that case, never dropped from it (REQ-2396, amended 2026-12-16). ``--before`` and ``--after`` are the two tables of
 2026-12-13: the forms the second was slower on than the first are set beside the figures of now.
 
 Beside each p50 and req/s figure is Provisa's difference from each other product with its 95%
@@ -58,6 +60,7 @@ NAMED = {
 }
 DATABASES = ("indexed", "no index")
 LEVEL, BEHIND = "level or ahead", "behind"
+NO_ANSWER = "no answer within limit"
 
 
 @dataclass(frozen=True)
@@ -92,6 +95,12 @@ def read(directories: Iterable[Path], part: str) -> list[dict[str, Any]]:
     return [p | {"run": f"{part} {n}"} for n, p in enumerate(held, 1)]
 
 
+def no_answer(step: Step) -> bool:
+    """Whether a round gave no answer within the limit: the gate's time ran out on it (it was not
+    timed then), or every request it was sent timed out."""
+    return "failed" in step or (step["requests"] == 0 and step["timeouts"] > 0)
+
+
 def past_limit(ms: float | None) -> float:
     return math.inf if ms is None else ms
 
@@ -118,6 +127,31 @@ class Played:
     def figure(self, product: str, name: str) -> Figure:
         return Figure(tuple(FIGURES[name](s) for s in self.steps[product]))
 
+    def unanswered(self, product: str) -> int:
+        """The rounds of ``product`` that gave no answer within the limit."""
+        return sum(no_answer(s) for s in self.steps[product])
+
+    def silent(self, product: str) -> bool:
+        """Whether no round of ``product`` gave an answer within the limit."""
+        return self.unanswered(product) == len(self.steps[product])
+
+    def untimed(self, product: str) -> bool:
+        """Whether a round of ``product`` was not timed: the gate's time ran out on it."""
+        return any("failed" in s for s in self.steps[product])
+
+    def figure_said(self, product: str, name: str, limit_s: float) -> str:
+        if self.silent(product):
+            return NO_ANSWER
+        if self.untimed(product):
+            return f"{NO_ANSWER} in {self.unanswered(product)} of {len(self.steps[product])} rounds"
+        return self.figure(product, name).said(limit_s)
+
+    def margin_said(self, competitor: str, name: str) -> str:
+        """Provisa less ``competitor``, or that one of them has no figure to take it from."""
+        if any(self.silent(p) or self.untimed(p) for p in ("provisa", competitor)):
+            return NO_ANSWER
+        return self.margin(competitor, name).said()
+
     @property
     def products(self) -> tuple[str, ...]:
         return tuple(p for p in ("provisa", *nf.COMPETITORS) if p in self.steps)
@@ -134,7 +168,18 @@ class Played:
 
     def standing(self, competitor: str) -> str:
         """Level or ahead when both verdicts are ahead or tie, behind when either is behind,
-        else undecided."""
+        else undecided. Where a side has no answer within the limit: level or ahead when the
+        other product gave none in any round and Provisa answered in every one, behind the other
+        way round, each over at least ``mg.MIN_ROUNDS`` rounds; else undecided."""
+        sides = ("provisa", competitor)
+        if any(self.silent(p) or self.untimed(p) for p in sides):
+            rounds = min(len(self.steps[p]) for p in sides)
+            mine, theirs = (self.unanswered(p) for p in sides)
+            if rounds >= mg.MIN_ROUNDS and self.silent(competitor) and not mine:
+                return LEVEL
+            if rounds >= mg.MIN_ROUNDS and self.silent("provisa") and not theirs:
+                return BEHIND
+            return mg.UNDECIDED
         said = {self.margin(competitor, name).verdict for name in mg.FIGURES}
         if mg.BEHIND in said:
             return BEHIND
@@ -161,14 +206,31 @@ def cases(rounds: Iterable[Mapping[str, Any]]) -> dict[Case, Played]:
     products = products_of(rounds) if rounds else ()
     by: dict[Case, dict[str, list[Step]]] = defaultdict(lambda: defaultdict(list))
     for part in rounds:
-        for s in part["steps"]:
-            if "failed" in s:
-                raise ValueError(f"{s['form']}: {s['product']} failed: {s['failed']}")
+        for s in steps_of(part):
             by[s["form"], s["values_in"], s["clients"]][s["product"]].append(s)
     for case, held in by.items():
         if set(held) != set(products):
             raise ValueError(f"{case}: played on {sorted(held)} alone, not on {list(products)}")
     return {case: Played(held) for case, held in by.items()}
+
+
+def steps_of(part: Mapping[str, Any]) -> list[Step]:
+    """A round's steps, a product's step of a form the gate's time ran out on at every client
+    count the others played the form at: nested_bench.py writes it once, and does not time it.
+    A product that failed a form at the gate for any other reason stops the report."""
+    out = [s for s in part["steps"] if "failed" not in s]
+    failed = [s for s in part["steps"] if "failed" in s]
+    # a part with a failed step has the gate that failed it (a part that is not gated has none)
+    late = {g["form"]: g["late"] for g in part["gate"] if "failed" in g} if failed else {}
+    for s in failed:
+        if s["product"] not in late[s["form"]]:
+            raise ValueError(f"{s['form']}: {s['product']} failed: {s['failed']}")
+    for s in failed:
+        played = {
+            o["clients"] for o in out if (o["form"], o["values_in"]) == (s["form"], s["values_in"])
+        }
+        out += [{**s, "clients": n} for n in sorted(played | {s["clients"]})]
+    return out
 
 
 def case_name(case: Case) -> str:
@@ -177,7 +239,7 @@ def case_name(case: Case) -> str:
 
 
 def limit_of(rounds: Sequence[Mapping[str, Any]]) -> float:
-    (limit,) = {s["limit_s"] for part in rounds for s in part["steps"]}
+    (limit,) = {s["limit_s"] for part in rounds for s in part["steps"] if "failed" not in s}
     return limit
 
 
@@ -204,9 +266,9 @@ def figure_cells(
     held: Played | None, name: str, limit_s: float, products: Sequence[str]
 ) -> list[str]:
     """Figure ``name`` of every product, then, for p50 and req/s, each difference."""
-    cells = [held.figure(p, name).said(limit_s) if held else "not played" for p in products]
+    cells = [held.figure_said(p, name, limit_s) if held else "not played" for p in products]
     if name in mg.FIGURES:
-        cells += [held.margin(c, name).said() if held else "not played" for c in products[1:]]
+        cells += [held.margin_said(c, name) if held else "not played" for c in products[1:]]
     return cells
 
 
@@ -261,7 +323,9 @@ def unanswered_rows(rounds: Mapping[str, Sequence[Mapping[str, Any]]]) -> Rows:
     for database, parts in rounds.items():
         for part in parts:
             for s in part["steps"]:
-                if s["timeouts"] or s["errors"]:
+                # a step the gate's time ran out on was not timed: its form is in the list of
+                # forms whose rows were not compared
+                if "failed" not in s and (s["timeouts"] or s["errors"]):
                     case = (s["form"], s["values_in"], s["clients"])
                     said = "; ".join(s["error_samples"])
                     counts = [s["requests"], s["timeouts"], s["errors"], said]

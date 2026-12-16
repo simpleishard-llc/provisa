@@ -10,6 +10,8 @@
 #   nested: the nested reads against Hasura; nested-detail: over the tables of that stage, the
 #   slower cases taken apart, 1 to 8 CPUs, the check and the report
 #   raw: Provisa against the statement it sent, run straight against PostgreSQL by pgbench
+#   raw-sources: the same on MySQL, SQL Server and Oracle as direct sources and on PostgreSQL as
+#   the engine, a step a target (Microsoft's ODBC driver installed first, for SQL Server)
 #   cores: every product proven to use every CPU of its cpuset (cores.py), in the flat timing's
 #   smoke and in the nested forms two_lists and parents_children at 16 clients
 #   nested-smoke: the smoke of nested-index (every form up to 100 rows, with the child keys' indexes
@@ -34,6 +36,24 @@ setup() {
   { nproc; free -b; uname -r; cat /sys/fs/cgroup/cgroup.subtree_control; df -B1 /;
     grep -H . /sys/devices/system/cpu/cpu*/topology/thread_siblings_list; } > ~/out/setup/host.txt
 }
+
+odbc() {
+  # Microsoft's ODBC Driver 18, which pyodbc reads SQL Server with: Provisa's driver and the raw
+  # side's client alike
+  set -e
+  curl -fsSL https://packages.microsoft.com/keys/microsoft.asc |
+    sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/microsoft-prod.gpg
+  curl -fsSL "https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/prod.list" |
+    sudo tee /etc/apt/sources.list.d/mssql-release.list > /dev/null
+  sudo apt-get update -qq
+  sudo ACCEPT_EULA=Y DEBIAN_FRONTEND=noninteractive apt-get install -y -qq msodbcsql18 unixodbc \
+    > /dev/null
+  odbcinst -q -d -n "ODBC Driver 18 for SQL Server"
+}
+
+# The targets of the stage raw-sources (raw_sources.TARGETS), the published ones first, unless
+# timing.sh --targets named some.
+RAW_TARGETS=${RAW_TARGETS:-mysql pg-engine sqlserver oracle}
 
 profilers() {
   # perf and py-spy, for the breakdown of the slower cases
@@ -106,6 +126,12 @@ index_smoke() {
   no_index smoke-no-index --parts lean plans reader --largest 100 $INDEX_SMOKE
 }
 
+compared() {
+  # The products the nested comparison names, of PRODUCTS: Provisa is the one compared, and
+  # Constellation plays the flat timing alone (nested_forms.COMPETITORS)
+  printf '%s' "$PRODUCTS" | sed -e 's/--product provisa//' -e 's/--product constellation//'
+}
+
 up_for() {
   # up_for MINUTES: whether the VM has been up for less
   [ "$(cut -d. -f1 /proc/uptime)" -lt $(($1 * 60)) ]
@@ -163,13 +189,11 @@ for stage in $STAGES; do
   cores)
     step cores-timing bench competitor_timing.py cores-timing --configuration lean \
       --sizes 1 10 --concurrency 1 4 --restarts 1 --warmup-s 0.5 --window-s 1 --compile-shapes 20
-    # the nested comparison names the products Provisa is compared with
-    NESTED=$(printf '%s' "$PRODUCTS" | sed -e 's/--product provisa//')
     # shellcheck disable=SC2086
-    PRODUCTS=$NESTED indexed cores-nested --parts lean wide --forms two_lists --largest 100 \
+    PRODUCTS=$(compared) indexed cores-nested --parts lean wide --forms two_lists --largest 100 \
       --clients 16 --gate-draws 1;;
   nested-smoke)
-    PRODUCTS=$(printf '%s' "$PRODUCTS" | sed -e 's/--product provisa//')
+    PRODUCTS=$(compared)
     index_smoke
     # the restricted role on every product named: with PostGraphile the masked column is left out
     # shellcheck disable=SC2086
@@ -178,6 +202,16 @@ for stage in $STAGES; do
     step smoke-raw bench raw_bench.py smoke-raw --sizes 1 100 --clients 1 64 --rounds 1 \
       --warmup-s 0.5 --window-s 1
     step raw bench raw_bench.py raw;;
+  raw-sources)
+    step odbc odbc
+    # shellcheck disable=SC2046
+    step smoke-raw-sources bench raw_sources.py smoke-raw-sources \
+      $(for t in $RAW_TARGETS; do printf -- '--target %s ' "$t"; done) \
+      --sizes 1 100 --clients 1 64 --rounds 1 --warmup-s 0.5 --window-s 1
+    # A step each: what is finished is fetched, whatever becomes of the VM.
+    for target in $RAW_TARGETS; do
+      step "raw-$target" bench raw_sources.py "raw-$target" --target "$target"
+    done;;
   nested-scaling)
     smoke_scaling
     # shellcheck disable=SC2086

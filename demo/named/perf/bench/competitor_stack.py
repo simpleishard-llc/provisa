@@ -32,7 +32,6 @@ import subprocess
 import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -324,6 +323,10 @@ class Stack:
         self.urls: dict[str, str] = {}
         self.cgroups: dict[str, Path] = {}
         self.provisa_starts: list[float] = []
+        # The federation engine Provisa starts with (raw_sources.py starts it on PostgreSQL).
+        self.engine = "duckdb"
+        # The services more_services adds, each given a port of its own as the stack comes up.
+        self.more_names: tuple[str, ...] = ()
         self.hung_stops = 0  # of the Provisa servers already taken down or restarted
         self._server: Any = None
         # each candidate's cores as its last saturating warm-up proved them (cores.py)
@@ -340,7 +343,7 @@ class Stack:
         from provisa.core.port_lease import lease_ports
 
         os.sched_setaffinity(0, self.plan.harness)
-        names = ["postgresql", RECEIVER, *cc.PRODUCTS]
+        names = ["postgresql", RECEIVER, *cc.PRODUCTS, *self.more_names]
         self.ports = dict(zip(names, lease_ports(len(names)), strict=True))
         self._write_compose()
         try:
@@ -381,6 +384,8 @@ class Stack:
         for setting in self.postgresql_settings:
             services["services"]["postgresql"]["command"] += ["-c", setting]
         services["services"][RECEIVER] = receiver_service(self.ports[RECEIVER], self.plan)
+        services["services"].update(self.more_services())
+        self.adjust_services(services["services"])
         conf = self.confs.get("constellation")
         if conf is not None:
             services["services"]["constellation"]["volumes"] = [
@@ -391,6 +396,11 @@ class Stack:
             if name in configured["services"]:
                 env = configured["services"][name]["environment"]
                 env["BENCH_POOL_MAX"] = str(self.node_pool())
+        constellation = configured["services"].get("constellation")
+        if constellation is not None:
+            env = constellation["environment"]
+            url = env["HASURA_GRAPHQL_DATABASE_URL"]
+            env["HASURA_GRAPHQL_DATABASE_URL"] = constellation_url(url, self.pool_total())
         hasura = configured["services"].get("hasura")
         if hasura is not None:
             _, env = self.hasura_cores(hasura["image"])
@@ -464,7 +474,7 @@ class Stack:
         if product == "hasura":
             return cores.with_pool(self.hasura_cores()[0], self.pool_total())
         if product == "constellation":
-            return cores.CONSTELLATION
+            return cores.with_setting(cores.CONSTELLATION, f"pool_max_conns {self.pool_total()}")
         return cores.pm2_profile(len(self.plan.product), self.node_pool())
 
     def prove_cores(self, product: str, load: Callable[[], Mapping[str, Any]]) -> dict[str, Any]:
@@ -632,6 +642,15 @@ class Stack:
     def declare_provisa(self, config: dict[str, Any], conf: cf.Configuration) -> None:
         """What a run's own stack adds to Provisa's config before the server starts."""
 
+    def adjust_services(self, services: dict[str, Any]) -> None:
+        """What a run's own stack changes in the compose services, by name, before they are
+        written."""
+
+    def more_services(self) -> dict[str, Any]:
+        """The services of ``more_names`` a run's own stack adds to the compose project, by name;
+        none is started with the stack."""
+        return {}
+
     # ---- Provisa, on the host
     def _start_provisa(self, conf: cf.Configuration) -> None:
         import local_proof as lp
@@ -646,7 +665,7 @@ class Stack:
         config.write_text(yaml.safe_dump(declared, sort_keys=False))
         self._server = lp._proof_server_class()(  # noqa: SLF001
             f"benchtiming{os.getpid()}",
-            engine="duckdb",
+            engine=self.engine,
             control_plane="own",
             config=str(config),
             env={
@@ -674,27 +693,20 @@ class Stack:
         return self.out / "provisa-supervisor.sock"
 
     def _time_provisa(self, begin: Callable[[], None]) -> None:
-        """Run ``begin``, which starts the server, until every worker answers. The server's first
-        process is put in Provisa's cgroup as soon as it exists, before it imports anything: memory
-        is charged to the cgroup a process is in when it takes it and does not move with it."""
+        """Run ``begin``, which starts the server, until every worker answers. The server starts
+        inside Provisa's cgroup (``cl.join_cgroup``), so every process of it begins there: memory
+        is charged to the cgroup a process is in when it takes it, and a worker forked before its
+        parent was moved in stayed outside (the nested smoke of 2026-12-16, pool 10)."""
         # uvicorn with one worker dies of its signal before it removes its socket, and with more it
         # fails to bind over the file: "Address already in use"
         self._supervisor_socket().unlink(missing_ok=True)
         # a new launch id a start, so each start applies the config (REQ-1900)
         self._server._extra_env["PROVISA_LAUNCH_ID"] = str(uuid.uuid4())  # noqa: SLF001
-        before = self._server._proc  # noqa: SLF001
+        path = cl.make_cgroup(PROJECT, self._mem_bytes, cpuset_text(self.plan.product))
+        self.cgroups["provisa"] = path
+        self._server.launch_prefix = cl.join_cgroup(path)
         began = time.perf_counter()
-        with ThreadPoolExecutor(1) as pool:
-            starting = pool.submit(begin)
-            while not starting.done():
-                started = self._server._proc  # noqa: SLF001
-                if started is not None and started is not before:
-                    self.cgroups["provisa"] = cl.place_in_cgroup(
-                        PROJECT, started.pid, self._mem_bytes, cpuset_text(self.plan.product)
-                    )
-                    break
-                time.sleep(0.002)
-            starting.result()
+        begin()
         wait_workers(self._server.base_url, self.workers)
         self.provisa_starts.append(time.perf_counter() - began)
 
@@ -770,7 +782,7 @@ class Stack:
             "provisa": f"{self.workers} workers, pool {each} each, {total} in all",
             "hasura": f"pool_settings.max_connections {total}",
             **dict.fromkeys(NODE_SERVERS, node),
-            "constellation": "its own default: the bench sets none",
+            "constellation": f"pool_max_conns {total} in its database URL",
         }
 
     def facts(self) -> dict[str, Any]:
@@ -781,6 +793,17 @@ class Stack:
             "trip_rows": cv.trip_rows(self.dsn),
             "load": self.loaded,
         }
+
+
+def constellation_url(url: str, connections: int) -> str:
+    """Constellation's database URL with a pool of ``connections`` (REQ-2396, amended 2026-12-16:
+    every product's pool, Constellation's included, is the same total). It reads Hasura's metadata
+    but not its ``pool_settings``: its connector's pool is pgx's, which takes its size from
+    ``pool_max_conns`` in the URL (nhost/constellation 0.8.2 refuses ``pool_max_conns=0`` as "too
+    small", so the parameter is read)."""
+    if "?" in url:
+        raise ValueError(f"{url}: Constellation's database URL already has parameters")
+    return f"{url}?pool_max_conns={connections}"
 
 
 def provisa_pool(source: Mapping[str, Any]) -> int:

@@ -250,8 +250,12 @@ def provisa_profile(workers: int, pool: int) -> Profile:
 def with_pool(profile: Profile, connections: int) -> Profile:
     """Hasura's ``profile`` with its one pool said in its setting (REQ-2396, amended 2026-12-15 by
     the lead): ``pool_settings.max_connections`` in its metadata."""
-    said = f"{profile.setting}; pool_settings.max_connections {connections}"
-    return replace(profile, setting=said)
+    return with_setting(profile, f"pool_settings.max_connections {connections}")
+
+
+def with_setting(profile: Profile, said: str) -> Profile:
+    """``profile`` with ``said`` after its setting: a product's pool beside how it uses its cores."""
+    return replace(profile, setting=f"{profile.setting}; {said}")
 
 
 def ghc_info(text: str) -> dict[str, str]:

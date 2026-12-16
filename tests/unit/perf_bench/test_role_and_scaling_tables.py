@@ -154,31 +154,78 @@ def test_the_holder_of_a_connection_is_the_process_that_accepted_it() -> None:
 def test_provisa_is_in_its_cgroup_before_it_has_started(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import threading
+    """The nested smoke of 2026-12-16 stopped at pool 10: the cgroup held one idle task while the
+    uvicorn workers that answered ran outside it, forked before the first process was moved in. The
+    cgroup is made, and the server's command set to start inside it, before the server starts; no
+    process is moved after it runs."""
+    made: list[tuple[str, int, str]] = []
 
-    placed = threading.Event()
-    old = types.SimpleNamespace(pid=1)
-    server = types.SimpleNamespace(_proc=old, _extra_env={}, base_url="http://x")
+    def make(name: str, limit: int, cpus: str) -> Path:
+        made.append((name, limit, cpus))
+        return tmp_path / "cg"
+
+    server = types.SimpleNamespace(_proc=None, _extra_env={}, base_url="http://x", launch_prefix=())
+    stack = object.__new__(cs.Stack)
 
     def begin() -> None:
-        server._proc = None
+        assert made == [(cs.PROJECT, 7, "3,4")]
+        assert stack.cgroups == {"provisa": tmp_path / "cg"}
+        assert server.launch_prefix == cs.cl.join_cgroup(tmp_path / "cg")
         server._proc = types.SimpleNamespace(pid=2)
-        assert placed.wait(5), "the server finished starting outside its cgroup"
 
-    def place(name: str, pid: int, limit: int, cpus: str) -> Path:
-        assert (pid, limit, cpus) == (2, 7, "3,4")
-        placed.set()
-        return Path("/cg")
-
-    monkeypatch.setattr(cs.cl, "place_in_cgroup", place)
+    monkeypatch.setattr(cs.cl, "make_cgroup", make)
     monkeypatch.setattr(cs, "wait_workers", lambda url, n: None)
-    stack = object.__new__(cs.Stack)
     stack._server, stack._mem_bytes, stack.workers = server, 7, 2
     stack.cgroups, stack.provisa_starts = {}, []
     stack.out = tmp_path
     stack.plan = types.SimpleNamespace(product=(3, 4))  # type: ignore[assignment]
     stack._time_provisa(begin)
-    assert stack.cgroups == {"provisa": Path("/cg")} and len(stack.provisa_starts) == 1
+    assert stack.cgroups == {"provisa": tmp_path / "cg"} and len(stack.provisa_starts) == 1
+
+
+def _fake_sudo(tmp_path: Path, rc: int) -> dict[str, str]:
+    """A ``sudo`` on PATH that runs its command as it is (``rc`` 0) or refuses it."""
+    import os
+
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    sudo = bin_ / "sudo"
+    body = '[ "$1" = -n ] && shift\nexec "$@"\n' if rc == 0 else f"exit {rc}\n"
+    sudo.write_text("#!/bin/sh\n" + body)
+    sudo.chmod(0o755)
+    return os.environ | {"PATH": f"{bin_}:{os.environ['PATH']}"}
+
+
+# The command a test starts in the cgroup: whether its own pid was in cgroup.procs when it began.
+_IN_CGROUP = "import os, pathlib, sys; print(str(os.getpid()) in pathlib.Path(sys.argv[1]).read_text().split())"
+
+
+def test_a_command_joined_to_a_cgroup_is_in_it_when_it_begins(tmp_path: Path) -> None:
+    import subprocess
+
+    group = tmp_path / "cg"
+    group.mkdir()
+    (group / "cgroup.procs").write_text("")
+    command = [
+        *cs.cl.join_cgroup(group),
+        sys.executable,
+        "-c",
+        _IN_CGROUP,
+        str(group / "cgroup.procs"),
+    ]
+    out = subprocess.run(command, env=_fake_sudo(tmp_path, 0), capture_output=True, text=True)
+    assert (out.returncode, out.stdout.strip()) == (0, "True"), out.stderr
+
+
+def test_a_command_that_cannot_join_its_cgroup_never_runs(tmp_path: Path) -> None:
+    import subprocess
+
+    group = tmp_path / "cg"
+    group.mkdir()
+    (group / "cgroup.procs").write_text("")
+    command = [*cs.cl.join_cgroup(group), sys.executable, "-c", "print('ran')"]
+    out = subprocess.run(command, env=_fake_sudo(tmp_path, 3), capture_output=True, text=True)
+    assert out.returncode != 0 and "ran" not in out.stdout
 
 
 def test_a_server_starts_where_one_of_a_single_worker_left_its_socket(
@@ -188,8 +235,8 @@ def test_a_server_starts_where_one_of_a_single_worker_left_its_socket(
     it binds without looking: the scaling table's second step could not start."""
     import tempfile
 
-    server = types.SimpleNamespace(_proc=None, _extra_env={}, base_url="http://x")
-    monkeypatch.setattr(cs.cl, "place_in_cgroup", lambda *a: Path("/cg"))
+    server = types.SimpleNamespace(_proc=None, _extra_env={}, base_url="http://x", launch_prefix=())
+    monkeypatch.setattr(cs.cl, "make_cgroup", lambda *a: Path("/cg"))
     monkeypatch.setattr(cs, "wait_workers", lambda url, n: None)
     stack = object.__new__(cs.Stack)
     stack._server, stack._mem_bytes, stack.workers = server, 7, 2

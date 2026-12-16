@@ -69,7 +69,17 @@ def test_a_statement_pgbench_cannot_send_unchanged_is_refused() -> None:
 
 def test_pgbench_runs_prepared_on_the_harness_cores_with_a_connection_a_client() -> None:
     command = rb.pgbench_command(
-        "pg:16", "raw-x", Path("/w"), "8,9", 5432, 64, 6, 9.6, {"s0p2": "b", "s0p1": "a"}
+        "pg:16",
+        "raw-x",
+        Path("/w"),
+        "8,9",
+        5432,
+        64,
+        6,
+        9.6,
+        {"s0p2": "b", "s0p1": "a"},
+        "prepared",
+        "provisa_bench",
     )
     assert command[command.index("--cpuset-cpus") + 1] == "8,9"
     assert command[command.index("-M") + 1] == "prepared"
@@ -305,3 +315,30 @@ def test_postgresql_has_room_for_pgbench_beside_provisa_s_open_connections() -> 
     assert set(st.SETTINGS) <= set(settings)
     (limit,) = [s for s in settings if s.startswith("max_connections=")]
     assert int(limit.split("=")[1]) >= 133 + 64 + 20
+
+
+def test_a_statement_of_several_commands_is_one_compound_pgbench_statement() -> None:
+    """psycopg2 sends a statement and its settings as one query; pgbench sends it as one too."""
+    script, defines = rb.pgbench_script(
+        [st.Statement("SET statement_timeout = 30000; SELECT 'a;b' AS \"c;d\" LIMIT 1;")]
+    )
+    assert script == "SET statement_timeout = 30000 \\; SELECT 'a;b' AS \"c;d\" LIMIT 1;\n"
+    assert defines == {}
+    with pytest.raises(ValueError, match="2 commands"):
+        rb.pgbench_script([st.Statement("SET x = 1; SELECT $1", ("1",), True)])
+
+
+def test_the_answer_is_every_result_holding_the_form_s_columns() -> None:
+    """A cursor's fetches each hold part of the answer; a pool's reset after the read is not."""
+    results = [
+        (["trip_id", "vendorId"], [("1", "2")]),
+        (["trip_id", "vendorId"], [("3", "4")]),
+        (["trip_id", "vendorId"], []),
+        (["pg_advisory_unlock_all"], [("",)]),
+    ]
+    assert rb.answer_rows(results, ["trip_id", "vendor_id"]) == [
+        {"trip_id": "1", "vendor_id": "2"},
+        {"trip_id": "3", "vendor_id": "4"},
+    ]
+    with pytest.raises(ValueError, match="no result holds"):
+        rb.answer_rows(results[3:], ["trip_id"])
