@@ -488,17 +488,27 @@ def capture_oracle(login: Mapping[str, Any]) -> Callable[[Callable[[], None]], l
             )
             audited = [(_text(sql) or "", _text(binds)) for sql, binds in cur.fetchall()]
             kinds: dict[str, list[str]] = {}
-            for sql, _ in audited:
+            for sql, binds in audited:
                 if sql in kinds:
                     continue
                 cur.setinputsizes(sql=oracledb.DB_TYPE_CLOB)
                 cur.execute(
                     "SELECT DISTINCT m.position, m.datatype FROM v$sql s "
                     "JOIN v$sql_bind_metadata m ON m.address = s.child_address "
-                    "WHERE s.sql_id = DBMS_SQL_TRANSLATOR.SQL_ID(:sql) ORDER BY m.position",
+                    "WHERE s.parsing_schema_name = :owner "
+                    "AND DBMS_LOB.COMPARE(s.sql_fulltext, :sql) = 0 ORDER BY m.position",
+                    owner=owner,
                     sql=sql,
                 )
                 found = cur.fetchall()
+                if not found and oracle_binds(binds):
+                    cur.execute(
+                        "SELECT s.parsing_schema_name, s.sql_id, s.child_address, "
+                        "DBMS_LOB.SUBSTR(s.sql_fulltext, 200, 1) FROM v$sql s "
+                        "WHERE s.sql_text LIKE :head",
+                        head=sql[:60].replace("%", "_") + "%",
+                    )
+                    raise RuntimeError(f"no cursor holds the audited statement: {cur.fetchall()}")
                 positions = [position for position, _ in found]
                 if len(set(positions)) != len(positions):
                     raise RuntimeError(f"the cursors of one statement bind other types: {found}")
