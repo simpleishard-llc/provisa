@@ -24,6 +24,7 @@
 
 import "./uiActions.css";
 import { codeFieldOf, readCodeField, replaceCodeFieldText } from "./codeFields";
+import { pickerOf, selectedLabels, type PickerState } from "./pickers";
 
 /** An element by its test id, `within` the one element with another test id when the screen has
  * several (each object's tag chips are inside its own tag control); or by its role and name. */
@@ -31,7 +32,8 @@ export type UiTarget = { testId: string; within?: string } | { role: string; nam
 
 export type UiAction =
   | { do: "fill"; target: UiTarget; value: string }
-  | { do: "choose"; target: UiTarget; option: string }
+  /** One option, or on a picker that holds several, a list of options to add to what it holds. */
+  | { do: "choose"; target: UiTarget; option: string | string[] }
   | { do: "press"; target: UiTarget; changes?: boolean }
   | { do: "show"; target: UiTarget };
 
@@ -200,8 +202,49 @@ function release(el: HTMLElement) {
   el.classList.remove(HIGHLIGHT);
 }
 
+/** The most options a refusal or the screen names; the rest are counted. Matches the most any
+ * dropdown shows at once (components/Select.tsx DROPDOWN_LIMIT), where typing narrows the rest. */
+export const PICKER_OPTIONS_NAMED = 100;
+
+/** A picker's options as a refusal names them: quoted, in order, the rest counted. */
+function offeredText(labels: string[]): string {
+  const named = labels.slice(0, PICKER_OPTIONS_NAMED).map((l) => `"${l}"`);
+  const more = labels.length - named.length;
+  return more > 0 ? `${named.join(", ")} and ${more} more` : named.join(", ");
+}
+
+/** Whether `el` is a picker: a select, or an input whose options open in a list. */
+export function isPicker(el: HTMLElement): boolean {
+  return (
+    el instanceof HTMLSelectElement ||
+    el.getAttribute("role") === "combobox" ||
+    el.getAttribute("aria-haspopup") === "listbox"
+  );
+}
+
+const PICKER_SELECTOR = "select, [role='combobox'], input[aria-haspopup='listbox']";
+
+/** The picker a step names: the element itself, or the one picker inside it (a form field's test
+ * id is on the field around its picker). */
+function pickerWithin(el: HTMLElement): HTMLElement | null {
+  if (isPicker(el)) return el;
+  const inner = [...el.querySelectorAll<HTMLElement>(PICKER_SELECTOR)].filter((p) => !hidden(p));
+  return inner.length === 1 ? inner[0] : null;
+}
+
+/** Why a picker takes no typed value: it is chosen from, and these are what it offers. */
+function pickerRefusal(el: HTMLElement): string {
+  const picker = pickerOf(el);
+  const offered = picker ? picker.options.filter((o) => !o.disabled).map((o) => o.label) : [];
+  const several = picker?.multiple ? "one or more of " : "";
+  return offered.length
+    ? `it is a picker, not a text field: choose ${several}the options it offers, ${offeredText(offered)}`
+    : "it is a picker, not a text field: choose one of the options it lists";
+}
+
 /** Types `value` into a field as a person's typing would arrive: React reads the input event. */
 function typeInto(el: HTMLElement, value: string): string | null {
+  if (isPicker(el)) return pickerRefusal(el);
   // A code field takes its text by a CodeMirror transaction, so its onChange fires (REQ-2115).
   const code = codeFieldOf(el);
   if (code !== null) {
@@ -227,20 +270,59 @@ function click(el: HTMLElement) {
   el.click();
 }
 
-/** Picks `option` in a select or a combobox, from the options it offers. */
-async function chooseIn(el: HTMLElement, option: string, ctx: UiActionContext): Promise<string> {
-  const wanted = normalized(option);
-  if (el instanceof HTMLSelectElement) {
-    // An option is named by its text or its value: a lookup's text leads with its key mark.
-    const match = [...el.options].find(
-      (o) => normalized(o.textContent) === wanted || normalized(o.value) === wanted,
-    );
-    if (!match) return `it offers no option "${option}"`;
-    if (match.disabled) return `its option "${option}" cannot be chosen`;
-    el.value = match.value;
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-    return "";
+/** What a choice comes to: why it could not be made, or the labels the picker now holds (null
+ * for a hand-built list that publishes no selection). */
+type Chosen = { why: string } | { holds: string[] | null };
+
+/** Picks each of `wanted` in a select or a combobox, from the options it offers, by label. */
+async function chooseIn(
+  el: HTMLElement,
+  option: string | string[],
+  ctx: UiActionContext,
+): Promise<Chosen> {
+  const wanted = Array.isArray(option) ? option : [option];
+  const picker = pickerOf(el);
+  if (wanted.length > 1 && picker !== null && !picker.multiple) {
+    return { why: `it holds one option; choose one of ${wanted.map((w) => `"${w}"`).join(", ")}` };
   }
+  if (el instanceof HTMLSelectElement) return chooseInSelect(el, wanted);
+  for (const label of wanted) {
+    const why =
+      picker === null
+        ? await pickInList(el, label, ctx)
+        : await pickPublished(el, picker, label, ctx);
+    if (why) return { why };
+  }
+  // Close the list the choices opened, as Escape closes it for a person.
+  el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  const now = pickerOf(el);
+  return { holds: now === null ? null : selectedLabels(now) };
+}
+
+/** A native select: an option is named by its text or its value, as a lookup's text leads with
+ * its key mark. */
+function chooseInSelect(el: HTMLSelectElement, wanted: string[]): Chosen {
+  const offered = [...el.options];
+  const matches: HTMLOptionElement[] = [];
+  for (const label of wanted) {
+    const w = normalized(label);
+    const match = offered.find((o) => normalized(o.textContent) === w || normalized(o.value) === w);
+    if (!match) {
+      const labels = offered.map((o) => (o.textContent ?? "").trim()).filter(Boolean);
+      return { why: `it offers no option "${label}"; it offers ${offeredText(labels)}` };
+    }
+    if (match.disabled) return { why: `its option "${label}" cannot be chosen` };
+    matches.push(match);
+  }
+  if (el.multiple) for (const m of matches) m.selected = true;
+  else el.value = matches[0].value;
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+  return { holds: [...el.selectedOptions].map((o) => (o.textContent ?? "").trim()) };
+}
+
+/** Opens the list `el` controls and clicks its option labelled `label`; why not, if it cannot. */
+async function clickInList(el: HTMLElement, label: string, ctx: UiActionContext) {
+  const wanted = normalized(label);
   click(el);
   const deadline = Date.now() + ctx.waitMs;
   for (;;) {
@@ -253,16 +335,61 @@ async function chooseIn(el: HTMLElement, option: string, ctx: UiActionContext): 
       await highlighted(match, ctx.paceMs);
       click(match);
       release(match);
-      return "";
+      return { clicked: true as const };
     }
     if (Date.now() >= deadline) {
-      const offered = options.map((o) => accessibleName(o).trim()).filter(Boolean);
-      return offered.length
-        ? `it offers no option "${option}"; it offers ${offered.map((o) => `"${o}"`).join(", ")}`
-        : `it opened no list of options`;
+      return { offered: options.map((o) => accessibleName(o).trim()).filter(Boolean) };
     }
     await sleep(100);
   }
+}
+
+/** A hand-built list that publishes nothing: its options are read once it is open. */
+async function pickInList(el: HTMLElement, label: string, ctx: UiActionContext): Promise<string> {
+  const out = await clickInList(el, label, ctx);
+  if ("clicked" in out) return "";
+  return out.offered.length
+    ? `it offers no option "${label}"; it offers ${offeredText(out.offered)}`
+    : `it opened no list of options`;
+}
+
+/** A standard dropdown: its options are known before it opens, so an option it does not offer is
+ * answered at once; one held already is left as it is (a second click would let it go). A
+ * searchable one is narrowed to the option first, so one past the list's limit is reached. */
+async function pickPublished(
+  el: HTMLElement,
+  picker: PickerState,
+  label: string,
+  ctx: UiActionContext,
+): Promise<string> {
+  const wanted = normalized(label);
+  const match = picker.options.find((o) => normalized(o.label) === wanted);
+  if (match === undefined) {
+    const offered = picker.options.filter((o) => !o.disabled).map((o) => o.label);
+    return `it offers no option "${label}"; it offers ${offeredText(offered)}`;
+  }
+  if (match.disabled) return `its option "${match.label}" cannot be chosen`;
+  if (picker.selected.includes(match.value)) return "";
+  if (picker.searchable) searchFor(el, match.label);
+  const out = await clickInList(el, match.label, ctx);
+  if (!("clicked" in out)) return `its option "${match.label}" did not appear in its list`;
+  const deadline = Date.now() + ctx.waitMs;
+  for (;;) {
+    const now = pickerOf(el);
+    if (now?.selected.includes(match.value)) return "";
+    if (Date.now() >= deadline) {
+      const holds = now === null ? [] : selectedLabels(now);
+      return `"${match.label}" did not take; it holds ${holds.length ? offeredText(holds) : "nothing"}`;
+    }
+    await sleep(50);
+  }
+}
+
+/** Types `text` into a searchable picker's input, as a person narrows its list. */
+function searchFor(el: HTMLElement, text: string) {
+  if (!(el instanceof HTMLInputElement)) return;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(el, text);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 /** Whether pressing `el` changes something, so the user is asked first. */
@@ -298,13 +425,17 @@ async function show(el: HTMLElement, paceMs: number): Promise<void> {
   await sleep(paceMs / 2);
 }
 
+function chosenText(option: string | string[]): string {
+  return (Array.isArray(option) ? option : [option]).map((o) => `"${o}"`).join(", ");
+}
+
 function actionLabel(action: UiAction): string {
   const on = describeTarget(action.target);
   switch (action.do) {
     case "fill":
       return `Filled ${on} with "${action.value}".`;
     case "choose":
-      return `Chose "${action.option}" in ${on}.`;
+      return `Chose ${chosenText(action.option)} in ${on}.`;
     case "press":
       return `Pressed ${on}.`;
     case "show":
@@ -332,16 +463,22 @@ export async function runUiActions(
     await highlighted(el, ctx.paceMs);
     try {
       if (action.do === "fill") {
-        const why = typeInto(el, action.value);
+        const why = typeInto(pickerWithin(el) ?? el, action.value);
         if (why) {
           steps.push(`Could not fill ${describeTarget(action.target)}: ${why}.`);
           return { success: false, steps };
         }
       } else if (action.do === "choose") {
-        const why = await chooseIn(el, action.option, ctx);
-        if (why) {
-          steps.push(`Could not choose in ${describeTarget(action.target)}: ${why}.`);
+        const chosen = await chooseIn(pickerWithin(el) ?? el, action.option, ctx);
+        if ("why" in chosen) {
+          steps.push(`Could not choose in ${describeTarget(action.target)}: ${chosen.why}.`);
           return { success: false, steps };
+        }
+        if (chosen.holds !== null) {
+          const holds = chosen.holds.length ? offeredText(chosen.holds) : "nothing";
+          steps.push(`${actionLabel(action).slice(0, -1)}; it now holds ${holds}.`);
+          await sleep(ctx.paceMs);
+          continue;
         }
       } else if (action.do === "press") {
         if (changes(el, action.changes)) {
@@ -388,12 +525,22 @@ export function parseUiActions(raw: unknown): UiAction[] | string {
       out.push({ do: "fill", target: parsedTarget, value: rest.value });
     } else if (kind === "choose" && typeof rest.option === "string") {
       out.push({ do: "choose", target: parsedTarget, option: rest.option });
+    } else if (
+      kind === "choose" &&
+      Array.isArray(rest.option) &&
+      rest.option.length > 0 &&
+      rest.option.every((o) => typeof o === "string")
+    ) {
+      out.push({ do: "choose", target: parsedTarget, option: rest.option as string[] });
     } else if (kind === "press") {
       out.push({ do: "press", target: parsedTarget, changes: rest.changes === true });
     } else if (kind === "show") {
       out.push({ do: "show", target: parsedTarget });
     } else {
-      return `${at}: "do" must be fill (with value), choose (with option), press or show`;
+      return (
+        `${at}: "do" must be fill (with value), choose (with option, or a list of options), ` +
+        `press or show`
+      );
     }
   }
   return out;
