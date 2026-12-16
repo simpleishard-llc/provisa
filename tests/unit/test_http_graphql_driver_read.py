@@ -67,6 +67,9 @@ class _Job:
     def __init__(self, reader: Any) -> None:
         self.reader = reader
         self.remaining_s = 30.0
+        # What is left of its source's pool wait once taken from the line, and the whole wait.
+        self.pool_wait_left_s = 10.0
+        self.pool_wait_s = 10.0
         self.answered: bytes | None = None
         self.said: str | None = None
         self.error: BaseException | None = None
@@ -238,3 +241,39 @@ def test_a_timeout_as_the_deadline_passes_is_the_requests_timeout():
 def test_a_run_the_deadline_ends_is_the_requests_timeout():
     job = _late(None)
     assert job.timed_out and job.error is None
+
+
+# -- a run taken from its line after part of its wait has passed ----------------------------------
+
+
+class _Full:
+    """A source's driver whose pool has every connection checked out: its stream waits for one
+    as the pool has a borrower wait (``BlockingPool.getconn``)."""
+
+    def __init__(self) -> None:
+        from provisa.core.sync_pool import BlockingPool
+
+        self.pool = BlockingPool(
+            object, lambda _c: None, minsize=1, maxsize=1, wait_s=10.0, name="mysql"
+        )
+        self.pool.getconn()
+
+    async def open_stream(self, statement: Any) -> _Stream:  # noqa: ARG002
+        self.pool.getconn()
+        raise AssertionError("no connection was returned")
+
+
+def test_a_run_taken_late_waits_in_the_pool_only_for_what_is_left_of_its_wait():
+    """REQ-2404: a run that waited 9.8 s of its 10 s in its source's line waits 0.2 s more in the
+    pool, not 10 s again, and is told what a borrower of Python's own path that waited 10 s is."""
+    import time
+
+    driver = _Full()
+    read = http_graphql._DriverRead(driver, _Statement(), "format", [], None, "rows", None, None)
+    job = _Job(read)
+    job.pool_wait_left_s = 0.2
+    began = time.monotonic()
+    http_graphql._run(job)
+    assert time.monotonic() - began < 2.0, "waited the pool's whole wait again"
+    assert job.error is not None and job.answered is None
+    assert str(job.error) == str(driver.pool.timed_out(10.0))

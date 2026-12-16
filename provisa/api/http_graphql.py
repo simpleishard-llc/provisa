@@ -1200,8 +1200,14 @@ class _DriverRead:
         )
         from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 
+        from provisa.core import sync_pool
+
         statement = self.statement.bound(self.style, job.values())
-        stream = _now(self.driver.open_stream(statement))
+        # Its wait for a connection began in the line: the pool has it wait only what is left of
+        # that wait, and names the whole of it, as Python's own path does (REQ-2404). Only the
+        # pool's wait reads it; the statement's execute is bounded by the request's deadline.
+        with sync_pool.line_waited(left_s=job.pool_wait_left_s, whole_s=job.pool_wait_s):
+            stream = _now(self.driver.open_stream(statement))
         try:
             kinds = _row_kinds(stream)
             row_batches = _encoders().RowBatches

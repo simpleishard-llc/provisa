@@ -196,6 +196,11 @@ mod here {
         reader: Arc<Py<PyAny>>,
         values: Vec<Value>,
         until: Instant,
+        /// When its wait to be taken ends: its source's pool has it wait for a connection only
+        /// until then once taken, its wait having begun in the line.
+        taken_by: Instant,
+        /// The whole of that wait: what the pool says a borrower that waited it all waited.
+        wait_s: f64,
         parts: mpsc::Sender<Part>,
         begun: Arc<Mutex<Begun>>,
     }
@@ -303,17 +308,19 @@ mod here {
             let (parts, given) = mpsc::channel(1);
             let begun = Arc::new(Mutex::new(Begun { left: false, taken: false, deadline: None }));
             let line = &self.line;
-            let taken_by = until.min(Instant::now() + line.wait);
+            let now = Instant::now();
+            let taken_by = until.min(now + line.wait);
+            let wait_s = taken_by.saturating_duration_since(now).as_secs_f64();
             {
                 let mut jobs = line.held();
                 // Looked at under the lock `close` empties the line with.
                 if line.closed() {
                     return None;
                 }
-                jobs.push_back(Job { reader: self.reader.clone(), values, until, parts, begun: begun.clone() });
+                let job = Job { reader: self.reader.clone(), values, until, taken_by, wait_s, parts, begun: begun.clone() };
+                jobs.push_back(job);
             }
             line.any.notify_one();
-            let wait_s = taken_by.saturating_duration_since(Instant::now()).as_secs_f64();
             let asked = Asked { begun, line: line.clone(), wait_s };
             Some(Started { parts: given, run: Box::new(asked), taken_by })
         }
@@ -441,6 +448,23 @@ mod here {
         #[getter]
         fn remaining_s(&self) -> f64 {
             self.held().as_ref().map_or(0.0, |job| job.until.saturating_duration_since(Instant::now()).as_secs_f64())
+        }
+
+        /// The seconds left of its source's pool wait for a connection, which began as it was
+        /// put in the line (REQ-2404).
+        #[getter]
+        fn pool_wait_left_s(&self) -> PyResult<f64> {
+            let held = self.held();
+            let job = held.as_ref().ok_or_else(|| PyValueError::new_err("the run has ended"))?;
+            Ok(job.taken_by.saturating_duration_since(Instant::now()).as_secs_f64())
+        }
+
+        /// The whole of that wait: what the pool names to a borrower no connection was returned to.
+        #[getter]
+        fn pool_wait_s(&self) -> PyResult<f64> {
+            let held = self.held();
+            let job = held.as_ref().ok_or_else(|| PyValueError::new_err("the run has ended"))?;
+            Ok(job.wait_s)
         }
 
         /// The run begins under `deadline`, which is ended if the client leaves: false when it
@@ -1046,7 +1070,7 @@ mod here {
             let begun = Arc::new(Mutex::new(Begun { left: false, taken: false, deadline: None }));
             let until = Instant::now() + Duration::from_secs(30);
             let reader = Arc::new(py.None());
-            let job = Job { reader: reader.clone(), values: Vec::new(), until, parts, begun: begun.clone() };
+            let job = Job { reader: reader.clone(), values: Vec::new(), until, taken_by: until.min(Instant::now() + Duration::from_secs(10)), wait_s: 10.0, parts, begun: begun.clone() };
             let asked = Asked { begun, line, wait_s: 10.0 };
             (PyJob(Mutex::new(Some(job))), asked, cancels, given)
         }
@@ -1126,6 +1150,27 @@ mod here {
                 assert!(job.raised(py, "no connection returned".into(), error));
                 assert!(matches!(parts.try_recv(), Ok(Part::Raised { said, .. }) if said == "no connection returned"));
                 drop(run);
+            });
+        }
+
+        #[test]
+        fn a_run_taken_from_its_line_waits_in_the_pool_only_for_what_is_left_of_its_wait() {
+            pyo3::prepare_freethreaded_python();
+            Python::with_gil(|py| {
+                let line = runs();
+                let lined = Lined { line: line.clone(), reader: Arc::new(py.None()) };
+                let started = lined.start(Vec::new(), Instant::now() + Duration::from_secs(30)).expect("the line is open");
+                std::thread::sleep(Duration::from_millis(300));
+                let job = PyLine(line.clone()).take(py, 0.0).expect("take").expect("in its line");
+                let whole = job.pool_wait_s().expect("held");
+                let left = job.pool_wait_left_s().expect("held");
+                assert!((9.9..=10.0).contains(&whole), "{whole}");
+                assert!(left <= whole - 0.3, "the wait in the line is not taken from it: {left}");
+                // A request with less time than the pool's wait has its pool wait end with it.
+                let soon = lined.start(Vec::new(), Instant::now() + Duration::from_secs(2)).expect("the line is open");
+                let job = PyLine(line).take(py, 0.0).expect("take").expect("in its line");
+                assert!(job.pool_wait_s().expect("held") <= 2.0);
+                drop((started, soon));
             });
         }
 

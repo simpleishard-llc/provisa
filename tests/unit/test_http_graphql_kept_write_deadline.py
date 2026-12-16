@@ -68,6 +68,8 @@ class _Job:
     def __init__(self, reader: Any) -> None:
         self.reader = reader
         self.remaining_s = 0.2
+        self.pool_wait_left_s = 0.2
+        self.pool_wait_s = 0.2
         self.timed_out = False
         self.said: str | None = None
         self.error: BaseException | None = None
