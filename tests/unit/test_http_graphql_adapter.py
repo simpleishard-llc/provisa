@@ -501,6 +501,93 @@ def test_texts_that_differ_only_in_a_value_written_in_them_share_one_read(server
     assert after["served"] == before["served"] + len(values)
 
 
+#: A date, a timestamp and a UUID compared with a column of their type, on a root field and on a
+#: list nested in one: each form with the type its variable is declared as, and each value with
+#: the ids of the trips (or parcels) it keeps; a nested list's are those whose list holds a row.
+_DATED: dict[str, tuple[str, str, tuple[tuple[str, list[int]], ...]]] = {
+    "a timestamp with a zone": (
+        "trips(where: {picked_up: {_gt: VALUE}}, order_by: {id: asc}) { id }",
+        "DateTime",
+        (
+            ("2023-12-31T22:00:00Z", [1]),
+            ("2023-12-31T23:00:00Z", []),
+            ("1999-12-31T23:59:59Z", [1, 3]),
+            ("2000-01-01 00:00:00+05:30", [1, 3]),
+        ),
+    ),
+    "a timestamp": (
+        "trips(where: {dropped_off: {_gte: VALUE}}, order_by: {id: asc}) { id }",
+        "DateTime",
+        (
+            ("2000-01-01T00:00:00", [1]),
+            ("1999-12-31", [1, 3]),
+            ("2024-01-01 01:17:43.5", [1]),
+            ("2030-01-01T00:00:00.25", []),
+        ),
+    ),
+    "a date": (
+        "trips(where: {day: {_lt: VALUE}}, order_by: {id: asc}) { id }",
+        "Date",
+        (("2000-01-01", [3]), ("2024-01-02", [1, 3]), ("1999-12-31", [])),
+    ),
+    "a uuid": (
+        "parcels(where: {code: {_eq: VALUE}}, order_by: {id: asc}) { id }",
+        "String",
+        (
+            ("00000000-0000-0000-0000-000000000007", [1]),
+            ("ffffffff-ffff-ffff-ffff-ffffffffffff", [2]),
+            ("00000000-0000-0000-0000-000000000000", []),
+        ),
+    ),
+    "a timestamp in a nested list": (
+        "trips(order_by: {id: asc}) { id alike(where: {dropped_off: {_gte: VALUE}}) { id } }",
+        "DateTime",
+        (("2000-01-01T00:00:00", [1]), ("1999-12-31", [1, 3]), ("2030-01-01", [])),
+    ),
+}
+
+
+@pytest.mark.parametrize("written", ["in the query", "in a variable"])
+@pytest.mark.parametrize("name", _DATED)
+def test_requests_that_differ_only_in_a_date_share_one_read(server, name, written):
+    """REQ-1877 (amended 2026-12-14, DATES, TIMESTAMPS AND UUIDS ARE VALUES TOO): an ISO date or
+    timestamp, or a UUID, compared with a column is bound as that column's type: the read kept
+    for one value answers every other, as Python does, whether it is written in the text or sent
+    as a variable."""
+    form, declared, values = _DATED[name]
+
+    def asked(value: str) -> tuple[str, dict[str, Any] | None]:
+        if written == "in a variable":
+            return f"query($v: {declared}!) {{ {form.replace('VALUE', '$v')} }}", {"v": value}
+        return f"{{ {form.replace('VALUE', json.dumps(value))} }}", None
+
+    (first, _), *_ = values
+    _kept(server, *asked(first))
+    before = _state(server)
+    for value, ids in values:
+        pythons = _ask(server, *asked(value), **_PYTHONS)
+        assert pythons.status == 200 and b'"errors"' not in pythons.body, pythons
+        answer = _ask(server, *asked(value))
+        assert answer == pythons, value
+        [rows] = json.loads(answer.body)["data"].values()
+        held = [r["id"] for r in rows if r.get("alike", True)]
+        assert held == ids, value
+    after = _state(server)
+    assert after["kept"] == before["kept"]
+    assert after["served"] == before["served"] + len(values)
+
+
+def test_a_date_the_compiler_reads_is_another_read(server):
+    """REQ-1877: a date compared with a virtual column is decided as the statement is compiled:
+    the read kept for one value answers no other."""
+    form = "{ trips(where: {_name_: {_neq: VALUE}}, order_by: {id: asc}) { id } }"
+    _kept(server, form.replace("VALUE", '"2024-01-01"'))
+    served = _state(server)["served"]
+    pythons = _ask(server, form.replace("VALUE", '"2024-01-02"'), **_PYTHONS)
+    assert _ask(server, form.replace("VALUE", '"2024-01-02"')) == pythons
+    assert _state(server)["served"] == served
+
+
 def test_a_limit_written_in_the_text_is_another_read(server):
     form = "{ s__orders(limit: VALUE, order_by: {id: asc}) { id } }"
     _kept(server, form.replace("VALUE", "1"))
