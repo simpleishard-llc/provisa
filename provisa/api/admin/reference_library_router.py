@@ -510,6 +510,31 @@ async def term_citations(term_id: int, request: Request) -> dict:  # REQ-2208, R
     return {"citations": [_term_citation(c) for c in shown]}
 
 
+def _defining_section(c: citations.Citation) -> dict:
+    return {
+        "key": citations.citation_key(c),
+        "document_id": c.document_id,
+        "document_title": c.document_title,
+        **_citation(c),
+    }
+
+
+@router.get("/terms/{term_id}/defined")
+async def term_defining_sections(term_id: int, request: Request) -> dict:  # REQ-2179, REQ-2208
+    """The library sections that define the term, among the documents the caller may read: the
+    citations of its Defined tag (amended 2026-12-16), each with its state. A cited document that
+    was removed is shown too, its citation broken."""
+    from provisa.term_finding import defined
+
+    scope = _read_scope(request)
+    async with _pool().acquire() as conn:
+        await _held_term(conn, term_id, request)
+        found = await defined.defining_sections(conn, term_id)
+        readable = {d.id for d in await store.documents(conn) if _may_read(scope, d.domains)}
+    shown = [c for c in found if c.document_id is None or c.document_id in readable]
+    return {"sections": [_defining_section(c) for c in shown]}
+
+
 def _place(body: dict) -> citations.Place:
     """The document, and the section of it by heading or by page, a body names."""
     document_id = body.get("document_id")
