@@ -120,10 +120,10 @@ describe("GraphPage's sidebar chips name every label and type (REQ-2376)", () =>
     expect(sent[0]).not.toMatch(WILDCARD);
   });
 
-  it("a type's chip labels the ends of its relationships", async () => {
+  it("a type's chip names the ends of its relationships and returns them", async () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "BOUGHT" }));
     await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toBe("MATCH (:Customers)-[r:BOUGHT]->(:Orders) RETURN r LIMIT 25");
+    expect(sent[0]).toBe("MATCH (a:Customers)-[r:BOUGHT]->(b:Orders) RETURN a, r, b LIMIT 25");
   });
 });
