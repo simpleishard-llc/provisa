@@ -86,12 +86,17 @@ def setting(name: str) -> str:
     return setting_expr(name).sql(dialect="postgres")
 
 
-def scope_ids() -> exp.Select:  # REQ-913
-    """The table ids a role's meta rows are scoped to, told once by the statement's settings: a
-    list written into the statement would be parsed, governed and planned for each view it
-    reads. A statement that was not told them reads none."""
+def in_scope(value: exp.Expression) -> exp.Expression:  # REQ-913, REQ-1132, REQ-1366
+    """Whether ``value`` is one of the table ids a role's meta rows are scoped to, told once by
+    the statement's settings: a list written into the statement would be parsed, governed and
+    planned for each view it reads. Compared with ``= ANY`` of the told array, never a subquery
+    unnesting it: a row rule calls no function that returns rows (REQ-1366)."""
     ids = exp.cast(setting_expr("scope"), exp.DataType.build("INT[]", dialect="postgres"))
-    return exp.select(exp.Explode(this=ids))
+    # REQ-1132: a statement that was not told the scope reads none of the model's rows: its ids
+    # are no ids, so the comparison is false, as one against an empty list of them.
+    none = exp.cast(exp.Literal.string("{}"), exp.DataType.build("INT[]", dialect="postgres"))
+    told = exp.Coalesce(this=ids, expressions=[none])
+    return exp.EQ(this=value, expression=exp.Any(this=exp.paren(told)))
 
 
 def asked(*names: exp.Expression) -> exp.Expression:  # REQ-913

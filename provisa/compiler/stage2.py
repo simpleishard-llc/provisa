@@ -683,7 +683,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
         unlisted_columns,
     )
 
-    from provisa.transpiler.metadata_settings import scope_ids
+    from provisa.transpiler.metadata_settings import in_scope
     from provisa.transpiler.metadata_views import NEUTRAL_VIEW_NAMES, SCOPE_COLUMN
 
     _has_view_gov = has_capability(role, Capability.VIEW_GOVERNANCE)
@@ -892,7 +892,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             catalog_scope = META_CATALOG_ROW_SCOPES.get(getattr(tm, "table_name", ""))
             if scope_cols is not None:
                 terms: list[exp.Expr] = [  # pyright: ignore[reportPrivateImportUsage]
-                    exp.In(this=exp.column(col), query=exp.Subquery(this=scope_ids()))
+                    in_scope(exp.column(col))
                     if tm.table_name in NEUTRAL_VIEW_NAMES
                     else _in_list(exp.column(col), [exp.Literal.number(i) for i in ids])
                     for col in scope_cols
@@ -902,9 +902,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
                 # true, and the scope is never an empty list (-1 above).
                 terms = [
                     exp.Coalesce(
-                        this=exp.In(
-                            this=exp.paren(expr.copy()), query=exp.Subquery(this=scope_ids())
-                        ),
+                        this=exp.paren(in_scope(exp.paren(expr.copy()))),
                         expressions=[exp.true()],
                     )
                     for expr in catalog_scope
