@@ -13,11 +13,18 @@ taken from the statement's own governance, never the values of a person's sessio
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import sqlglot
 
-from provisa.audit.provenance import data_age, enforced_for_request, enforced_summary
+from provisa.audit.provenance import (
+    data_age,
+    enforced_for_request,
+    enforced_summary,
+    merged_age,
+    read_from,
+)
 from provisa.compiler.rls import RLSContext
 from provisa.security.masking import MaskingRule, MaskType
 from tests.write_governance import write_governance
@@ -156,22 +163,151 @@ def test_a_roles_repeated_graphql_rows_build_its_governance_once(monkeypatch):
     assert provenance._kept_model[1] is state.tables and len(provenance._kept) == 1
 
 
+#: What an entry keeps of a statement read live in eu, and what a hit on it says.
+_READ = {"region": "eu", "replicas": [], "views": []}
+_CACHED = {"cache_age_seconds": 42, "cached_region": "eu"}
+
+
 def test_data_age_is_the_cache_entry_age_or_the_as_of_time_or_nothing_for_a_live_read():
-    assert data_age(stand_in_plan(cache_as_of=None), SimpleNamespace(age_seconds=42)) == {
-        "cache_age_seconds": 42
-    }
+    entry = SimpleNamespace(age_seconds=42, reads=[_READ])
+    assert data_age(stand_in_plan(cache_as_of=None), entry) == _CACHED
     assert data_age(stand_in_plan(cache_as_of="2026-01-01T00:00:00Z"), None) == {
         "as_of": "2026-01-01T00:00:00Z"
     }
     assert data_age(stand_in_plan(cache_as_of=None), None) is None
 
 
+def test_a_read_of_replicas_names_each_with_when_its_build_completed():
+    plan = stand_in_plan(
+        replicas_read={
+            ("sales-pg", "public", "stock"): datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc),
+            ("crm", "public", "people", "eu"): datetime(2026, 1, 1, tzinfo=timezone.utc),
+        }
+    )
+    assert data_age(plan, None) == {
+        "replicas": [
+            {
+                "source": "crm",
+                "schema": "public",
+                "table": "people",
+                "built_at": "2026-01-01T00:00:00+00:00",
+            },
+            {
+                "source": "sales-pg",
+                "schema": "public",
+                "table": "stock",
+                "built_at": "2026-01-02T03:04:05+00:00",
+            },
+        ]
+    }
+
+
+def test_a_read_of_a_views_stored_rows_names_the_view_as_one_and_no_replica():
+    plan = stand_in_plan(
+        views_read={"views.daily": datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)}
+    )
+    views = [{"view": "views.daily", "built_at": "2026-01-02T03:04:05+00:00"}]
+    assert data_age(plan, None) == {"views": views}
+    assert read_from(plan)["replicas"] == []
+
+
+def test_what_an_answer_was_read_from_names_the_region_whose_data_it_was(monkeypatch):
+    from provisa.core import process_region
+
+    monkeypatch.setattr(process_region, "region", lambda: "us")
+    assert read_from(stand_in_plan())["region"] == "us"
+    assert read_from(stand_in_plan(answered_in="eu"))["region"] == "eu"
+
+
+def test_a_record_of_several_statements_holds_what_each_was_read_from():
+    """A GraphQL request's own row: every build its fields read, each once, its oldest cached
+    answer's age and every region; nothing when every field was read live."""
+    daily = {"view": "views.daily", "built_at": "2026-01-02T00:00:00+00:00"}
+    stock = {"source": "s", "schema": "a", "table": "t", "built_at": "2026-01-01T00:00:00+00:00"}
+    assert merged_age([None, None]) is None
+    assert merged_age([None, {"views": [daily]}, {"replicas": [stock], "views": [daily]}]) == {
+        "replicas": [stock],
+        "views": [daily],
+    }
+    assert merged_age([{**_CACHED, "views": [daily]}, {**_CACHED, "cached_region": "us"}]) == {
+        "cache_age_seconds": 42,
+        "cached_region": "eu,us",
+        "views": [daily],
+    }
+
+
+def test_a_graphql_requests_own_row_says_what_its_statements_rows_say(monkeypatch):
+    """Two fields finalized by the pipeline, then the request: its row has their reasons, sources
+    and data age. One that failed claims nothing."""
+    import asyncio
+
+    from provisa.audit import graphql, pipeline
+    from provisa.audit.context import audit_identity_scope, bind_request_audit
+    from provisa.pgwire._pipeline import finalize_audit
+    from provisa.transpiler.router import Route
+
+    async def written(*_args, **_kwargs):
+        return None
+
+    recorded: list[dict] = []
+    monkeypatch.setattr(pipeline, "write_audit", written)
+    monkeypatch.setattr(graphql, "enqueue_audit", lambda *_args, **said: recorded.append(said))
+    monkeypatch.setattr(
+        "provisa.audit.provenance.enforced_for_request", lambda *_args: lambda _ids: {}
+    )
+    state = SimpleNamespace(schema_boot_id="b", schema_version=1, model_stamp=1)
+    surface = SimpleNamespace(context=None)
+    at = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    pending = pipeline.PendingAudit("alice", "http", "analyst", "{ a }", [], 0.0, 1, {})
+
+    def field(reason: str, source: str, **read):
+        return stand_in_plan(
+            route=Route.ENGINE, route_reason=reason, sources={source}, audit=pending, **read
+        )
+
+    async def request(status: int) -> None:
+        outcome = bind_request_audit()
+        await finalize_audit(field("one source", "pg", views_read={"views.v": at}), 200)
+        await finalize_audit(field("landed", "crm", replicas_read={("crm", "a", "t"): at}), 200)
+        graphql.audit_graphql_request(
+            state,  # type: ignore[arg-type]
+            "analyst",
+            "{ a }",
+            surface,  # type: ignore[arg-type]
+            status,
+            0.0,
+            outcome,
+        )
+
+    with audit_identity_scope("alice", "http"):
+        asyncio.run(request(200))
+        asyncio.run(request(500))
+    ok, failed = recorded
+    assert ok["route_reason"] == "landed; one source"
+    assert set(ok["sources"]) == {"pg", "crm"}
+    built_at = "2026-01-02T00:00:00+00:00"
+    assert ok["data_age"] == {
+        "replicas": [{"source": "crm", "schema": "a", "table": "t", "built_at": built_at}],
+        "views": [{"view": "views.v", "built_at": built_at}],
+    }
+    assert failed["route_reason"] is None and failed["data_age"] is None
+    assert not set(failed["sources"])
+
+
+def test_a_cached_answer_names_the_replicas_its_entry_was_built_from_not_the_plans():
+    built = {"source": "s", "schema": "a", "table": "t", "built_at": "2026-01-01T00:00:00+00:00"}
+    entry = SimpleNamespace(age_seconds=42, reads=[_READ, {**_READ, "replicas": [built]}])
+    rebuilt = stand_in_plan(
+        replicas_read={("s", "a", "t"): datetime(2026, 1, 9, tzinfo=timezone.utc)}
+    )
+    assert data_age(rebuilt, entry) == _CACHED
+    assert data_age(rebuilt, entry, 1) == {**_CACHED, "replicas": [built]}
+
+
 # --- the model commit: named only when proven ------------------------------------------------------
 
 
 def _audit_record(stamp: int | None, enforced: dict):
-    from datetime import datetime, timezone
-
     from provisa.audit.writer import AuditRecord
     from provisa.encryption import NullEncryption
 
@@ -298,6 +434,8 @@ def test_a_summary_built_on_the_writers_thread_reads_the_requests_org():
     kept = plans.Registry(8)
 
     class OrgBoundCache:
+        closed = False
+
         @property
         def plans(self):
             require_current_org()

@@ -46,6 +46,7 @@ const props = (type: string, setBrandSetup = vi.fn()) =>
       changeSignal: "ttl",
       sentinelPath: "",
       freshnessGate: false,
+      approvalHook: false,
       maxLiveConcurrency: "",
       path: "",
       description: "",

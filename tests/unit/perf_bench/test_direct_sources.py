@@ -244,19 +244,33 @@ def test_the_store_is_the_pg_engines_own_database_and_trinos_the_platforms(tmp_p
         assert env["OTEL_SDK_DISABLED"] == "true"
 
 
-def test_the_engines_read_pool_keeps_its_connections_once_told_to(monkeypatch) -> None:
+def test_the_engines_read_pool_keeps_its_connections_told_to_or_not(monkeypatch) -> None:
     import psycopg2.pool
 
     from provisa.federation.pg_runtime import _WaitingThreadedPool
 
     class Connection:
         closed = 0
+        autocommit = False
 
         class info:  # noqa: N801
             transaction_status = 0  # idle
 
         def close(self) -> None:
             self.closed = 1
+
+        def rollback(self) -> None:
+            pass
+
+        def cursor(self) -> "Cursor":
+            return Cursor()
+
+    class Cursor:
+        def execute(self, sql: str) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
 
     made: list[Connection] = []
 
@@ -274,9 +288,10 @@ def test_the_engines_read_pool_keeps_its_connections_once_told_to(monkeypatch) -
 
     both()
     both()
-    assert len(made) == 3  # as it is, the second connection is closed and opened again
+    assert len(made) == 2
     _probe()._Recorder().keep()
     both()
     both()
-    assert len(made) == 4
-    assert [c.closed for c in made] == [0, 1, 1, 0]
+    assert len(made) == 2
+    assert [c.closed for c in made] == [0, 0]
+    pool.closeall()

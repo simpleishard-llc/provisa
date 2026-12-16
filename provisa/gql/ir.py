@@ -265,6 +265,9 @@ class WithClause:
     limit: int | CypherExpr | None = None
     #: WITH DISTINCT: the rows it carries on are distinct.
     distinct: bool = False
+    #: A WITH the translator puts before a clause that reads the rows of several readings of its
+    #: MATCHes (readings): each node goes on as its own row, as where the WITH carries several.
+    nodes_apart: bool = False
 
 
 @dataclass

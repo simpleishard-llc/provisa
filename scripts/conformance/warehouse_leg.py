@@ -154,12 +154,15 @@ def _redshift_up(env: dict[str, str], state: Path) -> tuple[str, dict[str, str]]
     # scripts/redshift_e2e.py is its bridge for a caller whose up and down are separate processes.
     out = subprocess.run(
         [sys.executable, str(REPO / "scripts" / "redshift_e2e.py"), "up"],
-        check=True,
-        capture_output=True,
+        check=False,
+        stdout=subprocess.PIPE,  # its last line is the connection; stderr goes to the leg's own
         text=True,
         env=_redshift_state(state),
     )
-    sys.stderr.write(out.stderr)
+    if out.returncode:
+        # The connection, password and all, is printed only by an ``up`` that succeeds.
+        sys.stderr.write(out.stdout)
+        out.check_returncode()
     cluster = json.loads(out.stdout.strip().splitlines()[-1])
     mask(cluster["password"])
     pw = quote(cluster["password"], safe="")

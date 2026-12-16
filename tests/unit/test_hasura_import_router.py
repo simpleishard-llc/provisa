@@ -215,6 +215,10 @@ def _wire_apply(monkeypatch) -> dict:
     async def _rebuild():
         seen["order"].append("rebuild")
 
+    async def _declare_text(state):  # noqa: ARG001
+        seen["order"].append("text embeddings")  # REQ-2282
+        return False  # what is imported here tags no column natural_language
+
     import provisa.api.app as app_mod
     import provisa.api.app_loaders as loaders
     import provisa.api.startup_seed as seed
@@ -261,6 +265,9 @@ def _wire_apply(monkeypatch) -> dict:
 
     monkeypatch.setattr(capmod, "allowed_domains_request", lambda request: None)  # noqa: ARG005
     monkeypatch.setattr(app_mod, "_rebuild_schemas", _rebuild)
+    # REQ-2282: which columns are tagged is read from the org's store; test_mail_prose_by_default
+    # covers it on a real one.
+    monkeypatch.setattr("provisa.vector.text_runtime.configuration_applied", _declare_text)
     # REQ-2185: the term-embedding trigger reads the org's vector model; its own tests cover it.
     monkeypatch.setattr("provisa.api.admin.reference_library_router.embed_terms", AsyncMock())
     monkeypatch.setattr(app_mod.state, "tenant_db", _FakePool(), raising=False)
@@ -307,7 +314,8 @@ async def test_apply_runs_the_settled_sequence(monkeypatch):
     # Catalog names FIRST — sources must register under the org's own engine catalogs (REQ-1266).
     # REQ-1921: the residency of what it declares is judged before anything is applied. REQ-1919:
     # an import is an explicit one-time seed — the apply adds and updates and removes nothing, and
-    # the catalogs of the sources it declares are issued after it.
+    # the catalogs of the sources it declares are issued after it. REQ-2282: its natural_language
+    # columns are declared searchable once the schemas are rebuilt.
     assert seen["order"] == [
         "residency",
         "catalogs",
@@ -316,6 +324,7 @@ async def test_apply_runs_the_settled_sequence(monkeypatch):
         "pools",
         "pk",
         "rebuild",
+        "text embeddings",
     ]
     assert seen["catalog_names"] == {"pg1": "org_7_pg1"}
     assert resp.summary.source_ids == ["pg1"]

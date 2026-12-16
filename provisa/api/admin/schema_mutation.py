@@ -123,6 +123,7 @@ from provisa.api.admin._table_settings import (
     TableSaveRefused,
     label_clash_result,
     carried,
+    keep_uncarried,
     load_protection_refusal,
     save_carried_paging,
     save_carried_region,
@@ -2972,6 +2973,15 @@ def _control_plane_source_refusal(input: SourceInput) -> MutationResult | None: 
     )
 
 
+def source_setting_null(setting: str) -> MutationResult:
+    return MutationResult(
+        success=False,
+        message=f"{setting} cannot be null: leave it out to keep what the source has",
+        code="schema.source_setting_null",
+        params={"setting": setting},
+    )
+
+
 def _refuse_soda_on_hosted_plane(source_type: str) -> MutationResult | None:  # REQ-1725
     """Refuse a ``soda`` source on the operator-hosted plane, or None elsewhere.
 
@@ -3794,6 +3804,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             _naming_refusal = naming_refusal(input.gql_naming_convention)
             if _naming_refusal is not None:
                 return _naming_refusal
+        if input.approval_hook is None:
+            return source_setting_null("approvalHook")
 
         _soda_refusal = _refuse_soda_on_hosted_plane(input.type)
         if _soda_refusal is not None:
@@ -3979,6 +3991,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 if carried(input.gql_naming_convention)
                 else None
             ),
+            approval_hook=input.approval_hook is True,  # REQ-204: off when left out
         )
 
         # REQ-1531: a source with no allowed list is open to every domain, so opening it to a
@@ -4254,6 +4267,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             _naming_refusal = naming_refusal(input.gql_naming_convention)
             if _naming_refusal is not None:
                 return _naming_refusal
+        if input.approval_hook is None:
+            return source_setting_null("approvalHook")
 
         pool = await _get_pool()
         async with pool.acquire() as conn:
@@ -4387,6 +4402,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             )
             if carried(input.gql_naming_convention):
                 model.gql_naming_convention = stored_convention(input.gql_naming_convention)
+            if carried(input.approval_hook):
+                model.approval_hook = input.approval_hook is True  # REQ-204
             if input.allowed_domains is not None:
                 from provisa.api.admin.capabilities import require_reach_of_added_domains
 
@@ -4444,6 +4461,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         database=input.database,
                         user=input.username,
                         password=resolve_secrets(password_ref, credential=True),
+                        min_size=model.pool_min,  # REQ-1882: the sizes set on the source
+                        max_size=model.pool_max,
                         # The connection extras the standard arguments cannot carry (an Exasol
                         # certificate pin, a warehouse's account/http_path), as create_source's
                         # pool and the boot pool pass them: without them an edited source dialled
@@ -5398,7 +5417,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         self, info: StrawberryInfo, input: TableInput
     ) -> MutationResult:  # REQ-013, REQ-016, REQ-252, REQ-366, REQ-413, REQ-432, REQ-433, REQ-434
         # REQ-1531: a registration naming no domain is refused by name, before its right is asked.
-        _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias)
+        _no_domain = table_domain_refusal(
+            input.domain_id, input.table_name, input.alias, input.columns
+        )
         if _no_domain is not None:
             return _no_domain
         require_capability(info, "table_registration", domain_id=input.domain_id)
@@ -5575,7 +5596,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         )
 
         # REQ-1531: a table stays in a domain; a save naming none is refused by name.
-        _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias)
+        _no_domain = table_domain_refusal(
+            input.domain_id, input.table_name, input.alias, input.columns
+        )
         if _no_domain is not None:
             return _no_domain
         _tagged = next((c.name for c in input.columns if c.supplied_tags is not None), None)
@@ -5935,13 +5958,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         raise TableSaveRefused(_hiding_refusal)
                     refuse_governance_sets(_governance_sets)  # REQ-1958
                     try:
-                        _carried_grants = model.write_grants  # REQ-2074, REQ-2109
-                        _carried_root_fields = model.root_fields  # REQ-627
-                        model = await table_repo.keep_unedited(_conn, model)  # REQ-1919
-                        if carried(input.write_grants):
-                            model = model.model_copy(update={"write_grants": _carried_grants})
-                        if carried(input.root_fields):
-                            model = model.model_copy(update={"root_fields": _carried_root_fields})
+                        model = await keep_uncarried(_conn, input, model)  # REQ-1919, REQ-2109
                         from provisa.api.admin._declared_keys import registration_keys
 
                         from provisa.api.admin._query_api_registration import registration_manifest
@@ -7833,9 +7850,15 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
     @strawberry.mutation
     async def update_source_allowed_domains(
-        self, info: StrawberryInfo, source_id: str, allowed_domains: list[str]
-    ) -> MutationResult:  # REQ-1531
-        """Set the allowed domain list for a source (empty list = unrestricted)."""
+        self,
+        info: StrawberryInfo,
+        source_id: str,
+        allowed_domains: list[str],
+        approval_hook: bool | None = None,
+    ) -> MutationResult:  # REQ-1531, REQ-204
+        """Set the allowed domain list for a source (empty list = unrestricted) and, when given,
+        whether the approval hook is asked for its every table: a source saved by a register route
+        of its own has both saved here, in one schema rebuild."""
         # REQ-1531: this decides which domains may reach a source at all. It belongs to whoever
         # registers sources, and opening the source to a domain — or, with an empty list, to
         # every domain — needs the caller to reach that domain. Closing it to one needs no reach.
@@ -7853,9 +7876,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 require_reach_of_added_domains(
                     info, held["allowed_domains"] or [], allowed_domains, empty_is_all=True
                 )
-            changed = await source_repo.update_values(
-                conn, source_id, {"allowed_domains": allowed_domains}
-            )
+            _governance: dict[str, Any] = {"allowed_domains": allowed_domains}
+            if approval_hook is not None:
+                _governance["approval_hook"] = approval_hook  # REQ-204
+            changed = await source_repo.update_values(conn, source_id, _governance)
             if changed == 0:
                 return MutationResult(
                     success=False,

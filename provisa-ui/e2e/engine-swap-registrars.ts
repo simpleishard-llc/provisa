@@ -40,7 +40,7 @@ import {
   ROOT,
   SWAP_REGISTER_TIMEOUT_MS,
 } from "./engine-swap-helpers";
-import type { RedshiftConnection } from "./engine-swap-helpers";
+import type { RedshiftConnection } from "./paid-clusters";
 import type { Registration } from "./engine-swap-helpers";
 
 /** Every registrar's submit. A source registered here is read by engines that do not attach it,
@@ -743,7 +743,7 @@ export async function registerBigquery(page: Page): Promise<Registration> {
 
 /** redshift: unlike snowflake/databricks/bigquery/fabric (standing accounts this harness never
  * provisions), Redshift Serverless is AWS-only and billable — the caller provisions it via
- * `provisionRedshift("up")` (see engine-swap-helpers.ts) BEFORE calling this, and passes the
+ * `provisionRedshift("up")` (see paid-clusters.ts) BEFORE calling this, and passes the
  * resulting connection down. Trino reaches it through the plain JDBC family
  * (`_TRINO_JDBC_TYPES["redshift"] = "redshift"` in trino_connectors.py, already wired — no new
  * connector needed). Seeded table matches `tests/integration/test_redshift_source_e2e.py`'s own

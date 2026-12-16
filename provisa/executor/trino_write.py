@@ -25,6 +25,8 @@ from collections.abc import Sequence
 import trino
 from sqlglot import exp
 
+from provisa.executor.statement_cancel import trino_cancellable
+
 # Requirements: REQ-029, REQ-044, REQ-138, REQ-141
 
 log = logging.getLogger(__name__)
@@ -130,9 +132,10 @@ def execute_ctas_redirect(  # REQ-029, REQ-044, REQ-138, REQ-913
     log.debug("[CTAS REDIRECT] sql=%s", statement.text[:300])
 
     cur = conn.cursor()
-    cur.execute(*statement.args(QMARK))
-    # CTAS returns the row count
-    rows = cur.fetchall()
+    with trino_cancellable(cur):  # REQ-1905: a request that ends early stops its write
+        cur.execute(*statement.args(QMARK))
+        # CTAS returns the row count
+        rows = cur.fetchall()
     row_count = rows[0][0] if rows and rows[0] else 0
 
     log.info("[CTAS REDIRECT] wrote %d rows to %s", row_count, s3_prefix)

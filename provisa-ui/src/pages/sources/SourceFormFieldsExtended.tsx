@@ -33,6 +33,7 @@ import {
 } from "./constants";
 import { namingConventionLabel, useNamingConventions } from "../../hooks/useNamingConventions";
 import { AuthUserPass } from "./AuthUserPass";
+import { ApprovalFlagField } from "../ApprovalFlagField";
 import { OpenApiFormSection } from "./OpenApiFormSection";
 import { BrandFields } from "./BrandFields";
 import { DbtFormSection } from "./DbtFormSection";
@@ -911,7 +912,7 @@ export function SourceFormFieldsExtended({
       )}
       {editingSourceId && (
         <>
-          {/* REQ-2366: naming and allowed domains are the source's governance. */}
+          {/* REQ-2366: naming, allowed domains and the approval flag (REQ-204) are the source's governance. */}
           <FormField size="medium" section="governance">
             <Select
               label={t("sourceFormFieldsExtended.namingConvention")}
@@ -946,6 +947,13 @@ export function SourceFormFieldsExtended({
               />
             </FormField>
           )}
+          <FormSection id="governance">
+            <ApprovalFlagField
+              of="source"
+              checked={form.approvalHook}
+              onChange={(approvalHook) => setForm({ ...form, approvalHook })}
+            />
+          </FormSection>
           {cdcTransportApplicable(form.type) && (
             <FormField size="full" section="load">
               <FormFolds id="cdc-transport-accordion">

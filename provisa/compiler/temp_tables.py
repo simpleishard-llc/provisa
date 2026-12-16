@@ -26,12 +26,15 @@ is then done with them. :mod:`provisa.pgwire.temp_exec` does it.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import uuid
+from collections.abc import Callable, Coroutine, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ParamSpec, TypeVar
 
 import sqlglot
 import sqlglot.expressions as exp
@@ -42,6 +45,7 @@ from provisa.compiler.definitions import (
     _OPENS_TEMPORARY_TABLE_RE,
     NotAvailableHere,
 )
+from provisa.core.domain_policy import refuse_reserved_name
 
 
 @dataclass
@@ -85,6 +89,34 @@ def bind(session: TempSession) -> Token[TempSession | None]:
 
 def unbind(token: Token[TempSession | None]) -> None:
     _SESSION.reset(token)
+
+
+@contextmanager
+def outside_sessions() -> Iterator[None]:
+    """The block reads no session's temporary tables: what it resolves is the model's -- a view's
+    definition, the same for every reader -- whichever session's statement started it."""
+    token = _SESSION.set(None)
+    try:
+        yield
+    finally:
+        _SESSION.reset(token)
+
+
+_P = ParamSpec("_P")
+_T = TypeVar("_T")
+
+
+def in_no_session(
+    work: Callable[_P, Coroutine[Any, Any, _T]],
+) -> Callable[_P, Coroutine[Any, Any, _T]]:
+    """The decorated coroutine function runs :func:`outside_sessions`, whoever started it."""
+
+    @functools.wraps(work)
+    async def run(*args: _P.args, **kwargs: _P.kwargs) -> _T:
+        with outside_sessions():
+            return await work(*args, **kwargs)
+
+    return run
 
 
 def current() -> TempSession | None:
@@ -205,6 +237,9 @@ def action_of(sql: str) -> Action | None:
                 "or in one request with the statements that use it"
             )
         name, given = _target(tree.this, "CREATE TEMPORARY TABLE")
+        # The definition itself is no statement the V-rules judge (REQ-266); its SELECT is.
+        refuse_reserved_name("Temporary table", name)
+        refuse_reserved_name("Column", *(c.name for c in given))
         if name in held:
             raise ValueError(f"temporary table {name!r} already exists in this session")
         if tree.expression is not None:

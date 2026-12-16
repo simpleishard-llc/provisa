@@ -23,7 +23,8 @@ from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_types import CompilationContext
-from provisa.transpiler.nested_reads import Indexes, mark_indexes
+from provisa.core.source_indexes import ColumnType, IndexedColumn, Indexes, TableIndexes
+from provisa.transpiler.nested_reads import mark_indexes
 from provisa.transpiler.transpile import transpile, transpile_to_duckdb
 
 TABLES = {
@@ -98,9 +99,24 @@ def schema_and_context() -> tuple[GraphQLSchema, CompilationContext]:
     return generate_schema(si), build_context(si)
 
 
+_INTEGER = ColumnType("23", 0)
+
+
+def of_integers(columns: list[str], *indexes: tuple[str, ...]) -> TableIndexes:
+    """What a source tells of a table of integers that has ``indexes``."""
+    found_by = frozenset({"20", "21", "23"})
+    return TableIndexes(
+        tuple(tuple(IndexedColumn(c, found_by, 0) for c in index) for index in indexes),
+        dict.fromkeys(columns, _INTEGER),
+    )
+
+
 #: An index on the key of each relationship, by the table it is of.
 INDEXED = {
-    ("city", table): tuple({(r[3],) for r in RELATIONSHIPS if r[2] == table}) for table in TABLES
+    ("city", table): of_integers(
+        columns, *sorted({(r[3],) for r in RELATIONSHIPS if r[2] == table})
+    )
+    for table, columns in TABLES.items()
 }
 
 

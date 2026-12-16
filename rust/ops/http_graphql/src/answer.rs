@@ -8,16 +8,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ops_bind::{postgres, Bind, Binder, Inputs, Value};
 use ops_pgexec::{After, Cancelled, Exchange, Failure, RawResult, Statement, Stop, Values};
 use ops_plans::Kept;
-use ops_token::{Planes, Principal, PrincipalKey, Serving};
+use ops_token::{Moment, Principal, PrincipalKey, Serving};
 use tokio::time::{sleep, timeout_at};
 
 use crate::front::{
-    Adapter, Connection, Connections, Field, Front, LogLine, Org, Pending, Reads, Recorder, Said, Seen, Served,
-    Tracer, Unwritten, Writing,
+    Adapter, CachedTimes, Connection, Connections, Field, Front, LogLine, Org, Pending, Reads, Recorder, Said, Seen,
+    Served, Tracer, Unwritten, Writing,
 };
 use crate::http::Ask;
 use crate::json;
-use crate::run::{run, Client, Given, Limits, Running};
+use crate::run::{Client, Given, Limits, Running};
 use crate::sending::Sending;
 
 const BEARER: &str = "bearer ";
@@ -144,7 +144,7 @@ impl Adapter {
         let mut limits = Limits { until: started + front.timeout, client, stopping, over: false };
         let mut sending = Sending::new(&front, ask.origin, close);
         match self.read(&front, &ask, started, &mut limits, &mut sending).await {
-            Ok(Read { org, whole, reads, tracer }) => Outcome::Answer(Answer {
+            Ok(Read { org, whole, reads, rows, cached, tracer }) => Outcome::Answer(Answer {
                 document: if whole { sending.document() } else { sending.sent() },
                 bytes: if whole { sending.rest() } else { Vec::new() },
                 whole,
@@ -152,7 +152,7 @@ impl Adapter {
                 line: front.access_log.then_some(LogLine { client: from, status: 200 }),
                 trace: tracer.map(|tracer| {
                     let (host, agent) = (ask.host.map(Into::into), ask.agent.map(Into::into));
-                    (tracer, Seen { client: from, dialled, host, agent, at, took: Duration::ZERO, reads })
+                    (tracer, Seen { client: from, dialled, host, agent, at, took: Duration::ZERO, reads, rows, cached })
                 }),
                 started,
             }),
@@ -177,7 +177,7 @@ impl Adapter {
         limits: &mut Limits<'_, C>,
         sending: &mut Sending<'_>,
     ) -> Result<Read, Short> {
-        let caller = self.caller(front, ask, limits).await.ok_or(Short::Python)?;
+        let caller = self.caller(front, ask).ok_or(Short::Python)?;
         let plan: Arc<Kept<Served>> = caller.org.find(ask, &caller.role).ok_or(Short::Python)?;
         if plan.served.tracer.as_ref().is_some_and(|t| !t.ready()) {
             return Err(Short::Python);
@@ -266,15 +266,11 @@ impl Adapter {
             sending.text.extend_from_slice(&[b",\"extensions\":{\"warnings\":[", warnings.as_bytes(), b"]}"].concat());
         }
         sending.text.push(b'}');
-        Ok(Read { org: caller.org.id.clone(), whole, reads, tracer: plan.served.tracer.clone() })
+        let tracer = plan.served.tracer.clone();
+        Ok(Read { org: caller.org.id.clone(), whole, reads, rows, cached: None, tracer })
     }
 
-    async fn caller<C: Client>(
-        &self,
-        front: &Front,
-        ask: &Ask<'_>,
-        limits: &mut Limits<'_, C>,
-    ) -> Option<Caller> {
+    fn caller(&self, front: &Front, ask: &Ask<'_>) -> Option<Caller> {
         let Some(secured) = &front.secured else {
             let (org, _) = front.orgs.get(&front.home)?;
             return Some(Caller {
@@ -292,12 +288,8 @@ impl Adapter {
         let org = self.named_org(ask)?;
         let found = secured.principals.find(&PrincipalKey::new(credential, org.as_deref(), ask.roles, None))?;
         let (org, model) = front.orgs.get(found.org_id()?)?;
-        let connection = lent(&secured.connections, limits).await?;
-        let stop = Stop::new();
-        let exchange = found.planes().exchange(connection.session.clone(), stop.clone())?;
-        let (read, after) = run(exchange, stop, limits).await;
-        connection.give_back(after);
-        let reading = Planes::reading(&read.ok()?).ok()?;
+        // None when the watcher has not read them in time: Python reads them, for this request and the next.
+        let reading = secured.watch.current(found.planes(), Moment::now())?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs().try_into().ok()?;
         let serving = Serving { rules: secured.rules, model: *model };
         let principal: Arc<Principal> = secured.principals.settle(found, reading, serving, now)?;
@@ -309,6 +301,8 @@ pub(crate) struct Read {
     pub org: Arc<str>,
     pub whole: bool,
     pub reads: Vec<Duration>,
+    pub rows: u64,
+    pub cached: Option<CachedTimes>,
     pub tracer: Option<Arc<dyn Tracer>>,
 }
 
@@ -499,6 +493,7 @@ pub(crate) fn pending(caller: &Caller, begun: Instant, status: u16, rows: Option
         status,
         rows,
         cache_age: None,
+        cache_reads: None,
     }
 }
 

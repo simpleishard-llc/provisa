@@ -146,7 +146,7 @@ def test_a_constant_mask_reads_null_and_is_still_cast(pg):
     """REQ-2131: a numeric column under a constant mask reads as NULL, still cast to the number."""
     gov = _gov(ratio=MaskingRule(mask_type=MaskType.constant, value=0))
     governed = apply_governance("SELECT ratio FROM sales.orders", gov)
-    assert f"CAST(ratio AS {_D})" in governed and 'NULL AS "ratio"' in governed
+    assert f"CAST(ratio AS {_D})" in governed and 'CAST(NULL AS DECIMAL) AS "ratio"' in governed
     assert pg.answer(apply_governance("SELECT * FROM sales.orders", gov), _ROWS) == [
         (1, None, Decimal("2.50"), 0.5)
     ]
@@ -155,7 +155,7 @@ def test_a_constant_mask_reads_null_and_is_still_cast(pg):
 def test_a_null_constant_mask_is_cast():
     gov = _gov(ratio=MaskingRule(mask_type=MaskType.constant, value=None))
     governed = apply_governance("SELECT ratio FROM sales.orders", gov)
-    assert f"CAST(ratio AS {_D})" in governed and 'NULL AS "ratio"' in governed
+    assert f"CAST(ratio AS {_D})" in governed and 'CAST(NULL AS DECIMAL) AS "ratio"' in governed
 
 
 def test_a_regex_mask_has_made_the_column_text_and_is_not_cast(pg):
@@ -168,7 +168,9 @@ def test_a_regex_mask_has_made_the_column_text_and_is_not_cast(pg):
 def test_a_truncate_mask_has_made_the_column_something_else_and_is_not_cast():
     gov = _gov(ratio=MaskingRule(mask_type=MaskType.truncate, precision="month"))
     governed = apply_governance("SELECT ratio FROM sales.orders", gov)
-    assert "CAST(" not in governed and 'DATE_TRUNC(\'MONTH\', "orders"."ratio")' in governed
+    assert (
+        "CAST(" not in governed and 'DATE_TRUNC(\'MONTH\', "_provisa_source"."ratio")' in governed
+    )
 
 
 def test_a_fake_is_read_through_its_projection_and_cast():

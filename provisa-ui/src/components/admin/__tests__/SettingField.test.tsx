@@ -757,6 +757,11 @@ describe("network settings grouped by transport", () => {
     expect(networkTransport(mk({ key: "server.flight_compression" }))).toBe("flight");
   });
 
+  it("groups a port-count setting with its transport", () => {
+    expect(networkTransport(mk({ key: "server.minted_flight_ports" }))).toBe("minted_flight");
+    expect(networkTransport(mk({ key: "server.minted_flight_port" }))).toBe("minted_flight");
+  });
+
   it("puts each transport in its own expandable panel; only General and HTTP starts open", () => {
     card();
     expect(toggle("general")).toHaveAttribute("aria-expanded", "true");
@@ -871,6 +876,36 @@ describe("SettingsCatalogPanel", () => {
     expect(await screen.findByTestId("settings-group-grpc-toggle")).toBeInTheDocument();
     expect(screen.getByTestId("catalog-card-limits")).not.toContainElement(
       screen.getByTestId("settings-group-grpc-toggle"),
+    );
+  });
+
+  // REQ-2282 (amended 2026-12-14, SEARCH STREAMS BY DATABASE): the operator's text search time limit.
+  it("shows the text search time limit in the limits card and saves it", async () => {
+    const limit = mk({
+      key: "search.text_time_limit",
+      type: "float",
+      value: 30,
+      stored: null,
+      default: 30,
+      source: "default",
+      min: 1,
+      max: undefined,
+    });
+    fetchMock.mockResolvedValue({
+      snapshot_ttl_seconds: 5,
+      pending_restart: [],
+      cards: [{ id: "limits", settings: [limit] }],
+    });
+    updateMock.mockResolvedValue({ updated: ["search.text_time_limit"], pending_restart: [] });
+    wrap(<SettingsCatalogPanel />);
+    const card = await screen.findByTestId("catalog-card-limits");
+    expect(within(card).getByText("Text search time limit")).toBeInTheDocument();
+    fireEvent.change(within(card).getByTestId(id("search.text_time_limit")), {
+      target: { value: "12" },
+    });
+    fireEvent.click(within(card).getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(updateMock).toHaveBeenCalledWith({ "search.text_time_limit": 12 }, []),
     );
   });
 

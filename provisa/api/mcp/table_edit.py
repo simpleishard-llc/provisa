@@ -199,6 +199,7 @@ def table_input(t: Any) -> Any:
         modeling_history=t.modeling_history,
         enable_aggregates=t.enable_aggregates,
         enable_group_by=t.enable_group_by,
+        approval_hook=t.approval_hook,  # REQ-204
         live=live_input(t.live),
         unique_constraints=[
             UniqueConstraintInput(name=u.name, columns=list(u.columns))

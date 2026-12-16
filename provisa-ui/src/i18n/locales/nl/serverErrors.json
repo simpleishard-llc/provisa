@@ -365,8 +365,6 @@
       "rights_not_held": "Rol {{role}} bevat {{rights}}, die u niet hebt"
     },
     "schema": {
-      "registration_tag": "Kolom {{column}}: een registratie zet alleen natural_language en nl_timestamp op een kolom. Registreer de tabel en zet daarna '{{tag}}' erop.",
-      "tags_at_registration": "Kolom {{column}}: tags worden gezet wanneer een tabel wordt geregistreerd. Zet of verwijder bij een geregistreerde tabel de tag zelf.",
       "allowed_domains_updated": "Toegestane domeinen bijgewerkt voor bron '{{source}}'",
       "analyze_completed": "ANALYZE voltooid voor {{count}} tabel(len) op bron '{{source}}'",
       "analyze_errors": "ANALYZE voltooid met fouten. OK={{ok}} fouten={{errors}}",
@@ -600,7 +598,12 @@
       "role_request_approved": "Rol {{role}} goedgekeurd voor {{user}}",
       "column_request_approved": "Leestoegang verleend aan {{roles}} in {{domain}}",
       "relationship_same_entity_unpaired": "Relatie '{{relationship}}' kan niet als dezelfde entiteit worden gemarkeerd: de kolommen worden op volgorde gekoppeld, en {{source_columns}} van {{source}} en {{target_columns}} van {{target}} zijn niet evenveel kolommen",
-      "declared_size_missing": "Kolom '{{column}}': om de grootte te declareren is een numeriek type met precisie en schaal nodig"
+      "declared_size_missing": "Kolom '{{column}}': om de grootte te declareren is een numeriek type met precisie en schaal nodig",
+      "source_setting_null": "{{setting}} kan niet null zijn: laat het weg om de waarde van de bron te behouden",
+      "registration_tag": "Kolom {{column}}: een registratie zet alleen natural_language en nl_timestamp op een kolom. Registreer de tabel en zet daarna '{{tag}}' erop.",
+      "tags_at_registration": "Kolom {{column}}: tags worden gezet wanneer een tabel wordt geregistreerd. Zet of verwijder bij een geregistreerde tabel de tag zelf.",
+      "name_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Gebruik een andere naam.",
+      "source_column_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Geef de kolom een alias om een bronkolom met die naam te registreren."
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",

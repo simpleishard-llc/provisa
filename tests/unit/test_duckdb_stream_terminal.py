@@ -181,15 +181,15 @@ def test_run_sync_reads_values_duckdbs_rows_hold(runtime):
     ]
 
 
-def test_run_sync_keeps_duckdbs_default_export_for_the_flight_transport(runtime):
-    """The lossless export is the row terminal's cursor's own: the Arrow transport's reads keep
-    DuckDB's default export (a HUGEINT is a decimal128 there, not DuckDB's opaque bytes)."""
+def test_run_sync_leaves_the_flight_transports_types_as_they_are(runtime):
+    """The lossless export is the row terminal's own: the Arrow transport's reads are in an Arrow
+    client's types (a HUGEINT is a decimal there, not DuckDB's opaque bytes)."""
     import pyarrow as pa
 
     runtime.run_sync(duck("select 1::hugeint as h")).rows
     schema, batches = runtime.run_arrow_stream(duck("select 1::hugeint as h"))
     list(batches)
-    assert schema.field("h").type == pa.decimal128(38, 0)
+    assert schema.field("h").type == pa.decimal256(39, 0)
 
 
 async def test_run_returns_the_engines_arrow_table(runtime):
@@ -227,9 +227,9 @@ async def test_run_builds_its_rows_off_the_event_loop(runtime, monkeypatch):
 
     def recording(data):
         built_on.append(threading.get_ident())
-        return duckdb_arrow.arrow_rows(data)
+        return duckdb_arrow.engine_rows(data)
 
-    monkeypatch.setattr(duckdb_runtime, "arrow_rows", recording)
+    monkeypatch.setattr(duckdb_runtime, "engine_rows", recording)
     loop_thread = threading.get_ident()
     res = await runtime.run(duck("select x, x::varchar as s from range(1000) t(x)"))
     assert built_on and loop_thread not in built_on

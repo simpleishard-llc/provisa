@@ -1130,7 +1130,8 @@ def test_uuid_fixed_size_binary() -> None:
 
 
 def test_random_json_floats() -> None:
-    """json.dumps writes a float as repr; the encoder writes Ryu's shortest digits. Byte for byte."""
+    """json.dumps writes a finite float as repr; the encoder writes Ryu's shortest digits. Byte for
+    byte."""
     rng = random.Random(5)
     values = [
         struct.unpack("!d", rng.getrandbits(64).to_bytes(8, "big"))[0] for _ in range(200_000)
@@ -1991,6 +1992,40 @@ WITNESSES: dict[str, tuple[list[Any], list[Any], list[int], dict[str, Any]]] = {
         [pa.array(["0044-03-15 12:00:00.5 BC", "10000-01-01 00:00:00", "-infinity", None])],
         [T.TIMESTAMP],
         [1],
+        {},
+    ),
+}
+
+
+WITNESSES |= {
+    "nested_text": (
+        [
+            pa.array(
+                [{"a": 1, "b": [None, True]}],
+                pa.struct([("a", pa.int64()), ("b", pa.list_(pa.bool_()))]),
+            ),
+            pa.array([[("k", 1.5)]], pa.map_(pa.string(), pa.float64())),
+            pa.array([["x", "y"]]),
+        ],
+        [T.TEXT] * 3,
+        [0, 1, 0],
+        {},
+    ),
+    "json_members": (
+        [
+            pa.array([[dt.date(2026, 1, 2)]]),
+            pa.array([[("k", Decimal("1.50"))]], pa.map_(pa.string(), pa.decimal128(4, 2))),
+            pa.array([[dt.datetime(2026, 1, 2, 3, 4, 5, 500000, dt.timezone.utc)]]),
+            pa.array([[(7, b"ab")]], pa.map_(pa.int64(), pa.binary())),
+        ],
+        [T.JSON] * 4,
+        [0, 1, 0, 1],
+        {},
+    ),
+    "json_text": (
+        [pa.array([["\u00e9"]]), pa.array([[float("nan")]])],
+        [T.JSON, T.JSONB],
+        [0, 1],
         {},
     ),
 }

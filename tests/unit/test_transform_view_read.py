@@ -36,6 +36,7 @@ import sqlglot
 from sqlglot import exp
 
 from tests.helpers import RendersTrees
+from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
@@ -111,6 +112,7 @@ def _state(
         mv_registry=registry,
         source_catalogs={},  # the default org: its views lowered under __derived__
         stored_view_reads={"fx.clean_suppliers"},
+        view_context=CompilationContext(),  # each definition is read by the names it is written in
         view_sql_map={"fx.clean_suppliers": READ},
         column_transforms={"clean_address": CLEAN_ADDRESS},
         role_build_inputs={
@@ -159,6 +161,25 @@ def _gov() -> GovernanceContext:
         "clean_suppliers": 2,
     }
     return gov
+
+
+def _model() -> CompilationContext:
+    """The model those names are of."""
+    ctx = CompilationContext()
+    ctx.tables = {
+        name: TableMeta(
+            table_id=table_id,
+            field_name=name,
+            type_name=name.title(),
+            source_id="fx",
+            catalog_name="fx",
+            schema_name="fx",
+            table_name=name,
+            domain_id="fx",
+        )
+        for table_id, name in ((1, "suppliers"), (2, "clean_suppliers"))
+    }
+    return ctx
 
 
 def _relations(sql: str) -> set[str]:
@@ -262,7 +283,7 @@ def test_a_masked_input_masks_the_outputs_derived_from_it_and_no_other(status):
 @pytest.mark.parametrize("status", [MVStatus.FRESH, MVStatus.STALE])
 def test_a_mask_on_a_plain_input_masks_its_own_output_only(status):
     items = _items(_answered(STATEMENT, _state(status), _reader(masked=("id",))))
-    assert items["id"] == "NULL"  # an integer output reads a constant mask as NULL (REQ-2131)
+    assert items["id"] == "CAST(NULL AS INT)"  # typed NULL (REQ-2131)
     assert {items[c] for c in ("street", "city", "country")} == {
         f'"clean_suppliers"."{c}"' for c in ("street", "city", "country")
     }
@@ -369,15 +390,14 @@ def test_lineage_follows_a_derived_table_to_the_masked_input():
     assert items["city"] == "'***'" and items["id"] == '"clean_suppliers"."id"'
 
 
-def test_a_rebuild_reads_the_view_with_its_kept_inputs(monkeypatch):
+def test_a_rebuild_reads_the_view_with_its_kept_inputs():
     """The build's statement is the definition with the kept inputs: governed_build hands the one
     pipeline that, as the region's administrator."""
     from provisa.mv.governed_build import _with_kept_inputs
 
     state = _state(MVStatus.FRESH, {1: _east()})
-    state.view_context = SimpleNamespace(tables={})
     mv = state.mv_registry.get("view-fx.clean_suppliers")
-    monkeypatch.setattr("provisa.compiler.stage2.context_table_map", lambda _ctx: _gov().table_map)
+    state.view_context = _model()
     built = _with_kept_inputs(state, mv, DEFINITION)
     assert built.endswith(
         '"suppliers"."region" AS "__rule_input_suppliers__region" FROM fx.suppliers'
@@ -409,18 +429,18 @@ def test_a_code_command_view_read_by_a_restricted_role_gets_only_its_rows_masked
     )
     assert f"WHERE {HELD.replace('suppliers__', 's__')} = 'east'" in answered
     items = _items(answered)
-    assert items["score"] == "NULL"  # a double output keeps its type: NULL, never '***'
+    # a double output keeps its type: NULL, never '***'
+    assert items["score"] == "CAST(NULL AS DOUBLE PRECISION)"
     assert items["id"] == '"clean_suppliers"."id"'
     assert "rank_suppliers" not in answered  # no command is called on a read
 
 
-def test_the_build_of_a_code_command_view_keeps_its_joined_inputs_rule_columns(monkeypatch):
+def test_the_build_of_a_code_command_view_keeps_its_joined_inputs_rule_columns():
     from provisa.mv.governed_build import _with_kept_inputs
 
     state = _state(MVStatus.FRESH, {1: _east()}, definition=RANKED)
-    state.view_context = SimpleNamespace(tables={})
     mv = state.mv_registry.get("view-fx.clean_suppliers")
-    monkeypatch.setattr("provisa.compiler.stage2.context_table_map", lambda _ctx: _gov().table_map)
+    state.view_context = _model()
     built = _with_kept_inputs(state, mv, RANKED)
     assert '"s"."region" AS "__rule_input_s__region"' in built
 
@@ -438,7 +458,7 @@ def test_a_mask_on_a_table_a_code_command_is_given_masks_its_outputs():
     called_only = "SELECT r.supplier_id AS id, r.score FROM rank_suppliers('fx.suppliers') AS r"
     state = _state(MVStatus.FRESH, definition=called_only)
     items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=("region",))))
-    assert items == {"id": "NULL", "score": "NULL"}
+    assert items == {"id": "CAST(NULL AS INT)", "score": "CAST(NULL AS DOUBLE PRECISION)"}
 
 
 # --- REQ-2131 (amended 2026-11-16): a rule change builds the view again --------------------------
@@ -523,9 +543,8 @@ def test_a_rule_change_builds_each_stored_view_whose_kept_inputs_it_changed(monk
     from provisa.mv import transform_view_rules
 
     state = _state(MVStatus.FRESH, {1: _east()})
-    state.view_context = SimpleNamespace(tables={})
     state.model_db = state.tenant_db = None
-    monkeypatch.setattr("provisa.compiler.stage2.context_table_map", lambda _ctx: _gov().table_map)
+    state.view_context = _model()
     started: list[str] = []
 
     def spawn(coro, *, name):
@@ -583,9 +602,9 @@ def test_a_key_output_is_masked_only_by_a_mask_on_its_key_column():
     state = _state(MVStatus.FRESH, definition=CALLED_ONLY)
     state.relationships = [SUPPLIER_TO_VIEW]
     items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=("region",))))
-    assert items == {"id": '"clean_suppliers"."id"', "score": "NULL"}
+    assert items == {"id": '"clean_suppliers"."id"', "score": "CAST(NULL AS DOUBLE PRECISION)"}
     items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=("id",))))
-    assert items == {"id": "NULL", "score": "NULL"}
+    assert items == {"id": "CAST(NULL AS INT)", "score": "CAST(NULL AS DOUBLE PRECISION)"}
 
 
 #: suppliers to suppliers through the view, keyed on the view's id at each end: a code resolver
@@ -656,7 +675,7 @@ def test_a_build_of_another_shape_lands_beside_the_last_never_into_it(monkeypatc
 
     shapes = iter([[("id", "integer")], [("id", "integer"), ("__rule_input_s__id", "integer")]])
 
-    async def _typed(_mv, _plan):
+    async def _typed(_mv, _plan, _dialect):
         return next(shapes)
 
     monkeypatch.setattr("provisa.pgwire._pipeline._execute_plan", _execute)

@@ -163,15 +163,20 @@ async def entity_rows(
     from provisa.entities import served, store
     from provisa.entities.mention_edges import stating
     from provisa.entities.groundings import entity_sources
+    from provisa.entities.reading import one_reading
     from provisa.entities.text.builtin import served_rows
 
-    entities = await store.list_entities(conn)
-    # REQ-2282 (amended 2026-12-02): each built-in text entity's hub and values tables are served
-    # in the Entities domain like any entity's, once built; it has no groundings, so no
-    # relationship is generated to a source table.
-    with_builtin = [*entities, *served_rows()]
-    declared = await entity_sources(conn)
-    hubs, links = await _candidates(conn, with_builtin, declared)
+    with one_reading(conn):
+        entities = await store.list_entities(conn)
+        # REQ-2282 (amended 2026-12-02): each built-in text entity's hub and values tables are
+        # served in the Entities domain like any entity's, once built; it has no groundings, so no
+        # relationship is generated to a source table.
+        with_builtin = [*entities, *served_rows()]
+        declared = await entity_sources(conn)
+        hubs, links = await _candidates(conn, with_builtin, declared)
+        # REQ-2281 (amended 2026-11-30): what states each built edge table's edges, and the
+        # relationships between hubs (below).
+        declarations = await stating(conn)
     rows, rels = served.build_rows(
         with_builtin,
         declared,
@@ -186,7 +191,6 @@ async def entity_rows(
     # REQ-2281 (amended 2026-11-30): each built edge table, and the relationships between hubs
     # its stating relationships yield (amended 2026-12-01: edges follow from the kind), and (rule
     # 13) from each document entity's hub to the hubs its texts mention, a built-in one included.
-    declarations = await stating(conn)
     edge_rows, edge_rels = served.edge_build_rows(
         with_builtin,
         declarations,
@@ -218,9 +222,19 @@ async def register_entity_tables(
     groundings generate to ``relationships``; publish them for the replica routes."""
     from provisa.api.app import state
     from provisa.entities import served
+    from provisa.entities.governance import edge_inputs, link_inputs, value_inputs, views_behind
+    from provisa.entities.reading import one_reading
+    from provisa.entities.text.builtin import served_rows
+    from provisa.entities.text.scope import link_input_rows, load_targets
 
-    stood = await _built_ids(state, conn)
-    found = await entity_rows(conn, relationships, naming_rules, role_ids, lambda t: t.id in stood)
+    # What is built and what is served are both derived from what feeds the entities, which this
+    # build reads once.
+    with one_reading(conn):
+        stood = await _built_ids(state, conn)
+        found = await entity_rows(
+            conn, relationships, naming_rules, role_ids, lambda t: t.id in stood
+        )
+        targets = await load_targets(conn)
     tables.extend(found.tables)
     relationships.extend(found.relationships)
     org_id, env = _bound()
@@ -228,11 +242,6 @@ async def register_entity_tables(
     # REQ-2281 GOVERNANCE: the inputs each served link and edge table draws on, which its row
     # rules and masks are derived from once the build's own are resolved. REQ-2282: each scanned
     # text column is an input of its domain's link table, so its mentions are governed by the text.
-    from provisa.entities.governance import edge_inputs, link_inputs, value_inputs, views_behind
-    from provisa.entities.text.builtin import served_rows
-    from provisa.entities.text.scope import link_input_rows, load_targets
-
-    targets = await load_targets(conn)
     behind = views_behind(tables, state.source_catalogs)
     state.entity_link_inputs = [
         *link_inputs(
@@ -304,12 +313,16 @@ async def _built_ids(state: Any, conn: "Connection") -> set[int]:
     from provisa.entities.mention_edges import stating
     from provisa.entities.groundings import entity_sources
     from provisa.entities.plans import builtin_plans
+    from provisa.entities.reading import one_reading
 
-    builtins = [{"name": p.entity.name, "term_id": p.term_id} for p in await builtin_plans(conn)]
-    hubs, links = await _candidates(
-        conn, [*await store.list_entities(conn), *builtins], await entity_sources(conn)
-    )
-    edges = served.served_edge_candidates(await stating(conn))
+    with one_reading(conn):
+        builtins = [
+            {"name": p.entity.name, "term_id": p.term_id} for p in await builtin_plans(conn)
+        ]
+        hubs, links = await _candidates(
+            conn, [*await store.list_entities(conn), *builtins], await entity_sources(conn)
+        )
+        edges = served.served_edge_candidates(await stating(conn))
     candidates = [*hubs, *links, *edges]
     if not candidates:
         return set()

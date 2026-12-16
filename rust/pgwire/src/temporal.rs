@@ -8,8 +8,8 @@ use crate::{EncErr, R};
 
 pub const DAY_US: i128 = 86_400_000_000;
 /// datetime.date(1, 1, 1) and date(9999, 12, 31) as days since 1970-01-01.
-const MIN_DAY: i64 = -719_162;
-const MAX_DAY: i64 = 2_932_896;
+pub const MIN_DAY: i64 = -719_162;
+pub const MAX_DAY: i64 = 2_932_896;
 const TIMEDELTA_MAX_DAYS: i128 = 999_999_999;
 
 #[derive(Clone, Copy, PartialEq, Debug)]

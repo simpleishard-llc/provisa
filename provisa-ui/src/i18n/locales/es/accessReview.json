@@ -1,7 +1,7 @@
 {
   "accessReview": {
     "heading": "Revisión de accesos",
-    "help": "Cada revisión lista la asignación de rol de cada miembro con sus derechos y su último uso, agrupada por dominio. El propietario de cada dominio confirma o revoca cada fila e indica el motivo. Una revocación elimina la asignación de inmediato.",
+    "help": "Cada revisión lista la asignación de rol de cada miembro con sus derechos y su último uso, agrupada por dominio. El propietario de cada dominio confirma o revoca cada fila e indica el motivo. Una revocación se registra de inmediato y rige para las nuevas solicitudes en un plazo de 5 segundos.",
     "scheduleLabel": "Programación de la revisión",
     "scheduleHint": "Cron en UTC: minuto hora día mes día de la semana. Vacío: sin revisión programada.",
     "scheduleSaved": "Programación de la revisión guardada",
@@ -35,7 +35,7 @@
     "revoke": "Revocar",
     "prompt": {
       "confirmed": "Confirmar la asignación del rol {{role}} de {{member}} en {{domain}}.",
-      "revoked": "Revocar la asignación del rol {{role}} de {{member}} en {{domain}}. Se elimina de inmediato."
+      "revoked": "Revocar la asignación del rol {{role}} de {{member}} en {{domain}}. Se registra de inmediato y rige para las nuevas solicitudes en un plazo de 5 segundos."
     },
     "reasonLabel": "Motivo",
     "reasonHint": "Por qué confirma o revoca este acceso. Se registra junto con su decisión.",

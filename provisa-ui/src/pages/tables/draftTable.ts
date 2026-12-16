@@ -13,6 +13,7 @@
 // the same sections as the editor then hold every setting, on the table as it will be
 // registered, and one Save registers it with all of them.
 
+import type { TextProposal } from "../../api/admin";
 import type { ProfilerRowRule } from "../../api/profiler";
 import type {
   Paging,
@@ -35,6 +36,8 @@ export interface Registration {
   rowRules: ProfilerRowRule[];
   /** REQ-1924: an OpenAPI table with no response schema, whose columns the panel declares. */
   declaresColumns?: boolean;
+  /** REQ-2282: what a sample of the table proposed for its text; null when none was read. */
+  textProposal?: TextProposal | null;
 }
 
 /** One column of a registration input, as the create step builds it. */
@@ -60,6 +63,7 @@ interface ColumnInput {
   embeddingModel?: string;
   suppliedTags?: string[];
   declinedTags?: string[];
+  tags?: string[];
 }
 
 /** The id a table has until it is registered: the server numbers tables from 1. */
@@ -98,6 +102,7 @@ export function draftColumn(c: ColumnInput, i: number): TableColumn {
     isImplicitDimension: false,
     suppliedTags: c.suppliedTags,
     declinedTags: c.declinedTags,
+    tags: c.tags,
   };
 }
 
@@ -184,6 +189,7 @@ export function draftFromRegistration(r: Registration): RegisteredTable {
     productIds: [],
     enableAggregates: true, // REQ-2400: on by default; the Query section turns it off
     enableGroupBy: false,
+    approvalHook: false,
     canDeployToDb: false,
     writeOps: [],
     live: null,

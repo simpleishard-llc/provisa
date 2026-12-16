@@ -1,0 +1,212 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 8b92162b-4858-4ae8-a4df-a5c316933792
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""E2E: a demo's entities are there when its visitor is (REQ-2006, REQ-2281).
+
+Everything here is the ``test`` instance. On a sandbox tier of this file's own, the demo ``herd``
+declares an entity on a SQLite table it reads live, and no table it reads from a replica. Its
+template builds the entity before it is ready, and a sandbox opened from it answers the entity's
+hub and its domain's links on its first read. The demo ``broken`` declares one on a table its
+source does not hold: its template fails, named with the entity, and no sandbox of it opens.
+
+A demo started on its own machine, the default one (config/provisa-install.yaml), has its entities
+built as it starts. Before, both waited for the entities' first interval, 300 s after the start.
+"""
+
+# Requirements: REQ-2006, REQ-2281
+
+from __future__ import annotations
+
+import sqlite3
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+import httpx
+import pytest
+import yaml
+
+from tests.integration.test_demo_sandboxes_e2e import (
+    _JWT_SECRET,
+    _deployment_config,
+    _opened,
+    _sql,
+)
+from tests.smoke import test_main_is_startable as smoke
+from tests.smoke.test_main_is_startable import REPO, Instance
+
+pytestmark = [pytest.mark.integration, pytest.mark.local_platform]
+
+_NAMES = ["Bess", "Daisy", "Rosie"]
+#: Well inside the interval (materialized_views.default_ttl, 300 s) the entities were left to.
+_AT_START_S = 120.0
+_READERS = ["sandbox", "org_admin"]
+
+
+def _demo(root: Path, name: str, *, holds_its_table: bool) -> None:
+    folder = root / name
+    folder.mkdir(parents=True)
+    db = sqlite3.connect(folder / "farm.sqlite")
+    db.execute(f"CREATE TABLE {'cows' if holds_its_table else 'fields'} (id INTEGER, name TEXT)")
+    if holds_its_table:
+        db.executemany("INSERT INTO cows VALUES (?, ?)", list(enumerate(_NAMES, start=1)))
+    db.commit()
+    db.close()
+    (folder / "demo.yaml").write_text(
+        yaml.safe_dump({"title": f"The {name} demo", "description": name, "published": True})
+    )
+    named = {"table": "cows", "column": "name"}
+    config = {
+        "federation_engine": "duckdb",
+        "auth": {"provider": "none", "assignments_source": "provisa"},
+        "naming": {"domain_prefix": False, "rules": []},
+        "domains": [{"id": "farm", "description": "the herd"}],
+        "roles": [],
+        "sources": [
+            {
+                "id": "farm-db",
+                "type": "sqlite",
+                "path": "${env:PROVISA_NAMED_DEMO_DIR}/farm.sqlite",
+            }
+        ],
+        "tables": [
+            {
+                "source_id": "farm-db",
+                "domain_id": "farm",
+                "schema": "main",
+                "table": "cows",
+                "class_term": "cow",
+                "columns": [
+                    {
+                        "name": "id",
+                        "data_type": "integer",
+                        "is_primary_key": True,
+                        "visible_to": _READERS,
+                    },
+                    {"name": "name", "data_type": "varchar", "visible_to": _READERS},
+                ],
+            }
+        ],
+        "glossary_terms": [
+            {
+                "name": "cow",
+                "approve": True,
+                "definition": "An animal of the herd.",
+                "domains": ["farm"],
+                "entity": {"groundings": [{**named, "role": "name"}], "canonical": [named]},
+            }
+        ],
+        "relationships": [],
+    }
+    (folder / "config.yaml").write_text(yaml.safe_dump(config))
+
+
+@pytest.fixture(scope="module")
+def tier(tmp_path_factory):
+    from tests.integration.isolated_server import IsolatedServer
+
+    work = tmp_path_factory.mktemp("demo_entities")
+    demos = work / "named"
+    _demo(demos, "herd", holds_its_table=True)
+    _demo(demos, "broken", holds_its_table=False)
+    config = work / "config.yaml"
+    _deployment_config(config)
+    srv = IsolatedServer(
+        "sbxentitiese2e",
+        engine="duckdb",
+        config=str(config),
+        control_plane="own",
+        auth={"provider": "basic", "jwt_secret": _JWT_SECRET, "assignments_source": "provisa"},
+        env={
+            "PROVISA_SANDBOX_TIER": "true",
+            "PROVISA_NAMED_DEMOS_DIR": str(demos),
+            "PROVISA_DATA_DIR": str(work / "data"),
+        },
+    )
+    srv.start(timeout=240)
+    try:
+        yield srv
+    finally:
+        srv.stop_process()
+
+
+def _rows(tier, sandbox: dict, sql: str) -> list[dict]:
+    answered = _sql(tier, sandbox, sql)
+    assert answered.status_code == 200, (answered.text, tier.dump_stderr_debug()[-6000:])
+    return answered.json()["data"]["sql"]
+
+
+def test_a_new_sandbox_reads_its_demos_entities_at_once(tier):
+    """Asked once, with no wait: the hub, its links and the two joined to the demo's own table."""
+    sandbox = _opened(tier, "herd")
+    hub = _rows(tier, sandbox, "SELECT display_name FROM entities.cow ORDER BY display_name")
+    assert [r["display_name"] for r in hub] == _NAMES
+    joined = _rows(
+        tier,
+        sandbox,
+        "SELECT c.id, h.display_name FROM farm.cows AS c "
+        "JOIN farm.farm_entity_links AS l ON l.raw_value = c.name AND l.source_ref = 'cows.name' "
+        "JOIN entities.cow AS h ON h.hub_key = l.hub_key ORDER BY c.id",
+    )
+    assert [(r["id"], r["display_name"]) for r in joined] == list(enumerate(_NAMES, start=1))
+
+
+def test_a_demo_whose_entity_cannot_be_built_is_failed_by_name(tier):
+    deadline = time.monotonic() + 180
+    while True:
+        answered = httpx.post(f"{tier.base_url}/public/demos/broken", timeout=240)
+        assert answered.status_code != 200, "a sandbox opened without its demo's entities"
+        if answered.json()["code"] == "sandbox.demo_failed":
+            break
+        assert time.monotonic() < deadline, (answered.text, tier.dump_stderr_debug()[-6000:])
+        time.sleep(2)
+    log = tier.dump_stderr_debug()
+    assert "demo template broken: entities not built: " in log, log[-6000:]
+    assert "refresh of entity 'cow' failed" in log, log[-6000:]
+
+
+@pytest.fixture
+def default_demo(tmp_path, monkeypatch) -> Iterator[Instance]:
+    """The default demo as shipped, its vet term an entity named by its table's names."""
+    config = yaml.safe_load((REPO / "config" / "provisa-install.yaml").read_text())
+    named = {"table": "vets", "column": "name"}
+    vet = {
+        "name": "vet",
+        "approve": True,
+        "definition": "A veterinarian the store refers a pet to.",
+        "domains": ["pet-store"],
+        "entity": {"groundings": [{**named, "role": "name"}], "canonical": [named]},
+    }
+    others = [t for t in config["glossary_terms"] if t["name"] != "vet"]
+    config["glossary_terms"] = [*others, vet]
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(config, sort_keys=False))
+    monkeypatch.setattr(smoke, "CONFIG", str(path))
+    yield from smoke._local_instance()
+
+
+def test_a_demo_started_on_its_own_machine_builds_its_entities_as_it_starts(default_demo):
+    """Nobody asks for the build: the hub answers soon after the instance reports ready."""
+    started = time.monotonic()
+    while True:
+        answered = httpx.post(
+            f"{default_demo.url}/data/sql",
+            json={"sql": "SELECT display_name FROM entities.vet"},
+            headers={"X-Provisa-Role": "org_admin"},
+            timeout=120,
+        )
+        if answered.status_code == 200:
+            break
+        assert time.monotonic() - started < _AT_START_S, (
+            answered.text,
+            default_demo.backend_log()[-6000:],
+        )
+        time.sleep(2)
+    assert answered.json()["data"]["sql"], "the vet hub holds no vet"

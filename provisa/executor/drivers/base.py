@@ -15,10 +15,13 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import BindStyle, BoundStatement
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import pyarrow as pa
 
 # Requirements: REQ-027, REQ-052
@@ -63,14 +66,13 @@ class DirectArrowStream(DirectResultStream):  # REQ-2194
     as that consumer pulls it, never at the driver's fetch. Either face drains the one cursor."""
 
     schema: pa.Schema
+    #: A batch as the Python rows the driver's own rows hold: the reader itself, which the
+    #: response cache keeps the name of beside the batches (``cache.raw_sql``).
+    to_rows: Callable[[pa.RecordBatch], list[tuple]]
 
     @abstractmethod
     async def fetch_arrow(self) -> pa.RecordBatch | None:
         """The driver's next record batch; ``None`` when the result is exhausted."""
-
-    @abstractmethod
-    def to_rows(self, batch: pa.RecordBatch) -> list[tuple]:
-        """``batch`` as the Python rows the driver's own rows hold."""
 
     def __init__(self) -> None:
         # The rows of a batch the row face built past the size its last ``fetch`` asked for.
@@ -171,7 +173,7 @@ class DirectDriver(ABC):  # REQ-027, REQ-052
         user: str,
         password: str,
         min_pool: int = 1,
-        max_pool: int = 5,
+        max_pool: int = SOURCE_POOL_MAX,
     ) -> None:
         """Establish connection/pool."""
 

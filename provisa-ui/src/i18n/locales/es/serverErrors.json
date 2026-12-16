@@ -365,8 +365,6 @@
       "rights_not_held": "El rol {{role}} incluye {{rights}}, que usted no tiene"
     },
     "schema": {
-      "registration_tag": "Columna {{column}}: un registro solo pone natural_language y nl_timestamp en una columna. Registre la tabla y después póngale '{{tag}}'.",
-      "tags_at_registration": "Columna {{column}}: las etiquetas se ponen al registrar una tabla. En una tabla registrada, ponga o quite la etiqueta directamente.",
       "allowed_domains_updated": "Dominios permitidos actualizados para el origen '{{source}}'",
       "analyze_completed": "ANALYZE completado para {{count}} tabla(s) en el origen '{{source}}'",
       "analyze_errors": "ANALYZE completado con errores. OK={{ok}} errores={{errors}}",
@@ -600,7 +598,12 @@
       "role_request_approved": "Rol {{role}} aprobado para {{user}}",
       "column_request_approved": "Lectura concedida a {{roles}} en {{domain}}",
       "relationship_same_entity_unpaired": "La relación '{{relationship}}' no se puede marcar como la misma entidad: sus columnas se emparejan en orden, y {{source_columns}} de {{source}} y {{target_columns}} de {{target}} no son el mismo número de columnas",
-      "declared_size_missing": "Columna '{{column}}': para declarar su tamaño se necesita un tipo numérico con precisión y escala"
+      "declared_size_missing": "Columna '{{column}}': para declarar su tamaño se necesita un tipo numérico con precisión y escala",
+      "source_setting_null": "{{setting}} no puede ser null: omítalo para conservar el valor del origen",
+      "registration_tag": "Columna {{column}}: un registro solo pone natural_language y nl_timestamp en una columna. Registre la tabla y después póngale '{{tag}}'.",
+      "tags_at_registration": "Columna {{column}}: las etiquetas se ponen al registrar una tabla. En una tabla registrada, ponga o quite la etiqueta directamente.",
+      "name_reserved_prefix": "El nombre '{{table}}' está reservado: los nombres que empiezan por _provisa_ son propios de Provisa. Use otro nombre.",
+      "source_column_reserved_prefix": "El nombre '{{table}}' está reservado: los nombres que empiezan por _provisa_ son propios de Provisa. Para registrar una columna de origen con ese nombre, asigne un alias a la columna."
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",

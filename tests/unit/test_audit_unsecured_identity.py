@@ -139,4 +139,4 @@ def test_bolt_binds_the_anonymous_principal_when_the_client_named_none():
     import provisa.bolt.session as session
 
     source = inspect.getsource(session)
-    assert 'audit_identity_scope(self.user_id or ANONYMOUS_USER, "bolt")' in source
+    assert 'audit_identity_scope(self._sign_in.user_id or ANONYMOUS_USER, "bolt")' in source

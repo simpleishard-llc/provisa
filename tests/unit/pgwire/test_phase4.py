@@ -140,6 +140,7 @@ def _make_state(ctx=None):
     state.auth_config = {"provider": "simple", "default_role": "alice", "role_mapping": []}
     state.auth_middleware_active = True
     state.multitenancy = False
+    state.admin_db = None  # no control plane: no access stamps to hold (REQ-2404)
     return state
 
 
@@ -502,6 +503,7 @@ def mock_state_p4():
     state.auth_config = {"provider": "simple", "default_role": "alice", "role_mapping": []}
     state.auth_middleware_active = True
     state.multitenancy = False
+    state.admin_db = None  # no control plane: no access stamps to hold (REQ-2404)
     return state
 
 
@@ -521,6 +523,7 @@ def mock_state_p4_with_tables():
     state.auth_config = {"provider": "simple", "default_role": "alice", "role_mapping": []}
     state.auth_middleware_active = True
     state.multitenancy = False
+    state.admin_db = None  # no control plane: no access stamps to hold (REQ-2404)
     return state
 
 

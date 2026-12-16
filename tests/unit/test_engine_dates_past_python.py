@@ -94,12 +94,10 @@ async def test_sql_over_http_writes_an_engines_date_past_the_calendar(engine):
 
 @pytest.mark.asyncio
 async def test_a_cached_answer_writes_the_dates_its_miss_wrote(engine):
-    dated = [{c: row[c] for c in ("d", "ts", "tz")} for row in _WRITTEN]
     for said in ("MISS", "HIT", "HIT"):
         answer = await _sql(cached=True)
         assert answer.headers["X-Provisa-Cache"] == said
-        rows = json.loads(answer.body)["data"]["sql"]
-        assert [{c: row[c] for c in ("d", "ts", "tz")} for row in rows] == dated
+        assert json.loads(answer.body)["data"]["sql"] == _WRITTEN
 
 
 @pytest.mark.asyncio
@@ -258,8 +256,8 @@ def test_a_nested_column_of_any_engine_is_read():
     maps = pa.MapArray.from_arrays(
         pa.array([0, None, 1, 2]), pa.array(["a", "b"]), dates.slice(0, 2)
     )
-    assert column_values(maps) == [[("a", date(2024, 2, 29))], None, [("b", "10000-01-01")]]
-    assert column_values(maps.slice(1)) == [None, [("b", "10000-01-01")]]
+    assert column_values(maps) == [{"a": date(2024, 2, 29)}, None, {"b": "10000-01-01"}]
+    assert column_values(maps.slice(1)) == [None, {"b": "10000-01-01"}]
     fixed = pa.FixedSizeListArray.from_arrays(dates.slice(0, 2), 1, mask=pa.array([True, False]))
     assert column_values(fixed) == [None, ["10000-01-01"]]
 

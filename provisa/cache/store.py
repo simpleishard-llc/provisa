@@ -22,6 +22,7 @@ import logging
 import math
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -61,6 +62,11 @@ class CachedResult:  # REQ-544
     data: bytes
     cached_at: float  # unix timestamp
     ttl: int  # seconds
+    # For each statement the entry answers (a GraphQL answer's root fields in order; one for every
+    # other entry), what its rows were read from -- the region whose data it was, the replicas and
+    # the stored views with when each one's build completed -- as it was when the entry was stored
+    # (``audit.provenance.read_from``, REQ-1920). Empty for an entry that is no statement's answer.
+    reads: Sequence[dict[str, Any]] = ()
     # The key and tenant it was read under (``cache.middleware.check_cache`` sets them on every
     # hit): what its encoded responses are kept beside (REQ-1867, ENCODED RESPONSES).
     key: str | None = None
@@ -90,9 +96,10 @@ class CacheStore(ABC):  # REQ-544
         ttl: int,
         tenant_id: str | None = None,
         table_ids: set[int] | None = None,
+        reads: Sequence[dict[str, Any]] = (),
     ) -> bool:
         """Store a result with TTL in seconds. Returns whether it was kept: a store with no room
-        for it keeps nothing (REQ-2399)."""
+        for it keeps nothing (REQ-2399). ``reads``: :attr:`CachedResult.reads`."""
 
     @abstractmethod
     async def get_encoded(self, key: str, field: str, tenant_id: str | None = None) -> bytes | None:
@@ -147,6 +154,7 @@ class NoopCacheStore(CacheStore):
         ttl: int,
         tenant_id: str | None = None,
         table_ids: set[int] | None = None,
+        reads: Sequence[dict[str, Any]] = (),
     ) -> bool:
         return False
 
@@ -172,7 +180,7 @@ class RedisCacheStore(CacheStore):  # REQ-230, REQ-231
     Key format: provisa:cache:<sha256_key>
     Multi-tenant key format: provisa:cache:<tenant_id>:<sha256_key>
     Table index: provisa:table:<table_id> → set of cache keys
-    Each cached entry stores: data (bytes), cached_at (float), ttl (int).
+    Each cached entry stores: data (bytes), cached_at (float), ttl (int), reads (list).
     Encoded responses (REQ-1867): a hash at <entry key>:enc, one field per surface and shape,
     expiring with the entry and deleted wherever the entry is written or deleted.
 
@@ -246,6 +254,7 @@ class RedisCacheStore(CacheStore):  # REQ-230, REQ-231
                     data=data,
                     cached_at=meta_dict["cached_at"],
                     ttl=meta_dict["ttl"],
+                    reads=meta_dict["reads"],
                 )
             except (RedisError, OSError, ValueError, KeyError):
                 # ValueError/KeyError cover corrupt cached meta (bad JSON / missing field);
@@ -261,6 +270,7 @@ class RedisCacheStore(CacheStore):  # REQ-230, REQ-231
         ttl: int,
         tenant_id: str | None = None,
         table_ids: set[int] | None = None,
+        reads: Sequence[dict[str, Any]] = (),
     ) -> bool:
         with _stage(_tracer, "cache.set") as span:
             span.set_attribute("cache.key", key)
@@ -273,7 +283,7 @@ class RedisCacheStore(CacheStore):  # REQ-230, REQ-231
                 import json
 
                 rkey = self._prefixed_key(key, tenant_id)
-                meta = json.dumps({"cached_at": time.time(), "ttl": ttl}).encode()
+                meta = json.dumps({"cached_at": time.time(), "ttl": ttl, "reads": reads}).encode()
                 pipe = self._redis.pipeline()
                 # REQ-2031: -1 never expires; the entry goes when a table it reads changes.
                 ex = None if ttl == NEVER_EXPIRES else ttl

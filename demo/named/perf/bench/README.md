@@ -88,7 +88,29 @@ This is the whole nested comparison in one command. It uses two Spot VMs, one af
 
 A breakdown (`nested_paths.py`) shares out a request's time to the steps from the socket to the database and back, each with its language. A Python step also needs a verdict in `PYTHON_STEPS`: what it can be compiled to, and which way is cheaper. Python that no row names counts as a missing breakdown.
 
+### With and without an index on the child keys
+
+```bash
+demo/named/perf/bench/timing.sh --ref SHA --stages nested-index --machine n2-standard-32
+```
+
+This plays the comparison in rounds on one VM: three with an index on the columns each relationship reads its children by, and one without (two if the VM has time left). `nested_index.py` drops those indexes after the load and before either product starts, and tells neither. The same VM also times one, twenty, one in a hundred and all of 200,000 parents with their 600,000 children, reads every statement's plan, tries three pool sizes, and makes the table by CPUs three times.
+
+A request has 30 seconds. One that takes longer is a timeout, counted in its step. A percentile that falls among the timeouts is printed as over the limit. PostgreSQL is told to stop what was given up before the next step starts.
+
+`nested_rounds.py --indexed DIR ... --no-index DIR ...` makes the tables: the median of the rounds with the lowest and highest beside it.
+
 `nested_flags.py` reads the defaults in which the two products differ. It asks each product, as shipped, and Provisa again with the settings that should make them match.
+
+## Provisa against the raw database
+
+```bash
+demo/named/perf/bench/timing.sh --ref SHA --stages raw --machine n2-standard-32
+```
+
+`raw_bench.py` asks what Provisa adds over sending the same statement straight to PostgreSQL. It reads the first 1, 100 and 1,000 trips over HTTP GraphQL, uncached, at 1, 16 and 64 clients, as a role without rules and as `card_analyst`, whose row rule (card-paid trips) and mask (the fare as null) are in the SQL Provisa sends. For each read it takes from PostgreSQL's log the statements Provisa sent after its warm-up, and runs them with Provisa's values through pgbench in prepared mode, from the bench PostgreSQL's own image, on the harness's cores. pgbench reads every result whole. Both sides use one connection a client. Before timing, both sides' rows are checked against PostgreSQL's own rows for the role.
+
+Each step reads the CPU of the client, Provisa and PostgreSQL over its window. At one client the difference between the two sides is the time Provisa adds. At more clients it includes queueing, and the tables label it that way. `raw_bench.py tables DIR/raw.json` prints the tables and the figures behind the two claims.
 
 ## Sanity and chaos
 

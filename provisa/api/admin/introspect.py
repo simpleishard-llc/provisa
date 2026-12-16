@@ -1881,13 +1881,15 @@ def _bigquery_spelling(data_type: str) -> str:
     return data_type.removeprefix("BIG") if data_type.startswith("BIGNUMERIC(") else data_type
 
 
-def _oracle_spelling(data_type: str, precision: int | None, scale: int | None) -> str:
+def _oracle_spelling(data_type: str, precision: float | None, scale: float | None) -> str:
     """An Oracle column's type as one spelling: ALL_TAB_COLUMNS reports a NUMBER's size beside its
     name, not in it (REQ-1961). A NUMBER with a scale of 0 and no precision is an INTEGER
-    (NUMBER(*,0): 38 digits); one with neither is unsized."""
+    (NUMBER(*,0): 38 digits); one with neither is unsized. The view's own size columns are unsized
+    NUMBERs, which the driver reads as floats (REQ-2194): each is the whole number it is."""
     if data_type.upper() != "NUMBER" or (precision is None and scale is None):
         return data_type
-    return f"NUMBER({precision if precision is not None else 38},{scale or 0})"
+    digits = 38 if precision is None else int(precision)
+    return f"NUMBER({digits},{0 if scale is None else int(scale)})"
 
 
 async def native_columns(  # REQ-1732

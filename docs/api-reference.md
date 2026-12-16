@@ -230,6 +230,55 @@ Governance violations on `POST /data/sql` return HTTP 403.
 
 ---
 
+### `POST /data/sql/search_text`
+
+Search the text columns the caller may read, and get each database's results as soon as it has finished. It is the same call as `SELECT * FROM provisa.search_text(...)` sent to `POST /data/sql`, with the same rights, masks, row rules, approval and audit record. That form gives one final ranked answer instead.
+
+**Request body:**
+
+```json
+{
+  "question": "late payment",
+  "k": 10,
+  "domains": "sales,support",
+  "tables": "",
+  "role": "org_admin"
+}
+```
+
+Only `question` is required. `k` is the number of hits asked for from each database (10 when left out). `domains` and `tables` are comma-separated names that narrow the search. The `X-Provisa-Role` header selects the role as it does on `POST /data/sql`.
+
+**Response.** `text/event-stream`, one JSON message on each `data:` line. The `type` field says which message it is.
+
+| `type` | When | Other fields |
+| --- | --- | --- |
+| `start` | First | `sources`: the databases searched. `rows`: the columns that can't be searched, each with its reason |
+| `source` | Once for each database, in the order they finish | `source`: the database. `rows`: its best hits, then its columns not searched. `remaining`: the databases still being searched |
+| `done` | Last, when the search is complete | None |
+| `error` | Last, when the search fails after it began | `detail`, `code` (`null` when the error has none) and `params` |
+
+```text
+data: {"type":"start","sources":["PostgreSQL 1","PostgreSQL 2",null],"rows":[]}
+
+data: {"type":"source","source":"PostgreSQL 2","rows":[{"domain":"sales","table":"notes","column":"body","row_key":"7","snippet":"Their late payment was waived","score":0.91,"ranked_by":"meaning+keyword","mentions":"[]","not_searched":null}],"remaining":["PostgreSQL 1",null]}
+
+data: {"type":"done"}
+```
+
+A row has the columns `provisa.search_text` returns; `mentions` is a JSON array as text. `not_searched` is `null` on a hit. On a column that was not searched it holds the reason, and only `domain`, `table` and `column` are filled beside it.
+
+- **Names.** A database is named by the label of its type or brand in the source picker, such as `PostgreSQL` or `GitHub`. Where one search covers two alike they are numbered, and a name stands for the same database in every message of that search. `Provisa` is Provisa's own tables and views. `null` is the reference library, which counts as one database. Source ids are never sent.
+- **Refused databases.** A database whose every read the role is refused is not listed, and the numbering does not show it. One refused after the search began gets no `source` message and is gone from the next `remaining`.
+- **Slow and failing databases.** Neither fails the search. A column whose database answered with an error, or did not answer in time, is in that database's `rows` with the reason. The search ends in `error` when no database answered.
+- **Keywords.** Each English word of the question is also searched in every form the dictionary gives it: `deliveries` finds `delivery`, `paid` finds `paying`, `went` finds `goes`. A row scores by the whole words it holds that are one of those forms. Words are not cut down to a stem, so a noun and a verb that are different dictionary words do not find each other by keyword: `deliveries` does not find `delivered`. A word the dictionary does not list, such as a name, a code or a word in another language, is searched as typed.
+- **Ranking.** Each database's hits are ranked among themselves. Order the hits of several databases by `score`.
+- **Time limit.** The search runs until its request's timeout is nearly reached, and then names what has not finished.
+- **Cancel.** Close the request. The statements still running are cancelled through their drivers. [Three drivers have no cancel](engines.md#statements-that-cannot-be-cancelled).
+
+A call refused before the first message is an ordinary HTTP error. The text of an `error` message is redacted as an HTTP error's is.
+
+---
+
 ### `POST /data/query`
 
 One endpoint for every query language. It accepts GraphQL, SQL or Cypher and detects which one it got.

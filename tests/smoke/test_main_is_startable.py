@@ -62,6 +62,7 @@ from tests.integration import mcp_pin
 from tests.integration.mcp_pin import principal_env, seat_principal
 from provisa.core.port_lease import lease_ports
 from tests.smoke.installed_config import installed_files_dir, write_installed_smoke_config
+from tests.workflow_log import masked
 
 pytestmark = [pytest.mark.isolated]
 
@@ -340,7 +341,7 @@ def _local_instance() -> Iterator[Instance]:
     try:
         _python(["demo/files/create_demo_files.py"], base)
         control = _embedded_pg(control_dir)
-        source = {**_embedded_pg(source_dir), "PG_PASSWORD": secrets.token_hex(24)}
+        source = {**_embedded_pg(source_dir), "PG_PASSWORD": masked(secrets.token_hex(24))}
         seed = root / "seed.sql"
         seed.write_text(_seed_source_pg(source["PG_PASSWORD"]))
         _python(
@@ -553,7 +554,7 @@ def _installed_instance() -> Iterator[Instance]:
         _python(["demo/files/create_demo_files.py"], base)
         config = _installed_config(install, root)
         demo_files = _installed_demo_files(install, root)
-        source_login_password = secrets.token_hex(24)
+        source_login_password = masked(secrets.token_hex(24))
         seed = root / "seed.sql"
         seed.write_text(_seed_source_pg(source_login_password))
         seed.chmod(0o644)

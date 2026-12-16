@@ -43,7 +43,11 @@ granted these application permissions, with admin consent:
 
 The tenant has no second mailbox. The meeting test's attendee is that same mailbox: every
 assertion is on the organiser's side -- the refusal, the attendee row as written, which change is
-told.
+told. Its own mailbox is nobody else to tell, so for the refusal of a change to a meeting others
+attend, Graph's answer is given one more attendee on its way to the writer: nobody is invited.
+
+A run that is killed does not reach its teardown: what it leaves is its own calendar and list,
+both named with the run marker, and nothing else; the next run's first step removes them.
 
 In CI it runs in the mail test's lane, microsoft_365, when a dispatch asks for it
 (include_microsoft_365); a credential that is not set fails it by name.
@@ -82,7 +86,7 @@ from provisa.federation.mail_write import MailWriteDriver, WriteRefused  # noqa:
 from provisa.microsoft365 import calendar, directory, loader  # noqa: E402
 from provisa.microsoft365 import settings as m365  # noqa: E402
 from provisa.microsoft365.calendar_write import GraphWriter  # noqa: E402
-from provisa.microsoft365.graph import Graph, http_send  # noqa: E402
+from provisa.microsoft365.graph import Answer, Graph, Send, http_send  # noqa: E402
 
 _MARK = "provisa-live-calendar"
 _RUN = f"{_MARK}-{uuid.uuid4().hex[:8]}"
@@ -114,20 +118,44 @@ def _graph(client: httpx.Client, token) -> Graph:
     return Graph(http_send(client), token).for_mailbox(ADA)
 
 
-def _driver(token, send_updates: bool) -> MailWriteDriver:
+def _also_attended(send: Send, address: str) -> Send:
+    """``send``, with ``address`` attending every event Graph answers. Nothing is sent to it."""
+
+    def sent(method, url, params, headers, body) -> Answer:
+        assert method == "GET", "the write is refused before anything is sent"
+        answer = send(method, url, params, headers, body)
+        other = {"type": "required", "emailAddress": {"address": address}}
+        event = {**answer.body, "attendees": [*answer.body["attendees"], other]}
+        return Answer(answer.status, answer.headers, event)
+
+    return sent
+
+
+def _driver(token, send_updates: bool, also_attending: str | None = None) -> MailWriteDriver:
     async def accounts() -> tuple[str, ...]:
         return (ADA,)
 
     @asynccontextmanager
     async def writer_for(_address: str):
         with httpx.Client() as client:
-            yield GraphWriter(_graph(client, token), ADA, send_updates)
+            graph = _graph(client, token)
+            if also_attending is not None:
+                graph = Graph(_also_attended(http_send(client), also_attending), token)
+            yield GraphWriter(graph, ADA, send_updates)
 
     return MailWriteDriver(cm.MICROSOFT, accounts, writer_for)
 
 
-def _run(token, sql: str, params: list | None = None, *, send_updates: bool = False) -> int:
-    result = asyncio.run(_driver(token, send_updates).execute(bound(sql, params or [], style=TREE)))
+def _run(
+    token,
+    sql: str,
+    params: list | None = None,
+    *,
+    send_updates: bool = False,
+    also_attending: str | None = None,
+) -> int:
+    driver = _driver(token, send_updates, also_attending)
+    result = asyncio.run(driver.execute(bound(sql, params or [], style=TREE)))
     assert result.rowcount is not None
     return result.rowcount
 
@@ -174,11 +202,11 @@ def _assert_none_left(token) -> None:
 def made(token):
     """A calendar and a To Do list of this run's own, removed when the module ends."""
     _sweep(token, everything=False)
-    with httpx.Client() as client:
-        graph = _graph(client, token)
-        made_calendar = graph.write("POST", f"{ROOT}/calendars", {"name": f"{_RUN} calendar"})
-        made_list = graph.write("POST", f"{ROOT}/todo/lists", {"displayName": f"{_RUN} list"})
     try:
+        with httpx.Client() as client:
+            graph = _graph(client, token)
+            made_calendar = graph.write("POST", f"{ROOT}/calendars", {"name": f"{_RUN} calendar"})
+            made_list = graph.write("POST", f"{ROOT}/todo/lists", {"displayName": f"{_RUN} list"})
         yield SimpleNamespace(calendar=made_calendar["id"], task_list=made_list["id"])
     finally:
         _sweep(token, everything=True)
@@ -292,7 +320,12 @@ def test_a_meeting_is_changed_only_when_the_source_tells_its_attendees(token, ma
         _run(token, "UPDATE events SET is_reminder_on = false WHERE id = $1", [meeting["id"]]) == 1
     )
     with pytest.raises(WriteRefused, match="tells the attendees"):
-        _run(token, "UPDATE events SET title = 'x' WHERE id = $1", [meeting["id"]])
+        _run(
+            token,
+            "UPDATE events SET title = 'x' WHERE id = $1",
+            [meeting["id"]],
+            also_attending="someone.else@example.invalid",
+        )
 
 
 def test_a_task_with_a_due_time_and_reminder_is_done_and_removed(token, made):

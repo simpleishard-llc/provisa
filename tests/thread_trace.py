@@ -106,6 +106,7 @@ _STAGES: dict[tuple[str, str], str] = {
     ("provisa/federation/runtime.py", "execute_engine"): "execute:engine",
     ("provisa/federation/runtime.py", "execute_engine_sync"): "execute:engine_sync",
     ("provisa/federation/runtime.py", "execute_engine_stream"): "execute:engine_stream",
+    ("provisa/federation/runtime.py", "execute_engine_read"): "execute:engine_read",
     ("provisa/federation/runtime.py", "execute_native"): "execute:native",
     ("provisa/federation/runtime.py", "execute_native_stream"): "execute:native_stream",
     ("provisa/executor/drivers/postgresql.py", "execute"): "execute:pg_source.execute",

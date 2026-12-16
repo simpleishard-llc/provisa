@@ -28,6 +28,7 @@ import types
 from pathlib import Path
 from typing import Any, cast
 
+import duckdb
 import pytest
 import sqlalchemy as sa
 import yaml
@@ -418,6 +419,49 @@ async def test_graph_candidates_come_after_the_question_s_passages_and_before_ne
         assert _keys(short) == _keys(found)[:2]
         same = await _with_neighbours(conn, question, None, EMBEDDER, k=1, budget=1)
         assert same == hits
+
+
+async def test_a_domain_whose_embeddings_are_not_set_up_yet_is_answered_without(db, named_only):
+    """Its sections table stands and its embeddings table does not: the question's passages, the
+    citations of its terms and the passages near them come from the domains that are ready."""
+    async with db.acquire() as conn:
+        await _library(conn)
+        question = "Who is a client?"
+        domains = ("sales", "finance")
+        ready = await caller_library(conn, None, EMBEDDER, domains=("sales",))
+        waiting = await caller_library(conn, None, EMBEDDER, domains=domains, not_ready=domains[1:])
+        held = await waiting.vectors()
+        assert held and held == await ready.vectors()
+        expected, found = [
+            await retrieve.retrieve_with_neighbours(conn, question, lib, None, EMBEDDER, k=1)
+            for lib in (ready, waiting)
+        ]
+        assert found == expected and any(c.term == "account" for c in found)
+
+
+async def test_a_library_with_no_embeddings_set_up_yet_offers_no_passage(db):
+    async with db.acquire() as conn:
+        await _library(conn)
+        held = await caller_library(conn, None, EMBEDDER, not_ready=("d",))
+        assert await held.vectors() == {}
+        assert (
+            await retrieve.retrieve_with_neighbours(
+                conn, "Who is a client?", held, None, EMBEDDER, k=1
+            )
+            == []
+        )
+
+
+async def test_an_embeddings_table_that_stands_and_cannot_be_read_is_still_an_error(db):
+    async with db.acquire() as conn:
+        await _library(conn)
+        held = await caller_library(conn, None, EMBEDDER)
+        companion = held.tables[0].column.companion
+        name = f'"{companion.schema_name}"."{companion.name}"'
+        held._store.db.execute(f"DROP TABLE {name}")
+        held._store.db.execute(f"CREATE TABLE {name} (other TEXT)")
+        with pytest.raises(duckdb.Error):
+            await held.vectors()
 
 
 async def test_a_question_the_glossary_reaches_nothing_for_is_answered_by_nearness_alone(db):
@@ -849,13 +893,16 @@ async def test_both_retrievals_answer_which_deposits_need_a_report_with_the_aggr
 
 async def test_graph_retrieval_finds_structuring_where_nearness_finds_only_the_report(db):
     """A customer keeps depositing cash just under $10,000. No deposit needs a currency
-    transaction report, and the passages nearest the question are about cash and $10,000: the
-    exemption of businesses that deal in cash, the definitions of cash, and the suspicious activity
-    report's opening section (1020.320(a), a whole section since passages are searched as the
-    sections the domains' tables hold, REQ-2282). Why the bank must file it is in none of them: the
-    pattern is structuring (1010.100(xx)), which 1010.314 prohibits. The glossary relates deposits
-    under the threshold to structuring and structuring to the suspicious activity report, so the
-    walk reaches both, and the report's filing procedures beside them."""
+    transaction report, and the passages nearest the question are about cash, deposits and
+    $10,000: the aggregation of deposits (1010.313, which the keyword search finds by deposit's
+    word forms, REQ-2282), the exemption of businesses that deal in cash, the definitions of cash,
+    and the suspicious activity report's opening section (1020.320(a), a whole section since
+    passages are searched as the sections the domains' tables hold, REQ-2282). Why the bank must
+    file it is in none of them: the pattern is structuring (1010.100(xx)), which 1010.314
+    prohibits. Nearness reaches the definition only as a neighbour of the aggregation rule and the
+    prohibition not at all. The glossary relates deposits under the threshold to structuring and
+    structuring to the suspicious activity report, so the walk reaches both, and the report's
+    filing procedures beside them."""
     async with db.acquire() as conn:
         cited = await _demo_library(conn)
         by_passage, by_graph = await _both(
@@ -867,10 +914,14 @@ async def test_graph_retrieval_finds_structuring_where_nearness_finds_only_the_r
         sar = cited["1020.320 (a) General. (1) Every bank shall file"]
         filing = cited["1020.320 (b) Filing procedures"]
 
-        # Nearness alone gives the report's opening section, but neither structuring passage, not
-        # even as a neighbour.
+        # Nearness alone gives the report's opening section; of the structuring passages, never the
+        # prohibition, and the definition only as a neighbour of a passage nearest the question.
         assert sar in _keys(by_passage[:5])
-        assert {definition, prohibition}.isdisjoint(_keys(by_passage))
+        assert prohibition not in _keys(by_passage)
+        assert definition not in _keys(by_passage[:5])
+        assert [c.reached for c in by_passage if (c.document_id, c.ordinal) == definition] == [
+            "near passage 1 in '§ 1010.313 Aggregation.'"
+        ]
 
         # Graph retrieval gives each, labelled with the glossary path that reached it, beside the
         # question's own passages, which it keeps.

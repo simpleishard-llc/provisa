@@ -365,8 +365,6 @@
       "rights_not_held": "角色 {{role}} 包含 {{rights}}，而您不持有这些权限"
     },
     "schema": {
-      "registration_tag": "列 {{column}}：注册时只能为列添加 natural_language 和 nl_timestamp。请先注册该表，再为其添加“{{tag}}”。",
-      "tags_at_registration": "列 {{column}}：标签在注册表时添加。对于已注册的表，请直接添加或移除该标签。",
       "allowed_domains_updated": "已更新数据源 '{{source}}' 的允许域",
       "analyze_completed": "已完成对数据源 '{{source}}' 上 {{count}} 个表的 ANALYZE",
       "analyze_errors": "ANALYZE 已完成但有错误。成功={{ok}} 错误={{errors}}",
@@ -600,7 +598,12 @@
       "role_request_approved": "已为 {{user}} 批准角色 {{role}}",
       "column_request_approved": "已在 {{domain}} 中授予 {{roles}} 读取权限",
       "relationship_same_entity_unpaired": "关系 '{{relationship}}' 不能标记为同一实体：列按顺序配对，而 {{source}} 的 {{source_columns}} 与 {{target}} 的 {{target_columns}} 列数不同",
-      "declared_size_missing": "列“{{column}}”：声明其大小需要带有精度和小数位数的数值类型"
+      "declared_size_missing": "列“{{column}}”：声明其大小需要带有精度和小数位数的数值类型",
+      "source_setting_null": "{{setting}} 不能为 null：省略它即可保留数据源的现有值",
+      "registration_tag": "列 {{column}}：注册时只能为列添加 natural_language 和 nl_timestamp。请先注册该表，再为其添加“{{tag}}”。",
+      "tags_at_registration": "列 {{column}}：标签在注册表时添加。对于已注册的表，请直接添加或移除该标签。",
+      "name_reserved_prefix": "名称 '{{table}}' 为保留名称：以 _provisa_ 开头的名称归 Provisa 专用。请使用其他名称。",
+      "source_column_reserved_prefix": "名称 '{{table}}' 为保留名称：以 _provisa_ 开头的名称归 Provisa 专用。要注册该名称的源列，请为该列设置别名。"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",

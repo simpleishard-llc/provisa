@@ -85,6 +85,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from provisa._encoders import plans
+from provisa.compiler.governed_relation import reserved_names_written
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
@@ -239,6 +240,8 @@ def compiled_query_cache_key(
             person_id or "",
             "g1" if bypass_relationship_guard else "g0",
             judged_shape_digest(judged, constants),
+            # REQ-266: a name Provisa marked as its own is allowed where the same text is refused.
+            *reserved_names_written(judged),
         ]
     )
 
@@ -333,6 +336,8 @@ class CompiledQueryCache:
         self._lock = threading.Lock()
         self._entries: dict[str, _Entry] = {}  # insertion order = recency order (oldest first)
         self.plans = plans.Registry(_MAX_ENTRIES)
+        #: Its runtime is served no more (:meth:`close`): nothing more is kept here.
+        self.closed = False
 
     def get(self, key: str) -> Any:
         now = time.monotonic()
@@ -365,11 +370,19 @@ class CompiledQueryCache:
 
     def clear(self) -> None:
         """Drop every cached entry. Exposed for tests and for an explicit invalidation caller;
-        production invalidation is generation-keyed (see module docstring) so this is never called
-        from request-serving code."""
+        production invalidation is generation-keyed (see module docstring); a retired runtime's
+        store is closed (:meth:`close`)."""
         with self._lock:
             self._entries.clear()
         self.plans.clear()
+
+    def close(self) -> None:
+        """Keep nothing from here on: the runtime this is on is served no more (REQ-2149). A plan
+        holds the surface it was made from, whose model holds the runtime, which holds this; and
+        the collector does not see into the compiled registry, so that ring is never freed unless
+        it is opened here. A request still running on the runtime compiles for itself."""
+        self.closed = True
+        self.clear()
 
     def __len__(self) -> int:
         with self._lock:

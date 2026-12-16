@@ -91,6 +91,7 @@ class MVRegistry:  # REQ-133, REQ-135, REQ-158, REQ-159, REQ-160
         if build is not None:
             mv.status = MVStatus.FRESH
             mv.last_refresh_at = time.time()
+            mv.built_at = build["built_at"].timestamp()
             mv.row_count = build["row_count"]
             mv.last_error = None
         self._mvs[self._key(mv.id)] = mv
@@ -102,6 +103,7 @@ class MVRegistry:  # REQ-133, REQ-135, REQ-158, REQ-159, REQ-160
         mv = self._mvs[self._key(mv_id)]
         mv.status = MVStatus.FRESH
         mv.last_refresh_at = build["last_refresh_at"].timestamp()
+        mv.built_at = build["built_at"].timestamp()
         mv.row_count = build["row_count"]
         mv.last_error = None
 
@@ -187,6 +189,7 @@ class MVRegistry:  # REQ-133, REQ-135, REQ-158, REQ-159, REQ-160
         if mv is None:
             return False
         mv.row_count = row_count
+        mv.built_at = time.time()
         return self._mark_built(mv, built)
 
     @staticmethod
@@ -218,6 +221,8 @@ class MVRegistry:  # REQ-133, REQ-135, REQ-158, REQ-159, REQ-160
         """
         mv = self._mvs.get(self._key(mv_id))
         if mv:
+            if mv.built_at is None:
+                mv.built_at = time.time()  # its first build here, which had nothing to write
             self._mark_built(mv, built)
 
     def all(self) -> list[MVDefinition]:  # REQ-543

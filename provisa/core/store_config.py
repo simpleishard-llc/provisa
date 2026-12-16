@@ -28,7 +28,8 @@ from __future__ import annotations
 
 import json
 import re
-from typing import TYPE_CHECKING, Any
+from collections import Counter
+from typing import TYPE_CHECKING, Any, Callable
 
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -56,8 +57,9 @@ from provisa.core.models import (
     Tag,
     TagAssignment,
     Webhook,
+    base_tag_id,
 )
-from provisa.core.registration_tags import MODEL, SOURCE
+from provisa.core.registration_tags import MODEL, SOURCE, SuppliedTags, recorded
 from provisa.core.schema_org import (
     glossary_term_domains,
     glossary_term_edges,
@@ -202,6 +204,50 @@ async def seeded_table_names(conn: "Connection") -> frozenset[str]:  # REQ-1634
     )
 
 
+def table_namer(tables: list[dict[str, Any]]) -> dict[int, str]:  # REQ-014
+    """How a written configuration names each table, by its id, where the name reaches the table
+    from no domain of its own (a relationship's end, a row rule's table, an entity's grounding):
+    its virtual name (its alias, else its table name) where no other table answers to it, else
+    its ``source.schema.table``, which reads as it alone (``table_repo.find_by_table_name``)."""
+    from provisa.core.repositories.table import qualified_name
+
+    virtual = {int(t["id"]): str(t.get("alias") or t["table_name"]) for t in tables}
+    answering = Counter(virtual.values())
+    return {
+        int(t["id"]): (
+            virtual[int(t["id"])] if answering[virtual[int(t["id"])]] == 1 else qualified_name(t)
+        )
+        for t in tables
+    }
+
+
+def product_member_namer(
+    tables: list[dict[str, Any]], *, left_out: frozenset[int]
+) -> Callable[[int, str], str]:  # REQ-1634
+    """How a written configuration names a table, by its id, in a data product of a domain: its
+    virtual name, which is read in the product's domain, or ``source.schema.table`` where that name
+    would be read as another table: the product's domain has another of the name, or another domain
+    has one and this table is not in the product's domain (a sample's view) or is left out of the
+    configuration (``left_out``)."""
+    by_id = {int(t["id"]): t for t in tables}
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for t in tables:
+        by_name.setdefault(str(t.get("alias") or t["table_name"]), []).append(t)
+
+    def member_name(table_id: int, domain_id: str) -> str:
+        table = by_id[table_id]
+        name = str(table.get("alias") or table["table_name"])
+        elsewhere = table["domain_id"] != domain_id or table_id in left_out
+        if any(
+            other is not table and (elsewhere or other["domain_id"] == domain_id)
+            for other in by_name[name]
+        ):
+            return f"{table['source_id']}.{table['schema_name']}.{table['table_name']}"
+        return name
+
+    return member_name
+
+
 _PROFILE_RESULT = re.compile(r"(.+)_(\d+)_profile_(\w+)")
 
 
@@ -219,13 +265,41 @@ def _profile_result_of(
     return str(member["table_name"]), match[3]
 
 
-def _table(row: dict[str, Any], class_term: str | None) -> dict[str, Any]:
-    fields = _fields(Table, {**row, "class_term": class_term})
+def _removed_source_tags(
+    row: dict[str, Any], held: set[tuple[int, str | None, str]]
+) -> SuppliedTags:  # REQ-1375, REQ-2282
+    """The tags the source of the table ``row`` supplied for it that it no longer holds. ``held``:
+    each tag assigned, by (table id, column or None, base tag)."""
+    table_id = int(row["id"])
+    supplied = recorded(row["source_tags"])
+
+    def kept(column: str | None, tags: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(t for t in tags if (table_id, column, base_tag_id(t)) in held)
+
+    return supplied.without(
+        SuppliedTags(
+            table=kept(None, supplied.table),
+            columns={c: kept(c, tags) for c, tags in supplied.columns.items()},
+        )
+    )
+
+
+def _table(row: dict[str, Any], class_term: str | None, removed: SuppliedTags) -> dict[str, Any]:
+    fields = _fields(
+        Table, {**row, "class_term": class_term, "removed_source_tags": list(removed.table)}
+    )
     if fields.get("view_metrics") is not None:
         # REQ-1318: registration stores a metrics view's declaration and the SQL it compiles to;
         # a configuration states the declaration alone, and loading it compiles the SQL again.
         fields.pop("view_sql", None)
-    fields["columns"] = [{**c, "name": c["column_name"]} for c in row["columns"]]
+    fields["columns"] = [
+        {
+            **c,
+            "name": c["column_name"],
+            "removed_source_tags": list(removed.columns.get(c["column_name"], ())),
+        }
+        for c in row["columns"]
+    ]
     fields["columns"] = [
         {k: v for k, v in c.items() if v is not None and k != "column_name"}
         for c in fields["columns"]
@@ -470,8 +544,21 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
     by_id = {int(t["id"]): t for t in tables}
     internal = {int(t["id"]) for t in tables if _internal_table(t)}
     system = {i for i in internal if by_id[i]["source_id"] not in demo_seeded}
-    # A table is named in a configuration by its virtual name: its alias when it has one.
-    name_of = {int(t["id"]): str(t.get("alias") or t["table_name"]) for t in tables}
+    # A table is named in a configuration by its virtual name, or in full where another table
+    # answers to that name too (table_namer).
+    name_of = table_namer(tables)
+
+    all_sources = await _all_sources(conn)
+    # REQ-1921: the model the process runs leaves a withdrawn table out too (runtime_model).
+    withdrawn_sources = {s["id"] for s in all_sources if s.get("withdrawn")}
+    member_name = product_member_namer(
+        tables,
+        left_out=frozenset(
+            i
+            for i, t in by_id.items()
+            if i in internal or t["withdrawn"] or t["source_id"] in withdrawn_sources
+        ),
+    )
 
     def _refs_internal(row: dict[str, Any]) -> bool:
         ids = [row.get(k) for k in ("source_table_id", "target_table_id", "table_id")]
@@ -498,7 +585,9 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
         relationships.append(_written(Relationship.model_validate(fields)))
 
     rls_rules = []
-    for row in await rls_repo.list_all(conn):
+    held_rules = await rls_repo.list_all(conn)
+    rule_table = {int(r["id"]): r["table_id"] for r in held_rules}
+    for row in held_rules:
         if _refs_internal(row) or row.get("domain_id") in ("meta", "ops", "ontology"):
             continue
         rule = {
@@ -514,12 +603,16 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
         rls_rules.append(_written(RLSRule.model_validate(rule)))
 
     tag_assignments = []
+    held_tags: set[tuple[int, str | None, str]] = set()
     for row in await tag_repo.list_assignments(conn):
+        if row["object_type"] in ("table", "column"):
+            held_tags.add((int(row["table_id"]), row["column_name"], base_tag_id(row["tag_id"])))
         if row.get("table_id") is not None and int(row["table_id"]) in system:
             continue
         # REQ-2141 (FIRST REGISTRATION TAGS): a tag the model applied, or the table's source
         # supplied (REQ-1375 SOURCE-SUPPLIED TAGS), is applied again by its table's first
-        # registration, so the configuration carries only a person's.
+        # registration, so the configuration carries only a person's, and names each of the
+        # source's that was removed (``removed_source_tags``).
         if row["tag_origin"] in (MODEL, SOURCE):
             continue
         fields = _fields(TagAssignment, row)
@@ -527,6 +620,12 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
         fields.pop("term_id", None)  # a serial: the configuration names the term (REQ-2145)
         # REQ-2208: a serial: the configuration names the rule by its role, target and rights.
         fields.pop("rls_rule_id", None)
+        # A rule's table is named as the rule itself names it (table_namer).
+        if fields.get("rls_rule") and fields["rls_rule"].get("table_id"):
+            fields["rls_rule"] = {
+                **fields["rls_rule"],
+                "table_id": name_of[int(rule_table[int(row["rls_rule_id"])])],
+            }
         tag_assignments.append(_written(TagAssignment.model_validate(fields)))
 
     class_terms = await _class_terms(conn)
@@ -534,12 +633,12 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
     model = {
         "stores": stores,
         "regions": regions,
-        "sources": await _all_sources(conn),
+        "sources": all_sources,
         "domains": await _domains(conn),
         "roles": await _roles(conn),
         "data_products": [
             # REQ-1634 STATUS: the stored successor_id is the config's ``successor``; its members
-            # are named as the configuration names them (a table by its virtual name).
+            # are named as the configuration names them (product_member_namer).
             _written(
                 DataProduct.model_validate(
                     _fields(
@@ -548,7 +647,7 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
                             **row,
                             "successor": row["successor_id"],
                             "tables": sorted(
-                                name_of[t]
+                                member_name(t, row["domain_id"])
                                 for t in await data_product_repo.member_table_ids(conn, row["id"])
                             ),
                             "commands": await data_product_repo.member_command_names(
@@ -558,7 +657,10 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
                             "offers": [
                                 {
                                     **_fields(DeclaredOffer, offer),
-                                    "sample_views": [name_of[v] for v in offer["sample_views"]],
+                                    "sample_views": [
+                                        member_name(v, row["domain_id"])
+                                        for v in offer["sample_views"]
+                                    ],
                                 }
                                 for offer in await offer_repo.list_offers(conn, row["id"])
                             ],
@@ -571,7 +673,11 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
         ],
         "glossary_terms": await _glossary_terms(conn, name_of),
         "tables": [
-            _named_by_member(_table(t, class_terms.get(int(t["id"]))), t, by_id)
+            _named_by_member(
+                _table(t, class_terms.get(int(t["id"])), _removed_source_tags(t, held_tags)),
+                t,
+                by_id,
+            )
             for t in tables
             if int(t["id"]) not in internal
         ],

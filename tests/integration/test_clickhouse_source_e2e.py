@@ -32,7 +32,14 @@ pytest.importorskip("clickhouse_connect", reason="clickhouse-connect required")
 _HOST = os.environ.get("CLICKHOUSE_HOST")
 
 from provisa.executor.pool import SourcePool  # noqa: E402
-from tests.bound_statements import authored  # noqa: E402
+from tests.bound_statements import authored, bound  # noqa: E402
+from tests.quantified import (  # noqa: E402
+    clickhouse_ddl,
+    each_asked,
+    in_postgresql,
+    named,
+    wrong_answers,
+)
 
 _SID = "ch_src_e2e"
 _TABLE = "provisa_src_e2e_widgets"
@@ -89,6 +96,50 @@ async def test_clickhouse_named_source_reads_through_source_pool(seeded):
     assert result.column_names == ["id", "name"]
     assert result.rows == [(1, "a"), (2, "b"), (3, "c")]
     await driver.close()
+
+
+@pytest.mark.requires_clickhouse_26
+@pytest.mark.asyncio
+async def test_a_write_to_a_clickhouse_source_is_answered_once_made(seeded):  # REQ-586
+    """An INSERT (its values given, or read from a query), an UPDATE and a DELETE each change the
+    table and are answered without an error."""
+    pool = SourcePool()
+    await pool.add(
+        source_id=_SID,
+        source_type="clickhouse",
+        host=_HOST or "localhost",
+        port=_port(),
+        database="default",
+        user=os.environ.get("CLICKHOUSE_USER", "default"),
+        password=os.environ.get("CLICKHOUSE_PASSWORD", ""),
+    )
+
+    async def held() -> list[tuple]:
+        read = _ch(f"SELECT id, name FROM {seeded} ORDER BY id")
+        return (await pool.execute(_SID, read)).rows
+
+    try:
+        # What ClickHouse asks of a table before it takes an UPDATE statement.
+        await pool.execute(
+            _SID,
+            _ch(
+                f"ALTER TABLE {seeded} MODIFY SETTING enable_block_number_column = 1, "
+                "enable_block_offset_column = 1"
+            ),
+        )
+        wrote = await pool.execute(_SID, _ch(f"INSERT INTO {seeded} (id, name) VALUES (4, 'd')"))
+        assert (wrote.rows, wrote.column_names) == ([], [])
+        assert await held() == [(1, "a"), (2, "b"), (3, "c"), (4, "d")]
+        await pool.execute(
+            _SID, _ch(f"INSERT INTO {seeded} (id, name) SELECT id + 4, name FROM {seeded}")
+        )
+        assert await held() == [(n, name) for n, name in enumerate("abcdabcd", start=1)]
+        await pool.execute(_SID, _ch(f"DELETE FROM {seeded} WHERE id > 3"))
+        assert await held() == [(1, "a"), (2, "b"), (3, "c")]
+        await pool.execute(_SID, _ch(f"UPDATE {seeded} SET name = 'z' WHERE id = 2"))
+        assert await held() == [(1, "a"), (2, "z"), (3, "c")]
+    finally:
+        await pool.close_all()
 
 
 @pytest.mark.requires_clickhouse_26
@@ -343,3 +394,98 @@ async def test_a_result_read_as_arrow_holds_the_row_reads_values(seeded):
         assert (type(g), g) == (type(e), e), name
         if hasattr(e, "utcoffset"):
             assert g.utcoffset() == e.utcoffset(), name
+
+
+@pytest.fixture
+def compared():
+    """The tables the quantified comparisons are asked over, on the server."""
+    import clickhouse_connect
+
+    client = clickhouse_connect.get_client(
+        host=_HOST or "localhost",
+        port=_port(),
+        username=os.environ.get("CLICKHOUSE_USER", "default"),
+        password=os.environ.get("CLICKHOUSE_PASSWORD", ""),
+    )
+    try:
+        for statement in clickhouse_ddl():
+            client.command(statement)
+        yield
+    finally:
+        client.close()
+
+
+def _refusal(refused: Exception) -> str:
+    return f"{type(refused).__name__}: {str(refused)[:400]}"
+
+
+@pytest.mark.requires_clickhouse_26
+@pytest.mark.asyncio
+async def test_a_source_answers_a_quantified_comparison_as_postgresql_does(compared):
+    """REQ-2236: each comparison with ANY, SOME and ALL says of every row, and keeps as a filter
+    and as its negation, what PostgreSQL does of the same rows."""
+    from provisa.executor.drivers.clickhouse import ClickHouseDriver
+
+    del compared
+    driver = await _driver(_port())
+
+    async def answer(statement: str, values: list) -> list[tuple] | str:
+        asked = bound(
+            named(statement), values, style=ClickHouseDriver.bind_style, dialect="clickhouse"
+        )
+        try:
+            return list((await driver.execute(asked)).rows)
+        except Exception as refused:  # noqa: BLE001 -- shown beside the answer it was to give
+            return _refusal(refused)
+
+    wrong = []
+    try:
+        for statements, values in each_asked():
+            answered = [await answer(statement, values) for statement in statements]
+            expected = await in_postgresql(statements, values)
+            wrong.append(wrong_answers(statements, expected, answered))
+    finally:
+        await driver.close()
+    assert not any(wrong), "\n".join(filter(None, wrong))
+
+
+@pytest.mark.requires_clickhouse_26
+@pytest.mark.asyncio
+async def test_a_server_engine_takes_a_bound_list_over_http_and_native_tcp(compared):
+    """REQ-2236: a bound list, a null in it, reaches the engine's server as PostgreSQL reads it
+    over each of its two protocols."""
+    from urllib.parse import quote
+
+    from provisa.federation.clickhouse_runtime import (
+        TYPED_PARAMETERS,
+        ClickHouseFederationRuntime,
+    )
+
+    del compared
+    user = quote(os.environ.get("CLICKHOUSE_USER", "default"), safe="")
+    password = quote(os.environ.get("CLICKHOUSE_PASSWORD", ""), safe="")
+    at = f"{user}:{password}@{_HOST or 'localhost'}"
+    native_port = os.environ["CLICKHOUSE_26_NATIVE_PORT"]
+    wrong = []
+    for url in (f"clickhouse://{at}:{_port()}", f"clickhouse+native://{at}:{native_port}"):
+        runtime = ClickHouseFederationRuntime.from_url(url)
+
+        def answer(
+            statement: str, values: list, runtime: ClickHouseFederationRuntime = runtime
+        ) -> list[tuple] | str:
+            asked = bound(named(statement), values, style=TYPED_PARAMETERS, dialect="clickhouse")
+            try:
+                return runtime._backend.query(*runtime._driven(asked))[0]
+            except Exception as refused:  # noqa: BLE001 -- shown beside the answer it was to give
+                return _refusal(refused)
+
+        try:
+            for statements, values in each_asked():
+                if not values:
+                    continue
+                answered = [answer(statement, values) for statement in statements]
+                expected = await in_postgresql(statements, values)
+                wrong.append(wrong_answers(statements, expected, answered))
+        finally:
+            runtime.close()
+    assert not any(wrong), "\n".join(filter(None, wrong))

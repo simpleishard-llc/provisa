@@ -209,8 +209,9 @@ def cut(tree: exp.Expr, table: dict) -> Part:
                 held += _conjuncts(inner.args.get("on"))
     pushed = [_through(c, relation) for c in held if _alone(c, alias, single)]
     # The relation's row rules hold of every row it reads, padded or not.
-    rules = [] if relation is None else relation.predicates
-    pushed += [_unqualified(c) for r in rules for c in _conjuncts(r) if _alone(c, alias, True)]
+    if relation is not None:
+        held = [c for rule in relation.predicates for c in _conjuncts(rule)]
+        pushed += [_unqualified(c) for c in held if _alone(c, relation.under, True)]
     pushed = [c for c in pushed if c is not None]
     top = _top_k(select) if not _nullable(select, join) else None
     if top is not None:
@@ -238,8 +239,7 @@ async def read(state: Any, part: Part) -> Any:
     """``part`` read from its source through the source's direct driver, as the rows a search
     table lands (``mongodb.pipeline_table.PipelineRead``)."""
     from provisa.api.org_runtime import refuse_moved
-    from provisa.core.ir_types import to_ir
-    from provisa.mongodb.pipeline_table import PipelineRead
+    from provisa.mongodb.pipeline_table import PipelineRead, landed_columns
 
     table = part.table
     refuse_moved(state, [table["source_id"]])
@@ -254,5 +254,5 @@ async def read(state: Any, part: Part) -> Any:
     columns = {c["column_name"]: c for c in table["columns"]}
     return PipelineRead(
         rows=[dict(zip(names, row)) for row in result.rows],
-        columns=[(n, to_ir(columns[n]["data_type"])) for n in names],
+        columns=landed_columns(state, [columns[n] for n in names]),
     )

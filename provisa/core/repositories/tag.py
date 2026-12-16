@@ -859,6 +859,7 @@ async def resolve_rls_rule_id(conn: "Connection", ref: RowRuleRef) -> int | None
     rules on a target, REQ-2188)."""
     from provisa.core.repositories import table as table_repo
 
+    rights = "".join(r for r in ("R", "U", "D") if r in ref.rights)
     if ref.action_name:
         target = rls_rules.c.action_name == ref.action_name
     elif ref.tag_id:
@@ -866,13 +867,16 @@ async def resolve_rls_rule_id(conn: "Connection", ref: RowRuleRef) -> int | None
     elif ref.domain_id:
         target = rls_rules.c.domain_id == ref.domain_id
     elif ref.table_id:
-        table = await table_repo.find_by_table_name(conn, ref.table_id)
+        from provisa.core.repositories.rls import stored_rule_tables
+
+        table = await table_repo.find_by_table_name(
+            conn, ref.table_id, held=await stored_rule_tables(conn, ref.role_id, rights)
+        )
         if table is None:
             return None
         target = rls_rules.c.table_id == table["id"]
     else:
         raise ValueError(f"row rule of {ref.role_id!r} names no target")
-    rights = "".join(r for r in ("R", "U", "D") if r in ref.rights)
     row = (
         await conn.execute_core(
             select(rls_rules.c.id).where(

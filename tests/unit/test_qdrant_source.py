@@ -28,6 +28,7 @@ from provisa.federation.replica_address import ReplicaRoutes
 from provisa.core.models import Column, Table
 from provisa.qdrant.fetch import QdrantConnection, QdrantSourceInvalid
 from provisa.qdrant.table import QdrantTableRefused, check_table, plan
+from tests.helpers import engine_state
 
 _URL = "https://qdrant.example.com:6333"
 
@@ -310,7 +311,7 @@ async def test_a_search_reads_the_nearest_points_with_their_scores_and_checks_th
         ),
         patch.object(QdrantConnection, "client", lambda self: client),
     ):
-        answer = await read(SimpleNamespace(), _state_table(_SEARCH, *_ARGS), {"q": [1, 0]})
+        answer = await read(engine_state(), _state_table(_SEARCH, *_ARGS), {"q": [1, 0]})
     ((kind, sent),) = client.calls
     assert kind == "query_points"
     assert (sent["collection_name"], sent["query"], sent["using"], sent["limit"]) == (
@@ -350,7 +351,7 @@ async def test_a_point_whose_payload_is_not_its_columns_type_is_refused_naming_i
         patch.object(QdrantConnection, "client", lambda self: client),
     ):
         with pytest.raises(PipelineOutputMismatch, match="column 'title', which is text"):
-            await read(SimpleNamespace(), _state_table(_SEARCH, *_ARGS), {"q": [1, 0]})
+            await read(engine_state(), _state_table(_SEARCH, *_ARGS), {"q": [1, 0]})
 
 
 async def test_a_search_with_a_ttl_of_its_own_is_landed_under_its_arguments():
@@ -361,7 +362,7 @@ async def test_a_search_with_a_ttl_of_its_own_is_landed_under_its_arguments():
     from provisa.mongodb.pipeline_table import PipelineRead
 
     table = {**_state_table(_SEARCH, *_ARGS), "cache_ttl": 300}
-    engine = MagicMock()
+    engine = MagicMock(dialect="duckdb")
     engine.land_source_table = AsyncMock()
     state = SimpleNamespace(
         hot_manager=None,
@@ -400,7 +401,7 @@ async def test_a_search_with_no_ttl_of_its_own_is_read_live_for_the_statement_al
     from provisa.mongodb.pipeline_table import PipelineRead
 
     table = _state_table(_SEARCH, *_ARGS)
-    engine = MagicMock()
+    engine = MagicMock(dialect="duckdb")
     engine.land_source_table = AsyncMock()
     state = SimpleNamespace(
         hot_manager=None,

@@ -13,7 +13,8 @@
 Each table is read whole, for every mailbox of the source, at each refresh, from Microsoft
 Graph: ``calendars`` from the mailbox's calendars; ``events`` and ``event_attendees`` from each
 calendar's ``/events`` -- single events and series masters -- and each series master's
-exceptions (``exceptionOccurrences``), never the expanded occurrences of a series;
+exceptions (``exceptionOccurrences``, which names them; each is then read by its id), never the
+expanded occurrences of a series;
 ``task_lists`` and ``tasks`` from Microsoft To Do.
 
 Whether anything changed is asked without reading the tables (:func:`change_token`): each
@@ -34,7 +35,7 @@ from typing import Any
 from urllib.parse import quote
 
 from provisa.core import canonical_mail as cm
-from provisa.microsoft365.graph import Graph
+from provisa.microsoft365.graph import Graph, GraphRefused, not_there
 from provisa.microsoft365.recurrence import to_rfc5545
 
 PROVIDER = cm.MICROSOFT
@@ -260,17 +261,34 @@ def calendars(graph: Graph, account: str) -> list[dict]:
 
 
 def _calendar_events(graph: Graph, account: str, calendar_id: str) -> Iterator[dict]:
-    """The calendar's single events and series masters, and each master's exceptions."""
+    """The calendar's single events and series masters, and each master's exceptions.
+
+    A listing does not say which occurrences of a series were cancelled or are exceptions: Graph
+    says so only of a master asked for by its id, and names each exception by id (an ``$expand``
+    with its own ``$select`` gives the id and nothing else). Each exception is then read whole."""
+    events = f"/users/{_q(account)}/events"
     base = f"/users/{_q(account)}/calendars/{_q(calendar_id)}/events"
     for item in _items(graph, base, {"$select": EVENT_FIELDS, "$top": "100"}):
-        yield item
-        if item.get("type") == "seriesMaster":
-            master = graph.get(
-                f"/users/{_q(account)}/events/{_q(item['id'])}",
-                {"$select": "id", "$expand": f"exceptionOccurrences($select={EVENT_FIELDS})"},
-                prefer=PREFER,
-            )
-            yield from master.get("exceptionOccurrences") or []
+        if item.get("type") != "seriesMaster":
+            yield item
+            continue
+        master = graph.get(
+            f"{events}/{_q(item['id'])}",
+            {
+                "$select": "id,cancelledOccurrences,exceptionOccurrences",
+                "$expand": "exceptionOccurrences",
+            },
+            prefer=PREFER,
+        )
+        yield {**item, "cancelledOccurrences": master.get("cancelledOccurrences")}
+        exceptions = master.get("exceptionOccurrences") or []
+        for answer in graph.batch_each(
+            [f"{events}/{_q(e['id'])}?$select={EVENT_FIELDS}" for e in exceptions], prefer=PREFER
+        ):
+            if not isinstance(answer, GraphRefused):
+                yield answer
+            elif not not_there(answer):  # one removed since the master named it is no row
+                raise answer
 
 
 def account_rows(graph: Graph, account: str, table: str) -> Iterator[list[dict]]:

@@ -18,7 +18,9 @@ and a moved occurrence an exception row naming its series and original start.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
+from urllib.parse import parse_qsl
 
 import pytest
 
@@ -27,6 +29,7 @@ from provisa.core.ir_arrow import arrow_schema, rows_to_batch
 from provisa.google_workspace import calendar_read
 from provisa.google_workspace import calendar_rows as google
 from provisa.microsoft365 import calendar as microsoft
+from provisa.microsoft365.graph import Answer, Graph
 from provisa.microsoft365.recurrence import RecurrenceRefused, from_rfc5545, to_rfc5545
 
 ACCOUNT = "ada@example.test"
@@ -246,9 +249,24 @@ def test_a_google_task_keeps_the_day_it_is_due():
 
 def test_only_a_cancelled_occurrence_of_a_live_series_is_a_google_row():
     """Google answers ``cancelled`` for an event deleted outright too; that is not a row."""
-    assert calendar_read._live({"status": "cancelled", "recurringEventId": "s"})
-    assert not calendar_read._live({"status": "cancelled"})
-    assert calendar_read._live({"status": "confirmed"})
+    cancelled = {"id": "c", "status": "cancelled", "recurringEventId": "s"}
+    gone = {"id": "gone", "status": "cancelled"}
+    single = {"id": "single", "status": "confirmed"}
+    series = {"id": "s", "status": "confirmed", "recurrence": ["RRULE:FREQ=DAILY"]}
+
+    class Api:
+        def __init__(self, *page: dict) -> None:
+            self.page = list(page)
+
+        async def events(self, _calendar_id: str):
+            yield self.page
+
+    async def live(*page: dict) -> set[str]:
+        batches = calendar_read._live_events(Api(*page), "primary")  # type: ignore[arg-type]
+        return {item["id"] async for batch in batches for item in batch}
+
+    assert asyncio.run(live(cancelled, gone, single, series)) == {"c", "single", "s"}
+    assert asyncio.run(live(cancelled, gone, single)) == {"single"}
 
 
 def test_a_microsoft_series_renders_its_pattern_as_one_rrule():
@@ -264,6 +282,82 @@ def test_a_microsoft_series_renders_its_pattern_as_one_rrule():
     assert (series["is_reminder_on"], series["reminder_minutes_before_start"]) == (True, 15)
     assert (exception["kind"], exception["series_id"]) == ("exception", "mseries")
     assert exception["original_start_at"] == dt.datetime(2026, 11, 10, 14, tzinfo=dt.UTC)
+
+
+class _SeriesGraph:
+    """Graph over one calendar holding one series, answering as Graph does: the calendar's
+    listing names no cancelled occurrence; the master asked for by id does, when it is
+    selected, and gives each exception with its id and only those properties the request
+    selects of the MASTER (event-get, "Get a series master event expanded")."""
+
+    def __init__(self, *, removed_since: bool = False) -> None:
+        self.removed_since = removed_since
+
+    def _event(self, item: dict, query: dict[str, str]) -> dict:
+        wanted = set(query["$select"].split(","))
+        out = {k: v for k, v in item.items() if k == "id" or k in wanted}
+        if item is M_SERIES:
+            if "cancelledOccurrences" in wanted:
+                out["cancelledOccurrences"] = ["OID.mseries.2026-12-08"]
+            if query.get("$expand", "").startswith("exceptionOccurrences"):
+                out["exceptionOccurrences"] = [
+                    {k: v for k, v in M_EXCEPTION.items() if k == "id" or k in wanted}
+                ]
+        return out
+
+    def _get(self, path: str, query: dict[str, str]) -> Answer:
+        if path.endswith("/calendars"):
+            return Answer(200, {}, {"value": [M_CALENDAR]})
+        if path.endswith("/calendars/cal1/events"):
+            return Answer(200, {}, {"value": [M_SERIES]})
+        if path.endswith("/events/mseries"):
+            return Answer(200, {}, self._event(M_SERIES, query))
+        if path.endswith("/events/mexception") and not self.removed_since:
+            return Answer(200, {}, self._event(M_EXCEPTION, query))
+        error = {"code": "ErrorItemNotFound", "message": "The specified object was not found."}
+        return Answer(404, {}, {"error": error})
+
+    def send(self, method, url, params, headers, body) -> Answer:
+        path = url.split("/v1.0", 1)[1]
+        if path == "/$batch":
+            responses = []
+            for request in body["requests"]:
+                asked, _, query = request["url"].partition("?")
+                answer = self._get(asked, dict(parse_qsl(query)))
+                responses.append(
+                    {"id": request["id"], "status": answer.status, "body": answer.body}
+                )
+            return Answer(200, {}, {"responses": responses})
+        return self._get(path, dict(params or {}))
+
+
+def _series_rows(graph: _SeriesGraph) -> dict[str, dict]:
+    read = microsoft.account_rows(Graph(graph.send, lambda: "token"), ACCOUNT, "events")
+    return {row["id"]: row for batch in read for row in batch}
+
+
+def test_a_moved_microsoft_occurrence_is_read_whole():
+    """Graph gives a master's exceptions by id, without what the request does not select of
+    the master: each is an exception row with its title, its series and its original start."""
+    moved = _series_rows(_SeriesGraph())["mexception"]
+    assert (moved["kind"], moved["title"], moved["series_id"]) == (
+        "exception",
+        "Review (moved)",
+        "mseries",
+    )
+    assert moved["original_start_at"] == dt.datetime(2026, 11, 10, 14, tzinfo=dt.UTC)
+    assert moved["start_at"] == dt.datetime(2026, 11, 11, 14, tzinfo=dt.UTC)
+
+
+def test_a_microsoft_series_names_its_cancelled_occurrences():
+    """Graph names them only where the master is asked for by its id, never in a listing."""
+    master = _series_rows(_SeriesGraph())["mseries"]
+    assert (master["kind"], master["title"]) == ("series_master", "Review")
+    assert master["cancelled_occurrences"] == ["OID.mseries.2026-12-08"]
+
+
+def test_an_exception_removed_while_the_calendar_is_read_is_no_row():
+    assert set(_series_rows(_SeriesGraph(removed_since=True))) == {"mseries"}
 
 
 def test_a_microsoft_task_keeps_its_due_time_and_reminder():

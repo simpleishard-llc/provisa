@@ -28,9 +28,12 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from provisa.core import request_deadline
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import NAMED, BindStyle, BoundStatement
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.result import QueryResult
+from provisa.executor.statement_cancel import sqlalchemy_cancel
 
 
 def _executable(statement: BoundStatement, style: BindStyle) -> tuple[Any, dict[str, Any]]:
@@ -81,7 +84,7 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         user: str,
         password: str,
         min_pool: int = 1,
-        max_pool: int = 5,
+        max_pool: int = SOURCE_POOL_MAX,
     ) -> None:
         from sqlalchemy import create_engine
         from sqlalchemy.engine import URL
@@ -116,7 +119,11 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         executable, bind = _executable(statement, self.bind_style)
         if self._drivername.startswith("sqlite") and statement.writes:
             return self._write_sqlite(executable, bind)
-        with engine.begin() as conn:  # begin() commits on success, rolls back on error
+        # begin() commits on success, rolls back on error
+        with (
+            engine.begin() as conn,
+            request_deadline.cancel_on_deadline(sqlalchemy_cancel(conn)),
+        ):
             result = _run_on(conn, executable, bind)
             if result.returns_rows:
                 rows = [tuple(row) for row in result.fetchall()]
@@ -143,14 +150,15 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         try:
             with engine.begin() as conn:
                 conn.exec_driver_sql("PRAGMA busy_timeout = 0")
-                result = _run_on(conn, executable, bind)
-                if result.returns_rows:
-                    rows = [tuple(row) for row in result.fetchall()]
-                    return QueryResult(rows=rows, column_names=list(result.keys()))
-                rowcount = result.rowcount
-                return QueryResult(
-                    rows=[], column_names=[], rowcount=rowcount if rowcount >= 0 else None
-                )
+                with request_deadline.cancel_on_deadline(sqlalchemy_cancel(conn)):
+                    result = _run_on(conn, executable, bind)
+                    if result.returns_rows:
+                        rows = [tuple(row) for row in result.fetchall()]
+                        return QueryResult(rows=rows, column_names=list(result.keys()))
+                    rowcount = result.rowcount
+                    return QueryResult(
+                        rows=[], column_names=[], rowcount=rowcount if rowcount >= 0 else None
+                    )
         except exc.OperationalError as failed:
             if "database is locked" in str(failed.orig):
                 raise FileLocked(self._shown) from None
@@ -189,17 +197,16 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
 class SqlAlchemyResultStream(DirectResultStream):  # REQ-1190
     """One statement's result read a batch at a time from a ``stream_results`` connection. A read
     to its end closes the connection back to its pool; one closed early, failed, or cut by the
-    request's deadline has its statement cancelled where the DBAPI cursor can be, and the
+    request's deadline has its statement cancelled through its driver, and the
     connection invalidated (its protocol state is unknown) -- never pooled again."""
 
     def __init__(self, engine: Any, executable: Any, bind: dict[str, Any]) -> None:  # noqa: ANN401
-        from provisa.core import request_deadline
-
         self.column_names = []
         self.column_types = None
         self._conn: Any = engine.connect().execution_options(stream_results=True)
         self._result: Any = None
         try:
+            self._cancel = sqlalchemy_cancel(self._conn)
             with request_deadline.cancel_on_deadline(self._cancel):
                 self._result = _run_on(self._conn, executable, bind)
             if not self._result.returns_rows:
@@ -209,14 +216,6 @@ class SqlAlchemyResultStream(DirectResultStream):  # REQ-1190
         except BaseException:
             self._release(completed=False)
             raise
-
-    def _cancel(self) -> None:
-        """Stop a statement still sending rows, through the DBAPI cursor's own cancel where the
-        driver offers one (trino, psycopg2, hdbcli...); otherwise invalidating the connection on
-        release ends it."""
-        cancel = getattr(getattr(self._result, "cursor", None), "cancel", None)
-        if callable(cancel):
-            cancel()
 
     def _release(self, *, completed: bool) -> None:
         conn, self._conn = self._conn, None
@@ -228,10 +227,9 @@ class SqlAlchemyResultStream(DirectResultStream):  # REQ-1190
                 result.close()
             conn.close()
             return
-        cancel = getattr(getattr(result, "cursor", None), "cancel", None)
         try:
-            if callable(cancel):
-                cancel()
+            if result is not None:
+                self._cancel()
         except Exception:  # noqa: BLE001 — the connection is invalidated whatever the cancel did
             pass
         finally:
@@ -240,8 +238,6 @@ class SqlAlchemyResultStream(DirectResultStream):  # REQ-1190
 
     # Async only for the DirectResultStream awaitable contract; fetches synchronously in-thread.
     async def fetch(self, size: int) -> list[tuple]:
-        from provisa.core import request_deadline
-
         result = self._result
         if result is None:
             return []

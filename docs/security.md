@@ -561,6 +561,21 @@ Role mapping: identity claims → Provisa role via configurable rules. The `assi
 
 A superuser configured in `provisa.yaml` (username plus a password from an env secret) always receives the admin role and all capabilities regardless of the configured provider, a bootstrap path for initial setup.
 
+### When a change takes hold
+
+Taking away a role grant, a membership, an account or a personal access token holds for every new request within 5 seconds of the save. So does a change that gives access. It is the same on every surface, worker and instance, and no setting changes it.
+
+- **Requests already running** finish under the rights they began with.
+- **Open pgwire and Bolt connections** are checked before each statement. A connection whose roles changed goes on with the ones its user now holds, and keeps its prepared statements. A result or cursor it was still reading ends with an error that says so; run the statement again. A connection whose account, token, membership or named role is gone is closed with "not permitted".
+- **A result fetched in parts** is checked again when a later request asks for more rows (a pgwire `Execute` after a `Sync`, a `FETCH` from a cursor).
+- **Running subscriptions and Kafka sinks** check their owner's access every 30 seconds.
+- **A worker that cannot reach the control plane** for 5 seconds refuses requests until it can. An open connection is told to try again and stays open. It is told the same while its worker loads a role created moments ago.
+- **A grant or token with an expiry** ends at that instant. An open pgwire or Bolt connection that signed in with a token (a personal access token, a Provisa session token or an identity provider's) is closed at its next statement after the token expires, and the error says it expired. A password has no expiry.
+
+A role's own definition and its row filters are part of the model. A change to them applies when each worker loads the model, within the [settings reload interval](environments.md#changing-the-model-of-a-running-server).
+
+Accounts at an external identity provider are that provider's. Disabling one there stops the next sign-in. A pgwire or Bolt connection already open goes on until the token it signed in with expires, or, signed in with a password, until it disconnects. A session token works until it expires. To stop either sooner, remove the user's membership or grants in Provisa.
+
 ### Surfaces and credentials
 
 Every surface signs callers in through the same provider, so a credential that works on one works on all of them, wherever the protocol has a place to carry it.
@@ -783,6 +798,15 @@ The hook fires only when a query touches a scoped table or source, so every othe
 | `sources[].approval_hook: true` | All tables on that source trigger the hook |
 | `tables[].approval_hook: true` | That table triggers the hook |
 
+The flag of a table or a source is also set in the admin UI, as **Requires approval**:
+
+- For a table, on the **API** section of its form. It needs `table_registration`.
+- For a source, on the **Governance** section of its form. It needs `source_registration`.
+
+The table form says when its source's flag or `scope: all` already covers the table. Both forms say when no hook is configured. A flag set before then is kept, and applies once a hook is configured. The hook itself is set only in the configuration.
+
+A saved flag takes effect at once, as an applied configuration does, and is recorded in the change history. In the admin API it is `approvalHook` on `tables`, `sources`, `updateTable`, `createSource`, `updateSource` and `updateSourceAllowedDomains`; see [Admin GraphQL](admin-graphql.md). A save that leaves it out keeps the stored flag, and null is refused.
+
 A covered table triggers the hook on every protocol, for reads and writes, and when it is read through a view. Rows pushed to `POST /data/ingest/{source}/{table}` are asked for before any is written. A statement that reads no registered table, such as `SELECT 1`, is not asked for.
 
 While a hook is set, nothing Provisa keeps is answered without asking. A repeat of a prepared statement is asked for again, and so is a request whose answer is in the response cache. In an environment whose mutations are Reversible, a mutation is asked for once, as a `mutation`. The read of the rows it would change is part of it, holds the same added filter, and is not asked for again.
@@ -825,6 +849,29 @@ message ApprovalResponse {
 ```
 
 The gRPC channel is persistent, with one channel per Provisa instance reused across all calls to that hook endpoint.
+
+#### Keeping the connection open
+
+Each question sent over `webhook` or `unix_socket` carries a new random id in the header `X-Provisa-Question-Id`. Return it in the same header of the answer, and Provisa keeps the connection for later questions instead of opening one each time. For a Flask service, where `is_allowed` is your policy:
+
+```python
+@app.post("/evaluate")
+def evaluate():
+    return {"approved": is_allowed(request.json)}, {"X-Provisa-Question-Id": request.headers["X-Provisa-Question-Id"]}
+```
+
+Returning the header is optional:
+
+| The answer's `X-Provisa-Question-Id` | Effect |
+| -------- | -------- |
+| The id of the question | The answer is used, and the connection is kept |
+| Absent | The answer is used, and the connection is closed |
+| Any other id, on a kept connection | The answer is not used, the connection is closed, and Provisa asks the question again on a new connection |
+| Any other id, on a new connection | The answer is not used, and the `fallback` policy applies |
+
+Return the id on every answer or on none, once and unchanged: an answer that repeats it, or changes its case, does not name the question. An answer without it on a kept connection is not used, and Provisa asks the question again on a new connection. It also asks again when the service closed a kept connection before answering, so your service may see the same question twice.
+
+A kept connection is not used again after 30 seconds without a question, or once it is 60 seconds old. A change of the service's address or certificate is noticed within that time. The certificate authorities Provisa trusts are read once, so restart Provisa after you change them.
 
 ### Request / Response
 
@@ -924,6 +971,8 @@ auth:
 ```
 
 On timeout or transport error, the `fallback` policy applies. The default timeout is 500 ms, so a hook that takes longer to answer has not answered. With `fallback: allow`, such a request then runs as if the hook had approved it, with no added filter, even if the hook would have denied it. Set `timeout_ms` above the slowest answer you expect, or keep `fallback: deny`.
+
+A request also has its own time limit, set for the protocol it came on. If that passes before the hook has answered, the request ends with its timeout: the late answer is not used, and neither is the `fallback` policy.
 
 A circuit breaker keeps a slow hook endpoint from holding up every request. It opens after 5 consecutive failures, and the `fallback` policy answers while it is open. After 30 seconds one call is let through as a trial: if it succeeds the breaker closes, and if it fails the breaker opens for another 30 seconds.
 

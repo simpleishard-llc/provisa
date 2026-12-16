@@ -38,6 +38,7 @@ from provisa.codesource.discovery import declared_columns
 from provisa.codesource.manifest import discovered_handlers
 from provisa.compiler.naming import apply_sql_name
 from provisa.openapi import code_source as oc
+from tests.helpers import engine_state
 
 pytestmark = pytest.mark.unit
 
@@ -425,7 +426,7 @@ async def test_a_generated_table_reads_the_rows_the_existing_source_reads(
 ):
     manifest = prepared.manifest
     table = apply_sql_name(operation)
-    read = await code_table.read(None, _table(manifest, table), inputs)
+    read = await code_table.read(engine_state(), _table(manifest, table), inputs)
     columns = [f.name for f in manifest.types[f"{table}Row"].fields]
     existing = await _existing_rows(code.api.url, operation, table, inputs)
     assert existing, "the fixture answers rows"
@@ -433,7 +434,9 @@ async def test_a_generated_table_reads_the_rows_the_existing_source_reads(
 
 
 async def test_status_is_sent_as_the_query_parameter_a_statement_binds(prepared, code):
-    await code_table.read(None, _table(prepared.manifest, "list_pets"), {"status": "sold"})
+    await code_table.read(
+        engine_state(), _table(prepared.manifest, "list_pets"), {"status": "sold"}
+    )
     assert ("GET", "/pets", {"status": ["sold"]}, None) in code.api.calls
 
 
@@ -471,7 +474,7 @@ async def test_a_generated_command_answers_as_the_existing_command_answers(prepa
 async def test_a_join_sends_its_keys_to_the_lookup_in_batches_of_its_max_items(prepared, code):
     sets = [{"id": i} for i in (1, 2, 3, 4, 5)]
     read = await code_table.read_each(
-        None, _table(prepared.manifest, "list_pets"), sets, joined=True
+        engine_state(), _table(prepared.manifest, "list_pets"), sets, joined=True
     )
     assert sorted((r["id"], r["name"]) for r in read.rows) == [(i, f"pet{i}") for i in range(1, 6)]
     lookups = [c[2]["ids"] for c in code.api.calls if c[1] == "/pets/lookup"]
@@ -481,7 +484,7 @@ async def test_a_join_sends_its_keys_to_the_lookup_in_batches_of_its_max_items(p
 
 
 async def test_a_key_given_as_an_input_is_read_through_the_lookup(prepared, code):
-    read = await code_table.read(None, _table(prepared.manifest, "list_pets"), {"id": 3})
+    read = await code_table.read(engine_state(), _table(prepared.manifest, "list_pets"), {"id": 3})
     assert [(r["id"], r["name"]) for r in read.rows] == [(3, "pet3")]
     assert [c[1:3] for c in code.api.calls] == [("/pets/lookup", {"ids": ["3"]})]
 
@@ -491,7 +494,7 @@ async def test_a_key_given_with_another_input_is_refused_by_name(prepared):
         Exception, match="its key id is read by findPetsByIds, which takes none of status"
     ):
         await code_table.read(
-            None, _table(prepared.manifest, "list_pets"), {"id": 3, "status": "sold"}
+            engine_state(), _table(prepared.manifest, "list_pets"), {"id": 3, "status": "sold"}
         )
 
 

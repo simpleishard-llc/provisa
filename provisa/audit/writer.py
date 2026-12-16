@@ -54,6 +54,7 @@ import asyncio
 import atexit
 import contextvars
 import hashlib
+import json
 import logging
 import os
 import threading
@@ -214,11 +215,20 @@ class AuditRecord:
         row_count: int | None,
         region: str | None,
         cache_age: int | None,
+        cache_reads: str | None,
     ) -> "AuditRecord":
         """This record, made before its request's outcome was known, with that outcome. Called by
         the queue on the writer's thread. ``region`` None: the region this record names.
         ``cache_age``: how old the rows are, in seconds, when the response cache answered it
-        (``provenance.data_age``); None: what this record says."""
+        (``provenance.data_age``); None: what this record says. ``cache_reads``: what each
+        statement the record is of was read from for that answer, a list, as the JSON its entry
+        keeps (``cache.store.CachedResult.reads``)."""
+        from provisa.audit.provenance import cached_age
+
+        data_age = self.data_age
+        if cache_age is not None:
+            assert cache_reads is not None  # the adapter gives both, or neither (hit.rs)
+            data_age = cached_age(cache_age, json.loads(cache_reads))
         return replace(
             self,
             user_id=user_id,
@@ -228,7 +238,7 @@ class AuditRecord:
             trace_id=trace_id,
             row_count=row_count,
             region=self.region if region is None else region,
-            data_age=self.data_age if cache_age is None else {"cache_age_seconds": cache_age},
+            data_age=data_age,
         )
 
     @property

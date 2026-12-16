@@ -134,6 +134,7 @@ query SourcesQuery {
     sentinelPath
     downloadFrom
     freshnessGate
+    approvalHook
     maxLiveConcurrency
     gqlNamingConvention
     path
@@ -503,6 +504,7 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     productIds
     enableAggregates
     enableGroupBy
+    approvalHook
     canDeployToDb
     writeOps
     modelingRole
@@ -976,6 +978,26 @@ query AvailableColumnsMetadata($sourceId: String!, $schemaName: String!, $tableN
     isPrimaryKey
     path
     suppliedTags
+  }
+}
+
+query TextProposal($sourceId: String!, $schemaName: String!, $tableName: String!) {
+  textProposal(sourceId: $sourceId, schemaName: $schemaName, tableName: $tableName) {
+    status
+    error
+    columns {
+      name
+      prose
+      reason
+      values
+      words
+      different
+      found
+    }
+    key
+    suggestedKey
+    updatesFollowed
+    suggestedTimestamp
   }
 }
 
@@ -1553,6 +1575,14 @@ query HoldOnFailingChecksSource {
   holdOnFailingChecksSource
 }
 
+# REQ-204: whether an approval hook is in force, for the table and source forms' approval flag.
+query ApprovalHook {
+  approvalHook {
+    configured
+    coversAll
+  }
+}
+
 query Calendars {
   calendars {
     name
@@ -1841,8 +1871,16 @@ mutation UpdateTableNaming($tableId: Int!, $gqlNamingConvention: String) {
   }
 }
 
-mutation UpdateSourceAllowedDomains($sourceId: String!, $allowedDomains: [String!]!) {
-  updateSourceAllowedDomains(sourceId: $sourceId, allowedDomains: $allowedDomains) {
+mutation UpdateSourceAllowedDomains(
+  $sourceId: String!
+  $allowedDomains: [String!]!
+  $approvalHook: Boolean!
+) {
+  updateSourceAllowedDomains(
+    sourceId: $sourceId
+    allowedDomains: $allowedDomains
+    approvalHook: $approvalHook
+  ) {
     ...MutationResult
   }
 }

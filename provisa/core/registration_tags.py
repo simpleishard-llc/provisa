@@ -40,7 +40,14 @@ REQ-2282, REQ-1923 (amended 2026-12-12): a connector that reads an application s
 ``natural_language`` for its prose columns (:func:`on_columns`), so its text is embedded, scanned
 for entities and found by text search with no further step. What a source supplies is shown before
 the table is registered (:func:`offered`), and a registration may keep only some of it
-(:func:`keeping`).
+(:func:`keeping`). A branded source's are its brand's (``SourceDescriptor.brand_tags``). An
+application whose tables are the customer's own tags by the field type its connector gives
+(:func:`prose_by_field_type`). Which
+source types and brands are applications is listed in ``provisa.sources.applications``.
+
+What the source supplied is recorded on the table (``registered_tables.source_tags``), so a
+configuration written from the store names each tag of it that is no longer held
+(``removed_source_tags``) and loading it into another store does not put that tag back.
 """
 
 # Requirements: REQ-2141, REQ-1387, REQ-1375, REQ-1923, REQ-2282
@@ -49,7 +56,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from provisa.compiler.sql_types import is_integer_type
 from provisa.core.class_identifiers import IDENTIFIER_TAG
@@ -194,6 +201,52 @@ class SuppliedTags:
         """The columns supplied the technical tag."""
         return frozenset(c for c, tags in self.columns.items() if EXCLUDING_TAG in tags)
 
+    def without(self, removed: "SuppliedTags") -> "SuppliedTags":
+        """These tags less those of ``removed``."""
+        columns = {
+            column: tuple(t for t in tags if t not in removed.columns.get(column, ()))
+            for column, tags in self.columns.items()
+        }
+        return SuppliedTags(
+            table=tuple(t for t in self.table if t not in removed.table),
+            columns={column: tags for column, tags in columns.items() if tags},
+        )
+
+    def recorded_with(self, removed: "SuppliedTags") -> dict[str, Any] | None:
+        """``registered_tables.source_tags``: these tags and those of ``removed``, which a
+        configuration named as removed before the source's were applied; None when there are
+        none."""
+        added = removed.without(self)
+        columns = {
+            column: [*self.columns.get(column, ()), *added.columns.get(column, ())]
+            for column in (*self.columns, *(c for c in added.columns if c not in self.columns))
+        }
+        table = [*self.table, *added.table]
+        return {"table": table, "columns": columns} if table or columns else None
+
+
+def recorded(source_tags: Mapping[str, Any] | None) -> SuppliedTags:
+    """The tags a stored table's ``source_tags`` records; none where it records none."""
+    if source_tags is None:
+        return SuppliedTags()
+    return SuppliedTags(
+        table=tuple(source_tags["table"]),
+        columns={column: tuple(tags) for column, tags in source_tags["columns"].items()},
+    )
+
+
+def removed_by(table: object) -> SuppliedTags:
+    """The tags ``table`` (a Table a configuration declares) says were removed
+    (``removed_source_tags``, its own and each column's)."""
+    return SuppliedTags(
+        table=tuple(getattr(table, "removed_source_tags", ())),
+        columns={
+            c.name: tuple(c.removed_source_tags)
+            for c in getattr(table, "columns", [])
+            if getattr(c, "removed_source_tags", None)
+        },
+    )
+
 
 def on_table_and_columns(table: object, tag_id: str) -> SuppliedTags:
     """``tag_id`` on ``table`` (a Table being registered) and on each of its columns but its
@@ -213,14 +266,107 @@ def on_columns(table: object, tag_id: str, names: "Iterable[str]") -> SuppliedTa
     return SuppliedTags(columns={name: (tag_id,) for name in names if name in registered})
 
 
+#: In a declaration of prose, the fields that are prose on whichever of the application's tables
+#: has them.
+ANY_TABLE = "*"
+
+
+def declared_prose(
+    table: Any, prose: Mapping[str, tuple[str, ...]], kind: str | None
+) -> SuppliedTags:
+    """REQ-2282: ``natural_language`` on each column of ``table`` (a Table being registered) that
+    its application declares prose. ``prose`` names the application's fields, as the application
+    spells them, by what its tables are told apart by (a table's name, an API's row type), and
+    under :data:`ANY_TABLE` those of every table; ``kind`` is which one ``table`` is, None for one
+    the application does not name. A column is a field by its name under the naming authority
+    (``bodyText`` is ``body_text``); a table's parameter, named ``_nf_<name>``, is none."""
+    from provisa.compiler.naming import apply_sql_name
+
+    fields = (*prose.get(ANY_TABLE, ()), *(prose.get(kind, ()) if kind is not None else ()))
+    wanted = {apply_sql_name(field) for field in fields}
+    return on_columns(
+        table,
+        PROSE_TAG,
+        [c.name for c in table.columns if apply_sql_name(c.name) in wanted],
+    )
+
+
+class FieldTypeNotGiven(ValueError):
+    """A column of a table whose prose is told by field type has no field type given for it."""
+
+    code = "tag.field_type_not_given"
+
+    def __init__(self, table_name: str, columns: "list[str]") -> None:
+        super().__init__(
+            f"table {table_name!r}: no field type is given for columns {columns}, so whether they "
+            "are prose cannot be told"
+        )
+        self.params = {"table": table_name, "columns": columns}
+
+
+def prose_by_field_type(
+    table: Any, field_types: Mapping[str, str], prose_types: "Iterable[str]"
+) -> SuppliedTags:
+    """REQ-2282: ``natural_language`` on each column of ``table`` (a Table being registered) whose
+    field type, as its application names it and its connector gives it (``field_types``, by
+    column name), is one of ``prose_types`` (``provisa.sources.applications.PROSE_FIELD_TYPES``):
+    for an application whose tables are the customer's own. The type is compared as the
+    application spells it. A column with no field type given is refused by name; a table's
+    parameter (``_nf_<name>``) needs none and takes no tag."""
+    prose = frozenset(prose_types)
+    columns = [
+        c.name
+        for c in table.columns
+        if getattr(c, "native_filter_type", None) is None and not c.name.startswith("_nf_")
+    ]
+    untyped = [name for name in columns if name not in field_types]
+    if untyped:
+        raise FieldTypeNotGiven(table.table_name, untyped)
+    return on_columns(table, PROSE_TAG, [name for name in columns if field_types[name] in prose])
+
+
+async def supplied_by_source(
+    conn: "Connection", source_type: str, table: Any, manifest: Any
+) -> SuppliedTags | None:
+    """What the saved source of ``table`` (a Table being registered), of ``source_type``, supplies
+    for it: its brand's tags where the type carries brands, the type's otherwise (``manifest``: a
+    code source's code, as ``SourceDescriptor.supplied_tags`` takes it). None where the type
+    answers None."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import sources
+    from provisa.core.source_type_descriptor import descriptor
+
+    declared = descriptor(source_type)
+    if declared.brand_tags is not None:
+        source = (
+            await conn.execute_core(
+                select(sources.c.path, sources.c.federation_hints).where(
+                    sources.c.id == table.source_id
+                )
+            )
+        ).one()
+        return declared.brand_tags(table, source)
+    if declared.supplied_tags is None:
+        return SuppliedTags()
+    return declared.supplied_tags(table, manifest)
+
+
 def offered(source_type: str, table: object) -> SuppliedTags:
     """The tags a source of ``source_type`` supplies for ``table`` (its source_id, schema_name,
-    table_name and columns), as registering it would apply them. None of a code source, whose
-    tags are its code's and are the table's own (``provisa.codesource.table``)."""
+    table_name and columns), as registering it would apply them, its brand's apart
+    (:func:`offered_by`). None of a code source, whose tags are its code's and are the table's
+    own (``provisa.codesource.table``)."""
     from provisa.core.source_type_descriptor import descriptor
 
     hook = descriptor(source_type).supplied_tags
     supplied = None if hook is None else hook(table, None)
+    return SuppliedTags() if supplied is None else supplied
+
+
+async def offered_by(conn: "Connection", source_type: str, table: object) -> SuppliedTags:
+    """:func:`offered` for a table of a saved source, its brand's tags included."""
+    supplied = await supplied_by_source(conn, source_type, table, None)
     return SuppliedTags() if supplied is None else supplied
 
 

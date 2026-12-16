@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -32,7 +33,7 @@ import pytest
 import uvicorn
 
 from provisa.api import demo_template_prepare as prepare
-from provisa.api.demo_tier_watch import TierWatch, machine_memory
+from provisa.api.demo_tier_watch import FROZE, TierWatch, machine_memory, peak_resident
 
 pytestmark = pytest.mark.unit
 
@@ -120,9 +121,11 @@ def test_a_tier_that_stops_answering_writes_its_threads_though_one_keeps_the_gil
         with TierWatch(
             base,
             process,
+            tmp_path / FROZE,
             ask_every=0.05,
             answer_within=0.3,
             memory=lambda: dict(_MEMORY),
+            peak=lambda pid: 4321,
             say=said.append,
         ):
             deadline = time.monotonic() + 30
@@ -134,7 +137,36 @@ def test_a_tier_that_stops_answering_writes_its_threads_though_one_keeps_the_gil
         process.wait(timeout=60)
     silent = [line for line in said if "has not answered for" in line]
     assert silent and "'MemAvailable': 900" in silent[0]
-    assert "least available: {'MemTotal': 16000, 'MemAvailable': 900}" in said[-1]
+    assert "least available: {'MemTotal': 16000, 'MemAvailable': 900}" in said[-2]
+    longest = re.fullmatch(
+        r"the tier's peak resident memory: 4321 MiB; its longest wait for an answer: ([\d.]+)s",
+        said[-1],
+    )
+    assert longest and float(longest[1]) >= 0.3
+    assert (tmp_path / FROZE).read_text().splitlines() == silent
+
+
+def test_a_tier_that_answers_records_no_freeze(tier, tmp_path):
+    said: list[str] = []
+    alive = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        with TierWatch(
+            tier,
+            alive,
+            tmp_path / FROZE,
+            ask_every=0.05,
+            answer_within=5.0,
+            memory=lambda: dict(_MEMORY),
+            peak=lambda pid: 4321,
+            say=said.append,
+        ):
+            time.sleep(0.5)
+    finally:
+        alive.kill()
+        alive.wait(timeout=60)
+    assert not (tmp_path / FROZE).exists()
+    assert len(said) == 3, said
+    assert "peak resident memory: 4321 MiB" in said[-1]
 
 
 def test_the_machines_memory_is_read_from_proc(tmp_path: Path):
@@ -146,3 +178,11 @@ def test_the_machines_memory_is_read_from_proc(tmp_path: Path):
         "oom_kill": 1,
         "pgmajfault": 42,
     }
+
+
+def test_the_tiers_peak_memory_is_read_from_proc_and_is_none_once_it_exited(tmp_path: Path):
+    (tmp_path / "7").mkdir()
+    (tmp_path / "7" / "status").write_text("Name:\tpython\nVmHWM:\t 4194304 kB\n")
+    (tmp_path / "8").mkdir()
+    (tmp_path / "8" / "status").write_text("Name:\tpython\nState:\tZ (zombie)\n")
+    assert [peak_resident(pid, tmp_path) for pid in (7, 8, 9)] == [4096, None, None]

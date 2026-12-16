@@ -98,6 +98,7 @@ def _source(source_id: str, kind: str) -> SimpleNamespace:
         federation_hints={},
         mapping={},
         max_live_concurrency=None,  # REQ-1909: a source always carries its cap
+        pool_max=10,  # REQ-1909: a source always carries its pool
         download_from=None,  # REQ-1997: a source always carries it
         replicate=None,
         load_protected=False,
@@ -206,6 +207,7 @@ def test_a_source_registered_after_boot_is_reachable_on_the_next_query():
             "base_url": None,
             "mapping": {},
             "max_live_concurrency": None,  # REQ-1909: a sources row always carries it
+            "pool_max": 10,  # REQ-1909: a sources row always carries it
             "download_from": None,  # REQ-1997: a sources row always carries it
         }
     }
@@ -267,6 +269,15 @@ def test_the_single_org_guard_still_runs_on_every_query():
         current_org.reset(token)
 
 
+def _clock(monkeypatch, module) -> list[float]:
+    """A clock the test moves, for ``module`` alone. Replacing ``time.monotonic`` itself moved it
+    for every thread of the process: one that began a wait on a clock ahead of the machine's was
+    held until the machine's caught up, long after the test."""
+    now = [1000.0]
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    return now
+
+
 class _DriverDown(Exception):
     """A driver error: the source is offline, not unreachable by design."""
 
@@ -277,8 +288,7 @@ def test_a_driver_error_is_retried_once_the_retry_interval_has_passed(monkeypatc
     statements in between do not each attempt it again: the walk waits its retry interval."""
     from provisa.federation import native_backend
 
-    clock = [1000.0]
-    monkeypatch.setattr(native_backend.time, "monotonic", lambda: clock[0])
+    clock = _clock(monkeypatch, native_backend)
 
     class _FlakyRuntime(_Runtime):
         down = True
@@ -317,8 +327,7 @@ def test_a_failure_that_recurs_unchanged_is_logged_once(monkeypatch, caplog):
 
     from provisa.federation import native_backend
 
-    clock = [1000.0]
-    monkeypatch.setattr(native_backend.time, "monotonic", lambda: clock[0])
+    clock = _clock(monkeypatch, native_backend)
     reason = ["No version was provided and no version-hint could be found"]
 
     class _NoMetadataRuntime(_Runtime):
@@ -353,8 +362,7 @@ async def test_a_table_left_unattached_while_its_server_started_is_attached_once
     from provisa.federation import native_backend
     from provisa.federation.pgwire_replica import SourceStillStartingError
 
-    clock = [1000.0]
-    monkeypatch.setattr(native_backend.time, "monotonic", lambda: clock[0])
+    _clock(monkeypatch, native_backend)
 
     class _ColdRuntime(_Runtime):
         starting = True
@@ -383,8 +391,7 @@ async def test_a_source_that_was_not_starting_waits_its_retry_interval(monkeypat
     that server serves; an offline source's driver error keeps its retry interval."""
     from provisa.federation import native_backend
 
-    clock = [1000.0]
-    monkeypatch.setattr(native_backend.time, "monotonic", lambda: clock[0])
+    _clock(monkeypatch, native_backend)
 
     class _DownRuntime(_Runtime):
         def attach_source(self, source) -> None:

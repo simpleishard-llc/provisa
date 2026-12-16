@@ -109,6 +109,7 @@ async def test_a_slow_live_landing_does_not_delay_another_templates_readiness(mo
     monkeypatch.setattr(demo_templates, "demo_environments", lambda _directory: [])
     monkeypatch.setattr(demo_templates, "seeding_release", lambda: False)
     monkeypatch.setattr(demo_templates, "_replica_progress", _all_landed)
+    monkeypatch.setattr(demo_templates, "build_entities", _none_failed)
     monkeypatch.setattr(demo_templates, "profile_template", _none_failed)
     monkeypatch.setattr(demo_templates, "scan_template", _none_failed)
     monkeypatch.setattr(demo_templates, "_ready_hooks", [])

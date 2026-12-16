@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from provisa.federation.mail_write import Found, WriteRefused, as_date, as_instant
 from provisa.microsoft365 import calendar as cal
-from provisa.microsoft365.graph import Graph, GraphRefused, not_there
+from provisa.microsoft365.graph import Graph, GraphRefused, task_not_in_list
 from provisa.microsoft365.recurrence import RecurrenceRefused, from_rfc5545
 
 _SHOW_AS = {
@@ -99,7 +99,7 @@ class GraphWriter:
         try:
             return await asyncio.to_thread(self.graph.get, path, params, prefer=cal.PREFER)
         except GraphRefused as refused:
-            if refused.status == 404 or not_there(refused):
+            if refused.status == 404 or task_not_in_list(refused):
                 return None
             raise
 
@@ -154,6 +154,12 @@ class GraphWriter:
         return None
 
     async def find_events(self, pins: dict[str, Any]) -> list[Found]:
+        if pins.get("id") is None and pins.get("original_start_date") is not None:
+            raise WriteRefused(
+                "Microsoft keeps no original_start_date: it states the original start of every "
+                "occurrence, all-day ones included, as an instant. Name the occurrence by "
+                "series_id and original_start_at"
+            )
         if pins.get("id") is not None:
             got = await self._event(pins["id"])
         elif pins.get("series_id") is not None and pins.get("original_start_at") is not None:
@@ -179,14 +185,17 @@ class GraphWriter:
             found.extend(Found(p, (calendar_id, item, p["address"])) for p in people)
         return found
 
+    def _task_lists(self) -> list[str]:
+        pages = self.graph.pages(f"{self._root}/todo/lists", prefer=cal.PREFER)
+        return [item["id"] for page in pages for item in page]
+
     async def find_tasks(self, pins: dict[str, Any]) -> list[Found]:
         if pins.get("id") is None:
             raise WriteRefused("a write to tasks names its task by id")
         if pins.get("task_list_id") is not None:
             lists = [pins["task_list_id"]]
         else:
-            page = await self._get(f"{self._root}/todo/lists")
-            lists = [item["id"] for item in (page or {}).get("value", [])]
+            lists = await asyncio.to_thread(self._task_lists)
         for list_id in lists:
             item = await self._get(f"{self._root}/todo/lists/{_q(list_id)}/tasks/{_q(pins['id'])}")
             if item is not None:

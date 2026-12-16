@@ -35,6 +35,7 @@ import yaml
 from sqlalchemy import select
 from sqlglot.errors import SqlglotError
 
+from provisa.core.domain_policy import ReservedPrefixName, refuse_reserved_names_of
 from provisa.core.landing_filter import NotOverColumns, columns_read
 from provisa.dq.catalog import build_check_definition
 from provisa.dq.contract import contract_checks
@@ -178,6 +179,10 @@ def condition_refusal(
         raise ConditionUnreadable(
             f"the condition on column {column!r} cannot be parsed as a SQL condition"
         ) from None
+    try:
+        refuse_reserved_names_of(tree, "Check condition")  # REQ-266
+    except ReservedPrefixName as refused:
+        return str(refused)
     try:
         read = columns_read(tree)
     except NotOverColumns:

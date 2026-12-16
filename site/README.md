@@ -4,11 +4,11 @@ Static, framework-free landing page for provisa.dev. No build step.
 
 ```text
 site/
-  index.html            hero, job cards, one-model list and role proof, top sources, download, FAQ
+  index.html            hero (the words beside one query in eight languages and two roles' rows), the definition band, job cards, one-model list and role proof, top sources, download, FAQ
   register.html         free license registration form (REQ-1793)
   contact.html          Contact sales form; functions/api/contact.js mails it to SALES_INBOX (REQ-2286)
   start/                one page per home-page problem card: the pain, then a five-minute quick start
-                         (the hero lines link to them; each carries the home page's navigation)
+                         (the headline links to the first; each carries the home page's navigation)
   styles.css            brand tokens mirror provisa-ui/src/theme/tokens.css (dark)
   favicon.svg           the Provisa "P" mark
   _headers              Cloudflare Pages caching + security headers
@@ -83,11 +83,12 @@ The page is also portable to any static host (GitHub Pages, Netlify, S3, or the 
 The form under the download section (footer link: Release emails) POSTs `{name, email}` to
 `/api/subscribe` ([functions/api/subscribe.js](functions/api/subscribe.js)), which stores a
 pending row in the private **D1** table `release_signups` and emails a confirmation link from
-`releases@provisa.dev`. Clicking it ([functions/api/subscribe/confirm.js](functions/api/subscribe/confirm.js))
-adds the address to the **Resend** release segment and marks the row confirmed. Nobody joins the
-list without that click. The license form's optional release box does the same, confirmed by the
-license confirmation link instead of a second email. A honeypot field silently drops bots; one row
-per email.
+`releases@provisa.dev`. The link ([functions/api/subscribe/confirm.js](functions/api/subscribe/confirm.js))
+opens a page with one Confirm button; pressing it POSTs the token, which adds the address to the
+**Resend** release segment and marks the row confirmed. Nobody joins the list without that press. The license
+form's optional release box does the same, confirmed by the Confirm press on the license
+confirmation page instead of a second email. A honeypot field silently drops bots; one row per
+email.
 
 Release emails themselves are Resend **Broadcasts** sent to that segment. Resend adds the
 per-recipient unsubscribe link (`{{{RESEND_UNSUBSCRIBE_URL}}}`) and skips unsubscribed contacts,
@@ -139,9 +140,16 @@ the token in `subscribe.js`.
 
 `/register` collects the fields `provisa/licensing/license.py` requires (company, position,
 role, name, email, machine ID), stores them unconfirmed in D1, and emails a confirmation link
-([functions/api/register.js](functions/api/register.js)). Clicking the link
-([functions/api/register/confirm.js](functions/api/register/confirm.js)) signs the license with
-the production Ed25519 key and emails `license.json`. Nothing is signed or sent before that click, so an email you don't control can never receive a working license.
+([functions/api/register.js](functions/api/register.js)). The link
+([functions/api/register/confirm.js](functions/api/register/confirm.js)) opens a page with one
+Confirm button; pressing it POSTs the token, which signs the license with the production Ed25519
+key and emails `license.json`. Nothing is signed or sent before that press, so an email you don't
+control can never receive a working license.
+
+Opening either link (a GET) never changes anything. Mail security scanners and link previewers
+(Outlook Safe Links, corporate gateways) open every link in a message without a person, so a
+confirmation that ran on the GET would confirm addresses nobody confirmed. Only the POST from the
+Confirm button does.
 
 One-time setup (in addition to the release-email steps above, same D1 database):
 
