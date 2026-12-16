@@ -526,9 +526,33 @@ def _redacted(text: str, org_id: str | None, named: bool) -> str:
             return marker
     if text != given:
         read = held_values.readings(text)
-    standing = credential_positions.standing_in(read) + _sql_in_line(text)
+    standing = _within_dollar_quotes(text, credential_positions.standing_in(read))
+    standing += _sql_in_line(text)
     text = _marked(text, [(*span, CREDENTIAL_FIELD.name) for span in standing], named)
     return text if named else _NAMED_MARKER.sub(CLIENT_MARKER, text)
+
+
+def _within_dollar_quotes(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """``spans`` with each that begins inside a dollar-quoted string of the SQL a line carries cut
+    at the string's close: the line keeps its closing ``$$`` as the kept statement does
+    (``dblink_connect($$host=h password=x$$)``, REQ-2087 amended 2026-12-15)."""
+    if "$" not in text or not spans:
+        return spans
+    quoted = [
+        (literal.opened, literal.closed)
+        for literal in _sql_parts(text).literals
+        if text[literal.start] == "$"
+    ]
+    if not quoted:
+        return spans
+    opens = [opened for opened, _ in quoted]
+    cut = []
+    for start, end in spans:
+        i = bisect_right(opens, start) - 1
+        if i >= 0 and start < quoted[i][1] < end:
+            end = quoted[i][1]
+        cut.append((start, end))
+    return cut
 
 
 def _sql_in_line(text: str) -> list[tuple[int, int]]:
@@ -799,9 +823,10 @@ _TRIGGER = re.compile(
     r"[\w$]*+(?:\.(?=[^\W\d])[\w$]++)*+"
 )
 #: What a statement holds in lower case wherever a credential may be written in it (a U& name may
-#: spell one with escapes: ``U&"p\\0061ssword"``).
+#: spell one with escapes: ``U&"p\\0061ssword"``; an address split across continued strings,
+#: ``'postgresql://u:x' 'y@h/d'``, holds ``://``).
 _TRIGGER_MARKS = (
-    "pass", "pw", "secret", "token", "key", "credential", "authoriz", "identified", "u&",
+    "pass", "pw", "secret", "token", "key", "credential", "authoriz", "identified", "u&", "://",
 )  # fmt: skip
 #: The keys a password follows with nothing between, in a role statement, an OPTIONS list
 #: (postgres_fdw's password and libpq's sslpassword, a key file's passphrase) or anywhere else.
@@ -912,6 +937,54 @@ class _Statements:
         )
         self.kinds: dict[int, tuple[str, frozenset[int]]] = {}
         self.set_values: dict[int, int] = {}
+        self.name_ending = {end: start for start, end in parts.names}
+        self._lists: _Lists | None = None
+
+    @property
+    def lists(self) -> _Lists:
+        """The parenthesized lists of the statement, read once on first use (:class:`_Lists`)."""
+        if self._lists is None:
+            self._lists = _Lists.read(self)
+        return self._lists
+
+    def entry_of(self, first: int) -> tuple[int, int] | None:
+        """The list ``(`` and the index of the entry the word at ``first`` begins: one an opening
+        parenthesis or a comma of that list stands before. None where neither does."""
+        text = self.text
+        k = first
+        while k > 0 and text[k - 1].isspace():
+            k -= 1
+        if k == 0 or text[k - 1] not in "(,":
+            return None
+        lists = self.lists
+        opening = k - 1 if text[k - 1] == "(" else lists.enclosing.get(k - 1)
+        if opening is None:
+            return None
+        if text[k - 1] == "(":
+            return opening, 0
+        return opening, bisect_right(lists.commas.get(opening, []), k - 1)
+
+    def entry_at(self, opening: int, index: int) -> int | None:
+        """Where the entry ``index`` of the list that opens at ``opening`` begins; None where the
+        list has fewer entries."""
+        commas = self.lists.commas.get(opening, [])
+        if index > len(commas):
+            return None
+        return self.past_space(opening + 1 if index == 0 else commas[index - 1] + 1)
+
+    def in_property_list(self, first: int) -> bool:
+        """Whether the key at ``first`` begins an entry of an OPTIONS or WITH property list
+        (``OPTIONS (password x)``, ``WITH ("connection-password" = x)``), or follows ALTER's SET
+        or ADD there (``OPTIONS (SET password x)``)."""
+        entry = self.entry_of(first)
+        if entry is None:
+            word = self.word_before(first)
+            if word not in ("set", "add"):
+                return False
+            entry = self.entry_of(first - len(word) - _spaces_before(self.text, first))
+            if entry is None:
+                return False
+        return self.word_before(entry[0]) in ("options", "with")
 
     def _opening_word(self, head: int) -> str:
         """The first bare word of the statement that begins at ``head``, in lower case; empty
@@ -1025,6 +1098,53 @@ class _Statements:
             and at <= open_from
             and _LITERAL_PREFIX.fullmatch(self.text, at, open_from) is not None
         )
+
+
+def _spaces_before(text: str, at: int) -> int:
+    """How many white space characters stand right before ``at``."""
+    k = at
+    while k > 0 and text[k - 1].isspace():
+        k -= 1
+    return at - k
+
+
+_LIST_MARK = re.compile(r"[(),]")
+
+
+class _Lists(NamedTuple):
+    """The parentheses and commas a statement writes as code, read in one scan: where each ``(``
+    closes, which ``(`` each ``)`` closes, the ``(`` each comma and each ``(`` stands inside (a
+    ``(`` inside itself), and the commas of each list at its own depth."""
+
+    closing: dict[int, int]
+    opening: dict[int, int]
+    enclosing: dict[int, int]
+    commas: dict[int, list[int]]
+
+    @classmethod
+    def read(cls, sql: _Statements) -> _Lists:
+        closing: dict[int, int] = {}
+        opening: dict[int, int] = {}
+        enclosing: dict[int, int] = {}
+        commas: dict[int, list[int]] = {}
+        stack: list[int] = []
+        for mark in _LIST_MARK.finditer(sql.text, 0, sql.stop):
+            at = mark.start()
+            if sql.region_at(at) is not None:
+                continue
+            char = mark.group()
+            if char == "(":
+                enclosing[at] = at
+                stack.append(at)
+            elif char == ",":
+                if stack:
+                    enclosing[at] = stack[-1]
+                    commas.setdefault(stack[-1], []).append(at)
+            elif stack:
+                start = stack.pop()
+                closing[start] = at
+                opening[at] = start
+        return cls(closing, opening, enclosing, commas)
 
 
 def _past_if_exists(words: list[str], at: int) -> int:
@@ -1271,11 +1391,18 @@ def _sql_credential_positions(
         before = _value_before(sql, first)
         if before is not None:
             found.append(before)
+        # A row's credential column paired with a value by position (REQ-2087, amended
+        # 2026-12-15): ``(password, u) = ('x', 'u')``, ``SET (n, password) = ('a', 'x')``.
+        found += _paired_in_row(sql, first, end)
         is_password = name in _PASSWORD_KEYS
         at = sql.past_space(end)
-        if bare and text[first - 1 : first] == "@":
-            at = _past_declared_type(sql, at)  # T-SQL's DECLARE @password nvarchar(50) = ...
+        declared = bare and (text[first - 1 : first] == "@" or _declares(sql, first, depth))
+        if declared:
+            # T-SQL's DECLARE @password nvarchar(50) = ..., PL/pgSQL's DECLARE password text := ...
+            at = _past_declared_type(sql, at)
         join: re.Match[str] | None = _JOIN.match(text, at)
+        if join is None and declared:
+            join = _DEFAULT.match(text, at)  # PL/pgSQL's password text DEFAULT 'x'
         if join is None and not setting:
             # ``(password) = 'x'``, ``password::text = 'x'``, ``password COLLATE "C" = 'x'``
             past = _past_field(sql, at, first)
@@ -1288,6 +1415,9 @@ def _sql_credential_positions(
         if join is None and setting:
             to = _BARE_NAME.match(text, at)  # SET name TO value
             join = to if to is not None and to.group().lower() == "to" else None
+        # An OPTIONS or WITH property list takes a key's value bare too: ``OPTIONS (password x)``,
+        # ``WITH ("connection-password" = x)`` (REQ-2087, amended 2026-12-15).
+        option = None
         if kind == "set_password" and is_password:
             at = sql.set_value(start)
             if at < 0:
@@ -1299,23 +1429,30 @@ def _sql_credential_positions(
         elif not (is_password or kind == "secret") and (
             kind == "set" or (at not in sql.literal_at and not sql.unclosed(at))
         ):
-            # Any other key that names a credential takes a literal with nothing between only in
+            # Any other key that names a credential takes a value with nothing between only in
             # an OPTIONS list (a wrapper's api_key, token or client_secret; ALTER SERVER's
             # ``OPTIONS (SET api_key 'x')``).
-            continue
+            option = sql.in_property_list(first)
+            if not option:
+                continue
         mysql = kind == "set_password"
-        # After a join the value may be wrapped: ``= ('x')``, ``= CAST('x' AS text)``.
-        inner = _opened(sql, at) if join is not None and not mysql else at
+        # After a join the value may be wrapped: ``= ('x')``, ``= CAST('x' AS text)``,
+        # ``= ANY (ARRAY['x'])``; DuckDB's SECRET ('x') too.
+        joined = join is not None and not mysql
+        inside = _inside(sql, at) if joined or kind == "secret" else _Inside(at, False, None)
+        inner = inside.at
+        listing = inside.listing
+        if join is not None and join.group().lower().split()[-1] == "in":
+            listing = at if text.startswith("(", at) else None
         # A double-quoted value is a string where a credential stands, in every statement kind:
         # MySQL reads "..." as one, DuckDB's CREATE SECRET an option written as a name, and a
-        # name there would be read as the credential (REQ-2087, amended 2026-12-15). Inside a
-        # parenthesis or a cast it is a column's name, IN's own list aside (amended 2026-12-15,
-        # the one exception to the PostgreSQL reading).
-        listed = join is not None and join.group().lower().split()[-1] == "in"
+        # name there would be read as the credential (REQ-2087, amended 2026-12-15), in a
+        # parenthesis too (``= (("x"))``, IN's ``("x")``); inside a cast it is a column's name
+        # (amended 2026-12-15, the one exception to the PostgreSQL reading).
         value = _value(
             sql,
             inner,
-            names=inner == at or listed,
+            names=not inside.cast,
             bare=kind == "secret" or setting or (mysql and is_password),
             mysql=mysql,
             qualified=kind in ("other", "set") or setting,
@@ -1329,10 +1466,14 @@ def _sql_credential_positions(
         if value is None and join is not None:
             number = _NUMBER_VALUE.match(text, at)
             value = None if number is None else ([number.span()], number.end())
+        if value is None and (option or (option is None and sql.in_property_list(first))):
+            value = _option_value(sql, inner)
         if value is not None:
             if not mysql:  # ``= 'a' || 'b'``, DuckDB's ``SECRET 'a' || 'b'``
                 value = _concatenated(sql, value)
-            if join is not None:  # IN's list, BETWEEN's second bound
+            if listing is not None:  # IN's list, ANY's array
+                value = _listed(sql, value, listing)
+            elif join is not None:  # BETWEEN's second bound, CASE's WHEN
                 value = _more_values(sql, value, join.group().lower())
             read_to = _with_replaced(sql, value, found)
     for literal in parts.literals:
@@ -1353,6 +1494,71 @@ def _sql_credential_positions(
             body, origin = _literal_body(text, literal)
             inner = _sql_credential_positions(body, _sql_parts(body), depth + 1)
             found += [(origin[s], origin[e]) for s, e in inner]
+    return found + _strings_read(sql)
+
+
+def _string_of(sql: _Statements, literal: _Literal) -> tuple[str, list[int]]:
+    """The value of ``literal`` as the dialect reads it, and where each of its characters is
+    written; one more entry, the literal's close, for its end. A dollar-quoted body as written,
+    a U& literal's escapes read (with the escape character its UESCAPE names)."""
+    text = sql.text
+    if text[literal.start] == "$":
+        return text[literal.opened : literal.closed], list(
+            range(literal.opened, literal.closed + 1)
+        )
+    body, origin = _literal_body(text, literal)
+    if text[literal.start] not in "Uu":
+        return body, origin
+    named = _UESCAPE.match(text, sql.past_space(literal.end))
+    mark = re.escape("\\" if named is None else named.group(1))
+    chars: list[str] = []
+    where: list[int] = []
+    at = 0
+    for escape in re.finditer(rf"{mark}(?:{mark}|([0-9A-Fa-f]{{4}})|\+([0-9A-Fa-f]{{6}}))", body):
+        chars.append(body[at : escape.start()])
+        where += origin[at : escape.start()]
+        code = escape.group(1) or escape.group(2)
+        value = int(code, 16) if code is not None else -1
+        chars.append(escape.group()[0] if code is None or value > 0x10FFFF else chr(value))
+        where.append(origin[escape.start()])
+        at = escape.end()
+    chars.append(body[at:])
+    where += origin[at:]
+    return "".join(chars), where
+
+
+def _strings_read(sql: _Statements) -> list[tuple[int, int]]:
+    """Where a credential stands in a string the statement writes in a form a reading of the text
+    as written misses, read as the one string the dialect reads (REQ-2087, amended 2026-12-15): a
+    dollar-quoted connection string (``dblink_connect($$host=h password=x$$)``), a U& literal's
+    escapes (``U&'pass\\0077ord=x'``), and literals written next to each other, continued after a
+    line break or joined as MySQL joins them, a key or a value split across them (``'host=h passw'
+    'ord=x'``). Each literal is read once, so the cost stays in proportion to the statement."""
+    text = sql.text
+    found: list[tuple[int, int]] = []
+    joined: set[int] = set()
+    for literal in sql.parts.literals:
+        if literal.start in joined or literal.end > sql.stop:
+            continue
+        group = [literal]
+        while text[group[-1].start] != "$":
+            following = sql.literal_at.get(sql.past_space(group[-1].end))
+            if following is None or text[following.start] == "$":
+                break
+            group.append(following)
+            joined.add(following.start)
+        if len(group) == 1 and text[literal.start] not in "$Uu":
+            continue  # a single plain string is read where the statement is
+        pieces = [_string_of(sql, piece) for piece in group]
+        value = "".join(piece for piece, _ in pieces)
+        spans = credential_positions.standing_in(held_values.readings(value))
+        offset = 0
+        for piece, origin in pieces:
+            for start, end in spans:
+                low, high = max(start, offset), min(end, offset + len(piece))
+                if low < high:
+                    found.append((origin[low - offset], origin[high - offset]))
+            offset += len(piece)
     return found
 
 
@@ -1451,9 +1657,15 @@ def _past_operand_before(sql: _Statements, at: int) -> int:
 def _value_before(sql: _Statements, first: int) -> tuple[int, int] | None:
     """The value of a comparison written value first, ``'x' = password``: the literal that ends
     before the join that ends before the field's name at ``first``, the parentheses, casts and
-    COLLATE clauses around either read past (``('x')::text = (password)``)."""
+    COLLATE clauses around either read past (``('x')::text = (password)``); a reversed IN's
+    value (``'x' IN (u, password)``); a double-quoted value as a single-quoted one (``"x" =
+    password``, REQ-2087 amended 2026-12-15: the one exception to the PostgreSQL reading)."""
     text = sql.text
     at = first
+    if _char_before(text, first) == ",":
+        entry = sql.entry_of(first)
+        if entry is not None and sql.word_before(entry[0]) == "in":
+            at = entry[0]
     for _ in range(_FIELD_WRAPS):
         while at > 0 and text[at - 1].isspace():
             at -= 1
@@ -1467,14 +1679,19 @@ def _value_before(sql: _Statements, first: int) -> tuple[int, int] | None:
         at = mark
     else:
         word = sql.word_before(at)
-        if word not in _WORD_JOINS:
+        if word not in _WORD_JOINS and word != "in":
             return None
-        at -= len(word)
+        at -= len(word) + _spaces_before(text, at)
+        if word == "in" and sql.word_before(at) == "not":
+            at -= _spaces_before(text, at) + len("not")
     at = _past_operand_before(sql, at)
     literal = sql.literal_ending.get(at)
-    if literal is None or literal.opened > literal.closed:
+    if literal is not None:
+        return None if literal.opened > literal.closed else (literal.opened, literal.closed)
+    name = sql.name_ending.get(at)
+    if name is None or text[name] != '"' or text[name - 1 : name] == ".":
         return None
-    return literal.opened, literal.closed
+    return name + 1, at - 1
 
 
 def _past_declared_type(sql: _Statements, at: int) -> int:
@@ -1483,7 +1700,7 @@ def _past_declared_type(sql: _Statements, at: int) -> int:
     text = sql.text
     here = at
     for _ in range(4):
-        if _JOIN.match(text, here) is not None:
+        if _JOIN.match(text, here) is not None or _DEFAULT.match(text, here) is not None:
             return here
         word = _BARE_NAME.match(text, here)
         if word is None:
@@ -1497,29 +1714,127 @@ def _past_declared_type(sql: _Statements, at: int) -> int:
     return at
 
 
-def _more_values(sql: _Statements, value: _Read, join: str) -> _Read:
-    """``value`` with the rest of the comparison ``join`` begins: each value of IN's list after the
-    first, and BETWEEN's second bound."""
+#: PL/pgSQL's DEFAULT, which joins a declared variable to its value as ``:=`` does.
+_DEFAULT = re.compile(r"(?i)default(?![\w$])")
+
+
+def _declares(sql: _Statements, first: int, depth: int) -> bool:
+    """Whether the word at ``first`` names a variable a PL/pgSQL DECLARE section declares: DECLARE
+    stands before it, or, inside a block's body, it begins a declaration of its own (``DECLARE a
+    int; password text := 'x';``)."""
+    if sql.word_before(first) == "declare":
+        return True
+    return depth > 0 and sql.past_space(sql.head(first)) == first
+
+
+#: What ends an entry of a list.
+_ENTRY_END = re.compile(r"[,)]")
+
+
+def _option_value(sql: _Statements, at: int) -> _Read | None:
+    """The bare value of a property list's key at ``at``: one word, an entry's whole
+    (``OPTIONS (password x)``, ``WITH ("connection-password" = x)``)."""
+    word = _BARE_VALUE.match(sql.text, at)
+    if word is None or not _ENTRY_END.match(sql.text, sql.past_space(word.end())):
+        return None
+    return [word.span()], word.end()
+
+
+def _listed(sql: _Statements, value: _Read, opening: int) -> _Read:
+    """``value``, the first of the list that opens at ``opening`` (IN's, ANY's array), with each
+    other entry of the list, each read inside its own parentheses (``IN ('a', ('x'))``)."""
+    spans, read_to = value
+    spans = list(spans)
+    for index in range(1, len(sql.lists.commas.get(opening, [])) + 1):
+        entry = sql.entry_at(opening, index)
+        if entry is None or entry < read_to:
+            continue
+        inside = _inside(sql, entry)
+        more = _value(
+            sql,
+            inside.at,
+            names=not inside.cast,
+            bare=False,
+            mysql=False,
+            qualified=True,
+            adjacent=True,
+        )
+        if more is not None:
+            more = _concatenated(sql, more)
+            spans += more[0]
+            read_to = max(read_to, more[1])
+    close = sql.lists.closing.get(opening)
+    return spans, read_to if close is None else max(read_to, close + 1)
+
+
+#: What compares two rows: an equality, an inequality or a range, IS [NOT] DISTINCT FROM.
+_ROW_JOIN = re.compile(r"(?i)<>|!=|<=|>=|=|<|>|is\s++(?:not\s++)?distinct\s++from(?![\w$])")
+#: The words a row of names may follow: a clause's, a condition's, SET's, ROW.
+_ROW_FOLLOWS = frozenset({"", "where", "and", "or", "not", "on", "when", "having", "set", "row"})
+
+
+def _paired_in_row(sql: _Statements, first: int, end: int) -> list[tuple[int, int]]:
+    """The value a row pairs by position with the credential column whose name runs from ``first``
+    to ``end`` (REQ-2087, amended 2026-12-15): ``(password, u) = ('x', 'u')``, ``('x', 'u') =
+    (password, u)``, ``UPDATE t SET (n, password) = ('a', 'x')``; none where the column is no
+    whole entry of a row of names."""
     text = sql.text
+    before = _char_before(text, first)
+    if not before or before not in "(," or not _ENTRY_END.match(text, sql.past_space(end)):
+        return []
+    entry = sql.entry_of(first)
+    if entry is None:
+        return []
+    opening, index = entry
+    if sql.word_before(opening) not in _ROW_FOLLOWS or not sql.lists.commas.get(opening):
+        return []
+    other: int | None = None
+    close = sql.lists.closing.get(opening)
+    if close is not None:
+        join = _ROW_JOIN.match(text, sql.past_space(close + 1))
+        if join is not None:
+            ahead = sql.past_space(join.end())
+            word = _BARE_NAME.match(text, ahead)
+            if word is not None and word.group().lower() == "row":
+                ahead = sql.past_space(word.end())
+            other = ahead if text.startswith("(", ahead) else None
+    if other is None:
+        mark = opening - _spaces_before(text, opening)
+        if sql.word_before(mark) == "row":
+            mark -= 3
+            mark -= _spaces_before(text, mark)
+        joined = mark
+        while joined > 0 and mark - joined < 3 and text[joined - 1] in "=<>!":
+            joined -= 1
+        if joined == mark or _JOIN_BEFORE.fullmatch(text, joined, mark) is None:
+            return []
+        joined -= _spaces_before(text, joined)
+        other = sql.lists.opening.get(joined - 1)
+    if other is None:
+        return []
+    at = sql.entry_at(other, index)
+    if at is None:
+        return []
+    inside = _inside(sql, at)
+    value = _value(
+        sql,
+        inside.at,
+        names=not inside.cast,
+        bare=False,
+        mysql=False,
+        qualified=True,
+        adjacent=True,
+    )
+    return [] if value is None else _concatenated(sql, value)[0]
+
+
+def _more_values(sql: _Statements, value: _Read, join: str) -> _Read:
+    """``value`` with the rest of the comparison ``join`` begins: CASE's further WHEN values and
+    BETWEEN's second bound. IN's list is :func:`_listed`'s."""
     spans, read_to = value
     spans = list(spans)
     joins = join.split()
-    if joins[-1] == "in":
-        while text.startswith(",", after := sql.past_space(read_to)):
-            more = _value(
-                sql,
-                sql.past_space(after + 1),
-                names=True,
-                bare=False,
-                mysql=False,
-                qualified=True,
-                adjacent=True,
-            )
-            if more is None:
-                break
-            spans += more[0]
-            read_to = more[1]
-    elif joins[-1] == "when":  # CASE password WHEN 'a' THEN ... WHEN 'b' THEN ...
+    if joins[-1] == "when":  # CASE password WHEN 'a' THEN ... WHEN 'b' THEN ...
         while (
             then := sql.word(_past_operand(sql, read_to))
         ) is not None and then.group().lower() == "then":
@@ -1666,23 +1981,58 @@ def _one_value(
 def _opened(sql: _Statements, at: int) -> int:
     """Where the value at ``at`` after a credential's field and a join begins inside the
     parentheses and the casts that wrap it: ``('x')``, ``CAST('x' AS text)``."""
+    return _inside(sql, at)[0]
+
+
+#: The words a list of values a comparison takes follows: ``= ANY (...)``, ``<> ALL (...)``.
+_QUANTIFIERS = frozenset({"any", "all", "some"})
+
+
+class _Inside(NamedTuple):
+    """Where a value after a credential's field and a join begins inside what wraps it, whether a
+    cast wraps it (a double-quoted name there is a column's), and the ``(`` of the list of values
+    it is the first of (``ANY (ARRAY['a', 'b'])``), None where it is no list's."""
+
+    at: int
+    cast: bool
+    listing: int | None
+
+
+def _inside(sql: _Statements, at: int) -> _Inside:
+    """Where the value at ``at`` after a credential's field and a join begins inside the
+    parentheses, the casts, ANY, ALL or SOME, and the ARRAY constructor that wrap it: ``('x')``,
+    ``CAST('x' AS text)``, ``ANY (ARRAY['x'])`` (REQ-2087, amended 2026-12-15: every form of a
+    comparison with a credential column)."""
     text = sql.text
+    cast = False
+    listing: int | None = None
     while at < len(text):
         if text[at] == "(":
             at = sql.past_space(at + 1)
             continue
         word = _BARE_NAME.match(text, at)
         if word is None:
-            return at
-        if word.group().lower() not in ("cast", "try_cast"):
+            return _Inside(at, cast, listing)
+        lowered = word.group().lower()
+        bracket = sql.past_space(word.end())
+        if lowered in _QUANTIFIERS and text.startswith("(", bracket):
+            listing = bracket
+            at = sql.past_space(bracket + 1)
+            continue
+        if lowered == "array" and text.startswith("[", bracket):
+            at = sql.past_space(bracket + 1)
+            continue
+        if lowered not in ("cast", "try_cast"):
             # A typed literal, ``text 'x'``: the type's name a literal follows.
             typed = sql.past_space(word.end())
-            return typed if typed in sql.literal_at and typed > word.end() else at
-        bracket = sql.past_space(word.end())
+            if typed in sql.literal_at and typed > word.end():
+                return _Inside(typed, True, listing)
+            return _Inside(at, cast, listing)
         if not text.startswith("(", bracket):
-            return at
+            return _Inside(at, cast, listing)
+        cast = True
         at = sql.past_space(bracket + 1)
-    return at
+    return _Inside(at, cast, listing)
 
 
 def _operand_end(sql: _Statements, at: int) -> int | None:

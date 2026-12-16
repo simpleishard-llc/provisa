@@ -224,24 +224,29 @@ _JOINED = ("=", "==", ":=", "=>", "!=", "<>", "<", ">", "<=", ">=", "<=>")
 
 def _credential_names_hidden(code: list[str]) -> list[str]:
     """``code`` with each double-quoted value that stands where a credential does as an audit row
-    keeps it: after a credential's field and a join, or after PASSWORD with nothing between, a
-    value is hidden whatever its quoting (REQ-2087, amended 2026-12-15, whatever the value,
-    everywhere). A name a ``.`` follows is the first part of a qualified name, and stays."""
+    keeps it: after a credential's field and a join, in the parentheses that may wrap it there
+    (REQ-2087, amended 2026-12-15: parenthesized operands and double-quoted values in every
+    comparison form), or after PASSWORD with nothing between, a value is hidden whatever its
+    quoting (amended 2026-12-15, whatever the value, everywhere). A name a ``.`` follows is the
+    first part of a qualified name, and stays."""
     from provisa.security.credential_positions import names_a_credential
 
     kept = list(code)
     for i, token in enumerate(code):
         if not token.startswith('"') or (i + 1 < len(code) and code[i + 1] == "."):
             continue
-        field = i - 1
+        opened = i
+        while opened > 0 and code[opened - 1] == "(":
+            opened -= 1
+        field = opened - 1
         while field >= 0 and code[field] and set(code[field]) <= set("=:<>!"):
             field -= 1
         if field < 0:
             continue
-        joined = "".join(code[field + 1 : i])
+        joined = "".join(code[field + 1 : opened])
         name = code[field].lower()
         if (joined in _JOINED and names_a_credential(name)) or (
-            not joined and name in ("password", "sslpassword")
+            not joined and opened == i and name in ("password", "sslpassword")
         ):
             kept[i] = '"[REDACTED:credential_field]"'
     return kept
