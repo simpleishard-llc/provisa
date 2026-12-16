@@ -177,6 +177,15 @@ def server(tmp_path_factory, model):
         "domains": [{"id": "d", "description": "Find terms defined e2e"}],
         "sources": [],
         "tables": [],
+        "roles": [
+            {
+                "id": "d_reader",
+                "description": "Reads domain d.",
+                "capabilities": ["glossary_read"],
+                "domain_access": ["d"],
+                "parents": ["viewer"],
+            }
+        ],
         "ai_endpoints": [{"id": "scripted", "style": "openai", "base_url": model.url}],
         "ai_models": {"glossary_term_finding": {"vendor": "scripted", "model": _MODEL}},
     }
