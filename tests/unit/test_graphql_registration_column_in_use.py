@@ -41,6 +41,7 @@ from provisa.core.schema_org import (
 )
 from tests.unit.gate_identity import serve_every_column
 from tests.unit.test_graphql_table_registration import URL, _mock_schema
+from tests.bound_statements import held_remote
 
 
 async def _nothing(*_a, **_k):
@@ -96,8 +97,8 @@ async def plane(monkeypatch, control_plane):
     monkeypatch.setattr(state, "tenant_db", db, raising=False)
     monkeypatch.setattr(state, "model_db", db, raising=False)
     monkeypatch.setattr(state, "source_types", {"shop": "graphql_remote"}, raising=False)
-    monkeypatch.setattr(state, "graphql_remote_sources", {"shop": reg}, raising=False)
-    monkeypatch.setattr(state, "grpc_remote_sources", {}, raising=False)
+    monkeypatch.setattr(state, "graphql_remote_sources", held_remote({"shop": reg}), raising=False)
+    monkeypatch.setattr(state, "grpc_remote_sources", held_remote({}), raising=False)
     monkeypatch.setattr(state, "federation_engine", engine, raising=False)
     config = types.SimpleNamespace(graphql_remote=GraphQLRemoteConfig())
     monkeypatch.setattr(state, "config", config, raising=False)

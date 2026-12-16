@@ -34,6 +34,9 @@ from provisa.executor.pool import RemoteEntries
 def _holds_registrations(runtime: SimpleNamespace) -> None:
     """REQ-1914: ``runtime``, a stand-in ``OrgRuntime``, holds remote registrations as one does,
     and hands them to a cloned environment as one does."""
+    for copied in ("api_sources", "api_endpoints"):  # the env takes copies of PROD's
+        if getattr(runtime, copied, None) is None:
+            setattr(runtime, copied, {})
     if not hasattr(runtime, "source_versions_now"):
         runtime.source_versions_now = {}
     for kind in ("graphql_remote_sources", "openapi_specs", "grpc_remote_sources"):
@@ -494,8 +497,8 @@ def _run_install_cloned(
         replica_routes=None,
         metrics=None,
         schema_build_cache=None,
-        api_sources=None,
-        api_endpoints=None,
+        api_sources={},
+        api_endpoints={},
         approval_hook=None,
         approval_hook_config=None,
         table_approval_hooks=None,
@@ -832,8 +835,8 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
         replica_routes=prod_routes,
         metrics=None,
         schema_build_cache=None,
-        api_sources=None,
-        api_endpoints=None,
+        api_sources={},
+        api_endpoints={},
         approval_hook=None,
         approval_hook_config=None,
         table_approval_hooks=None,

@@ -38,6 +38,7 @@ from provisa.core.database import Database
 from provisa.core.models import Column
 from provisa.core.schema_org import domains, registered_tables, relationships, roles, sources
 from tests.unit.gate_identity import serve_every_column
+from tests.bound_statements import held_remote
 
 REGISTER_TABLE = "provisa.api.admin.schema_mutation_ops:register_table"
 SAVE_RELATIONSHIP = "provisa.api.admin.schema_mutation:save_relationship"
@@ -91,7 +92,7 @@ async def plane(monkeypatch, control_plane) -> Database:
     monkeypatch.setattr(runtime, "build_stamp", None)
     monkeypatch.setattr(state, "source_types", {"pg": "postgresql"}, raising=False)
     monkeypatch.setattr(state, "federation_engine", engine, raising=False)
-    monkeypatch.setattr(state, "grpc_remote_sources", {}, raising=False)
+    monkeypatch.setattr(state, "grpc_remote_sources", held_remote({}), raising=False)
     config = types.SimpleNamespace(graphql_remote=types.SimpleNamespace(max_rows=1000))
     monkeypatch.setattr(state, "config", config, raising=False)
     for module in (schema_mutation, schema_mutation_ops):

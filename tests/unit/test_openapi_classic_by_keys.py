@@ -484,7 +484,7 @@ async def test_registering_the_source_again_recomputes_its_tables_key_fetches(
         return True
 
     monkeypatch.setattr(app.state, "model_db", db, raising=False)
-    monkeypatch.setattr(app.state, "openapi_specs", {}, raising=False)
+    monkeypatch.setattr(app.state, "openapi_specs", held_remote({}), raising=False)
     monkeypatch.setattr(app, "_rebuild_schemas", _no_rebuild)
     monkeypatch.setattr(schema_common, "_register_source_on_engine", lambda *a, **k: None)
     await openapi_router._load_and_register(
@@ -531,7 +531,7 @@ async def test_registering_the_source_again_refuses_a_spec_without_a_registered_
         await table_repo.upsert(conn, table)
         await register_openapi_endpoint(conn, table, spec=first, ttl=60)
     monkeypatch.setattr(app.state, "model_db", db, raising=False)
-    monkeypatch.setattr(app.state, "openapi_specs", {}, raising=False)
+    monkeypatch.setattr(app.state, "openapi_specs", held_remote({}), raising=False)
     with pytest.raises(ApiError) as refused:
         await openapi_router._load_and_register(
             "api", "", "", None, 300, base_url=BASE, spec_content=json.dumps(_spec())

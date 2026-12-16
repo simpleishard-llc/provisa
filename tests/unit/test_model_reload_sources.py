@@ -93,6 +93,8 @@ def worker(monkeypatch):
         source_catalogs=runtime.source_catalogs,
         federation_engine=engine,
         graphql_remote_sources=held_remote({}),
+        openapi_specs=held_remote({}),
+        grpc_remote_sources=held_remote({}),
         config=None,
     )
     built: list[list[Source]] = []

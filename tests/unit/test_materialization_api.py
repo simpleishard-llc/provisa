@@ -1611,6 +1611,8 @@ class TestMaterializeApiToEngineCache:
         reg = ("grpcsrc", object(), object())
         with (
             patch(f"{m}._lookup_grpc_remote_table", return_value=reg),
+            # REQ-1914: the read takes the registration for its model's version.
+            patch(f"{m}._called_grpc_remote_table", return_value=reg[1:]),
             patch(
                 f"{m}._mat_grpc_remote_table",
                 new=AsyncMock(side_effect=ConnectionError("remote 500")),
