@@ -601,7 +601,10 @@ def _prose_values(text: str) -> list[tuple[int, int]]:
             end -= 1
         if (after_word or (in_clause and after_to)) and any(ch.isdigit() for ch in text[start:end]):
             found.append((start, end))
-        after_word = any(m["marker"] is None for m in _CREDENTIAL_WORD.finditer(word))
+        # A comma or a period after the word parts it from what follows: no value of it.
+        after_word = not word.endswith((".", ",")) and any(
+            m["marker"] is None for m in _CREDENTIAL_WORD.finditer(word)
+        )
         after_to = text[start:end].lower() == "to"
         in_clause = (in_clause or after_word) and not word.endswith((".", ","))
     return found
@@ -1170,11 +1173,13 @@ class _Statements:
         found: list[tuple[int, int]] = []
         end = min(end, self.stop)
         at = begin
+        prose = False  # a line with no SQL word, read as a statement
         if self.line:
             first = self.first_sql_word()
             if first < 0:
                 if not identifier or self._holds_prose_pair():
                     return found
+                prose = True
             elif first >= end:
                 return found
             else:
@@ -1182,7 +1187,13 @@ class _Statements:
         i = bisect_right(self.starts, at)
         while at < end:
             gap_end = min(end, self.regions[i][0]) if i < len(self.regions) else end
-            found += [m.span() for m in _NUMBER_LITERAL.finditer(text, at, gap_end)]
+            found += [
+                m.span()
+                for m in _NUMBER_LITERAL.finditer(text, at, gap_end)
+                # In such a line a number a hyphen joins to a word is part of a word of prose
+                # (``the-servers-own-value-7f3a``), as a hyphenated word names no identifier.
+                if not (prose and _hyphenated(text, m.start(), m.end()))
+            ]
             if i >= len(self.regions):
                 break
             at = max(at, self.regions[i][1])
@@ -1631,13 +1642,17 @@ def _credential_word_statements(
 
 
 def _hyphenated(text: str, start: int, end: int) -> bool:
-    """Whether the bare word from ``start`` to ``end`` is part of a word joined by a hyphen
-    (``personal-token-99``): a word of prose, no identifier. Reads only the word around it."""
+    """Whether the bare word or number from ``start`` to ``end`` is part of a word joined by a
+    hyphen (``personal-token-99``): a word of prose, no identifier. Reads only the word around
+    it."""
     while start > 0 and (text[start - 1].isalnum() or text[start - 1] in "_$"):
         start -= 1
     while end < len(text) and (text[end].isalnum() or text[end] in "_$"):
         end += 1
-    return text[start - 1 : start] == "-" or text[end : end + 1] == "-"
+    # The hyphen joins two words: a sign before a number (``-5``) joins none.
+    return (text[start - 1 : start] == "-" and text[start - 2 : start - 1].isalnum()) or (
+        text[end : end + 1] == "-" and text[end + 1 : end + 2].isalnum()
+    )
 
 
 def _key_literal(sql: _Statements, literal: _Literal) -> bool:
@@ -2743,20 +2758,34 @@ def _in_sql(
     if parts is None:
         parts = _sql_parts(text)
     found = _held_in_sql(text, parts, positions, held) if held else []
+    # The grammar is read with each held value it replaces already out of the way, as a log line
+    # reads it past the value's marker: a credential word inside a held value (``s3cr3t-db-pw``)
+    # names no field of the statement. Each is blanked to the same length, so positions stand.
+    code_text = _blanked(text, found) if found else text
     if triggered:
         found += [
-            (start, end, CREDENTIAL_FIELD.name) for start, end in _sql_positions(text, line=False)
+            (start, end, CREDENTIAL_FIELD.name)
+            for start, end in _sql_positions(code_text, line=False)
         ]
     if parts.open_from is not None:
         # A statement that does not lex reads as a log line of it does: whatever either hides,
         # both hide (REQ-2087, amended 2026-12-16 after review 19). The line hides a credential's
         # key=value, a value in prose after a credential word and each built-in shape anywhere.
         found += [(start, end, CREDENTIAL_FIELD.name) for start, end in positions]
-        found += [(start, end, CREDENTIAL_FIELD.name) for start, end in _prose_values(text)]
+        found += [(start, end, CREDENTIAL_FIELD.name) for start, end in _prose_values(code_text)]
         return found + [(start, end, name) for (start, end), name in spans]
     # Only literals closed before an unclosed quote or comment are listed, so nothing is read
     # past where the statement stops being SQL the dialect reads.
     return found + _in_literals(parts.literals, spans)
+
+
+def _blanked(text: str, spans: list[tuple[int, int, str]]) -> str:
+    """``text`` with each of ``spans`` written over by letters that name nothing and close
+    nothing, its length kept."""
+    chars = list(text)
+    for start, end, _ in spans:
+        chars[start:end] = "x" * (end - start)
+    return "".join(chars)
 
 
 def redact_statement(text: str, org_id: str | None, language: StatementLanguage) -> str:
